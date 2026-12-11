@@ -1,5 +1,5 @@
 import { useFonts } from "expo-font";
-import { createContext, type ReactNode, useContext, useMemo } from "react";
+import { createContext, type ReactNode, useContext, useMemo, useState } from "react";
 import { I18nManager, useColorScheme } from "react-native";
 import { type ColorScheme, type Colors, palettes } from "../tokens/colors";
 import {
@@ -68,6 +68,8 @@ export type ThemeProviderProps = {
   children: ReactNode;
   /** Forces a colour scheme. Leave it out to follow the device setting. */
   scheme?: ColorScheme;
+  /** Keep the current face when the opening reveals the screen. */
+  lockFont?: boolean;
   /**
    * The layout direction of the locale the app shows. Icons that point, such
    * as back and forward, mirror in right to left. Defaults to the direction
@@ -80,12 +82,14 @@ export type ThemeProviderProps = {
  * Provides the design tokens to everything below it and loads the typeface.
  * It renders its children at once and does not wait for the font.
  */
-export function ThemeProvider({ children, scheme, direction }: ThemeProviderProps) {
+export function ThemeProvider({ children, scheme, direction, lockFont }: ThemeProviderProps) {
   const device = useColorScheme();
   const resolvedScheme: ColorScheme = scheme ?? (device === "dark" ? "dark" : "light");
   const resolvedDirection: Direction = direction ?? (I18nManager.isRTL ? "rtl" : "ltr");
   const [fontLoaded] = useFonts([typeface]);
-  const fontFamily = fontLoaded ? typeface.fontFamily : undefined;
+  const [lockedFace, setLockedFace] = useState<boolean>();
+  if (lockFont && lockedFace === undefined) setLockedFace(fontLoaded);
+  const fontFamily = (lockedFace ?? fontLoaded) ? typeface.fontFamily : undefined;
   const theme = useMemo(
     () => buildTheme(resolvedScheme, resolvedDirection, fontFamily),
     [resolvedScheme, resolvedDirection, fontFamily],
