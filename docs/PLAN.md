@@ -27,7 +27,7 @@ crates/
   ws-core         Module trait, migrations, outbox, problem details, signed request interface
   ws-app          the list of modules and the process setup both binaries share
   ws-crypto       ML-KEM, ML-DSA, AEAD, hashing behind one interface
-  ws-protocol     storage and identity protocols: manifests, grants, device certificates, signed requests
+  ws-protocol     storage, identity and posts protocols: manifests, grants, device certificates, signed requests, posts
   ws-mls          spike: MLS with the pure post-quantum suite
   ws-media        image and video processing
   ws-storage      StorageBackend trait, filesystem and S3 backends

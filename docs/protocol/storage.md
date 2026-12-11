@@ -74,7 +74,7 @@ The protocol has four roles. One party can hold several roles. Whitespace runs t
 
 ### Creator
 
-An account that publishes media. An account has one root signing key and one signing key per device. The root key certifies the device keys with device certificates, which the identity protocol defines and the key directory distributes. Device keys sign manifests. Root keys never sign storage structures.
+An account that publishes media. An account has one root signing key and one signing key per device. The root key certifies the device keys with device certificates, which the identity protocol defines and the key directory distributes. Device keys sign manifests, and posts as the posts protocol, `docs/protocol/posts.md`, defines. Root keys never sign storage structures.
 
 A creator is trusted for one thing: the choice of the original bytes of their own post. A manifest signed by a device key of an account means that the holder of that key chose exactly those bytes for that account.
 
@@ -327,7 +327,7 @@ Each structure type has its own type code and its own ML-DSA context string. The
 | 3         | derivation      | hub media key    | ML-DSA-65     | `whitespace/storage/v1/derivation`       |
 | 4         | lease           | hub grant key    | ML-DSA-65     | `whitespace/storage/v1/lease`            |
 
-The identity protocol uses the same envelope for its own structures. It assigns codes 16 to 18, reserves codes up to 31, and lists them with their parameter sets and contexts in its section 7.3. Codes 0, 5 to 15 and 32 to 255 are not assigned. No other protocol may use a context string that starts with `whitespace/storage/`.
+The identity protocol uses the same envelope for its own structures. It assigns codes 16 to 18, reserves codes up to 31, and lists them with their parameter sets and contexts in its section 7.3. The posts protocol, `docs/protocol/posts.md`, assigns code 32, reserves codes up to 47, and lists them in its section 6.2. Codes 0, 5 to 15 and 48 to 255 are not assigned. No other protocol may use a context string that starts with `whitespace/storage/`.
 
 ### 6.6 Shared payload elements
 
@@ -456,7 +456,7 @@ The two checks cannot both fail, because expires at is after created at. A verif
 
 A retained copy. The creator's private archive and a collaboration record keep an expired story (section 17.3). Only for these, a verifier performs every check of this section except check 2. The result is a retained manifest, not a verified one: no derivation verifies against it (section 9.2), and a viewer MUST NOT display it anywhere but in that archive or record.
 
-The verifier MUST also check, through the directory, that the signing key is a device key of the account the manifest names, and was valid when the hub received the manifest. A manifest is not bound to a post id: the hub binds the manifest to the post it publishes.
+The verifier MUST also check, through the directory, that the signing key is a device key of the account the manifest names, and was valid when the hub received the manifest. A manifest is not bound to a post id and names no post. The post names its manifest by manifest id, signed by the creator, see section 10 of the posts protocol.
 
 What a viewer may conclude from a valid manifest: the holder of that device key chose exactly these bytes, with these media types and roles, for this account, suggested these locations, and, for a story, chose when it ends. Nothing more. It says nothing about whether the post still exists.
 
@@ -849,6 +849,8 @@ A viewer that wants to display an object:
 5. Fetches the object from one of its locations, or from a source the hub names, and verifies it by section 5.3. On failure it tries the next source.
 6. Uses the bytes only after verification succeeds, and decodes them as the media type of the signed entry. It MUST ignore any media type that a provider sends with the bytes, such as an HTTP `Content-Type`.
 
+For a post, the posts protocol narrows step 3: a viewer shows only originals that an image block of the post names, and their derived objects (its section 10.3).
+
 A viewer MUST NOT display an object that the hub has marked as delisted, see section 16.
 
 A viewer that keeps a verified manifest, its derivations or cached objects MUST run check 2 of section 8 again before each display. Once the manifest has expired, the viewer MUST stop displaying its objects and the objects of its derivations, and MUST delete its cached copies of them, except copies that another manifest it holds and that has not expired lists. Because the current time comes from the time floor, a manifest that has expired once stays expired: the viewer refuses it and its derivations at every later check, also when the hub or a network attacker sends them again after the viewer's system clock went back.
@@ -1051,7 +1053,7 @@ The plan asks the platform to check that a published story is the draft the bran
 
 The creator's device key signs the content id, size, media type and role of each original. The collaboration record stores the originals of the draft manifest the brand approved: content id and size of each. When the story is published, the hub compares the originals of the story's manifest with that list. The brand can check the same itself: it verifies the published manifest with the creator's device key from the directory, and compares. The comparison uses the originals, not the manifest id: the published manifest has its own created at and expires at, so its manifest id differs from the draft's.
 
-What the manifest does not cover: text, the mention, the paid-partnership label, and a text story that is not an object. Those are hub data. Approving them by hash needs signed post metadata, see section 20.
+What the manifest does not cover: text, the mention, the paid-partnership label, and a text story that is not an object. For a story, those are hub data, and approving them by hash needs signed story metadata, see section 20. For a post, the creator signs the text and the label in the post, and the brand approves the post by its post id (posts protocol, section 13).
 
 ### 17.5 Threats to expiry
 
@@ -1150,7 +1152,7 @@ These are undecided. None of them blocks version 1 of the formats.
 7. Provider receipts. A provider could sign a receipt for each completed upload, and its lease acknowledgements, with its identity key, so that a lost object can be shown to be the provider's fault. The identity key exists for this, but nothing signs with it yet. Section 10.5 says why the acknowledgement of version 1 is not signed.
 8. Derivations made by providers. Version 1 has only the hub sign derivations. If `ws-node` transcodes, the hub fetches and checks its output and signs. Whether providers should ever sign derived media themselves.
 9. Spot checks of derivations. Whether the app should sometimes compare a rendition with the original to detect a hub that alters derived media.
-10. Signed post metadata. The blurhash and dominant colour are hub data. Whether the creator should sign them, or the preview, in the manifest. The same holds for the text, mention and paid-partnership label of a collaboration story, which the brand approves by hash today only for its media, section 17.4.
+10. Signed post metadata. The posts protocol, `docs/protocol/posts.md`, settles this for posts: the creator signs the text, the aspect ratio and alt text of each image, and the paid-partnership label in the post, and the blurhash, dominant colour and preview stay hub data (its section 10.4). The manifest stays as it is. Still open for stories: their text, mention and label stay hub data until the stories document exists (posts protocol, section 14), so a brand approves a collaboration story by hash only for its media, section 17.4.
 11. Verified streaming. Whether a later version adds Bao outboard verification for large single objects, section 5.4.
 12. Private media. Encryption of media for non-public posts is future work and changes the threat model.
 13. A cargo-fuzz target for the envelope and payload parsers, which the plan asks for and this version only covers with property tests.
