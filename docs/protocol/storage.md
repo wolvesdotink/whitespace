@@ -4,7 +4,7 @@ Status: draft, 2026-12-11. The reference implementation is `crates/ws-protocol`.
 
 This document defines the data formats of the Whitespace storage protocol and the rules for checking them. It is written so that anyone can build a storage provider, a viewer or a hub from this text alone, under any licence, without our code.
 
-It covers what is signed, how it is encoded and how it is verified. It does not cover the HTTP API that moves these bytes between the app, the hub and storage providers: endpoints, methods, status codes and authentication of requests. That API gets its own document, `docs/protocol/storage-http.md`, which is not written yet. The key directory also gets its own document, see "Keys and the directory".
+It covers what is signed, how it is encoded and how it is verified. It does not cover the HTTP API that moves these bytes between the app, the hub and storage providers: endpoints, methods, status codes and authentication of requests. That API gets its own document, `docs/protocol/storage-http.md`, which is not written yet. The key directory also gets its own document, see "Keys and the directory". Which keys act for which account, through device certificates and revocations, is defined in the identity protocol, `docs/protocol/identity.md`.
 
 ## Contents
 
@@ -68,7 +68,7 @@ The protocol has four roles. One party can hold several roles. Whitespace runs t
 
 ### Creator
 
-An account that publishes media. An account has one root signing key and one signing key per device. The root key certifies the device keys through the key directory. Device keys sign manifests. Root keys never sign protocol structures.
+An account that publishes media. An account has one root signing key and one signing key per device. The root key certifies the device keys with device certificates, which the identity protocol defines and the key directory distributes. Device keys sign manifests. Root keys never sign storage structures.
 
 A creator is trusted for one thing: the choice of the original bytes of their own post. A manifest signed by a device key of an account means that the holder of that key chose exactly those bytes for that account.
 
@@ -267,7 +267,7 @@ The parser does not interpret the structure type at this point, and it accepts b
 Verifying an envelope. The verifier knows which structure type it expects from the operation it performs, never from the message. It is given the expected signer's verifying key and the current time. It MUST perform these checks in this order:
 
 1. The structure type is not the expected one: `wrong_structure_type`.
-2. The expected key or the signature is not ML-DSA-65: `unsupported_algorithm`.
+2. The expected key or the signature is not of the parameter set that section 6.5 gives for the expected structure type: `unsupported_algorithm`.
 3. The signer key id is not the key id of the expected key: `wrong_signer`.
 4. ML-DSA verification of the signed message with the expected key and the context string of the expected structure type fails: `bad_signature`.
 5. Parse the payload by the rules of its structure. Its errors are listed there.
@@ -275,9 +275,9 @@ Verifying an envelope. The verifier knows which structure type it expects from t
 
 ### 6.3 Parameter sets
 
-Every signer in version 1 uses ML-DSA-65: creator device keys, the hub grant key and the hub media key. Verifiers MUST reject any other parameter set, for the key and for the signature, with `unsupported_algorithm`.
+Every signer of a storage structure uses ML-DSA-65: creator device keys, the hub grant key and the hub media key. Verifiers MUST reject any other parameter set, for the key and for the signature, with `unsupported_algorithm`.
 
-ML-DSA-87 is reserved for account root keys, which certify device keys in the directory and never sign these structures. ML-DSA-65 gives NIST security category 3, the level the plan sets for signatures, with signatures of 3310 bytes instead of 4628.
+Each structure type fixes the one parameter set of its signer, in the table of section 6.5. ML-DSA-87 is for account root keys, which sign the device certificates and revocations of the identity protocol and never sign storage structures. ML-DSA-65 gives NIST security category 3, the level the plan sets for signatures, with signatures of 3310 bytes instead of 4628.
 
 Signers SHOULD sign in the hedged mode of FIPS 204, with fresh randomness. The test vectors use the deterministic mode so that they can be reproduced. Verifiers cannot tell the two apart and MUST accept both.
 
@@ -293,13 +293,13 @@ Rejected alternatives: embedding the whole public key (1953 bytes) in each envel
 
 Each structure type has its own type code and its own ML-DSA context string. The type code sits in the signed header, so changing it breaks the signature. The context string separates the signatures at the ML-DSA level as well. Either one alone would stop a grant from verifying as a manifest. Both together also cover an implementation that forgets one check.
 
-| Type code | Structure       | Signer           | Context string (ASCII)                   |
-|-----------|-----------------|------------------|------------------------------------------|
-| 1         | media manifest  | creator device key | `whitespace/storage/v1/media-manifest` |
-| 2         | upload grant    | hub grant key    | `whitespace/storage/v1/upload-grant`     |
-| 3         | derivation      | hub media key    | `whitespace/storage/v1/derivation`       |
+| Type code | Structure       | Signer           | Parameter set | Context string (ASCII)                   |
+|-----------|-----------------|------------------|---------------|------------------------------------------|
+| 1         | media manifest  | creator device key | ML-DSA-65   | `whitespace/storage/v1/media-manifest` |
+| 2         | upload grant    | hub grant key    | ML-DSA-65     | `whitespace/storage/v1/upload-grant`     |
+| 3         | derivation      | hub media key    | ML-DSA-65     | `whitespace/storage/v1/derivation`       |
 
-Codes 0 and 4 to 255 are not assigned. No other protocol may use a context string that starts with `whitespace/storage/`.
+The identity protocol uses the same envelope for its own structures. It assigns codes 16 to 18, reserves codes up to 31, and lists them with their parameter sets and contexts in its section 7.3. Codes 0, 4 to 15 and 32 to 255 are not assigned. No other protocol may use a context string that starts with `whitespace/storage/`.
 
 ### 6.6 Shared payload elements
 
@@ -623,7 +623,7 @@ A viewer MUST NOT display an object that the hub has marked as delisted, see sec
 
 ## 12. Keys and the directory
 
-Verifiers need to know which keys belong to whom. That is the job of a key directory, which has its own document, `docs/protocol/directory.md`, not yet written. This section states the minimum the storage protocol needs from it. A directory that does not meet these requirements breaks the claims in section 4.
+Verifiers need to know which keys belong to whom. That is the job of a key directory, which has its own document, `docs/protocol/directory.md`, not yet written. This section states the minimum the storage protocol needs from it. The signed statements the directory passes on, device certificates and revocations, are defined in the identity protocol, `docs/protocol/identity.md`, and so is how the hub assigns account ids (its section 5). A directory that does not meet these requirements breaks the claims in section 4.
 
 The directory MUST answer these questions:
 
@@ -635,7 +635,7 @@ The directory MUST answer these questions:
 The directory MUST meet these requirements:
 
 - Every answer is authenticated by signatures that a verifier checks, not by TLS.
-- Device keys are certified by the account's ML-DSA-87 root key. A verifier can check the chain itself.
+- Device keys are certified by the account's ML-DSA-87 root key. A verifier can check the chain itself, by section 8 of the identity protocol.
 - Viewers learn an account's root key in a way the hub cannot silently replace: for example key transparency, or pinning the root key of accounts a viewer follows. Without this, the hub can add a device key and sign manifests in a creator's name.
 - The hub keys are certified by a hub root key that ships with the app and with `ws-node`, so a key rotation needs no app update.
 - Answers carry a time, so a verifier can bound how stale its knowledge of a revocation is.
@@ -643,7 +643,7 @@ The directory MUST meet these requirements:
 Rotation and revocation, as this protocol needs them:
 
 - A creator can add a device key at any time, and manifests signed by it verify once the directory lists it.
-- A manifest signed by a device key that was revoked at time R stays valid only if the hub recorded receiving the manifest before R. The created at field cannot decide this, because the holder of a stolen key can set it to any time. The directory or the hub MUST therefore provide the hub's receipt time for each published manifest.
+- A manifest signed by a device key that was revoked at time R stays valid only if the hub recorded receiving the manifest before R. R is the time the hub recorded receiving the revocation, see section 9.4 of the identity protocol. The created at field cannot decide this, because the holder of a stolen key can set it to any time. The directory or the hub MUST therefore provide the hub's receipt time for each published manifest.
 - After a rotation of the hub grant key, providers MUST accept grants signed by the old key until the old key's last grant has expired, and no longer. After a rotation of the hub media key, derivations signed by the old key stay valid unless the key is revoked.
 
 ## 13. Time
@@ -782,7 +782,7 @@ Regenerating is only for deliberate changes to the format. A change that alters 
 These are undecided. None of them blocks version 1 of the formats.
 
 1. The HTTP API between app, hub and providers: endpoints, status codes, how upload requests are authenticated, how a provider reports and fetches the delist list, and how a viewer learns delisting. Follow-up document: `docs/protocol/storage-http.md`.
-2. The key directory, section 12. Follow-up document: `docs/protocol/directory.md`. In particular: key transparency or pinning for root keys, and how the hub's receipt time of a manifest is published.
+2. The key directory, section 12. Follow-up document: `docs/protocol/directory.md`. In particular: key transparency or pinning for root keys, and how the hub's receipt time of a manifest is published. Section 18 of the identity protocol lists the constraints it puts on the directory.
 3. A signed delisting notice from the hub, so that `ws-node` can act on delisting without trusting the transport. It would be a fourth structure type.
 4. Deleting a post. A manifest has no expiry and no revocation. Whether creators need a signed deletion request that honest providers act on.
 5. Provider receipts. A provider could sign a receipt for each completed upload, with its identity key, so that a lost object can be shown to be the provider's fault. The identity key exists for this, but nothing signs with it yet.
