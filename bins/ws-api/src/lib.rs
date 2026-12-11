@@ -3,8 +3,18 @@
 //! [`app`] builds the complete router: health endpoints, the OpenAPI
 //! document at `/openapi.json`, every module's routes under `/{module}`, and
 //! the middleware that gives the API one behaviour for request ids, logging,
-//! limits and errors. [`run`] is the process: configuration, database,
-//! migrations, serving and graceful shutdown.
+//! limits and errors. [`state`] builds the state the routes share, with the
+//! verifier of signed requests. [`run`] is the process: configuration,
+//! database, migrations, serving and graceful shutdown.
+//!
+//! # Signed requests
+//!
+//! A module route requires a request signed by a device key by taking a
+//! [`ws_core::SignedRequest`]. The verifier behind it is the identity
+//! module's [`IdentityVerifier`], which [`state`] puts into the app state
+//! with the audience from `WS_API_AUDIENCE`. This is the one place that
+//! connects the interface in ws-core with its implementation, so no module
+//! depends on the identity module.
 //!
 //! # OpenAPI
 //!
@@ -30,16 +40,20 @@ use axum::Router;
 use axum::extract::DefaultBodyLimit;
 use axum::response::IntoResponse;
 use axum::routing::get;
+use sqlx::PgPool;
 use tokio::net::TcpListener;
 use tower::ServiceBuilder;
 use tower_http::limit::RequestBodyLimitLayer;
 use tower_http::trace::{DefaultOnResponse, TraceLayer};
 use tracing::{Level, info, warn};
-use utoipa::OpenApi;
 use utoipa::openapi::OpenApi as OpenApiDocument;
+use utoipa::openapi::security::{ApiKey, ApiKeyValue, SecurityScheme};
+use utoipa::{Modify, OpenApi};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
-use ws_core::{AppState, ModuleRegistry, Problem};
+use ws_core::{AppState, ModuleRegistry, Problem, SIGNATURE_SECURITY_SCHEME};
+use ws_identity::IdentityVerifier;
+use ws_protocol::identity::Audience;
 
 use crate::config::{Config, Limits};
 
@@ -56,9 +70,36 @@ const POOL_CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
         license(name = "AGPL-3.0-only", identifier = "AGPL-3.0-only"),
     ),
     components(schemas(Problem)),
-    tags((name = "health", description = "Liveness and readiness probes.")),
+    modifiers(&SignatureScheme),
+    tags(
+        (name = "health", description = "Liveness and readiness probes."),
+        (
+            name = "identity",
+            description = "Accounts, device keys and revocations. See docs/protocol/identity.md.",
+        ),
+    ),
 )]
 struct ApiDoc;
+
+/// Adds the security scheme that routes taking a signed request name.
+struct SignatureScheme;
+
+impl Modify for SignatureScheme {
+    fn modify(&self, openapi: &mut OpenApiDocument) {
+        let components = openapi.components.get_or_insert_with(Default::default);
+        components.add_security_scheme(
+            SIGNATURE_SECURITY_SCHEME,
+            SecurityScheme::ApiKey(ApiKey::Header(ApiKeyValue::with_description(
+                "Whitespace-Signature",
+                "A request signed by a device key, as section 10 of docs/protocol/identity.md \
+                 defines: base64url without padding of the signature block. The signature \
+                 covers the method, the path, the canonical query, the BLAKE3 hash of the body, \
+                 the account, the key id, the time, a nonce and the hub's audience. A refused \
+                 signature gets 401 with a problem whose code says why.",
+            ))),
+        );
+    }
+}
 
 /// The path of the OpenAPI document.
 const OPENAPI_PATH: &str = "/openapi.json";
@@ -108,6 +149,12 @@ pub fn openapi_json(
     let mut json = openapi(registry)?.to_pretty_json()?;
     json.push('\n');
     Ok(json)
+}
+
+/// The state the routes share: the pool, and the identity module's
+/// verifier of signed requests for `audience`.
+pub fn state(pool: PgPool, audience: Audience) -> AppState {
+    AppState::new(pool).with_request_verifier(IdentityVerifier::new(audience))
 }
 
 /// Builds the complete HTTP application.
@@ -237,7 +284,11 @@ pub async fn run(config: Config) -> Result<(), RunError> {
     let listener = TcpListener::bind(config.addr).await?;
     info!(addr = %listener.local_addr()?, "listening");
 
-    let app = app(&registry, AppState::new(pool.clone()), config.limits)?;
+    let app = app(
+        &registry,
+        state(pool.clone(), config.audience),
+        config.limits,
+    )?;
     let server = axum::serve(listener, app)
         .with_graceful_shutdown(shutdown.clone().cancelled_owned())
         .into_future();

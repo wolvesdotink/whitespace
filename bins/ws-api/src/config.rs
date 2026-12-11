@@ -4,6 +4,7 @@
 //!
 //! | Variable | Default | Meaning |
 //! |---|---|---|
+//! | `WS_API_AUDIENCE` | required | The audience of signed requests: the key id of the hub root key, 64 lowercase hex digits |
 //! | `WS_API_ADDR` | `127.0.0.1:8080` | Socket address to listen on |
 //! | `WS_API_BODY_LIMIT_BYTES` | 1048576 (1 MiB) | Largest request body, 1 to 1073741824. See [`Limits::body_limit`] |
 //! | `WS_API_REQUEST_TIMEOUT_SECS` | 30 | Time limit per request, 1 to 3600 |
@@ -13,6 +14,7 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use ws_app::config::{CommonConfig, ConfigError, Vars};
+use ws_protocol::identity::Audience;
 
 /// Limits applied to every request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,6 +49,11 @@ impl Default for Limits {
 pub struct Config {
     /// The settings shared with the worker.
     pub common: CommonConfig,
+    /// `WS_API_AUDIENCE`: the audience that signed requests must name, the
+    /// key id of the hub root key (section 10.2 of
+    /// `docs/protocol/identity.md`). Required. The hub's own keys do not
+    /// exist yet, so the key id is configured rather than computed.
+    pub audience: Audience,
     /// `WS_API_ADDR`: the address to listen on. Port 0 picks a free port.
     pub addr: SocketAddr,
     /// `WS_API_BODY_LIMIT_BYTES` and `WS_API_REQUEST_TIMEOUT_SECS`.
@@ -74,6 +81,7 @@ impl Config {
         };
         Ok(Self {
             common: CommonConfig::from_vars(vars)?,
+            audience: audience(vars)?,
             addr: vars.parse("WS_API_ADDR", Self::DEFAULT_ADDR, |value| {
                 value
                     .parse()
@@ -95,6 +103,25 @@ impl Config {
     }
 }
 
+const AUDIENCE: &str = "WS_API_AUDIENCE";
+
+/// Reads `WS_API_AUDIENCE`, which has no default: a hub that guessed its
+/// audience would refuse every signed request, or accept requests meant
+/// for another service.
+fn audience(vars: &Vars<'_>) -> Result<Audience, ConfigError> {
+    let value = vars.get(AUDIENCE).ok_or_else(|| ConfigError {
+        var: AUDIENCE,
+        reason: "is not set. Set it to the key id of the hub root key, 64 lowercase hex digits"
+            .to_owned(),
+    })?;
+    ws_identity::parse_key_id(&value)
+        .map(|key_id| Audience::from_bytes(*key_id.as_bytes()))
+        .ok_or_else(|| ConfigError {
+            var: AUDIENCE,
+            reason: format!("{value:?} is not a key id: use 64 lowercase hex digits"),
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
@@ -104,9 +131,12 @@ mod tests {
     // Written in pieces so the secret scanner in CI does not take this made-up
     // URL for a credential.
     const URL: &str = concat!("postgres://app:", "hunter2", "@db.internal/whitespace");
+    const KEY_ID: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
+    /// Parses `pairs` plus an audience, unless `pairs` sets one.
     fn parse(pairs: &[(&str, &str)]) -> Result<Config, ConfigError> {
-        let map: HashMap<&str, &str> = pairs.iter().copied().collect();
+        let mut map: HashMap<&str, &str> = HashMap::from([(AUDIENCE, KEY_ID)]);
+        map.extend(pairs.iter().copied());
         Config::from_vars(&Vars::new(|name| map.get(name).map(|v| (*v).to_owned())))
     }
 
@@ -118,7 +148,34 @@ mod tests {
         assert_eq!(config.limits.request_timeout, Duration::from_secs(30));
         assert_eq!(config.shutdown_timeout, Duration::from_secs(20));
         assert_eq!(config.common.pool_size, 10);
+        assert_eq!(config.audience.as_bytes()[..2], [0x01, 0x23]);
         Ok(())
+    }
+
+    #[test]
+    fn requires_a_valid_audience() {
+        let message = |value: &str| {
+            parse(&[("DATABASE_URL", URL), (AUDIENCE, value)])
+                .err()
+                .map(|err| err.to_string())
+        };
+        assert_eq!(
+            message("").as_deref(),
+            Some(
+                "WS_API_AUDIENCE: is not set. Set it to the key id of the hub root key, \
+                 64 lowercase hex digits"
+            )
+        );
+        let upper = KEY_ID.to_uppercase();
+        let short = &KEY_ID[..62];
+        for bad in [upper.as_str(), short, "hub", &format!("{KEY_ID}00")] {
+            assert_eq!(
+                message(bad),
+                Some(format!(
+                    "WS_API_AUDIENCE: {bad:?} is not a key id: use 64 lowercase hex digits"
+                )),
+            );
+        }
     }
 
     #[test]

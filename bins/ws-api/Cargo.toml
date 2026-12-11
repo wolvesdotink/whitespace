@@ -23,12 +23,16 @@ utoipa-axum.workspace = true
 uuid.workspace = true
 ws-app.workspace = true
 ws-core.workspace = true
+ws-identity.workspace = true
+ws-protocol.workspace = true
 
 [dev-dependencies]
+base64.workspace = true
 futures-util.workspace = true
 # sqlx::test needs "migrate" even with `migrations = false`. Tests only.
 sqlx = { workspace = true, features = ["macros", "migrate"] }
 tower = { workspace = true, features = ["util"] }
+ws-crypto = { path = "../../crates/ws-crypto" }
 
 [lints]
 workspace = true

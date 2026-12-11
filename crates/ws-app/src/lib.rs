@@ -40,14 +40,12 @@ const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(5);
 /// Fails only on a programming mistake in a module, such as a duplicate
 /// name or a malformed migration list, so callers treat an error as fatal.
 pub fn registry() -> Result<ModuleRegistry, ws_core::Error> {
-    #[allow(unused_mut)] // Mutated as soon as the first module exists.
     let mut registry = ModuleRegistry::new();
 
     // Register each feature module here, one `register` call per module.
     // Registration order is the order in which migrations run, so append
-    // new modules at the end and never reorder existing ones. For example:
-    //
-    //     registry.register(ws_posts::Posts::new())?;
+    // new modules at the end and never reorder existing ones.
+    registry.register(ws_identity::Identity::new())?;
 
     Ok(registry)
 }
