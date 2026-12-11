@@ -86,11 +86,16 @@ export interface SignatureInput {
   readonly method: string;
   /**
    * The path as sent: the request target up to the first `?`, with the base
-   * URL's path in front and path parameters percent-encoded. Not decoded and
-   * not normalised.
+   * URL's path in front and path parameters percent-encoded. It has only RFC
+   * 3986 unreserved characters, `/` and `%XX` escapes with upper-case hex.
+   * Not decoded and not normalised.
    */
   readonly path: string;
-  /** The request target after the first `?`, without the `?`, as sent. Empty if there is none. */
+  /**
+   * The request target after the first `?`, without the `?`, as sent. Empty if
+   * there is none. Names and values are encoded as path parameters are, so a
+   * space is `%20`.
+   */
   readonly rawQuery: string;
   /**
    * The body bytes as sent. Empty for a request without a body. This is a

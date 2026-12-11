@@ -15,6 +15,8 @@ jest.mock("../src/generated/operations", () => {
       "/test/search": { get: { signed: true, success: { "200": "json" } } },
       "/test/empty": { delete: { signed: true, success: { "204": "none" } } },
       "/test/dots/../x": { get: { signed: true, success: { "200": "json" } } },
+      "/test/dots/%2E%2E/x": { get: { signed: true, success: { "200": "json" } } },
+      "/test/a|b": { get: { signed: true, success: { "200": "json" } } },
     },
   };
 });
@@ -35,7 +37,7 @@ describe("operations the spec does not have yet", () => {
     });
 
     const sentUrl = new URL(sent[0]?.url ?? "");
-    expect(inputs[0]?.rawQuery).toBe("q=a+b%2Bc&tag=x&tag=%C3%BC");
+    expect(inputs[0]?.rawQuery).toBe("q=a%20b%2Bc&tag=x&tag=%C3%BC");
     expect(sentUrl.search).toBe(`?${inputs[0]?.rawQuery}`);
     expect(inputs[0]?.path).toBe("/test/search");
   });
@@ -52,14 +54,19 @@ describe("operations the spec does not have yet", () => {
     expect(text).not.toHaveBeenCalled();
   });
 
-  test("a path that the URL parser would change is not signed or sent", async () => {
+  test.each([
+    ["a dot segment", "/test/dots/../x", "path_not_wire_safe"],
+    ["a character outside the wire-safe form", "/test/a|b", "path_not_wire_safe"],
+    // `%2E%2E` is wire-safe, but the URL parser reads it as `..`.
+    ["an escaped dot segment", "/test/dots/%2E%2E/x", "path_changed"],
+  ])("a path of the spec with %s is not signed or sent", async (_, path, reason) => {
     const { fetch } = fakeFetch(() => json(200, {}));
     const { signer } = recordingSigner();
     const client = createApiClient({ baseUrl, fetch, signer });
 
-    const result = await (client.get as unknown as Untyped)("/test/dots/../x");
+    const result = await (client.get as unknown as Untyped)(path);
 
-    expect(result.error).toMatchObject({ kind: "request", reason: "path_changed" });
+    expect(result.error).toMatchObject({ kind: "request", reason });
     expect(signer).not.toHaveBeenCalled();
     expect(fetch).not.toHaveBeenCalled();
   });

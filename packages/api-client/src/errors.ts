@@ -319,9 +319,16 @@ export type RequestErrorReason =
   | "invalid_options"
   /** The body cannot be serialised as JSON. */
   | "invalid_body"
-  /** A path parameter is missing, empty, `.` or `..`. */
+  /** A path parameter is missing, empty, `.`, `..`, or has no UTF-8 form. */
   | "invalid_path_parameter"
-  /** The URL parser changed the path, so the path sent would not be the path built. */
+  /** A query name or value has no UTF-8 form, such as a lone surrogate. */
+  | "invalid_query_parameter"
+  /** The path of the spec has characters outside the wire-safe form. */
+  | "path_not_wire_safe"
+  /**
+   * The URL parser changed the path or the query, or left them outside the
+   * wire-safe form, so what is sent would not be what was built.
+   */
   | "path_changed";
 
 /** The client could not build the request. Nothing was signed or sent. */

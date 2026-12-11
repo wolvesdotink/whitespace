@@ -54,11 +54,26 @@ The signer picks the account and the key id, reads its clock, draws a new nonce,
 What the client promises the signer:
 
 - It serialises the body once. The signer gets a copy of exactly the bytes that are sent.
-- The path and the raw query are what the URL parser made of the request target, and the request is sent with exactly that URL. If the parser would change the path the client built, for example a `..` segment, the request is refused before signing.
+- The path and the raw query are in the wire-safe form described below, they are what the URL parser made of the request target, and the request is sent with exactly that URL.
 - It calls the signer once per call, right before sending. It never resends a signed request: a retry needs a new nonce and is the caller's decision.
 - A signed operation without a signer fails with `kind: "signature"`, `reason: "missing_signer"`, and nothing is sent. An unsigned operation never calls the signer and never sends the header.
 - A signed request asks `fetch` not to follow redirects, with `redirect: "manual"`. `fetch` keeps custom headers when it follows a redirect, also to another origin, so the signature could reach a server it was not meant for. A redirect comes back as `kind: "redirect"` with `followed: false`. This only works with a transport that honours `redirect: "manual"`: see the platform notes.
 - If the response shows that the transport followed a redirect anyway, because `response.redirected` is true or `response.url` is not the URL requested, the call fails with `kind: "redirect"` and `followed: true`. This detects the leak after the fact. It does not prevent it: the signed request has already reached the other place.
+
+## The wire-safe form
+
+The signer signs the path and the query as the client builds them, and the hub checks the signature against the bytes it receives. So the transport must send the URL without changing a byte. The JavaScript `URL` class and the transports do not agree on which characters to escape. Node's `URL` and `whatwg-url-minimum` 0.2.0, which Expo installs as the global `URL` (`node_modules/expo/src/winter/url.ts`), keep `|` and `'` in a path as they are. OkHttp, which Expo's fetch uses on Android, escapes `|`, `^`, `` ` ``, `{`, `}` and a space in a path segment (its `PATH_SEGMENT_ENCODE_SET`, read from the bytecode of OkHttp 5.3.2 in the local Gradle cache). A path signed as `/api|v1/profiles/me` would be sent as `/api%7Cv1/profiles/me` and fail with `bad_signature`.
+
+So the client signs and sends only URLs in one form that neither side rewrites:
+
+- The path is segments separated by `/`. Each segment is RFC 3986 unreserved characters (`A-Z a-z 0-9 - . _ ~`) and `%XX` escapes with upper-case hex. No segment is empty, `.` or `..`.
+- A path parameter is percent-encoded byte by byte from its UTF-8 form, everything but the unreserved characters, `! * ' ( )` included, which `encodeURIComponent` leaves alone. An empty value, `.`, `..` or a lone surrogate gives `invalid_path_parameter`.
+- The query is `name=value` pairs joined with `&`. Names and values are encoded the same way, so a space is `%20`, never `+`. A lone surrogate gives `invalid_query_parameter`. A `null` or `undefined` value is left out, and an array gives one pair per item.
+- `createApiClient` throws a `TypeError` if `baseUrl` has user info, a query or a fragment, or if its path, as the URL parser gives it, is not in this form after one trailing `/` is dropped. So `https://hub.example/api|v1` and `https://hub.example/api%7cv1` (lower-case hex) are refused. A character the parser escapes itself, such as a space or `^`, is accepted in its escaped form.
+- A path of the spec with characters outside the form gives `path_not_wire_safe`.
+- After it builds the URL and before it signs, the client checks that the path and query of the parsed URL are in the form and equal what it built. Otherwise, for example for a `%2E%2E` segment that the parser reads as `..`, the call fails with `path_changed`. Nothing is signed or sent.
+
+The transports were checked as far as their sources in `node_modules` and the Gradle cache go. The OkHttp in the Gradle cache is 5.3.2. React Native 0.88 names OkHttp 4.9.2 in `gradle/libs.versions.toml`, and the version the app resolves at build time was not checked. This README relies on 4.9.2 escaping the same characters.
 
 ## Errors
 

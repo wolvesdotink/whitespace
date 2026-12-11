@@ -29,7 +29,9 @@ export interface ApiClientConfig {
   /**
    * The hub's base URL, such as `https://hub.example` or
    * `https://hub.example/api`. Its path is put in front of every path of the
-   * spec. It must be http or https and have no query, fragment or user info.
+   * spec. It must be http or https and have no query, fragment or user info,
+   * and its path must be in the wire-safe form: segments of RFC 3986
+   * unreserved characters and `%XX` escapes with upper-case hex.
    */
   readonly baseUrl: string;
   /** Defaults to the global `fetch`, looked up at each call. */
@@ -80,6 +82,48 @@ function failure(error: ApiError): ApiFailure {
   return { ok: false, error };
 }
 
+// The wire-safe form of a request target. Every byte of a path segment, a
+// query name and a query value is an RFC 3986 unreserved character or part of
+// a `%XX` escape with upper-case hex. The JavaScript URL parser keeps such a
+// target as it is, and no supported transport re-encodes it, so the bytes the
+// signer signs are the bytes on the wire. Characters such as `|`, `^` or `'`
+// are left alone by the URL parser but encoded by OkHttp, so they never
+// appear unescaped.
+const wireComponent = "(?:[A-Za-z0-9._~-]|%[0-9A-F]{2})";
+const wirePathPattern = new RegExp(`^(?:/${wireComponent}+)+$`);
+const wirePair = `${wireComponent}*=${wireComponent}*`;
+const wireQueryPattern = new RegExp(`^(?:${wirePair}(?:&${wirePair})*)?$`);
+
+/** Whether a path is in the wire-safe form, with no `.` or `..` segment. */
+function isWirePath(path: string): boolean {
+  return (
+    wirePathPattern.test(path) &&
+    path
+      .split("/")
+      .slice(1)
+      .every((segment) => segment !== "." && segment !== "..")
+  );
+}
+
+/**
+ * Percent-encodes the UTF-8 bytes of a string, everything but the unreserved
+ * characters, with upper-case hex. `encodeURIComponent` leaves `! ' ( ) *`
+ * alone, so they are encoded here. Returns undefined for a lone surrogate,
+ * which has no UTF-8 form.
+ */
+function wireEncode(text: string): string | undefined {
+  let encoded: string;
+  try {
+    encoded = encodeURIComponent(text);
+  } catch {
+    return undefined;
+  }
+  return encoded.replace(
+    /[!'()*]/g,
+    (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
+}
+
 function parseBaseUrl(baseUrl: string): { origin: string; path: string } {
   let url: URL;
   try {
@@ -93,7 +137,15 @@ function parseBaseUrl(baseUrl: string): { origin: string; path: string } {
   if (url.search !== "" || url.hash !== "" || url.username !== "" || url.password !== "") {
     throw new TypeError("baseUrl must not have a query, a fragment or user info.");
   }
-  return { origin: url.origin, path: url.pathname.replace(/\/+$/, "") };
+  // One trailing slash is dropped, so `https://hub.example/` and
+  // `https://hub.example/api/` work. What is left must be wire-safe.
+  const path = url.pathname.endsWith("/") ? url.pathname.slice(0, -1) : url.pathname;
+  if (path !== "" && !isWirePath(path)) {
+    throw new TypeError(
+      "baseUrl must have a path of unreserved characters and upper-case %XX escapes.",
+    );
+  }
+  return { origin: url.origin, path };
 }
 
 /**
@@ -117,26 +169,35 @@ function fillPath(
       ok = false;
       return "";
     }
-    try {
-      return encodeURIComponent(text);
-    } catch {
-      // A lone surrogate has no UTF-8 form.
+    const encoded = wireEncode(text);
+    if (encoded === undefined) {
       ok = false;
       return "";
     }
+    return encoded;
   });
   return ok ? filled : undefined;
 }
 
-/** Builds the query string. It reads each member and each value once. */
-function buildQuery(query: Record<string, unknown> | undefined): string {
-  const params = new URLSearchParams();
+/**
+ * Builds the query string in the wire-safe form: each name and value
+ * percent-encoded as a path parameter is, a space as `%20`, pairs joined with
+ * `=` and `&`. It reads each member and each value once. Returns undefined if
+ * a name or value has no UTF-8 form.
+ */
+function buildQuery(query: Record<string, unknown> | undefined): string | undefined {
+  const pairs: string[] = [];
   for (const [name, value] of Object.entries(query ?? {})) {
+    const encodedName = wireEncode(name);
+    if (encodedName === undefined) return undefined;
     for (const item of Array.isArray(value) ? value : [value]) {
-      if (item !== undefined && item !== null) params.append(name, String(item));
+      if (item === undefined || item === null) continue;
+      const encodedValue = wireEncode(String(item));
+      if (encodedValue === undefined) return undefined;
+      pairs.push(`${encodedName}=${encodedValue}`);
     }
   }
-  return params.toString();
+  return pairs.join("&");
 }
 
 function mediaType(headers: Headers): string {
@@ -196,12 +257,24 @@ function prepare(
   const filled = fillPath(template, pathValues);
   if (filled === undefined) return new ApiRequestError("invalid_path_parameter");
   const path = base.path + filled;
+  // The base path and the parameters are wire-safe, so only a path of the
+  // spec with other characters fails here.
+  if (!isWirePath(path)) return new ApiRequestError("path_not_wire_safe");
   const query = buildQuery(queryValues);
+  if (query === undefined) return new ApiRequestError("invalid_query_parameter");
   const url = new URL(query === "" ? path : `${path}?${query}`, base.origin);
   // The signer signs what the URL parser made of the target, and fetch sends
-  // exactly that. If the parser changed the path, the request would not go
-  // where the caller asked, so it is not sent at all.
-  if (url.pathname !== path || url.search.slice(1) !== query) {
+  // exactly that. The parsed path and query must be wire-safe and equal what
+  // was built: otherwise the parser changed them, the request would not go
+  // where the caller asked, and it is not sent at all.
+  const parsedQuery = url.search.slice(1);
+  if (
+    !isWirePath(url.pathname) ||
+    !wireQueryPattern.test(parsedQuery) ||
+    url.pathname !== path ||
+    parsedQuery !== query ||
+    url.hash !== ""
+  ) {
     return new ApiRequestError("path_changed");
   }
 
