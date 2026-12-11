@@ -46,6 +46,14 @@ where
     /// Restart recovery. Run it once at start; uploads, leases and
     /// downloads are refused until it succeeded.
     ///
+    /// Recovery runs one pass at a time for a provider and its clones, and
+    /// succeeds at most once. A call that comes while a pass runs waits
+    /// for it, also when the caller of that pass is gone. A call after a
+    /// pass succeeded returns that pass's report and does nothing else,
+    /// so no pass ever runs next to the uploads that a finished pass let
+    /// in. A call after a failed pass runs a new pass. A restart is a new
+    /// [`Provider`].
+    ///
     /// Run it only while no process of this provider runs an upload.
     /// Step 1 below deletes every reserved record in the state store, also
     /// the record of an upload another process is staging right now, and
@@ -76,20 +84,37 @@ where
     ///
     /// # Errors
     ///
-    /// [`ProviderError::Storage`] if storage fails. Recovery can run again.
+    /// [`ProviderError::Storage`] if storage fails. The next call runs a
+    /// new pass.
     ///
     /// First it releases the reservations of dropped uploads, see
     /// [`Upload`](crate::Upload). Recovery runs in a task of its own,
     /// which finishes even if this future is dropped.
     pub async fn recover(&self) -> Result<RecoveryReport, ProviderError> {
         self.detached(|p| async move {
+            // Held inside the task for the whole pass, so a dropped caller
+            // does not let another pass start next to this one.
+            let recovery = &p.inner.recovery;
+            let mut done = match recovery.try_lock() {
+                Ok(done) => done,
+                Err(_) => {
+                    hook!(p.inner.hooks, RecoveryWaits);
+                    recovery.lock().await
+                }
+            };
+            if let Some(report) = *done {
+                return Ok(report);
+            }
             p.drain().await;
-            p.recover_now().await
+            let report = p.recover_now().await?;
+            *done = Some(report);
+            Ok(report)
         })
         .await?
     }
 
     async fn recover_now(&self) -> Result<RecoveryReport, ProviderError> {
+        hook!(self.inner.hooks, RecoveryStarted);
         let mut report = RecoveryReport::default();
         let state = &self.inner.state;
         let backend = &self.inner.backend;

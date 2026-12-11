@@ -636,3 +636,63 @@ async fn step_two_for_a_removed_record_attaches_nothing(pool: PgPool) {
         0
     );
 }
+
+#[sqlx::test(migrations = false)]
+async fn a_recovery_whose_caller_is_gone_runs_alone_and_once(pool: PgPool) {
+    let f = Hooked::new(pool).await;
+    // A reservation is left from before the restart.
+    let old = object(93, 3000);
+    crash_upload(&f, HookPoint::Reserved, &f.grant(&old), &old).await;
+
+    let p = f.restart().await;
+    let started = Pause::install(&f.hooks, HookPoint::RecoveryStarted, 1);
+    let waits = Arc::new(tokio::sync::Notify::new());
+    let w = Arc::clone(&waits);
+    f.hooks.set(HookPoint::RecoveryWaits, move || {
+        let w = Arc::clone(&w);
+        async move {
+            w.notify_one();
+            crate::hooks::HookAction::Continue
+        }
+    });
+    // Pass A starts and is held. Its caller goes away.
+    let p1 = p.clone();
+    let first = tokio::spawn(async move { p1.recover().await });
+    started.reached(1).await;
+    first.abort();
+    assert!(join_err(first).await.is_cancelled());
+
+    // A second call waits for pass A instead of running next to it.
+    let p2 = p.clone();
+    let mut second = tokio::spawn(async move { p2.recover().await });
+    tokio::select! {
+        biased;
+        () = waits.notified() => {}
+        report = &mut second => panic!("a second pass ran while the first was held: {report:?}"),
+    }
+    started.release(1);
+    let report = join(second).await.unwrap();
+    // The report of pass A.
+    assert_eq!(report.reservations_dropped, 1);
+
+    // The provider takes uploads now. A later call returns the same
+    // report and leaves the new reservation alone.
+    let bytes = object(94, 3000);
+    let grant = f.grant(&bytes);
+    let mut upload = p.start_upload(&grant, None).await.unwrap();
+    assert_eq!(p.recover().await.unwrap(), report);
+    assert_eq!(f.record_state(&grant).await.as_deref(), Some("reserved"));
+    upload.write(&bytes).await.unwrap();
+    assert!(upload.finish().await.unwrap().attached);
+    assert_eq!(read(&p, ContentId::of(&bytes), None).await.unwrap(), bytes);
+}
+
+/// Awaits a task that is expected to fail, with the wait limit.
+async fn join_err<T: std::fmt::Debug>(
+    handle: tokio::task::JoinHandle<T>,
+) -> tokio::task::JoinError {
+    tokio::time::timeout(WAIT_LIMIT, handle)
+        .await
+        .expect("task did not finish")
+        .expect_err("task succeeded")
+}

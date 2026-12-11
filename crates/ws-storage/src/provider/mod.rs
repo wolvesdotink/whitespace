@@ -74,6 +74,9 @@ struct Inner<B, S, K, C> {
     keys: K,
     clock: C,
     recovered: AtomicBool,
+    /// Held while a recovery pass runs. Holds the report of the pass that
+    /// succeeded, once one has.
+    recovery: tokio::sync::Mutex<Option<RecoveryReport>>,
     /// Reservations of dropped uploads, still to release.
     abandoned: Mutex<Vec<Held>>,
     /// Held while a drain runs, so that an operation that drains waits for
@@ -118,6 +121,7 @@ where
                 keys,
                 clock,
                 recovered: AtomicBool::new(false),
+                recovery: tokio::sync::Mutex::new(None),
                 abandoned: Mutex::new(Vec::new()),
                 draining: tokio::sync::Mutex::new(()),
                 #[cfg(test)]
@@ -144,6 +148,7 @@ where
                 keys,
                 clock,
                 recovered: AtomicBool::new(false),
+                recovery: tokio::sync::Mutex::new(None),
                 abandoned: Mutex::new(Vec::new()),
                 draining: tokio::sync::Mutex::new(()),
                 hooks,

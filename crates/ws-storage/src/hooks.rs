@@ -81,6 +81,12 @@ mod imp {
         /// After step 2 and the deletion of a staged generation it did not
         /// attach, before success is reported.
         Settled,
+        /// A recovery pass holds the provider's recovery lock and has
+        /// started.
+        RecoveryStarted,
+        /// A call of `recover` found another pass running and is about to
+        /// wait for it. Only pauses.
+        RecoveryWaits,
         /// Restart recovery or record removal has verified the staged bytes
         /// of a pending record, or found them past the deadline, and has
         /// not yet attached or discarded them.
