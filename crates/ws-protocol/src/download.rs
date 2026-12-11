@@ -20,6 +20,9 @@ pub struct ObjectVerifier {
     size: u64,
     received: u64,
     hasher: ContentHasher,
+    /// The first error `update` returned. Once set, `update` and `finish`
+    /// return it and accept nothing more.
+    failed: Option<Error>,
 }
 
 impl ObjectVerifier {
@@ -30,6 +33,7 @@ impl ObjectVerifier {
             size,
             received: 0,
             hasher: ContentHasher::new(),
+            failed: None,
         }
     }
 
@@ -43,14 +47,20 @@ impl ObjectVerifier {
     /// # Errors
     ///
     /// [`Error::SizeMismatch`] once the total is above the declared size.
-    /// The verifier is then useless: drop it and the bytes.
+    /// The failure is final: every later `update` and [`finish`](Self::finish)
+    /// returns the same error. Drop the verifier and the bytes.
     pub fn update(&mut self, data: &[u8]) -> Result<(), Error> {
-        let len = u64::try_from(data.len()).map_err(|_| Error::SizeMismatch)?;
-        let total = self
-            .received
-            .checked_add(len)
-            .filter(|total| *total <= self.size)
-            .ok_or(Error::SizeMismatch)?;
+        if let Some(error) = self.failed {
+            return Err(error);
+        }
+        let total = u64::try_from(data.len())
+            .ok()
+            .and_then(|len| self.received.checked_add(len))
+            .filter(|total| *total <= self.size);
+        let Some(total) = total else {
+            self.failed = Some(Error::SizeMismatch);
+            return Err(Error::SizeMismatch);
+        };
         self.received = total;
         self.hasher.update(data);
         Ok(())
@@ -66,9 +76,13 @@ impl ObjectVerifier {
     ///
     /// # Errors
     ///
-    /// [`Error::SizeMismatch`] if fewer bytes arrived than declared, and
-    /// [`Error::HashMismatch`] if the hash differs.
+    /// The error of an earlier failed [`update`](Self::update), if any.
+    /// Otherwise [`Error::SizeMismatch`] if fewer bytes arrived than
+    /// declared, and [`Error::HashMismatch`] if the hash differs.
     pub fn finish(self) -> Result<(), Error> {
+        if let Some(error) = self.failed {
+            return Err(error);
+        }
         if self.received != self.size {
             return Err(Error::SizeMismatch);
         }
@@ -134,6 +148,28 @@ mod tests {
         verifier.update(b"ab").unwrap();
         assert_eq!(verifier.update(b"cd"), Err(Error::SizeMismatch));
         assert_eq!(verifier.received(), 2);
+    }
+
+    #[test]
+    fn extra_bytes_after_the_whole_object_fail_finish() {
+        let data = b"abc";
+        let mut verifier = ObjectVerifier::new(ContentId::of(data), 3);
+        verifier.update(data).unwrap();
+        assert_eq!(verifier.update(b"d"), Err(Error::SizeMismatch));
+        assert_eq!(verifier.finish(), Err(Error::SizeMismatch));
+    }
+
+    #[test]
+    fn a_failed_update_keeps_failing() {
+        let data = b"abc";
+        let mut verifier = ObjectVerifier::new(ContentId::of(data), 3);
+        verifier.update(b"ab").unwrap();
+        assert_eq!(verifier.update(b"cd"), Err(Error::SizeMismatch));
+        // The rest of the object would now fit, but the verifier stays failed.
+        assert_eq!(verifier.update(b"c"), Err(Error::SizeMismatch));
+        assert_eq!(verifier.update(b""), Err(Error::SizeMismatch));
+        assert_eq!(verifier.received(), 2);
+        assert_eq!(verifier.finish(), Err(Error::SizeMismatch));
     }
 
     #[test]
