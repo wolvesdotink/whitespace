@@ -23,6 +23,7 @@ crates/       Rust library crates
   ws-crypto   ML-KEM, ML-DSA, XChaCha20-Poly1305 and BLAKE3, the only code that touches algorithms
   ws-mls      Spike: MLS with the pure post-quantum suite through OpenMLS
   ws-protocol Storage and identity protocol formats: manifests, grants, leases, device certificates, signed requests
+  ws-storage  Storage provider side of the storage protocol: uploads under grants, leases, expiry and restart recovery
   modules/    Feature modules, one crate each. No module depends on another
     identity  Accounts, device keys, revocations and the check of signed requests
     profiles  The public face of an account: handle, display name and bio
@@ -238,6 +239,12 @@ The profiles module in `crates/modules/profiles` keeps the public face of an acc
 | `GET /profiles/by-account/{account}` | no | Returns a profile by account id |
 
 A handle is ASCII: `a` to `z`, digits, `_` and `.`, 3 to 30 characters. When an account changes its handle or deletes its profile, the old handle stays held for that account for 30 days, and a handle changes at most once per 14 days. A public lookup of a held handle answers 404, exactly like a handle never used. A profile has no counts of any kind. Errors are problem details with a `code` member and, for a field, a `pointer` member such as `/handle`. The module docs (`cargo doc -p ws-profiles --open`) and `crates/modules/profiles/README.md` give the rules and the reasons for each choice.
+
+## Storage provider
+
+The crate `crates/ws-storage` is the provider side of the storage protocol in `docs/protocol/storage.md`. It takes uploads under grants the hub signed, keeps each object as long as its leases and the upload hold say, serves the bytes by content id, and deletes them afterwards. It keeps its state in the Postgres schema `storage` and the bytes in a directory. It has no HTTP yet: the hosted hub and the self-hostable `ws-node` will wrap it.
+
+One directory belongs to one provider process, and opening a directory that another process holds fails. A provider runs restart recovery once at start and refuses uploads, leases and downloads until it succeeded. The crate docs (`cargo doc -p ws-storage --open`) list the operations, the locks and the invariants the code keeps when a request is dropped half way.
 
 ## Licence
 
