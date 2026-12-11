@@ -198,8 +198,8 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
           rawQuery: url.search.slice(1),
           body: body === undefined ? new Uint8Array(0) : body.slice(),
         });
-      } catch (error) {
-        return failure(new ApiSignatureError("signer_failed", error));
+      } catch {
+        return failure(new ApiSignatureError("signer_failed"));
       }
       if (
         typeof value !== "string" ||
@@ -231,12 +231,12 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
     try {
       response = await fetchFunction(url.href, init);
     } catch (error) {
-      return failure(new ApiNetworkError(isAbort(error, options.signal), error));
+      return failure(new ApiNetworkError(isAbort(error, options.signal)));
     }
 
     const status = response.status;
     if (signed && (response.type === "opaqueredirect" || (status >= 300 && status < 400))) {
-      return failure(new ApiRedirectError(status));
+      return failure(new ApiRedirectError(status, false));
     }
 
     let text: string | undefined;
@@ -245,7 +245,7 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
         text = await response.text();
         return undefined;
       } catch (error) {
-        return new ApiNetworkError(isAbort(error, options.signal), error);
+        return new ApiNetworkError(isAbort(error, options.signal));
       }
     };
 
@@ -262,8 +262,8 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
       if (readError !== undefined) return failure(readError);
       try {
         return { ok: true, status, data: JSON.parse(text ?? ""), headers: response.headers };
-      } catch (error) {
-        return failure(new ApiResponseError(status, "invalid_json", response.headers, error));
+      } catch {
+        return failure(new ApiResponseError(status, "invalid_json", response.headers));
       }
     }
 
@@ -275,8 +275,8 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
     let parsed: unknown;
     try {
       parsed = JSON.parse(text ?? "");
-    } catch (error) {
-      return failure(new ApiResponseError(status, "invalid_json", response.headers, error));
+    } catch {
+      return failure(new ApiResponseError(status, "invalid_json", response.headers));
     }
     const problem = parseProblem(status, parsed, response.headers);
     return failure(problem ?? new ApiResponseError(status, "invalid_problem", response.headers));

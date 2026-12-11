@@ -170,7 +170,7 @@ describe("signed requests", () => {
       kind: "signature",
       reason: "signer_failed",
     });
-    expect(!result.ok && result.error.cause).toBe(cause);
+    expect(!result.ok && "cause" in result.error).toBe(false);
     expect(fetch).not.toHaveBeenCalled();
   });
 

@@ -108,14 +108,81 @@ describe("responses", () => {
     expect((error.extensions as { polluted?: unknown }).polluted).toBeUndefined();
   });
 
+  test("a problem with a status member of the wrong type keeps its code", async () => {
+    const result = await reserve(
+      () =>
+        new Response('{"title":"Bad Request","status":"400","code":"expired"}', {
+          status: 400,
+          headers: { "Content-Type": "application/problem+json" },
+        }),
+    );
+
+    expect(errorOf(result)).toMatchObject({ kind: "problem", status: 400, code: "expired" });
+  });
+
+  test("a problem without a title is still a problem", async () => {
+    const result = await reserve(() => problem(401, { status: 401, code: "expired" }));
+
+    expect(errorOf(result)).toMatchObject({
+      kind: "problem",
+      status: 401,
+      title: null,
+      code: "expired",
+    });
+  });
+
+  test("each member of the wrong type is ignored on its own", async () => {
+    const result = await reserve(() =>
+      problem(422, {
+        type: 7,
+        title: ["Unprocessable"],
+        status: { value: 422 },
+        detail: false,
+        instance: 1,
+        code: 7,
+        hint: "kept",
+      }),
+    );
+
+    expect(errorOf(result)).toMatchObject({
+      kind: "problem",
+      status: 422,
+      type: "about:blank",
+      title: null,
+      detail: null,
+      instance: null,
+      code: null,
+      extensions: { hint: "kept" },
+    });
+  });
+
+  test("each member of the right type is read although another one is wrong", async () => {
+    const result = await reserve(() =>
+      problem(409, {
+        type: "https://hub.example/problems/taken",
+        title: 7,
+        detail: "taken",
+        instance: "/identity/reservations",
+        code: "taken",
+      }),
+    );
+
+    expect(errorOf(result)).toMatchObject({
+      type: "https://hub.example/problems/taken",
+      title: null,
+      detail: "taken",
+      instance: "/identity/reservations",
+      code: "taken",
+    });
+  });
+
   test.each([
-    ["a code that is not a string", { title: "Bad Request", status: 400, code: 7 }],
-    ["no title", { status: 400, code: "malformed" }],
-    ["a status that is not an integer", { title: "Bad Request", status: "400" }],
     ["an array", [{ title: "Bad Request" }]],
+    ["an empty array", []],
     ["null", null],
     ["a string", "Bad Request"],
-  ])("a problem body with %s is an invalid problem", async (_, body) => {
+    ["a number", 400],
+  ])("a problem body that is %s is an invalid problem", async (_, body) => {
     const result = await reserve(() => problem(400, body));
 
     expect(errorOf(result)).toMatchObject({
@@ -194,13 +261,13 @@ describe("responses", () => {
     });
   });
 
-  test("a network failure", async () => {
-    const cause = new TypeError("fetch failed");
-    const result = await reserve(() => Promise.reject(cause));
+  test("a network failure keeps no cause", async () => {
+    const result = await reserve(() => Promise.reject(new TypeError("fetch failed")));
 
     const error = errorOf(result);
     expect(error).toMatchObject({ kind: "network", aborted: false, name: "ApiNetworkError" });
-    expect(error.cause).toBe(cause);
+    expect(error.cause).toBeUndefined();
+    expect("cause" in error).toBe(false);
   });
 
   test("an aborted call", async () => {
