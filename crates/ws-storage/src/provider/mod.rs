@@ -493,8 +493,11 @@ where
     /// The cleanup of section 10.4: tries to delete every generation on
     /// the list. A generation that fails stays on the list and does not
     /// stop the others: the pass goes on through every batch, paging by
-    /// generation id past the entries that stay. Returns how many it
-    /// deleted, and the first error, if any, after the whole pass.
+    /// generation id past the entries that stay. A listed generation that
+    /// is also attached keeps its bytes and counts as a failure,
+    /// [`StorageError::Corrupt`]: the state store breaks an invariant.
+    /// Returns how many it deleted, and the first error, if any, after the
+    /// whole pass.
     async fn cleanup(&self) -> (usize, Result<(), StorageError>) {
         let mut deleted = 0;
         let mut first_error = None;
@@ -507,7 +510,14 @@ where
             for generation in &batch {
                 match self.delete_listed(*generation).await {
                     Ok(true) => deleted += 1,
-                    Ok(false) => {}
+                    // The entry came from the durable list, so the state
+                    // store holds a generation that is listed and attached
+                    // at once. Its bytes stay, and the pass fails.
+                    Ok(false) => {
+                        first_error.get_or_insert(StorageError::Corrupt(
+                            "a generation on the deletion list is attached",
+                        ));
+                    }
                     Err(error) => {
                         warn!(%error, %generation, "could not delete a listed generation; the cleanup retries");
                         first_error.get_or_insert(error);

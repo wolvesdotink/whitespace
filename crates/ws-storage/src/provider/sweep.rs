@@ -35,14 +35,17 @@ where
     /// object's end. Call this at least every few minutes.
     ///
     /// A generation whose bytes cannot be deleted stays on the list and
-    /// does not hold up the others; each sweep tries it again.
+    /// does not hold up the others; each sweep tries it again. So does a
+    /// generation on the list that is also attached, which the state store
+    /// should never hold: its bytes stay, and the sweep reports
+    /// [`StorageError::Corrupt`](crate::StorageError::Corrupt).
     ///
     /// # Errors
     ///
     /// [`ProviderError::Storage`] if storage fails. What finished before
     /// stays done. If only the deletion of some listed generations failed,
-    /// the sweep still runs every step and returns the first such error at
-    /// the end.
+    /// or some were attached, the sweep still runs every step and returns
+    /// the first such error at the end.
     ///
     /// First it releases the reservations of dropped uploads, see
     /// [`Upload`](crate::Upload). The sweep runs in a task of its own,

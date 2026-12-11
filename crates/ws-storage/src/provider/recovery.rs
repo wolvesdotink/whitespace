@@ -88,7 +88,10 @@ where
     ///
     /// A failure stops no step. A generation on the list whose bytes
     /// cannot be deleted, whichever step listed it, stays on the list, and
-    /// the step goes on with the others. Any other failure ends at most
+    /// the step goes on with the others. In step 3, a generation on the
+    /// list that is also attached, which the state store should never
+    /// hold, keeps its bytes and counts as a failure,
+    /// [`StorageError::Corrupt`]. Any other failure ends at most
     /// the step it happens in, and a failure to handle one pending record
     /// in step 2, or to check one file in step 3, ends only the work on
     /// that record or file. Every later step still runs. Then the pass
