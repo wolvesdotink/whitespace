@@ -934,13 +934,13 @@
           "social"
         ],
         "summary": "The accounts that follow you.",
-        "description": "Only the caller's own list: nobody can read who follows another\naccount. The order: newest follow first. A follow that ends and begins\nagain counts as new. Nothing else decides the order: no ranking, no\nsuggestions.\n\nPages are read with `cursor`. A walk from the first page to the last\nshows each account at most once, and it shows every follow that existed\nwhen the walk began and still exists when the walk reaches its place.\nA follow that begins after the first page was read is not in the walk.",
+        "description": "Only the caller's own list: nobody can read who follows another\naccount. The order: newest follow first. A follow that ends and begins\nagain counts as new. Nothing else decides the order: no ranking, no\nsuggestions.\n\nPages are read with `cursor`. A walk from the first page to the last\nshows each account at most once, and it shows every follow that existed\nwhen the walk began and still exists when the walk reaches its place.\nA follow that begins after the first page was read is not in the walk.\n\nA cursor is a position in the caller's own list of this kind. Any\nwell-formed cursor of this list is accepted, also one the caller made\nup, and it leads only through the caller's own list. A cursor of the\nother list, or a malformed one, gets `invalid_cursor`. Clients treat a\ncursor as opaque: its format may change.",
         "operationId": "list_followers",
         "parameters": [
           {
             "name": "cursor",
             "in": "query",
-            "description": "The `next_cursor` of the page before. Without it, the first page.",
+            "description": "A position in the caller's own list, as the `next_cursor` of the page before gives it. Any well-formed cursor of this list is accepted. Without it, the first page.",
             "required": false,
             "schema": {
               "type": "string"
@@ -971,7 +971,7 @@
             }
           },
           "400": {
-            "description": "`invalid_cursor`: the cursor is not one this list gave out. `invalid_limit`: the limit is not a whole number from 1 to 100. `malformed`: the query has another parameter, or one twice. Or the signature header does not parse.",
+            "description": "`invalid_cursor`: the cursor is malformed, or it is a cursor of the other list. `invalid_limit`: the limit is not a whole number from 1 to 100. `malformed`: the query has another parameter, or one twice. Or the signature header does not parse.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1075,13 +1075,13 @@
           "social"
         ],
         "summary": "The accounts you follow.",
-        "description": "Only the caller's own list: nobody can read whom another account\nfollows. The order: newest follow first. A follow that ends and begins\nagain counts as new. Nothing else decides the order: no ranking, no\nsuggestions.\n\nPages are read with `cursor`. A walk from the first page to the last\nshows each account at most once, and it shows every follow that existed\nwhen the walk began and still exists when the walk reaches its place.\nA follow that begins after the first page was read is not in the walk.",
+        "description": "Only the caller's own list: nobody can read whom another account\nfollows. The order: newest follow first. A follow that ends and begins\nagain counts as new. Nothing else decides the order: no ranking, no\nsuggestions.\n\nPages are read with `cursor`. A walk from the first page to the last\nshows each account at most once, and it shows every follow that existed\nwhen the walk began and still exists when the walk reaches its place.\nA follow that begins after the first page was read is not in the walk.\n\nA cursor is a position in the caller's own list of this kind. Any\nwell-formed cursor of this list is accepted, also one the caller made\nup, and it leads only through the caller's own list. A cursor of the\nother list, or a malformed one, gets `invalid_cursor`. Clients treat a\ncursor as opaque: its format may change.",
         "operationId": "list_following",
         "parameters": [
           {
             "name": "cursor",
             "in": "query",
-            "description": "The `next_cursor` of the page before. Without it, the first page.",
+            "description": "A position in the caller's own list, as the `next_cursor` of the page before gives it. Any well-formed cursor of this list is accepted. Without it, the first page.",
             "required": false,
             "schema": {
               "type": "string"
@@ -1112,7 +1112,7 @@
             }
           },
           "400": {
-            "description": "`invalid_cursor`: the cursor is not one this list gave out. `invalid_limit`: the limit is not a whole number from 1 to 100. `malformed`: the query has another parameter, or one twice. Or the signature header does not parse.",
+            "description": "`invalid_cursor`: the cursor is malformed, or it is a cursor of the other list. `invalid_limit`: the limit is not a whole number from 1 to 100. `malformed`: the query has another parameter, or one twice. Or the signature header does not parse.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1541,7 +1541,7 @@
               "string",
               "null"
             ],
-            "description": "The cursor of the next page, or null on the last page. Pass it as\n`cursor` to read on. It is opaque, and it belongs to this list of\nthe caller: another list or another account refuses it or reads\nnothing useful with it."
+            "description": "The cursor of the next page, or null on the last page. Pass it as\n`cursor` to read on. It is a position in this list of the caller,\nso it leads only through the caller's own list, and the other list\nrefuses it. Treat it as opaque: its format may change."
           }
         }
       },

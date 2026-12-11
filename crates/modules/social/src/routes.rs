@@ -89,9 +89,9 @@ pub struct AccountPage {
     /// The accounts of this page, newest follow first.
     pub accounts: Vec<AccountEntry>,
     /// The cursor of the next page, or null on the last page. Pass it as
-    /// `cursor` to read on. It is opaque, and it belongs to this list of
-    /// the caller: another list or another account refuses it or reads
-    /// nothing useful with it.
+    /// `cursor` to read on. It is a position in this list of the caller,
+    /// so it leads only through the caller's own list, and the other list
+    /// refuses it. Treat it as opaque: its format may change.
     pub next_cursor: Option<String>,
 }
 
@@ -176,6 +176,16 @@ fn page_limit(value: Option<&[u8]>) -> Result<u32, Failure> {
     }
 }
 
+// Cursors.
+//
+// A cursor is a position in the caller's own list of one kind, nothing
+// more. It is not bound to the caller and not signed by the module: any
+// well-formed cursor of the right list is accepted, one the caller made up
+// included, and it leads only through the caller's own list, which the
+// caller may read anyway. Positions are per list, so a position tells the
+// caller nothing about another account's lists. The README says what a
+// position does tell the owner of the list.
+
 /// The first byte of the cursors of each list, so that a cursor of one
 /// list is refused by the other.
 const fn cursor_tag(list: List) -> u8 {
@@ -196,6 +206,12 @@ fn encode_cursor(list: List, position: u64) -> String {
     text::hex(&bytes)
 }
 
+/// The position of a `cursor` parameter of `list`: the page holds the
+/// accounts below it. Refuses a cursor that is not 18 lowercase hex
+/// digits, that has the other list's tag, or whose position is 0 or above
+/// the largest position the database can hold. A position above the
+/// newest follow is accepted and gives the list from the newest follow, as
+/// the first page does.
 fn decode_cursor(list: List, value: Option<&[u8]>) -> Result<Option<u64>, Failure> {
     let Some(value) = value else {
         return Ok(None);
@@ -203,7 +219,7 @@ fn decode_cursor(list: List, value: Option<&[u8]>) -> Result<Option<u64>, Failur
     let refused = || {
         Failure::refuse(
             Code::InvalidCursor,
-            "cursor is not a cursor this list gave out.",
+            "cursor is malformed, or it is a cursor of the other list.",
         )
     };
     if value.len() != CURSOR_LEN {
@@ -448,12 +464,18 @@ async fn get_following(
 /// shows each account at most once, and it shows every follow that existed
 /// when the walk began and still exists when the walk reaches its place.
 /// A follow that begins after the first page was read is not in the walk.
+///
+/// A cursor is a position in the caller's own list of this kind. Any
+/// well-formed cursor of this list is accepted, also one the caller made
+/// up, and it leads only through the caller's own list. A cursor of the
+/// other list, or a malformed one, gets `invalid_cursor`. Clients treat a
+/// cursor as opaque: its format may change.
 #[utoipa::path(
     get,
     path = "/following",
     tag = "social",
     params(
-        ("cursor" = Option<String>, Query, description = "The `next_cursor` of the page before. Without it, the first page."),
+        ("cursor" = Option<String>, Query, description = "A position in the caller's own list, as the `next_cursor` of the page before gives it. Any well-formed cursor of this list is accepted. Without it, the first page."),
         ("limit" = Option<u32>, Query, description = "How many accounts a page holds at most: 1 to 100, by default 50.", minimum = 1, maximum = 100),
     ),
     security(("whitespace_signature" = [])),
@@ -461,7 +483,8 @@ async fn get_following(
         (status = 200, description = "One page of the accounts the caller follows, newest follow first.", body = AccountPage),
         (
             status = 400,
-            description = "`invalid_cursor`: the cursor is not one this list gave out. \
+            description = "`invalid_cursor`: the cursor is malformed, or it is a cursor of \
+                           the other list. \
                            `invalid_limit`: the limit is not a whole number from 1 to 100. \
                            `malformed`: the query has another parameter, or one twice. Or \
                            the signature header does not parse.",
@@ -500,12 +523,18 @@ async fn list_following(
 /// shows each account at most once, and it shows every follow that existed
 /// when the walk began and still exists when the walk reaches its place.
 /// A follow that begins after the first page was read is not in the walk.
+///
+/// A cursor is a position in the caller's own list of this kind. Any
+/// well-formed cursor of this list is accepted, also one the caller made
+/// up, and it leads only through the caller's own list. A cursor of the
+/// other list, or a malformed one, gets `invalid_cursor`. Clients treat a
+/// cursor as opaque: its format may change.
 #[utoipa::path(
     get,
     path = "/followers",
     tag = "social",
     params(
-        ("cursor" = Option<String>, Query, description = "The `next_cursor` of the page before. Without it, the first page."),
+        ("cursor" = Option<String>, Query, description = "A position in the caller's own list, as the `next_cursor` of the page before gives it. Any well-formed cursor of this list is accepted. Without it, the first page."),
         ("limit" = Option<u32>, Query, description = "How many accounts a page holds at most: 1 to 100, by default 50.", minimum = 1, maximum = 100),
     ),
     security(("whitespace_signature" = [])),
@@ -513,7 +542,8 @@ async fn list_following(
         (status = 200, description = "One page of the accounts that follow the caller, newest follow first.", body = AccountPage),
         (
             status = 400,
-            description = "`invalid_cursor`: the cursor is not one this list gave out. \
+            description = "`invalid_cursor`: the cursor is malformed, or it is a cursor of \
+                           the other list. \
                            `invalid_limit`: the limit is not a whole number from 1 to 100. \
                            `malformed`: the query has another parameter, or one twice. Or \
                            the signature header does not parse.",

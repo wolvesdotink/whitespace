@@ -8,6 +8,7 @@ use axum::http::StatusCode;
 use common::*;
 use serde_json::json;
 use sqlx::PgPool;
+use ws_protocol::AccountId;
 use ws_social::{DEFAULT_PAGE_LIMIT, FOLLOWING_LIMIT, MAX_PAGE_LIMIT};
 
 /// Asserts the answer may not be stored.
@@ -413,7 +414,7 @@ async fn lists_are_newest_first_with_a_default_and_a_largest_page(pool: PgPool) 
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_list_refuses_cursors_it_did_not_give_out(pool: PgPool) {
+async fn a_list_refuses_malformed_cursors_and_those_of_the_other_list(pool: PgPool) {
     let site = Site::start(pool).await;
     let quill = account(1);
     for i in 0..3 {
@@ -453,6 +454,227 @@ async fn a_list_refuses_cursors_it_did_not_give_out(pool: PgPool) {
         assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{path} {cursor}");
         reply.assert_refused(StatusCode::BAD_REQUEST, "invalid_cursor");
         assert_no_store(&reply);
+    }
+}
+
+/// A cursor as the module writes it: the list's tag, then the position as
+/// 16 hex digits. Clients must treat cursors as opaque. This test knows
+/// the format to check what a cursor the module did not give out does.
+fn cursor(followers: bool, position: u64) -> String {
+    format!("{:02x}{position:016x}", if followers { 2 } else { 1 })
+}
+
+/// One list of `account` as the database orders it: the other account of
+/// each follow with its position, newest first.
+async fn positions(site: &Site, account: AccountId, followers: bool) -> Vec<(String, u64)> {
+    let sql = if followers {
+        "SELECT follower, follower_position FROM social.follows
+         WHERE followee = $1 ORDER BY follower_position DESC"
+    } else {
+        "SELECT followee, following_position FROM social.follows
+         WHERE follower = $1 ORDER BY following_position DESC"
+    };
+    let rows: Vec<(Vec<u8>, i64)> = sqlx::query_as(sql)
+        .bind(account.as_bytes().to_vec())
+        .fetch_all(&site.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    rows.into_iter()
+        .map(|(other, position)| (hex(&other), u64::try_from(position).unwrap_or(0)))
+        .collect()
+}
+
+/// The page that the position `before` gives in a list with `positions`:
+/// the accounts below it, newest first, and the cursor of the next page.
+fn expected_page(
+    positions: &[(String, u64)],
+    followers: bool,
+    before: u64,
+    limit: usize,
+) -> (Vec<String>, Option<String>) {
+    let below: Vec<&(String, u64)> = positions.iter().filter(|(_, p)| *p < before).collect();
+    let page: Vec<String> = below.iter().take(limit).map(|(a, _)| a.clone()).collect();
+    let next = (below.len() > limit).then(|| cursor(followers, below[limit - 1].1));
+    (page, next)
+}
+
+/// A cursor is only a position in the caller's own list. A made-up cursor
+/// and one taken from another account's list of the same kind are both
+/// accepted, and each gives exactly the rows of the caller's own list that
+/// the same position gives in a normal walk. A position above the newest
+/// follow gives the first page, and position 0 is refused.
+#[sqlx::test(migrations = false)]
+async fn a_cursor_is_a_position_in_the_callers_own_list(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let (quill, moss) = (account(1), account(2));
+    // Quill's lists get positions 1 to 6, and the follows at 3 and 5 end,
+    // so quill's lists have gaps. Moss's lists get positions 1 to 9 with
+    // other accounts.
+    for i in 0..6 {
+        site.follow(quill, many(i))
+            .await
+            .assert_status(StatusCode::CREATED);
+        site.follow(many(i), quill)
+            .await
+            .assert_status(StatusCode::CREATED);
+    }
+    for i in [2, 4] {
+        site.unfollow(quill, many(i))
+            .await
+            .assert_status(StatusCode::NO_CONTENT);
+        site.unfollow(many(i), quill)
+            .await
+            .assert_status(StatusCode::NO_CONTENT);
+    }
+    for i in 10..19 {
+        site.follow(moss, many(i))
+            .await
+            .assert_status(StatusCode::CREATED);
+        site.follow(many(i), moss)
+            .await
+            .assert_status(StatusCode::CREATED);
+    }
+
+    for followers in [false, true] {
+        let list = if followers {
+            "/social/followers"
+        } else {
+            "/social/following"
+        };
+        let mine = positions(&site, quill, followers).await;
+        assert_eq!(
+            mine.iter().map(|(_, p)| *p).collect::<Vec<_>>(),
+            [6, 4, 2, 1],
+            "{list}"
+        );
+        let page = |cursor: String, limit: usize| {
+            let site = site.clone();
+            async move {
+                let reply = site
+                    .call(
+                        "GET",
+                        &format!("{list}?limit={limit}&cursor={cursor}"),
+                        Some(quill),
+                    )
+                    .await;
+                assert_no_store(&reply);
+                (reply.accounts(), reply.next_cursor())
+            }
+        };
+
+        // A normal walk, one account a page: each cursor it gives out is
+        // the position of the account before, and its page is the rows
+        // below that position.
+        let mut walk = Vec::new();
+        let mut next = site
+            .call("GET", &format!("{list}?limit=1"), Some(quill))
+            .await
+            .next_cursor();
+        while let Some(given) = next {
+            let reply = page(given.clone(), 1).await;
+            next = reply.1.clone();
+            walk.push((given, reply));
+        }
+        assert_eq!(
+            walk.iter().map(|(c, _)| c.clone()).collect::<Vec<_>>(),
+            [
+                cursor(followers, 6),
+                cursor(followers, 4),
+                cursor(followers, 2)
+            ],
+            "{list}"
+        );
+        for (given, reply) in &walk {
+            let position = mine
+                .iter()
+                .find(|(_, p)| cursor(followers, *p) == *given)
+                .map(|(_, p)| *p)
+                .unwrap_or_else(|| panic!("{given} is no position of quill"));
+            assert_eq!(*reply, expected_page(&mine, followers, position, 1));
+        }
+
+        // Made-up cursors, at positions the walk gave out, in the gaps,
+        // and at both ends. Each gives the rows of quill's own list below
+        // the position, as a walk would.
+        for (position, limit) in [
+            (6, 1),
+            (4, 1),
+            (2, 1),
+            (5, 1),
+            (3, 2),
+            (5, 3),
+            (2, 3),
+            (1, 1),
+        ] {
+            let made_up = cursor(followers, position);
+            let reply = page(made_up.clone(), limit).await;
+            assert_eq!(
+                reply,
+                expected_page(&mine, followers, position, limit),
+                "{list} {made_up}"
+            );
+            // Where the walk gave out the same cursor, the answer is the
+            // walk's own.
+            if let (1, Some((_, walked))) =
+                (limit, walk.iter().find(|(given, _)| *given == made_up))
+            {
+                assert_eq!(reply, *walked, "{list} {made_up}");
+            }
+        }
+        // Position 1 is below every follow: an empty last page.
+        assert_eq!(page(cursor(followers, 1), 1).await, (vec![], None));
+        // Beyond the newest follow, up to the largest position the
+        // database holds: the first page.
+        let first = site
+            .call("GET", &format!("{list}?limit=2"), Some(quill))
+            .await;
+        let first = (first.accounts(), first.next_cursor());
+        for position in [7, 1_000, u64::try_from(i64::MAX).unwrap_or(0)] {
+            assert_eq!(page(cursor(followers, position), 2).await, first, "{list}");
+        }
+        // Position 0 is no position.
+        let reply = site
+            .call(
+                "GET",
+                &format!("{list}?cursor={}", cursor(followers, 0)),
+                Some(quill),
+            )
+            .await;
+        reply.assert_refused(StatusCode::BAD_REQUEST, "invalid_cursor");
+
+        // Cursors from moss's list of the same kind, which reach further
+        // than quill's: quill reads its own rows below each position, and
+        // never one of moss's.
+        let theirs = positions(&site, moss, followers).await;
+        assert_eq!(theirs.len(), 9);
+        let mut next = site
+            .call("GET", &format!("{list}?limit=2"), Some(moss))
+            .await
+            .next_cursor();
+        let mut taken = 0;
+        while let Some(given) = next {
+            let reply = page(given.clone(), 2).await;
+            let position = theirs
+                .iter()
+                .find(|(_, p)| cursor(followers, *p) == given)
+                .map(|(_, p)| *p)
+                .unwrap_or_else(|| panic!("{given} is no position of moss"));
+            assert_eq!(
+                reply,
+                expected_page(&mine, followers, position, 2),
+                "{list} {given}"
+            );
+            assert!(
+                reply.0.iter().all(|a| mine.iter().any(|(m, _)| m == a)),
+                "{list} {given}"
+            );
+            taken += 1;
+            next = site
+                .call("GET", &format!("{list}?limit=2&cursor={given}"), Some(moss))
+                .await
+                .next_cursor();
+        }
+        assert_eq!(taken, 4, "{list}");
     }
 }
 

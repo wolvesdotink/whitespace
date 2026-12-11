@@ -43,6 +43,13 @@
 //! follow that existed when it began and was not removed before the walk
 //! reached it. The store's module docs explain why.
 //!
+//! A cursor is a position in the caller's own list of that kind. Any
+//! well-formed cursor of the right list is accepted, also one the caller
+//! made up, and it can only move the caller through its own list. A cursor
+//! is refused with `invalid_cursor` only if it is malformed or belongs to
+//! the other list. Clients must still treat a cursor as opaque, because
+//! its format may change.
+//!
 //! # Answers
 //!
 //! Every refusal is an RFC 9457 problem with a `code` member, see

@@ -12,8 +12,8 @@ pub enum Code {
     /// digits, or the query has a parameter the route does not take, or
     /// one parameter twice.
     Malformed,
-    /// `invalid_cursor`: the `cursor` parameter is not a cursor this list
-    /// gave out.
+    /// `invalid_cursor`: the `cursor` parameter is malformed, or it is a
+    /// cursor of the route's other list.
     InvalidCursor,
     /// `invalid_limit`: the `limit` parameter is not a whole number from 1
     /// to 100.
