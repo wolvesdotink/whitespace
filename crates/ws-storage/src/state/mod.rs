@@ -159,10 +159,12 @@ pub enum Decision {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RemovalOutcome {
     /// The record is gone. For a reserved record, its staged generation
-    /// is returned for the caller to discard.
+    /// is on the list of generations to delete, put there in the same
+    /// step, and is returned so that the caller can delete it at once.
     Removed {
-        /// The staged generation of a removed reserved record.
-        discard: Option<GenerationId>,
+        /// The staged generation of a removed reserved record, listed for
+        /// deletion.
+        listed: Option<GenerationId>,
     },
     /// The provider clock is before the completion deadline. The record
     /// stays.
@@ -208,9 +210,24 @@ pub trait StateStore: Send + Sync + 'static {
     ) -> impl Future<Output = Result<ReserveOutcome, StorageError>> + Send;
 
     /// Section 10.3, after a failed upload. Holding the grant id lock,
-    /// deletes the reserved record if it still holds `upload_id`. Returns
-    /// whether it deleted one.
+    /// deletes the reserved record if it still holds `upload_id`, and in
+    /// the same step lists its staged generation for deletion. Returns
+    /// whether it deleted one. If it did not, the record is gone, held by
+    /// another upload or completed, and this upload's generation is not
+    /// its to delete: whoever removed the record listed it, and a
+    /// completed record belongs to restart recovery and record removal.
     fn release_reservation(
+        &self,
+        grant_id: GrantId,
+        upload_id: UploadId,
+    ) -> impl Future<Output = Result<bool, StorageError>> + Send;
+
+    /// Whether a reserved record for `grant_id` still holds `upload_id`.
+    /// Waits for a step that holds the grant id lock. An upload asks this
+    /// after it created its staged generation: if a removal took the
+    /// record before, its cleanup may have run before the generation
+    /// existed, so the upload deletes the generation itself.
+    fn holds_reservation(
         &self,
         grant_id: GrantId,
         upload_id: UploadId,
@@ -251,8 +268,9 @@ pub trait StateStore: Send + Sync + 'static {
         generation: GenerationId,
     ) -> impl Future<Output = Result<(), StorageError>> + Send;
 
-    /// Restart recovery, section 10.3: deletes every reserved record and
-    /// returns their staged generations, for the caller to discard.
+    /// Restart recovery, section 10.3: deletes every reserved record and,
+    /// in the same step, lists their staged generations for deletion.
+    /// Returns those generations.
     fn take_reserved_records(
         &self,
     ) -> impl Future<Output = Result<Vec<GenerationId>, StorageError>> + Send;
@@ -326,9 +344,13 @@ pub trait StateStore: Send + Sync + 'static {
         system: &dyn SystemClock,
     ) -> impl Future<Output = Result<Decision, StorageError>> + Send;
 
-    /// Section 10.4: the list of generations to delete, at most `limit`.
+    /// Section 10.4: the list of generations to delete, in ascending
+    /// order, at most `limit`, starting after `after`. Paging by the last
+    /// id seen moves past entries that stay on the list because their
+    /// deletion failed.
     fn generations_to_delete(
         &self,
+        after: Option<GenerationId>,
         limit: u32,
     ) -> impl Future<Output = Result<Vec<GenerationId>, StorageError>> + Send;
 
@@ -355,7 +377,9 @@ pub trait StateStore: Send + Sync + 'static {
 
     /// Section 10.3 "Removing a record". Takes the grant id lock, then
     /// reads the provider clock, and removes the record only if the clock
-    /// is at or after the completion deadline.
+    /// is at or after the completion deadline. A reserved record's staged
+    /// generation goes on the list of generations to delete in the same
+    /// step.
     fn remove_record(
         &self,
         grant_id: GrantId,

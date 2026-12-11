@@ -274,3 +274,44 @@ async fn a_completed_record_of_a_delisted_content_id_is_discarded_on_restart(poo
         }
     );
 }
+
+#[sqlx::test(migrations = false)]
+async fn a_sweep_stopped_after_a_record_removal_still_deletes_the_staged_bytes(pool: PgPool) {
+    let f = Hooked::new(pool).await;
+    let bytes = object(17, 3000);
+    let grant = f.grant(&bytes);
+    let mut upload = f.provider.start_upload(&grant, None).await.unwrap();
+    upload.write(&bytes[..1000]).await.unwrap();
+    // The transport loses the upload without dropping it.
+    std::mem::forget(upload);
+    assert_eq!(f.files().staging.len(), 1);
+
+    // The sweep removes the record and stops before it deletes the bytes.
+    f.clock.set(t(T0 + GRANT_LIFETIME + 300));
+    crash_at(&f.hooks, HookPoint::Removed);
+    assert!(is_crash(&f.provider.sweep().await));
+    f.hooks.clear(HookPoint::Removed);
+    assert_eq!(f.record_state(&grant).await, None);
+    assert_eq!(f.files().staging.len(), 1);
+    // The removal listed the generation in its own step.
+    assert_eq!(
+        f.sql_count("SELECT count(*) FROM storage.generations_to_delete")
+            .await,
+        1
+    );
+
+    // The next sweep deletes it, without a restart.
+    f.provider.sweep().await.unwrap();
+    assert_eq!(
+        f.files(),
+        Files {
+            objects: vec![],
+            staging: vec![]
+        }
+    );
+    assert_eq!(
+        f.sql_count("SELECT count(*) FROM storage.generations_to_delete")
+            .await,
+        0
+    );
+}

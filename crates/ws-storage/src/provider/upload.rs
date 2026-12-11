@@ -129,6 +129,28 @@ where
                 return Err(error.into());
             }
         };
+        // A removal that took the record before the generation existed
+        // listed it and may have run its cleanup already, before there was
+        // a file to delete. Only a record that still holds this upload
+        // after the file exists makes a later removal delete the file.
+        match self
+            .inner
+            .state
+            .holds_reservation(grant.id, upload_id)
+            .await
+        {
+            Ok(true) => {}
+            Ok(false) => {
+                drop(writer);
+                self.discard_staged(grant.object, generation).await;
+                return Err(Refusal::ReservationLost.into());
+            }
+            Err(error) => {
+                drop(writer);
+                self.release(grant.id, upload_id, generation).await;
+                return Err(error.into());
+            }
+        }
         Ok(Upload {
             provider: self.clone(),
             grant,
@@ -140,34 +162,56 @@ where
         })
     }
 
-    /// Discards the staged generation and deletes the reserved record if it
-    /// still holds this upload, section 10.3 after a failed upload. Errors
-    /// are logged: the record goes at the next restart or once the grant
-    /// expired, and the bytes at the next restart.
+    /// Deletes the reserved record if it still holds this upload and lists
+    /// its staged generation for deletion, in one step, then deletes the
+    /// generation (section 10.3, after a failed upload). Errors are
+    /// logged. A failed deletion leaves the generation on the list for the
+    /// next cleanup, and a failed release leaves the record to record
+    /// removal or restart recovery, which list the generation themselves.
     async fn release(
         &self,
         grant_id: ws_protocol::GrantId,
         upload_id: UploadId,
         generation: GenerationId,
     ) {
-        if let Err(error) = self.inner.backend.delete(generation).await {
-            warn!(%error, %generation, "could not discard a staged generation");
-        }
-        if let Err(error) = self
+        match self
             .inner
             .state
             .release_reservation(grant_id, upload_id)
             .await
         {
-            warn!(%error, "could not delete a reserved grant record");
+            Ok(true) => {
+                self.try_delete_listed(generation).await;
+            }
+            // Whoever took the record owns the generation now.
+            Ok(false) => {}
+            Err(error) => warn!(%error, "could not delete a reserved grant record"),
+        }
+    }
+
+    /// Lists a staged generation that no step attached for deletion, then
+    /// deletes it. Errors are logged; a listed generation is deleted by the
+    /// next cleanup, and one that could not be listed by restart recovery.
+    async fn discard_staged(&self, content_id: ContentId, generation: GenerationId) {
+        match self
+            .inner
+            .state
+            .discard_generation(content_id, generation)
+            .await
+        {
+            Ok(true) => {
+                self.try_delete_listed(generation).await;
+            }
+            Ok(false) => warn!(%generation, "a staged generation to discard is attached; kept"),
+            Err(error) => {
+                warn!(%error, %generation, "could not list a staged generation; restart recovery deletes it");
+            }
         }
     }
 
     /// Deletes a staged generation that a step listed for deletion.
     async fn discard_listed(&self, generation: GenerationId) {
-        if let Err(error) = self.delete_listed(generation).await {
-            warn!(%error, %generation, "could not delete a discarded generation; the sweep retries");
-        }
+        self.try_delete_listed(generation).await;
     }
 }
 
@@ -297,9 +341,9 @@ where
         };
         if let Some(refusal) = refusal {
             // No record changed. Discard the staged generation.
-            if let Err(error) = provider.inner.backend.delete(self.generation).await {
-                warn!(%error, "could not discard a staged generation");
-            }
+            provider
+                .discard_staged(self.grant.object, self.generation)
+                .await;
             return Err(refusal.into());
         }
         hook!(provider.inner.hooks, Completed);

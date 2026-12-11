@@ -67,6 +67,9 @@ mod imp {
         ChunkRead,
         /// After a deletion decision, before the cleanup of its generation.
         Decided,
+        /// After a reserved record was removed for expiry, before the
+        /// cleanup of its staged generation.
+        Removed,
         /// Step 4 of section 10.3 holds the grant id lock.
         ReserveLocked,
         /// Step 1 of section 10.3 holds the grant id lock.

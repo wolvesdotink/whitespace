@@ -160,22 +160,49 @@ where
         Ok(true)
     }
 
-    /// The cleanup of section 10.4: deletes every generation on the list.
-    async fn cleanup(&self) -> Result<usize, StorageError> {
-        let mut deleted = 0;
-        loop {
-            let batch = self.inner.state.generations_to_delete(BATCH).await?;
-            let mut progress = 0;
-            for generation in &batch {
-                if self.delete_listed(*generation).await? {
-                    progress += 1;
-                }
-            }
-            deleted += progress;
-            if batch.len() < BATCH as usize || progress == 0 {
-                return Ok(deleted);
+    /// Deletes a listed generation as [`delete_listed`](Self::delete_listed)
+    /// does, but only logs a failure: the generation stays on the list and
+    /// the next cleanup tries again. Returns whether it deleted.
+    async fn try_delete_listed(&self, generation: GenerationId) -> bool {
+        match self.delete_listed(generation).await {
+            Ok(deleted) => deleted,
+            Err(error) => {
+                warn!(%error, %generation, "could not delete a listed generation; the cleanup retries");
+                false
             }
         }
+    }
+
+    /// The cleanup of section 10.4: tries to delete every generation on
+    /// the list. A generation that fails stays on the list and does not
+    /// stop the others: the pass goes on through every batch, paging by
+    /// generation id past the entries that stay. Returns how many it
+    /// deleted, and the first error, if any, after the whole pass.
+    async fn cleanup(&self) -> (usize, Result<(), StorageError>) {
+        let mut deleted = 0;
+        let mut first_error = None;
+        let mut after = None;
+        loop {
+            let batch = match self.inner.state.generations_to_delete(after, BATCH).await {
+                Ok(batch) => batch,
+                Err(error) => return (deleted, Err(error)),
+            };
+            for generation in &batch {
+                match self.delete_listed(*generation).await {
+                    Ok(true) => deleted += 1,
+                    Ok(false) => {}
+                    Err(error) => {
+                        warn!(%error, %generation, "could not delete a listed generation; the cleanup retries");
+                        first_error.get_or_insert(error);
+                    }
+                }
+            }
+            match batch.last() {
+                Some(last) if batch.len() == BATCH as usize => after = Some(*last),
+                _ => break,
+            }
+        }
+        (deleted, first_error.map_or(Ok(()), Err))
     }
 }
 

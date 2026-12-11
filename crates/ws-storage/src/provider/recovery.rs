@@ -59,15 +59,17 @@ where
     ///
     /// In this order:
     ///
-    /// 1. Deletes every reserved record and discards its staged generation
-    ///    (section 10.3).
+    /// 1. Deletes every reserved record and lists its staged generation for
+    ///    deletion, in one step (section 10.3).
     /// 2. For every completed record whose staged generation is neither
     ///    attached nor discarded: verifies the staged bytes again by
     ///    section 5.3, and if they verify makes them servable with the
     ///    atomic step of step 2, deadline check included. Otherwise, or if
     ///    the provider clock has reached the deadline, discards them.
     /// 3. Deletes the bytes of every generation on the list, and of every
-    ///    generation that nothing names (section 10.4 "Restart").
+    ///    generation that nothing names (section 10.4 "Restart"). A
+    ///    generation on the list that cannot be deleted does not stop the
+    ///    others, but recovery then fails after the pass and can run again.
     /// 4. Runs the deletion decision for every object whose retain until
     ///    has passed.
     ///
@@ -79,10 +81,9 @@ where
         let state = &self.inner.state;
         let backend = &self.inner.backend;
 
-        for generation in state.take_reserved_records().await? {
-            backend.delete(generation).await?;
-            report.reservations_dropped += 1;
-        }
+        // The step lists the staged generations; the cleanup below deletes
+        // them.
+        report.reservations_dropped = state.take_reserved_records().await?.len();
 
         for staged in state.pending_records().await? {
             match self.handle_pending(&staged).await? {
@@ -91,7 +92,9 @@ where
             }
         }
 
-        report.generations_deleted += self.cleanup().await?;
+        let (deleted, cleaned) = self.cleanup().await;
+        report.generations_deleted += deleted;
+        cleaned?;
         for generation in backend.list().await? {
             if !state.generation_referenced(generation).await? {
                 backend.delete(generation).await?;

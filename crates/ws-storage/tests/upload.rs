@@ -355,3 +355,44 @@ fn provider_refusal_codes_are_listed_in_section_18() {
         assert!(section.contains(&row), "{row} is not in section 18");
     }
 }
+
+#[sqlx::test(migrations = false)]
+async fn a_release_whose_unlink_fails_leaves_the_generation_listed(pool: PgPool) {
+    let f = Fixture::new(pool).await;
+    let bytes = object(14, 100);
+    let grant = f.grant(&bytes);
+    let mut upload = f.provider.start_upload(&grant, None).await.unwrap();
+    upload.write(&bytes[..10]).await.unwrap();
+    // While a directory stands at the staged name, unlinking it fails.
+    let staged = f.dir.path().join("staging").join(&f.files().staging[0]);
+    std::fs::remove_file(&staged).unwrap();
+    std::fs::create_dir(&staged).unwrap();
+    std::fs::write(staged.join("inner"), b"x").unwrap();
+
+    upload.abort().await;
+    // The grant is free again, and the generation is listed for deletion.
+    assert_eq!(f.record_state(&grant).await, None);
+    assert_eq!(
+        f.sql_count("SELECT count(*) FROM storage.generations_to_delete")
+            .await,
+        1
+    );
+
+    // The failure passes. The next sweep deletes the file.
+    std::fs::remove_dir_all(&staged).unwrap();
+    std::fs::write(&staged, b"staged bytes").unwrap();
+    f.provider.sweep().await.unwrap();
+    assert_eq!(
+        f.files(),
+        Files {
+            objects: vec![],
+            staging: vec![]
+        }
+    );
+    assert_eq!(
+        f.sql_count("SELECT count(*) FROM storage.generations_to_delete")
+            .await,
+        0
+    );
+    f.upload(&grant, &bytes).await.unwrap();
+}

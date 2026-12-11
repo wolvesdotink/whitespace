@@ -1,11 +1,9 @@
 //! Retention and record removal, sections 10.3 and 10.4.
 
-use tracing::warn;
-
 use super::{BATCH, Provider};
 use crate::hooks::hook;
 use crate::state::{Decision, RemovalOutcome};
-use crate::{KeySource, ProviderError, StateStore, StorageBackend, StorageError, SystemClock};
+use crate::{KeySource, ProviderError, StateStore, StorageBackend, SystemClock};
 
 /// What one sweep did.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -34,15 +32,22 @@ where
     /// Section 10.4 asks a provider to delete bytes within one hour of the
     /// object's end. Call this at least every few minutes.
     ///
+    /// A generation whose bytes cannot be deleted stays on the list and
+    /// does not hold up the others; each sweep tries it again.
+    ///
     /// # Errors
     ///
     /// [`ProviderError::Storage`] if storage fails. What finished before
-    /// stays done.
+    /// stays done. If only the deletion of some listed generations failed,
+    /// the sweep still runs every step and returns the first such error at
+    /// the end.
     pub async fn sweep(&self) -> Result<SweepReport, ProviderError> {
         let mut report = SweepReport::default();
         self.decide_all(&mut report).await?;
-        report.generations_deleted += self.cleanup().await?;
+        let (deleted, cleaned) = self.cleanup().await;
+        report.generations_deleted += deleted;
         self.remove_records(&mut report).await?;
+        cleaned?;
         Ok(report)
     }
 
@@ -64,7 +69,7 @@ where
                         progress += 1;
                         report.objects_deleted += 1;
                         hook!(self.inner.hooks, Decided);
-                        if self.delete_listed(generation).await? {
+                        if self.try_delete_listed(generation).await {
                             report.generations_deleted += 1;
                         }
                     }
@@ -95,27 +100,20 @@ where
                     self.handle_pending(&staged).await?;
                     outcome = state.remove_record(*grant_id, &self.inner.clock).await?;
                 }
-                if let RemovalOutcome::Removed { discard } = outcome {
+                if let RemovalOutcome::Removed { listed } = outcome {
                     progress += 1;
                     report.records_removed += 1;
-                    if let Some(generation) = discard {
-                        self.discard_unlisted(generation).await;
+                    if let Some(generation) = listed {
+                        hook!(self.inner.hooks, Removed);
+                        if self.try_delete_listed(generation).await {
+                            report.generations_deleted += 1;
+                        }
                     }
                 }
             }
             if batch.len() < BATCH as usize || progress == 0 {
                 return Ok(());
             }
-        }
-    }
-
-    /// Deletes the staged generation of a reserved record that was
-    /// removed. Nothing attaches it any more: its record is gone, so its
-    /// upload fails step 1.
-    async fn discard_unlisted(&self, generation: crate::GenerationId) {
-        let result: Result<(), StorageError> = self.inner.backend.delete(generation).await;
-        if let Err(error) = result {
-            warn!(%error, %generation, "could not discard a staged generation; restart recovery retries");
         }
     }
 }

@@ -180,3 +180,45 @@ async fn an_upload_after_the_end_attaches_its_own_bytes(pool: PgPool) {
     assert_eq!(now.len(), 1);
     assert_ne!(now, old);
 }
+
+#[sqlx::test(migrations = false)]
+async fn generations_that_cannot_be_deleted_do_not_hold_up_the_others(pool: PgPool) {
+    use ws_storage::{GenerationId, ProviderError};
+    let f = Fixture::new(pool).await;
+    // More generations that always fail than one batch of the cleanup
+    // holds, all sorted before one that can be deleted. Each failing one
+    // is a directory with a file in it, which an unlink never removes.
+    let objects = f.dir.path().join("objects");
+    let list = |generation: GenerationId| {
+        sqlx::query("INSERT INTO storage.generations_to_delete (generation) VALUES ($1)")
+            .bind(generation.as_bytes().to_vec())
+            .execute(&f.pool)
+    };
+    for i in 0..300u32 {
+        let mut bytes = [0u8; 16];
+        bytes[12..].copy_from_slice(&i.to_be_bytes());
+        let stuck = GenerationId::from_bytes(bytes);
+        let path = objects.join(stuck.to_text());
+        std::fs::create_dir(&path).unwrap();
+        std::fs::write(path.join("inner"), b"x").unwrap();
+        list(stuck).await.unwrap();
+    }
+    let last = GenerationId::from_bytes([0xff; 16]);
+    std::fs::write(objects.join(last.to_text()), b"deletable").unwrap();
+    list(last).await.unwrap();
+
+    // Every pass tries every entry and reports the failures at the end.
+    for _ in 0..2 {
+        let result = f.provider.sweep().await;
+        assert!(
+            matches!(result, Err(ProviderError::Storage(_))),
+            "{result:?}"
+        );
+    }
+    assert!(!objects.join(last.to_text()).exists());
+    assert_eq!(
+        f.sql_count("SELECT count(*) FROM storage.generations_to_delete")
+            .await,
+        300
+    );
+}

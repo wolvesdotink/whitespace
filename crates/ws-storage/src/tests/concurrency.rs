@@ -545,3 +545,40 @@ async fn step_four_refuses_a_held_grant_id_before_it_reads_the_clock(pool: PgPoo
     held.abort().await;
     assert_eq!(code(f.provider.start_upload(&grant, None).await), "expired");
 }
+
+#[sqlx::test(migrations = false)]
+async fn a_removal_before_the_staged_file_exists_leaves_no_file(pool: PgPool) {
+    let f = Hooked::new(pool).await;
+    let bytes = object(43, 300);
+    let grant = f.grant(&bytes);
+    // The upload reserved the grant id and has not created its file yet.
+    let reserved = Pause::install(&f.hooks, HookPoint::Reserved, 1);
+    let p = f.provider.clone();
+    let g = grant.clone();
+    // An upload that starts is lost by its transport without a drop.
+    let start = tokio::spawn(async move { p.start_upload(&g, None).await.map(std::mem::forget) });
+    reserved.reached(1).await;
+
+    // The sweep removes the record and runs its cleanup, before there is
+    // a file to delete.
+    f.clock.set(t(T0 + GRANT_LIFETIME + 300));
+    let report = f.provider.sweep().await.unwrap();
+    assert_eq!(report.records_removed, 1);
+    reserved.release(1);
+
+    // The upload creates its file, finds its record gone and deletes the
+    // file itself.
+    assert_eq!(refusal(join(start).await), Refusal::ReservationLost);
+    assert_eq!(
+        f.files(),
+        Files {
+            objects: vec![],
+            staging: vec![]
+        }
+    );
+    assert_eq!(
+        f.sql_count("SELECT count(*) FROM storage.generations_to_delete")
+            .await,
+        0
+    );
+}

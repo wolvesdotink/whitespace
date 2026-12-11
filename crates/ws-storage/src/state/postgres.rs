@@ -388,16 +388,39 @@ impl StateStore for PgStateStore {
         upload_id: UploadId,
     ) -> Result<bool, StorageError> {
         let mut tx = self.begin().await?;
-        let deleted: Option<bool> = sqlx::query_scalar(
+        let generation: Option<Vec<u8>> = sqlx::query_scalar(
             "DELETE FROM storage.grant_records \
-             WHERE grant_id = $1 AND state = 'reserved' AND upload_id = $2 RETURNING true",
+             WHERE grant_id = $1 AND state = 'reserved' AND upload_id = $2 RETURNING generation",
+        )
+        .bind(grant_id.as_bytes().to_vec())
+        .bind(upload_id.as_bytes().to_vec())
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(generation) = generation else {
+            tx.commit().await?;
+            return Ok(false);
+        };
+        list_for_deletion(&mut tx, GenerationId::from_slice(&generation)?).await?;
+        tx.commit().await?;
+        Ok(true)
+    }
+
+    async fn holds_reservation(
+        &self,
+        grant_id: GrantId,
+        upload_id: UploadId,
+    ) -> Result<bool, StorageError> {
+        let mut tx = self.begin().await?;
+        let held: Option<bool> = sqlx::query_scalar(
+            "SELECT true FROM storage.grant_records \
+             WHERE grant_id = $1 AND state = 'reserved' AND upload_id = $2 FOR SHARE",
         )
         .bind(grant_id.as_bytes().to_vec())
         .bind(upload_id.as_bytes().to_vec())
         .fetch_optional(&mut *tx)
         .await?;
         tx.commit().await?;
-        Ok(deleted.is_some())
+        Ok(held.is_some())
     }
 
     async fn complete_reservation(
@@ -559,8 +582,15 @@ impl StateStore for PgStateStore {
         )
         .fetch_all(&mut *tx)
         .await?;
+        let generations = rows
+            .iter()
+            .map(|g| GenerationId::from_slice(g))
+            .collect::<Result<Vec<_>, _>>()?;
+        for generation in &generations {
+            list_for_deletion(&mut tx, *generation).await?;
+        }
         tx.commit().await?;
-        rows.iter().map(|g| GenerationId::from_slice(g)).collect()
+        Ok(generations)
     }
 
     async fn pending_records(&self) -> Result<Vec<StagedObject>, StorageError> {
@@ -764,10 +794,19 @@ impl StateStore for PgStateStore {
         Ok(Decision::Removed { detached })
     }
 
-    async fn generations_to_delete(&self, limit: u32) -> Result<Vec<GenerationId>, StorageError> {
+    async fn generations_to_delete(
+        &self,
+        after: Option<GenerationId>,
+        limit: u32,
+    ) -> Result<Vec<GenerationId>, StorageError> {
+        // Every generation id has 16 bytes, so the empty string sorts
+        // before all of them.
+        let after = after.map_or_else(Vec::new, |g| g.as_bytes().to_vec());
         let rows: Vec<Vec<u8>> = sqlx::query_scalar(
-            "SELECT generation FROM storage.generations_to_delete ORDER BY generation LIMIT $1",
+            "SELECT generation FROM storage.generations_to_delete WHERE generation > $1 \
+             ORDER BY generation LIMIT $2",
         )
+        .bind(after)
         .bind(i64::from(limit))
         .fetch_all(&self.pool)
         .await?;
@@ -851,13 +890,18 @@ impl StateStore for PgStateStore {
             .bind(&key)
             .execute(&mut *tx)
             .await?;
-        tx.commit().await?;
-        let discard = if state == "reserved" {
-            Some(GenerationId::from_slice(&generation)?)
+        // The staged generation of a reserved record goes on the list in
+        // this step, so that it is deleted even if this process stops or
+        // the unlink fails before the caller deletes it.
+        let listed = if state == "reserved" {
+            let generation = GenerationId::from_slice(&generation)?;
+            list_for_deletion(&mut tx, generation).await?;
+            Some(generation)
         } else {
             None
         };
-        Ok(RemovalOutcome::Removed { discard })
+        tx.commit().await?;
+        Ok(RemovalOutcome::Removed { listed })
     }
 
     async fn delist(&self, content_id: ContentId) -> Result<Option<GenerationId>, StorageError> {
