@@ -52,9 +52,12 @@ describe("home screen", () => {
 });
 
 describe("not-found screen", () => {
-  it("renders in German for an unknown route", async () => {
-    await renderAt(["de-DE"], "/does-not-exist");
-    expect(screen.getByText("Diese Seite gibt es nicht.")).toBeOnTheScreen();
-    expect(screen.getByText("Zur Startseite")).toBeOnTheScreen();
+  it.each([
+    ["en-US", "This page does not exist.", "Go to the home screen"],
+    ["de-DE", "Diese Seite gibt es nicht.", "Zur Startseite"],
+  ])("renders in %s for an unknown route", async (languageTag, body, home) => {
+    await renderAt([languageTag], "/does-not-exist");
+    expect(screen.getByText(body)).toBeOnTheScreen();
+    expect(screen.getByText(home)).toBeOnTheScreen();
   });
 });
