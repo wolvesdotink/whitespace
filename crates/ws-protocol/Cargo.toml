@@ -1,0 +1,24 @@
+[package]
+name = "ws-protocol"
+description = "Data formats and verification rules of the Whitespace storage protocol."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+ws-crypto = { path = "../ws-crypto" }
+
+[dev-dependencies]
+proptest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+# Deterministic signing makes the committed test vectors reproducible. A
+# dev-dependency feature applies to test builds only.
+ws-crypto = { path = "../ws-crypto", features = ["deterministic-signing"] }
+
+[lints]
+workspace = true

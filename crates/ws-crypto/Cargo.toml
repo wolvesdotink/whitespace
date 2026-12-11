@@ -8,6 +8,12 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[features]
+# Adds SigningKey::sign_deterministic, for reproducible test vectors only.
+# Production crates must not enable it. ws-protocol turns it on for its tests
+# through a dev-dependency, which does not reach normal builds.
+deterministic-signing = []
+
 [dependencies]
 blake3.workspace = true
 chacha20poly1305.workspace = true

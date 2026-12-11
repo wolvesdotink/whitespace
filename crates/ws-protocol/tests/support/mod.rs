@@ -1,0 +1,202 @@
+//! Helpers shared by the integration tests: fixed keys, sample structures,
+//! and an envelope builder that is independent of the crate's own encoder.
+
+#![allow(dead_code)]
+
+use ws_crypto::{SignatureAlgorithm, SigningContext, SigningKey};
+use ws_protocol::{
+    AccountId, ContentId, Derivation, GrantId, KeyId, Manifest, MediaType, ObjectEntry, ObjectRole,
+    ProviderId, StructureType, UnixTime, UploadGrant, UploadGrantFields,
+};
+
+/// The time every test and vector treats as now: 2027-01-15T08:00:00Z.
+pub const NOW: u64 = 1_800_000_000;
+
+pub fn now() -> UnixTime {
+    UnixTime::from_secs(NOW)
+}
+
+/// A named key derived from a fixed seed.
+pub struct TestKey {
+    pub name: &'static str,
+    pub algorithm: SignatureAlgorithm,
+    pub seed: [u8; 32],
+}
+
+/// Every key the tests and vectors use. The seeds are fixed so that keys,
+/// key ids and deterministic signatures are the same on every run.
+pub const KEYS: [TestKey; 7] = [
+    TestKey {
+        name: "creator",
+        algorithm: SignatureAlgorithm::MlDsa65,
+        seed: [0x11; 32],
+    },
+    TestKey {
+        name: "other-creator",
+        algorithm: SignatureAlgorithm::MlDsa65,
+        seed: [0x12; 32],
+    },
+    TestKey {
+        name: "creator-ml-dsa-87",
+        algorithm: SignatureAlgorithm::MlDsa87,
+        seed: [0x13; 32],
+    },
+    TestKey {
+        name: "hub-grant",
+        algorithm: SignatureAlgorithm::MlDsa65,
+        seed: [0x21; 32],
+    },
+    TestKey {
+        name: "hub-media",
+        algorithm: SignatureAlgorithm::MlDsa65,
+        seed: [0x22; 32],
+    },
+    TestKey {
+        name: "provider",
+        algorithm: SignatureAlgorithm::MlDsa65,
+        seed: [0x31; 32],
+    },
+    TestKey {
+        name: "other-provider",
+        algorithm: SignatureAlgorithm::MlDsa65,
+        seed: [0x32; 32],
+    },
+];
+
+pub fn key(name: &str) -> SigningKey {
+    let k = KEYS
+        .iter()
+        .find(|k| k.name == name)
+        .expect("known key name");
+    SigningKey::from_random_seed(k.algorithm, &k.seed)
+}
+
+pub fn provider_id(name: &str) -> ProviderId {
+    ProviderId::of(key(name).verifying_key())
+}
+
+pub fn account() -> AccountId {
+    AccountId::from_bytes([0xac; 16])
+}
+
+pub fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+pub fn unhex(text: &str) -> Vec<u8> {
+    assert!(text.len().is_multiple_of(2), "even number of hex digits");
+    (0..text.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&text[i..i + 2], 16).expect("hex digit"))
+        .collect()
+}
+
+/// The repeating byte pattern 0, 1, ..., 250 that the BLAKE3 test vectors
+/// use, of length `len`.
+pub fn pattern(len: usize) -> Vec<u8> {
+    (0..len).map(|i| (i % 251) as u8).collect()
+}
+
+pub fn photo() -> Vec<u8> {
+    pattern(1000)
+}
+
+pub fn photo_preview() -> Vec<u8> {
+    pattern(100)
+}
+
+pub fn simple_manifest(created_at: UnixTime) -> Manifest {
+    let photo = photo();
+    let entry = ObjectEntry::new(
+        ContentId::of(&photo),
+        photo.len() as u64,
+        MediaType::Jpeg,
+        ObjectRole::Original,
+        vec![provider_id("provider")],
+    )
+    .unwrap();
+    Manifest::new(account(), created_at, vec![entry]).unwrap()
+}
+
+pub fn grant_fields() -> UploadGrantFields {
+    let photo = photo();
+    UploadGrantFields {
+        id: GrantId::from_bytes([0x67; 16]),
+        account: account(),
+        device_key: KeyId::of(key("creator").verifying_key()),
+        provider: provider_id("provider"),
+        object: ContentId::of(&photo),
+        size: photo.len() as u64,
+        media_type: MediaType::Jpeg,
+        issued_at: now(),
+        expires_at: now().saturating_add(3600),
+    }
+}
+
+pub fn simple_grant() -> UploadGrant {
+    UploadGrant::new(grant_fields()).unwrap()
+}
+
+pub fn simple_derivation(manifest_id: ContentId) -> Derivation {
+    let rendition = pattern(500);
+    let entry = ObjectEntry::new(
+        ContentId::of(&rendition),
+        rendition.len() as u64,
+        MediaType::Webp,
+        ObjectRole::Rendition,
+        vec![provider_id("provider")],
+    )
+    .unwrap();
+    Derivation::new(manifest_id, ContentId::of(&photo()), now(), vec![entry]).unwrap()
+}
+
+/// The fields of an envelope, each of which a test may set to a wrong
+/// value. Built and signed without the crate's encoder, so the tests also
+/// check the envelope layout against a second implementation.
+pub struct EnvelopeSpec<'a> {
+    pub magic: [u8; 4],
+    pub version: u8,
+    pub structure_type: u8,
+    pub key_id: [u8; 32],
+    pub payload_len: Option<u32>,
+    pub payload: Vec<u8>,
+    pub signer: &'a SigningKey,
+    pub context: SigningContext,
+}
+
+impl<'a> EnvelopeSpec<'a> {
+    /// A correct envelope of `structure` with `payload`, signed by `signer`.
+    pub fn new(structure: StructureType, payload: Vec<u8>, signer: &'a SigningKey) -> Self {
+        Self {
+            magic: *b"wssp",
+            version: 1,
+            structure_type: structure.code(),
+            key_id: *KeyId::of(signer.verifying_key()).as_bytes(),
+            payload_len: None,
+            payload,
+            signer,
+            context: structure.context(),
+        }
+    }
+
+    /// The header and payload: the bytes the signature covers.
+    pub fn signed_part(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(&self.magic);
+        out.push(self.version);
+        out.push(self.structure_type);
+        out.extend_from_slice(&self.key_id);
+        let len = self.payload_len.unwrap_or(self.payload.len() as u32);
+        out.extend_from_slice(&len.to_be_bytes());
+        out.extend_from_slice(&self.payload);
+        out
+    }
+
+    /// The envelope, signed deterministically.
+    pub fn build(&self) -> Vec<u8> {
+        let mut out = self.signed_part();
+        let signature = self.signer.sign_deterministic(&self.context, &out).unwrap();
+        out.extend_from_slice(signature.as_bytes());
+        out
+    }
+}
