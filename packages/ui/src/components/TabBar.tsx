@@ -13,6 +13,17 @@ export type TabBarItem = {
   icon: IconName;
   /** Draws the item as the primary action: a larger round button. */
   primary?: boolean;
+  /**
+   * The id of the tab element on the web, for a panel's `aria-labelledby`.
+   * Ids are unique in the document. Native platforms ignore it.
+   */
+  tabId?: string;
+  /**
+   * The id of the panel this tab shows, for `aria-controls` on the web. Pass
+   * it only while that panel is in the document, so the tab never names a
+   * missing element. Native platforms ignore it.
+   */
+  panelId?: string;
 };
 
 export type TabBarProps = {
@@ -162,6 +173,12 @@ function Tab({
       // The tab role allows aria-selected on the web, and Pressable turns it
       // into the selected state on iOS and Android, so one prop serves all.
       aria-selected={selected}
+      // On the web the tab names itself and its panel by id, so a screen
+      // reader can relate the two. Native output stays as it was.
+      {...(Platform.OS === "web" && {
+        ...(item.tabId !== undefined && { id: item.tabId }),
+        ...(item.panelId !== undefined && { "aria-controls": item.panelId }),
+      })}
       // On the web only the selected tab is in the tab order. The arrow keys
       // reach the others.
       {...(onKeyDown !== undefined && {

@@ -37,7 +37,12 @@ afterEach(async () => {
   container = null;
 });
 
-async function show(selectedKey: string, onSelect = jest.fn(), direction: Direction = "ltr") {
+async function show(
+  selectedKey: string,
+  onSelect = jest.fn(),
+  direction: Direction = "ltr",
+  items: TabBarItem[] = ITEMS,
+) {
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -46,7 +51,7 @@ async function show(selectedKey: string, onSelect = jest.fn(), direction: Direct
       <SafeAreaProvider initialMetrics={PHONE_METRICS}>
         <ThemeProvider direction={direction}>
           <TabBar
-            items={ITEMS}
+            items={items}
             selectedKey={selectedKey}
             onSelect={onSelect}
             positionLabel={(item, position, count) => `${item.label}, ${position}/${count}`}
@@ -87,6 +92,20 @@ describe("TabBar on the web", () => {
       "false",
       "false",
     ]);
+  });
+
+  it("gives a tab the ids the caller passes and leaves them out otherwise", async () => {
+    await show("home", jest.fn(), "ltr", [
+      { key: "home", label: "Home", icon: "home", tabId: "t-home", panelId: "p-home" },
+      { key: "explore", label: "Explore", icon: "compass", tabId: "t-explore" },
+      { key: "create", label: "Create", icon: "add" },
+    ]);
+    expect(tab("home").id).toBe("t-home");
+    expect(tab("home").getAttribute("aria-controls")).toBe("p-home");
+    expect(tab("explore").id).toBe("t-explore");
+    expect(tab("explore").hasAttribute("aria-controls")).toBe(false);
+    expect(tab("create").hasAttribute("id")).toBe(false);
+    expect(tab("create").hasAttribute("aria-controls")).toBe(false);
   });
 
   it("puts only the selected tab in the tab order", async () => {

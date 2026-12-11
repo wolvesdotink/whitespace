@@ -92,6 +92,29 @@ describe("TabBar roles on each platform", () => {
       platform.restore();
     }
   });
+
+  it.each(["ios", "android"] as const)("ignores the tab and panel ids on %s", async (os) => {
+    const platform = jest.replaceProperty(Platform, "OS", os);
+    try {
+      await renderWithTheme(
+        <TabBar
+          items={ITEMS.map((item) => ({
+            ...item,
+            tabId: `t-${item.key}`,
+            panelId: `p-${item.key}`,
+          }))}
+          selectedKey="home"
+          onSelect={jest.fn()}
+          positionLabel={positionLabel}
+        />,
+      );
+      for (const prop of ["id", "nativeID", "aria-controls", "accessibilityControls"]) {
+        expect(screen.getByTestId("tab-home")).not.toHaveProp(prop);
+      }
+    } finally {
+      platform.restore();
+    }
+  });
 });
 
 // The tests below read the tab role, which the bar sets on Android and the web.
