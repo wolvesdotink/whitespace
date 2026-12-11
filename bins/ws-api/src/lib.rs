@@ -1,0 +1,292 @@
+//! The Whitespace HTTP API server.
+//!
+//! [`app`] builds the complete router: health endpoints, the OpenAPI
+//! document at `/openapi.json`, every module's routes under `/{module}`, and
+//! the middleware that gives the API one behaviour for request ids, logging,
+//! limits and errors. [`run`] is the process: configuration, database,
+//! migrations, serving and graceful shutdown.
+//!
+//! # OpenAPI
+//!
+//! The API description is generated from the code. Each route is added with
+//! the `#[utoipa::path]` description of its handler, so the document lists
+//! exactly the documented routes. `api/openapi.json` in the repository is a
+//! copy of [`openapi_json`] for the production registry, and a test fails
+//! when the two differ. Regenerate it with:
+//!
+//! ```sh
+//! cargo run -p ws-api -- --print-openapi > api/openapi.json
+//! ```
+
+pub mod config;
+mod health;
+pub mod middleware;
+
+use std::future::IntoFuture;
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::Router;
+use axum::extract::DefaultBodyLimit;
+use axum::response::IntoResponse;
+use axum::routing::get;
+use tokio::net::TcpListener;
+use tower::ServiceBuilder;
+use tower_http::limit::RequestBodyLimitLayer;
+use tower_http::trace::{DefaultOnResponse, TraceLayer};
+use tracing::{Level, info, warn};
+use utoipa::OpenApi;
+use utoipa::openapi::OpenApi as OpenApiDocument;
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
+use ws_core::{AppState, ModuleRegistry, Problem};
+
+use crate::config::{Config, Limits};
+
+/// How long the pool may take to close after the server stopped.
+const POOL_CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// The parts of the API description that do not come from routes.
+#[derive(OpenApi)]
+#[openapi(
+    info(
+        title = "Whitespace API",
+        description = "The HTTP API of the Whitespace hub. Every error response is an RFC 9457 \
+                       problem details object with the media type application/problem+json.",
+        license(name = "AGPL-3.0-only", identifier = "AGPL-3.0-only"),
+    ),
+    components(schemas(Problem)),
+    tags((name = "health", description = "Liveness and readiness probes.")),
+)]
+struct ApiDoc;
+
+/// The path of the OpenAPI document.
+const OPENAPI_PATH: &str = "/openapi.json";
+
+/// The first path segments of the built-in routes. Modules mount under
+/// `/{name}`, so a module with one of these names would collide with a
+/// built-in route. Keep this list in step with [`documented_routes`] and
+/// [`OPENAPI_PATH`]. A unit test checks that it is.
+const RESERVED_NAMES: [&str; 3] = ["healthz", "readyz", "openapi.json"];
+
+/// A module whose name is the first path segment of a built-in route.
+#[derive(Debug, thiserror::Error)]
+#[error("module name {0:?} is reserved for a built-in route")]
+pub struct ReservedModuleName(pub &'static str);
+
+/// All documented routes: the health endpoints and every module's routes.
+///
+/// Fails if a module name collides with a built-in route. axum would panic
+/// on such a router.
+fn documented_routes(
+    registry: &ModuleRegistry,
+) -> Result<OpenApiRouter<AppState>, ReservedModuleName> {
+    if let Some(name) = registry
+        .module_names()
+        .find(|name| RESERVED_NAMES.contains(name))
+    {
+        return Err(ReservedModuleName(name));
+    }
+    Ok(OpenApiRouter::with_openapi(ApiDoc::openapi())
+        .routes(routes!(health::healthz))
+        .routes(routes!(health::readyz))
+        .merge(registry.router()))
+}
+
+/// The OpenAPI document for the API with the modules in `registry`.
+///
+/// Fails if a module name collides with a built-in route.
+pub fn openapi(registry: &ModuleRegistry) -> Result<OpenApiDocument, ReservedModuleName> {
+    Ok(documented_routes(registry)?.into_openapi())
+}
+
+/// The OpenAPI document as pretty-printed JSON with a final newline, the
+/// exact content of `api/openapi.json`.
+pub fn openapi_json(
+    registry: &ModuleRegistry,
+) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
+    let mut json = openapi(registry)?.to_pretty_json()?;
+    json.push('\n');
+    Ok(json)
+}
+
+/// Builds the complete HTTP application.
+///
+/// Every response carries an `x-request-id` header, and every error
+/// response is problem details. A request whose `Content-Length` is over
+/// `limits.body_limit` gets 413 at once. A body without `Content-Length`
+/// fails when a handler reads past the limit, see [`Limits::body_limit`].
+/// A request whose handler takes longer than `limits.request_timeout` to
+/// produce a response gets 503. That timeout is not a deadline for the
+/// connection.
+///
+/// Fails if a module name collides with a built-in route, such as a module
+/// named `healthz`.
+pub fn app(
+    registry: &ModuleRegistry,
+    state: AppState,
+    limits: Limits,
+) -> Result<Router, ReservedModuleName> {
+    let (router, openapi) = documented_routes(registry)?.split_for_parts();
+    let openapi = Arc::new(openapi);
+
+    // Outermost first. The request id comes before tracing so the span can
+    // record it. The problem layer sits outside the limits so their error
+    // responses get the problem shape too.
+    let middleware = ServiceBuilder::new()
+        .layer(axum::middleware::from_fn(middleware::request_id))
+        .layer(
+            TraceLayer::new_for_http()
+                .make_span_with(middleware::request_span)
+                .on_response(DefaultOnResponse::new().level(Level::INFO)),
+        )
+        .layer(axum::middleware::from_fn(middleware::problem_details))
+        .layer(axum::middleware::from_fn_with_state(
+            limits.request_timeout,
+            middleware::timeout,
+        ))
+        // axum's own limit would only apply to some extractors, with a
+        // different default. One limit for every body is easier to reason
+        // about.
+        //
+        // A request with a larger Content-Length gets 413 before the
+        // handler runs. Without Content-Length, the limit applies while the
+        // handler reads the body: reading past it fails with a body error.
+        // axum's buffering extractors turn that error into 413, and a
+        // handler that streams the body itself chooses the response. A
+        // handler that never reads its body is not stopped. That is fine,
+        // because the limit bounds what the server buffers, and an unread
+        // body is never buffered.
+        .layer(DefaultBodyLimit::disable())
+        .layer(RequestBodyLimitLayer::new(limits.body_limit));
+
+    Ok(router
+        .route(
+            OPENAPI_PATH,
+            get(move || {
+                let openapi = Arc::clone(&openapi);
+                async move { axum::Json(&*openapi).into_response() }
+            }),
+        )
+        .with_state(state)
+        .layer(middleware))
+}
+
+/// An error that stops the server.
+#[derive(Debug, thiserror::Error)]
+pub enum RunError {
+    /// Installing the signal handlers or binding the socket failed.
+    #[error("{0}")]
+    Io(#[from] std::io::Error),
+    /// Connecting to the database failed.
+    #[error("database: {0}")]
+    Database(#[from] sqlx::Error),
+    /// Building the registry or migrating failed.
+    #[error("{0}")]
+    Core(#[from] ws_core::Error),
+    /// A module name collides with a built-in route.
+    #[error("{0}")]
+    Routes(#[from] ReservedModuleName),
+}
+
+/// Runs the API server until SIGTERM or Ctrl-C.
+///
+/// Connects to the database, migrates it for the production registry, then
+/// serves. Logs `listening` with the bound address once it accepts
+/// connections.
+///
+/// A shutdown signal during startup stops the startup work at once, even
+/// while migrating waits for another process's migration lock. The server
+/// then closes the pool and returns `Ok`, as it does after serving.
+///
+/// On a shutdown signal while serving, the server stops accepting
+/// connections and waits up to `config.shutdown_timeout` for in-flight
+/// requests. Then it closes the pool, which takes at most 5 seconds. So
+/// `run` returns at most `config.shutdown_timeout` plus 5 seconds after
+/// the signal. The tasks of requests still running at the deadline keep
+/// running while the pool closes, so some of them may still finish and
+/// answer in that window. When `run` returns, the process exits and the
+/// runtime drops the rest, which closes their connections without a
+/// response.
+pub async fn run(config: Config) -> Result<(), RunError> {
+    let shutdown = ws_app::listen_for_shutdown()?;
+    let registry = ws_app::registry()?;
+    let connected = tokio::select! {
+        () = shutdown.cancelled() => None,
+        pool = ws_app::connect(&config.common, "ws-api") => Some(pool?),
+    };
+    let Some(pool) = connected else {
+        info!("stopped");
+        return Ok(());
+    };
+    // Dropping the migration future closes its connection, which releases
+    // the migration lock if it held it.
+    let migrated = tokio::select! {
+        () = shutdown.cancelled() => false,
+        result = registry.migrate(&pool) => {
+            result?;
+            true
+        }
+    };
+    if !migrated {
+        close_pool(&pool).await;
+        info!("stopped");
+        return Ok(());
+    }
+
+    let listener = TcpListener::bind(config.addr).await?;
+    info!(addr = %listener.local_addr()?, "listening");
+
+    let app = app(&registry, AppState::new(pool.clone()), config.limits)?;
+    let server = axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown.clone().cancelled_owned())
+        .into_future();
+    let deadline = async {
+        shutdown.cancelled().await;
+        tokio::time::sleep(config.shutdown_timeout).await;
+    };
+    tokio::select! {
+        result = server => result?,
+        () = deadline => warn!(
+            timeout_secs = config.shutdown_timeout.as_secs(),
+            "in-flight requests did not finish in time and were dropped",
+        ),
+    }
+
+    close_pool(&pool).await;
+    info!("stopped");
+    Ok(())
+}
+
+/// Closes the pool, waiting at most [`POOL_CLOSE_TIMEOUT`].
+async fn close_pool(pool: &sqlx::PgPool) {
+    if tokio::time::timeout(POOL_CLOSE_TIMEOUT, pool.close())
+        .await
+        .is_err()
+    {
+        warn!("database pool did not close in time");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every built-in top-level path segment is in [`RESERVED_NAMES`], so
+    /// the list cannot fall behind the routes.
+    #[test]
+    fn reserved_names_cover_every_built_in_route() {
+        let doc = openapi(&ModuleRegistry::new()).unwrap_or_else(|err| panic!("{err}"));
+        let mut segments: Vec<String> = doc
+            .paths
+            .paths
+            .keys()
+            .map(|path| path.trim_start_matches('/').to_owned())
+            .chain([OPENAPI_PATH.trim_start_matches('/').to_owned()])
+            .collect();
+        segments.sort_unstable();
+        let mut reserved = RESERVED_NAMES.map(str::to_owned).to_vec();
+        reserved.sort_unstable();
+        assert_eq!(segments, reserved);
+    }
+}
