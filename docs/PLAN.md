@@ -282,7 +282,7 @@ Taken from the two references: near-black frame, warm off-white panels, corner r
 
 The logo appears only at startup. Nature and equality guide one gesture. The open ring widens like a ripple and settles into a level horizon. Both ends move together around a fixed centre. The frame stays near black in both themes.
 
-Show the same centred mark from launch through the first app frame. Mount the screen and tabs underneath immediately. Aim for fully visible content within 600 to 900 ms of JavaScript starting. Shorten or skip the opening as startup uses that time, and lift every launch layer at the deadline, once the root has mounted, even if the opening never runs or its animation stops. A touch ends it and reaches the screen. Never replay it on resume or navigation. Use only opacity and transforms on the native driver or browser compositor. With reduced motion, keep the mark still and fade within 150 ms.
+Show the same centred mark from launch through the first app frame. Mount the screen and tabs underneath immediately. Aim for fully visible content within 600 to 900 ms of JavaScript starting. Shorten or skip the opening as startup uses that time, and lift every launch layer at the deadline, once the root has mounted, even if the opening never runs or its animation stops. A root that replaces the first one keeps the launch screen until its first layout, and without one until the deadline or 250 ms after it mounts, whichever is later. A touch ends it and reaches the screen. Never replay it on resume or navigation. Use only opacity and transforms on the native driver or browser compositor. With reduced motion, keep the mark still and fade within 150 ms.
 
 Rules that make it work with real uploads:
 

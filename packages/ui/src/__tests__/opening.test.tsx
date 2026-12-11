@@ -188,9 +188,17 @@ it("keeps one running animation when its props change mid-run", async () => {
 it("reveals the app at the scaled reveal time", async () => {
   fakeTiming();
   const reveal = jest.fn();
-  await render(<Subject reducedMotion={false} onReveal={reveal} onDone={noop} />);
+  // 320 ms are left, half of the full turn, so the reveal at 310 ms halves too.
+  await render(
+    <Subject
+      deadline={performance.now() + 320}
+      reducedMotion={false}
+      onReveal={reveal}
+      onDone={noop}
+    />,
+  );
   await fireEvent(frame(), "layout");
-  await act(async () => jest.advanceTimersByTime(309));
+  await act(async () => jest.advanceTimersByTime(154));
   expect(reveal).not.toHaveBeenCalled();
   await act(async () => jest.advanceTimersByTime(1));
   expect(reveal).toHaveBeenCalledTimes(1);
