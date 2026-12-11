@@ -11,21 +11,39 @@
 //! nothing. The tests that need hooks live in `src/tests`.
 
 /// Runs the hook of a point and returns `StorageError::Crashed` from the
-/// enclosing function if the hook asks for a crash. Expands to nothing
-/// outside `cfg(test)`.
+/// enclosing function if the hook asks for a crash, after it ran the
+/// optional third argument. Expands to nothing outside `cfg(test)`.
 macro_rules! hook {
     ($hooks:expr, $point:ident) => {
+        $crate::hooks::hook!($hooks, $point, ())
+    };
+    ($hooks:expr, $point:ident, $on_crash:expr) => {
         #[cfg(test)]
         {
             if $hooks.at($crate::hooks::HookPoint::$point).await == $crate::hooks::HookAction::Crash
             {
+                $on_crash;
                 return Err($crate::hooks::crashed());
             }
         }
     };
 }
 
-pub(crate) use hook;
+/// Runs `$on_crash` if `$error` is the error of a simulated crash, so
+/// that a crash runs no cleanup, as a real one would not. Expands to
+/// nothing outside `cfg(test)`.
+macro_rules! on_crash {
+    ($error:expr, $on_crash:expr) => {
+        #[cfg(test)]
+        {
+            if matches!($error, $crate::StorageError::Crashed) {
+                $on_crash;
+            }
+        }
+    };
+}
+
+pub(crate) use {hook, on_crash};
 
 #[cfg(test)]
 pub(crate) use imp::{HookAction, HookPoint, Hooks, crashed};
@@ -46,6 +64,9 @@ mod imp {
     pub(crate) enum HookPoint {
         /// After the grant envelope verified, before the grant id is reserved.
         GrantVerified,
+        /// A failed or aborted upload is about to release its reservation.
+        /// Only pauses: a crash here runs nothing else either.
+        Releasing,
         /// After the grant id is reserved, before the staged generation exists.
         Reserved,
         /// After every byte is written to the staged generation and the bytes

@@ -95,6 +95,12 @@ pub enum StorageError {
     /// A blocking task panicked or was cancelled.
     #[error("background task failed")]
     Task,
+    /// An earlier write to this upload was cancelled before it finished,
+    /// so the staged bytes may differ from what the upload verified. The
+    /// upload is discarded; the grant can be used again while it is
+    /// valid.
+    #[error("an earlier write was cancelled before it finished")]
+    Interrupted,
     /// A test hook stopped the operation here, as a crash would.
     #[cfg(test)]
     #[error("simulated crash")]
