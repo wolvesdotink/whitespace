@@ -4,7 +4,7 @@ Status: draft, 2026-12-12. The reference implementation of the bodies and header
 
 This document defines how the structures of the storage protocol travel over HTTP: the API of a storage provider, and the part of the hub's API that providers call. It is written so that anyone can build a provider, a client of one, or the provider-facing side of a hub from this text and the storage protocol alone, under any licence, without our code.
 
-The storage protocol, `docs/protocol/storage.md`, defines what is signed and what each party does with it. This document refers to its sections as "storage section N", and to the identity protocol, `docs/protocol/identity.md`, as "identity section N". It adds no signed structure and changes the meaning of none.
+The storage protocol, `docs/protocol/storage.md`, defines what is signed and what each party does with it, including the delist page that the hub signs for each provider (storage section 16). This document refers to its sections as "storage section N", and to the identity protocol, `docs/protocol/identity.md`, as "identity section N". It adds no signed structure and changes the meaning of none.
 
 What this document does not cover: the hub's API for the app. Asking for a grant, reporting a finished upload, sending a manifest and fetching posts are requests to the hub, signed by the device key under identity section 10, and belong to the hub's own API documents. Section 7.2 states what that API must carry so that viewers learn of delistings.
 
@@ -36,7 +36,7 @@ Also:
 - A content id in a path or a body is in the text form of storage section 5.1: 66 lowercase hex digits. A provider id in a path is 64 lowercase hex digits.
 - `{base}` is a provider's base URL (section 3.1) and `{hub}` is the hub's API base URL.
 
-Bodies. Every request and answer body this document defines, except problem details, uses the fixed binary layout of storage section 6.1: big-endian integers in a fixed order, explicit counts and lengths, an extension list of storage section 6.6 at the end, and no trailing bytes. Each body starts with its own version byte, and running out of bytes inside a field is `malformed`. A parser checks the fields in the order of the tables, and the first check that fails decides the error code. Each value has exactly one encoding.
+Bodies. The answer of the delist endpoint is a delist page envelope of storage section 16.2, exactly as the hub signed it. Every other request and answer body this document defines, except problem details, uses the fixed binary layout of storage section 6.1: big-endian integers in a fixed order, explicit counts and lengths, an extension list of storage section 6.6 at the end, and no trailing bytes. Each body starts with its own version byte, and running out of bytes inside a field is `malformed`. A parser checks the fields in the order of the tables, and the first check that fails decides the error code. Each value has exactly one encoding.
 
 Media types. Each body has a media type, which a sender puts in `Content-Type`:
 
@@ -46,7 +46,7 @@ Media types. Each body has a media type, which a sender puts in `Content-Type`:
 | lease batch | `application/vnd.whitespace.lease-batch` |
 | lease batch answer | `application/vnd.whitespace.lease-batch-answer` |
 | provider description | `application/vnd.whitespace.provider-description` |
-| delist page | `application/vnd.whitespace.delist-page` |
+| delist page envelope | `application/vnd.whitespace.delist-page` |
 | problem details | `application/problem+json` |
 
 `Content-Type` is never signed. A receiver reads a body as the one type the endpoint and the status give, and MUST NOT read the same bytes differently because of `Content-Type`. A provider MAY refuse a request whose `Content-Type` names another type, with `unsupported_media_type`.
@@ -74,7 +74,7 @@ The steps of storage section 2, as requests:
 | fetch, check and scan | `GET {base}/v1/objects/{content id}` | hub, provider | nothing; the content id checks the bytes |
 | deliver leases, get acknowledgements | `POST {base}/v1/leases` | hub, provider | each lease's signature |
 | fetch an object to display | `GET {base}/v1/objects/{content id}` | viewer, provider | nothing; the content id checks the bytes |
-| learn delistings | `GET {hub}/storage/v1/providers/{provider id}/delistings` | provider, hub | TLS only, see section 7.3 |
+| learn delistings | `GET {hub}/storage/v1/providers/{provider id}/delistings` | provider, hub | the hub grant key's signature on each page (storage section 16) |
 
 No request to a provider uses the signed requests of identity section 10. Section 5.7 says why. Every security property of a provider request comes from a signed structure in it, or from the content id that names the bytes.
 
@@ -86,7 +86,7 @@ A provider is reached at a base URL: an absolute `https` URL with a host, an opt
 
 A client learns a provider's base URL from the key directory, which maps a provider id to its current addresses (storage section 12). Until the directory exists, the hub's operator configures the base URL of each provider the hub works with, and the hub names it to the app with each grant and with each location it tells a viewer about. A provider SHOULD keep its base URL stable. A client MAY use `http` only for a provider on a loopback address, during development.
 
-TLS keeps the content of requests and the identity of objects from the network. No security property of the storage protocol depends on it, with the one exception of section 7.3. A provider SHOULD serve only over HTTPS.
+TLS keeps the content of requests and the identity of objects from the network. No security property of the storage protocol or of this binding depends on it. A provider SHOULD serve only over HTTPS.
 
 ### 3.2 Provider description
 
@@ -126,6 +126,29 @@ A provider that receives a request for a version it does not speak answers 404 w
 
 Versions do not negotiate inside a request: there is no header that asks for another version. A forged description can make a client use a lower version that both speak. Version 1 is the only version, so this has no effect today. A later version that fixes a security flaw of an older one MUST say whether clients may still fall back to it.
 
+### 3.4 Browsers
+
+The app also runs in a browser, which uploads to providers and downloads from them across origins. So every provider MUST support cross-origin requests as follows.
+
+Preflights. A provider MUST answer a CORS preflight, an `OPTIONS` request with `Access-Control-Request-Method`, without credentials and without checking any grant:
+
+- For `POST /v1/uploads` that asks for the request headers `Whitespace-Grant` and `Content-Type`.
+- For `GET` and `HEAD` of `/v1/objects/{content id}` that asks for the request header `Range`. A browser sends a preflight for a range that is not a single `bytes=first-` or `bytes=first-last` range, such as a suffix range.
+
+It answers with status 204 and `Access-Control-Allow-Origin: *`, `Access-Control-Allow-Methods` naming the methods of the path, `Access-Control-Allow-Headers` naming those headers, and `Access-Control-Max-Age: 600`.
+
+Answers. A provider MUST send `Access-Control-Allow-Origin: *` on every answer of the upload, object and description endpoints, error answers included, so that the app can read the status and the problem body. On every answer of the object endpoint it also sends `Access-Control-Expose-Headers: Content-Range, Accept-Ranges, ETag, Retry-After`, and on every answer of the upload endpoint `Access-Control-Expose-Headers: Retry-After`. `Content-Length` and `Content-Type` are readable without it.
+
+Uploads from a browser. A browser client sends the object as a body of fixed size, such as a `Blob`, and lets the user agent write the framing headers: the user agent sets `Content-Length` from the body, and a browser cannot send `Expect`. So a provider MUST NOT require `Expect: 100-continue` of any client, and a browser client does not set `Content-Length` itself: the header the user agent writes meets section 5.2.
+
+Decision: `Access-Control-Allow-Origin: *`, the same for every origin. It is safe here:
+
+- No request to a provider carries credentials, and none may (section 8.1). A browser sends no cookies and no HTTP authentication with a request that `*` allows.
+- Objects are public, content-addressed bytes. Any page could fetch them from a server of its own.
+- The grant is the only authority for an upload, and a page can use it only if it already holds the grant. A hostile page that holds one can upload only the exact bytes the grant names, to the provider it names, which any client with the grant can do.
+
+So no origin gains anything another origin lacks, and naming origins would protect nothing. Echoing the request's `Origin` instead would need `Vary: Origin` on every answer, and add a list of web origins that every self-hosted provider would have to keep up to date.
+
 ## 4. Threats
 
 Storage section 4 states what each attacker can do against the formats. This section states what HTTP adds.
@@ -137,10 +160,10 @@ The attacker can read, change, replay, delay and drop every message between any 
 | Request | Authenticated by | What a network attacker can do |
 |---|---|---|
 | provider description | nothing | Forge the limits, so that the hub issues grants that the provider refuses with `too_large`, or a client gives up on the provider. Forge the version list, see section 3.3. It cannot make a client trust the provider for anything, because nothing in the protocol rests on the description. |
-| upload | the grant | Read the grant and the object bytes, which belong to a post that is not published yet; media is public once published, and storage section 4 does not protect the confidentiality of media. Replay the upload: the provider refuses the copy with `grant_in_use`, or accepts it in place of a failed original, which stores the same bytes. Hold a stolen grant's reservation with a slow upload until the grant ends, so that the app needs a new grant (section 5.5). Change the bytes: the provider refuses them with `hash_mismatch`. Change the answer: a forged failure makes the app retry and find the object present (section 5.5); a forged success is caught when the hub fetches the object (storage section 8). |
-| lease batch | each lease | Replay a batch: the provider refuses leases past their delivery window and repeats the others without effect (storage section 10.4). Drop or delay it: the hub sends it again, and objects fail toward deletion. Forge an acknowledgement in the answer: storage section 10.5 covers it. Change a refusal into another refusal: the hub sends the lease again or signs a new one. |
+| upload | the grant | Read the grant and the object bytes, which belong to a post that is not published yet; media is public once published, and storage section 4 does not protect the confidentiality of media. A reader of the grant, here or from a log, learns the account, the device key id, the content id, the size and the media type, and can probe and fetch the object by its content id during the upload hold, before the post is published. It cannot upload other bytes with the grant. Replay the upload: the provider refuses the copy with `grant_in_use`, or accepts it in place of a failed original, which stores the same bytes. Hold a stolen grant's reservation with a slow upload until the grant ends, so that the app needs a new grant (section 5.5). Change the bytes: the provider refuses them with `hash_mismatch`. Change the answer: a forged failure makes the app retry and find the object present (section 5.5); a forged success is caught when the hub fetches the object (storage section 8). |
+| lease batch | each lease | Replay a batch: the provider refuses leases past their delivery window and repeats the others without effect (storage section 10.4). Drop or delay it: the hub sends it again, and objects fail toward deletion. Forge an acknowledgement in the answer: storage section 10.5 covers it. Change, swap or replace refusals, also with an older answer of the same length: refusals are not signed, so the hub treats them as hints and sends the leases again (section 6.4). |
 | download | nothing | See which content ids each address fetches. Change the bytes or any header: the viewer detects it by storage section 5.3 and tries another location. Forge a 404: the viewer tries another location. |
-| delist page | TLS only | Without TLS, everything section 7.3 lists: make a provider delete objects, or keep serving delisted ones. |
+| delist page | the hub grant key | Withhold or delay pages, or replay an earlier page for the same provider and cursor, which delays delistings and does nothing else (section 7.3). It cannot add, remove or skip an entry, or pass off a page for another provider or another cursor. |
 
 ### 4.2 Hostile clients
 
@@ -152,7 +175,7 @@ Anyone can send any request to a provider. A provider is protected as follows:
 
 ### 4.3 What this binding does not protect
 
-- The authenticity of the delist list a provider fetches, without TLS. See section 7.3.
+- Timely delisting, against an attacker that blocks or delays a provider's requests to the hub. See section 7.3.
 - The authenticity of the provider description. See section 3.2.
 - Viewer privacy from the provider and the network. See section 11.
 - Unpublished media from the network, without TLS.
@@ -183,21 +206,27 @@ POST {base}/v1/uploads
 Whitespace-Grant: <the grant envelope in base64url>
 Content-Length: <the object's size>
 Content-Type: application/octet-stream
-Expect: 100-continue
+Expect: 100-continue (not from a browser)
 
 <the object's bytes>
 ```
 
-The grant travels in the `Whitespace-Grant` header: the base64url encoding, without padding, of the grant envelope exactly as the hub signed it. The value is at most 8192 characters, so it carries an envelope of at most 6144 bytes. A grant without extensions is 3509 bytes, 4679 characters. The hub MUST NOT issue a grant whose envelope is longer than 6144 bytes.
+The grant travels in the `Whitespace-Grant` header: the base64url encoding, without padding, of the grant envelope exactly as the hub signed it. The value is at most 7680 characters, so it carries an envelope of at most 5760 bytes. A grant without extensions is 3509 bytes, 4679 characters. The hub MUST NOT issue a grant whose envelope is longer than 5760 bytes.
 
-The body is the object's bytes and nothing else. `Content-Length` MUST be present and equal the grant's size. A request without it, such as an HTTP/1.1 request with chunked transfer coding, is refused with `length_required`. A client SHOULD send `Expect: 100-continue`, so that a refusal before the first byte costs no upload traffic.
+Decision: 7680 characters. The hub grant key signs with ML-DSA-65, the only parameter set storage section 6.3 allows it, so a grant envelope is 3508 bytes plus its extension list: 42 bytes of header, 156 bytes of fixed payload and a 3310-byte signature. 5760 bytes leave 2252 bytes for the extension list, enough for two extensions with values of the largest size, 1024 bytes (2057 bytes of list). The field line of the largest value is 7700 bytes: 16 for the name, 2 for the separator, 7680 for the value and 2 for the line end. That is below 8000 bytes, so it fits the default limit of common servers for one header line, 8 KiB, with room to spare. The full extension list of storage section 6.6, 8225 bytes, would need a value of 15644 characters, which those defaults refuse.
+
+So an operator of a `ws-node` behind a reverse proxy needs to configure nothing with the defaults of common proxies, such as a buffer of 8 KiB per header line. An operator who lowered such a limit MUST keep it at 7700 bytes for one header line or more, and keep room in the whole header block for this field and the other headers of the request.
+
+The body is the object's bytes and nothing else. `Content-Length` MUST be present and equal the grant's size. A request without it, such as an HTTP/1.1 request with chunked transfer coding, is refused with `length_required`. A client other than a browser SHOULD send `Expect: 100-continue`, so that a refusal before the first byte costs no upload traffic. A browser cannot send it, and section 3.4 says how a browser uploads.
+
+Clients MUST NOT follow upload redirects: a redirect would hand the grant and the unpublished bytes to another origin. Clients, providers and intermediaries they operate MUST redact `Whitespace-Grant` from logs, traces and diagnostics. A grant read from a log lets its reader hold the grant's reservation, and tells it the content id of an object that is not published yet (section 4.1).
 
 ### 5.3 What the provider does
 
 A provider MUST, in this order:
 
 1. Refuse a request without a `Whitespace-Grant` header with `missing_grant`, and one with more than one with `malformed`.
-2. Decode the header: a value above 8192 characters gives `over_limit`, an empty value or one that is not strict base64url gives `malformed`.
+2. Decode the header: a value above 7680 characters gives `over_limit`, an empty value or one that is not strict base64url gives `malformed`.
 3. Refuse a request without `Content-Length` with `length_required`, and one whose `Content-Length` is above the max object size of its description with `too_large`.
 4. Take steps 1 to 4 of storage section 10.3 before the first byte: verify the grant, check that `Content-Length` equals the grant's size (`size_mismatch` otherwise), check the delist list, and reserve the grant id. Then create the staged storage generation.
 5. Only then read the body: send `100 Continue` if the client asked for it, and stage the bytes as they arrive (storage section 10.3).
@@ -245,8 +274,8 @@ A thief with a copy of the grant can reserve it first and send bytes slowly, so 
 
 | Item | Limit |
 |---|---|
-| `Whitespace-Grant` value | 8192 characters |
-| grant envelope in the header | 6144 bytes |
+| `Whitespace-Grant` value | 7680 characters |
+| grant envelope in the header | 5760 bytes |
 | upload body | the grant's size, at most the max object size of the description, at most 4 GiB |
 
 Timeouts:
@@ -309,7 +338,7 @@ Parsing, in this order:
 
 The batch only frames the envelopes. Parsing it does not parse them: the provider verifies each lease on its own, so that one bad lease does not hold up the others. The same envelope may appear more than once, and a provider handles each copy as a separate lease.
 
-A batch is at most 8659044 bytes. A provider MAY refuse a body above that before reading it, with `too_large`, and MUST refuse a batch with more leases than the max lease batch of its description with `too_large`.
+A batch is at most 8659044 bytes: the version, the count, 16 entries of 4 + 540672 bytes and the largest extension list. Before parsing, a provider MUST reject a body exceeding 8659044 bytes with `413 too_large` and MUST enforce that cap while reading. Within that cap, a framing error uses its parser code. After successful parsing, a count above the provider's advertised maximum gives `413 too_large`. So a count of 17 is always `400 over_limit`, whatever the provider advertises, and every body has exactly one outcome.
 
 ### 6.2 What the provider does
 
@@ -365,8 +394,10 @@ The answer is not signed, like the acknowledgement it carries (storage section 1
 ### 6.4 What the hub does
 
 - It sends each lease in a batch of at most the provider's max lease batch, and at most 16.
-- It treats every lease of a batch as unanswered when the request fails, times out, gets any status but 200, or gets an answer that fails section 6.3. It sends unanswered leases again, the same envelopes, with an increasing delay, such as from one second up to five minutes, while their delivery window lasts. A lease whose window has passed gets a new lease, signed anew (storage section 10.4).
-- For a lease refused with `provider_failure`, `unavailable` or a code it does not know, it sends the same envelope again as above. For a lease refused with another code, sending it again gives the same answer: it fixes the cause, such as signing a new lease for `expired`, or stops listing the provider.
+- It treats every lease of a batch as unanswered when the request fails, times out, gets any status but 200, or gets an answer that fails section 6.3.
+- The hub MUST treat unsigned refusal codes as diagnostic hints. It MUST retry unanswered or refused leases with backoff while their delivery windows last, honor applicable `Retry-After` headers, and MUST NOT stop listing a provider solely because of an unsigned refusal. It sends the same envelopes again, with an increasing delay, such as from one second up to five minutes. A `Retry-After` on the answer, whether a refusal of the whole batch or a 200 answer that refuses single leases, sets the least delay for the leases it refused.
+- A lease whose window has passed gets a new lease, signed anew (storage section 10.4). A refusal that points at a cause the hub can check itself, such as `expired` for a lease whose window has passed or `wrong_signer` after a key rotation, MAY make it sign a new lease at once.
+- A provider that keeps refusing is a reason to check the provider by means the hub can verify, such as fetching its objects (storage section 8), and to alert the hub's operator. The refusal alone is not evidence: a network attacker can forge it, swap it with another refusal of the same answer, or replay an older answer of the same length.
 - It MAY send several batches to one provider at the same time.
 - It SHOULD wait at least 60 seconds for an answer.
 
@@ -384,46 +415,32 @@ Rejected alternatives:
 
 ### 7.1 How a provider learns delistings
 
-The hub keeps a delist list for each provider: every content id it delisted for which it issued a grant to that provider, sent that provider a lease, or saw that provider as a location of an entry it serves. Each entry has a sequence number in that list, which only grows.
-
-A provider fetches its list from the hub:
+The hub keeps a delist list for each provider and signs each page of it with the hub grant key. Storage section 16 defines the list, the page and how a provider verifies it. A provider fetches its list from the hub:
 
 ```
 GET {hub}/storage/v1/providers/{provider id}/delistings?after={cursor}
 ```
 
-`after` is a decimal number without leading zeros, 0 to the largest `u64`. Any other form is `malformed`. The hub answers 200 with a delist page, media type `application/vnd.whitespace.delist-page`, holding the entries whose sequence numbers are above the cursor, in the order of their sequence numbers. Its next is the sequence number of the last entry on the page, or the cursor itself for an empty page:
+`after` is a decimal number without leading zeros, 0 to the largest `u64`. Any other form is `malformed`. The hub answers 200 with a delist page envelope, media type `application/vnd.whitespace.delist-page`, exactly as it signed it. The page names the provider id of the path and the cursor of the request, and holds the first entries whose sequence numbers are above the cursor, at most 1024, in the order of their sequence numbers. Its next is the sequence number of the last entry on the page, or the cursor itself for an empty page. The hub makes entries visible in sequence order and never skips one (storage section 16.2).
 
-| Field | Type | Rule |
-|---|---|---|
-| version | `u8` | 1 |
-| next | `u64` | the cursor to ask with next |
-| more | `u8` | 1 if more entries follow this page, 0 otherwise |
-| count | `u16` | 0 to 1024 |
-| content ids | `bytes[33]` each | delisted content ids, no content id twice |
-| extensions | extension list | storage section 6.6 |
+The hub answers 404 with `not_found`:
 
-Parsing, in this order:
+- for a provider id it keeps no list for;
+- for a cursor above the sequence number of the last entry of that provider's list, which the hub never handed out.
 
-1. Version other than 1: `unknown_version`.
-2. More other than 0 or 1: `malformed`.
-3. Count above 1024: `over_limit`.
-4. Count 0 with more set: `malformed`.
-5. For each content id: an algorithm byte other than `0x01` gives `unsupported_algorithm`, one equal to an earlier one `malformed`.
-6. The extension list, then no trailing bytes.
-
-Checks after parsing, against the cursor the provider asked with: a next below that cursor, or equal to it while the page lists content ids, gives `malformed`. A provider that skipped this check could be kept asking for the same page forever.
+Decision: 404 for a provider id the hub does not know. Signing an empty page for any provider id that anyone names would make the endpoint a service that signs statements with the hub grant key on request, and would let anyone make the hub spend a signature per request. With the rule above, the hub signs only for providers it works with and for cursors it handed out, so each provider has at most one distinct request per entry of its list, plus one, and the hub may answer repeats with the same signed page for 60 seconds. What the 404 reveals is that the hub keeps no list for that provider id. Provider ids are public already: every manifest names its locations, and the key directory lists providers. So the answer tells an attacker nothing it could not learn from the posts. Rejected alternative: a signed empty page for every provider id, which hides that fact at the cost above.
 
 A provider:
 
 1. Starts with the cursor 0, or with the next it stored last.
-2. For each content id of the page, records the delisting (storage section 16), in one atomic step per content id under its lock.
-3. Stores next durably, only after every delisting of the page is durable.
-4. Asks again at once while more is set, and otherwise after a pause.
+2. Verifies the page by storage section 16.2 against its own provider id, the cursor it asked with and its provider clock. It applies nothing from a page that fails. It asks again at once, once, for a page refused as `expired`, and otherwise after a pause that grows on each failure.
+3. For each content id of the page, records the delisting (storage section 16), in one atomic step per content id under its lock.
+4. Stores next durably, only after every delisting of the page is durable.
+5. Asks again at once while more is set, and otherwise after a pause.
 
-A provider SHOULD ask at least every five minutes. Recording a delisting twice changes nothing, so a provider that loses its cursor starts again at 0.
+A provider SHOULD ask at least every five minutes. Recording a delisting twice changes nothing, so a provider that loses its cursor starts again at 0. A provider that gets `not_found` for a cursor above 0 SHOULD alert its operator, and starts again at 0: either the hub lost entries, or the answer is forged, and starting again costs only a longer fetch. A provider that has verified no fresh page for 1800 seconds SHOULD alert its operator (storage section 16.3).
 
-The hub answers a provider id it does not know with an empty page whose next equals the cursor and whose more is 0, so that the endpoint does not tell which provider ids the hub works with. It SHOULD send `Cache-Control: no-store`.
+The hub MUST send `Cache-Control: no-store` on every answer of this endpoint. A cache on the way could otherwise serve an old page or an old 404 to a provider that asks on time, and the provider would learn delistings late.
 
 Version 1 has no relisting. An entry, once in a list, stays. A provider records each delisting for good (storage section 16), so it never accepts those bytes again. Section 14 lists this as an open question.
 
@@ -438,37 +455,33 @@ Storage section 16 requires the hub to tell viewers which objects are delisted w
 
 A viewer learns of a delisting only when it fetches the manifest or derivation from the hub again. So a viewer SHOULD fetch a post from the hub again before it displays cached objects of it that it last checked more than 24 hours ago.
 
-A provider's answer tells a viewer nothing about delisting: a provider answers 404 for a delisted object exactly as for an absent one (section 8.4), and a viewer trusts no provider answer anyway.
+A provider's answer tells a viewer nothing about delisting: a provider answers 404 for a delisted object as for an absent one (section 8.4), and a viewer trusts no provider answer anyway.
 
 Rejected alternatives:
 
 - A public list of every delisted content id that viewers fetch. It would hand anyone the address of every delisted object, harmful content included, for fetching from a provider that ignores delisting. The per-provider list of section 7.1 limits each list to content ids that its provider held or was meant to hold.
 - A query by content id from the viewer. It tells the hub which objects each viewer holds.
 
-The delisted content ids in the hub's answer are not signed. A network attacker that changes them can hide a delisting, which is the same as replaying an older answer (storage section 4, "Freshness"), or invent one, which hides content as blocking the fetch would.
+The delisted content ids in the hub's answer are not signed, unlike the pages a provider gets. A network attacker that changes them can hide a delisting, which is the same as replaying an older answer (storage section 4, "Freshness"). Or it can invent one. An invented delisting makes that one viewer hide the object and delete its cached copy: the viewer shows the preview or nothing, as when the fetch of the object is blocked, and fetches the bytes again once it gets a true answer. Nothing changes at any provider or at the hub, and no other viewer is affected. So inventing a delisting here is no worse than blocking the fetch, which the attacker can do anyway. At a provider the same lie would delete the object for every viewer and for good, which is why provider pages are signed.
 
-### 7.3 The gap: the delist list is not signed
+### 7.3 Decision: the pages are signed, and what remains
 
-Version 1 has no signed delisting notice (storage section 20, question 3). So nothing authenticates a delist page but TLS. This is the one place where the HTTP binding relies on TLS for a security property, against the plan's rule that no security property depends on TLS.
+Each delist page is signed by the hub grant key, and names the provider and the cursor it answers (storage section 16.1 gives the reasons). An attacker between the hub and a provider who does not hold the hub grant key cannot:
 
-An attacker who can change the answers between the hub and a provider can:
+- add a content id to a page, and so cannot make a provider delete an object;
+- remove a content id from a page, or make a provider skip entries: the cursor moves only to a signed next, an empty page leaves it where it was, and the hub never skips an entry;
+- pass off a page for another provider or for another cursor.
 
-- Add content ids. The provider stops serving those objects and deletes them, for every viewer and for good, since a delisting is permanent at the provider. The creator cannot store those bytes at that provider again.
-- Remove content ids, or replay an older page. The provider keeps serving delisted objects.
+What remains:
 
-An attacker who can only read the answers learns which delisted content ids a provider held.
+- Withholding. The attacker can block the requests or the answers. The provider applies no new delisting meanwhile and keeps serving delisted objects. It notices: after 1800 seconds without a fresh page it alerts its operator.
+- Delay by replay. The attacker can send an earlier page for the same provider and cursor while it is fresh, at most 900 seconds after the hub signed it. It lists the first entries of a fresh answer, or nothing, so the provider records true delistings and asks again. That delays and does nothing else, as blocking the request would.
+- Forged errors. Error answers are not signed. A forged `rate_limited` or `unavailable` delays, as blocking does. A forged `not_found` for a cursor above 0 makes the provider start again at 0, which costs a longer fetch.
+- Reading. The pages are signed, not encrypted, and anyone can fetch them (section 7.4).
 
-Until a signed notice exists:
+A provider SHOULD still fetch its list over HTTPS, which keeps the list from the network. No security property depends on it.
 
-- A provider MUST fetch its delist list over HTTPS and validate the hub's certificate.
-- The hub's hosted provider takes its delistings from inside the hub, so this gap does not touch it.
-
-A signed notice, when version 1's question 3 is answered, would carry the same content ids in the same page, in a new page version, and would close the gap without changing this request.
-
-Rejected alternatives for version 1:
-
-- The hub pushes delistings to providers. The provider would have to accept an unsigned request that deletes objects from anyone who can reach it, which is worse than a pull over TLS.
-- A signature over the page with an existing hub key. That is a new signed structure, which question 3 leaves to a revision of the storage protocol.
+Rejected alternative: the hub pushes pages to providers. A signed page would be as safe pushed as pulled, but each provider would need an endpoint that anyone can call and that it must rate-limit, and the hub would need to know when each provider is reachable. The pull delivers each page within one poll interval and needs neither.
 
 ### 7.4 Who may read a provider's list
 
@@ -491,17 +504,20 @@ The content id is in text form. A path segment that is not 66 lowercase hex digi
 
 A download is not authenticated. A provider MUST NOT require credentials, cookies or any other identifying header for it, and MUST NOT set cookies. A client SHOULD send no cookies, no credentials and a `User-Agent` that names the app and its version only.
 
-`HEAD` answers with the headers of `GET` and no body. The app uses it after `grant_in_use` (section 5.5).
+`HEAD` answers with the status and headers that a `GET` without a `Range` header would get, and no body. The app uses it after `grant_in_use` (section 5.5).
+
+A provider MUST send `Cache-Control: no-store` on every response from the object endpoint, including `HEAD` and 404 responses. A cache on the way could otherwise serve a 404, obtained while an upload was in progress, to every later `HEAD`, and the app would never see that its upload completed (section 8.5).
 
 ### 8.2 Ranges
 
-A client MAY ask for one range of the object with a `Range` header of RFC 9110 section 14.2, for example to resume an interrupted download. It feeds the bytes of each range in order into one running hash, and uses no byte before the whole object has verified (storage section 5.4).
+A client MAY ask for one range of the object with a `Range` header of RFC 9110 section 14.2 on a `GET`, for example to resume an interrupted download. It feeds the bytes of each range in order into one running hash, and uses no byte before the whole object has verified (storage section 5.4).
 
-A provider:
+A provider MUST ignore `Range` on `HEAD` and evaluate `Range` on `GET` only after ordinary request preconditions and the object's serving check succeed. So a request for an object the provider does not serve gets 404 whatever its range, and a `HEAD` gets the answer of a `GET` without a range. Then a provider:
 
-- MUST support `bytes=first-last` and `bytes=first-`, and SHOULD support `bytes=-suffix`.
+- MUST support `bytes=first-last` and `bytes=first-`.
+- MAY support suffix ranges, `bytes=-suffix`. A provider that does not implement suffix ranges MUST ignore them. A provider that implements them returns 416 for `bytes=-0`.
 - Shortens a range whose last byte is past the end of the object to end at its last byte, as RFC 9110 says.
-- Answers `416` with `range_not_satisfiable` and `Content-Range: bytes */{size}` for a range that starts at or after the end of the object, or a suffix of 0 bytes.
+- Answers `416` with `range_not_satisfiable` and `Content-Range: bytes */{size}` for a range that starts at or after the end of the object, and for `bytes=-0` if it implements suffix ranges.
 - Answers a header that asks for more than one range, or that it cannot parse, as if the header were absent: 200 with the whole object. It never answers `multipart/byteranges`.
 
 A client needs no `If-Range`: the bytes under a content id never change.
@@ -521,17 +537,18 @@ A provider that serves an object answers 200 for the whole object or 206 for a r
 | `X-Content-Type-Options` | `nosniff` |
 | `Content-Security-Policy` | `sandbox; default-src 'none'` |
 | `Access-Control-Allow-Origin` | `*` |
+| `Access-Control-Expose-Headers` | `Content-Range, Accept-Ranges, ETag, Retry-After` |
 | `Cross-Origin-Resource-Policy` | `cross-origin` |
 
-The last four keep a browser from running an object as a page, and let a web app fetch it. The stored media type is a hint for other software (storage section 10.3). Storage section 7.1 keeps every media type code away from types such as `text/html`.
+`X-Content-Type-Options` and `Content-Security-Policy` keep a browser from running an object as a page. The last three let a web app fetch it and read the headers it needs (section 3.4). The stored media type is a hint for other software (storage section 10.3). Storage section 7.1 keeps every media type code away from types such as `text/html`.
 
-If the object stops being live while the provider sends it, because it expired or was delisted, the provider stops sending at once (storage section 10.4) and ends the answer early: it closes the connection in HTTP/1.1 and resets the stream in HTTP/2 and HTTP/3. The client receives fewer bytes than the size and gets `size_mismatch` by storage section 5.3.
+If the object stops being live while the provider sends it, because it expired or was delisted, the provider stops sending at once (storage section 10.4) and ends the answer early: it closes the connection in HTTP/1.1 and resets the stream in HTTP/2 and HTTP/3. The HTTP adapter MUST stop scheduling writes and reset an active stream when it observes that the object is no longer live. Bytes already handed to the transport can still arrive. The client receives fewer bytes than the size and gets `size_mismatch` by storage section 5.3.
 
 A provider MUST NOT redirect a download. A client MUST NOT follow a redirect from a provider, and treats it as a failure of that location. A redirect would hand the viewer's address to a party that no location names (section 11).
 
 ### 8.4 Decision: one answer for every object that is not served
 
-A provider answers 404 with `not_found` for every content id it does not serve: one it never had, one that expired or was deleted, one that is delisted, and one whose upload has not made it servable yet (storage section 10.3). The answer is the same in each case, byte for byte apart from the `Date` header.
+A provider answers 404 with `not_found` for every content id it does not serve: one it never had, one that expired or was deleted, one that is delisted, and one whose upload has not made it servable yet (storage section 10.3). For a given method and request, the provider uses the same status, problem fields and representation headers for every `not_found` reason. Timing, prior observations and the delist feed can still reveal changes in availability.
 
 Why:
 
@@ -543,7 +560,7 @@ Rejected alternatives: 410 for an expired object, and 451 for a delisted one. Bo
 
 ### 8.5 Decision: no HTTP caching
 
-Objects are immutable: the bytes under a content id never change. But they stop being served: an expired object within an hour, a delisted one at once (storage section 10.4). So a provider sends `Cache-Control: no-store`.
+Objects are immutable: the bytes under a content id never change. But they stop being served: an expired object within an hour, a delisted one at once (storage section 10.4). And an object that a provider does not serve yet becomes servable when its upload completes. So a provider sends `Cache-Control: no-store` on every answer of the object endpoint, 404 and `HEAD` included (section 8.1).
 
 A cache that a provider controls, such as its own content delivery network, is a copy under storage section 10.4: it serves an object only while its storage generation is attached, and drops the copy when the object ends. Such a cache MAY keep the object, but it MUST NOT pass the provider's `no-store` on to clients as anything weaker.
 
@@ -566,7 +583,7 @@ The same holds for the hub when it fetches an object for the publish gate (stora
 
 ## 9. Errors
 
-Every error answer has a problem details body of RFC 9457, media type `application/problem+json`, with these members:
+Error responses carry a problem details body except on `HEAD`, which sends no body. The body is problem details of RFC 9457, media type `application/problem+json`, with these members:
 
 - `type`: `about:blank`.
 - `title`: the reason phrase of the status.
@@ -596,7 +613,7 @@ Codes of storage section 18, as a provider sends them:
 | `not_found` | 404 | an object the provider does not serve (section 8.4), or a path it does not know |
 | `grant_in_use` | 409 | an upload whose grant id has a record (storage section 10.3, step 4) |
 | `reservation_lost` | 409 | an upload whose reservation was removed while it ran |
-| `range_not_satisfiable` | 416 | a range that starts at or after the end of the object (section 8.2) |
+| `range_not_satisfiable` | 416 | on `GET` only, after the object was found servable: a range that starts at or after the end of the object, or `bytes=-0` at a provider that implements suffix ranges (section 8.2) |
 | `size_mismatch` | 422 | a `Content-Length` other than the grant's size, or uploaded bytes of another size |
 | `hash_mismatch` | 422 | uploaded bytes with another hash than the grant's content id |
 
@@ -610,15 +627,15 @@ Codes of this document:
 | `method_not_allowed` | 405 | a method the path does not take; the answer carries `Allow` |
 | `request_timeout` | 408 | an upload that sent no byte for too long (section 5.6) |
 | `length_required` | 411 | an upload without `Content-Length` |
-| `too_large` | 413 | an upload above the provider's max object size, or a lease batch above its limits |
+| `too_large` | 413 | an upload above the provider's max object size, a lease batch body above 8659044 bytes, or a valid lease batch with more leases than the provider's max lease batch (section 6.1) |
 | `unsupported_media_type` | 415 | a body with another `Content-Type` than the endpoint takes, if the provider checks it |
 | `rate_limited` | 429 | a request over one of the provider's limits (section 10); the answer carries `Retry-After` |
 | `provider_failure` | 500 | a failure of the provider's own storage, such as its disk or database; sending again may succeed |
 | `unavailable` | 503 | the provider is not ready, overloaded or shutting down; the answer SHOULD carry `Retry-After` |
 
-The hub's delist endpoint uses the same codes: `malformed` for a bad cursor or provider id, `rate_limited` and `unavailable`.
+The hub's delist endpoint uses the same codes: `malformed` for a bad cursor or provider id, `not_found` for a provider id the hub keeps no list for or a cursor above the end of the list (section 7.1), `rate_limited` and `unavailable`.
 
-The codes `manifest_mismatch`, `unknown_source` and `lease_mismatch` are never sent over HTTP. They are the results of checks that a viewer or the hub makes on what it received. A refusal inside a lease batch answer (section 6.3) uses the codes of this section without a status.
+The codes `manifest_mismatch`, `unknown_source`, `lease_mismatch` and `cursor_mismatch` are never sent over HTTP. They are the results of checks that a viewer or the hub makes on what it received. A refusal inside a lease batch answer (section 6.3) uses the codes of this section without a status.
 
 Why 403 for `delisted` and not 451: a delisting can follow a scan as well as a legal request (storage section 16), and its reason is the hub's to give.
 
@@ -637,7 +654,7 @@ It answers a request over a limit with `rate_limited` and a `Retry-After` header
 A provider MUST apply its limits only by refusing, and never by a false protocol answer:
 
 - It MUST NOT answer 404 to a download it refuses for a limit. A viewer would take the object for absent at that location.
-- It MUST NOT report an object absent in a lease acknowledgement to shed load. It refuses the lease, or the batch, with `rate_limited` or `unavailable`, and the hub sends it again.
+- It MUST NOT report an object absent in a lease acknowledgement to shed load. It refuses the lease, or the batch, with `rate_limited` or `unavailable`, and the hub sends it again with backoff, as for any refusal (section 6.4). A provider that refuses single leases of a batch for a limit MAY send `Retry-After` with its 200 answer.
 - It SHOULD check upload limits before it reserves the grant id (section 5.3), so that a refusal leaves the grant usable.
 
 A client that gets `rate_limited` or `unavailable` waits at least as long as `Retry-After` says, or a few seconds if it says nothing, and backs off on each repeat. A viewer MAY try the next location at once instead.
@@ -663,14 +680,14 @@ A provider SHOULD keep request logs with client addresses only as long as it nee
 
 ## 12. Test vectors
 
-The file `crates/ws-protocol/tests/vectors/storage-http-v1.json` holds machine-readable test vectors for the bodies and the header of this document. As for the storage vectors, they decide when this document and the reference implementation disagree, and the reference tests check every vector and regenerate the file on each change.
+The file `crates/ws-protocol/tests/vectors/storage-http-v1.json` holds machine-readable test vectors for the bodies and the header of this document, and for the delist page of storage section 16. As for the storage vectors, they decide when this document and the reference implementation disagree, and the reference tests check every vector and regenerate the file on each change.
 
 The file is JSON with these members. Each case has a `name`, a `description` and `expected`: either `{"result": "error", "code": ...}`, or `{"result": "ok", "contents": ...}` with every parsed field. Byte fields are hex and content ids are in text form.
 
-- `lease_batches`: `bytes` of a lease batch. The contents list the envelopes, their lease ids and the extensions. The envelopes of the valid case are real leases, signed with the key `hub-grant` of the storage vectors.
+- `lease_batches`: `bytes` of the body of a lease batch request, and `max_lease_batch`: the max lease batch the provider advertises. If `pad_with_zeros_to_len` is present, append zero bytes until the body has that length. The expected outcome is the provider's answer by section 6.1: the batch, or the problem code, which can be `too_large`. The contents list the envelopes, their lease ids and the extensions. The envelopes of the valid case are real leases, signed with the key `hub-grant` of the storage vectors.
 - `lease_batch_answers`: `bytes` of an answer, and `batch`: the name of the lease batch case it answers, or `null`. If `batch` is set, parse the answer, then run the checks after parsing of section 6.3 against that batch.
 - `provider_descriptions`: `bytes` of a description.
-- `delist_pages`: `bytes` of a page, and `after`: the cursor it answers, or `null`. If `after` is set, run the cursor check of section 7.1.
+- `delist_pages`: the `envelope` of a delist page in hex, the name of the `key` in the storage vectors to verify it with, the name of the key whose key id is the verifying `provider`'s own id, the cursor `after` that the provider asked with, and `now`, its provider clock. Verify the envelope by storage section 6.2 and the page by storage section 16.2. The contents give every field of the page. The envelopes are signed in the deterministic mode of FIPS 204, so they can be reproduced from the seeds.
 - `grant_headers`: the `value` of a `Whitespace-Grant` header. The contents give the envelope it carries.
 - `problem_codes`: a `code`, valid or not.
 
@@ -686,21 +703,22 @@ The vectors cover the bodies, not the behaviour of a provider. The conformance s
 
 This section is informative. The provider in this repository implements storage sections 10.3 to 17 without HTTP. Before it can serve this API it needs:
 
-1. A durable place for the delist cursor (section 7.1). Without one, a provider starts at cursor 0 after each restart, which is correct but fetches the whole list again.
-2. A check of the grant's account before the reservation, for `account_not_served` (section 10). Today the account is readable only from an upload that has already reserved the grant id, so a refusal costs a reservation and its release.
-3. Per-account accounting of stored bytes, for quotas, and a count of concurrent uploads per account that holds across processes (section 10).
-4. Opening an object for an open-ended or suffix range without knowing its size first (section 8.2). Today the HTTP layer opens the object once to learn its size and again with the range.
+1. A durable place for the delist cursor (section 7.1), and the time of the last fresh page, for the alert of storage section 16.3. Without them, a provider starts at cursor 0 after each restart, which is correct but fetches the whole list again, and cannot tell how long it has gone without a fresh page.
+2. Verification of delist pages before it records a delisting (storage section 16.2). Today the provider records any content id it is handed, and leaves the check to its caller.
+3. A third cut-off per retired hub grant key, for delist pages, 900 seconds after the rotation (storage section 12). Today the key source knows a cut-off for grants and one for leases, and any other structure gets the cut-off for grants.
+4. A check of the grant's account before the reservation, for `account_not_served` (section 10). Today the account is readable only from an upload that has already reserved the grant id, so a refusal costs a reservation and its release.
+5. Per-account accounting of stored bytes, for quotas, and a count of concurrent uploads per account that holds across processes (section 10).
+6. Opening an object for an open-ended or suffix range without knowing its size first (section 8.2). Today the HTTP adapter would need to open the object without a range to obtain its size, resolve the requested range, and open it again with explicit bounds.
+7. Cancelling an active stream (section 8.3). The provider checks that the object is live before it hands out each chunk, but a chunk it handed out can still go out after the object stopped being live. The HTTP adapter MUST stop scheduling writes and reset an active stream when it observes that the object is no longer live. Bytes already handed to the transport can still arrive.
 
-It needs nothing new for uploads, leases, downloads, delisting or the error mapping of section 9: a protocol refusal maps to its code, a failure of storage to `provider_failure`, and a request before restart recovery to `unavailable`.
+It needs nothing new for uploads, leases or the error mapping of section 9: a protocol refusal maps to its code, a failure of storage to `provider_failure`, and a request before restart recovery to `unavailable`.
 
 ## 14. Open questions
 
 These are undecided. None of them blocks version 1 of this binding.
 
 1. Large uploads on slow links. An upload must finish within its grant's validity, at most 3900 seconds after it was issued (section 5.1). At 1 Mbit/s that is about 465 MiB, far below the 4 GiB limit for originals. Raising it needs a longer grant lifetime or resumable uploads, and resumable uploads need the storage protocol to say how a reservation survives a connection. Storage section 20, question 14, covers the lifetime.
-2. A signed delisting notice (storage section 20, question 3). It would close the gap of section 7.3. Constraints this document puts on it: it carries a list of content ids that a provider can apply in order, with a cursor, so that it fits the page of section 7.1 in a new page version.
-3. Relisting. Version 1 cannot undo a delisting at a provider, and a delisted content id can never be stored there again (section 7.1). A relisting would need its own entry in the list and a change to storage section 16.
-4. Provider authentication. The provider identity key signs nothing, so the description is unauthenticated and anyone can read any provider's delist list (sections 3.2 and 7.4). A signed description, and requests signed by the provider identity key with the hub as audience, would close both. Storage section 20, question 7, asks for the same key to sign receipts.
-5. How the hub pushes delistings to viewers that hold cached objects, instead of waiting for the next fetch (section 7.2).
-6. Whether providers should serve objects to web viewers through a stricter origin policy than `Access-Control-Allow-Origin: *`.
-7. The limits in sections 5.6, 6.1 and 7.1, the 60-second idle timeout and the five-minute delist poll need checking against real use before version 1 is frozen.
+2. Relisting. Version 1 cannot undo a delisting at a provider, and a delisted content id can never be stored there again (section 7.1). A relisting would need its own entry in the list and a change to storage section 16.
+3. Provider authentication. The provider identity key signs nothing, so the description is unauthenticated and anyone can read any provider's delist list (sections 3.2 and 7.4). A signed description, and requests signed by the provider identity key with the hub as audience, would close both. Storage section 20, question 7, asks for the same key to sign receipts.
+4. How the hub pushes delistings to viewers that hold cached objects, instead of waiting for the next fetch (section 7.2).
+5. The limits in sections 5.6, 6.1 and 7.1, the 60-second idle timeout, the five-minute delist poll, and the age bound and alert time of delist pages in storage section 16.3 need checking against real use before version 1 is frozen.
