@@ -158,7 +158,10 @@ pub trait RequestVerifier: Any + Send + Sync + 'static {
 pub struct SignableRequest {
     method: String,
     path: String,
-    query: String,
+    /// The request's URI, which already owns the query. The query can be
+    /// long, and it is not copied before the verifier has refused an
+    /// unknown key.
+    uri: Uri,
     headers: HeaderMap,
     body: Bytes,
 }
@@ -169,10 +172,15 @@ impl SignableRequest {
         UnverifiedRequest {
             method: &self.method,
             path: &self.path,
-            query: &self.query,
+            query: self.query(),
             headers: &self.headers,
             body: &self.body,
         }
+    }
+
+    /// The raw query without the `?`, empty if there is none.
+    fn query(&self) -> &str {
+        self.uri.query().unwrap_or_default()
     }
 
     /// The body, exactly the bytes whose hash a signature covers.
@@ -191,7 +199,7 @@ impl fmt::Debug for SignableRequest {
         f.debug_struct("SignableRequest")
             .field("method", &self.method)
             .field("path", &self.path)
-            .field("query", &self.query)
+            .field("query", &self.query())
             .field("body_len", &self.body.len())
             .finish_non_exhaustive()
     }
@@ -230,7 +238,6 @@ impl<S: Send + Sync> FromRequest<S> for SignableRequest {
             .get::<OriginalUri>()
             .map_or_else(|| request.uri().clone(), |original| original.0.clone());
         let path = signed_path(request.version(), &uri);
-        let query = uri.query().unwrap_or_default().to_owned();
         let headers = request.headers().clone();
         // Reads the whole body under the server's body limit, and answers
         // 413 above it.
@@ -240,7 +247,7 @@ impl<S: Send + Sync> FromRequest<S> for SignableRequest {
         Ok(Self {
             method,
             path,
-            query,
+            uri,
             headers,
             body,
         })
@@ -347,7 +354,7 @@ impl FromRequest<AppState> for SignedRequest {
             .map_err(signature_rejection)?;
         // The verifier built the canonical form from this same raw query,
         // so it parses, and these are the pairs that were signed.
-        let query = CanonicalQuery::parse(&signable.query).map_err(|_| {
+        let query = CanonicalQuery::parse(signable.query()).map_err(|_| {
             error!("a verified request has a query that does not parse");
             Problem::new(StatusCode::INTERNAL_SERVER_ERROR).into_response()
         })?;

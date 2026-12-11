@@ -161,6 +161,96 @@ fn documents_the_profiles_routes() {
 }
 
 #[test]
+fn documents_the_social_routes() {
+    let registry = ws_app::registry().unwrap_or_else(|err| panic!("{err}"));
+    let doc =
+        serde_json::to_value(ws_api::openapi(&registry).unwrap_or_else(|err| panic!("{err}")))
+            .unwrap_or_else(|err| panic!("{err}"));
+    let paths = &doc["paths"];
+    let expected = [
+        (
+            "/social/following/{account}",
+            "put",
+            &["200", "201", "400", "401", "409", "413", "422"][..],
+        ),
+        (
+            "/social/following/{account}",
+            "delete",
+            &["204", "400", "401", "413"][..],
+        ),
+        (
+            "/social/following/{account}",
+            "get",
+            &["200", "400", "401", "413"][..],
+        ),
+        (
+            "/social/following",
+            "get",
+            &["200", "400", "401", "413"][..],
+        ),
+        (
+            "/social/followers",
+            "get",
+            &["200", "400", "401", "413"][..],
+        ),
+        (
+            "/social/followers/{account}",
+            "delete",
+            &["204", "400", "401", "413"][..],
+        ),
+        ("/social/me", "get", &["200", "400", "401", "413"][..]),
+    ];
+    // Every route of the module is signed and listed here.
+    let social: usize = paths
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(path, _)| path.starts_with("/social/"))
+        .map(|(_, item)| item.as_object().map_or(0, serde_json::Map::len))
+        .sum();
+    assert_eq!(social, expected.len());
+    for (path, method, statuses) in expected {
+        let operation = &paths[path][method];
+        assert!(operation.is_object(), "{method} {path} is not documented");
+        assert_eq!(
+            operation["security"],
+            serde_json::json!([{ws_core::SIGNATURE_SECURITY_SCHEME: []}]),
+            "{method} {path}"
+        );
+        assert_eq!(
+            operation["tags"],
+            serde_json::json!(["social"]),
+            "{method} {path}"
+        );
+        let mut documented: Vec<&str> = operation["responses"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(|(status, _)| status.as_str())
+            .collect();
+        documented.sort_unstable();
+        assert_eq!(documented, statuses, "{method} {path}");
+    }
+    // Both lists state their order.
+    for path in ["/social/following", "/social/followers"] {
+        let description = paths[path]["get"]["description"]
+            .as_str()
+            .unwrap_or_default();
+        assert!(
+            description.contains("newest follow first"),
+            "{path}: {description}"
+        );
+        let names: Vec<&str> = paths[path]["get"]["parameters"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|parameter| parameter["name"].as_str())
+            .collect();
+        assert_eq!(names, ["cursor", "limit"], "{path}");
+    }
+}
+
+#[test]
 fn module_paths_appear_under_the_module_name() {
     let doc = serde_json::to_value(
         ws_api::openapi(&common::registry()).unwrap_or_else(|err| panic!("{err}")),

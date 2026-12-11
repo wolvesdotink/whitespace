@@ -3800,6 +3800,7 @@ dependencies = [
  "ws-core",
  "ws-identity",
  "ws-profiles",
+ "ws-social",
 ]
 
 [[package]]
@@ -3902,6 +3903,23 @@ dependencies = [
  "serde_json",
  "thiserror",
  "ws-crypto",
+]
+
+[[package]]
+name = "ws-social"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tokio",
+ "tower",
+ "tracing",
+ "utoipa",
+ "utoipa-axum",
+ "ws-core",
+ "ws-protocol",
 ]
 
 [[package]]

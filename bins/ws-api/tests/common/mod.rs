@@ -2,6 +2,8 @@
 
 #![allow(dead_code)]
 
+pub mod devices;
+
 use std::sync::Mutex;
 
 use axum::Json;

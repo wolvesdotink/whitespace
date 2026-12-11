@@ -17,6 +17,7 @@ tracing-subscriber = { workspace = true, features = ["ansi", "env-filter", "fmt"
 ws-core.workspace = true
 ws-identity.workspace = true
 ws-profiles.workspace = true
+ws-social.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
