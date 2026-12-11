@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { screen } from "@testing-library/react-native";
-import { LOGO_PATH, LOGO_VIEWBOX, Logo } from "../Logo";
+import { LOGO_ASPECT, LOGO_PATH, LOGO_VIEWBOX, Logo } from "../Logo";
 import { renderWithTheme } from "../test-utils";
 import { palettes } from "../tokens/colors";
 
@@ -27,10 +27,15 @@ describe("assets/logo.svg", () => {
 });
 
 describe("Logo", () => {
-  it.each([24, 88, 200])("keeps the aspect ratio at %d pt wide", async (width) => {
+  it("takes its aspect ratio from the view box", () => {
+    const [, , width, height] = LOGO_VIEWBOX.split(" ").map(Number);
+    expect(LOGO_ASPECT).toBe((height ?? 0) / (width ?? 1));
+  });
+
+  it.each([24, 44, 200])("keeps the aspect ratio at %d pt wide", async (width) => {
     await renderWithTheme(<Logo width={width} label="Whitespace" />);
     const mark = screen.getByRole("img", { name: "Whitespace" });
-    expect(mark).toHaveStyle({ width, height: width * (198 / 796) });
+    expect(mark).toHaveStyle({ width, height: width * LOGO_ASPECT });
     expect(JSON.stringify(mark.children)).toContain(LOGO_PATH);
   });
 
