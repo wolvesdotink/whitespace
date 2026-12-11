@@ -762,6 +762,74 @@ async fn a_copy_of_a_request_of_a_revoked_key_is_refused_by_its_standing(pool: P
     assert_eq!(replay_records_of(&pool, key_id(&laptop)).await, 0);
 }
 
+/// The order of the checks for an enrolment copy (section 10.8): system
+/// time, then the key's record, then the replay clock. With the system time
+/// set back, a copy for a revoked key passes the first check. The replay
+/// clock is past its window, but the recorded revocation answers first.
+#[sqlx::test(migrations = false)]
+async fn a_revoked_enrolment_copy_is_refused_as_revoked_when_the_replay_clock_is_past_it(
+    pool: PgPool,
+) {
+    let hub = Hub::start(pool.clone()).await;
+    let root = root_key();
+    let phone = device_key();
+    let id = hub.reserve(&root).await;
+    let (creation, creation_copy) =
+        copies(hub.creation(id, &certificate(&root, id, &phone, T0), &phone)).await;
+    hub.send(creation).await.assert_status(StatusCode::CREATED);
+    let account = Account {
+        id,
+        root,
+        device: phone,
+    };
+    let laptop = device_key();
+    let (enrolment, enrolment_copy) = copies(hub.signed_post(
+        &format!("/identity/accounts/{}/certificates", account.hex()),
+        &json!({"certificate": b64(&certificate(&account.root, account.id, &laptop, T0))}),
+        &laptop,
+        account.id,
+    ))
+    .await;
+    hub.send(enrolment).await.assert_status(StatusCode::CREATED);
+
+    // Both requests carry the time T0. The revocations are recorded one
+    // second after their time windows ended, which moves the replay clock
+    // there.
+    hub.clock.set(T0 + 301);
+    for key in [key_id(&account.device), key_id(&laptop)] {
+        hub.revoke(
+            &account,
+            &revocation(&account.root, account.id, key, T0 + 301),
+        )
+        .await
+        .assert_status(StatusCode::CREATED);
+    }
+    assert_eq!(stored_clock(&pool).await, T0 + 301);
+
+    // With the true time, the system time check refuses the copies first.
+    let (creation_late, creation_back) = copies(creation_copy).await;
+    let (enrolment_late, enrolment_back) = copies(enrolment_copy).await;
+    hub.send(creation_late)
+        .await
+        .assert_refused(UNAUTHORIZED, "expired");
+    hub.send(enrolment_late)
+        .await
+        .assert_refused(UNAUTHORIZED, "expired");
+
+    // With the system time set back, they pass that check and meet the
+    // recorded revocation before the replay clock.
+    hub.clock.set(T0);
+    hub.send(creation_back)
+        .await
+        .assert_refused(CONFLICT, "revoked");
+    hub.send(enrolment_back)
+        .await
+        .assert_refused(CONFLICT, "revoked");
+    assert_eq!(stored_clock(&pool).await, T0 + 301);
+    assert_eq!(replay_records_of(&pool, key_id(&account.device)).await, 0);
+    assert_eq!(replay_records_of(&pool, key_id(&laptop)).await, 0);
+}
+
 // POST /identity/accounts/{account}/revocations
 
 #[sqlx::test(migrations = false)]
