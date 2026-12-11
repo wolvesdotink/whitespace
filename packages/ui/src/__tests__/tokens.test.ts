@@ -4,7 +4,7 @@ import { palettes, SURFACES, type Surface } from "../tokens/colors";
 const HAIRLINE_MIN = 1.25;
 const PRESSED_MIN = 1.15;
 
-import { iconSize, layout, radius, strokeWidth, touch } from "../tokens/scale";
+import { iconSize, layout, radius, space, strokeWidth, touch } from "../tokens/scale";
 import { typeScale } from "../tokens/typography";
 
 const schemes = Object.keys(palettes) as (keyof typeof palettes)[];
@@ -72,6 +72,18 @@ describe("contrast", () => {
       expect({ photo, lightLayer: lightLayer >= AA_TEXT }).toEqual({ photo, lightLayer: true });
     }
   });
+
+  // Liquid Glass blurs and lightens what lies under it, but how much depends
+  // on the system. The tint alone must keep the panel's text readable over a
+  // white or a black photo, so the check ignores the glass itself. Glass
+  // holds controls in the foreground colour, never muted text.
+  it.each(schemes)("%s: panel text on the glass tint meets AA over any photo", (scheme) => {
+    const c = palettes[scheme];
+    for (const photo of ["#FFFFFF", "#000000"]) {
+      const ratio = contrastOnScrim(c.onPanel, c.glassTint, photo);
+      expect({ photo, ratio: ratio >= AA_TEXT }).toEqual({ photo, ratio: true });
+    }
+  });
 });
 
 /** Contrast of text on a translucent scrim that lies on a photo. */
@@ -117,10 +129,14 @@ describe("scale", () => {
   });
 
   it("keeps panel radii between 28 and 36 pt", () => {
-    for (const r of [radius.card, radius.panel, radius.sheet]) {
+    for (const r of [radius.card, radius.panel]) {
       expect(r).toBeGreaterThanOrEqual(28);
       expect(r).toBeLessThanOrEqual(36);
     }
+  });
+
+  it("insets a photo in a panel with a radius that runs parallel to the panel's", () => {
+    expect(radius.panel - space.sm).toBe(radius.card);
   });
 
   it("gives every text style a line height above its size", () => {

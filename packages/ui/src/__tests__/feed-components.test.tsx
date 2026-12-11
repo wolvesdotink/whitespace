@@ -28,7 +28,7 @@ import {
   MEDIA_OVERLAY_LINES,
   TEXT_POST_LAYOUT,
 } from "../tokens/media";
-import { avatarSize, layout, space, storyRing, touch } from "../tokens/scale";
+import { avatarSize, borderWidth, layout, radius, space, storyRing, touch } from "../tokens/scale";
 import { typeScale } from "../tokens/typography";
 
 const IMAGE = "https://example.invalid/photo.jpg";
@@ -139,18 +139,30 @@ describe("StoryRing", () => {
     expect(name).not.toHaveProp("allowFontScaling", false);
   });
 
-  it("shows an add badge for your story", async () => {
+  it("shows your story without a photo as the add icon itself, with no badge", async () => {
+    await renderWithTheme(
+      <StoryRing name="You" state="none" label="Add" onPress={() => {}} add testID="story" />,
+    );
+    expect(screen.queryByTestId("story-badge", { includeHiddenElements: true })).toBeNull();
+    expect(byID("story-thumbnail")).toHaveStyle({
+      width: avatarSize.story,
+      borderRadius: radius.thumbnail,
+    });
+  });
+
+  it("puts a small add badge on your story when it shows your photo", async () => {
     await renderWithTheme(
       <StoryRing
         name="You"
+        uri={IMAGE}
         state="none"
         label="Add"
         onPress={() => {}}
-        badge="add"
+        add
         testID="story"
       />,
     );
-    expect(byID("story-badge")).toBeTruthy();
+    expect(byID("story-badge")).toHaveStyle({ width: storyRing.badge });
   });
 });
 
@@ -182,6 +194,23 @@ describe("StoryRow", () => {
     expect(onOpen).toHaveBeenCalledWith("a");
     await fireEvent.press(screen.getByRole("button", { name: "own" }));
     expect(onOwn).toHaveBeenCalledTimes(1);
+  });
+
+  it("draws every preview as a rounded square of one size", async () => {
+    await renderWithTheme(
+      <StoryRow
+        items={items}
+        onOpen={() => {}}
+        label="Stories"
+        own={{ name: "You", state: "none", label: "own", onPress: () => {} }}
+      />,
+    );
+    for (const id of ["story-own", "story-a", "story-b", "story-c", "story-d"]) {
+      expect(byID(`${id}-thumbnail`)).toHaveStyle({
+        width: avatarSize.story,
+        borderRadius: radius.thumbnail,
+      });
+    }
   });
 
   it("scrolls sideways and is named for screen readers", async () => {
@@ -218,22 +247,17 @@ describe("StoryRow", () => {
     expect(screen.getByText("Your story", { includeHiddenElements: true })).toBeTruthy();
   });
 
-  it("takes initials from your account name when there is one", async () => {
+  it("shows your photo with an add badge, and no initials if it fails to load", async () => {
     await renderWithTheme(
       <StoryRow
         items={[]}
         onOpen={() => {}}
         label="Stories"
-        own={{
-          name: "Your story",
-          accountName: "Mira Tolvane",
-          state: "none",
-          label: "own",
-          onPress: () => {},
-        }}
+        own={{ name: "Your story", uri: IMAGE, state: "none", label: "own", onPress: () => {} }}
       />,
     );
-    expect(JSON.stringify(screen.toJSON())).toContain('"MT"');
+    expect(byID("story-own-badge")).toBeTruthy();
+    expect(JSON.stringify(screen.toJSON())).not.toContain('"YS"');
   });
 });
 
@@ -253,6 +277,10 @@ describe("MediaCard", () => {
         testID="card"
       />,
     );
+    expect(screen.getByTestId("card")).toHaveStyle({
+      padding: space.sm,
+      borderRadius: radius.panel,
+    });
     expect(screen.getByTestId("card-media")).toHaveStyle({ aspectRatio: expected });
   });
 
@@ -315,7 +343,8 @@ describe("MediaCard", () => {
     // The worst case: a landscape card is the shortest, and a 60-character
     // name in both overlays at twice the default text size.
     const FONT_SCALE = 2;
-    const cardHeight = (layout.baseWidth - 2 * layout.gutter) / MEDIA_ASPECT_RATIOS.landscape;
+    const cardHeight =
+      (layout.baseWidth - 2 * (layout.gutter + space.sm)) / MEDIA_ASPECT_RATIOS.landscape;
 
     const showWorstCase = async (caption?: string) => {
       const rn = jest.requireActual("react-native") as typeof import("react-native");
@@ -351,9 +380,11 @@ describe("MediaCard", () => {
     it("fits a one-line pill at each edge in the card, at twice the text size", () => {
       // Jest does not lay out, so this adds up the heights from the tokens.
       // A pill is its text lines plus its padding, and an edge adds its own.
-      const pill = typeScale.label.lineHeight * FONT_SCALE * MEDIA_OVERLAY_LINES + 2 * space.xs;
+      const pill =
+        typeScale.label.lineHeight * FONT_SCALE * MEDIA_OVERLAY_LINES +
+        2 * (space.xs + borderWidth.thin);
       const edge = pill + 2 * space.md;
-      expect(cardHeight).toBeCloseTo(175.5, 1);
+      expect(cardHeight).toBeCloseTo(184.5, 1);
       expect(edge).toBeLessThanOrEqual(cardHeight / 2);
       expect(MEDIA_OVERLAY_LINES).toBeGreaterThanOrEqual(1);
       expect(MEDIA_OVERLAY_LINES).toBeLessThanOrEqual(2);
@@ -539,6 +570,22 @@ describe("EmptyState", () => {
     expect(onPress).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("img")).toBeNull();
     expect(findClippingRisks(screen.toJSON())).toEqual([]);
+  });
+
+  it("draws no surface of its own, so it never stacks a box in a panel", async () => {
+    await renderWithTheme(<EmptyState icon="lock" title="Title" body="Body" testID="empty" />);
+    const boxes: string[] = [];
+    const visit = (node: unknown) => {
+      if (node === null || typeof node !== "object") return;
+      const { props, children } = node as { props: { style?: unknown }; children?: unknown[] };
+      const style = Object.assign({}, ...[props.style].flat()) as { backgroundColor?: string };
+      // react-native-svg marks its canvas transparent, which paints nothing.
+      const fill = style.backgroundColor;
+      if (fill !== undefined && fill !== "transparent") boxes.push(fill);
+      for (const child of children ?? []) visit(child);
+    };
+    visit(screen.toJSON());
+    expect(boxes).toEqual([]);
   });
 
   it("leaves the action out when there is none", async () => {

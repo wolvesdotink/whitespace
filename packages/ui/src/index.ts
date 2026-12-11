@@ -1,5 +1,6 @@
 export { Avatar, type AvatarProps } from "./components/Avatar";
 export { EmptyState, type EmptyStateProps } from "./components/EmptyState";
+export { Glass, type GlassProps } from "./components/Glass";
 export { IconButton, type IconButtonProps } from "./components/IconButton";
 export {
   MediaCard,
@@ -7,6 +8,7 @@ export {
 } from "./components/MediaCard";
 export { Panel, type PanelProps } from "./components/Panel";
 export { Pill, type PillProps } from "./components/Pill";
+export { PillButton, type PillButtonProps } from "./components/PillButton";
 export { Screen, type ScreenProps } from "./components/Screen";
 export { StoryRing, type StoryRingProps, type StoryState } from "./components/StoryRing";
 export {
@@ -15,7 +17,12 @@ export {
   type StoryRowItem,
   type StoryRowProps,
 } from "./components/StoryRow";
-export { TabBar, type TabBarItem, type TabBarProps } from "./components/TabBar";
+export {
+  TAB_BAR_MIN_CLEARANCE,
+  TabBar,
+  type TabBarItem,
+  type TabBarProps,
+} from "./components/TabBar";
 export { Text, type TextProps, type TextTone } from "./components/Text";
 export {
   TextCard,

@@ -13,6 +13,7 @@ type JsonNode = {
 
 type Padding = {
   paddingTop?: number;
+  paddingBottom?: number;
   paddingHorizontal?: number;
   paddingStart?: number;
   paddingEnd?: number;
@@ -32,11 +33,19 @@ function paddingOf(node: JsonNode | string | null): Padding | undefined {
   return undefined;
 }
 
-async function renderScreen(insets: Insets, direction: Direction, edges?: ("left" | "right")[]) {
+async function renderScreen(
+  insets: Insets,
+  direction: Direction,
+  edges?: ("left" | "right" | "top")[],
+  endSpace?: number,
+) {
   const view = await render(
     <SafeAreaProvider initialMetrics={{ frame: { x: 0, y: 0, width: 780, height: 360 }, insets }}>
       <ThemeProvider direction={direction}>
-        <Screen {...(edges !== undefined && { edges })}>
+        <Screen
+          {...(edges !== undefined && { edges })}
+          {...(endSpace !== undefined && { endSpace })}
+        >
           <Text>Content</Text>
         </Screen>
       </ThemeProvider>
@@ -68,5 +77,17 @@ describe.each(["ltr", "rtl"] as Direction[])("Screen with a notch on one side, %
   it("ignores the inset of an edge the caller leaves out", async () => {
     const style = await renderScreen(NOTCH_LEFT, direction, ["right"]);
     expect(style.paddingHorizontal).toBe(layout.gutter);
+  });
+});
+
+describe("Screen under floating chrome", () => {
+  it("adds the end space after the content, for a tab bar that floats over it", async () => {
+    const style = await renderScreen(NOTCH_LEFT, "ltr", ["top"], 96);
+    expect(style.paddingBottom).toBe(layout.gutter + 96);
+  });
+
+  it("adds nothing without it", async () => {
+    const style = await renderScreen(NOTCH_LEFT, "ltr");
+    expect(style.paddingBottom).toBe(NOTCH_LEFT.bottom + layout.gutter);
   });
 });

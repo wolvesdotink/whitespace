@@ -6,6 +6,7 @@ import { partID } from "../test-id";
 import { useTheme } from "../theme/ThemeProvider";
 import { MEDIA_ASPECT_RATIOS, MEDIA_OVERLAY_LINES, nearestAspect } from "../tokens/media";
 import { OverlayLines } from "./overlay-lines";
+import { Panel } from "./Panel";
 
 export type MediaCardProps = {
   /** The image address. Leave it out to show only the placeholder. */
@@ -42,9 +43,9 @@ export type MediaCardProps = {
 };
 
 /**
- * A full-bleed photo with rounded corners, room for pills on top and an
- * optional caption below. It holds no counts and no buttons that ask for a
- * reaction.
+ * A photo inset in a panel, with room for pills on its top and bottom edges
+ * and an optional caption below. The photo's corners run parallel to the
+ * panel's. It holds no counts and no buttons that ask for a reaction.
  */
 export function MediaCard({
   uri,
@@ -80,7 +81,7 @@ export function MediaCard({
     gap: theme.space.xs,
   } as const;
   return (
-    <View testID={testID} style={{ width: "100%", gap: theme.space.sm }}>
+    <Panel padding="sm" {...(testID !== undefined && { testID })}>
       <View
         {...partID(testID, "media")}
         style={{ width: "100%", aspectRatio: MEDIA_ASPECT_RATIOS[aspect] }}
@@ -124,7 +125,19 @@ export function MediaCard({
           )}
         </OverlayLines.Provider>
       </View>
-      {caption !== undefined && <View {...partID(testID, "caption")}>{caption}</View>}
-    </View>
+      {caption !== undefined && (
+        <View
+          {...partID(testID, "caption")}
+          style={{
+            paddingHorizontal: theme.space.lg,
+            paddingTop: theme.space.xs,
+            paddingBottom: theme.space.lg,
+            gap: theme.space.xs,
+          }}
+        >
+          {caption}
+        </View>
+      )}
+    </Panel>
   );
 }

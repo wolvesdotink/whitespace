@@ -289,10 +289,12 @@ Rules that make it work with real uploads:
 - A fixture set of worst-case content runs through visual regression on every component: low-contrast photos, 60-character names, RTL text, missing avatars, panoramas, screenshots.
 - Light and dark themes from the same tokens.
 - Phone first. Layouts start at a 360 pt wide screen. Primary actions sit within thumb reach at the bottom. Gestures have a visible alternative, and touch targets are at least 44 pt.
+- One surface per element. A surface does not sit inside another surface unless it is a photo. A selected tab shows its filled icon, not a box behind it, and an empty state is text on its panel, not a panel holding an illustration box.
+- Liquid Glass on iOS 26 and later, for chrome that floats over content only: the tab bar now, later a floating header or round buttons over a full-screen photo. Content (posts, text, photos) never goes on glass. Glass is tinted with the panel colour, strong enough that its icons stay readable over a white or a black photo in both themes. With Reduce Transparency on, on older iOS, on Android and on the web the same chrome is a solid panel with a hairline edge and a soft shadow. One primitive in `packages/ui` makes that choice.
 
 **Icons.** coolicons v5, MIT licensed, 1,918 icons in five styles and three corner radii. We use Line with Round corners as the default and Fill with Round corners for active states. The source is `@coolicons/svg`. A build step turns the icons we use into `react-native-svg` components in `packages/ui`, so the app does not depend on whether `@coolicons/react` runs on native.
 
-**Logo.** The planet mark uses 2px strokes, the same weight as the icons. The supplied SVG is an export from an animated page. It has no stroke colour and leftover dash values, so it renders blank. Phase 1 redraws it as a clean `currentColor` asset and derives the app icon and splash from it.
+**Logo.** The tilted ring leaves the planet out. The asset and app draw one filled path on the original 796 by 198 grid. In the app it is a quiet mark, 44 pt wide at the top of the home screen. The app icon centres the light ring on the near-black frame at 60 % of the icon's width.
 
 ## Open source
 

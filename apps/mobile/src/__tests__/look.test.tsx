@@ -1,5 +1,5 @@
-import { type ColorScheme, palettes, radius } from "@whitespace/ui";
-import { renderRouter, screen, within } from "expo-router/testing-library";
+import { type ColorScheme, logoSize, palettes, radius } from "@whitespace/ui";
+import { renderRouter, screen } from "expo-router/testing-library";
 import { StatusBar } from "expo-status-bar";
 import * as ReactNative from "react-native";
 import { ROUTES as routes } from "../testing/routes";
@@ -55,6 +55,11 @@ describe.each(["light", "dark"] as ColorScheme[])("in %s", (scheme) => {
 
   it("shows the empty feed as a panel on the frame", async () => {
     await renderRouter(routes, { initialUrl: "/" });
+    // The logo is a quiet mark, and nothing else labels the screen.
+    expect(screen.getByRole("img", { name: "Whitespace" })).toHaveStyle({ width: logoSize.header });
+    expect(logoSize.header).toBeLessThanOrEqual(48);
+    expect(screen.queryByText(/^home$/i)).toBeNull();
+    expect(colorOf("Find people in Explore")).toBe(colors.panel);
     const panel = surfaceOf("Nothing here yet");
     expect(panel.backgroundColor).toBe(colors.panel);
     expect(panel.borderRadius).toBeGreaterThanOrEqual(28);
@@ -77,14 +82,19 @@ describe.each(["light", "dark"] as ColorScheme[])("in %s", (scheme) => {
     expect(colorOf(title)).toBe(colors.onPanel);
   });
 
-  it("puts the tab bar on the frame, with Create as a round button in the panel colour", async () => {
+  it("floats the tab bar as one capsule, with Create as a tab like the others", async () => {
     await renderRouter(routes, { initialUrl: "/" });
-    expect(screen.getByTestId("tab-bar")).toHaveStyle({ backgroundColor: colors.frame });
+    const bar = screen.getByTestId("tab-bar");
+    expect(bar).toHaveStyle({ position: "absolute", bottom: 0 });
     // The tests run as iOS, where tabs are buttons named with their position.
     const create = screen.getByRole("button", { name: "Create, tab, 3 of 5" });
     const tabs = screen.getAllByRole("button", { name: /, tab, \d of 5$/ });
     expect(tabs.indexOf(create)).toBe(2);
-    expect(within(create).getByTestId(/-primary$/, { includeHiddenElements: true })).toHaveStyle({
+    // No tab draws a shape of its own: the capsule is the only surface.
+    for (const tab of tabs) {
+      expect(flatStyle((tab as unknown as HostNode).props.style).backgroundColor).toBeUndefined();
+    }
+    expect(screen.getByTestId("tab-bar-capsule")).toHaveStyle({
       backgroundColor: colors.panel,
       borderRadius: radius.pill,
     });

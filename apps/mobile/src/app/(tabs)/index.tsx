@@ -22,16 +22,16 @@ export default function HomeScreen() {
   const intl = useIntl();
   const router = useRouter();
   const theme = useTheme();
-  const stories: StoryRowItem[] = NO_STORIES.map(({ author, opened }) => ({
-    key: author.id,
-    name: author.displayName,
-    ...(author.avatarUrl !== undefined && { uri: author.avatarUrl }),
-    opened,
-    label: intl.formatMessage(
-      { id: opened ? "stories.opened" : "stories.unopened" },
-      { name: author.displayName },
-    ),
-  }));
+  const stories: StoryRowItem[] = NO_STORIES.map(({ author, opened }) => {
+    const name = author.displayName.trim() || intl.formatMessage({ id: "feed.unnamed" });
+    return {
+      key: author.id,
+      name,
+      ...(author.avatarUrl !== undefined && { uri: author.avatarUrl }),
+      opened,
+      label: intl.formatMessage({ id: opened ? "stories.opened" : "stories.unopened" }, { name }),
+    };
+  });
 
   return (
     <Feed
@@ -39,9 +39,10 @@ export default function HomeScreen() {
       label={intl.formatMessage({ id: "feed.label" })}
       items={NO_ITEMS}
       header={
-        <View style={{ gap: theme.space.lg }}>
-          <View style={{ paddingHorizontal: theme.layout.gutter }}>
-            <Logo size={logoSize.header} label={intl.formatMessage({ id: "app.name" })} />
+        <View style={{ gap: theme.space.lg, paddingBottom: theme.space.sm }}>
+          {/* The mark is a quiet signature, in line with the first story. */}
+          <View style={{ paddingHorizontal: theme.space.lg, alignItems: "flex-start" }}>
+            <Logo width={logoSize.header} label={intl.formatMessage({ id: "app.name" })} />
           </View>
           <StoryRow
             label={intl.formatMessage({ id: "stories.label" })}

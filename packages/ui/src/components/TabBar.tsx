@@ -3,16 +3,33 @@ import { Platform, Pressable, type PressableProps, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Icon } from "../icons/Icon";
 import type { IconName } from "../icons/icon-list";
-import { SurfaceProvider, useSurface } from "../theme/surface";
+import { useSurface } from "../theme/surface";
 import { useTheme } from "../theme/ThemeProvider";
+import { borderWidth, type SpaceName, space, touch } from "../tokens/scale";
+import { Glass } from "./Glass";
+
+/** The space between the capsule's edge and the tabs. */
+const CAPSULE_PADDING: SpaceName = "xs";
+/** The gap between the capsule and the bottom safe area. */
+const GAP_BELOW: SpaceName = "sm";
+
+/**
+ * The height the fallback tab bar covers above the bottom safe area: one
+ * touch target, the capsule's padding and the fallback's edge above and
+ * below, and the gap under it. It comes from the same tokens the bar lays
+ * itself out with. Liquid Glass has no edge, so there the bar covers 2 pt
+ * less, and the extra space is harmless. Screens reserve this, plus the
+ * bottom inset, from the first render, and a larger measured height takes
+ * over.
+ */
+export const TAB_BAR_MIN_CLEARANCE =
+  touch.min + 2 * space[CAPSULE_PADDING] + 2 * borderWidth.thin + space[GAP_BELOW];
 
 export type TabBarItem = {
   key: string;
   /** The destination's name, already translated. Screen readers read it. */
   label: string;
   icon: IconName;
-  /** Draws the item as the primary action: a larger round button. */
-  primary?: boolean;
   /**
    * The id of the tab element on the web, for a panel's `aria-labelledby`.
    * Ids are unique in the document. Native platforms ignore it.
@@ -38,18 +55,23 @@ export type TabBarProps = {
    * the role would. Android and the web announce the role and use `label`.
    */
   positionLabel: (item: TabBarItem, position: number, count: number) => string;
-  /**
-   * The bottom safe area inset in points. Leave it out to read it from the
-   * safe area provider. A navigator that already knows it can pass it.
-   */
+  /** The bottom safe area. Leave it out to read it from the safe area context. */
   bottomInset?: number;
+  /**
+   * Called with the height the bar covers at the bottom of the screen, safe
+   * area included. The bar floats over content, so screens pad their end by
+   * this much to keep their last item clear of it. Until it reports, use
+   * `TAB_BAR_MIN_CLEARANCE` plus the bottom inset.
+   */
+  onHeightChange?: (height: number) => void;
   testID?: string;
 };
 
 /**
- * The bottom bar of the app. It sits on the frame, below the screens, and
- * keeps clear of the home indicator. Each destination is a tab with its name
- * for screen readers. The selected one shows its icon filled.
+ * The app's tab bar: one row of icon tabs on a single `Glass` capsule that
+ * floats over the content, above the home indicator. The selected tab shows
+ * its icon filled and the others show the line icon, so selection shows in
+ * the shape and not in colour alone. Nothing else marks it.
  *
  * The bar shows icons only, so five destinations fit a 360 pt screen at any
  * text size and in any language. The names are on each tab for screen
@@ -69,13 +91,14 @@ export function TabBar({
   onSelect,
   positionLabel,
   bottomInset,
+  onHeightChange,
   testID,
 }: TabBarProps) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
-  const bottom = bottomInset ?? insets.bottom;
   const refs = useRef(new Map<string, Focusable>());
   const web = Platform.OS === "web";
+  const inset = bottomInset ?? insets.bottom;
 
   // Moves focus by key, as the tabs pattern of WAI-ARIA describes. Focus
   // moves without opening the tab, so a keyboard user can pass a tab
@@ -106,41 +129,61 @@ export function TabBar({
   };
 
   return (
-    <SurfaceProvider surface="frame">
-      <View
-        testID={testID}
-        role="tablist"
-        style={{
-          flexDirection: "row",
-          // On the web the row takes the theme's direction, which the arrow
-          // keys follow too, so the order on screen and the keys agree
-          // wherever the bar is mounted. Native rows follow I18nManager.
-          ...(web && { direction: theme.direction }),
-          alignItems: "center",
-          backgroundColor: theme.colors.frame,
-          paddingTop: theme.space.sm,
-          paddingBottom: bottom + theme.space.sm,
-          paddingHorizontal: theme.space.sm,
-        }}
-      >
-        {items.map((item, index) => (
-          <Tab
-            key={item.key}
-            item={item}
-            selected={item.key === selectedKey}
-            onPress={() => onSelect(item.key)}
-            spokenLabel={
-              Platform.OS === "ios" ? positionLabel(item, index + 1, items.length) : item.label
-            }
-            setRef={(view) => {
-              if (view === null) refs.current.delete(item.key);
-              else refs.current.set(item.key, view);
+    <View
+      testID={testID}
+      onLayout={(event) => onHeightChange?.(event.nativeEvent.layout.height)}
+      style={{
+        // Touches beside the capsule reach the content under the bar.
+        pointerEvents: "box-none",
+        position: "absolute",
+        start: 0,
+        end: 0,
+        bottom: 0,
+        // On the web the caller may place the bar before the content in the
+        // document, so the tab list comes first in the focus order. It still
+        // draws above that content.
+        ...(web && { zIndex: 1 }),
+        paddingHorizontal: theme.space.xl,
+        paddingBottom: inset + theme.space[GAP_BELOW],
+      }}
+    >
+      <View style={{ width: "100%", maxWidth: theme.layout.maxContentWidth, alignSelf: "center" }}>
+        <Glass
+          padding={CAPSULE_PADDING}
+          {...(testID !== undefined && { testID: `${testID}-capsule` })}
+        >
+          <View
+            {...(testID !== undefined && { testID: `${testID}-list` })}
+            role="tablist"
+            style={{
+              flexDirection: "row",
+              // On the web the row takes the theme's direction, which the
+              // arrow keys follow too, so the order on screen and the keys
+              // agree wherever the bar is mounted. Native rows follow
+              // I18nManager.
+              ...(web && { direction: theme.direction }),
             }}
-            {...(web && { onKeyDown: onKeyDown(index) })}
-          />
-        ))}
+          >
+            {items.map((item, index) => (
+              <Tab
+                key={item.key}
+                item={item}
+                selected={item.key === selectedKey}
+                onPress={() => onSelect(item.key)}
+                spokenLabel={
+                  Platform.OS === "ios" ? positionLabel(item, index + 1, items.length) : item.label
+                }
+                setRef={(view) => {
+                  if (view === null) refs.current.delete(item.key);
+                  else refs.current.set(item.key, view);
+                }}
+                {...(web && { onKeyDown: onKeyDown(index) })}
+              />
+            ))}
+          </View>
+        </Glass>
       </View>
-    </SurfaceProvider>
+    </View>
   );
 }
 
@@ -165,7 +208,6 @@ function Tab({
 }) {
   const theme = useTheme();
   const surface = useSurface();
-  const primary = item.primary === true;
   return (
     <Pressable
       ref={setRef}
@@ -198,28 +240,12 @@ function Tab({
         alignItems: "center",
         justifyContent: "center",
         borderRadius: theme.radius.pill,
-        backgroundColor: pressed && !primary ? surface.pressed : undefined,
+        // Only a press shows a shape behind the icon, while the finger is
+        // down. Selection shows in the icon.
+        backgroundColor: pressed ? surface.pressed : undefined,
       })}
     >
-      {primary ? (
-        <View
-          testID={`tab-${item.key}-primary`}
-          style={{
-            width: theme.tabBar.primarySize,
-            height: theme.tabBar.primarySize,
-            borderRadius: theme.radius.pill,
-            backgroundColor: theme.colors.panel,
-            alignItems: "center",
-            justifyContent: "center",
-          }}
-        >
-          <SurfaceProvider surface="panel">
-            <Icon name={item.icon} active={selected} decorative testID={`tab-${item.key}-icon`} />
-          </SurfaceProvider>
-        </View>
-      ) : (
-        <Icon name={item.icon} active={selected} decorative testID={`tab-${item.key}-icon`} />
-      )}
+      <Icon name={item.icon} active={selected} decorative testID={`tab-${item.key}-icon`} />
     </Pressable>
   );
 }

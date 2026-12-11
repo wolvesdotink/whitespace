@@ -43,10 +43,10 @@ describe("ThemeProvider", () => {
     expect((await themeUnder({ scheme: "dark" })).scheme).toBe("dark");
   });
 
-  it("loads the typeface in three weights", async () => {
+  it("loads the typeface in two weights", async () => {
     await render(<ThemeProvider>{null}</ThemeProvider>);
     expect(mockUseFonts).toHaveBeenCalledWith([typeface]);
-    expect(typeface.fontDefinitions.map((face) => face.weight)).toEqual([400, 500, 600]);
+    expect(typeface.fontDefinitions.map((face) => face.weight)).toEqual([400, 500]);
   });
 
   it("throws a clear error without a provider", async () => {

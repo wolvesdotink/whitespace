@@ -16,8 +16,6 @@ export type StoryRowItem = {
 export type OwnStory = {
   /** The text under the preview, such as "Your story", already translated. */
   name: string;
-  /** Your display name, for the avatar's initials. Leave it out to show a person icon. */
-  accountName?: string;
   uri?: string;
   /** The state of your own story, or `none` when you have no live story. */
   state: StoryState;
@@ -33,7 +31,7 @@ export type StoryRowProps = {
    */
   items: readonly StoryRowItem[];
   onOpen: (key: string) => void;
-  /** "Your story", shown first with an add badge. */
+  /** "Your story", shown first as the way to add one. */
   own?: OwnStory;
   /** Names the row for screen readers, already translated. */
   label: string;
@@ -61,7 +59,8 @@ export function StoryRow({ items, onOpen, own, label, testID }: StoryRowProps) {
       keyExtractor={(entry) => (entry.kind === "own" ? OWN_KEY : `story-${entry.item.key}`)}
       showsHorizontalScrollIndicator={false}
       contentContainerStyle={{
-        paddingHorizontal: theme.layout.gutter,
+        // The first thumbnail lines up with the logo above it.
+        paddingHorizontal: theme.space.sm,
         gap: theme.space.xs,
       }}
       renderItem={({ item: entry }) =>
@@ -69,12 +68,14 @@ export function StoryRow({ items, onOpen, own, label, testID }: StoryRowProps) {
           <StoryRing
             testID="story-own"
             name={entry.own.name}
-            avatarName={entry.own.accountName ?? ""}
+            // Initials of "Your story" would mean nothing. If your photo
+            // fails to load, the tile shows a person icon instead.
+            avatarName=""
             {...(entry.own.uri !== undefined && { uri: entry.own.uri })}
             state={entry.own.state}
             label={entry.own.label}
             onPress={entry.own.onPress}
-            badge="add"
+            add
           />
         ) : (
           <StoryRing

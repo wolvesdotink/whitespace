@@ -33,13 +33,17 @@ export type StoryRingProps = {
    */
   label: string;
   onPress: () => void;
-  /** Shows a round add badge, for "your story". */
-  badge?: "add";
+  /**
+   * Marks the preview as the way to add a story, for "your story". Without a
+   * photo the tile shows the add icon itself. With one, a small add badge
+   * sits on its corner.
+   */
+  add?: boolean;
   testID?: string;
 };
 
 /**
- * A round story preview: the avatar in a ring, with the name below. The ring
+ * A story preview: a rounded square in a ring, with the name below. The ring
  * shows opened and unopened state by its thickness, so it does not depend on
  * colour alone.
  */
@@ -50,7 +54,7 @@ export function StoryRing({
   state,
   label,
   onPress,
-  badge,
+  add = false,
   testID,
 }: StoryRingProps) {
   const theme = useTheme();
@@ -59,6 +63,8 @@ export function StoryRing({
   const ringWidth = state === "unopened" ? unopened : state === "opened" ? opened : 0;
   // The padding makes up for a thinner ring, so every preview has the same size.
   const padding = gap + unopened - ringWidth;
+  const hasPhoto = uri !== undefined && uri !== "";
+  const size = theme.avatarSize.story;
   return (
     <Pressable
       testID={testID}
@@ -71,21 +77,44 @@ export function StoryRing({
         alignItems: "center",
         gap: theme.space.xs,
         paddingVertical: theme.space.xs,
-        borderRadius: theme.radius.card,
+        borderRadius: theme.radius.thumbnail,
         backgroundColor: pressed ? surface.pressed : undefined,
       })}
     >
       <View
         {...partID(testID, "ring")}
         style={{
-          borderRadius: theme.radius.pill,
+          borderRadius: theme.radius.thumbnail + gap + unopened,
           borderWidth: ringWidth,
           borderColor: state === "unopened" ? surface.foreground : surface.muted,
           padding,
         }}
       >
-        <Avatar name={avatarName} size="story" {...(uri !== undefined && { uri })} />
-        {badge === "add" && (
+        {add && !hasPhoto ? (
+          // Without a photo, "your story" is the add action itself: a quiet
+          // tile with the add icon, and no badge on top of it.
+          <View
+            {...partID(testID, "thumbnail")}
+            style={{
+              width: size,
+              height: size,
+              borderRadius: theme.radius.thumbnail,
+              backgroundColor: surface.pressed,
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            <Icon name="add" decorative />
+          </View>
+        ) : (
+          <Avatar
+            name={avatarName}
+            size="story"
+            {...partID(testID, "thumbnail")}
+            {...(hasPhoto && { uri })}
+          />
+        )}
+        {add && hasPhoto && (
           <View
             {...partID(testID, "badge")}
             style={{
@@ -95,8 +124,6 @@ export function StoryRing({
               width: badgeSize,
               height: badgeSize,
               borderRadius: theme.radius.pill,
-              borderWidth: theme.borderWidth.thin,
-              borderColor: surface.background,
               backgroundColor: surface.foreground,
               alignItems: "center",
               justifyContent: "center",

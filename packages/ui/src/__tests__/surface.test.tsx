@@ -44,7 +44,7 @@ function foregrounds(prefix: string) {
     muted: findProp(`${prefix}-muted`, "style", "color"),
     icon: findProp(`${prefix}-icon`, "color"),
     button: findProp(`${prefix}-button`, "color"),
-    logo: findProp(`${prefix}-logo`, "stroke"),
+    logo: findProp(`${prefix}-logo`, "fill"),
   };
 }
 
@@ -73,7 +73,7 @@ function Sample({ id }: { id: string }) {
       <IconButton icon="close" label={`${id} close`} onPress={() => {}} testID={`${id}-button`} />
       {/* Logo takes no test ID, so a plain view wraps it. */}
       <View testID={`${id}-logo`}>
-        <Logo size={48} />
+        <Logo width={48} />
       </View>
     </>
   );

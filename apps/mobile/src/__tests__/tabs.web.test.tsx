@@ -63,6 +63,49 @@ function hidden(element: Element) {
 const visiblePanels = () =>
   Array.from(document.querySelectorAll('[role="tabpanel"]')).filter((panel) => !hidden(panel));
 
+/**
+ * Whether a browser leaves `element` out of the focus order because it or an
+ * ancestor is inert, hidden or not rendered. `aria-hidden` does not do that:
+ * a browser still moves focus to an element it hides from screen readers.
+ */
+function unfocusable(element: Element) {
+  for (let node: Element | null = element; node !== null; node = node.parentElement) {
+    if (node.hasAttribute("inert") || node.hasAttribute("hidden")) return true;
+    if (getComputedStyle(node).display === "none") return true;
+  }
+  return false;
+}
+
+/**
+ * Presses Tab as a browser would: focus moves to the next element in the
+ * sequential focus order, which is document order for elements with a
+ * tabindex of 0 or that take focus by themselves. jsdom does not move focus
+ * on a Tab key, so this follows the HTML rules for the elements this app
+ * renders. No element here sets a positive tabindex. Returns the element
+ * that took focus, or null when focus would leave the page.
+ */
+function pressTab(): HTMLElement | null {
+  const focusable = Array.from(
+    document.querySelectorAll<HTMLElement>("[tabindex], a[href], button, input, select, textarea"),
+  ).filter((element) => {
+    if (element.tabIndex < 0 || unfocusable(element)) return false;
+    return !(element as HTMLButtonElement).disabled;
+  });
+  const active = document.activeElement;
+  const next = focusable.find(
+    (element) =>
+      active !== null &&
+      active !== element &&
+      (active.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0 &&
+      !active.contains(element),
+  );
+  if (next === undefined) return null;
+  next.focus();
+  // The element must really take focus, or the stand-in said too much.
+  expect(document.activeElement).toBe(next);
+  return next;
+}
+
 function expectNoDanglingReferences() {
   for (const t of tabs()) {
     const controls = t.getAttribute("aria-controls");
@@ -127,6 +170,43 @@ describe("tab panels on the web", () => {
     expect(before).not.toBeNull();
     expect(before?.closest("[inert]")).not.toBeNull();
     expect(panel?.closest("[inert]")).toBeNull();
+  });
+
+  // The tabs pattern of WAI-ARIA: Tab from the selected tab goes into its
+  // panel. The bar sits at the bottom of the screen, but it comes before the
+  // panels in the document, so the focus order follows the pattern.
+  it.each(["Home", "Explore"])(
+    "moves focus from the selected %s tab into its panel on Tab",
+    async (label) => {
+      await renderApp();
+      await act(async () => tab(label).click());
+      const selected = tab(label);
+      await act(async () => selected.focus());
+      expect(document.activeElement).toBe(selected);
+      const panel = document.getElementById(selected.getAttribute("aria-controls") ?? "");
+      expect(panel).not.toBeNull();
+      const next = await act(async () => pressTab());
+      expect(next).not.toBeNull();
+      expect(next === panel || panel?.contains(next ?? null)).toBe(true);
+    },
+  );
+
+  it("puts the tab list before the panels in the document and the bar at the bottom", async () => {
+    await renderApp();
+    const list = document.querySelector('[role="tablist"]');
+    const panel = document.querySelector('[role="tabpanel"]');
+    expect(list).not.toBeNull();
+    expect(panel).not.toBeNull();
+    expect(
+      (list?.compareDocumentPosition(panel as Node) ?? 0) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).not.toBe(0);
+    // react-native-web writes styles as classes, which jsdom resolves.
+    const bar = document.querySelector('[data-testid="tab-bar"]');
+    expect(bar).not.toBeNull();
+    const style = getComputedStyle(bar as Element);
+    expect(style.position).toBe("absolute");
+    expect(style.bottom).toBe("0px");
+    expect(Number(style.zIndex)).toBeGreaterThan(0);
   });
 
   it("names no panel for a tab whose screen has not loaded", async () => {

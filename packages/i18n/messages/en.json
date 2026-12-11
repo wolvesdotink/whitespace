@@ -15,6 +15,7 @@
   "feed.emptyTitle": "Nothing here yet",
   "feed.emptyBody": "Follow people to see their posts here, newest first.",
   "feed.emptyAction": "Find people in Explore",
+  "feed.unnamed": "Unnamed account",
   "feed.photoBy": "Photo by {name}",
   "feed.readMore": "Read more",
   "feed.showLess": "Show less",

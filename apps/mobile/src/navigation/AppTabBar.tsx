@@ -7,6 +7,10 @@ import { panelIdOf, TABS, tabIdOf } from "./tabs";
  * Connects the design system's TabBar to the tab navigator. It sends the
  * same `tabPress` event the default bar sends, so screens can still listen
  * for it, and switches tabs unless a listener prevents that.
+ *
+ * The bar floats over the screens. It reports its height through
+ * `onHeightChange`, and the tabs layout hands it to the screens, so they can
+ * keep their end clear of it. See `useTabBarSpace`.
  */
 export function AppTabBar({
   state,
@@ -14,7 +18,8 @@ export function AppTabBar({
   emitter,
   navigateToTab,
   insets,
-}: BottomTabBarProps) {
+  onHeightChange,
+}: BottomTabBarProps & { onHeightChange: (height: number) => void }) {
   const intl = useIntl();
   // A route the navigator has not loaded yet has a placeholder descriptor
   // without a route, and the navigator renders nothing for it.
@@ -27,7 +32,6 @@ export function AppTabBar({
         key: route.key,
         label: intl.formatMessage({ id: tab.label }),
         icon: tab.icon,
-        ...("primary" in tab && { primary: tab.primary }),
         tabId: tabIdOf(route.name),
         // The navigator mounts a screen, and with it its panel, the first
         // time its tab opens. Until then the tab names no panel.
@@ -42,6 +46,7 @@ export function AppTabBar({
       items={items}
       selectedKey={selected?.key ?? ""}
       bottomInset={insets.bottom}
+      onHeightChange={onHeightChange}
       positionLabel={(item, position, count) =>
         intl.formatMessage({ id: "tabs.position" }, { label: item.label, position, size: count })
       }

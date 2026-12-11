@@ -1,8 +1,8 @@
-import { Pressable, View } from "react-native";
+import { View } from "react-native";
 import { Icon } from "../icons/Icon";
 import type { IconName } from "../icons/icon-list";
-import { useSurface } from "../theme/surface";
 import { useTheme } from "../theme/ThemeProvider";
+import { PillButton } from "./PillButton";
 import { Text } from "./Text";
 
 export type EmptyStateProps = {
@@ -17,32 +17,23 @@ export type EmptyStateProps = {
 };
 
 /**
- * What a screen or list shows when it has nothing yet: an icon, a title, a
- * sentence and an optional way forward. It takes the colours of its surface.
+ * What a screen or list shows when it has nothing yet: one icon, a title, a
+ * sentence and an optional way forward, centred with room around them. It
+ * draws no surface of its own and takes the colours of the one it sits on.
  */
 export function EmptyState({ icon, title, body, action, testID }: EmptyStateProps) {
-  const theme = useTheme();
-  const surface = useSurface();
+  const { space } = useTheme();
   return (
     <View
       testID={testID}
       style={{
         alignItems: "center",
-        gap: theme.space.md,
-        paddingVertical: theme.space.xxl,
-        paddingHorizontal: theme.space.xl,
+        gap: space.sm,
+        paddingHorizontal: space.lg,
+        paddingVertical: space.xxxl,
       }}
     >
-      <View
-        style={{
-          width: theme.touch.min,
-          height: theme.touch.min,
-          borderRadius: theme.radius.pill,
-          backgroundColor: surface.hairline,
-          alignItems: "center",
-          justifyContent: "center",
-        }}
-      >
+      <View style={{ marginBottom: space.md }}>
         <Icon name={icon} decorative />
       </View>
       <Text variant="title" role="heading" align="center">
@@ -52,25 +43,9 @@ export function EmptyState({ icon, title, body, action, testID }: EmptyStateProp
         {body}
       </Text>
       {action !== undefined && (
-        <Pressable
-          role="button"
-          onPress={action.onPress}
-          style={({ pressed }) => ({
-            minHeight: theme.touch.min,
-            justifyContent: "center",
-            marginTop: theme.space.sm,
-            paddingHorizontal: theme.space.xl,
-            paddingVertical: theme.space.sm,
-            borderRadius: theme.radius.pill,
-            borderWidth: theme.borderWidth.thin,
-            borderColor: surface.foreground,
-            backgroundColor: pressed ? surface.pressed : undefined,
-          })}
-        >
-          <Text variant="label" align="center">
-            {action.label}
-          </Text>
-        </Pressable>
+        <View style={{ marginTop: space.xl, maxWidth: "100%" }}>
+          <PillButton variant="primary" {...action} />
+        </View>
       )}
     </View>
   );

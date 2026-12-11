@@ -8,6 +8,7 @@ export type PanelProps = {
   children: ReactNode;
   /** The space between the children. */
   gap?: SpaceName;
+  padding?: SpaceName;
   testID?: string;
 };
 
@@ -15,7 +16,7 @@ export type PanelProps = {
  * A rounded surface on the frame that holds a group of content. Text, icons
  * and the logo inside it take the panel's foreground colours.
  */
-export function Panel({ children, gap = "md", testID }: PanelProps) {
+export function Panel({ children, gap = "md", padding = "xl", testID }: PanelProps) {
   const theme = useTheme();
   return (
     <View
@@ -23,7 +24,7 @@ export function Panel({ children, gap = "md", testID }: PanelProps) {
       style={{
         backgroundColor: theme.colors.panel,
         borderRadius: theme.radius.panel,
-        padding: theme.space.xl,
+        padding: theme.space[padding],
         gap: theme.space[gap],
       }}
     >

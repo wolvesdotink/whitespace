@@ -96,6 +96,23 @@ describe("Feed", () => {
     expect(screen.queryByTestId("empty")).toBeNull();
   });
 
+  it("uses a translated fallback for a blank name and photo description", async () => {
+    const photo: FeedItem = {
+      kind: "photo",
+      id: "blank",
+      author: { id: "a", displayName: "  " },
+      createdAt: "2026-12-10T09:00:00Z",
+      photo: { url: "", width: 1, height: 1, dominantColor: "#808080", alt: " " },
+    };
+    await renderFeed(<Feed items={[photo]} empty={EMPTY} label="Feed" />, "dark", "de");
+    expect(screen.getByText(MESSAGES.de["feed.unnamed"])).toBeOnTheScreen();
+    expect(
+      screen.getByRole("img", {
+        name: MESSAGES.de["feed.photoBy"].replace("{name}", MESSAGES.de["feed.unnamed"]),
+      }),
+    ).toBeOnTheScreen();
+  });
+
   it("clamps a panorama and a screenshot to the allowed ratios", async () => {
     await renderFeed(<Feed items={ITEMS} empty={EMPTY} label="Feed" />);
     const ratios = screen
@@ -110,6 +127,10 @@ describe("Feed", () => {
 
   it.each(["light", "dark"] as const)("puts author pills on the photos in %s", async (scheme) => {
     await renderFeed(<Feed items={ITEMS} empty={EMPTY} label="Feed" />, scheme);
+    expect(screen.getByText("Night mode")).toHaveStyle({
+      textAlign: "center",
+      color: palettes[scheme].onPanel,
+    });
     // A light photo gets a dark pill and a dark photo a light one.
     expect(screen.getByText(LONG_NAME)).toHaveStyle({ color: palettes[scheme].onScrimDark });
     expect(screen.getByText("🌿")).toHaveStyle({ color: palettes[scheme].onScrimLight });
@@ -131,7 +152,7 @@ describe("Feed", () => {
     expect(screen.getByLabelText(LONG_NAME)).toBe(name);
     const text = screen.getByText(caption);
     expect(text).not.toHaveProp("numberOfLines");
-    expect(text).toHaveStyle({ color: palettes.light.onFrame });
+    expect(text).toHaveStyle({ color: palettes.light.onPanel });
     // The caption is outside the box with the fixed ratio, so it grows the item.
     const media = screen.getByRole("img").parent;
     expect(media?.props).toHaveProperty("style.aspectRatio", MEDIA_ASPECT_RATIOS.landscape);

@@ -42,6 +42,18 @@ export type Colors = {
   scrimLight: string;
   /** Text and icons on `scrimLight`. */
   onScrimLight: string;
+  /**
+   * The tint of Liquid Glass on iOS, the panel colour made translucent. Glass
+   * floats over photos of any colour, so the tint is strong enough that the
+   * panel's foreground colours stay readable on it over a white or a black
+   * photo. The contrast test checks both extremes.
+   */
+  glassTint: string;
+  /**
+   * The shadow under chrome that floats over content without Liquid Glass,
+   * so a panel-coloured bar stays apart from a panel scrolling under it.
+   */
+  floatShadow: string;
 };
 
 export type ColorName = keyof Colors;
@@ -98,11 +110,13 @@ const scrims = {
 export const palettes: Record<ColorScheme, Colors> = {
   light: {
     ...frame,
-    panel: "#F7F5F0",
+    panel: "#F3F0EA",
     onPanel: "#171614",
     onPanelMuted: "#5C5852",
     panelHairline: "rgba(23, 22, 20, 0.12)",
     panelPressed: "rgba(23, 22, 20, 0.08)",
+    glassTint: "rgba(243, 240, 234, 0.7)",
+    floatShadow: "rgba(14, 14, 13, 0.24)",
     ...scrims,
   },
   dark: {
@@ -114,6 +128,8 @@ export const palettes: Record<ColorScheme, Colors> = {
     onPanelMuted: "#B0ABA3",
     panelHairline: "rgba(247, 245, 240, 0.14)",
     panelPressed: "rgba(247, 245, 240, 0.1)",
+    glassTint: "rgba(30, 29, 27, 0.7)",
+    floatShadow: "rgba(0, 0, 0, 0.5)",
     ...scrims,
   },
 };

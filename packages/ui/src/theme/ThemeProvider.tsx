@@ -11,7 +11,6 @@ import {
   space,
   storyRing,
   strokeWidth,
-  tabBar,
   touch,
 } from "../tokens/scale";
 import { typeface, typeScale } from "../tokens/typography";
@@ -37,7 +36,6 @@ export type Theme = {
   typeScale: typeof typeScale;
   avatarSize: typeof avatarSize;
   storyRing: typeof storyRing;
-  tabBar: typeof tabBar;
   borderWidth: typeof borderWidth;
 };
 
@@ -60,7 +58,6 @@ function buildTheme(
     typeScale,
     avatarSize,
     storyRing,
-    tabBar,
     borderWidth,
   };
 }

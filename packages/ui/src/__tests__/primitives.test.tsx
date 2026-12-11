@@ -23,7 +23,7 @@ it("uses 60-character fixtures", () => {
 function Showcase({ name }: { name: string }) {
   return (
     <Screen testID="screen">
-      <Logo size={48} />
+      <Logo width={48} />
       <Panel testID="panel">
         <Text variant="display">{name}</Text>
         <Text variant="title">{name}</Text>
