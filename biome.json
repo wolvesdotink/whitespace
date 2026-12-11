@@ -12,6 +12,8 @@
       "!!**/target",
       "!!**/dist",
       "!!**/.expo",
+      "!!apps/mobile/ios",
+      "!!apps/mobile/android",
       "!**/pnpm-lock.yaml",
       "!**/Cargo.lock",
       "!**/generated",
