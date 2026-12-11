@@ -5,9 +5,12 @@
 
 use ws_crypto::{SignatureAlgorithm, SigningContext, SigningKey};
 use ws_protocol::{
-    AccountId, ContentId, Derivation, GrantId, KeyId, Manifest, MediaType, ObjectEntry, ObjectRole,
-    ProviderId, StructureType, UnixTime, UploadGrant, UploadGrantFields,
+    AccountId, ContentId, Derivation, GrantId, KeyId, Lease, Manifest, MediaType, ObjectEntry,
+    ObjectRole, ProviderId, StructureType, UnixTime, UploadGrant, UploadGrantFields,
 };
+
+/// A story's lifetime: 24 hours.
+pub const DAY: u64 = 86_400;
 
 /// The time every test and vector treats as now: 2027-01-15T08:00:00Z.
 pub const NOW: u64 = 1_800_000_000;
@@ -116,6 +119,28 @@ pub fn simple_manifest(created_at: UnixTime) -> Manifest {
     )
     .unwrap();
     Manifest::new(account(), created_at, vec![entry]).unwrap()
+}
+
+/// The simple manifest as a story: created at `created_at`, expiring 24
+/// hours later.
+pub fn story_manifest(created_at: UnixTime) -> Manifest {
+    simple_manifest(created_at)
+        .with_expiry(created_at.saturating_add(DAY))
+        .unwrap()
+}
+
+/// A lease for the photo at the provider "provider", issued now and
+/// ending at `retain_until`, serving the manifest `reference`.
+pub fn simple_lease(reference: ContentId, retain_until: UnixTime) -> Lease {
+    Lease::new(
+        account(),
+        provider_id("provider"),
+        reference,
+        now(),
+        retain_until,
+        vec![ContentId::of(&photo())],
+    )
+    .unwrap()
 }
 
 pub fn grant_fields() -> UploadGrantFields {

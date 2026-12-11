@@ -48,6 +48,29 @@ pub const MAX_GRANT_LIFETIME_SECS: u64 = 3600;
 /// Clock skew every time check allows, in seconds: five minutes.
 pub const MAX_CLOCK_SKEW_SECS: u64 = 300;
 
+/// Longest lifetime of an expiring manifest in seconds, from its created
+/// at to its expires at: 24 hours, the lifetime of a story.
+pub const MAX_MANIFEST_LIFETIME_SECS: u64 = 86_400;
+
+/// How old a story's created at may be, by the hub's clock, when the hub
+/// publishes it, in seconds: five minutes. So a published story is listed
+/// for more than its lifetime minus this. Not a parser limit. Section 8 of
+/// `docs/protocol/storage.md` uses it.
+pub const MAX_STORY_PUBLISH_DELAY_SECS: u64 = 300;
+
+/// Most content ids in one lease, and so most states in one lease
+/// acknowledgement.
+pub const MAX_LEASE_OBJECTS: usize = 2048;
+
+/// How long after its issued at a provider accepts a lease, in seconds,
+/// before the clock skew: one hour.
+pub const MAX_LEASE_DELIVERY_SECS: u64 = 3600;
+
+/// How long a provider keeps an object after an upload of it completes,
+/// in seconds, when no lease keeps it longer: six hours. Not a parser
+/// limit. Section 10.4 of `docs/protocol/storage.md` uses it.
+pub const UPLOAD_HOLD_SECS: u64 = 6 * 3600;
+
 /// Longest value of the request signature header, in characters.
 pub const MAX_SIGNATURE_HEADER_LEN: usize = 8192;
 

@@ -242,6 +242,11 @@ impl fmt::Debug for GrantId {
 pub struct UnixTime(u64);
 
 impl UnixTime {
+    /// The largest time. As the expires at of a manifest or the retain
+    /// until of a lease it means never: such a time never passes, whatever
+    /// the current time.
+    pub const NEVER: Self = Self(u64::MAX);
+
     /// The time `secs` seconds after the epoch.
     pub const fn from_secs(secs: u64) -> Self {
         Self(secs)
@@ -264,6 +269,18 @@ impl UnixTime {
 pub(crate) fn check_not_future(time: UnixTime, now: UnixTime) -> Result<(), Error> {
     if time > now.saturating_add(crate::limits::MAX_CLOCK_SKEW_SECS) {
         Err(Error::NotYetValid)
+    } else {
+        Ok(())
+    }
+}
+
+/// Rejects with [`Error::Expired`] once `now` is at or after `end` plus
+/// [`MAX_CLOCK_SKEW_SECS`]. [`UnixTime::NEVER`] never ends.
+///
+/// [`MAX_CLOCK_SKEW_SECS`]: crate::limits::MAX_CLOCK_SKEW_SECS
+pub(crate) fn check_not_ended(end: UnixTime, now: UnixTime) -> Result<(), Error> {
+    if end != UnixTime::NEVER && now >= end.saturating_add(crate::limits::MAX_CLOCK_SKEW_SECS) {
+        Err(Error::Expired)
     } else {
         Ok(())
     }
@@ -389,6 +406,24 @@ mod tests {
         assert_eq!(check_not_future(UnixTime::from_secs(0), now), Ok(()));
         let end = UnixTime::from_secs(u64::MAX);
         assert_eq!(check_not_future(end, end), Ok(()));
+    }
+
+    #[test]
+    fn not_ended_allows_the_skew_and_no_more() {
+        let end = UnixTime::from_secs(1000);
+        assert_eq!(check_not_ended(end, UnixTime::from_secs(0)), Ok(()));
+        assert_eq!(check_not_ended(end, UnixTime::from_secs(1299)), Ok(()));
+        assert_eq!(
+            check_not_ended(end, UnixTime::from_secs(1300)),
+            Err(Error::Expired)
+        );
+        // Near the top of the range the sum saturates, and only NEVER is
+        // exempt from ending.
+        let late = UnixTime::from_secs(u64::MAX - 1);
+        assert_eq!(check_not_ended(late, late), Ok(()));
+        assert_eq!(check_not_ended(late, UnixTime::NEVER), Err(Error::Expired));
+        assert_eq!(check_not_ended(UnixTime::NEVER, UnixTime::NEVER), Ok(()));
+        assert_eq!(UnixTime::NEVER.as_secs(), u64::MAX);
     }
 
     #[test]

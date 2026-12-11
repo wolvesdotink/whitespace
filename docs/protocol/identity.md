@@ -179,7 +179,7 @@ Why the envelope:
 - One parser and one set of checks for the app and the hub, which handle both protocols. The type code space is shared, so a type code never means two things, and a verifier that expects one type refuses every other type, storage structures included, with `wrong_structure_type`.
 - The envelope already accepts both ML-DSA signature tags, so root keys fit without a layout change.
 
-What changes: each structure type now fixes the one parameter set its signer uses (section 7.3). Step 2 of envelope verification in storage section 6.2 compares the key and the signature with that parameter set, where it used to name ML-DSA-65 for every type. For the three storage types the result is the same, so no storage envelope verifies differently.
+What changes: each structure type now fixes the one parameter set its signer uses (section 7.3). Step 2 of envelope verification in storage section 6.2 compares the key and the signature with that parameter set, where it used to name ML-DSA-65 for every type. For the storage types, which all use ML-DSA-65, the result is the same, so no storage envelope verifies differently.
 
 Rejected alternative: a separate envelope with its own magic. It would duplicate the parser, the limits and the tests for the same rules. The separation it would add, a different magic, comes from the type code and the context string already.
 
@@ -196,12 +196,13 @@ The canonical form starts with its own magic, ASCII `wsrq`. An envelope starts w
 | 1 | media manifest | device key | ML-DSA-65 | `whitespace/storage/v1/media-manifest` |
 | 2 | upload grant | hub grant key | ML-DSA-65 | `whitespace/storage/v1/upload-grant` |
 | 3 | derivation | hub media key | ML-DSA-65 | `whitespace/storage/v1/derivation` |
+| 4 | lease | hub grant key | ML-DSA-65 | `whitespace/storage/v1/lease` |
 | 16 | device certificate | root key | ML-DSA-87 | `whitespace/identity/v1/device-certificate` |
 | 17 | device revocation | root key | ML-DSA-87 | `whitespace/identity/v1/device-revocation` |
 | 18 | sign-out | device key | ML-DSA-65 | `whitespace/identity/v1/sign-out` |
 | none | signed request | device key | ML-DSA-65 | `whitespace/identity/v1/api-request` |
 
-Codes 1 to 3 are defined in the storage protocol. Codes 16 to 31 are for identity structures, and 19 is reserved as section 6 says. No other protocol may use a context string that starts with `whitespace/identity/`.
+Codes 1 to 4 are defined in the storage protocol. Codes 16 to 31 are for identity structures, and 19 is reserved as section 6 says. No other protocol may use a context string that starts with `whitespace/identity/`.
 
 A device key signs four kinds of message: manifests, sign-outs, requests, and later messaging key certificates. Each has its own context, and each envelope type its own type code, so no signature of one kind verifies as another.
 
@@ -582,7 +583,7 @@ A new signature parameter set for device or root keys gets a new payload version
 
 ## 16. Error codes
 
-This document uses the codes of storage section 17 and adds three. An implementation MUST agree with the vectors on whether each case is accepted, and SHOULD report the same code, which it does if it performs the checks in the order this document gives.
+This document uses the codes of storage section 18 and adds three. An implementation MUST agree with the vectors on whether each case is accepted, and SHOULD report the same code, which it does if it performs the checks in the order this document gives.
 
 | Code | Meaning |
 |---|---|

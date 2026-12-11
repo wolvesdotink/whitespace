@@ -6,8 +6,8 @@ mod support;
 use support::*;
 use ws_crypto::{ContentHash, SigningContext, SigningKey, VerifyingKey};
 use ws_protocol::{
-    AccountId, Error, Extension, KeyId, ProviderId, SignedDerivation, SignedGrant, SignedManifest,
-    StructureType, UnixTime,
+    AccountId, Error, Extension, KeyId, ProviderId, SignedDerivation, SignedGrant, SignedLease,
+    SignedManifest, StructureType, UnixTime,
     identity::{
         Audience, CanonicalQuery, DeviceCertificate, DeviceRevocation, HttpRequest,
         REQUEST_CONTEXT, RequestNonce, RequestSignature, SIGNATURE_BLOCK_HEADER_LEN, SignOut,
@@ -54,10 +54,11 @@ fn verify_sign_out(bytes: &[u8]) -> Result<ws_protocol::identity::VerifiedSignOu
 }
 
 /// The structures signed in envelopes, with the key that signs each.
-const ENVELOPE_TYPES: [(StructureType, &str); 6] = [
+const ENVELOPE_TYPES: [(StructureType, &str); 7] = [
     (StructureType::MediaManifest, "device"),
     (StructureType::UploadGrant, "device"),
     (StructureType::Derivation, "device"),
+    (StructureType::Lease, "device"),
     (StructureType::DeviceCertificate, "root"),
     (StructureType::DeviceRevocation, "root"),
     (StructureType::SignOut, "device"),
@@ -74,7 +75,10 @@ fn payload(structure: StructureType) -> Vec<u8> {
         StructureType::DeviceCertificate => certificate(now()).to_payload_bytes().unwrap(),
         StructureType::DeviceRevocation => revocation(now()).to_payload_bytes().unwrap(),
         StructureType::SignOut => SignOut::new(account(), now()).to_payload_bytes().unwrap(),
-        _ => unreachable!("six structure types"),
+        StructureType::Lease => simple_lease(ws_protocol::ContentId::of(b"m"), UnixTime::NEVER)
+            .to_payload_bytes()
+            .unwrap(),
+        _ => unreachable!("seven structure types"),
     }
 }
 
@@ -108,7 +112,10 @@ fn verify_as(structure: StructureType, bytes: &[u8], key: &VerifyingKey) -> Resu
         StructureType::SignOut => SignedSignOut::from_bytes(bytes)?
             .verify(key, &account(), now())
             .map(|_| ()),
-        _ => unreachable!("six structure types"),
+        StructureType::Lease => SignedLease::from_bytes(bytes)?
+            .verify(key, &provider_id("provider"), now())
+            .map(|_| ()),
+        _ => unreachable!("seven structure types"),
     }
 }
 
@@ -135,6 +142,12 @@ fn identity_type_codes_contexts_and_parameter_sets() {
             3,
             MlDsa65,
             "whitespace/storage/v1/derivation",
+        ),
+        (
+            StructureType::Lease,
+            4,
+            MlDsa65,
+            "whitespace/storage/v1/lease",
         ),
         (
             StructureType::DeviceCertificate,
@@ -168,7 +181,7 @@ fn identity_type_codes_contexts_and_parameter_sets() {
     contexts.push(REQUEST_CONTEXT.as_bytes());
     contexts.sort_unstable();
     contexts.dedup();
-    assert_eq!(contexts.len(), 7);
+    assert_eq!(contexts.len(), 8);
 }
 
 #[test]

@@ -10,10 +10,13 @@ use proptest::sample::Index;
 use support::*;
 use ws_crypto::SigningKey;
 use ws_protocol::{
-    AccountId, ContentId, Derivation, Error, Extension, GrantId, KeyId, Manifest, MediaType,
+    AccountId, ContentId, Derivation, Error, Extension, GrantId, KeyId, Lease, Manifest, MediaType,
     ObjectEntry, ObjectRole, ObjectVerifier, ProviderId, SignedDerivation, SignedGrant,
-    SignedManifest, StructureType, UnixTime, UploadGrant, UploadGrantFields,
-    limits::{MAX_CLOCK_SKEW_SECS, MAX_GRANT_LIFETIME_SECS, MAX_OBJECT_SIZE},
+    SignedLease, SignedManifest, StructureType, UnixTime, UploadGrant, UploadGrantFields,
+    limits::{
+        MAX_CLOCK_SKEW_SECS, MAX_GRANT_LIFETIME_SECS, MAX_LEASE_DELIVERY_SECS,
+        MAX_MANIFEST_LIFETIME_SECS, MAX_OBJECT_SIZE,
+    },
 };
 
 // Signing is the slow part, so properties that sign run fewer cases.
@@ -77,23 +80,60 @@ fn unique(entries: Vec<ObjectEntry>) -> Vec<ObjectEntry> {
         .collect()
 }
 
+/// A manifest, half of them stories. Verify it at its created at, where
+/// it has neither a future creation time nor an expiry in the past.
 fn manifest() -> impl Strategy<Value = Manifest> {
     (
         any::<[u8; 16]>(),
         0..=NOW + 300,
+        prop::option::of(1..=MAX_MANIFEST_LIFETIME_SECS),
         prop::collection::vec(entry(true), 1..8),
         extensions(),
     )
-        .prop_map(|(account, created, objects, extensions)| {
-            Manifest::new(
+        .prop_map(|(account, created, lifetime, objects, extensions)| {
+            let manifest = Manifest::new(
                 AccountId::from_bytes(account),
                 UnixTime::from_secs(created),
                 unique(objects),
             )
             .unwrap()
             .with_extensions(extensions)
-            .unwrap()
+            .unwrap();
+            match lifetime {
+                Some(l) => manifest
+                    .with_expiry(UnixTime::from_secs(created + l))
+                    .unwrap(),
+                None => manifest,
+            }
         })
+}
+
+/// A lease for the provider "provider", verifiable at its issued at.
+fn lease() -> impl Strategy<Value = Lease> {
+    (
+        any::<[u8; 16]>(),
+        any::<[u8; 8]>(),
+        0..u64::MAX / 2,
+        prop::option::of(1..u64::MAX / 2),
+        prop::collection::btree_set(any::<[u8; 8]>(), 1..40),
+        extensions(),
+    )
+        .prop_map(
+            |(account, reference, issued, lifetime, objects, extensions)| {
+                let retain = lifetime.map_or(UnixTime::NEVER, |l| UnixTime::from_secs(issued + l));
+                Lease::new(
+                    AccountId::from_bytes(account),
+                    provider_id("provider"),
+                    ContentId::of(&reference),
+                    UnixTime::from_secs(issued),
+                    retain,
+                    objects.iter().map(|o| ContentId::of(o)).collect(),
+                )
+                .unwrap()
+                .with_extensions(extensions)
+                .unwrap()
+            },
+        )
 }
 
 fn grant() -> impl Strategy<Value = UploadGrant> {
@@ -159,18 +199,25 @@ fn flip_bit(bytes: &mut [u8], index: Index, bit: u8) {
 /// The structures a single envelope can be opened as, run all at once.
 /// Returns whether any of them succeeded.
 fn opens_as_anything(bytes: &[u8]) -> bool {
+    opens_as_anything_at(bytes, now())
+}
+
+fn opens_as_anything_at(bytes: &[u8], at: UnixTime) -> bool {
     let creator = cached("creator").verifying_key();
     let hub_grant = cached("hub-grant").verifying_key();
     let hub_media = cached("hub-media").verifying_key();
-    let manifest = SignedManifest::from_bytes(bytes).and_then(|s| s.verify(creator, now()));
+    let manifest = SignedManifest::from_bytes(bytes).and_then(|s| s.verify(creator, at));
+    let retained = SignedManifest::from_bytes(bytes).and_then(|s| s.verify_retained(creator, at));
     let grant = SignedGrant::from_bytes(bytes)
-        .and_then(|s| s.verify(hub_grant, &provider_id("provider"), now()));
+        .and_then(|s| s.verify(hub_grant, &provider_id("provider"), at));
+    let lease = SignedLease::from_bytes(bytes)
+        .and_then(|s| s.verify(hub_grant, &provider_id("provider"), at));
     let derivation_ok = manifest.as_ref().ok().is_some_and(|m| {
         SignedDerivation::from_bytes(bytes)
-            .and_then(|s| s.verify(hub_media, m, now()))
+            .and_then(|s| s.verify(hub_media, m, at))
             .is_ok()
     });
-    manifest.is_ok() || grant.is_ok() || derivation_ok
+    manifest.is_ok() || retained.is_ok() || grant.is_ok() || lease.is_ok() || derivation_ok
 }
 
 /// A change to a byte string: flip a bit, cut it short, insert a byte, or
@@ -223,8 +270,26 @@ proptest! {
         let mut payload = m.to_payload_bytes().unwrap();
         mutate(&mut payload, &mutations);
         if !payload.is_empty() {
+            // The retained check skips expiry, so every payload that parses
+            // reaches the comparison.
             let bytes = signed_envelope(StructureType::MediaManifest, payload.clone(), creator);
-            let result = SignedManifest::from_bytes(&bytes).and_then(|s| s.verify(creator.verifying_key(), now()));
+            let result = SignedManifest::from_bytes(&bytes)
+                .and_then(|s| s.verify_retained(creator.verifying_key(), now()));
+            if let Ok(verified) = result {
+                prop_assert_eq!(verified.contents().to_payload_bytes().unwrap(), payload);
+            }
+        }
+    }
+
+    #[test]
+    fn mutated_lease_payloads(l in lease(), mutations in prop::collection::vec(mutation(), 1..4)) {
+        let hub = cached("hub-grant");
+        let mut payload = l.to_payload_bytes().unwrap();
+        mutate(&mut payload, &mutations);
+        if !payload.is_empty() {
+            let bytes = signed_envelope(StructureType::Lease, payload.clone(), hub);
+            let result = SignedLease::from_bytes(&bytes)
+                .and_then(|s| s.verify(hub.verifying_key(), &provider_id("provider"), l.issued_at()));
             if let Ok(verified) = result {
                 prop_assert_eq!(verified.contents().to_payload_bytes().unwrap(), payload);
             }
@@ -269,7 +334,12 @@ proptest! {
     // Arbitrary payload bytes, validly signed, never panic the parsers.
     #[test]
     fn arbitrary_signed_payloads_never_panic(
-        structure in prop::sample::select(vec![StructureType::MediaManifest, StructureType::UploadGrant, StructureType::Derivation]),
+        structure in prop::sample::select(vec![
+            StructureType::MediaManifest,
+            StructureType::UploadGrant,
+            StructureType::Derivation,
+            StructureType::Lease,
+        ]),
         mut payload in prop::collection::vec(any::<u8>(), 1..300),
         version_one in any::<bool>(),
     ) {
@@ -296,6 +366,12 @@ proptest! {
                     .and_then(|s| s.verify(cached("hub-grant").verifying_key(), &provider_id("provider"), now()))
                     .map(|_| ())
             }
+            StructureType::Lease => {
+                let bytes = signed_envelope(structure, payload, cached("hub-grant"));
+                SignedLease::from_bytes(&bytes)
+                    .and_then(|s| s.verify(cached("hub-grant").verifying_key(), &provider_id("provider"), now()))
+                    .map(|_| ())
+            }
             _ => {
                 let bytes = signed_envelope(structure, payload, cached("hub-media"));
                 SignedDerivation::from_bytes(&bytes)
@@ -314,12 +390,13 @@ proptest! {
         let _ = SignedManifest::from_bytes(&bytes);
         let _ = SignedGrant::from_bytes(&bytes);
         let _ = SignedDerivation::from_bytes(&bytes);
+        let _ = SignedLease::from_bytes(&bytes);
     }
 
     // Arbitrary bytes after a valid header never panic, at any stage.
     #[test]
     fn arbitrary_envelopes_with_valid_header_never_panic(
-        structure in 1u8..=3,
+        structure in 1u8..=4,
         payload in prop::collection::vec(any::<u8>(), 1..400),
         tail in prop::collection::vec(any::<u8>(), 0..64),
         tag in prop::sample::select(vec![0x32u8, 0x42, 0x31, 0x00]),
@@ -383,12 +460,27 @@ proptest! {
     fn manifest_round_trips_and_resists_bit_flips(m in manifest(), index in any::<Index>(), bit in 0u8..8) {
         let creator = cached("creator");
         let signed = m.sign(creator).unwrap();
-        let verified = SignedManifest::from_bytes(signed.as_bytes()).unwrap().verify(creator.verifying_key(), now()).unwrap();
+        let at = m.created_at();
+        let verified = SignedManifest::from_bytes(signed.as_bytes()).unwrap().verify(creator.verifying_key(), at).unwrap();
         prop_assert_eq!(verified.contents(), &m);
 
         let mut altered = signed.as_bytes().to_vec();
         flip_bit(&mut altered, index, bit);
-        prop_assert!(!opens_as_anything(&altered));
+        prop_assert!(!opens_as_anything_at(&altered, at));
+    }
+
+    #[test]
+    fn lease_round_trips_and_resists_bit_flips(l in lease(), index in any::<Index>(), bit in 0u8..8) {
+        let hub = cached("hub-grant");
+        let signed = l.sign(hub).unwrap();
+        let at = l.issued_at();
+        let verified = SignedLease::from_bytes(signed.as_bytes()).unwrap()
+            .verify(hub.verifying_key(), &provider_id("provider"), at).unwrap();
+        prop_assert_eq!(verified.contents(), &l);
+
+        let mut altered = signed.as_bytes().to_vec();
+        flip_bit(&mut altered, index, bit);
+        prop_assert!(!opens_as_anything_at(&altered, at));
     }
 
     #[test]
@@ -431,6 +523,31 @@ proptest! {
 
     // A structure signed for one purpose never verifies as another, even
     // with the same key and the type byte rewritten to match.
+    // A lease and a grant, both signed by the hub grant key, never verify
+    // as each other, nor as a manifest.
+    #[test]
+    fn leases_do_not_cross(l in lease(), g in grant(), rewrite in any::<bool>()) {
+        let key = cached("hub-grant");
+        let vk = key.verifying_key();
+        let mut lease_bytes = l.sign(key).unwrap().as_bytes().to_vec();
+        let mut grant_bytes = g.sign(key).unwrap().as_bytes().to_vec();
+        if rewrite {
+            lease_bytes[5] = StructureType::UploadGrant.code();
+            grant_bytes[5] = StructureType::Lease.code();
+        }
+        let expected = if rewrite { Error::BadSignature } else { Error::WrongStructureType };
+        let at = g.fields().issued_at;
+        let lease_as_grant = SignedGrant::from_bytes(&lease_bytes)
+            .and_then(|s| s.verify(vk, &provider_id("provider"), at));
+        prop_assert_eq!(lease_as_grant.map(|_| ()), Err(expected));
+        let grant_as_lease = SignedLease::from_bytes(&grant_bytes)
+            .and_then(|s| s.verify(vk, &provider_id("provider"), at));
+        prop_assert_eq!(grant_as_lease.map(|_| ()), Err(expected));
+        let lease_as_manifest = SignedManifest::from_bytes(&lease_bytes)
+            .and_then(|s| s.verify_retained(vk, at));
+        prop_assert!(lease_as_manifest.is_err());
+    }
+
     #[test]
     fn structures_do_not_cross(m in manifest(), g in grant(), rewrite in any::<bool>()) {
         let key = cached("creator");
@@ -471,6 +588,93 @@ proptest! {
         let expected = if now + MAX_CLOCK_SKEW_SECS < issued {
             Err(Error::NotYetValid)
         } else if now >= issued + lifetime + MAX_CLOCK_SKEW_SECS {
+            Err(Error::Expired)
+        } else {
+            Ok(())
+        };
+        prop_assert_eq!(result, expected);
+    }
+
+    // A story verifies exactly while
+    // created_at - skew <= now < expires_at + skew, and a derivation of it
+    // ends at the same time. The retained check ignores the expiry.
+    #[test]
+    fn story_expiry_boundaries(
+        created in MAX_CLOCK_SKEW_SECS..u64::MAX / 2,
+        lifetime in 1..=MAX_MANIFEST_LIFETIME_SECS,
+        offset in -1000i64..(MAX_MANIFEST_LIFETIME_SECS as i64 + 1000),
+    ) {
+        let creator = cached("creator");
+        let created_at = UnixTime::from_secs(created);
+        let story = simple_manifest(created_at)
+            .with_expiry(UnixTime::from_secs(created + lifetime))
+            .unwrap()
+            .sign(creator)
+            .unwrap();
+        let now = created.checked_add_signed(offset).unwrap();
+        let result = story.verify(creator.verifying_key(), UnixTime::from_secs(now)).map(|_| ());
+        let expected = if now + MAX_CLOCK_SKEW_SECS < created {
+            Err(Error::NotYetValid)
+        } else if now >= created + lifetime + MAX_CLOCK_SKEW_SECS {
+            Err(Error::Expired)
+        } else {
+            Ok(())
+        };
+        prop_assert_eq!(result, expected);
+        let retained = story.verify_retained(creator.verifying_key(), UnixTime::from_secs(now)).map(|_| ());
+        let retained_expected = if expected == Err(Error::Expired) { Ok(()) } else { expected };
+        prop_assert_eq!(retained, retained_expected);
+
+        // The derivation, made at creation and kept with a manifest verified
+        // at creation, ends with the story.
+        let manifest = story.verify(creator.verifying_key(), created_at).unwrap();
+        let hub = cached("hub-media");
+        let derivation = simple_derivation(manifest.id());
+        let derivation = Derivation::new(
+            manifest.id(),
+            derivation.source(),
+            created_at,
+            derivation.objects().to_vec(),
+        )
+        .unwrap()
+        .sign(hub)
+        .unwrap();
+        let derived = derivation
+            .verify(hub.verifying_key(), &manifest, UnixTime::from_secs(now))
+            .map(|_| ());
+        prop_assert_eq!(derived, expected);
+    }
+
+    // A lease is accepted exactly while
+    // issued_at - skew <= now < issued_at + delivery + skew and
+    // now < retain_until + skew.
+    #[test]
+    fn lease_timing_boundaries(
+        issued in MAX_CLOCK_SKEW_SECS..u64::MAX / 2,
+        lifetime in prop::option::of(1..2 * MAX_LEASE_DELIVERY_SECS),
+        offset in -1000i64..(3 * MAX_LEASE_DELIVERY_SECS as i64),
+    ) {
+        let hub = cached("hub-grant");
+        let retain = lifetime.map_or(UnixTime::NEVER, |l| UnixTime::from_secs(issued + l));
+        let signed = Lease::new(
+            account(),
+            provider_id("provider"),
+            ContentId::of(b"m"),
+            UnixTime::from_secs(issued),
+            retain,
+            vec![ContentId::of(&photo())],
+        )
+        .unwrap()
+        .sign(hub)
+        .unwrap();
+        let now = issued.checked_add_signed(offset).unwrap();
+        let result = signed
+            .verify(hub.verifying_key(), &provider_id("provider"), UnixTime::from_secs(now))
+            .map(|_| ());
+        let ended = lifetime.is_some_and(|l| now >= issued + l + MAX_CLOCK_SKEW_SECS);
+        let expected = if now + MAX_CLOCK_SKEW_SECS < issued {
+            Err(Error::NotYetValid)
+        } else if now >= issued + MAX_LEASE_DELIVERY_SECS + MAX_CLOCK_SKEW_SECS || ended {
             Err(Error::Expired)
         } else {
             Ok(())

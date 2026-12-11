@@ -223,13 +223,13 @@ impl Signed<UploadGrant> {
     /// skew`, with the skew [`MAX_CLOCK_SKEW_SECS`]. Replay protection needs
     /// state and is the caller's job. Before it accepts the first byte, a
     /// provider must reserve the [`GrantId`] in one atomic step. That step
-    /// reads the provider's grant clock, which is stored durably and never
+    /// reads the provider clock, which is stored durably and never
     /// goes back, checks the expiry again, and fails if the grant has
     /// expired or a record for the id already exists. A call to this method
     /// alone is not enough, because time passes between it and the
-    /// reservation. The provider keeps the record until the grant clock
+    /// reservation. The provider keeps the record until the provider clock
     /// reaches `expires_at` plus [`MAX_CLOCK_SKEW_SECS`]. Section 10.3 of
-    /// the specification defines the grant clock, the order of steps and
+    /// the specification defines the provider clock, the order of steps and
     /// what to do after a crash.
     ///
     /// # Errors

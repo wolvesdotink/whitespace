@@ -6,8 +6,8 @@ use crate::{
     AccountId, ContentId, Error, ObjectEntry, UnixTime,
     codec::{Reader, Writer, narrow},
     envelope::{self, Codec, Signed, Structure, StructureType, Verified, private::Sealed},
-    ids::check_not_future,
-    limits::MAX_MANIFEST_OBJECTS,
+    ids::{check_not_ended, check_not_future},
+    limits::{MAX_MANIFEST_LIFETIME_SECS, MAX_MANIFEST_OBJECTS, MAX_STORY_PUBLISH_DELAY_SECS},
     object::{
         Extension, check_unique, normalize_extensions, read_entries, read_extensions,
         write_extensions,
@@ -22,12 +22,18 @@ pub const MANIFEST_VERSION: u8 = 1;
 ///
 /// The signature says: the holder of this device key chose exactly these
 /// bytes (by content id and size), with these media types and roles, for
-/// this account, and suggested these locations. It does not cover objects
-/// that others derive later. Those come in a [`Derivation`](crate::Derivation).
+/// this account, and suggested these locations, until the expiry time if
+/// the manifest has one. It does not cover objects that others derive
+/// later. Those come in a [`Derivation`](crate::Derivation).
+///
+/// A manifest with an expiry time is a story. It verifies only until that
+/// time plus the clock skew, and derivations of it stop verifying with it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Manifest {
     account: AccountId,
     created_at: UnixTime,
+    /// [`UnixTime::NEVER`] for a manifest that does not expire.
+    expires_at: UnixTime,
     objects: Vec<ObjectEntry>,
     extensions: Vec<Extension>,
 }
@@ -35,11 +41,12 @@ pub struct Manifest {
 /// A manifest envelope that has not been verified.
 pub type SignedManifest = Signed<Manifest>;
 
-/// A manifest whose signature has been verified.
+/// A manifest whose signature has been verified, and that had not expired
+/// at the time given to `verify`.
 pub type VerifiedManifest = Verified<Manifest>;
 
 impl Manifest {
-    /// Builds a manifest with no extensions.
+    /// Builds a manifest that does not expire, with no extensions.
     ///
     /// # Errors
     ///
@@ -56,9 +63,24 @@ impl Manifest {
         Ok(Self {
             account,
             created_at,
+            expires_at: UnixTime::NEVER,
             objects,
             extensions: Vec::new(),
         })
+    }
+
+    /// Sets when the manifest expires. [`UnixTime::NEVER`] means that it
+    /// does not expire.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Malformed`] if `expires_at` is not after the created at,
+    /// and [`Error::OverLimit`] if it lies more than
+    /// [`MAX_MANIFEST_LIFETIME_SECS`] after it.
+    pub fn with_expiry(mut self, expires_at: UnixTime) -> Result<Self, Error> {
+        check_lifetime(self.created_at, expires_at)?;
+        self.expires_at = expires_at;
+        Ok(self)
     }
 
     /// Replaces the extensions of the manifest.
@@ -79,6 +101,56 @@ impl Manifest {
     /// When the creator's device made the manifest, by its own clock.
     pub fn created_at(&self) -> UnixTime {
         self.created_at
+    }
+
+    /// When the manifest expires, by the creator's clock, or `None` if it
+    /// does not expire.
+    pub fn expires_at(&self) -> Option<UnixTime> {
+        (self.expires_at != UnixTime::NEVER).then_some(self.expires_at)
+    }
+
+    /// Checks that the manifest has not expired at `now`.
+    ///
+    /// A manifest has expired once `now` is at or after its expiry time
+    /// plus [`MAX_CLOCK_SKEW_SECS`](crate::limits::MAX_CLOCK_SKEW_SECS).
+    /// `verify` runs this check once. A viewer that keeps a verified
+    /// manifest runs it again before each use.
+    ///
+    /// `now` comes from the viewer's [`TimeFloor`](crate::TimeFloor), never
+    /// straight from the system clock. Then a manifest that has expired
+    /// once stays expired, also after the system clock went back.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Expired`] if the manifest has expired.
+    pub fn check_not_expired(&self, now: UnixTime) -> Result<(), Error> {
+        check_not_ended(self.expires_at, now)
+    }
+
+    /// Checks that the hub may publish the manifest at `hub_now`, its own
+    /// clock read in the step that publishes.
+    ///
+    /// A manifest without an expiry time passes. A story passes only while
+    /// `hub_now` is before its expiry time, with no clock skew in the
+    /// hub's favour, and before its created at plus
+    /// [`MAX_STORY_PUBLISH_DELAY_SECS`]. So the hub lists a story it
+    /// publishes for more than its lifetime minus that bound. The hub runs
+    /// this after [`SignedManifest::verify`] and after every object passed
+    /// the publish gate of section 8 of the specification.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Expired`] if the story has expired by `hub_now`, or its
+    /// created at is too old.
+    pub fn check_publishable(&self, hub_now: UnixTime) -> Result<(), Error> {
+        if self.expires_at == UnixTime::NEVER {
+            return Ok(());
+        }
+        let latest = self.created_at.saturating_add(MAX_STORY_PUBLISH_DELAY_SECS);
+        if hub_now >= self.expires_at || hub_now >= latest {
+            return Err(Error::Expired);
+        }
+        Ok(())
     }
 
     /// The objects, in the order the creator listed them.
@@ -118,6 +190,18 @@ impl Manifest {
     }
 }
 
+fn check_lifetime(created_at: UnixTime, expires_at: UnixTime) -> Result<(), Error> {
+    if expires_at == UnixTime::NEVER {
+        Ok(())
+    } else if expires_at <= created_at {
+        Err(Error::Malformed)
+    } else if expires_at.as_secs() - created_at.as_secs() > MAX_MANIFEST_LIFETIME_SECS {
+        Err(Error::OverLimit)
+    } else {
+        Ok(())
+    }
+}
+
 fn check_count(count: usize) -> Result<(), Error> {
     if count == 0 {
         Err(Error::Malformed)
@@ -135,6 +219,7 @@ impl Codec for Manifest {
         w.u8(MANIFEST_VERSION);
         w.bytes(self.account.as_bytes());
         w.u64(self.created_at.as_secs());
+        w.u64(self.expires_at.as_secs());
         w.u16(narrow(self.objects.len())?);
         for entry in &self.objects {
             entry.write(w)?;
@@ -149,6 +234,8 @@ impl Codec for Manifest {
         }
         let account = AccountId::from_bytes(r.array()?);
         let created_at = UnixTime::from_secs(r.u64()?);
+        let expires_at = UnixTime::from_secs(r.u64()?);
+        check_lifetime(created_at, expires_at)?;
         let count = usize::from(r.u16()?);
         check_count(count)?;
         let objects = read_entries(&mut r, count)?;
@@ -157,6 +244,7 @@ impl Codec for Manifest {
         Ok(Self {
             account,
             created_at,
+            expires_at,
             objects,
             extensions,
         })
@@ -175,6 +263,11 @@ impl Signed<Manifest> {
     /// `creator_key` is a device key of the account the manifest names, or
     /// check [`Manifest::account`] against the directory afterwards.
     ///
+    /// `now` is the caller's current time from a [`TimeFloor`](crate::TimeFloor):
+    /// the later of the system time and every time the caller used before.
+    /// A viewer that passes the raw system time can verify an expired
+    /// story again after its clock went back.
+    ///
     /// # Errors
     ///
     /// In this order: [`Error::WrongStructureType`],
@@ -183,7 +276,9 @@ impl Signed<Manifest> {
     /// ([`Error::UnknownVersion`], [`Error::Malformed`],
     /// [`Error::OverLimit`], [`Error::UnsupportedAlgorithm`],
     /// [`Error::UnknownCriticalExtension`]), then [`Error::NotYetValid`] if
-    /// `created_at` is more than the allowed clock skew after `now`.
+    /// `created_at` is more than the allowed clock skew after `now`, then
+    /// [`Error::Expired`] if the manifest has expired at `now`, see
+    /// [`Manifest::check_not_expired`].
     pub fn verify(
         &self,
         creator_key: &VerifyingKey,
@@ -191,7 +286,85 @@ impl Signed<Manifest> {
     ) -> Result<VerifiedManifest, Error> {
         let manifest = envelope::open(self, creator_key)?;
         check_not_future(manifest.created_at, now)?;
+        manifest.check_not_expired(now)?;
         Ok(Verified::new(self.clone(), manifest))
+    }
+
+    /// Verifies the envelope like [`verify`](Self::verify), but without
+    /// the expiry check, for a retained copy of a story.
+    ///
+    /// Only two parties read a story after it has expired: its creator,
+    /// from the private archive, and the brand of a collaboration it was
+    /// made for, from the collaboration record. Their apps use this method
+    /// and must not show the result anywhere else. The result is a
+    /// [`RetainedManifest`], which no derivation verifies against, so
+    /// renditions and HLS of an expired story stay unusable.
+    ///
+    /// # Errors
+    ///
+    /// As for [`verify`](Self::verify), without [`Error::Expired`].
+    pub fn verify_retained(
+        &self,
+        creator_key: &VerifyingKey,
+        now: UnixTime,
+    ) -> Result<RetainedManifest, Error> {
+        let manifest = envelope::open(self, creator_key)?;
+        check_not_future(manifest.created_at, now)?;
+        Ok(RetainedManifest {
+            verified: Verified::new(self.clone(), manifest),
+        })
+    }
+}
+
+/// A manifest whose signature has been verified without the expiry check:
+/// a retained copy of a story, for the creator's archive or a
+/// collaboration record.
+///
+/// It is a separate type so that it cannot stand in for a
+/// [`VerifiedManifest`]. No derivation verifies against it:
+///
+/// ```compile_fail,E0308
+/// use ws_crypto::VerifyingKey;
+/// use ws_protocol::{RetainedManifest, SignedDerivation, UnixTime};
+///
+/// fn derive(d: &SignedDerivation, key: &VerifyingKey, m: &RetainedManifest, now: UnixTime) {
+///     let _ = d.verify(key, m, now);
+/// }
+/// ```
+///
+/// Only [`SignedManifest::verify_retained`] creates one:
+///
+/// ```compile_fail,E0451
+/// use ws_protocol::{RetainedManifest, VerifiedManifest};
+///
+/// fn forge(verified: VerifiedManifest) -> RetainedManifest {
+///     RetainedManifest { verified }
+/// }
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RetainedManifest {
+    verified: VerifiedManifest,
+}
+
+impl RetainedManifest {
+    /// The verified contents. The expiry time may have passed.
+    pub fn contents(&self) -> &Manifest {
+        self.verified.contents()
+    }
+
+    /// The manifest id, as for [`Verified::<Manifest>::id`].
+    pub fn id(&self) -> ContentId {
+        self.verified.id()
+    }
+
+    /// The key id of the key that signed.
+    pub fn signer(&self) -> crate::KeyId {
+        self.verified.signer()
+    }
+
+    /// The envelope bytes, for storing.
+    pub fn as_bytes(&self) -> &[u8] {
+        self.verified.as_bytes()
     }
 }
 
