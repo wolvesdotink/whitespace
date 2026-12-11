@@ -52,8 +52,8 @@ describe("generated files", () => {
     }
 
     expect(actual).toEqual(expected);
-    // Every other operation is signed. These carry their own authority or come
-    // before any device key exists. A new unsigned operation fails here on
+    // Every other operation is signed. These carry their own authority, come
+    // before any device key exists, or are public reads. A new unsigned operation fails here on
     // purpose, so that someone looks at it.
     expect(
       Object.keys(actual)
@@ -61,6 +61,8 @@ describe("generated files", () => {
         .sort(),
     ).toEqual([
       "get /healthz",
+      "get /profiles/by-account/{account}",
+      "get /profiles/{handle}",
       "get /readyz",
       "post /identity/accounts/{account}/revocations",
       "post /identity/accounts/{account}/sign-outs",

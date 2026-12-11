@@ -204,6 +204,90 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/profiles/by-account/{account}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read a profile by account.
+         * @description Public, no signature.
+         */
+        get: operations["by_account"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/profiles/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read your profile.
+         * @description The profile with what only its account sees: when it last changed,
+         *     when the handle can change again, and the handles held for the account.
+         */
+        get: operations["get_own"];
+        /**
+         * Create or replace your profile.
+         * @description The account is the one that signed the request, never one named in the
+         *     body or the path. The first call creates the profile and answers 201,
+         *     later calls replace it and answer 200. A call that changes nothing
+         *     answers 200 and records nothing.
+         *
+         *     A handle other than the current one is a handle change. The old handle
+         *     is then held for this account for 30 days: nobody else can take it, and
+         *     this account can take it back. After a change, the next one is possible
+         *     after 14 days. The first handle of an account is not a change.
+         */
+        put: operations["put_own"];
+        post?: never;
+        /**
+         * Delete your profile.
+         * @description The handle is then held for this account for 30 days, as after a
+         *     handle change. A new profile of this account may take it back. Creating
+         *     a profile again is a handle change, so the 14 days between changes
+         *     apply.
+         */
+        delete: operations["delete_own"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/profiles/{handle}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read a profile by handle.
+         * @description Public, no signature. The handle is matched in any case. A handle that
+         *     is held after a change or a deletion finds nothing, exactly like a
+         *     handle that was never used or could never be one: the same status, the
+         *     same body, the same headers. So nobody learns from this route that a
+         *     handle was used, or which handle an account had before.
+         */
+        get: operations["by_handle"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/readyz": {
         parameters: {
             query?: never;
@@ -302,6 +386,17 @@ export interface components {
              */
             status: string;
         };
+        /** @description A handle held for the caller's account. */
+        HeldHandleView: {
+            /** @description The handle. */
+            handle: string;
+            /**
+             * Format: int64
+             * @description When the hold ends, in seconds since the Unix epoch. Until then
+             *     only this account can take the handle.
+             */
+            held_until: number;
+        };
         /**
          * @description A reserved account id and the first device certificate for it.
          *
@@ -347,6 +442,48 @@ export interface components {
             sign_out: string;
         };
         /**
+         * @description A profile as its own account sees it: the public profile and what only
+         *     the account needs.
+         */
+        OwnProfileView: {
+            /** @description The account, 32 lowercase hex digits. */
+            account: string;
+            /**
+             * @description The bio, in NFC with LF line breaks, or null. Isolate it like the
+             *     display name. In plain text, wrap each LF-delimited line of a bio
+             *     separately with U+2068 before the line and U+2069 after it.
+             */
+            bio?: string | null;
+            /**
+             * Format: int64
+             * @description When the profile was created, in seconds since the Unix epoch.
+             */
+            created_at: number;
+            /**
+             * @description The display name, in NFC. Isolate it when you show it inside other
+             *     text, as [`ProfileView`] says.
+             */
+            display_name: string;
+            /** @description The handle, in lowercase. */
+            handle: string;
+            /**
+             * @description The handles held for this account, which it can take back, by the
+             *     end of their hold.
+             */
+            held_handles: components["schemas"]["HeldHandleView"][];
+            /**
+             * Format: int64
+             * @description When the handle can change again, in seconds since the Unix epoch,
+             *     or null if it can change now.
+             */
+            next_handle_change_at?: number | null;
+            /**
+             * Format: int64
+             * @description When the profile last changed, in seconds since the Unix epoch.
+             */
+            updated_at: number;
+        };
+        /**
          * @description An error response as defined by RFC 9457. Every error response of the API has this shape and the media type application/problem+json.
          * @example {
          *       "detail": "The database is not reachable.",
@@ -368,6 +505,13 @@ export interface components {
             /** @description A URI that identifies this occurrence. */
             instance?: string | null;
             /**
+             * @description A JSON Pointer (RFC 6901) to the member of the request body that
+             *     caused the problem, such as `/handle`. An extension member in the
+             *     sense of RFC 9457. Set only when one member of the body is at fault.
+             * @example /handle
+             */
+            pointer?: string | null;
+            /**
              * Format: int32
              * @description The HTTP status code of the response.
              */
@@ -383,6 +527,79 @@ export interface components {
              * @default about:blank
              */
             type: string;
+        };
+        /**
+         * @description A profile, as the caller wants it to be.
+         *
+         *     `PUT /profiles/me` replaces the whole profile, so a missing or null
+         *     `bio` removes the bio. Members other than these three are refused.
+         */
+        ProfileInput: {
+            /**
+             * @description The bio: at most 300 characters as a reader counts them, after
+             *     trimming spaces and line breaks, with at most 5 line breaks, and at
+             *     most 4,800 code points as sent, where a CR LF pair counts as one.
+             *     CR LF and CR become LF. The characters follow the rules of
+             *     the display name, except that line breaks are allowed and no letter
+             *     is needed. Empty, or spaces and line breaks alone, means no bio.
+             */
+            bio?: string | null;
+            /**
+             * @description The display name: 1 to 60 characters as a reader counts them
+             *     (grapheme clusters), after trimming spaces, and at most 960 code
+             *     points as sent. At least one letter, number or emoji. No control
+             *     characters, no white space other than spaces, no bidirectional
+             *     controls, and no invisible characters outside emoji sequences,
+             *     variation sequences and the joiners some scripts need.
+             * @example Quill Fern
+             */
+            display_name: string;
+            /**
+             * @description The handle, in any case. ASCII letters, digits, `_` and `.`, 3 to 30
+             *     characters, starting and ending with a letter or digit, and no two
+             *     full stops in a row. Stored in lowercase.
+             * @example quill.fern
+             */
+            handle: string;
+        };
+        /**
+         * @description A profile as anyone sees it.
+         *
+         *     It names no counts of any kind: counts are visible only to the account
+         *     they belong to, and no other module's data is part of a profile.
+         *     There is no avatar yet. It arrives with hosted storage, as a new member
+         *     here.
+         */
+        ProfileView: {
+            /**
+             * @description The account, 32 lowercase hex digits.
+             * @example 8f14e45fceea167a5a36dedd4bea2543
+             */
+            account: string;
+            /**
+             * @description The bio, in NFC with LF line breaks, or null. Isolate it like the
+             *     display name when you show it inside other text. In plain text,
+             *     wrap each LF-delimited line of a bio separately with U+2068 before
+             *     the line and U+2069 after it.
+             */
+            bio?: string | null;
+            /**
+             * Format: int64
+             * @description When the profile was created, in seconds since the Unix epoch.
+             */
+            created_at: number;
+            /**
+             * @description The display name, in NFC. It may be in a right-to-left script and
+             *     holds no bidirectional control characters. Isolate it when you
+             *     show it inside other text, for example with `<bdi>` in HTML or
+             *     with U+2068 before it and U+2069 after it in plain text.
+             */
+            display_name: string;
+            /**
+             * @description The handle, in lowercase.
+             * @example quill.fern
+             */
+            handle: string;
         };
         /** @description An account id the hub handed out for a root key. */
         Reservation: {
@@ -873,6 +1090,261 @@ export interface operations {
             /** @description `malformed`: the body or key does not parse. `unsupported_algorithm`: the key is not ML-DSA-87. */
             400: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    by_account: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The account id, 32 lowercase hex digits. */
+                account: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The profile. */
+            200: {
+                headers: {
+                    /** @description `public, max-age=60` */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfileView"];
+                };
+            };
+            /** @description `malformed`: the account id is not 32 lowercase hex digits. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `profile_not_found`: the account has no profile. */
+            404: {
+                headers: {
+                    /** @description `public, max-age=60` */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_own: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's profile. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnProfileView"];
+                };
+            };
+            /** @description The signature header does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `profile_not_found`: the caller's account has no profile. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    put_own: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProfileInput"];
+            };
+        };
+        responses: {
+            /** @description The profile was replaced. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnProfileView"];
+                };
+            };
+            /** @description The profile was created. */
+            201: {
+                headers: {
+                    /** @description The public path of the profile. */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnProfileView"];
+                };
+            };
+            /** @description `malformed`: the body is not JSON with exactly the members of ProfileInput. Or the signature header does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `handle_taken`: another profile uses the handle. `handle_held`: another account gave the handle up less than 30 days ago. `handle_change_too_soon`: the handle changed less than 14 days ago, and `Retry-After` says when it can change again. The `pointer` member is `/handle`. */
+            409: {
+                headers: {
+                    /** @description With `handle_change_too_soon` only: the time the handle can change again, as an HTTP-date. */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is larger than 96 KiB. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A field breaks a rule. `code` says which rule: `too_short`, `too_long`, `invalid_characters`, `invalid_format`, `too_many_line_breaks`, `cluster_too_long` or `handle_reserved`. `pointer` names the field: `/handle`, `/display_name` or `/bio`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_own: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The profile was deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The signature header does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `profile_not_found`: the caller's account has no profile. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    by_handle: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The handle, in any case. */
+                handle: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The profile. */
+            200: {
+                headers: {
+                    /** @description `public, max-age=60` */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfileView"];
+                };
+            };
+            /** @description `profile_not_found`: no profile has this handle. */
+            404: {
+                headers: {
+                    /** @description `public, max-age=60` */
+                    "Cache-Control"?: string;
                     [name: string]: unknown;
                 };
                 content: {
