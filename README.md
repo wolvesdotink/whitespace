@@ -12,8 +12,10 @@ The full product and architecture plan is in [docs/PLAN.md](docs/PLAN.md).
 crates/       Rust library crates
   ws-core     Module trait, migrations and event outbox
   ws-crypto   ML-KEM, ML-DSA, XChaCha20-Poly1305 and BLAKE3, the only code that touches algorithms
+  ws-protocol Storage protocol formats: manifests, derivations, upload grants, verification
 docs/         Product and architecture plan
   decisions/  Records of technical decisions and the evidence behind them
+  protocol/   Protocol specifications for independent implementers
 assets/       Logo and other static files
 Cargo.toml    Cargo workspace root
 package.json  pnpm workspace root
@@ -58,7 +60,7 @@ pnpm install --frozen-lockfile
 pnpm lint
 ```
 
-CI runs these checks on every pull request. It also runs `cargo deny check` for advisories, licences and sources, a secret scan, and `cargo check -p ws-crypto` for the iOS, Android and WebAssembly targets.
+CI runs these checks on every pull request. It also runs `cargo deny check` for advisories, licences and sources, a secret scan, and `cargo check` of `ws-crypto` and `ws-protocol` for the iOS, Android and WebAssembly targets.
 
 ## Licence
 
