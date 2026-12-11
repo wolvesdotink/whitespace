@@ -472,7 +472,7 @@ What the server may conclude from a request that passed every step: the holder o
 
 - Build the request, then sign it with the time from its clock and a new nonce from a secure random source. Never reuse a nonce.
 - Sign the path and query bytes it will actually send. A client library that re-encodes the query after signing is harmless as long as the decoded pairs stay the same.
-- After any failure, sign again with a new nonce before it retries. A retried request with the same nonce is refused as a replay if the first copy reached the server.
+- After any failure, sign again with a new nonce before it retries. A server records a nonce only when it accepts a request in the atomic step of section 11. A copy with the same nonce is refused with `replayed` when it passes the earlier checks and finds its nonce recorded. A copy whose first copy failed before that step, for example with `bad_signature`, finds no record.
 - Sign the request that brings the certificate of a new device key with that new key, for the account the certificate names (section 10.8).
 
 ### 10.8 Enrolment requests
@@ -492,7 +492,7 @@ The atomic step depends on whether the hub has a record of the device key:
 - A record for another account, or a recorded revocation: the hub refuses the request (section 6).
 - A record for this account and no revocation: the request is a retry. The hub performs the atomic step of section 11 for the key, which checks the replay clock and records the nonce, and keeps the certificate it recorded first.
 
-Retries. A client that got no answer signs the enrolment again with a new nonce and sends it again, as section 10.7 says for every request. If the first copy was recorded, the retry is accepted under the key's replay records. A copy of the first request is refused with `replayed` while its replay record lasts, and with `expired` after that.
+Retries. A client that got no answer signs the enrolment again with a new nonce and sends it again, as section 10.7 says for every request. If the first copy was recorded, the retry is accepted under the key's replay records. A copy of the first request goes through the same checks in the same order. Outside its time window (section 13) it fails with `expired`, at step 7 of section 10.6 or at step 2 of section 11, whether or not its replay record is still stored. Inside its time window it finds its record and is refused with `replayed`: the hub deletes a record only once the replay clock is past the record's expiry, which is also the end of the window. The one exception is a revoked key, whose records the hub may delete at once. A copy that arrives after the revocation finds the revocation recorded and is refused, as section 6 says.
 
 What the signature adds. The certificate shows that the holder of the root key wants the device key to act for the account. The request signature shows that the holder of the device key wants the same, for this account and this certificate, since it covers the account, the path and the body. Section 8 says why the hub needs both.
 
@@ -521,7 +521,11 @@ One way to get this: a transaction first takes a lock on the device key, then re
 
 This step is the request's acceptance point. A server that records a revocation or sign-out (section 9.4) MUST order that recording against this step for the same key: every request of the key is either accepted before the revocation is recorded, or sees it in step 3 and is refused. The key lookup at the start of section 10.6 does not give this by itself, because a revocation can be recorded between that lookup and this step.
 
-A server MUST keep each record until its replay clock is after the record's expiry, and MAY delete it then, in a step that is atomic against the acceptance step for the same key, as above. A server MAY also delete every record of a key once it has recorded a revocation or sign-out of that key, in the same step that records it: from then on step 3 refuses every request of the key, so the records protect nothing. From then on, every copy of the request fails step 2, because the replay clock never goes back. A record therefore lives at most about 600 seconds of replay clock time: a request may carry a time up to 300 seconds in the future, and stays acceptable until 300 seconds after that time.
+A server MUST keep each record until its replay clock is after the record's expiry, and MAY delete it then, in a step that is atomic against the acceptance step for the same key, as above. From then on, every copy of the request fails step 2, because the replay clock never goes back.
+
+A server MAY also delete every record of a key once it has recorded a revocation or sign-out of that key, in the same step that records it. A copy of a request of that key can then still be inside its time window, and step 2 lets it through. The check of the key's standing refuses it instead: the key lookup of section 10.6, or step 3 of this step, refuses it with `wrong_signer`. An enrolment request of the key is refused because the key is revoked (section 10.8). Neither refusal creates a record. So the records of a revoked key protect nothing, and deleting them is safe.
+
+Either way, a record lives at most about 600 seconds of replay clock time: a request may carry a time up to 300 seconds in the future, and stays acceptable until 300 seconds after that time.
 
 Why the key includes the key id: nonces are random, so they do not collide by chance. But a network attacker sees nonces in flight. If the key were the nonce alone, a malicious device of any account could send its own request with a nonce it saw, before the honest request arrives, and the honest request would be refused. With the key id in the record key, only the signer's own requests compete for its nonces.
 
