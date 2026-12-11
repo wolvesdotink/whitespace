@@ -80,10 +80,26 @@ The script accepts only SVG files of the shape coolicons uses now: a 24 by 24 gr
 - `Pill`: a small translucent label for use over photos. The caller picks a `light` or `dark` scrim, because only it knows what lies underneath.
 - `IconButton`: a round button with one icon, a 44 pt target and a required label. Its icon and pressed layer follow the surface. Pass `active` to make it a toggle: screen readers then announce whether it is on, and the icon is filled while it is. Leave `active` out for a button that only runs an action.
 
+## Feed components
+
+These take content from the server and lay it out. None of them takes or shows a count of likes, followers or views, and none asks for a reaction: counts are for the creator only (see docs/PLAN.md). A test in `apps/mobile` fails if a prop is named like a count.
+
+- `Avatar`: a round photo. Without one, or when it fails to load, it shows initials, taken by grapheme so emoji and combining marks stay whole, or a person icon for an empty name. Sizes come from `avatarSize`.
+- `StoryRing`: a story preview in a ring. An unopened story has a thick ring and an opened one a thin ring, so the state does not rest on colour. The name truncates to one line, and the caller's label gives screen readers the full name and the state.
+- `StoryRow`: a sideways list of story previews, in the order given. It never sorts. "Your story" comes first, with an add badge.
+- `MediaCard`: a full-bleed photo at one of the ratios in `src/tokens/media.ts` (4:5, 1:1, 16:9, 9:16). Any other ratio clamps to the nearest one. The dominant colour fills the card while the image loads. `top` and `bottom` take a function of the overlay the card chose, so pills on it stay readable.
+- `TextCard`: a text post on a panel. Up to 120 graphemes it is set in display type, up to 600 in body type, and beyond that, or with a title, it becomes an article with an excerpt. The thresholds are `TEXT_POST_LAYOUT` in `src/tokens/media.ts`.
+- `TabBar`: the bottom bar. It shows icons only, Line when idle and Fill when selected, with each destination's name for screen readers. It keeps clear of the home indicator, and an item marked `primary` is a larger round button.
+- `EmptyState`: an icon, a title, a sentence and an optional button, for a screen or list with nothing in it yet.
+
+### Overlays on photos
+
+`overlayFor` in `src/overlay.ts` picks the scrim for pills over a photo from its dominant colour, or its luminance when the server sends one. It picks the scrim that stands out from the photo: dark on light photos, light on dark ones. Its text must meet WCAG AA over the scrimmed photo colour and also over pure white and pure black, because the pixels under a pill need not match the average. The tests check this for 4,096 colours.
+
 ## What the tests cannot show
 
 Jest does not lay out or draw, so the tests read props and styles. They check that nothing caps text size, limits lines or fixes the height of a box that holds text, with a 60-character name, in both themes and both directions. They cannot see text that overflows because of layout alone, wrong glyph shapes, or how a scrim looks over a real photo. Check new components on a device with the largest text size and in a right-to-left locale.
 
 ## Licences
 
-The package is part of Whitespace and licensed under AGPL-3.0-only. coolicons is MIT licensed, and its licence notice is in `src/icons/generated/LICENSE`. Hanken Grotesk is under the SIL Open Font Licence 1.1, and its licence ships in `@expo-google-fonts/hanken-grotesk`.
+The package is part of Whitespace and licensed under AGPL-3.0-only. `Avatar` and `MediaCard` use `expo-image`, which is MIT licensed. coolicons is MIT licensed, and its licence notice is in `src/icons/generated/LICENSE`. Hanken Grotesk is under the SIL Open Font Licence 1.1, and its licence ships in `@expo-google-fonts/hanken-grotesk`.
