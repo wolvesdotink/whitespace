@@ -61,6 +61,7 @@ export function StoryRow({ items, onOpen, own, label, testID }: StoryRowProps) {
       contentContainerStyle={{
         // The first thumbnail lines up with the logo above it.
         paddingHorizontal: theme.space.sm,
+        gap: theme.space.xs,
       }}
       renderItem={({ item: entry }) =>
         entry.kind === "own" ? (

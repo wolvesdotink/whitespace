@@ -117,6 +117,18 @@ describe("Glass", () => {
     }
   });
 
+  it.each(["light", "dark"] as const)(
+    "edges the fallback so it stays apart from a panel under it in %s",
+    async (scheme) => {
+      liquid.mockReturnValue(false);
+      await show(scheme);
+      const glass = screen.getByTestId("glass");
+      expect(glass).toHaveStyle({ borderColor: palettes[scheme].panelHairline, borderWidth: 1 });
+      const { style } = glass.props as { style: { boxShadow?: string } };
+      expect(style.boxShadow).toContain(palettes[scheme].floatShadow);
+    },
+  );
+
   it("is a solid panel on iOS before 26", async () => {
     liquid.mockReturnValue(false);
     await show();

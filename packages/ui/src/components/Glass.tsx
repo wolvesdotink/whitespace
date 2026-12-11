@@ -18,9 +18,11 @@ export type GlassProps = {
  * component checks the platform for it.
  *
  * On iOS 26 and later it is Liquid Glass, tinted with `glassTint`. Everywhere
- * else, and on iOS while Reduce Transparency is on, it is a solid panel. The
- * children sit on the panel surface in both cases, so they take the panel's
- * foreground colours, which the tint keeps readable over any photo.
+ * else, and on iOS while Reduce Transparency is on, it is a solid panel with
+ * a hairline edge and a soft shadow, so it stays apart from a panel of the
+ * same colour that scrolls under it. The children sit on the panel surface
+ * in both cases, so they take the panel's foreground colours, which the tint
+ * keeps readable over any photo.
  *
  * Use it for controls and navigation only. Content, such as posts, text and
  * photos, sits on a `Panel`.
@@ -49,7 +51,16 @@ export function Glass({ children, padding = "none", testID }: GlassProps) {
     );
   }
   return (
-    <View testID={testID} style={{ ...shape, backgroundColor: theme.colors.panel }}>
+    <View
+      testID={testID}
+      style={{
+        ...shape,
+        backgroundColor: theme.colors.panel,
+        borderWidth: theme.borderWidth.thin,
+        borderColor: theme.colors.panelHairline,
+        boxShadow: `0 ${theme.space.sm}px ${theme.space.xl}px ${theme.colors.floatShadow}`,
+      }}
+    >
       {content}
     </View>
   );
