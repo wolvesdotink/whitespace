@@ -61,6 +61,13 @@ function outerParent(node: ts.Node): ts.Node {
   return parent;
 }
 
+/** Skips parentheses around an expression, downwards. */
+function unwrap(node: ts.Expression): ts.Expression {
+  let inner = node;
+  while (ts.isParenthesizedExpression(inner)) inner = inner.expression;
+  return inner;
+}
+
 /** Tells whether an object literal holds navigation options. See the top of this file. */
 function isNavigationOptions(object: ts.ObjectLiteralExpression, file: ts.SourceFile): boolean {
   let parent = outerParent(object);
@@ -71,7 +78,7 @@ function isNavigationOptions(object: ts.ObjectLiteralExpression, file: ts.Source
   }
   return (
     ts.isCallExpression(parent) &&
-    parent.arguments.includes(object) &&
+    parent.arguments.some((argument) => unwrap(argument) === object) &&
     ts.isPropertyAccessExpression(parent.expression) &&
     parent.expression.name.text === "setOptions"
   );
@@ -154,6 +161,7 @@ describe("hardcoded user-facing strings", () => {
     const source = `
       export function A() {
         navigation.setOptions({ headerTitle: "Settings" });
+        navigation.setOptions(({ title: "Wrapped" }));
         return (
           <View accessibilityLabel="Close">
             <Stack.Screen options={{ title: "Home" }} />
@@ -169,12 +177,13 @@ describe("hardcoded user-facing strings", () => {
     `;
     expect(findHardcodedStrings("sample.tsx", source)).toEqual([
       'sample.tsx:3: "Settings"',
-      'sample.tsx:5: "Close"',
-      'sample.tsx:6: "Home"',
-      'sample.tsx:7: "Hello"',
-      'sample.tsx:8: "World"',
-      'sample.tsx:9: "Search"',
-      'sample.tsx:10: "Feed"',
+      'sample.tsx:4: "Wrapped"',
+      'sample.tsx:6: "Close"',
+      'sample.tsx:7: "Home"',
+      'sample.tsx:8: "Hello"',
+      'sample.tsx:9: "World"',
+      'sample.tsx:10: "Search"',
+      'sample.tsx:11: "Feed"',
     ]);
   });
 
