@@ -72,6 +72,18 @@ describe("contrast", () => {
       expect({ photo, lightLayer: lightLayer >= AA_TEXT }).toEqual({ photo, lightLayer: true });
     }
   });
+
+  // Liquid Glass blurs and lightens what lies under it, but how much depends
+  // on the system. The tint alone must keep the panel's text readable over a
+  // white or a black photo, so the check ignores the glass itself. Glass
+  // holds controls in the foreground colour, never muted text.
+  it.each(schemes)("%s: panel text on the glass tint meets AA over any photo", (scheme) => {
+    const c = palettes[scheme];
+    for (const photo of ["#FFFFFF", "#000000"]) {
+      const ratio = contrastOnScrim(c.onPanel, c.glassTint, photo);
+      expect({ photo, ratio: ratio >= AA_TEXT }).toEqual({ photo, ratio: true });
+    }
+  });
 });
 
 /** Contrast of text on a translucent scrim that lies on a photo. */

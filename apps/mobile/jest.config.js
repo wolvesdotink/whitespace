@@ -12,6 +12,7 @@ module.exports = {
     {
       displayName: "native",
       preset: "jest-expo",
+      setupFiles: ["./jest.setup.ts"],
       transformIgnorePatterns,
       testPathIgnorePatterns: ["/node_modules/", "\\.web\\.test\\.tsx?$"],
     },

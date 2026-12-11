@@ -1,5 +1,6 @@
 export { Avatar, type AvatarProps } from "./components/Avatar";
 export { EmptyState, type EmptyStateProps } from "./components/EmptyState";
+export { Glass, type GlassProps } from "./components/Glass";
 export { IconButton, type IconButtonProps } from "./components/IconButton";
 export {
   MediaCard,
