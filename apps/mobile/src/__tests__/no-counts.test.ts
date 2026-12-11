@@ -4,14 +4,18 @@
 // may carry a count. If a prop or field like `likeCount` existed, someone
 // would soon render it. This test makes adding one a deliberate decision.
 //
-// It reads every property name declared in the feed item types and in the
-// props of the design system's components, splits camelCase names into
-// words, and fails on a word that names a count or an engagement signal.
-// It checks names, not meaning: a count under an innocent name passes, so
-// review still matters.
+// It reads every name a component or type could carry a count under: the
+// properties of types, interfaces and inline object types, the names in
+// destructured parameters, and the attributes passed in JSX. It splits
+// camelCase names into words and fails on a word that names a count or an
+// engagement signal. It checks names, not meaning: a count under an
+// innocent name passes, so review still matters.
+//
+// It reads every source file of the feed, the navigation, the app's
+// components and screens, and the design system's components.
 
-import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join, relative } from "node:path";
 import ts from "typescript";
 
 const COUNT_WORDS = new Set([
@@ -51,49 +55,130 @@ function wordsOf(name: string): string[] {
     .filter((word) => word !== "");
 }
 
-/** Every property name declared in a type in a file, with its line. */
-function propertyNames(path: string): { name: string; where: string }[] {
-  const source = ts.createSourceFile(
-    path,
-    readFileSync(path, "utf8"),
-    ts.ScriptTarget.Latest,
-    true,
-  );
-  const found: { name: string; where: string }[] = [];
+type Found = { name: string; where: string };
+
+/** Every name in a source that could carry a count, with its line. */
+function namesIn(path: string, text: string): Found[] {
+  const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const found: Found[] = [];
+  const add = (name: ts.Node) => {
+    const { line } = source.getLineAndCharacterOfPosition(name.getStart(source));
+    found.push({ name: name.getText(source).replace(/["']/g, ""), where: `${path}:${line + 1}` });
+  };
   const visit = (node: ts.Node) => {
-    if ((ts.isPropertySignature(node) || ts.isPropertyDeclaration(node)) && node.name) {
-      const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
-      found.push({ name: node.name.getText(source), where: `${path}:${line + 1}` });
+    // Fields of types, interfaces, inline object types and classes.
+    if (ts.isPropertySignature(node) || ts.isPropertyDeclaration(node)) add(node.name);
+    // `{ likeCount }` or `{ likes: count }` in a parameter or a variable.
+    if (ts.isBindingElement(node)) {
+      add(node.propertyName ?? node.name);
+      if (node.propertyName !== undefined && ts.isIdentifier(node.name)) add(node.name);
     }
+    // `<Card likeCount={n} />`
+    if (ts.isJsxAttribute(node)) add(node.name);
     ts.forEachChild(node, visit);
   };
   visit(source);
   return found;
 }
 
-function countNames(paths: string[]) {
-  return paths
-    .flatMap(propertyNames)
-    .filter(({ name }) => wordsOf(name.replace(/["']/g, "")).some((word) => COUNT_WORDS.has(word)))
+// Names that platforms define, which split into a count word by accident.
+const PLATFORM_NAMES = new Set(["viewBox"]);
+
+function countNamesIn(found: Found[]): string[] {
+  return found
+    .filter(({ name }) => !PLATFORM_NAMES.has(name))
+    .filter(({ name }) => wordsOf(name).some((word) => COUNT_WORDS.has(word)))
     .map(({ name, where }) => `${where}: ${name}`);
 }
 
-const ui = join(__dirname, "../../../../packages/ui/src/components");
-const FILES = [
-  join(__dirname, "../feed/types.ts"),
-  ...readdirSync(ui)
-    .filter((file) => file.endsWith(".tsx"))
-    .map((file) => join(ui, file)),
+/** Every .ts and .tsx file under a directory, outside tests. */
+function sourcesUnder(dir: string): string[] {
+  return readdirSync(dir).flatMap((entry) => {
+    const path = join(dir, entry);
+    if (statSync(path).isDirectory()) return entry === "__tests__" ? [] : sourcesUnder(path);
+    return /\.tsx?$/.test(entry) && !/\.test\.tsx?$/.test(entry) ? [path] : [];
+  });
+}
+
+const src = join(__dirname, "..");
+const DIRECTORIES = [
+  join(src, "feed"),
+  join(src, "navigation"),
+  join(src, "components"),
+  join(src, "app"),
+  join(src, "../../../packages/ui/src/components"),
 ];
+const FILES = DIRECTORIES.flatMap(sourcesUnder);
+const root = join(src, "../../..");
+const scan = (paths: string[]) =>
+  countNamesIn(paths.flatMap((path) => namesIn(relative(root, path), readFileSync(path, "utf8"))));
 
 describe("no counts in feed types or component props", () => {
-  it("reads the feed types and every design system component", () => {
-    expect(FILES.length).toBeGreaterThan(10);
-    expect(propertyNames(FILES[0] as string).map((p) => p.name)).toContain("dominantColor");
+  it("reads the feed, navigation, screens and every design system component", () => {
+    const read = FILES.map((path) => relative(root, path));
+    for (const file of [
+      "apps/mobile/src/feed/types.ts",
+      "apps/mobile/src/feed/FeedItemView.tsx",
+      "apps/mobile/src/feed/Feed.tsx",
+      "apps/mobile/src/navigation/AppTabBar.tsx",
+      "apps/mobile/src/components/NotBuiltScreen.tsx",
+      "apps/mobile/src/app/(tabs)/index.tsx",
+      "packages/ui/src/components/MediaCard.tsx",
+      "packages/ui/src/components/TabBar.tsx",
+    ]) {
+      expect(read).toContain(file);
+    }
+    const types = FILES.find((path) => path.endsWith("feed/types.ts")) as string;
+    expect(namesIn(types, readFileSync(types, "utf8")).map((p) => p.name)).toContain(
+      "dominantColor",
+    );
   });
 
-  it("finds no property named like a count", () => {
-    expect(countNames(FILES)).toEqual([]);
+  it("finds no name like a count", () => {
+    expect(scan(FILES)).toEqual([]);
+  });
+
+  // Negative controls: the real scanner on small sources that are not files.
+  it.each([
+    ["a type", "type Props = { likeCount: number };", "likeCount"],
+    ["an interface", "interface Props { followers: number }", "followers"],
+    [
+      "an inline props object",
+      "export function Card(props: { viewCount: number }) { return null; }",
+      "viewCount",
+    ],
+    [
+      "a destructured parameter",
+      "export function Card({ likes }: Props) { return likes; }",
+      "likes",
+    ],
+    [
+      "a renamed destructured parameter",
+      "export function Card({ total: shown }: Props) { return shown; }",
+      "total",
+    ],
+    ["a JSX attribute", "const card = <MediaCard play_count={3} />;", "play_count"],
+    ["a quoted property", 'type Props = { "view-count": number };', "view-count"],
+  ])("catches a count in %s", (_, source, name) => {
+    expect(countNamesIn(namesIn("fixture.tsx", source))).toEqual([`fixture.tsx:1: ${name}`]);
+  });
+
+  it("lets through the platform names it lists, and only those", () => {
+    expect(countNamesIn(namesIn("fixture.tsx", '<Svg viewBox="0 0 24 24" />'))).toEqual([]);
+    expect(countNamesIn(namesIn("fixture.tsx", "<Svg viewCount={1} />"))).toEqual([
+      "fixture.tsx:1: viewCount",
+    ]);
+  });
+
+  it("passes names that only contain the letters of a count word", () => {
+    const source = `
+      type Props = { viewport: number; preview: string; account: string; overview: string };
+      interface More { accountId: string; display: string; replay: boolean; plain: string }
+      export function Card({ viewport, preview, account }: Props) {
+        return <MediaCard discount={0} likelihood={viewport} />;
+      }
+    `;
+    expect(countNamesIn(namesIn("fixture.tsx", source))).toEqual([]);
   });
 
   it("catches the names it claims to catch", () => {
