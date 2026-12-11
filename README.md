@@ -88,6 +88,8 @@ npx expo run:android  # needs the Android SDK
 
 These commands generate `ios/` and `android/` in `apps/mobile`. Both folders are ignored by git, because `expo prebuild` recreates them from `app.json`.
 
+The app depends on `expo-dev-client`, so the build includes the development launcher, and `pnpm start`, `pnpm ios` and `pnpm android` in `apps/mobile` start Metro for the development build, not for Expo Go. Run `expo run:ios` or `expo run:android` again after you add a native module. The web bundle does not include the launcher.
+
 Run `npx expo-doctor` in `apps/mobile` after you change dependencies. Add Expo packages with `npx expo install`, so their versions match the SDK.
 
 The app follows the system's light or dark setting.
