@@ -1,4 +1,4 @@
-import { act, renderRouter, screen } from "expo-router/testing-library";
+import { act, fireEvent, renderRouter, screen } from "expo-router/testing-library";
 import * as SplashScreen from "expo-splash-screen";
 import { AccessibilityInfo } from "react-native";
 import { loadRoutes, opening } from "../testing/opening";
@@ -22,7 +22,7 @@ afterEach(() => {
   jest.restoreAllMocks();
 });
 
-it("hides the splash when the root mounts again before the opening laid out", async () => {
+it("keeps the splash until the next root lays out when the first one left before the opening did", async () => {
   jest.spyOn(AccessibilityInfo, "isReduceMotionEnabled").mockResolvedValue(false);
   const ROUTES = loadRoutes();
   await renderRouter(ROUTES, { initialUrl: "/" });
@@ -34,5 +34,8 @@ it("hides the splash when the root mounts again before the opening laid out", as
 
   await renderRouter(ROUTES, { initialUrl: "/" });
   expect(opening()).toBeNull();
+  // Nothing of the new root has drawn yet, so the splash stays.
+  expect(SplashScreen.hide).not.toHaveBeenCalled();
+  await fireEvent(screen.getByTestId("root"), "layout");
   expect(SplashScreen.hide).toHaveBeenCalledTimes(1);
 });

@@ -43,4 +43,7 @@ it("hides the launch layer and shows the fallback text in the ring colour when s
   const noscript = html.match(/<noscript>\s*<style>([\s\S]*?)<\/style>/)?.[1] ?? "";
   expect(noscript).toMatch(/#launch \{ display: none; \}/);
   expect(lower(noscript.match(/body \{ color: ([^;]+);/)?.[1] ?? "")).toBe(onFrame);
+  // The notice itself, in the body, so a visitor without scripts gets an answer.
+  const body = html.slice(html.indexOf("<body>"));
+  expect(body).toMatch(/<noscript>[^<]*JavaScript[^<]*<\/noscript>/);
 });

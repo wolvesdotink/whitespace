@@ -53,6 +53,23 @@ describe("animateOnWeb", () => {
     expect(done).toHaveBeenCalledTimes(1);
   });
 
+  it("reports done when something else cancels the ring", () => {
+    const ring = fakeElement();
+    const done = jest.fn();
+    animateOnWeb(fakeElement().element, ring.element, plan, done);
+    ring.animations[0]?.cancel();
+    expect(done).toHaveBeenCalledTimes(1);
+  });
+
+  it("says nothing when a finish event arrives after its cleanup", () => {
+    const surface = fakeElement();
+    const done = jest.fn();
+    const stop = animateOnWeb(surface.element, fakeElement().element, plan, done);
+    stop();
+    surface.animations[0]?.onfinish?.();
+    expect(done).not.toHaveBeenCalled();
+  });
+
   it("does not report done when its own cleanup cancels the fade", () => {
     const surface = fakeElement();
     const ring = fakeElement();

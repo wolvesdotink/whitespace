@@ -1,7 +1,7 @@
 // The timing of the opening, shared by the native and the web animation.
 // Not exported from the package; the tests import it directly.
 
-/** How the opening runs, fixed once from one sample of the time left. */
+/** How the opening runs, fixed from one sample of the time left as it starts. */
 export type OpeningPlan = {
   /** The stationary fade instead of the turn. */
   reduced: boolean;
@@ -60,8 +60,9 @@ export type Animatable = {
 /**
  * Runs the opening with the Web Animations API, so the browser composites it.
  * Calls `onDone` when the fade ends, when something other than the returned
- * cleanup cancels it, or at once when an element or the API is missing, so
- * the overlay never stays opaque. Returns the cleanup.
+ * cleanup cancels either animation, or at once when an element or the API is
+ * missing, so the overlay never stays opaque. Says nothing after the cleanup.
+ * Returns the cleanup.
  */
 export function animateOnWeb(
   surface: Animatable | null,
@@ -96,10 +97,13 @@ export function animateOnWeb(
         })),
         { duration: fadeEnd * factor, fill: "forwards" },
       );
-  fade.onfinish = onDone;
-  fade.oncancel = () => {
+  const end = () => {
     if (!stopping) onDone();
   };
+  fade.onfinish = end;
+  fade.oncancel = end;
+  // A cancelled ring drops its fill and would sit on the frame at full size.
+  motion.oncancel = end;
   return () => {
     stopping = true;
     fade.cancel();

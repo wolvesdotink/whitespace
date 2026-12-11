@@ -1,5 +1,5 @@
 import { useFonts } from "expo-font";
-import { createContext, type ReactNode, useContext, useMemo } from "react";
+import { createContext, type ReactNode, useContext, useEffect, useMemo } from "react";
 import { I18nManager, useColorScheme } from "react-native";
 import { type ColorScheme, type Colors, palettes } from "../tokens/colors";
 import {
@@ -95,8 +95,12 @@ export function ThemeProvider({ children, scheme, direction, lockFont }: ThemePr
   const resolvedScheme: ColorScheme = scheme ?? (device === "dark" ? "dark" : "light");
   const resolvedDirection: Direction = direction ?? (I18nManager.isRTL ? "rtl" : "ltr");
   const [fontLoaded] = useFonts([typeface]);
-  if (lockFont && lockedFace === undefined) lockedFace = fontLoaded;
   const face = lockFont ? (lockedFace ?? fontLoaded) : fontLoaded;
+  // Record the choice when it reaches the screen. A render React abandons
+  // must not decide the face for the runtime.
+  useEffect(() => {
+    if (lockFont && lockedFace === undefined) lockedFace = face;
+  }, [face, lockFont]);
   const fontFamily = face ? typeface.fontFamily : undefined;
   const theme = useMemo(
     () => buildTheme(resolvedScheme, resolvedDirection, fontFamily),

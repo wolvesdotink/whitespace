@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
+import { Profiler } from "react";
 import { Animated } from "react-native";
 import { Opening } from "../components/Opening";
 import { Logo } from "../Logo";
@@ -106,6 +107,32 @@ it("does not report done when it stops its own animation on unmount", async () =
   await view.unmount();
   expect(stop).toHaveBeenCalledTimes(1);
   expect(done).not.toHaveBeenCalled();
+});
+
+it("says nothing when the animation reports its end after the unmount", async () => {
+  const { end } = fakeTiming();
+  const done = jest.fn();
+  const view = await render(<Subject reducedMotion={false} onDone={done} />);
+  await fireEvent(frame(), "layout");
+  await view.unmount();
+  end(true);
+  expect(done).not.toHaveBeenCalled();
+});
+
+it("starts in the commit that learns the preference, with no render between sample and start", async () => {
+  const { start } = fakeTiming();
+  const commits = jest.fn();
+  const tree = (reducedMotion: boolean | undefined) => (
+    <Profiler id="opening" onRender={commits}>
+      <Subject reducedMotion={reducedMotion} onDone={noop} />
+    </Profiler>
+  );
+  const view = await render(tree(undefined));
+  await fireEvent(frame(), "layout");
+  commits.mockClear();
+  await view.rerender(tree(false));
+  expect(start).toHaveBeenCalledTimes(1);
+  expect(commits).toHaveBeenCalledTimes(1);
 });
 
 it("chooses the variant from the time left when the animation starts", async () => {

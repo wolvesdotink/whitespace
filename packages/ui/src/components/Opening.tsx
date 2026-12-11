@@ -5,7 +5,6 @@ import {
   type Animatable,
   animateOnWeb,
   OPENING_MIN_BUDGET,
-  type OpeningPlan,
   openingTiming,
   planOpening,
   remainingUntil,
@@ -36,32 +35,31 @@ export function Opening({
 }: OpeningProps) {
   const { colors } = useTheme();
   const [laidOut, setLaidOut] = useState(false);
-  const [plan, setPlan] = useState<OpeningPlan>();
-  const [clock] = useState(() => new Animated.Value(0));
+  // One clock per variant. The one that does not run stays at zero, where it
+  // changes nothing, so the styles never depend on which variant plays.
+  const [clocks] = useState(() => ({ turn: new Animated.Value(0), still: new Animated.Value(0) }));
   const frame = useRef<ComponentRef<typeof View>>(null);
   const mark = useRef<ComponentRef<typeof View>>(null);
-  // A new callback from the parent must not restart a running animation.
-  const handlers = useRef({ onReveal, onDone });
+  // A new prop from the parent must not restart a running animation.
+  const latest = useRef({ onReveal, onDone, preference });
   useEffect(() => {
-    handlers.current = { onReveal, onDone };
+    latest.current = { onReveal, onDone, preference };
   });
   const web = Platform.OS === "web";
+  const known = preference !== undefined;
 
-  // Fix the plan from one sample once the preference is known. It never
-  // changes after that, so the native interpolations stay put while the
-  // animation runs.
+  // Take the sample and start in the same effect, so no render sits between
+  // the time the plan assumes and the time the animation gets.
   useEffect(() => {
-    if (!laidOut || preference === undefined || plan) return;
-    const next = planOpening(remainingUntil(deadline), preference);
-    if (next) setPlan(next);
-    else handlers.current.onDone();
-  }, [deadline, laidOut, plan, preference]);
-
-  useEffect(() => {
-    if (!plan) return;
+    if (!laidOut || !known) return;
+    const done = () => latest.current.onDone();
+    const plan = planOpening(remainingUntil(deadline), latest.current.preference === true);
+    if (!plan) {
+      done();
+      return;
+    }
     const { reveal, duration } = openingTiming(plan);
-    const timer = setTimeout(() => handlers.current.onReveal(), reveal * plan.factor);
-    const done = () => handlers.current.onDone();
+    const timer = setTimeout(() => latest.current.onReveal(), reveal * plan.factor);
     if (web) {
       // Animated's web driver runs in JS. Let the browser composite instead.
       const stop = animateOnWeb(
@@ -75,65 +73,58 @@ export function Opening({
         stop();
       };
     }
-    // Only this cleanup may stop the animation without lifting the overlay.
+    // Only this cleanup may end the animation without lifting the overlay.
     let stopping = false;
-    const animation = Animated.timing(clock, {
+    const animation = Animated.timing(plan.reduced ? clocks.still : clocks.turn, {
       toValue: duration,
       duration: duration * plan.factor,
       easing: Easing.linear,
       useNativeDriver: true,
     });
-    animation.start(({ finished }) => {
-      if (finished || !stopping) done();
+    animation.start(() => {
+      if (!stopping) done();
     });
     return () => {
       stopping = true;
       clearTimeout(timer);
       animation.stop();
     };
-  }, [clock, plan, web]);
+  }, [clocks, deadline, known, laidOut, web]);
 
-  // Until the plan exists the clock stays at zero, where both variants look
-  // the same.
-  const reduced = plan?.reduced ?? true;
   const motion = useMemo(() => {
     if (web) return null;
-    const { reveal, duration } = openingTiming({ reduced });
+    const fade = (clock: Animated.Value, [from, to]: readonly [number, number]) =>
+      clock.interpolate({ inputRange: [from, to], outputRange: [1, 0], extrapolate: "clamp" });
+    const turn = openingTiming({ reduced: false });
+    const still = openingTiming({ reduced: true });
     return {
       frame: {
-        opacity: clock.interpolate({
-          inputRange: [reveal, duration],
-          outputRange: [1, 0],
-          extrapolate: "clamp",
-        }),
+        opacity: Animated.multiply(
+          fade(clocks.turn, [turn.reveal, turn.duration]),
+          fade(clocks.still, [still.reveal, still.duration]),
+        ),
       },
       mark: {
-        opacity: clock.interpolate({
-          inputRange: [...(reduced ? STILL_FADE : TURN_FADE)],
-          outputRange: [1, 0],
-          extrapolate: "clamp",
-        }),
-        transform: reduced
-          ? []
-          : [
-              {
-                rotate: clock.interpolate({
-                  inputRange: TURN_TIMES,
-                  outputRange: TURN_ROTATION,
-                  extrapolate: "clamp",
-                }),
-              },
-              {
-                scale: clock.interpolate({
-                  inputRange: TURN_TIMES,
-                  outputRange: TURN_SCALE,
-                  extrapolate: "clamp",
-                }),
-              },
-            ],
+        opacity: Animated.multiply(fade(clocks.turn, TURN_FADE), fade(clocks.still, STILL_FADE)),
+        transform: [
+          {
+            rotate: clocks.turn.interpolate({
+              inputRange: TURN_TIMES,
+              outputRange: TURN_ROTATION,
+              extrapolate: "clamp",
+            }),
+          },
+          {
+            scale: clocks.turn.interpolate({
+              inputRange: TURN_TIMES,
+              outputRange: TURN_SCALE,
+              extrapolate: "clamp",
+            }),
+          },
+        ],
       },
     };
-  }, [clock, reduced, web]);
+  }, [clocks, web]);
 
   return (
     <Animated.View
