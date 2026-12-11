@@ -57,10 +57,10 @@ describe.each(SETUPS)("controls in $scheme and $direction", (setup) => {
       />,
       setup,
     );
-    expect(screen.getAllByText(/.+/).map((node) => node.props["children"])).toEqual([
-      LONG_NAME,
-      LONG_RTL_NAME,
-    ]);
+    const labels = screen.getAllByText(/.+/);
+    expect(labels).toHaveLength(2);
+    expect(labels[0]).toHaveTextContent(LONG_NAME);
+    expect(labels[1]).toHaveTextContent(LONG_RTL_NAME);
     expect(findClippingRisks(screen.toJSON())).toEqual([]);
     expect(screen.queryByRole("img")).toBeNull();
   });

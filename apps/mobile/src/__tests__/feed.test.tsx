@@ -96,6 +96,23 @@ describe("Feed", () => {
     expect(screen.queryByTestId("empty")).toBeNull();
   });
 
+  it("uses a translated fallback for a blank name and photo description", async () => {
+    const photo: FeedItem = {
+      kind: "photo",
+      id: "blank",
+      author: { id: "a", displayName: "  " },
+      createdAt: "2026-12-10T09:00:00Z",
+      photo: { url: "", width: 1, height: 1, dominantColor: "#808080", alt: " " },
+    };
+    await renderFeed(<Feed items={[photo]} empty={EMPTY} label="Feed" />, "dark", "de");
+    expect(screen.getByText(MESSAGES.de["feed.unnamed"])).toBeOnTheScreen();
+    expect(
+      screen.getByRole("img", {
+        name: MESSAGES.de["feed.photoBy"].replace("{name}", MESSAGES.de["feed.unnamed"]),
+      }),
+    ).toBeOnTheScreen();
+  });
+
   it("clamps a panorama and a screenshot to the allowed ratios", async () => {
     await renderFeed(<Feed items={ITEMS} empty={EMPTY} label="Feed" />);
     const ratios = screen

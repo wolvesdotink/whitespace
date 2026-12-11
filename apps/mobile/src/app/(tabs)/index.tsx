@@ -23,16 +23,16 @@ export default function HomeScreen() {
   const intl = useIntl();
   const router = useRouter();
   const theme = useTheme();
-  const stories: StoryRowItem[] = NO_STORIES.map(({ author, opened }) => ({
-    key: author.id,
-    name: author.displayName,
-    ...(author.avatarUrl !== undefined && { uri: author.avatarUrl }),
-    opened,
-    label: intl.formatMessage(
-      { id: opened ? "stories.opened" : "stories.unopened" },
-      { name: author.displayName },
-    ),
-  }));
+  const stories: StoryRowItem[] = NO_STORIES.map(({ author, opened }) => {
+    const name = author.displayName.trim() || intl.formatMessage({ id: "feed.unnamed" });
+    return {
+      key: author.id,
+      name,
+      ...(author.avatarUrl !== undefined && { uri: author.avatarUrl }),
+      opened,
+      label: intl.formatMessage({ id: opened ? "stories.opened" : "stories.unopened" }, { name }),
+    };
+  });
 
   return (
     <Feed

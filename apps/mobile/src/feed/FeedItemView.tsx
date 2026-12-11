@@ -28,8 +28,9 @@ export type FeedItemViewProps = {
  */
 export function FeedItemView({ item, expanded = false, onToggleExpanded }: FeedItemViewProps) {
   const intl = useIntl();
+  const displayName = item.author.displayName.trim() || intl.formatMessage({ id: "feed.unnamed" });
   if (item.kind === "photo") {
-    const { photo, author } = item;
+    const { photo } = item;
     const short = graphemes(item.caption ?? "").length <= TEXT_POST_LAYOUT.displayMax;
     return (
       <MediaCard
@@ -38,11 +39,11 @@ export function FeedItemView({ item, expanded = false, onToggleExpanded }: FeedI
         dominantColor={photo.dominantColor}
         {...(photo.luminance !== undefined && { luminance: photo.luminance })}
         label={
-          photo.alt ?? intl.formatMessage({ id: "feed.photoBy" }, { name: author.displayName })
+          photo.alt?.trim() || intl.formatMessage({ id: "feed.photoBy" }, { name: displayName })
         }
         // The overlay holds only the short name pill. The caption can be any
         // length, so it goes below the photo, where it is never truncated.
-        top={(overlay) => <Pill scrim={overlay.scrim}>{author.displayName}</Pill>}
+        top={(overlay) => <Pill scrim={overlay.scrim}>{displayName}</Pill>}
         {...(item.caption !== undefined &&
           item.caption.trim() !== "" && {
             caption: (
@@ -66,7 +67,7 @@ export function FeedItemView({ item, expanded = false, onToggleExpanded }: FeedI
     <TextCard
       text={item.body}
       {...(item.title !== undefined && { title: item.title })}
-      header={<AuthorLine author={item.author} />}
+      header={<AuthorLine author={item.author} displayName={displayName} />}
       {...(truncated &&
         onToggleExpanded !== undefined && {
           readMore: {
@@ -79,7 +80,7 @@ export function FeedItemView({ item, expanded = false, onToggleExpanded }: FeedI
   );
 }
 
-function AuthorLine({ author }: { author: FeedAuthor }) {
+function AuthorLine({ author, displayName }: { author: FeedAuthor; displayName: string }) {
   const theme = useTheme();
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: theme.space.sm }}>
@@ -88,7 +89,7 @@ function AuthorLine({ author }: { author: FeedAuthor }) {
         {...(author.avatarUrl !== undefined && { uri: author.avatarUrl })}
       />
       <View style={{ flexShrink: 1, minWidth: 0 }}>
-        <Text variant="label">{author.displayName}</Text>
+        <Text variant="label">{displayName}</Text>
       </View>
     </View>
   );
