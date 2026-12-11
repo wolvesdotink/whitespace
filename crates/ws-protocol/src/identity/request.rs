@@ -588,13 +588,20 @@ impl fmt::Debug for RequestSignature {
 ///    record with that key already exists, refuse the request with
 ///    [`Error::Replayed`].
 ///
-/// Steps 1 to 4 must be one atomic decision, such as one transaction that
-/// reads the replay clock, reads the key's status under a lock that the
-/// recording of a revocation also takes, and inserts under a unique key.
+/// Steps 1 to 4 must be one atomic decision. Nothing else that touches the
+/// same key may happen between the clock reading and the insert: no
+/// recording of a revocation and no deletion of one of the key's replay
+/// records. One way: a transaction first takes a lock on the device key,
+/// then reads the replay clock, then does steps 2 to 4, and both the
+/// recording of a revocation and the deletion of the key's replay records
+/// take the same lock. Reading the clock before waiting for the lock is
+/// wrong: the cleanup can delete the original record in between, and the
+/// unique key then lets a copy in.
+///
 /// This step is the point at which the request is accepted. The server
 /// keeps each record until its replay clock is after the record's expiry,
-/// and may delete it then: from that moment on, step 2 refuses every copy of
-/// the request. Section "Replay protection" of `docs/protocol/identity.md`
+/// and may delete it then, under the same lock: from that moment on, step 2
+/// refuses every copy of the request. Section "Replay protection" of `docs/protocol/identity.md`
 /// gives the reasons.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerifiedRequest {
