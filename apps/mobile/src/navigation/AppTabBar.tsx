@@ -11,7 +11,8 @@ import { panelIdOf, TABS, tabIdOf } from "./tabs";
  *
  * The bar floats over the screens. It reports its height to the navigator,
  * which hands it to the screens, so they can keep their end clear of it.
- * See `useTabBarSpace`.
+ * Until it reports, `useTabBarSpace` uses the bar's least height instead of
+ * the navigator's guess.
  */
 export function AppTabBar({
   state,

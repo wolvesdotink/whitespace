@@ -5,7 +5,24 @@ import { Icon } from "../icons/Icon";
 import type { IconName } from "../icons/icon-list";
 import { useSurface } from "../theme/surface";
 import { useTheme } from "../theme/ThemeProvider";
+import { borderWidth, type SpaceName, space, touch } from "../tokens/scale";
 import { Glass } from "./Glass";
+
+/** The space between the capsule's edge and the tabs. */
+const CAPSULE_PADDING: SpaceName = "xs";
+/** The gap between the capsule and the bottom safe area. */
+const GAP_BELOW: SpaceName = "sm";
+
+/**
+ * The least height the tab bar covers above the bottom safe area: one touch
+ * target, the capsule's padding and the fallback's edge above and below, and
+ * the gap under it. It comes from the same tokens the bar lays itself out
+ * with. Liquid Glass has no edge, so there the bar covers 2 pt less, and the
+ * extra space is harmless. Screens use this, plus the bottom inset, until
+ * the bar reports a larger measured height.
+ */
+export const TAB_BAR_MIN_CLEARANCE =
+  touch.min + 2 * space[CAPSULE_PADDING] + 2 * borderWidth.thin + space[GAP_BELOW];
 
 export type TabBarItem = {
   key: string;
@@ -42,7 +59,8 @@ export type TabBarProps = {
   /**
    * Called with the height the bar covers at the bottom of the screen, safe
    * area included. The bar floats over content, so screens pad their end by
-   * this much to keep their last item clear of it.
+   * this much to keep their last item clear of it. Until it reports, use
+   * `TAB_BAR_MIN_CLEARANCE` plus the bottom inset.
    */
   onHeightChange?: (height: number) => void;
   testID?: string;
@@ -121,11 +139,14 @@ export function TabBar({
         end: 0,
         bottom: 0,
         paddingHorizontal: theme.space.xl,
-        paddingBottom: inset + theme.space.sm,
+        paddingBottom: inset + theme.space[GAP_BELOW],
       }}
     >
       <View style={{ width: "100%", maxWidth: theme.layout.maxContentWidth, alignSelf: "center" }}>
-        <Glass padding="xs" {...(testID !== undefined && { testID: `${testID}-capsule` })}>
+        <Glass
+          padding={CAPSULE_PADDING}
+          {...(testID !== undefined && { testID: `${testID}-capsule` })}
+        >
           <View
             {...(testID !== undefined && { testID: `${testID}-list` })}
             role="tablist"

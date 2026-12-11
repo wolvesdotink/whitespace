@@ -17,7 +17,12 @@ export {
   type StoryRowItem,
   type StoryRowProps,
 } from "./components/StoryRow";
-export { TabBar, type TabBarItem, type TabBarProps } from "./components/TabBar";
+export {
+  TAB_BAR_MIN_CLEARANCE,
+  TabBar,
+  type TabBarItem,
+  type TabBarProps,
+} from "./components/TabBar";
 export { Text, type TextProps, type TextTone } from "./components/Text";
 export {
   TextCard,

@@ -1,6 +1,6 @@
 import { fireEvent, screen } from "@testing-library/react-native";
 import { Platform } from "react-native";
-import { TabBar, type TabBarItem } from "../components/TabBar";
+import { TAB_BAR_MIN_CLEARANCE, TabBar, type TabBarItem } from "../components/TabBar";
 import { LONG_NAME, LONG_RTL_NAME } from "../fixtures";
 import { Icon } from "../icons/Icon";
 import { PHONE_METRICS, renderWithTheme } from "../test-utils";
@@ -267,6 +267,38 @@ describe("TabBar", () => {
       nativeEvent: { layout: { x: 0, y: 0, width: 360, height: 102 } },
     });
     expect(onHeightChange).toHaveBeenCalledWith(102);
+  });
+
+  // Screens pad their end by this minimum before the bar measures itself, so
+  // it must add up to the bar's real layout: the gap under the capsule, the
+  // capsule's padding and edge on both sides, and one tab.
+  it("covers at least TAB_BAR_MIN_CLEARANCE above the bottom inset", async () => {
+    const bottomInset = 34;
+    await renderWithTheme(
+      <TabBar
+        items={ITEMS}
+        selectedKey="home"
+        onSelect={() => {}}
+        positionLabel={positionLabel}
+        bottomInset={bottomInset}
+        testID="bar"
+      />,
+    );
+    type Box = {
+      paddingBottom?: number;
+      padding?: number;
+      borderWidth?: number;
+      minHeight?: number;
+    };
+    const flat = (id: string) => styleOf(id) as Box;
+    const gap = (flat("bar").paddingBottom ?? 0) - bottomInset;
+    const capsule = flat("bar-capsule");
+    const tabHeight = flat("tab-home").minHeight ?? 0;
+    expect(gap).toBeGreaterThan(0);
+    expect(tabHeight).toBe(touch.min);
+    expect(gap + 2 * (capsule.padding ?? 0) + 2 * (capsule.borderWidth ?? 0) + tabHeight).toBe(
+      TAB_BAR_MIN_CLEARANCE,
+    );
   });
 
   // React Native mirrors a row in right to left. The bar must keep the items
