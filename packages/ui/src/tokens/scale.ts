@@ -40,6 +40,16 @@ export const layout = {
   gutter: space.sm,
   mediaInset: "sm",
   pressedOpacity: 0.72,
+  emptyAspect: 4 / 3,
+  emptyDisc: 64,
+  orbits: [
+    { size: 88, angle: "132deg" },
+    { size: 112, angle: "-56deg" },
+    { size: 164, angle: "42deg" },
+    { size: 232, angle: "-135deg" },
+    { size: 312, angle: "76deg" },
+    { size: 400, angle: "-85deg" },
+  ],
   maxContentWidth: 560,
 } as const;
 

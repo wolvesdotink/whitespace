@@ -5,6 +5,7 @@ import {
   Panel,
   StoryRow,
   type StoryRowItem,
+  Text,
   useTheme,
 } from "@whitespace/ui";
 import { useRouter } from "expo-router";
@@ -40,8 +41,21 @@ export default function HomeScreen() {
       items={NO_ITEMS}
       header={
         <View style={{ gap: theme.space.lg }}>
-          <View style={{ paddingHorizontal: theme.layout.gutter }}>
+          <View
+            style={{
+              paddingHorizontal: theme.space.xl,
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: theme.space.lg,
+            }}
+          >
             <Logo width={logoSize.header} label={intl.formatMessage({ id: "app.name" })} />
+            <View style={{ flexShrink: 1 }}>
+              <Text variant="eyebrow" tone="muted">
+                {intl.formatMessage({ id: "tabs.home" })}
+              </Text>
+            </View>
           </View>
           <StoryRow
             label={intl.formatMessage({ id: "stories.label" })}
@@ -58,7 +72,7 @@ export default function HomeScreen() {
         </View>
       }
       empty={
-        <Panel>
+        <Panel padding="sm">
           <EmptyState
             icon="users"
             title={intl.formatMessage({ id: "feed.emptyTitle" })}

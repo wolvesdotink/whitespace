@@ -1,4 +1,4 @@
-import { type ColorScheme, palettes, radius } from "@whitespace/ui";
+import { type ColorScheme, logoSize, palettes, radius, typeScale } from "@whitespace/ui";
 import { renderRouter, screen, within } from "expo-router/testing-library";
 import { StatusBar } from "expo-status-bar";
 import * as ReactNative from "react-native";
@@ -55,6 +55,12 @@ describe.each(["light", "dark"] as ColorScheme[])("in %s", (scheme) => {
 
   it("shows the empty feed as a panel on the frame", async () => {
     await renderRouter(routes, { initialUrl: "/" });
+    expect(screen.getByRole("img", { name: "Whitespace" })).toHaveStyle({ width: logoSize.header });
+    expect(screen.getByText("Home")).toHaveStyle({
+      ...typeScale.eyebrow,
+      textTransform: "uppercase",
+    });
+    expect(colorOf("Find people in Explore")).toBe(colors.panel);
     const panel = surfaceOf("Nothing here yet");
     expect(panel.backgroundColor).toBe(colors.panel);
     expect(panel.borderRadius).toBeGreaterThanOrEqual(28);

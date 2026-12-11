@@ -17,7 +17,7 @@ export function NotBuiltScreen({ icon, titleId, bodyId }: NotBuiltScreenProps) {
   return (
     // The tab bar keeps clear of the bottom edge.
     <Screen edges={["top", "left", "right"]}>
-      <Panel>
+      <Panel padding="sm">
         <EmptyState
           icon={icon}
           title={intl.formatMessage({ id: titleId })}

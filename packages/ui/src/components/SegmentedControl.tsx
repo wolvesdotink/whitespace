@@ -1,6 +1,5 @@
 import { useRef } from "react";
 import { Platform, Pressable, type PressableProps, View } from "react-native";
-
 import { Icon } from "../icons/Icon";
 import type { IconName } from "../icons/icon-list";
 import { useSurface } from "../theme/surface";
@@ -62,7 +61,6 @@ export function SegmentedControl({
   selectedKey,
   onSelect,
   positionLabel,
-
   testID,
 }: SegmentedControlProps) {
   const theme = useTheme();
