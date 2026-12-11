@@ -215,11 +215,13 @@ pub trait StateStore: Send + Sync + 'static {
 
     /// Section 10.3 step 2, also used by restart recovery. Takes the
     /// content id lock, then reads the provider clock and checks the
-    /// completion deadline again. Before it, attaches nothing and lists
-    /// the staged generation for deletion. Otherwise attaches the staged
-    /// generation with its media type if none is attached, or lists it for
-    /// deletion if one is, and in both cases raises the retain until to the
-    /// clock plus the upload hold.
+    /// completion deadline again and the delist list. If the deadline
+    /// passed or the content id is delisted, attaches nothing and lists the
+    /// staged generation for deletion. Otherwise, if the object is no longer
+    /// live, first deletes it as the deletion decision does. Then attaches
+    /// the staged generation with its media type if none is attached, or
+    /// lists it for deletion if one is, and in both cases raises the retain
+    /// until to the clock plus the upload hold.
     fn make_servable(
         &self,
         staged: &StagedObject,
@@ -266,8 +268,11 @@ pub trait StateStore: Send + Sync + 'static {
     /// Section 10.4 "Accepting a lease", step 2. Takes the locks of all
     /// `objects` in ascending order, then reads the provider clock, checks
     /// the lease again by checks 3 and 4, raises each retain until to
-    /// `retain_until`, and decides each state. `objects` holds no
-    /// duplicates; the states come back in its order.
+    /// `retain_until`, and decides each state after the raise. An object
+    /// that is no longer live at the reading is first deleted as the
+    /// deletion decision does, so the lease never brings it back and it is
+    /// absent. `objects` holds no duplicates; the states come back in its
+    /// order.
     fn accept_lease(
         &self,
         objects: &[ContentId],

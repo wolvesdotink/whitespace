@@ -172,3 +172,33 @@ async fn a_delisted_object_is_reported_absent(pool: PgPool) {
         vec![ABSENT]
     );
 }
+
+#[sqlx::test(migrations = false)]
+async fn a_lease_never_brings_back_an_object_that_ended(pool: PgPool) {
+    let f = Fixture::new(pool).await;
+    let bytes = object(7, 100);
+    let id = f.put(&bytes).await;
+    // The upload hold ended. No sweep ran, so the generation is still
+    // attached and its bytes are on disk.
+    f.clock.set(t(T0 + 21_600 + 300));
+    assert_eq!(f.files().objects.len(), 1);
+
+    let states = f.accept(&f.lease(&[id], t(T0 + 100_000))).await.unwrap();
+    assert_eq!(states, vec![ObjectState::Absent]);
+    assert_eq!(code(f.read(id).await), "not_found");
+    // The lease created a new retain until, for a later upload.
+    assert_eq!(f.retain_until(id).await, Some(T0 + 100_000));
+    // The ended generation is detached and listed. The sweep deletes it.
+    assert_eq!(
+        f.sql_count("SELECT count(*) FROM storage.generations_to_delete")
+            .await,
+        1
+    );
+    f.provider.sweep().await.unwrap();
+    assert!(f.files().objects.is_empty());
+
+    // The app uploads again and the lease covers the new upload.
+    f.put(&bytes).await;
+    assert_eq!(f.read(id).await.unwrap(), bytes);
+    assert_eq!(f.retain_until(id).await, Some(T0 + 100_000));
+}

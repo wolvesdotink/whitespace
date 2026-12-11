@@ -160,3 +160,23 @@ async fn delisting_deletes_whatever_the_leases_say(pool: PgPool) {
         ws_storage::Refusal::Delisted
     );
 }
+
+#[sqlx::test(migrations = false)]
+async fn an_upload_after_the_end_attaches_its_own_bytes(pool: PgPool) {
+    let f = Fixture::new(pool).await;
+    let bytes = object(9, 100);
+    let id = f.put(&bytes).await;
+    let old = f.files().objects;
+    // The object ended. No sweep ran.
+    f.clock.set(t(T0 + 21_600 + 300));
+
+    let receipt = f.upload(&f.grant(&bytes), &bytes).await.unwrap();
+    // The ended generation is not brought back: the new one is attached.
+    assert!(receipt.attached);
+    assert_eq!(f.read(id).await.unwrap(), bytes);
+    assert_eq!(f.retain_until(id).await, Some(T0 + 21_600 + 300 + 21_600));
+    f.provider.sweep().await.unwrap();
+    let now = f.files().objects;
+    assert_eq!(now.len(), 1);
+    assert_ne!(now, old);
+}

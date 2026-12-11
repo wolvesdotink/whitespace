@@ -165,12 +165,13 @@ async fn a_lease_that_waits_for_a_deletion_decision_finds_nothing(pool: PgPool) 
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_deletion_decision_that_waits_for_a_lease_keeps_the_object(pool: PgPool) {
+async fn a_deletion_decision_that_waits_for_a_lease_finds_the_end_taken(pool: PgPool) {
     let f = Hooked::new(pool).await;
     let bytes = object(7, 3000);
     let id = f.put(&bytes).await;
     f.clock.set(t(T0 + 21_600 + 300));
-    // Not live now, but not decided yet. The lease arrives first.
+    // Not live now, but not decided yet. The lease arrives first, ends the
+    // object itself and does not bring it back.
     let lease = f.lease(&[id], t(T0 + 90_000));
     let locked = Pause::install(&f.hooks, HookPoint::LeaseLocked, 1);
     let p = f.provider.clone();
@@ -182,9 +183,15 @@ async fn a_deletion_decision_that_waits_for_a_lease_keeps_the_object(pool: PgPoo
     locked.release(1);
 
     let ack = join(lease_task).await.unwrap();
-    assert_eq!(states(&ack), vec![ObjectState::Present]);
-    assert_eq!(join(sweep).await.unwrap().objects_deleted, 0);
-    assert_eq!(f.read(id).await.unwrap(), bytes);
+    assert_eq!(states(&ack), vec![ObjectState::Absent]);
+    // The decision finds the new retain until live and nothing attached.
+    // The cleanup deletes the generation the lease detached.
+    let report = join(sweep).await.unwrap();
+    assert_eq!(report.objects_deleted, 0);
+    assert_eq!(report.generations_deleted, 1);
+    assert_eq!(code(f.read(id).await), "not_found");
+    assert!(f.files().objects.is_empty());
+    assert_eq!(f.retain_until(id).await, Some(T0 + 90_000));
 }
 
 #[sqlx::test(migrations = false)]
@@ -219,7 +226,7 @@ async fn an_upload_that_waits_for_a_deletion_decision_attaches_new_bytes(pool: P
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_deletion_decision_that_waits_for_an_upload_keeps_the_object(pool: PgPool) {
+async fn a_deletion_decision_that_waits_for_an_upload_keeps_the_new_bytes(pool: PgPool) {
     let f = Hooked::new(pool).await;
     let bytes = object(9, 3000);
     let id = f.put(&bytes).await;
@@ -238,11 +245,15 @@ async fn a_deletion_decision_that_waits_for_an_upload_keeps_the_object(pool: PgP
     locked.release(1);
 
     let receipt = join(upload_task).await.unwrap();
-    // The old generation stayed attached; the upload's own was discarded,
-    // and its upload hold keeps the object.
-    assert!(!receipt.attached);
-    assert_eq!(join(sweep).await.unwrap().objects_deleted, 0);
-    assert_eq!(f.files().objects, old);
+    // Step 2 ended the old object itself and attached the upload's own
+    // generation; its upload hold keeps the object.
+    assert!(receipt.attached);
+    let report = join(sweep).await.unwrap();
+    assert_eq!(report.objects_deleted, 0);
+    assert_eq!(report.generations_deleted, 1);
+    let now = f.files().objects;
+    assert_eq!(now.len(), 1);
+    assert_ne!(now, old);
     assert_eq!(f.read(id).await.unwrap(), bytes);
 }
 
