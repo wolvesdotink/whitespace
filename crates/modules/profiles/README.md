@@ -67,7 +67,7 @@ The account of a signed route is the one that signed it. No body or path names i
 
 ## Concurrency
 
-Every write runs at `READ COMMITTED` and locks, in this order: the account's row, a transaction-scoped advisory lock for each handle whose row it creates, releases or deletes (in the order of their keys, so one handle has one writer at a time), the handle rows it changes in sorted order, rows of ended holds for cleanup (it only tries their advisory locks and uses `SKIP LOCKED`, so it never waits), and last the clock row. The system time is sampled once the clock row is locked, and every time check and the answer use that one reading. A statement that waits for a lock reads only the row it locks. `src/store.rs` explains each step, and `src/tests/concurrency.rs` tests the races with hooks and observed lock waits.
+Every write runs at `READ COMMITTED` and locks, in this order: the account's row, a transaction-scoped advisory lock for each handle whose row it creates, releases or deletes (in the order of their keys, so one handle has one writer at a time), the handle rows it changes in sorted order, rows of ended holds for cleanup (it locks them with `SKIP LOCKED` in the order of their end, then only tries their advisory locks, so it never waits, and rows that another transaction locked never fill its batch), and last the clock row. The system time is sampled once the clock row is locked, and every time check and the answer use that one reading. A statement that waits for a lock reads only the row it locks. `src/store.rs` explains each step, and `src/tests/concurrency.rs` tests the races with hooks and observed lock waits.
 
 ## Events
 

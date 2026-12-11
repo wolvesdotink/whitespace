@@ -500,6 +500,106 @@ async fn a_cleanup_skips_the_row_of_a_handle_a_claim_found(pool: PgPool) {
     site.assert_consistent().await;
 }
 
+/// How a paused transaction holds the first batch of ended holds.
+#[derive(Clone, Copy)]
+enum Held {
+    /// Their rows and their handle locks, as a write that deletes them in
+    /// its cleanup and has not ended yet.
+    RowsAndHandles,
+    /// Their handle locks only, as writes that have not locked the rows
+    /// yet.
+    Handles,
+}
+
+/// 101 ended holds of a third account, a paused transaction that holds
+/// the first 100 as `held` says, and then a write by another account. The
+/// write must not wait, and its cleanup must delete the 101st row.
+async fn cleanup_behind_a_locked_batch(pool: PgPool, held: Held) {
+    let site = Site::start(pool.clone()).await;
+    let owner = account(9);
+    let ended = |i: usize| format!("ended.{i:03}");
+    let until = i64::try_from(T0).unwrap_or_else(|err| panic!("{err}"));
+    let mut setup = begin(&pool).await;
+    exec(
+        &mut setup,
+        "INSERT INTO profiles.accounts (account) VALUES ($1)",
+        Some(owner),
+    )
+    .await;
+    for i in 0..=100 {
+        sqlx::query(
+            "INSERT INTO profiles.handles (handle, account, held_until) VALUES ($1, $2, $3)",
+        )
+        .bind(ended(i))
+        .bind(owner.as_bytes().to_vec())
+        .bind(until)
+        .execute(&mut *setup)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    }
+    sqlx::query("UPDATE profiles.clock SET value = $1")
+        .bind(until)
+        .execute(&mut *setup)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    setup.commit().await.unwrap_or_else(|err| panic!("{err}"));
+
+    // The paused transaction: the first 100 in the order of the cleanup.
+    let first: Vec<String> = (0..100).map(ended).collect();
+    let mut paused = begin(&pool).await;
+    if matches!(held, Held::RowsAndHandles) {
+        let locked: Vec<String> = sqlx::query_scalar(
+            "SELECT handle FROM profiles.handles WHERE handle = ANY($1) FOR UPDATE",
+        )
+        .bind(&first)
+        .fetch_all(&mut *paused)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+        assert_eq!(locked.len(), 100);
+    }
+    for handle in &first {
+        sqlx::query("SELECT pg_advisory_xact_lock($1, $2)")
+            .bind(crate::store::HANDLE_LOCK_CLASS)
+            .bind(crate::store::handle_key(handle))
+            .execute(&mut *paused)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+    }
+
+    let write = tokio::time::timeout(WAIT_LIMIT, site.put_handle(account(1), "quill.fern"))
+        .await
+        .unwrap_or_else(|_| panic!("the write waited for the paused transaction"));
+    write.assert_status(StatusCode::CREATED);
+    let rows: Vec<String> = site
+        .handle_rows()
+        .await
+        .into_iter()
+        .map(|(handle, _, _)| handle)
+        .collect();
+    assert!(
+        !rows.contains(&ended(100)),
+        "the cleanup never reached the row behind the locked batch"
+    );
+    for handle in &first {
+        assert!(rows.contains(handle), "{handle}");
+    }
+    paused
+        .rollback()
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    site.assert_consistent().await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_cleanup_reaches_past_rows_another_cleanup_is_deleting(pool: PgPool) {
+    cleanup_behind_a_locked_batch(pool, Held::RowsAndHandles).await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_cleanup_pages_past_handles_other_writes_hold(pool: PgPool) {
+    cleanup_behind_a_locked_batch(pool, Held::Handles).await;
+}
+
 #[sqlx::test(migrations = false)]
 async fn accounts_cycling_one_handle_never_get_a_server_error(pool: PgPool) {
     let site = Site::start(pool).await;

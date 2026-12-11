@@ -35,13 +35,23 @@
 //!    handle that has no row yet is inserted, and the inserted row is the
 //!    lock. Under the handle lock the insert either inserts or finds a row
 //!    that stays, so claiming a handle needs no retry.
-//! 4. Rows of ended holds, for cleanup. The cleanup only tries their handle
-//!    locks and skips a handle another writer holds, and it locks their
-//!    rows with `SKIP LOCKED`, so it never waits.
+//! 4. Rows of ended holds, for cleanup. The cleanup locks their rows with
+//!    `SKIP LOCKED` and then only tries their handle locks, so it never
+//!    waits. It deletes the rows whose handle lock it got, and keeps the
+//!    other rows locked until it ends, see [`clean_up`].
 //! 5. The clock row, which [`module_clock`] locks before it samples the
 //!    system time.
 //!
 //! So no two transactions of this module wait for each other in a cycle.
+//! Each waits only for a lock that comes after every lock it holds in
+//! this order, with one exception: a write in step 2 or 3 may wait for a
+//! handle lock or a row that a cleanup took in step 4. In step 2 it waits
+//! for the handle lock of a row the cleanup deletes. In step 3 a claim
+//! waits for the row of an ended hold that the cleanup locked and then
+//! skipped, because the claim holds its handle lock. That wait ends: the
+//! cleanup only tries locks, after its cleanup it waits for nothing but
+//! the clock row, and a transaction that holds the clock row waits for
+//! nothing more.
 //! The clock is read after every lock is held, because a reading taken
 //! before a wait is stale once the wait ends. Every time check then
 //! compares that one reading with what the locked rows hold.
@@ -81,10 +91,14 @@ pub const HANDLE_CHANGE_INTERVAL_SECS: u64 = 14 * 86_400;
 /// How many rows of ended holds one write deletes at most.
 const CLEANUP_BATCH: i64 = 100;
 
+/// How many pages of ended holds one cleanup looks at at most, when it
+/// skipped rows whose handle another write holds. See [`clean_up`].
+const CLEANUP_PAGES: usize = 4;
+
 /// The first key of every advisory lock of this module. The second key is
 /// [`handle_key`] of a handle. Other code that uses two-key advisory locks
 /// picks another first key. Locks with one 64-bit key never meet these.
-const HANDLE_LOCK_CLASS: i32 = 0x7072_6f66;
+pub(crate) const HANDLE_LOCK_CLASS: i32 = 0x7072_6f66;
 
 /// A stored profile.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -354,7 +368,7 @@ async fn lock_account(
 /// The second key of the advisory lock of `handle`: its 32-bit FNV-1a hash.
 /// The key only has to be the same for the same handle. When two handles
 /// share a key, their writers wait for each other, which is safe.
-fn handle_key(handle: &str) -> i32 {
+pub(crate) fn handle_key(handle: &str) -> i32 {
     let hash = handle.bytes().fold(0x811c_9dc5_u32, |hash, byte| {
         (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193)
     });
@@ -443,51 +457,74 @@ async fn claim_handle(
 /// An ended hold still links an old handle to its account, so it does not
 /// stay longer than it has to.
 ///
-/// It never waits. It tries the advisory lock of each handle and skips a
-/// handle whose lock another write holds: that write may have seen the
-/// row and count on it. Then it locks the rows with `SKIP LOCKED`, and
-/// checks again that their hold ended, since a write that held the lock
-/// before may have taken the handle over.
+/// The stored value is read before the write samples its own reading in
+/// [`module_clock`], so a hold that ends between the two is left for a
+/// later write.
+///
+/// It never waits. It locks the rows of ended holds in the order of their
+/// end and handle with `SKIP LOCKED`, so rows that another transaction
+/// locked, such as rows another cleanup is deleting, do not fill the
+/// batch. Then it tries the advisory lock of each handle. It skips a
+/// handle whose lock another write holds, since that write may have seen
+/// the row and count on it, and keeps that row locked until it ends. If it
+/// skipped rows of a full page, it pages on after the last row, at most
+/// [`CLEANUP_PAGES`] pages in all.
+///
+/// A row it locked stays as it was: every write that changes a handle row
+/// locks it first. When Postgres locks a row that changed after the
+/// statement began, it checks the conditions again on the new version, so
+/// a hold that was taken over in the meantime is not deleted.
 async fn clean_up(conn: &mut PgConnection, keep: &[&str]) -> Result<(), Failure> {
     let keep: Vec<String> = keep.iter().map(|&handle| handle.to_owned()).collect();
-    let candidates: Vec<String> = sqlx::query_scalar(
-        "SELECT handle FROM profiles.handles
-         WHERE held_until <= (SELECT value FROM profiles.clock) AND NOT (handle = ANY($1))
-         ORDER BY held_until LIMIT $2",
-    )
-    .bind(&keep)
-    .bind(CLEANUP_BATCH)
-    .fetch_all(&mut *conn)
-    .await?;
-    if candidates.is_empty() {
-        return Ok(());
-    }
-    let keys: Vec<i32> = candidates.iter().map(|handle| handle_key(handle)).collect();
-    let free: Vec<String> = sqlx::query_scalar(
-        "SELECT c.handle FROM unnest($1::text[], $2::int4[]) AS c (handle, key)
-         WHERE pg_try_advisory_xact_lock($3, c.key)",
-    )
-    .bind(&candidates)
-    .bind(&keys)
-    .bind(HANDLE_LOCK_CLASS)
-    .fetch_all(&mut *conn)
-    .await?;
-    if free.is_empty() {
-        return Ok(());
-    }
-    let ended: Vec<String> = sqlx::query_scalar(
-        "SELECT handle FROM profiles.handles
-         WHERE handle = ANY($1) AND held_until <= (SELECT value FROM profiles.clock)
-         FOR UPDATE SKIP LOCKED",
-    )
-    .bind(&free)
-    .fetch_all(&mut *conn)
-    .await?;
-    if !ended.is_empty() {
-        sqlx::query("DELETE FROM profiles.handles WHERE handle = ANY($1)")
-            .bind(&ended)
-            .execute(&mut *conn)
-            .await?;
+    let stored: i64 = sqlx::query_scalar("SELECT value FROM profiles.clock")
+        .fetch_one(&mut *conn)
+        .await?;
+    let mut after: Option<(i64, String)> = None;
+    let mut left = CLEANUP_BATCH;
+    for _ in 0..CLEANUP_PAGES {
+        let rows: Vec<(String, i64)> = sqlx::query_as(
+            "SELECT handle, held_until FROM profiles.handles
+             WHERE held_until <= $1 AND NOT (handle = ANY($2))
+               AND ($3::bigint IS NULL OR (held_until, handle) > ($3, $4::text))
+             ORDER BY held_until, handle
+             LIMIT $5
+             FOR UPDATE SKIP LOCKED",
+        )
+        .bind(stored)
+        .bind(&keep)
+        .bind(after.as_ref().map(|(until, _)| *until))
+        .bind(after.as_ref().map(|(_, handle)| handle.as_str()))
+        .bind(left)
+        .fetch_all(&mut *conn)
+        .await?;
+        let Some((last, until)) = rows.last() else {
+            return Ok(());
+        };
+        let full = i64::try_from(rows.len()).is_ok_and(|n| n == left);
+        after = Some((*until, last.clone()));
+        let handles: Vec<String> = rows.into_iter().map(|(handle, _)| handle).collect();
+        let keys: Vec<i32> = handles.iter().map(|handle| handle_key(handle)).collect();
+        let free: Vec<String> = sqlx::query_scalar(
+            "SELECT c.handle FROM unnest($1::text[], $2::int4[]) AS c (handle, key)
+             WHERE pg_try_advisory_xact_lock($3, c.key)",
+        )
+        .bind(&handles)
+        .bind(&keys)
+        .bind(HANDLE_LOCK_CLASS)
+        .fetch_all(&mut *conn)
+        .await?;
+        if !free.is_empty() {
+            sqlx::query("DELETE FROM profiles.handles WHERE handle = ANY($1)")
+                .bind(&free)
+                .execute(&mut *conn)
+                .await?;
+        }
+        let skipped = free.len() < handles.len();
+        left -= i64::try_from(free.len())
+            .map_err(|_| Failure::Internal("a cleanup page beyond the range of i64"))?;
+        if !full || !skipped || left <= 0 {
+            return Ok(());
+        }
     }
     Ok(())
 }
