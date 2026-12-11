@@ -1,5 +1,5 @@
 // The typed client of the hub API. It uses only web platform APIs (fetch,
-// URL, URLSearchParams, TextEncoder, Headers), so it runs in React Native, a
+// URL, TextEncoder, Headers), so it runs in React Native, a
 // browser and Node.
 
 import {
