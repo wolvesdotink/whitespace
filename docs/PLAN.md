@@ -10,7 +10,7 @@ These are rules the code enforces, and each one has a test.
 
 1. **No ads, no paid reach.** Nobody can pay to place a post in front of anyone. Sponsored posts carry a paid-partnership label and reach people the same way any other post does.
 2. **No engagement ranking.** No list in the app orders content by predicted or measured engagement. See "Feeds and discovery".
-3. **No behavioural profile.** Our servers do not store what a user viewed, how long they looked, or what they scrolled past, in any table, log or metric. A server has to see a request to answer it. It keeps nothing that links a viewer to what they viewed. The one place such state may live is the user's own phone, for the story ring described under "Stories", and it never leaves the phone.
+3. **No behavioural profile.** Our servers do not store what a user viewed, how long they looked, or what they scrolled past, in any table, log or metric. A server has to see a request to answer it. It keeps nothing that links a viewer to what they viewed. The one place such state may live is the user's own phone, for the two uses in the story row described under "Stories": drawing the ring and showing unopened previews first. It never leaves the phone.
 4. **Post-quantum only in everything we build.** See "Cryptography" for where the boundary sits.
 5. **Open costs, no profit.** Anyone can see what the platform costs to run and what it earns. The commission covers costs and nothing more.
 6. **Kind by rule.** A comment is published only when it is friendly or constructive. Disagreement is welcome, hostility is not.
@@ -172,7 +172,7 @@ Three things can keep a reference alive, each with its own access rule:
 
 **Moderation.** Story media is scanned at publish time like any other media, and the hub can delist it by hash.
 
-**Collaborations.** A story can be a deliverable, and the collaboration flow treats it like a post: the brand approves a draft, and the story goes live with the mandatory paid-partnership label. When it goes live, the platform records the content hash of what was published in the collaboration record and keeps that version, so both sides can see that the approved version is the one that ran. Counts follow the rule for all counts. The brand sees none unless the creator shares a signed report, which the creator can do once the story has expired and the total is final.
+**Collaborations.** A story can be a deliverable, and the collaboration flow treats it like a post: the brand approves a draft, and the story goes live with the mandatory paid-partnership label. Approval names a version: the collaboration record stores the content hash of the draft the brand approved. At publication the platform checks that the story's hash equals the approved one. A story with a different hash does not count as the deliverable. The platform keeps the published version in the record, so both sides can see what ran. Counts follow the rule for all counts. The brand sees none unless the creator shares a signed report. The server rejects view reports for a story from the moment it expires, which freezes the count, and issues the signed report only after that.
 
 ## Likes, counts and comments
 
@@ -365,5 +365,5 @@ The operating company is a German UG and the platform is open to the world. None
 ## Open questions
 
 1. Non-profit status for the company. Not needed to start building. Take it to the tax adviser before phase 6, when money starts to flow.
-2. Stories: the "Stories" section describes what gets built. Three of its choices are proposals the owner has not yet confirmed, and each can change without touching the rest. A creator sees a view total and no viewer list. Playback stops at the end of one account's stories. Unopened previews come first, from state kept on the phone.
+2. Stories: the "Stories" section describes what gets built. Two of its choices are proposals the owner has not yet confirmed, and each can change without touching the rest. Playback stops at the end of one account's stories. Unopened previews come first, from state kept on the phone. The missing viewer list is not one of them: it follows from principle 3, and offering one would mean changing that principle.
 3. iOS builds need an Apple developer account and macOS build machines. Decide between Expo's build service and macOS runners on GitHub, which cost ten times the Linux minutes.
