@@ -1,6 +1,6 @@
 # Whitespace identity protocol, version 1
 
-Status: draft, 2026-12-11. The reference implementation is the `identity` module of `crates/ws-protocol`.
+Status: draft, 2026-12-11. The reference implementation is the `identity` module of `crates/ws-protocol`. The hub's records and checks are implemented in `crates/modules/identity`.
 
 This document defines which keys act for which account, how an account's root key certifies and revokes device keys, and how the app signs every API request with a device key. It is written so that anyone can build a hub, an app or a verifier from this text alone, under any licence, without our code.
 
@@ -43,9 +43,9 @@ Also:
 
 Every account has one root key and one or more device keys.
 
-1. When a user creates an account, the app generates a root key and a device key. The root key signs a device certificate, which says that the device key acts for the account. The app sends the root key's verifying key and the certificate to the hub. The hub assigns the account id before the certificate is signed, see section 5.
+1. When a user creates an account, the app generates a root key and a device key. The root key signs a device certificate, which says that the device key acts for the account. The app sends the root key's verifying key and the certificate to the hub, in a request signed by the new device key (section 10.8). The hub assigns the account id before the certificate is signed, see section 5.
 2. The app signs every API request with its device key. The hub looks up the device key by the key id the request names, checks that a valid certificate of the account's root key covers it and that it is not revoked, and verifies the request.
-3. A second device gets its own device key. The root key signs a certificate for it. How the root key reaches the second device is open, see section 18.
+3. A second device gets its own device key. The root key signs a certificate for it, and the second device sends the certificate in a request it signs with its new key (section 10.8). How the root key reaches the second device is open, see section 18.
 4. A device that signs out signs a sign-out with its own key. The root key can revoke any device key of the account with a device revocation, for example after a phone was lost.
 5. Anyone who knows an account's root key can check every device certificate and revocation of that account without trusting the hub.
 
@@ -85,10 +85,11 @@ The protocol makes no security property depend on TLS. An attacker who can read 
 - make a request that the hub accepts, or change any signed part of one: method, path, query, body, time, nonce, account, key id or audience (section 10);
 - replay a request the hub has already accepted (section 11), or replay a request for one hub to another hub or to a storage provider;
 - forge a certificate, revocation or sign-out.
+- make the hub record a device key it saw in flight, in a certificate on its way to the hub, for any account but the one the key's holder enrolled it for (section 10.8).
 
 It can:
 
-- block, delay or drop requests. A request delayed by more than the allowed clock skew is refused as expired, so the attacker can make the app's requests fail.
+- block, delay or drop requests, enrolments among them. A device whose enrolment is dropped is not certified until the app sends it again. A request delayed by more than the allowed clock skew is refused as expired, so the attacker can make the app's requests fail.
 - hold a request back and deliver it later within the clock skew, before the app's own copy arrives. The hub then accepts the attacker's copy and refuses the app's copy as a replay. The request runs once, as the app signed it, so this only reorders requests and makes the app see an error.
 - see every request and its headers unless the transport hides them. A signed request reveals its account and device key id.
 - change anything the signature does not cover: the response, and request headers other than the signature header. Section 10.6 says what a server must ignore for that reason.
@@ -132,7 +133,7 @@ A provider never needs to verify identity structures. If it accepts device-signe
 
 ### 5.1 Decision: the hub assigns account ids
 
-An account id is the 16-byte `AccountId` of the storage protocol (storage section 8). The hub assigns it when it creates the account. The hub MUST NOT assign an account id twice, also not after an account was deleted. The hub SHOULD draw account ids from a secure random source, so that an account id does not reveal when the account was made or how many accounts exist.
+An account id is the 16-byte `AccountId` of the storage protocol (storage section 8). The hub assigns it when it creates the account. The first device certificate is signed over the account id, so the hub hands the id out before it creates the account, and creates the account once that certificate arrives (section 8). An id the hub handed out counts as assigned, also if no account is ever created with it. The hub MUST NOT assign an account id twice, also not after an account was deleted. The hub SHOULD draw account ids from a secure random source, so that an account id does not reveal when the account was made or how many accounts exist.
 
 Account ids are scoped to one hub. Two hubs may assign the same account id to different accounts. Every structure in this document names its account, and a verifier gets the root key for that account from the hub it trusts for it, so a statement for an account on one hub does not verify for another account.
 
@@ -161,6 +162,7 @@ Rules:
 - A root key MUST NOT sign anything but the identity structures in its row. It never signs a storage structure or a request. The envelope enforces this: each structure type allows one parameter set (section 7.3).
 - A device MUST generate its own device key and MUST NOT export it. A device MUST use a separate device key for each account it is signed in to.
 - The hub MUST refuse a certificate for a device key whose key id it has already certified for another account, and a certificate for any key id whose revocation it has recorded (section 9.4). So a key id names at most one account, and a revoked key never acts again.
+- The hub MUST record a certificate only from a request signed by the device key it certifies (section 10.8). So no one can make the hub record a key they do not hold, and the one account a key id names is the account its holder enrolled it in.
 - The key id of a key is computed by storage section 6.4. Because the tag byte is part of the hash, a root key and a device key never share a key id.
 
 Room for more key kinds. Messaging will need a separate ML-DSA-87 key per device, certified by that device's key. It will get its own certificate structure with its own type code and context, defined in a later revision. Type code 19 and the context `whitespace/identity/v1/messaging-key-certificate` are reserved for it. This version defines nothing else about it.
@@ -245,7 +247,9 @@ The chain root key, certificate, device key is then complete: a verifier that tr
 
 A certificate does not expire. Expiry would force the root key to sign again on a schedule, and the root key may be offline, see section 18. A certificate stops counting only through a revocation.
 
-The hub MUST verify a certificate this way before it records it, and MUST also refuse it if the device key's key id is certified for another account or has a recorded revocation (section 6). The hub creates an account only together with its first device certificate, which proves that whoever creates the account holds the root key.
+The hub MUST verify a certificate this way before it records it, MUST check that the request that brings it is signed by the device key it certifies (section 10.8), and MUST refuse it if the device key's key id is certified for another account or has a recorded revocation (section 6). The hub creates an account only together with its first device certificate, which proves that whoever creates the account holds the root key, in a request whose signature proves that they hold the device key too.
+
+Why the hub needs proof of the device key as well. A certificate is not secret: its device key is visible to anyone who sees it in flight. Without the request signature, the holder of any root key could certify that same device key for their own account and send it first. The hub would then record the key for the wrong account, and the rule that a key id names at most one account would refuse the rightful certificate when it arrives.
 
 What a verifier may conclude from a valid certificate: the holder of the root key of this account stated, at the time given by their own clock, that this device key acts for the account. Nothing about whether the device still exists.
 
@@ -286,7 +290,7 @@ A device key revokes itself. Structure type 18, signed by the device key it revo
 
 The revoked key is the signer: the key whose key id is in the envelope header. The payload does not name it a second time.
 
-Verifying, with the device key that the envelope's signer key id names, looked up in the verifier's record of the account's device keys: storage section 6.2 as structure type 18 (the key and signature must be ML-DSA-65), then parsing, then `wrong_account`, then `not_yet_valid`, as in section 9.1.
+Verifying, with the device key that the envelope's signer key id names, looked up in the verifier's record of the account's device keys: storage section 6.2 as structure type 18 (the key and signature must be ML-DSA-65), then parsing, then `wrong_account`, then `not_yet_valid`, as in section 9.1. The lookup needs the signer key id before the envelope is verified. A verifier SHOULD first check the structure type in the header and refuse another type with `wrong_structure_type`, so the order of storage section 6.2 holds. If the signer key id names no device key that the verifier recorded for the account, the verifier refuses the sign-out with `wrong_signer`.
 
 A device that signs out SHOULD send the sign-out to the hub and then delete its device key.
 
@@ -305,9 +309,10 @@ Why a device key must not revoke other device keys: the person who steals a devi
 
 A revocation or sign-out takes effect at the time the hub records it. Call that time R. The signed at field does not decide it. The hub records a device revocation only after the ownership check of section 9.1. A sign-out needs no such check, because the key it revokes is the key that signed it, which the hub looked up among the account's device keys.
 
-- Requests. From R on, the hub MUST refuse every request signed by the revoked key, including requests signed before R that arrive after it. What decides is the request's acceptance point, the atomic step of section 11: a request is accepted only if that step happens before the hub records the revocation.
+- Requests. From R on, the hub MUST refuse every request signed by the revoked key, including requests signed before R that arrive after it. What decides is the request's acceptance point, the atomic step of section 11, or of section 10.8 for an enrolment request: a request is accepted only if that step happens before the hub records the revocation.
 - Manifests. Storage section 12 states that a manifest signed by a device key revoked at R stays valid only if the hub recorded receiving the manifest before R. R is the time defined here.
 - Certificates. Once it has recorded the revocation, the hub never certifies the key id again, for any account.
+- Later revocations. The first revocation or sign-out the hub records for a key decides R. A later one for the same key, of either kind, changes nothing: R stays, and the hub need not record it.
 
 Why the receipt time and not the signed time: the signed time comes from the signer's clock, and the signer can choose it. A thief who signs out a stolen device with a signed time far in the past would otherwise invalidate every manifest the owner posted from that device. The hub's receipt time cannot be moved back by the signer. The cost: an owner who learns of a theft late cannot use a revocation to invalidate what the thief posted in between. The owner deletes those posts through the hub instead.
 
@@ -373,7 +378,9 @@ The signature is ML-DSA-65 over the canonical form, with the context `whitespace
 
 Method. The method token from the request line, as sent. It MUST be 1 to 16 bytes, each an ASCII capital letter `A` to `Z`. HTTP methods are case-sensitive, and the standard ones are upper case. Other methods are refused.
 
-Path. The request target from the start up to the first `?`, or to its end if there is no `?`, exactly as sent: not decoded, not normalised, with no dot segments removed. It MUST start with `/` and be at most 2048 bytes, and every byte MUST be in the range `!` to `~` (0x21 to 0x7e) and not `?` or `#`. A proxy that rewrites the path breaks the signature. That fails safe: the request is refused, never misread.
+Path. A signed request uses a request target in origin form (RFC 9112 section 3.2.1): a path that starts with `/`, then optionally `?` and the query. In HTTP/2 and HTTP/3 the request target is the `:path` pseudo-header. The path is the request target from the start up to the first `?`, or to its end if there is no `?`, exactly as sent: not decoded, not normalised, with no dot segments removed. It MUST start with `/` and be at most 2048 bytes, and every byte MUST be in the range `!` to `~` (0x21 to 0x7e) and not `?` or `#`. A request target in absolute form, such as `http://hub.example/path`, in authority form or in asterisk form therefore fails with `malformed`: taken this way, its path does not start with `/`. A server whose HTTP parser splits an absolute-form target into a scheme, an authority and a path MUST put the scheme and the authority back in front of the path, or refuse the request, before it builds the canonical form. A proxy that rewrites the path breaks the signature. That fails safe: the request is refused, never misread.
+
+Fragments. A request target never contains a fragment: the grammar of RFC 9112 has no `#` in it, and a client MUST NOT send one. A server that sees a `#` in the request target refuses the request with `malformed`, by the rules for the path and the query. Many HTTP parsers instead drop a `#` and every byte after it before the server sees the target, and the server then cannot tell that there was one. Such a server MAY verify the target that remains, provided that it also routes by that target and reads the query from it, as section 10.6 requires anyway. This is as safe as refusing. The verifier and the handler see the same bytes, so the server acts on exactly the request the signature covers, and the dropped bytes can change nothing it does. An attacker who appends a fragment gains nothing: the request means what it meant without it, or fails verification because the signed query held bytes the server never received.
 
 Body. An empty body and a request without a body both hash as BLAKE3 of zero bytes.
 
@@ -437,16 +444,16 @@ The parser accepts both ML-DSA tags, like the envelope parser.
 
 ### 10.6 Verifying a request
 
-After parsing, the server looks up the device key by the account and the key id from the block. It uses only a key that a verified certificate of the account's current root key covers and that is not revoked (sections 8 and 9). If it finds none, it refuses the request with `wrong_signer`: the block names a key that does not act for the account. Then it MUST perform these checks in this order:
+After parsing, the server looks up the device key by the account and the key id from the block. It uses only a key that a verified certificate of the account's current root key covers and that is not revoked (sections 8 and 9). If it finds none, it refuses the request with `wrong_signer`: the block names a key that does not act for the account. A key of another account is not found by this lookup, so a server that looks up keys this way refuses such a request with `wrong_signer` and never reaches step 3. An enrolment request takes the key from the certificate it carries instead, see section 10.8. Then the server MUST perform these checks in this order:
 
 1. The device key or the signature is not ML-DSA-65: `unsupported_algorithm`.
 2. The key id in the block is not the key id of the device key: `wrong_signer`.
 3. The account in the block is not the account of the device key: `wrong_account`.
-4. Build the canonical form from its own audience, the block's account, key id, time and nonce, the method, path and query of the request as received, and the BLAKE3 hash of the body as received. The method, path and query rules of sections 10.3 and 10.4 give `malformed` or `over_limit`.
+4. Build the canonical form from its own audience, the block's account, key id, time and nonce, the method, path and query of the request as received, and the BLAKE3 hash of the body as received. The request target as received is the target as sent, or that target without a fragment if the server's HTTP parser dropped one (section 10.3). The method, path and query rules of sections 10.3 and 10.4 give `malformed` or `over_limit`.
 5. ML-DSA-65 verification of the canonical form with the device key and the request context fails: `bad_signature`.
 6. Time more than 300 seconds after the server's current time: `not_yet_valid`.
 7. Server's current time more than 300 seconds after the time: `expired`.
-8. The atomic step of section 11, which checks the replay clock, checks again that the key still acts for the account, and records the nonce: `expired`, `wrong_signer` or `replayed`.
+8. For an enrolment request, perform the atomic step of section 10.8. For every other signed request, perform the atomic step of section 11, which checks the replay clock, checks again that the key still acts for the account, and records the nonce, or refuses with `expired`, `wrong_signer` or `replayed`.
 
 A changed method, path, query, body, time, nonce, account or audience fails at step 5, a changed key id at step 2 or 5.
 
@@ -465,7 +472,36 @@ What the server may conclude from a request that passed every step: the holder o
 
 - Build the request, then sign it with the time from its clock and a new nonce from a secure random source. Never reuse a nonce.
 - Sign the path and query bytes it will actually send. A client library that re-encodes the query after signing is harmless as long as the decoded pairs stay the same.
-- After any failure, sign again with a new nonce before it retries. A retried request with the same nonce is refused as a replay if the first copy reached the server.
+- After any failure, sign again with a new nonce before it retries. A server records a nonce only when it accepts a request in the atomic step of section 11, or of section 10.8 for an enrolment request. A copy with the same nonce is refused with `replayed` when it passes the earlier checks and finds its nonce recorded. A copy whose first copy failed before that step, for example with `bad_signature`, finds no record.
+- Sign the request that brings the certificate of a new device key with that new key, for the account the certificate names (section 10.8).
+
+### 10.8 Enrolment requests
+
+A request that asks the hub to record a device certificate, when it creates an account or later, is an enrolment request. The hub has no record of the device key yet, so the key lookup at the start of section 10.6 would find nothing. Instead, an enrolment request MUST be signed by the device key that its certificate certifies, for the account the certificate names: the block's key id is the key id of that device key, and the block's account is the certificate's account.
+
+The hub checks an enrolment request in this order:
+
+1. Parse the signature header (section 10.5).
+2. Verify the certificate (section 8) for the account the request names, with that account's root key. When the hub creates an account, that is the root key the reservation holds (section 5.1).
+3. Perform steps 1 to 7 of section 10.6, with the device key from the certificate in place of a key the hub looked up. A block that names another key fails with `wrong_signer` at step 2 of section 10.6, a block that names another account with `wrong_account` at step 3.
+4. Perform the atomic step below.
+
+The atomic step depends on whether the hub has a record of the device key:
+
+- No record. In one atomic step, the hub records the device key and its certificate, reads the replay clock, refuses the request with `expired` if the replay clock is after the request's time plus 300 seconds, and creates the request's replay record. If it refuses the request, for this or any other reason, the request leaves nothing behind: no account, no certificate, no record of the device key and no replay record. The replay clock reading it used stays stored, as section 11 requires for every reading the server acts on. So a key has no replay records before the hub records it, and the request that enrols a key is the first request of that key the hub accepts.
+- A record for another account, or a recorded revocation: the hub refuses the request (section 6).
+- A record for this account and no revocation: the request is a retry. In the same atomic step as this check of the record, the hub reads the replay clock, checks it and records the nonce, as steps 1, 2 and 4 of section 11 say, and keeps the certificate it recorded first. The check of the record takes the place of step 3 of section 11, and it comes before the reading of the replay clock.
+
+Retries. A client that got no answer signs the enrolment again with a new nonce and sends it again, as section 10.7 says for every request. If the first copy was recorded, the retry is accepted under the key's replay records. Once the first copy was recorded, a copy of it, like a retry that was signed again, goes through the same checks in the same order. From step 6 of section 10.6 on, these are the checks that can refuse it, and the first that fails decides the answer:
+
+1. The system time checks, steps 6 and 7 of section 10.6. A request whose time is more than 300 seconds after the hub's system time fails with `not_yet_valid`. For a copy that was accepted before, this can happen only if the system time was set back. A request fails with `expired` if the hub's system time is more than 300 seconds after its time, that is, after the end of its time window (section 13).
+2. The record of the device key, in the atomic step above. If a revocation of the key is recorded, the hub refuses the request because the key is revoked (section 6). It does so before it reads the replay clock. So a copy for a revoked key gets this answer also when the replay clock is past the copy's time window, which can happen when the hub's system time was set back. The hub may delete the replay records of a revoked key at once, and this check is what refuses copies after that.
+3. The replay clock check, step 2 of section 11. A copy fails with `expired` if the replay clock is after its time plus 300 seconds, whether or not its replay record is still stored.
+4. The nonce check, step 4 of section 11. A copy that passed the checks before finds its record and is refused with `replayed`: for a key that is not revoked, the hub deletes a record only once the replay clock is past the record's expiry, which is also the end of the window. A retry that was signed again carries a new nonce, finds no record and is accepted.
+
+What the signature adds. The certificate shows that the holder of the root key wants the device key to act for the account. The request signature shows that the holder of the device key wants the same, for this account and this certificate, since it covers the account, the path and the body. Section 8 says why the hub needs both.
+
+What an attacker on the path can still do. It can drop or delay an enrolment, so the device is not certified until the app tries again. It can deliver a captured enrolment before the app's own copy arrives. That records the certificate the app meant to record, and the app's copy fails as a replay, as section 4 says for every request. It cannot make the hub record the device key for any other account, and it cannot use the signature for any other request.
 
 ## 11. Replay protection
 
@@ -475,7 +511,7 @@ A server keeps a replay record for each request it accepted, keyed by the pair o
 
 A server also keeps a replay clock. The replay clock is the larger of the system time and the largest replay clock value the server has stored durably. Before the server acts on a replay clock reading, it stores that reading durably. So the replay clock never goes back, whatever the system time does, also across restarts. A server that runs as several processes shares one replay clock and one set of records, for example in the database.
 
-After step 7 of section 10.6 and before it acts on the request in any way, the server MUST, in one atomic step:
+This atomic step is for every signed request except an enrolment request. An enrolment request takes the atomic step of section 10.8, which checks the record of the device key first, before it reads the replay clock, and then treats the clock and the nonce as steps 1, 2 and 4 here do. After step 7 of section 10.6 and before it acts on the request in any way, the server MUST, in one atomic step:
 
 1. Read the replay clock.
 2. If the replay clock is after the request's time plus 300 seconds, refuse the request with `expired`.
@@ -484,11 +520,17 @@ After step 7 of section 10.6 and before it acts on the request in any way, the s
 
 The check of the clock, the check of the key, the check for a record and the creation MUST be one atomic decision. Nothing else that touches the same key may happen between the clock reading and the creation of the record: no recording of a revocation, and no deletion of a replay record of that key. So two copies of one request can never both pass, and a copy that passed the signature check and then waited cannot pass after its record was removed.
 
+A device key the hub has no record of has no replay records. Its first accepted request is the enrolment request of section 10.8, whose replay record the hub creates in the same atomic step as the key's record.
+
 One way to get this: a transaction first takes a lock on the device key, then reads the replay clock, then does steps 2 to 4. The recording of a revocation and the deletion of that key's replay records take the same lock, and the deletion reads the replay clock after it holds the lock. The order matters. A transaction that reads the replay clock first and waits for the lock afterwards holds a stale reading: the cleanup can delete the original record in between, and the unique key then lets the copy in.
 
-This step is the request's acceptance point. A server that records a revocation or sign-out (section 9.4) MUST order that recording against this step for the same key: every request of the key is either accepted before the revocation is recorded, or sees it in step 3 and is refused. The key lookup at the start of section 10.6 does not give this by itself, because a revocation can be recorded between that lookup and this step.
+This step is the request's acceptance point. A server that records a revocation or sign-out (section 9.4) MUST order that recording against this step for the same key: every request of the key is either accepted before the revocation is recorded, or not accepted at all, as section 9.4 requires. A request that reaches step 3 after the recording is refused there. A request can also be refused before it reaches step 3: by the key lookup of section 10.6, by step 2, or, for an enrolment request, by the check of the record in section 10.8. The key lookup at the start of section 10.6 does not give this by itself, because a revocation can be recorded between that lookup and this step.
 
-A server MUST keep each record until its replay clock is after the record's expiry, and MAY delete it then, in a step that is atomic against the acceptance step for the same key, as above. From then on, every copy of the request fails step 2, because the replay clock never goes back. A record therefore lives at most about 600 seconds of replay clock time: a request may carry a time up to 300 seconds in the future, and stays acceptable until 300 seconds after that time.
+A server MUST keep each record until its replay clock is after the record's expiry, and MAY delete it then, in a step that is atomic against the acceptance step for the same key, as above. From then on, every copy of the request that reaches step 2, or the replay clock check of section 10.8, fails there, because the replay clock never goes back. A copy can be refused before that, for example by a system time check or because its key is revoked.
+
+A server MAY also delete every record of a key once it has recorded a revocation or sign-out of that key, in the same step that records it. A copy of a request of that key can then still be inside its time window, and step 2 lets it through. The check of the key's standing refuses it instead: the key lookup of section 10.6, or step 3 of this step, refuses it with `wrong_signer`. An enrolment request of the key is refused because the key is revoked (section 10.8). Neither refusal creates a record. So the records of a revoked key protect nothing, and deleting them is safe.
+
+Either way, a record lives at most about 600 seconds of replay clock time: a request may carry a time up to 300 seconds in the future, and stays acceptable until 300 seconds after that time.
 
 Why the key includes the key id: nonces are random, so they do not collide by chance. But a network attacker sees nonces in flight. If the key were the nonce alone, a malicious device of any account could send its own request with a nonce it saw, before the honest request arrives, and the honest request would be refused. With the key id in the record key, only the signer's own requests compete for its nonces.
 
@@ -501,8 +543,8 @@ A reference implementation of the per-request part is `VerifiedRequest::check_no
 The directory document will define signed answers. This section states what the hub must keep so that those answers can be built and so that sections 8 to 11 work:
 
 - For each account: its account id, its current root key, and when the hub recorded that root key.
-- For each device key: its certificate envelope, exactly as received, and when the hub recorded it.
-- For each revocation and sign-out: its envelope, exactly as received, and R, the time the hub recorded it.
+- For each device key: its certificate envelope, exactly as received, and when the hub recorded it. The hub records it only together with the enrolment request of section 10.8 that brought it.
+- For each revoked device key: the envelope of the revocation or sign-out that revoked it, exactly as received, and R, the time the hub recorded it. Later ones for the same key need not be kept (section 9.4).
 - The replay records and the replay clock of section 11.
 - The receipt time of each manifest, which storage section 12 requires.
 
