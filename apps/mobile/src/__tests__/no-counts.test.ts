@@ -84,7 +84,15 @@ function namesIn(path: string, text: string): Found[] {
     // `{ likeCount: 3 }` and `{ likes }` in an object literal. `typeof` can
     // make a props type of one, and a JSX spread passes it on.
     if (ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) add(node.name);
-    if (ts.isMethodDeclaration(node) && ts.isObjectLiteralExpression(node.parent)) add(node.name);
+    // Methods, getters and setters, in an object literal, a class or a type.
+    // A spread reads `{ get likeCount() { return 3; } }` like a plain field.
+    if (
+      ts.isMethodDeclaration(node) ||
+      ts.isMethodSignature(node) ||
+      ts.isGetAccessorDeclaration(node) ||
+      ts.isSetAccessorDeclaration(node)
+    )
+      add(node.name);
     // `props.likeCount = 3` or `props["likeCount"] = 3` adds a property.
     if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
       const target = node.left;
@@ -196,6 +204,18 @@ describe("no counts in feed types or component props", () => {
     ["a property set by assignment", "props.likes = 3;", "likes"],
     ["a property set by a string index", 'props["reposts"] = 3;', "reposts"],
     ["a method in an object literal", "const card = { score() { return 3; } };", "score"],
+    [
+      "a getter passed through a spread",
+      "const props = { get likeCount() { return 3; } };\nconst card = <Card {...props} />;",
+      "likeCount",
+    ],
+    [
+      "a setter in an object literal",
+      "const props = { set reposts(value: number) {} };",
+      "reposts",
+    ],
+    ["a getter in a class", "class Model { get followers() { return 3; } }", "followers"],
+    ["a method in an interface", "interface Props { views(): number }", "views"],
   ])("catches a count in %s", (_, source, name) => {
     const found = countNamesIn(namesIn("fixture.tsx", source));
     expect(found.map((entry) => entry.replace(/:\d+:/, ":"))).toEqual([`fixture.tsx: ${name}`]);

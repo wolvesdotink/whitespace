@@ -110,6 +110,22 @@ describe("tab panels on the web", () => {
     },
   );
 
+  it("makes the selected panel a focus stop and leaves the others inert", async () => {
+    await renderApp();
+    // Explore holds text only, so the panel is all a keyboard user can reach.
+    await act(async () => tab("Explore").click());
+    const panel = document.getElementById(tab("Explore").getAttribute("aria-controls") ?? "");
+    expect(panel?.getAttribute("tabindex")).toBe("0");
+    expect(panel?.querySelector('a[href], button, input, [role="button"]')).toBeNull();
+    await act(async () => panel?.focus());
+    expect(document.activeElement).toBe(panel);
+
+    // The panel of the tab that was open before is out of the focus order.
+    const before = document.getElementById(tab("Home").getAttribute("aria-controls") ?? "");
+    expect(before).not.toBeNull();
+    expect(before !== null && hidden(before)).toBe(true);
+  });
+
   it("names no panel for a tab whose screen has not loaded", async () => {
     await renderApp();
     expect(tabs().map((t) => t.hasAttribute("aria-controls"))).toEqual([

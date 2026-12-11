@@ -11,7 +11,9 @@ import { panelIdOf, TABS, tabIdOf } from "../../navigation/tabs";
  *
  * On the web each screen sits in a tab panel that its tab controls. The
  * navigator still loads a screen the first time its tab opens, and its panel
- * comes with it. Native platforms get no wrapper.
+ * comes with it. The panel is a focus stop, so a keyboard user gets from the
+ * tab bar to a screen that holds nothing else to focus. Native platforms get
+ * no wrapper.
  */
 export default function TabsLayout() {
   const intl = useIntl();
@@ -38,6 +40,7 @@ function TabPanel({ route, children }: { route: { name: string }; children: Reac
       role="tabpanel"
       id={panelIdOf(route.name)}
       aria-labelledby={tabIdOf(route.name)}
+      tabIndex={0}
       style={{ flex: 1 }}
     >
       {children}
