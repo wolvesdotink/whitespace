@@ -22,7 +22,7 @@ The look is restraint: few surfaces, each with one job, a lot of calm space, and
 
 ## Use it
 
-Wrap the app in `ThemeProvider` and pass the layout direction of the locale the app shows. The provider follows the device's light or dark setting and loads the typeface. It renders at once: text uses the system font until the typeface has loaded, and keeps it if loading fails.
+Wrap the app in `ThemeProvider` and pass the layout direction of the locale the app shows. The provider follows the device's light or dark setting and loads the typeface. It renders at once with the system font while the typeface loads. The app sets `lockFont` as the opening lifts so a late font cannot move visible text.
 
 ```tsx
 <ThemeProvider direction={direction}>
@@ -87,7 +87,7 @@ The script accepts only SVG files of the shape coolicons uses now: a 24 by 24 gr
 
 ## Logo
 
-`Logo` takes a width in points and derives its height from the view box of the mark, which is 796 by 198. Use `logoSize.header` (44 pt) at the top of the home screen: the mark is a quiet signature there, about as heavy as a line of label text. It fills the open ring with the surface foreground unless you pass a `color` token. Pass a translated `label` for a standalone mark. Without one it stays decorative. The component, `assets/logo.svg` and `assets/icon.svg` share one path. The app icon draws the ring at 60 % of its width, so it sits in the icon's mask with room around it. Expo uses a 1024 px export of the icon in `apps/mobile/icon.png`.
+`Logo` takes a width in points and derives its height from the view box of the mark, which is 796 by 198. Only the opening shows it. Leave off the label so the mark stays decorative. The component, `assets/logo.svg` and `assets/icon.svg` share one path. The app icon draws the ring at 60 % of its width, so it sits in the icon's mask with room around it. Expo uses a 1024 px export of the icon in `apps/mobile/icon.png`.
 
 To make `apps/mobile/icon.png` again after a change to `assets/icon.svg`, render the SVG with headless Google Chrome. Chrome is not a dependency of the repository; Chrome 157 gives the committed file pixel for pixel. Run this from the repository root:
 
@@ -97,6 +97,27 @@ google-chrome --headless --hide-scrollbars --force-device-scale-factor=1 \
 ```
 
 The SVG is 1024 by 1024 and fills its whole box, so the window size sets the export size and no margin or transparency appears. Chrome compresses the PNG its own way, so the bytes can differ between versions while the pixels stay the same. Compare the pixels, not the file hash.
+
+## Opening
+
+The ring spreads like a ripple and turns six degrees to level out. Both ends settle together around a fixed centre. The frame stays `#0E0E0D` and the ring stays `#F4F1EB` in both themes. Home starts with stories.
+
+The root mounts navigation, the tabs and the first screen immediately. It reads the motion preference once and hands the launch screen to `Opening` at first layout. The overlay ignores touches and screen readers. A touch dismisses it without claiming the gesture. Backgrounding ends it too. Route changes and resume never start it again.
+
+At full length, the mark grows from 144 to about 173 pt over 400 ms. It fades from 240 to 400 ms. The frame fades from 310 to 640 ms. Only opacity and transforms change, through native `Animated` or the Web Animations API. The root budgets 850 ms from bundle start on native or the end of HTML parsing on web. The opening scales down to fit. With less than 260 ms left or reduced motion on, the ring stays still and the fade takes at most 150 ms. With less than 60 ms left the overlay lifts immediately. Nothing waits on fonts or data. If Hanken Grotesk misses the reveal, the system face stays for this session.
+
+Expo centres a transparent 144 pt square on the iOS launch storyboard. On Android the plugin centres the same square in a 288 dp canvas, inside the 192 dp safe circle for a system icon without a background. Android controls the system splash. The PNG stays still until the app takes over. The web template places the same PNG at 144 CSS pixels over the root while JavaScript loads. Check the handoff in release builds on both native platforms.
+
+To render the transparent square at four times its display size, run from the repository root with Google Chrome. The SVG view box centres the path in the square.
+
+```sh
+ring=$(mktemp --suffix=.svg)
+sed 's/currentColor/#F4F1EB/' assets/logo.svg > "$ring"
+google-chrome --headless --hide-scrollbars --default-background-color=00000000 \
+  --force-device-scale-factor=1 --window-size=576,576 \
+  --screenshot="$PWD/apps/mobile/public/splash.png" "file://$ring"
+rm "$ring"
+```
 
 ## Primitives
 

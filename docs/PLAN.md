@@ -280,6 +280,10 @@ Payments run on Stripe Connect with separate charges and transfers. Stripe handl
 
 Taken from the two references: near-black frame, warm off-white panels, corner radii of 28 to 36px, one grotesk typeface, monochrome UI, translucent pills over full-bleed photos. The UI has no colour of its own, so the content supplies it.
 
+The logo appears only at startup. Nature and equality guide one gesture. The open ring widens like a ripple and settles into a level horizon. Both ends move together around a fixed centre. The frame stays near black in both themes.
+
+Show the same centred mark from launch through the first app frame. Mount the screen and tabs underneath immediately. Aim for fully visible content within 600 to 900 ms of JavaScript starting. Shorten or skip the opening as startup uses that time. A touch ends it and reaches the screen. Never replay it on resume or navigation. Use only opacity and transforms on the native driver or browser compositor. With reduced motion, keep the mark still and fade within 150 ms.
+
 Rules that make it work with real uploads:
 
 - The composer crops to a fixed set of aspect ratios.
