@@ -358,3 +358,46 @@ async fn a_fence_excludes_every_other_holder_of_its_generation() {
     assert!(backend.create(other, fence).await.is_err());
     assert!(backend.list().await.unwrap().is_empty());
 }
+
+#[test]
+fn a_fence_stays_held_until_a_dropped_creation_ran() {
+    // One blocking thread, which the test keeps busy, so the job of the
+    // creation waits in the queue while its future is dropped.
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .max_blocking_threads(1)
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let (dir, backend) = backend().await;
+        let (busy_tx, busy_rx) = std::sync::mpsc::channel::<()>();
+        let busy = tokio::task::spawn_blocking(move || busy_rx.recv().unwrap());
+
+        let generation = GenerationId::random().unwrap();
+        let fence = backend.fence(generation).await.unwrap();
+        // A timeout of zero polls the creation once, which queues its job,
+        // and then drops the future.
+        let dropped =
+            tokio::time::timeout(std::time::Duration::ZERO, backend.create(generation, fence));
+        assert!(dropped.await.is_err(), "the creation ran at once");
+        // The queued job owns the fence.
+        let again = tokio::time::timeout(std::time::Duration::ZERO, backend.fence(generation));
+        assert!(
+            again.await.is_err(),
+            "the fence was free before the job ran"
+        );
+
+        busy_tx.send(()).unwrap();
+        busy.await.unwrap();
+        // Once the job ran, the fence is free and the file exists, for a
+        // deletion under the fence to remove.
+        let fence = backend.fence(generation).await.unwrap();
+        let staged = dir
+            .path()
+            .join("staging")
+            .join(format!("{generation}.part"));
+        assert!(staged.exists());
+        backend.delete(generation, fence).await.unwrap();
+        assert!(!staged.exists());
+    });
+}
