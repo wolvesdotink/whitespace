@@ -321,13 +321,14 @@ impl Dispatcher {
     /// Dropping it instead would waste an attempt of each claimed pair and
     /// hold its lease until it expires.
     ///
-    /// After cancellation the dispatcher claims nothing new, lets the
+    /// Cancellation prevents the next round. The dispatcher lets the
     /// handlers of the current batch finish (each bounded by
     /// `handler_timeout`), records their results and returns. When idle it
-    /// returns at once. If the database answers, shutdown takes at most one
-    /// claim query (with the query before it that marks exhausted
-    /// deliveries dead) plus `handler_timeout`, plus the writes that record
-    /// the results.
+    /// returns at once. If the database answers and every handler yields to
+    /// cancellation promptly, shutdown takes at most one claim query (with
+    /// the query before it that marks exhausted deliveries dead) plus
+    /// `handler_timeout`, plus the writes that record the results. A
+    /// handler that blocks its thread delays shutdown until it returns.
     ///
     /// Database errors are logged and retried after `poll_interval`; they
     /// never end the loop.
