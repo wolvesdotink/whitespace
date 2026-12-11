@@ -16,15 +16,46 @@ use crate::{
 /// The post payload version this crate reads and writes.
 pub const POST_VERSION: u8 = 1;
 
-/// The language of a post's text: a BCP 47 language tag in lowercase.
+/// The language of a post's text: a well-formed language tag of RFC 5646
+/// (BCP 47), in lowercase.
 ///
-/// The rule is syntax only: 2 to 35 bytes, subtags of 1 to 8 ASCII
-/// lowercase letters or digits separated by single hyphens, and a first
-/// subtag of 2 or 3 letters. BCP 47 tags are not case-sensitive, so the
-/// lowercase form gives each tag one encoding. Whether a tag is registered
-/// is not checked.
+/// The rule is the syntax of RFC 5646, section 2.1: a `langtag` with its
+/// language, extended language, script, region, variant, extension and
+/// private use subtags, a private use tag such as `x-example`, or one of
+/// the grandfathered tags the RFC lists. At most
+/// [`MAX_LANGUAGE_TAG_LEN`] bytes. Language tags are not case-sensitive,
+/// so the lowercase form gives each tag one encoding.
+///
+/// Not checked: whether the subtags are registered, and the two rules of
+/// RFC 5646 section 2.2.9 that make a well-formed tag invalid, a variant
+/// or an extension singleton that appears twice. They are validity rules,
+/// not well-formedness.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct LanguageTag(Box<str>);
+
+/// The irregular grandfathered tags of RFC 5646, section 2.1, in
+/// lowercase. They do not follow the `langtag` syntax. The regular
+/// grandfathered tags, such as `zh-min-nan`, do, so the syntax accepts
+/// them anyway.
+const IRREGULAR_TAGS: [&str; 17] = [
+    "en-gb-oed",
+    "i-ami",
+    "i-bnn",
+    "i-default",
+    "i-enochian",
+    "i-hak",
+    "i-klingon",
+    "i-lux",
+    "i-mingo",
+    "i-navajo",
+    "i-pwn",
+    "i-tao",
+    "i-tay",
+    "i-tsu",
+    "sgn-be-fr",
+    "sgn-be-nl",
+    "sgn-ch-de",
+];
 
 impl LanguageTag {
     /// Parses a language tag.
@@ -32,22 +63,13 @@ impl LanguageTag {
     /// # Errors
     ///
     /// [`Error::OverLimit`] for more than [`MAX_LANGUAGE_TAG_LEN`] bytes,
-    /// and [`Error::Malformed`] for anything else that breaks the rule.
+    /// and [`Error::Malformed`] for anything else that breaks the rule,
+    /// including the empty string and capital letters.
     pub fn parse(tag: &str) -> Result<Self, Error> {
         if tag.len() > MAX_LANGUAGE_TAG_LEN {
             return Err(Error::OverLimit);
         }
-        let mut subtags = tag.split('-');
-        let first = subtags.next().unwrap_or_default();
-        let valid_first =
-            (2..=3).contains(&first.len()) && first.bytes().all(|b| b.is_ascii_lowercase());
-        let valid_rest = subtags.all(|subtag| {
-            (1..=8).contains(&subtag.len())
-                && subtag
-                    .bytes()
-                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
-        });
-        if !(valid_first && valid_rest) {
+        if !(IRREGULAR_TAGS.contains(&tag) || is_well_formed(tag)) {
             return Err(Error::Malformed);
         }
         Ok(Self(tag.into()))
@@ -57,6 +79,84 @@ impl LanguageTag {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+}
+
+/// Whether `tag` follows the `langtag` or `privateuse` production of RFC
+/// 5646, section 2.1, in lowercase:
+///
+/// ```text
+/// langtag    = language ["-" script] ["-" region] *("-" variant)
+///              *("-" extension) ["-" privateuse]
+/// language   = 2*3ALPHA ["-" extlang] / 4ALPHA / 5*8ALPHA
+/// extlang    = 3ALPHA *2("-" 3ALPHA)
+/// script     = 4ALPHA
+/// region     = 2ALPHA / 3DIGIT
+/// variant    = 5*8alphanum / (DIGIT 3alphanum)
+/// extension  = singleton 1*("-" (2*8alphanum))
+/// privateuse = "x" 1*("-" (1*8alphanum))
+/// ```
+///
+/// Each production can be told from the next one by its length and the
+/// kind of its first character, so one pass from the left decides.
+fn is_well_formed(tag: &str) -> bool {
+    let alpha = |s: &str| s.bytes().all(|b| b.is_ascii_lowercase());
+    let digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
+    let subtags: Vec<&str> = tag.split('-').collect();
+    let subtags_ok = subtags.iter().all(|s| {
+        (1..=8).contains(&s.len())
+            && s.bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+    });
+    if !subtags_ok {
+        return false;
+    }
+    // Every subtag after "x" is a private use subtag of 1 to 8
+    // characters, which every subtag already is. At least one must follow.
+    let private_use = |rest: &[&str]| !rest.is_empty();
+    let n = subtags.len();
+    if subtags[0] == "x" {
+        return private_use(&subtags[1..]);
+    }
+    let language = subtags[0];
+    if !(language.len() >= 2 && alpha(language)) {
+        return false;
+    }
+    let mut i = 1;
+    if language.len() <= 3 {
+        let mut extlangs = 0;
+        while extlangs < 3 && i < n && subtags[i].len() == 3 && alpha(subtags[i]) {
+            extlangs += 1;
+            i += 1;
+        }
+    }
+    if i < n && subtags[i].len() == 4 && alpha(subtags[i]) {
+        i += 1;
+    }
+    if i < n
+        && ((subtags[i].len() == 2 && alpha(subtags[i]))
+            || (subtags[i].len() == 3 && digits(subtags[i])))
+    {
+        i += 1;
+    }
+    let is_variant =
+        |s: &str| (5..=8).contains(&s.len()) || (s.len() == 4 && s.as_bytes()[0].is_ascii_digit());
+    while i < n && is_variant(subtags[i]) {
+        i += 1;
+    }
+    while i < n && subtags[i].len() == 1 && subtags[i] != "x" {
+        i += 1;
+        let first = i;
+        while i < n && subtags[i].len() >= 2 {
+            i += 1;
+        }
+        if i == first {
+            return false;
+        }
+    }
+    if i < n && subtags[i] == "x" {
+        return private_use(&subtags[i + 1..]);
+    }
+    i == n
 }
 
 /// A post: an ordered list of typed blocks, signed by one device key of
@@ -414,6 +514,33 @@ mod tests {
             "sr-latn",
             "es-419",
             "en-a-bbb-x-a",
+            // Extended language subtags, up to three.
+            "zh-yue",
+            "zh-yue-hk",
+            "ar-aao-abh-abv",
+            // A language of 4 and of 5 to 8 letters.
+            "abcd",
+            "english",
+            // Variants: 5 to 8 characters, or a digit and 3 more.
+            "de-ch-1901",
+            "sl-rozaj-biske",
+            "de-1996",
+            // Extensions, private use and private use alone.
+            "en-u-ca-gregory",
+            "en-a-bbb-b-cc",
+            "x-example",
+            "x-a-b",
+            "en-x-private",
+            // Grandfathered tags, regular and irregular.
+            "zh-min-nan",
+            "art-lojban",
+            "i-klingon",
+            "en-gb-oed",
+            "sgn-ch-de",
+            // A duplicate variant or singleton is well-formed. RFC 5646
+            // section 2.2.9 makes it invalid, which is not checked.
+            "de-1996-1996",
+            "en-a-bbb-a-ccc",
         ] {
             assert_eq!(
                 LanguageTag::parse(tag).map(|t| t.0),
@@ -424,7 +551,6 @@ mod tests {
         for tag in [
             "",
             "e",
-            "english",
             "EN",
             "en-",
             "-en",
@@ -432,11 +558,39 @@ mod tests {
             "en_us",
             "en-abcdefghi",
             "1a",
+            // A singleton without a subtag, and with a one-letter one.
+            "en-u",
+            "en-a-b",
+            "en-a-bbb-u",
+            // Private use without a subtag.
+            "x",
+            "en-x",
+            // Four extended language subtags, or one after a 4-letter
+            // language.
+            "ar-aao-abh-abv-abw",
+            "abcd-aao",
+            // Two scripts, two regions, a variant before a region.
+            "sr-latn-cyrl",
+            "de-de-ch",
+            "de-1996-ch",
+            // A single letter language other than x and i.
+            "a-bc",
+            "i-foo",
+            "i",
+            // A digit region of 2, a 4-character variant starting with a
+            // letter.
+            "en-12",
+            "de-a996",
         ] {
             assert_eq!(LanguageTag::parse(tag), Err(Error::Malformed), "{tag}");
         }
         let long = format!("en{}", "-abcdefgh".repeat(4));
         assert_eq!(long.len(), 38);
+        assert_eq!(LanguageTag::parse(&long), Err(Error::OverLimit));
+        let at_limit = format!("en-{}-abcde", "abcdefgh-".repeat(2) + "abcdefgh");
+        assert_eq!(at_limit.len(), MAX_LANGUAGE_TAG_LEN);
+        assert!(LanguageTag::parse(&at_limit).is_ok());
+        let long = format!("{at_limit}f");
         assert_eq!(LanguageTag::parse(&long), Err(Error::OverLimit));
     }
 

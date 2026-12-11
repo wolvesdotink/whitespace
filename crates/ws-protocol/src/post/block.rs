@@ -467,11 +467,31 @@ mod tests {
             decode(&[0, 1, 0, 0, 0, 5, 0, 1, b'x', 0, 0]),
             Err(Error::Malformed)
         );
-        // A critical extension does not excuse a broken extension list.
+        // A critical extension does not excuse a broken extension list:
+        // nine complete extensions, ascending, the first critical.
+        let nine = |types: &[u16]| {
+            let mut body = vec![0, 1, b'x', types.len() as u8];
+            for kind in types {
+                body.extend(kind.to_be_bytes());
+                body.extend([0, 0]);
+            }
+            let mut block = vec![0, 1];
+            block.extend((body.len() as u32).to_be_bytes());
+            block.extend(body);
+            block
+        };
         assert_eq!(
-            decode(&[0, 1, 0, 0, 0, 7, 0, 1, b'x', 9, 0, 2, 0]),
+            decode(&nine(&[2, 3, 5, 7, 9, 11, 13, 15, 17])),
             Err(Error::OverLimit)
         );
+        assert!(matches!(
+            decode(&nine(&[2, 3, 5, 7, 9, 11, 13, 15])),
+            Ok(Block::Unsupported(_))
+        ));
+        // Complete extensions, duplicate or descending.
+        assert_eq!(decode(&nine(&[5, 5])), Err(Error::Malformed));
+        assert_eq!(decode(&nine(&[7, 5])), Err(Error::Malformed));
+        assert!(matches!(decode(&nine(&[5, 7])), Ok(Block::Text(_))));
         // Aspect ratio 0 and an unknown hash algorithm.
         let mut bytes = vec![0, 2, 0, 0, 0, 37];
         bytes.extend(ContentId::of(b"p").to_bytes());

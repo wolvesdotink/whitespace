@@ -3,8 +3,9 @@
 //!
 //! # Format rule
 //!
-//! Text is UTF-8. It holds no control character other than LF (U+000A)
-//! and no bidirectional control. The list of refused code points is fixed
+//! Text is UTF-8. It holds no control character other than LF (U+000A),
+//! no bidirectional control, and neither U+2028 LINE SEPARATOR nor U+2029
+//! PARAGRAPH SEPARATOR, so LF is its only line break. The list of refused code points is fixed
 //! here, not taken from a Unicode property, so the rule never changes with
 //! a Unicode version: a reader built today accepts every text a later hub
 //! accepts. See [`is_refused_code_point`].
@@ -16,13 +17,13 @@
 //! Unicode version: normalisation, grapheme clusters and the character
 //! properties grow with every version. In this order:
 //!
-//! 1. Characters: the rule for bios of profiles, with LF allowed. Refused
-//!    are other white space, blanks, default-ignorable and format
+//! 1. Characters: the rule for bios of profiles, with LF, U+00A0 and
+//!    U+202F allowed. Refused are other white space, blanks, default-ignorable and format
 //!    characters outside the contexts that scripts and emoji need, and
 //!    tag characters outside subdivision flags. See [`Scan`].
 //! 2. Normalisation: the text is in NFC. The hub cannot normalise a signed
 //!    text, so the composer normalises before it signs.
-//! 3. Form: no space or LF at either end, and at most
+//! 3. Form: no U+0020, U+00A0, U+202F or LF at either end, and at most
 //!    [`MAX_LINE_BREAKS_IN_A_ROW`] LF in a row.
 //! 4. Clusters: no grapheme cluster has more than [`MAX_CLUSTER_CHARS`]
 //!    code points.
@@ -54,13 +55,16 @@ use crate::{
 };
 
 /// Whether the format rule refuses `c` in the text of a post: a control
-/// character other than LF, or a bidirectional control.
+/// character other than LF, a bidirectional control, or one of the two
+/// separators U+2028 and U+2029.
 ///
 /// The list is fixed: U+0000 to U+0009, U+000B to U+001F, U+007F to
-/// U+009F, U+061C, U+200E, U+200F, U+202A to U+202E and U+2066 to U+2069.
+/// U+009F, U+061C, U+200E, U+200F, U+2028 to U+202E and U+2066 to U+2069.
 /// The controls (general category `Cc`) never change by the Unicode
-/// stability policy, and the twelve bidirectional controls are the
-/// characters with the property `Bidi_Control`.
+/// stability policy, the twelve bidirectional controls are the
+/// characters with the property `Bidi_Control`, and the two separators
+/// are listed by value. With these refused, LF is the only character of
+/// a text that ends a bidi paragraph.
 pub const fn is_refused_code_point(c: char) -> bool {
     matches!(
         c,
@@ -70,10 +74,14 @@ pub const fn is_refused_code_point(c: char) -> bool {
             | '\u{061C}'
             | '\u{200E}'
             | '\u{200F}'
-            | '\u{202A}'..='\u{202E}'
+            | '\u{2028}'..='\u{202E}'
             | '\u{2066}'..='\u{2069}'
     )
 }
+
+/// The spaces the publish rule allows: U+0020 SPACE, U+00A0 NO-BREAK
+/// SPACE and U+202F NARROW NO-BREAK SPACE. None may start or end a text.
+const SPACES: [char; 3] = [' ', '\u{00A0}', '\u{202F}'];
 
 /// Reads text by the format rule: valid UTF-8, at most [`MAX_TEXT_LEN`]
 /// bytes, no refused code point. Returns [`Error::Malformed`] otherwise,
@@ -108,7 +116,8 @@ pub(crate) fn check_publishable(text: &str) -> Result<usize, PublishCode> {
     if !is_nfc(text) {
         return Err(PublishCode::NotNormalized);
     }
-    if text.starts_with([' ', '\n']) || text.ends_with([' ', '\n']) {
+    let at_an_end = |c: char| c == '\n' || SPACES.contains(&c);
+    if text.starts_with(at_an_end) || text.ends_with(at_an_end) {
         return Err(PublishCode::InvalidFormat);
     }
     let mut run = 0usize;
@@ -293,7 +302,8 @@ impl<'a> Scan<'a> {
             return Some(false);
         }
         match c {
-            ' ' | '\n' => Some(false),
+            '\n' => Some(false),
+            c if SPACES.contains(&c) => Some(false),
             ZWJ => allowed(
                 after_virama
                     || (self.element != Element::None
@@ -376,10 +386,12 @@ mod tests {
             .filter(|&c| {
                 (general_category(c) == GeneralCategory::Control && c != '\n')
                     || CodePointSetData::new::<BidiControl>().contains(c)
+                    || c == '\u{2028}'
+                    || c == '\u{2029}'
             })
             .collect();
         assert_eq!(refused, expected);
-        assert_eq!(refused.len(), 65 - 1 + 12);
+        assert_eq!(refused.len(), 65 - 1 + 12 + 2);
     }
 
     #[test]
@@ -390,6 +402,8 @@ mod tests {
         assert_eq!(read_text(b"tab\there"), Err(Error::Malformed));
         assert_eq!(read_text("\u{202E}abc".as_bytes()), Err(Error::Malformed));
         assert_eq!(read_text("x\u{85}".as_bytes()), Err(Error::Malformed));
+        assert_eq!(read_text("a\u{2028}b".as_bytes()), Err(Error::Malformed));
+        assert_eq!(read_text("a\u{2029}b".as_bytes()), Err(Error::Malformed));
         assert_eq!(read_text(&[0xff]), Err(Error::Malformed));
         // An encoded surrogate and an overlong form are not UTF-8.
         assert_eq!(read_text(&[0xed, 0xa0, 0x80]), Err(Error::Malformed));
@@ -421,6 +435,9 @@ mod tests {
                 1,
             ),
             ("1\u{FE0F}\u{20E3}", 1),
+            // French spacing: no-break spaces inside the guillemets and a
+            // narrow no-break space before the exclamation mark.
+            ("\u{AB}\u{A0}Bonjour\u{202F}!\u{A0}\u{BB}", 13),
         ] {
             assert_eq!(check_publishable(text), Ok(clusters), "{text:?}");
         }
@@ -431,9 +448,9 @@ mod tests {
         use PublishCode::*;
         for (text, code) in [
             ("zero\u{200B}width", InvalidCharacters),
-            ("no\u{00A0}break", InvalidCharacters),
             ("tab\u{3000}space", InvalidCharacters),
-            ("\u{2028}", InvalidCharacters),
+            ("thin\u{2009}space", InvalidCharacters),
+            ("figure\u{2007}space", InvalidCharacters),
             ("soft\u{00AD}hyphen", InvalidCharacters),
             ("lone\u{200D}joiner", InvalidCharacters),
             ("tag\u{E0061}", InvalidCharacters),
@@ -441,6 +458,8 @@ mod tests {
             // U+00E9 decomposed: e and a combining acute accent.
             ("cafe\u{0301}", NotNormalized),
             (" leading", InvalidFormat),
+            ("\u{A0}leading", InvalidFormat),
+            ("trailing\u{202F}", InvalidFormat),
             ("trailing\n", InvalidFormat),
             ("one\n\n\nempty line too many", InvalidFormat),
         ] {

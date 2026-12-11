@@ -248,6 +248,17 @@ fn text_body(text: &[u8], extensions: &[u8]) -> Vec<u8> {
     body
 }
 
+/// An extension list with one empty extension of each type in `types`,
+/// in the order given.
+fn extension_list(types: &[u16]) -> Vec<u8> {
+    let mut list = vec![types.len() as u8];
+    for kind in types {
+        list.extend(kind.to_be_bytes());
+        list.extend([0, 0]);
+    }
+    list
+}
+
 fn text_block(text: &[u8]) -> Vec<u8> {
     raw_block(1, &text_body(text, &[0]))
 }
@@ -612,6 +623,41 @@ fn post_cases() -> Vec<Case> {
             E(OverLimit),
         ),
         Case::new(
+            "post-language-dangling-singleton",
+            "The language tag en-u: an extension singleton without a subtag.",
+            with(t(), &|p| p.language = b"en-u".to_vec()),
+            None,
+            E(Malformed),
+        ),
+        Case::new(
+            "post-language-private-use",
+            "The language tag x-example, private use only.",
+            with(t(), &|p| p.language = b"x-example".to_vec()),
+            None,
+            ok,
+        ),
+        Case::new(
+            "post-language-duplicate-variant",
+            "The language tag de-1996-1996: well-formed, though invalid by RFC 5646 section 2.2.9.",
+            with(t(), &|p| p.language = b"de-1996-1996".to_vec()),
+            None,
+            ok,
+        ),
+        Case::new(
+            "post-language-duplicate-singleton",
+            "The language tag en-a-bbb-a-ccc: well-formed, though invalid by RFC 5646 section 2.2.9.",
+            with(t(), &|p| p.language = b"en-a-bbb-a-ccc".to_vec()),
+            None,
+            ok,
+        ),
+        Case::new(
+            "post-language-irregular-grandfathered",
+            "The language tag i-klingon, from the RFC's list of irregular tags.",
+            with(t(), &|p| p.language = b"i-klingon".to_vec()),
+            None,
+            ok,
+        ),
+        Case::new(
             "post-language-uppercase",
             "The language tag EN.",
             with(t(), &|p| p.language = b"EN".to_vec()),
@@ -678,11 +724,16 @@ fn post_cases() -> Vec<Case> {
         ),
         Case::new(
             "post-block-length-too-long",
-            "A block length one past the end of the payload.",
-            with(t(), &|p| {
-                let len = u32::from_be_bytes(p.blocks[0][2..6].try_into().unwrap()) + 2;
-                p.blocks[0][2..6].copy_from_slice(&len.to_be_bytes());
-            }),
+            "A block of unknown type 9 whose length is one byte more than the payload has left after the block header.",
+            {
+                // The body is 3 bytes, and the post's extension list, one
+                // byte, follows it: 4 bytes are left, the length says 5.
+                // A block of type 9 is not read, so only the length check
+                // can refuse it.
+                let mut block = raw_block(9, b"abc");
+                block[2..6].copy_from_slice(&5u32.to_be_bytes());
+                P::new(vec![block]).sign("creator")
+            },
             None,
             E(Malformed),
         ),
@@ -723,10 +774,53 @@ fn post_cases() -> Vec<Case> {
         ),
         Case::new(
             "post-block-extensions-9",
-            "A text block with extension count 9.",
-            P::new(vec![raw_block(1, &text_body(b"x", &[9]))]).sign("creator"),
+            "A text block with nine complete optional extensions, types 1 to 17 ascending.",
+            P::new(vec![raw_block(
+                1,
+                &text_body(
+                    b"x",
+                    &extension_list(&(1..=17).step_by(2).collect::<Vec<_>>()),
+                ),
+            )])
+            .sign("creator"),
             None,
             E(OverLimit),
+        ),
+        Case::new(
+            "post-block-extensions-8",
+            "A text block with eight complete optional extensions, types 1 to 15 ascending.",
+            P::new(vec![raw_block(
+                1,
+                &text_body(
+                    b"x",
+                    &extension_list(&(1..=15).step_by(2).collect::<Vec<_>>()),
+                ),
+            )])
+            .sign("creator"),
+            None,
+            ok,
+        ),
+        Case::new(
+            "post-block-extensions-duplicate",
+            "A text block with two complete optional extensions of type 5.",
+            P::new(vec![raw_block(
+                1,
+                &text_body(b"x", &extension_list(&[5, 5])),
+            )])
+            .sign("creator"),
+            None,
+            E(Malformed),
+        ),
+        Case::new(
+            "post-block-extensions-descending",
+            "A text block with two complete optional extensions, types 7 then 5.",
+            P::new(vec![raw_block(
+                1,
+                &text_body(b"x", &extension_list(&[7, 5])),
+            )])
+            .sign("creator"),
+            None,
+            E(Malformed),
         ),
         Case::new(
             "post-image-without-manifest",
@@ -867,7 +961,23 @@ fn text_cases() -> Vec<(&'static str, Vec<u8>)> {
         ("An overlong encoding of /.", vec![0xc0, 0xaf]),
         ("U+200B ZERO WIDTH SPACE.", "a\u{200B}b".as_bytes().to_vec()),
         ("U+00A0 NO-BREAK SPACE.", "a\u{A0}b".as_bytes().to_vec()),
+        (
+            "French spacing: U+00A0 inside the guillemets, U+202F before the exclamation mark.",
+            "\u{AB}\u{A0}Bonjour\u{202F}!\u{A0}\u{BB}"
+                .as_bytes()
+                .to_vec(),
+        ),
+        ("A leading U+00A0.", "\u{A0}lead".as_bytes().to_vec()),
+        ("A trailing U+202F.", "trail\u{202F}".as_bytes().to_vec()),
+        (
+            "U+3000 IDEOGRAPHIC SPACE.",
+            "a\u{3000}b".as_bytes().to_vec(),
+        ),
         ("U+2028 LINE SEPARATOR.", "a\u{2028}b".as_bytes().to_vec()),
+        (
+            "U+2029 PARAGRAPH SEPARATOR.",
+            "a\u{2029}b".as_bytes().to_vec(),
+        ),
         ("A decomposed letter.", "e\u{301}".as_bytes().to_vec()),
         (
             "An emoji joined with U+200D.",

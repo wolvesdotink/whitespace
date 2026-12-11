@@ -78,9 +78,15 @@ fn block() -> impl Strategy<Value = Block> {
     ]
 }
 
+/// A well-formed RFC 5646 tag: a language, then optionally a script, a
+/// region, a variant, an extension and a private use part. At most 34
+/// bytes.
+fn language_tag() -> impl Strategy<Value = String> {
+    "[a-z]{2,3}(-[a-z]{4})?(-([a-z]{2}|[0-9]{3}))?(-([a-z0-9]{5,6}|[0-9][a-z0-9]{3}))?(-[a-wyz]-[a-z0-9]{2,3})?(-x-[a-z0-9]{1,3})?"
+}
+
 fn language() -> impl Strategy<Value = Option<LanguageTag>> {
-    prop::option::of("[a-z]{2,3}(-[a-z0-9]{1,8}){0,2}")
-        .prop_map(|tag| tag.map(|t| LanguageTag::parse(&t).unwrap()))
+    prop::option::of(language_tag()).prop_map(|tag| tag.map(|t| LanguageTag::parse(&t).unwrap()))
 }
 
 fn post() -> impl Strategy<Value = Post> {
@@ -208,8 +214,39 @@ proptest! {
         let refused = text.chars().any(is_refused_code_point);
         prop_assert_eq!(TextBlock::new(&text).is_err(), refused);
         let listed = matches!(c, '\0'..='\u{9}' | '\u{B}'..='\u{1F}' | '\u{7F}'..='\u{9F}'
-            | '\u{61C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}');
+            | '\u{61C}' | '\u{200E}' | '\u{200F}' | '\u{2028}'..='\u{202E}' | '\u{2066}'..='\u{2069}');
         prop_assert_eq!(is_refused_code_point(c), listed);
+    }
+
+    #[test]
+    fn well_formed_language_tags_parse(tag in language_tag()) {
+        prop_assert_eq!(LanguageTag::parse(&tag).map(|t| t.as_str().to_owned()), Ok(tag));
+    }
+
+    #[test]
+    fn language_tags_never_panic_and_keep_their_bytes(tag in "[a-zA-Z0-9-]{0,40}") {
+        match LanguageTag::parse(&tag) {
+            Ok(parsed) => {
+                prop_assert_eq!(parsed.as_str(), tag.as_str());
+                prop_assert!(tag.len() <= 35 && !tag.is_empty());
+                prop_assert!(!tag.bytes().any(|b| b.is_ascii_uppercase()));
+                prop_assert!(!tag.contains("--") && !tag.starts_with('-') && !tag.ends_with('-'));
+                // A one-character last subtag is a private use subtag:
+                // an extension singleton, x included, never ends a tag.
+                let subtags: Vec<&str> = tag.split('-').collect();
+                let (last, before) = subtags.split_last().unwrap();
+                prop_assert!(last.len() > 1 || before.contains(&"x"));
+            }
+            Err(e) => prop_assert!(e == Error::Malformed || (e == Error::OverLimit && tag.len() > 35)),
+        }
+    }
+
+    #[test]
+    fn a_tag_with_a_dangling_singleton_is_refused(tag in language_tag(), singleton in "[a-wyz0-9]") {
+        let dangling = format!("{tag}-{singleton}");
+        if !dangling.contains("-x-") && dangling.len() <= 35 {
+            prop_assert_eq!(LanguageTag::parse(&dangling), Err(Error::Malformed));
+        }
     }
 
     #[test]

@@ -36,7 +36,7 @@ The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY have the meanings of st
 Also:
 
 - UTF-8 is the encoding of RFC 3629. Valid UTF-8 has no overlong forms, no encoded surrogates and no code point above U+10FFFF.
-- A grapheme cluster is an extended grapheme cluster of Unicode Standard Annex 29.
+- A grapheme cluster is an extended grapheme cluster of Unicode Standard Annex 29, found by its default algorithm (section 9.1).
 - NFC is Normalization Form C of Unicode Standard Annex 15.
 - The viewer is the app that shows a post. The composer is the part of the creator's app that makes and signs one.
 
@@ -328,7 +328,9 @@ Parsing, in this order:
 
 A viewer shows the text as it is: no markup, no mentions and no links. It MUST NOT make any part of the text tappable. In particular, `@` followed by a handle is plain text: a handle can change owner (the profiles module holds a released handle for 30 days and then frees it), so a mention found by handle at display time could point at someone the creator never meant. A viewer SHOULD NOT turn web addresses into links either. Section 9.3 says what comes later.
 
-A viewer that shows the text inside other text isolates it, as the profiles rules ask for bios: in plain text, U+2068 FIRST STRONG ISOLATE before each LF-delimited line and U+2069 POP DIRECTIONAL ISOLATE after it. The text never holds these characters (section 9.1), so adding them needs no check.
+A viewer MUST isolate each Unicode bidi paragraph of post text and alt text from surrounding UI text, including paragraphs separated by U+2029. It MUST bound shaping and layout work and clip post text to its own display area. It MAY truncate the presentation with an explicit indicator while preserving the original signed bytes.
+
+The format rule refuses U+2029 and every other paragraph separator but LF (section 9.1.1), so in a post that passes it the bidi paragraphs are the LF-delimited lines. The first sentence above still names U+2029, so that a viewer whose text engine finds paragraphs itself stays safe if it ever meets one. In plain text, one way to isolate is U+2068 FIRST STRONG ISOLATE before each paragraph and U+2069 POP DIRECTIONAL ISOLATE after it. The text never holds these characters (section 9.1), so adding them needs no check.
 
 ### 8.4 Image block
 
@@ -386,22 +388,24 @@ The text of a text block and the alt text of an image block follow two rules: th
 The format rule:
 
 - The text is valid UTF-8.
-- It holds none of these code points: U+0000 to U+0009, U+000B to U+001F, U+007F to U+009F, U+061C, U+200E, U+200F, U+202A to U+202E and U+2066 to U+2069.
+- It holds none of these code points: U+0000 to U+0009, U+000B to U+001F, U+007F to U+009F, U+061C, U+200E, U+200F, U+2028 to U+202E and U+2066 to U+2069.
 
-So the only control character is LF (U+000A), which breaks a line. CR is refused: a line break is LF alone, and the composer turns CR LF and CR into LF before it signs. The bidirectional controls are refused because they can make text show as something other than what it holds, or reorder the text around it. A text that breaks the format rule makes the post `malformed`.
+So the only control character is LF (U+000A), and LF is the only line break. CR is refused: a line break is LF alone, and the composer turns CR LF, CR, U+2028 LINE SEPARATOR and U+2029 PARAGRAPH SEPARATOR into LF before it signs (section 9.1.1). The bidirectional controls are refused because they can make text show as something other than what it holds, or reorder the text around it. A text that breaks the format rule makes the post `malformed`.
 
 The publish rule, in this order:
 
 1. Characters: the rule of section 9.2. Otherwise `invalid_characters`.
 2. Normalisation: the text is in NFC. Otherwise `not_normalized`. The hub cannot normalise a signed text, so the composer normalises before it signs.
-3. Form: no U+0020 SPACE or LF at the start or the end, and at most 2 LF in a row, so at most one empty line between paragraphs. Otherwise `invalid_format`.
+3. Form: no U+0020 SPACE, U+00A0 NO-BREAK SPACE, U+202F NARROW NO-BREAK SPACE or LF at the start or the end, and at most 2 LF in a row, so at most one empty line between paragraphs. Otherwise `invalid_format`.
 4. Clusters: no grapheme cluster holds more than 16 code points, so one character cannot stack hundreds of marks over the lines around it. Otherwise `cluster_too_long`.
+
+The hub uses the default extended grapheme cluster algorithm in Unicode Standard Annex #29 with the Unicode version selected by its publish policy, and that policy decides acceptance when the composer uses another version.
 
 The hub checks the publish rule before it publishes (section 12). A viewer MUST NOT refuse a post, or a block, because its text breaks the publish rule.
 
 Why two rules:
 
-- The format rule uses a fixed list of code points, so it never changes. The controls (general category `Cc`) are fixed by the Unicode stability policy, and the twelve bidirectional controls are listed by value. A viewer built today accepts every text a hub accepts years from now.
+- The format rule uses a fixed list of code points, so it never changes. The controls (general category `Cc`) are fixed by the Unicode stability policy, and the twelve bidirectional controls and the two separators U+2028 and U+2029 are listed by value. A viewer built today accepts every text a hub accepts years from now.
 - The publish rule depends on the Unicode version: the character properties, NFC and grapheme clusters grow with each version. If viewers applied it, a post with a character assigned in a later version would fail on an older viewer, and the signature would not help, because the post would be refused before it is shown. The hub applies it with its current Unicode data, once, and the post then stays valid.
 - The hub needs the full rule anyway, for the same reasons as display names and bios: no invisible characters that hide or spoof text, no stacked marks, one normal form.
 
@@ -410,17 +414,25 @@ Rejected alternatives:
 - One strict rule for every reader, the publish rule included. It ties every viewer to one Unicode version, see above.
 - No rule in the format. A post could carry a right-to-left override that makes a viewer show text other than what the creator's words were, and the signature would vouch for it.
 
+### 9.1.1 Decision: the format rule refuses U+2028 and U+2029
+
+U+2029 PARAGRAPH SEPARATOR ends a bidi paragraph (Unicode Standard Annex 9, bidi class B), and U+2028 LINE SEPARATOR breaks a line in some text engines and not in others. Neither is needed: LF is the only line break the composer produces, and it turns both into LF before it signs. With both refused, and with CR, U+001C to U+001E and U+0085 refused as controls, LF is the only bidi paragraph separator a post's text can hold. So a viewer that isolates each LF-delimited line isolates each bidi paragraph, and a hostile hub cannot serve a text in which a U+2029 escapes that isolation, because every viewer refuses such a post as `malformed`.
+
+Both are fixed code points, so the format rule stays independent of the Unicode version. Section 8.3 still asks a viewer to isolate paragraphs separated by U+2029, as a defence for viewers whose text engine finds paragraphs itself.
+
+Rejected alternative: refuse them only in the publish rule, as other white space. Viewers do not apply the publish rule, so a hostile hub could still serve them, and every viewer would depend on handling U+2029 correctly when it isolates text.
+
 ### 9.2 Characters
 
-The character rule of the publish rule is the rule for bios of profiles, with LF always allowed. Its goals are those of that rule: nothing sets the direction of text by hand, nothing hides, and checking is cheap. Telling two texts apart that look alike is not a goal.
+The character rule of the publish rule is the rule for bios of profiles, with LF, U+00A0 NO-BREAK SPACE and U+202F NARROW NO-BREAK SPACE allowed. French typography puts U+202F before `!`, `?`, `;` and `:`, and a no-break space inside guillemets, as in `« Bonjour ! »`. Other languages use U+00A0 to keep a number with its unit. The bio rule of the profiles module refuses both, so the two rules now differ (section 20). Its goals are those of that rule: nothing sets the direction of text by hand, nothing hides, and checking is cheap. Telling two texts apart that look alike is not a goal.
 
 | Character | In a post's text |
 |---|---|
 | `Bidi_Control`: U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069 | refused, by the format rule already |
 | Controls (`Cc`) | refused, except LF |
-| `White_Space` other than U+0020 and LF, such as tab, no-break space, ideographic space, U+2028 | refused |
+| `White_Space`, such as tab, ideographic space or thin space | U+0020, LF, U+00A0 and U+202F are allowed. All other `White_Space` code points are refused |
 | Blanks: U+00AD, U+115F, U+1160, U+3164, U+FFA0, U+2800, U+1D159 | refused |
-| Variation selectors (`Variation_Selector`): U+180B to U+180D, U+180F, U+FE00 to U+FE0F, U+E0100 to U+E01EF | one directly after a base. A base is an allowed character that is not a space, line break, selector, joiner, tag character, or nonspacing or enclosing mark (`Mn`, `Me`). A spacing mark is a base |
+| Variation selectors (`Variation_Selector`): U+180B to U+180D, U+180F, U+FE00 to U+FE0F, U+E0100 to U+E01EF | one directly after a base. A base is an allowed character that is not one of the three allowed spaces, a line break, selector, joiner, tag character, or nonspacing or enclosing mark (`Mn`, `Me`). A spacing mark is a base |
 | U+200D zero width joiner | after a virama (canonical combining class 9), or between two emoji elements: one `Extended_Pictographic` character, at most one emoji modifier if it is an `Emoji_Modifier_Base`, and at most one U+FE0F before it, and an `Extended_Pictographic` character after it |
 | U+200C zero width non-joiner | after a virama, or between joining letters (RFC 5892, appendix A.1): a letter of `Joining_Type` L or D before it and one of R or D after it, with at most 4 transparent marks between each letter and the non-joiner |
 | Tag characters U+E0001, U+E0020 to U+E007F | only in a subdivision flag: U+1F3F4, 1 to 6 tag digits or tag small letters (U+E0030 to U+E0039, U+E0061 to U+E007A), U+E007F |
@@ -452,12 +464,20 @@ Rejected alternatives:
 
 A post may carry one language tag for all its text, alt texts included. The composer sets it from the creator's choice or the device's detection. A screen reader uses it to pronounce the text, and Explore MAY use it for browsing by language, which needs nothing personal.
 
-The rule is syntax only: 2 to 35 bytes, subtags of 1 to 8 ASCII lowercase letters or digits separated by single hyphens, and a first subtag of 2 or 3 letters, as in `en`, `de`, `pt-br`, `zh-hant-tw` or `es-419`. Language tags of BCP 47 are not case-sensitive, so the lowercase form gives each tag one encoding. A viewer MAY change the case for display. Whether the tag is registered is not checked.
+A nonempty language tag MUST be a well-formed RFC 5646 language tag of at most 35 ASCII bytes, encoded in lowercase. Registry validation is optional.
+
+Well-formed means the syntax of RFC 5646 section 2.1, in full: a `langtag` of a language subtag (2 or 3 letters with up to three extended language subtags of 3 letters, or 4 to 8 letters), then optionally a script (4 letters), a region (2 letters or 3 digits), variants (5 to 8 letters or digits, or a digit and 3 letters or digits), extensions (a singleton other than `x`, followed by at least one subtag of 2 to 8 letters or digits) and a private use part (`x` followed by at least one subtag of 1 to 8 letters or digits). A tag of only a private use part, such as `x-example`, is well-formed, and so are the grandfathered tags the RFC lists: the regular ones, such as `zh-min-nan`, follow the `langtag` syntax anyway, and the seventeen irregular ones, such as `i-klingon` and `en-gb-oed`, are accepted from the RFC's fixed list. Examples: `en`, `de`, `pt-br`, `zh-hant-tw`, `es-419`, `de-ch-1901`, `en-u-ca-gregory`.
+
+A variant or an extension singleton that appears twice, as in `de-1996-1996`, does not break well-formedness. RFC 5646 section 2.2.9 makes such a tag invalid, which is a validity rule like registration, so a reader does not check it. A composer SHOULD NOT produce one, and SHOULD use the preferred value of a grandfathered or deprecated tag.
+
+Language tags are not case-sensitive, so the lowercase form gives each tag one encoding. A viewer MAY change the case for display.
 
 Rejected alternatives:
 
 - A tag per block. The composer cannot tell the language of each block reliably, and a wrong tag per block is worse than one tag for the post.
 - No tag. Screen readers would guess, and read a German caption with English rules.
+- A simplified syntax, such as subtags of letters and digits after a language of 2 or 3 letters. It accepts tags RFC 5646 calls malformed, such as `en-u` with a singleton and nothing after it, and refuses well-formed ones, such as `x-example`, so a screen reader or an index could get a tag it cannot read.
+- Refusing the irregular grandfathered tags. They are deprecated, but they are part of the RFC's well-formed syntax, and a fixed list of seventeen strings costs nothing.
 
 ### 9.5 Lengths
 
@@ -707,7 +727,7 @@ Verification uses the codes of storage section 18 and identity section 16. An im
 
 | Code | Meaning for posts |
 |---|---|
-| `malformed` | the bytes break the format: truncated, trailing bytes, a forbidden zero, a value the rules forbid, a text that breaks the format rule, a bad language tag, an image block without a manifest, the same original in two image blocks |
+| `malformed` | the bytes break the format: truncated, trailing bytes, a forbidden zero, a value the rules forbid, a text that breaks the format rule, a language tag that is not well-formed, an image block without a manifest, the same original in two image blocks |
 | `over_limit` | a count or length above its limit: blocks, language tag, extensions |
 | `unknown_version` | an envelope or payload version the implementation does not know |
 | `unknown_critical_extension` | a critical extension of the post of unknown type |
@@ -731,7 +751,7 @@ The hub refuses a post that verified with these codes, in the `code` member of a
 | `unsupported_block` | a block the hub cannot show, or an image of an unknown media type |
 | `invalid_characters` | a text or alt text with a character the publish rule refuses (section 9.2) |
 | `not_normalized` | a text or alt text not in NFC |
-| `invalid_format` | a text or alt text with a space or line break at an end, or more than 2 line breaks in a row |
+| `invalid_format` | a text or alt text with U+0020, U+00A0, U+202F or LF at an end, or more than 2 line breaks in a row |
 | `cluster_too_long` | a grapheme cluster of more than 16 code points |
 | `too_long` | the text blocks together above 5000 grapheme clusters, or an alt text above 1500 |
 | `unused_media` | an original of the manifest that no image block names |
@@ -775,8 +795,8 @@ These are undecided. None of them blocks version 1 of the format.
 5. A signed deletion (section 5.3). The open part is who may sign one: any device key, which lets a thief delete posts that cannot come back, or the root key only, which is often offline. A hub-side delay with a way to restore may answer it.
 6. How viewers learn the hub's receipt time of a post, which revocation needs (section 15). The same open question as for manifests, storage section 20 question 2.
 7. The brand's name in the signed part of a sponsored post, signed by the brand as well (section 13).
-8. One implementation of the character rule for posts and for profiles. The rule of section 9.2 is the bio rule of the profiles module, and the reference implementation now has it twice. The profiles module should use the one in the protocol crate, so the two never drift.
+8. One implementation of the character rule for posts and for profiles. The rule of section 9.2 is the bio rule of the profiles module with LF, U+00A0 and U+202F allowed, and the reference implementation has it twice. The two already differ in those spaces: bios refuse U+00A0 and U+202F, posts allow them. The profiles module should use the one in the protocol crate, with the bio rule's own differences as parameters, so the two never drift further, and bios should probably allow the same spaces.
 9. Which Unicode version the hub's publish rule uses, and how it upgrades. A post published under an older version stays valid, and the hub never re-checks published posts against newer data.
-10. Whether the hub checks language tags against the registry of BCP 47.
+10. Whether the hub checks language tags against the registry of BCP 47, and refuses invalid tags such as a duplicate variant, before it publishes.
 11. A cargo-fuzz target for the post parser, which this version covers with property tests.
 12. The concrete limits of section 16 and the aspect ratios of section 8.4 are a first choice and need checking against real posts before version 1 is frozen: 32 blocks, 5000 grapheme clusters of text, 1500 of alt text, and the six ratios.
