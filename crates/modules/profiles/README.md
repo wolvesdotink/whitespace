@@ -1,0 +1,57 @@
+# ws-profiles
+
+The profiles module: the public face of an account. An account has at most one profile, with a unique handle, a display name and an optional bio. The module knows an account only by the `AccountId` that `ws_core::SignedRequest` hands it. It depends on no other module crate and reads no other module's tables.
+
+The crate docs (`cargo doc -p ws-profiles --open`) hold the full rules. This file is the short version.
+
+## Routes
+
+| Route | Signed | Answers |
+|---|---|---|
+| `PUT /profiles/me` | yes | 201 created, 200 replaced or unchanged, 400, 401, 409, 413, 422 |
+| `GET /profiles/me` | yes | 200, 400, 401, 404 |
+| `DELETE /profiles/me` | yes | 204, 400, 401, 404 |
+| `GET /profiles/{handle}` | no | 200, 404 |
+| `GET /profiles/by-account/{account}` | no | 200, 400, 404 |
+
+The account of a signed route is the one that signed it. No body or path names it, and a body with members other than `handle`, `display_name` and `bio` is refused.
+
+## Fields
+
+- **Handle.** ASCII only: `a` to `z`, digits, `_` and `.`. 3 to 30 characters, starts and ends with a letter or digit, no two full stops in a row. Case-insensitive, stored in lowercase. The database makes it unique. The reserved list is in `src/reserved.rs` and nowhere else.
+- **Display name.** Trimmed, then NFC. 1 to 60 grapheme clusters. No control characters, no line or paragraph separators, no bidirectional overrides or isolates. Bidirectional marks and the zero width joiner are allowed.
+- **Bio.** Optional. CR LF and CR become LF, then trimmed and NFC. Up to 300 grapheme clusters and 5 line breaks. Empty means no bio.
+- **Grapheme clusters** may hold at most 16 code points each, so one "character" cannot stack hundreds of marks. The longest emoji sequences have 10.
+- **Times.** `created_at` and `updated_at`. No avatar yet: it arrives with hosted storage as a new nullable column and a new member of the views.
+- **No counts.** No table, type, event or response of this module has a follower, following, like or post count. `tests/no_counts.rs` checks every name.
+
+## Decisions
+
+| Decision | Chosen | Rejected, and why |
+|---|---|---|
+| A lookup of a held handle | 404, the same status, body and headers as a handle never used | A redirect hint to the new handle: it would tell anyone which handles an account had before, which a person who renamed may want to leave behind, and it would show that a handle is held |
+| How long a held handle stays held | 30 days, for the account that gave it up, which can take it back | |
+| How often a handle can change | Once per 14 days, checked at the change, also for taking back a held handle and for creating a profile again after deleting it | No limit: one account could then hold many handles. A limit on renames only: deleting and creating again would get around it |
+| The first handle | Not a change, so a typo can be fixed at once | Counting it: a new account would wait 14 days to fix a typo |
+| Deleting a profile | Holds its handle like a change | Freeing the handle at once: someone could take it and pose as the person who just left |
+| Status codes | 400 for a body that does not parse, 422 for a field that breaks a rule or a reserved handle, 409 for a handle taken, held or changed too soon, 404 for no profile | 429 for a change too soon: it would read as a rate limit that clients may retry automatically |
+| When a change can happen again | `Retry-After` as an HTTP-date on the 409, and `next_handle_change_at` in `GET /profiles/me` | A custom member in the problem |
+| Field errors | `pointer` member in the problem, a JSON Pointer such as `/handle`, added to `ws_core::Problem` | A module-local problem type |
+| Caching | `public, max-age=60` for public reads that find a profile, find none or get a malformed account id. `no-store` for every signed answer and for public errors that may pass, such as 503 | No caching: every lookup would reach the database. Longer caching: a deleted profile would stay visible longer |
+| Body limit | 96 KiB, above the largest valid profile with every character written as a `\u` escape | The server's 1 MiB: a profile never needs that much |
+| Time | One module clock, the larger of the system time and the largest value stored, read once per write after every lock is held | The raw system time: if it went back, recorded times would go back too |
+| Public view | Account, handle, display name, bio, `created_at` | Also `updated_at`: it would show anyone when a person last edited their profile |
+
+## Concurrency
+
+Every write runs at `READ COMMITTED` and locks, in this order: the account's row, the handle rows it changes in sorted order, rows of ended holds for cleanup with `SKIP LOCKED`, and last the clock row. The clock is read once all locks are held, and every time check uses that one reading. A statement that waits for a lock reads only the row it locks. `src/store.rs` explains each step, and `src/tests/concurrency.rs` tests the races with hooks and observed lock waits.
+
+## Events
+
+`profiles.profile_created`, `profiles.profile_updated` (with the changed field names, and the old and new handle when the handle changed) and `profiles.profile_deleted`, each published through the outbox in the same transaction as the change. A refused, failed or empty change publishes nothing. The module subscribes to nothing: the identity module publishes no account deletion event yet.
+
+## Not here yet
+
+- Rate limiting. It belongs in a shared layer of `ws-api`: per account in front of `PUT /profiles/me`, so that nobody can probe which handles are taken or held, and per client in front of the public lookups, so that nobody can walk the handle space quickly. Like the view limit in the plan, it keeps its state in memory and never writes a client address to disk.
+- Removing the profile when an account is deleted. That needs an account deletion event from the identity module.
+- Avatars, following, search, verification and blocking.

@@ -58,6 +58,9 @@ tower = { version = "0.5.3", default-features = false }
 tower-http = { version = "0.7.1", default-features = false }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", default-features = false }
+# Display names and bios: NFC normalisation and grapheme clusters.
+unicode-normalization = { version = "0.1.25", default-features = false, features = ["std"] }
+unicode-segmentation = "1.14.0"
 utoipa = "6.0.0"
 utoipa-axum = "0.3.0"
 uuid = { version = "1.29.3", features = ["serde", "v7"] }

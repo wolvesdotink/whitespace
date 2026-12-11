@@ -1,0 +1,671 @@
+//! The module's records: profiles, handles, the accounts that own them and
+//! the module clock. Every query of the module lives here.
+//!
+//! # Isolation
+//!
+//! Every transaction that writes runs at `READ COMMITTED`, set explicitly
+//! by [`begin`], whatever the database's default is. The locking below
+//! relies on it: after a statement waited for a row lock, the next
+//! statement must see what the lock holder committed. At `REPEATABLE READ`
+//! a transaction keeps the snapshot it took before it waited, so a second
+//! change of the same account could miss the first.
+//!
+//! # Locking
+//!
+//! A statement that waits for a row lock reads nothing but that row. At
+//! `READ COMMITTED` a statement takes its snapshot when it starts. If it
+//! then waits for a lock, Postgres reads the newest version of the locked
+//! row once the wait ends, but it does not read joined rows, subqueries or
+//! other rows again. So the state a lock protects, such as the account's
+//! profile, is read in a later statement, which takes a new snapshot after
+//! the lock is held.
+//!
+//! Every write takes its locks in one order:
+//!
+//! 1. The account's row in `accounts`, inserted first if it is missing.
+//!    So the writes of one account happen one after the other.
+//! 2. The rows in `handles` it will change, in the sorted order of their
+//!    handles: the profile's current handle, and the handle it takes. A
+//!    handle that has no row yet is inserted, and the inserted row is the
+//!    lock. `INSERT ... ON CONFLICT DO NOTHING` waits for a concurrent
+//!    insert of the same handle, so of two accounts that take a new handle
+//!    at once, exactly one inserts it and the other then finds its row.
+//! 3. Rows of ended holds, for cleanup, with `SKIP LOCKED`, so the cleanup
+//!    never waits.
+//! 4. The clock row, which [`module_clock`] locks when it moves the clock
+//!    forward.
+//!
+//! So no two transactions of this module wait for each other in a cycle.
+//! The clock is read after every lock is held, because a reading taken
+//! before a wait is stale once the wait ends. Every time check then
+//! compares that one reading with what the locked rows hold.
+//!
+//! # Time
+//!
+//! The module clock is the larger of the system time and the largest value
+//! stored so far, so it never goes back. If the system clock goes back, a
+//! hold or the change limit lasts longer by that much, never shorter, and
+//! no recorded time is earlier than one recorded before it.
+
+use sqlx::{PgConnection, PgPool, Postgres, Transaction};
+use ws_core::publish;
+use ws_protocol::AccountId;
+
+use crate::env::Env;
+use crate::error::{Code, Failure};
+use crate::events::{ProfileCreated, ProfileDeleted, ProfileField, ProfileUpdated};
+use crate::fields::{Bio, DisplayName, Field, Handle};
+use crate::hooks::hook;
+use crate::reserved::is_reserved;
+use crate::text;
+
+/// How long a handle stays held for its account after the account gave it
+/// up: 30 days.
+pub const HOLD_SECS: u64 = 30 * 86_400;
+
+/// How long an account waits after a handle change before the next one:
+/// 14 days.
+pub const HANDLE_CHANGE_INTERVAL_SECS: u64 = 14 * 86_400;
+
+/// How many rows of ended holds one write deletes at most.
+const CLEANUP_BATCH: i64 = 100;
+
+/// How often a write looks for a handle row that vanished between the
+/// insert and the lock. A row vanishes only when the cleanup of another
+/// write deletes it, which happens at most once per row.
+const CLAIM_ATTEMPTS: usize = 3;
+
+/// A stored profile.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Profile {
+    pub(crate) account: AccountId,
+    pub(crate) handle: String,
+    pub(crate) display_name: String,
+    pub(crate) bio: Option<String>,
+    pub(crate) created_at: u64,
+    pub(crate) updated_at: u64,
+}
+
+/// A handle held for its account.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Held {
+    pub(crate) handle: String,
+    pub(crate) held_until: u64,
+}
+
+/// A profile with what only its account sees.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct OwnProfile {
+    pub(crate) profile: Profile,
+    /// When the account may change its handle again, if that is later
+    /// than now.
+    pub(crate) next_handle_change_at: Option<u64>,
+    /// The handles held for the account, by the end of their hold.
+    pub(crate) held: Vec<Held>,
+}
+
+/// A profile to store, valid in every field.
+#[derive(Debug, Clone)]
+pub(crate) struct NewProfile {
+    pub(crate) handle: Handle,
+    pub(crate) display_name: DisplayName,
+    pub(crate) bio: Option<Bio>,
+}
+
+/// What [`put`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Saved {
+    /// The account had no profile, and now has one.
+    Created,
+    /// The profile changed.
+    Updated,
+    /// The profile already was exactly this.
+    Unchanged,
+}
+
+fn to_db(secs: u64) -> Result<i64, Failure> {
+    i64::try_from(secs).map_err(|_| Failure::Internal("time beyond the range of the database"))
+}
+
+fn from_db(secs: i64) -> Result<u64, Failure> {
+    u64::try_from(secs).map_err(|_| Failure::Internal("negative time in the database"))
+}
+
+/// Begins a writing transaction at `READ COMMITTED`, see the module docs.
+async fn begin(pool: &PgPool) -> Result<Transaction<'static, Postgres>, Failure> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+        .execute(&mut *tx)
+        .await?;
+    Ok(tx)
+}
+
+/// Begins a reading transaction: one snapshot for every query in it.
+async fn begin_read(pool: &PgPool) -> Result<Transaction<'static, Postgres>, Failure> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        .execute(&mut *tx)
+        .await?;
+    Ok(tx)
+}
+
+/// Reads the module clock: the larger of the system time from `env` and
+/// the largest value stored so far. A caller that holds locks calls this
+/// after it took them all. The reading is stored in the same transaction.
+///
+/// The update only writes when the system time is ahead, so most readings
+/// within one second do not contend for the row. A transaction that does
+/// write holds the row until it commits. Another transaction whose update
+/// would also match waits for it and then, at `READ COMMITTED`, sees the
+/// new value, and the second statement reads the latest committed value.
+/// So a reading is never below a value that was committed before it was
+/// taken.
+pub(crate) async fn module_clock(conn: &mut PgConnection, env: &Env) -> Result<u64, Failure> {
+    let system = to_db(env.now().as_secs())?;
+    sqlx::query("UPDATE profiles.clock SET value = $1 WHERE value < $1")
+        .bind(system)
+        .execute(&mut *conn)
+        .await?;
+    let value: i64 = sqlx::query_scalar("SELECT value FROM profiles.clock")
+        .fetch_one(&mut *conn)
+        .await?;
+    from_db(value)
+}
+
+/// The module clock for a read: like [`module_clock`], but nothing is
+/// stored. A read acts on nothing, so it need not be durable.
+async fn read_clock(conn: &mut PgConnection, env: &Env) -> Result<u64, Failure> {
+    let system = to_db(env.now().as_secs())?;
+    let value: i64 = sqlx::query_scalar("SELECT GREATEST(value, $1) FROM profiles.clock")
+        .bind(system)
+        .fetch_one(&mut *conn)
+        .await?;
+    from_db(value)
+}
+
+type ProfileRow = (Vec<u8>, String, String, Option<String>, i64, i64);
+
+/// A query for profiles, followed by `$where`.
+macro_rules! select_profile {
+    ($where:literal) => {
+        concat!(
+            "SELECT account, handle, display_name, bio, created_at, updated_at
+             FROM profiles.profiles ",
+            $where
+        )
+    };
+}
+
+fn profile_from_row(row: ProfileRow) -> Result<Profile, Failure> {
+    let (account, handle, display_name, bio, created_at, updated_at) = row;
+    Ok(Profile {
+        account: text::account_from_db(&account)?,
+        handle,
+        display_name,
+        bio,
+        created_at: from_db(created_at)?,
+        updated_at: from_db(updated_at)?,
+    })
+}
+
+async fn load_profile(
+    conn: &mut PgConnection,
+    account: &AccountId,
+) -> Result<Option<Profile>, Failure> {
+    let row: Option<ProfileRow> = sqlx::query_as(select_profile!("WHERE account = $1"))
+        .bind(&account.as_bytes()[..])
+        .fetch_optional(&mut *conn)
+        .await?;
+    row.map(profile_from_row).transpose()
+}
+
+/// The profile whose handle is `handle`, or `None`. A held handle belongs
+/// to no profile, so it finds nothing, exactly like a handle never used.
+pub(crate) async fn by_handle(pool: &PgPool, handle: &Handle) -> Result<Option<Profile>, Failure> {
+    let row: Option<ProfileRow> = sqlx::query_as(select_profile!("WHERE handle = $1"))
+        .bind(handle.as_str())
+        .fetch_optional(pool)
+        .await?;
+    row.map(profile_from_row).transpose()
+}
+
+/// The profile of `account`, or `None`.
+pub(crate) async fn by_account(
+    pool: &PgPool,
+    account: &AccountId,
+) -> Result<Option<Profile>, Failure> {
+    let mut conn = pool.acquire().await?;
+    load_profile(&mut conn, account).await
+}
+
+/// The profile of `account` with what only the account sees, or `None`.
+pub(crate) async fn own(
+    pool: &PgPool,
+    account: &AccountId,
+    env: &Env,
+) -> Result<Option<OwnProfile>, Failure> {
+    let mut tx = begin_read(pool).await?;
+    let own = load_own(&mut tx, account, env).await?;
+    tx.commit().await?;
+    Ok(own)
+}
+
+/// [`own`] inside a transaction that already runs.
+async fn load_own(
+    conn: &mut PgConnection,
+    account: &AccountId,
+    env: &Env,
+) -> Result<Option<OwnProfile>, Failure> {
+    let Some(profile) = load_profile(conn, account).await? else {
+        return Ok(None);
+    };
+    let now = read_clock(conn, env).await?;
+    let changed_at: Option<i64> =
+        sqlx::query_scalar("SELECT handle_changed_at FROM profiles.accounts WHERE account = $1")
+            .bind(&account.as_bytes()[..])
+            .fetch_one(&mut *conn)
+            .await?;
+    let next_handle_change_at = changed_at
+        .map(from_db)
+        .transpose()?
+        .map(|at| at.saturating_add(HANDLE_CHANGE_INTERVAL_SECS))
+        .filter(|&next| next > now);
+    let rows: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT handle, held_until FROM profiles.handles
+         WHERE account = $1 AND held_until > $2
+         ORDER BY held_until, handle",
+    )
+    .bind(&account.as_bytes()[..])
+    .bind(to_db(now)?)
+    .fetch_all(&mut *conn)
+    .await?;
+    let held = rows
+        .into_iter()
+        .map(|(handle, held_until)| {
+            Ok(Held {
+                handle,
+                held_until: from_db(held_until)?,
+            })
+        })
+        .collect::<Result<_, Failure>>()?;
+    Ok(Some(OwnProfile {
+        profile,
+        next_handle_change_at,
+        held,
+    }))
+}
+
+/// Locks the account's row, inserting it first if it is missing. Returns
+/// whether this call inserted it, and the account's last handle change.
+///
+/// The `SELECT ... FOR UPDATE` reads only the row it locks.
+async fn lock_account(
+    conn: &mut PgConnection,
+    account: &AccountId,
+    insert: bool,
+) -> Result<Option<(bool, Option<i64>)>, Failure> {
+    let id = &account.as_bytes()[..];
+    let inserted = if insert {
+        sqlx::query("INSERT INTO profiles.accounts (account) VALUES ($1) ON CONFLICT DO NOTHING")
+            .bind(id)
+            .execute(&mut *conn)
+            .await?
+            .rows_affected()
+            == 1
+    } else {
+        false
+    };
+    let row: Option<Option<i64>> = sqlx::query_scalar(
+        "SELECT handle_changed_at FROM profiles.accounts WHERE account = $1 FOR UPDATE",
+    )
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    Ok(row.map(|changed_at| (inserted, changed_at)))
+}
+
+/// Locks the row of a handle that the account holds or uses.
+async fn lock_handle(conn: &mut PgConnection, handle: &str) -> Result<(), Failure> {
+    let locked: Option<i32> =
+        sqlx::query_scalar("SELECT 1 FROM profiles.handles WHERE handle = $1 FOR UPDATE")
+            .bind(handle)
+            .fetch_optional(&mut *conn)
+            .await?;
+    locked
+        .map(|_| ())
+        .ok_or(Failure::Internal("the profile's handle has no row"))
+}
+
+/// The row of a handle a write wants to take, locked.
+enum Claim {
+    /// The handle had no row. This transaction inserted one for the
+    /// account, and the inserted row is the lock.
+    Inserted,
+    /// The handle has a row, now locked: who owns it, and until when it is
+    /// held, or `None` if it is in use.
+    Existing {
+        owner: Vec<u8>,
+        held_until: Option<i64>,
+    },
+}
+
+/// Inserts the row of `handle` for `account`, or locks the row that
+/// exists. The lock statement reads only the row it locks.
+async fn claim_handle(
+    conn: &mut PgConnection,
+    handle: &str,
+    account: &AccountId,
+) -> Result<Claim, Failure> {
+    for _ in 0..CLAIM_ATTEMPTS {
+        let inserted = sqlx::query(
+            "INSERT INTO profiles.handles (handle, account, held_until) VALUES ($1, $2, NULL)
+             ON CONFLICT (handle) DO NOTHING",
+        )
+        .bind(handle)
+        .bind(&account.as_bytes()[..])
+        .execute(&mut *conn)
+        .await?
+        .rows_affected();
+        if inserted == 1 {
+            return Ok(Claim::Inserted);
+        }
+        let row: Option<(Vec<u8>, Option<i64>)> = sqlx::query_as(
+            "SELECT account, held_until FROM profiles.handles WHERE handle = $1 FOR UPDATE",
+        )
+        .bind(handle)
+        .fetch_optional(&mut *conn)
+        .await?;
+        if let Some((owner, held_until)) = row {
+            return Ok(Claim::Existing { owner, held_until });
+        }
+        // The cleanup of another write deleted the row after the insert
+        // saw it. Try again.
+    }
+    Err(Failure::Internal("a handle row vanished more than once"))
+}
+
+/// Deletes up to [`CLEANUP_BATCH`] rows of holds that ended by the stored
+/// clock value, except the rows of `keep`, which this transaction locked.
+/// Skips rows another transaction holds, so it never waits. An ended hold
+/// still links an old handle to its account, so it does not stay longer
+/// than it has to.
+async fn clean_up(conn: &mut PgConnection, keep: &[&str]) -> Result<(), Failure> {
+    let keep: Vec<String> = keep.iter().map(|&handle| handle.to_owned()).collect();
+    let ended: Vec<String> = sqlx::query_scalar(
+        "SELECT handle FROM profiles.handles
+         WHERE held_until <= (SELECT value FROM profiles.clock) AND NOT (handle = ANY($1))
+         ORDER BY held_until LIMIT $2
+         FOR UPDATE SKIP LOCKED",
+    )
+    .bind(&keep)
+    .bind(CLEANUP_BATCH)
+    .fetch_all(&mut *conn)
+    .await?;
+    if !ended.is_empty() {
+        sqlx::query("DELETE FROM profiles.handles WHERE handle = ANY($1)")
+            .bind(&ended)
+            .execute(&mut *conn)
+            .await?;
+    }
+    Ok(())
+}
+
+fn too_soon(next: u64) -> Failure {
+    let mut failure = Failure::refuse(
+        Code::HandleChangeTooSoon,
+        format!(
+            "The handle changed less than 14 days ago. It can change again at {next} seconds \
+             since the Unix epoch, see Retry-After."
+        ),
+    )
+    .at(Field::Handle.pointer());
+    if let Failure::Refused(refusal) = &mut failure {
+        refusal.retry_at = Some(next);
+    }
+    failure
+}
+
+/// Creates or replaces the profile of `account`. Returns what changed and
+/// the profile as its account sees it.
+///
+/// A handle other than the profile's current one is a handle change. It
+/// is refused if the handle is reserved, in use by another account, or
+/// held for another account, or if the account changed its handle less
+/// than [`HANDLE_CHANGE_INTERVAL_SECS`] ago. The first handle an account
+/// ever takes is not a change. A change holds the old handle for the
+/// account for [`HOLD_SECS`].
+///
+/// Publishes `profiles.profile_created` or `profiles.profile_updated` in
+/// the same transaction. A refusal rolls everything back, so it leaves
+/// nothing behind, no event either.
+pub(crate) async fn put(
+    pool: &PgPool,
+    account: &AccountId,
+    new: &NewProfile,
+    env: &Env,
+) -> Result<(Saved, OwnProfile), Failure> {
+    let mut tx = begin(pool).await?;
+    let (first, changed_at) = lock_account(&mut tx, account, true)
+        .await?
+        .ok_or(Failure::Internal("an inserted account row is missing"))?;
+    hook!(env, AccountLocked);
+    let current = load_profile(&mut tx, account).await?;
+    let target = new.handle.as_str();
+    let current_handle = current.as_ref().map(|profile| profile.handle.as_str());
+    let is_change = current_handle != Some(target);
+    if is_change && is_reserved(target) {
+        return Err(Failure::refuse(
+            Code::HandleReserved,
+            "This handle is reserved. Nobody can take it.",
+        )
+        .at(Field::Handle.pointer()));
+    }
+
+    // Lock the handle rows in sorted order, see the module docs.
+    let mut rows: Vec<&str> = [Some(target), current_handle.filter(|&h| h != target)]
+        .into_iter()
+        .flatten()
+        .collect();
+    rows.sort_unstable();
+    let mut claim = None;
+    for &handle in &rows {
+        if handle == target {
+            claim = Some(claim_handle(&mut tx, handle, account).await?);
+        } else {
+            lock_handle(&mut tx, handle).await?;
+        }
+    }
+    let claim = claim.ok_or(Failure::Internal("the target handle was not claimed"))?;
+    clean_up(&mut tx, &rows).await?;
+    let now = module_clock(&mut tx, env).await?;
+
+    if is_change
+        && !first
+        && let Some(at) = changed_at
+    {
+        let next = from_db(at)?.saturating_add(HANDLE_CHANGE_INTERVAL_SECS);
+        if now < next {
+            return Err(too_soon(next));
+        }
+    }
+    if let Claim::Existing { owner, held_until } = &claim {
+        if owner.as_slice() == account.as_bytes() {
+            if !is_change && held_until.is_some() {
+                return Err(Failure::Internal("the profile's handle is marked held"));
+            }
+        } else {
+            match held_until {
+                None => {
+                    return Err(Failure::refuse(
+                        Code::HandleTaken,
+                        "Another profile uses this handle.",
+                    )
+                    .at(Field::Handle.pointer()));
+                }
+                Some(until) if now < from_db(*until)? => {
+                    return Err(Failure::refuse(
+                        Code::HandleHeld,
+                        "This handle was given up recently and is held for its former \
+                         account. Try another one.",
+                    )
+                    .at(Field::Handle.pointer()));
+                }
+                Some(_) => {}
+            }
+        }
+    }
+
+    let id = &account.as_bytes()[..];
+    let at = to_db(now)?;
+    if is_change {
+        // Take the handle: a new row, an ended hold of another account, or
+        // a hold of this account.
+        sqlx::query(
+            "UPDATE profiles.handles SET account = $2, held_until = NULL WHERE handle = $1",
+        )
+        .bind(target)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+        if !first {
+            sqlx::query("UPDATE profiles.accounts SET handle_changed_at = $2 WHERE account = $1")
+                .bind(id)
+                .bind(at)
+                .execute(&mut *tx)
+                .await?;
+        }
+    }
+    let bio = new.bio.as_ref().map(Bio::as_str);
+    let saved = match &current {
+        None => {
+            sqlx::query(
+                "INSERT INTO profiles.profiles
+                     (account, handle, display_name, bio, created_at, updated_at)
+                 VALUES ($1, $2, $3, $4, $5, $5)",
+            )
+            .bind(id)
+            .bind(target)
+            .bind(new.display_name.as_str())
+            .bind(bio)
+            .bind(at)
+            .execute(&mut *tx)
+            .await?;
+            publish(
+                &mut tx,
+                &ProfileCreated {
+                    account: text::hex(account.as_bytes()),
+                    handle: target.to_owned(),
+                    at: now,
+                },
+            )
+            .await
+            .map_err(publish_failed)?;
+            Saved::Created
+        }
+        Some(old) => {
+            let mut changed = Vec::new();
+            if is_change {
+                changed.push(ProfileField::Handle);
+            }
+            if old.display_name != new.display_name.as_str() {
+                changed.push(ProfileField::DisplayName);
+            }
+            if old.bio.as_deref() != bio {
+                changed.push(ProfileField::Bio);
+            }
+            if changed.is_empty() {
+                Saved::Unchanged
+            } else {
+                sqlx::query(
+                    "UPDATE profiles.profiles
+                     SET handle = $2, display_name = $3, bio = $4, updated_at = $5
+                     WHERE account = $1",
+                )
+                .bind(id)
+                .bind(target)
+                .bind(new.display_name.as_str())
+                .bind(bio)
+                .bind(at)
+                .execute(&mut *tx)
+                .await?;
+                if is_change {
+                    hold(&mut tx, &old.handle, now).await?;
+                }
+                publish(
+                    &mut tx,
+                    &ProfileUpdated {
+                        account: text::hex(account.as_bytes()),
+                        changed,
+                        old_handle: is_change.then(|| old.handle.clone()),
+                        new_handle: is_change.then(|| target.to_owned()),
+                        at: now,
+                    },
+                )
+                .await
+                .map_err(publish_failed)?;
+                Saved::Updated
+            }
+        }
+    };
+    let own = load_own(&mut tx, account, env)
+        .await?
+        .ok_or(Failure::Internal("a saved profile is missing"))?;
+    if saved != Saved::Unchanged {
+        hook!(env, ChangeRecorded);
+    }
+    tx.commit().await?;
+    Ok((saved, own))
+}
+
+/// Marks `handle` held for its account until `now` plus [`HOLD_SECS`].
+async fn hold(conn: &mut PgConnection, handle: &str, now: u64) -> Result<(), Failure> {
+    sqlx::query("UPDATE profiles.handles SET held_until = $2 WHERE handle = $1")
+        .bind(handle)
+        .bind(to_db(now.saturating_add(HOLD_SECS))?)
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
+}
+
+fn publish_failed(error: ws_core::Error) -> Failure {
+    match error {
+        ws_core::Error::Database(err) => Failure::Database(err),
+        _ => Failure::Internal("an event could not be published"),
+    }
+}
+
+/// Deletes the profile of `account` and holds its handle for the account
+/// for [`HOLD_SECS`], as a handle change would. Publishes
+/// `profiles.profile_deleted` in the same transaction. Returns `false` if
+/// the account has no profile.
+pub(crate) async fn delete(pool: &PgPool, account: &AccountId, env: &Env) -> Result<bool, Failure> {
+    let mut tx = begin(pool).await?;
+    if lock_account(&mut tx, account, false).await?.is_none() {
+        return Ok(false);
+    }
+    hook!(env, AccountLocked);
+    let Some(profile) = load_profile(&mut tx, account).await? else {
+        return Ok(false);
+    };
+    lock_handle(&mut tx, &profile.handle).await?;
+    clean_up(&mut tx, &[profile.handle.as_str()]).await?;
+    let now = module_clock(&mut tx, env).await?;
+    sqlx::query("DELETE FROM profiles.profiles WHERE account = $1")
+        .bind(&account.as_bytes()[..])
+        .execute(&mut *tx)
+        .await?;
+    hold(&mut tx, &profile.handle, now).await?;
+    publish(
+        &mut tx,
+        &ProfileDeleted {
+            account: text::hex(account.as_bytes()),
+            handle: profile.handle,
+            at: now,
+        },
+    )
+    .await
+    .map_err(publish_failed)?;
+    hook!(env, ChangeRecorded);
+    tx.commit().await?;
+    Ok(true)
+}

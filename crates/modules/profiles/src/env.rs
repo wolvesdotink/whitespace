@@ -1,0 +1,44 @@
+//! What the routes and the store share: the system clock and, in tests,
+//! the hooks.
+
+use std::sync::Arc;
+
+use ws_protocol::UnixTime;
+
+use crate::clock::Clock;
+
+/// The system clock and, in this crate's unit tests, the hooks.
+#[derive(Clone)]
+pub(crate) struct Env {
+    clock: Arc<dyn Clock>,
+    #[cfg(test)]
+    hooks: Option<Arc<dyn crate::hooks::Hooks>>,
+}
+
+impl Env {
+    pub(crate) fn new(clock: Arc<dyn Clock>) -> Self {
+        Self {
+            clock,
+            #[cfg(test)]
+            hooks: None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_hooks(mut self, hooks: Arc<dyn crate::hooks::Hooks>) -> Self {
+        self.hooks = Some(hooks);
+        self
+    }
+
+    /// The system time. Not the module clock, see `store::module_clock`.
+    pub(crate) fn now(&self) -> UnixTime {
+        self.clock.now()
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn reached(&self, point: crate::hooks::Point) {
+        if let Some(hooks) = &self.hooks {
+            hooks.reached(point).await;
+        }
+    }
+}

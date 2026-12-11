@@ -1,0 +1,199 @@
+//! The profiles module: the public face of an account.
+//!
+//! An account has at most one profile: a handle, a display name and an
+//! optional bio. The module knows an account only by the [`AccountId`]
+//! that a [`ws_core::SignedRequest`] hands it. It reads no other module's
+//! tables and depends on no other module crate.
+//!
+//! [`AccountId`]: ws_protocol::AccountId
+//!
+//! # Routes
+//!
+//! | Route | Signed | What it does |
+//! |---|---|---|
+//! | `PUT /profiles/me` | yes | Creates or replaces the caller's profile |
+//! | `GET /profiles/me` | yes | The caller's profile, with what only the caller sees |
+//! | `DELETE /profiles/me` | yes | Deletes the caller's profile and holds its handle |
+//! | `GET /profiles/{handle}` | no | A profile by handle, in any case |
+//! | `GET /profiles/by-account/{account}` | no | A profile by account id, 32 lowercase hex digits |
+//!
+//! The account of a signed route is always the one that signed it. No body
+//! or path names it. The fields and their rules are in [`fields`].
+//!
+//! # Answers
+//!
+//! Every refusal is an RFC 9457 problem with a `code` member, see
+//! [`Code`]. A refusal of one field also has a `pointer` member, the JSON
+//! Pointer to it: `/handle`, `/display_name` or `/bio`.
+//!
+//! | Code | Status |
+//! |---|---|
+//! | `malformed` | 400 |
+//! | `too_short`, `too_long`, `invalid_characters`, `invalid_format`, `too_many_line_breaks`, `cluster_too_long`, `handle_reserved` | 422 |
+//! | `handle_taken`, `handle_held`, `handle_change_too_soon` | 409 |
+//! | `profile_not_found` | 404 |
+//!
+//! `handle_change_too_soon` comes with `Retry-After`, the time the handle
+//! can change again as an HTTP-date. `GET /profiles/me` gives the same time
+//! as `next_handle_change_at`.
+//!
+//! # Handle changes and holds
+//!
+//! When an account changes its handle, or deletes its profile, the old
+//! handle stays held for that account for 30 days ([`HOLD_SECS`]). Nobody
+//! else can take it then, and the account can take it back. So nobody can
+//! grab a handle the moment its owner renames, and impersonate them through
+//! old links. After 30 days the handle is free.
+//!
+//! A handle change is any handle the account takes that is not its
+//! profile's current handle: a new one, one of its held handles, or any
+//! handle after it deleted its profile. After a change the next one is
+//! possible after 14 days ([`HANDLE_CHANGE_INTERVAL_SECS`]). So one account
+//! has at most four handles at a time, in use and held together. The first
+//! handle an account takes is not a change, so a typo in it can be fixed at
+//! once.
+//!
+//! A public lookup of a held handle answers 404, exactly as for a handle
+//! that was never used. A redirect hint to the new handle would help old
+//! links, but it would tell anyone which handles an account had before,
+//! which a person who renamed may want to leave behind, and it would show
+//! that a handle is held. A 404 tells nothing the profile does not already
+//! show. The refusals of `PUT /profiles/me` do tell a signed caller that a
+//! handle is taken, held or reserved. That cannot be avoided: the caller
+//! needs to know why it cannot have the handle.
+//!
+//! # Caching
+//!
+//! The public reads answer with `Cache-Control: public, max-age=60` when
+//! they find a profile, find none or get a malformed account id: a shared
+//! cache may then serve a changed or deleted profile for up to a minute.
+//! The answer for a held handle is cached exactly like the answer for a
+//! handle never used. Every answer to a signed route, and a public read
+//! that failed for a reason that may pass, carries `no-store`.
+//!
+//! # Events
+//!
+//! Each change publishes exactly one event through the outbox, in the same
+//! transaction: `profiles.profile_created`, `profiles.profile_updated` and
+//! `profiles.profile_deleted`, see [`events`]. A refused or failed change
+//! publishes nothing, and a request that changes nothing publishes nothing.
+//! The module subscribes to no event: the identity module publishes none
+//! yet, not even for a deleted account.
+//!
+//! # Counts
+//!
+//! A profile has no follower, following, like or post count. No table,
+//! type, event or response of this module has one, and a test checks the
+//! names. Counts are visible only to the account they belong to, and they
+//! belong to other modules.
+//!
+//! # Privacy
+//!
+//! The module stores nothing about who reads a profile. A public read is a
+//! query by handle or account and nothing else.
+//!
+//! # Concurrency and time
+//!
+//! Every writing transaction runs at `READ COMMITTED`, takes its row locks
+//! first in one order, then reads the module clock once and makes every
+//! time decision with that reading. The store's module docs give the lock
+//! order and the reasons. The module clock is the larger of the system time
+//! and the largest value it stored, so it never goes back. The system time
+//! comes from a [`Clock`], which tests replace with a [`ManualClock`].
+//!
+//! # Tests
+//!
+//! The tests of races live in the crate's own unit test target, in
+//! `src/tests`. There the module `hooks` adds named points at which a test
+//! can hold an operation, so that the tests fix the order of events instead
+//! of relying on the order of Postgres lock waiters. The hooks exist only
+//! under `cfg(test)`. The tests of the routes live in `tests/`. Both share
+//! the helpers in `tests/common`, which use a stand-in verifier of signed
+//! requests: this crate may not depend on the identity module. The tests
+//! in `bins/ws-api` run the routes with the real verifier.
+
+mod clock;
+mod env;
+mod error;
+pub mod events;
+pub mod fields;
+mod hooks;
+mod http_date;
+mod reserved;
+mod routes;
+mod store;
+#[cfg(test)]
+mod tests;
+mod text;
+
+// Lets the helpers in `tests/common`, which `src/tests` shares with the
+// integration tests, name this crate as `ws_profiles` in both places.
+#[cfg(test)]
+extern crate self as ws_profiles;
+
+use std::sync::Arc;
+
+use utoipa_axum::router::OpenApiRouter;
+use ws_core::{AppState, Migration, Module};
+
+use crate::env::Env;
+
+pub use clock::{Clock, ManualClock, SystemClock};
+pub use error::Code;
+pub use reserved::RESERVED_HANDLES;
+pub use routes::{
+    BODY_LIMIT_BYTES, HeldHandleView, NO_STORE, OwnProfileView, PUBLIC_CACHE, ProfileInput,
+    ProfileView,
+};
+pub use store::{HANDLE_CHANGE_INTERVAL_SECS, HOLD_SECS};
+
+/// The profiles module.
+pub struct Profiles {
+    env: Env,
+}
+
+impl Profiles {
+    /// The module, reading the system time from the operating system.
+    pub fn new() -> Self {
+        Self::with_clock(Arc::new(SystemClock))
+    }
+
+    /// The module, reading the system time from `clock`. For tests.
+    pub fn with_clock(clock: Arc<dyn Clock>) -> Self {
+        Self {
+            env: Env::new(clock),
+        }
+    }
+
+    /// The same module, pausing at the points `hooks` asks for. Only in
+    /// this crate's unit tests.
+    #[cfg(test)]
+    pub(crate) fn with_hooks(mut self, hooks: Arc<dyn hooks::Hooks>) -> Self {
+        self.env = self.env.with_hooks(hooks);
+        self
+    }
+}
+
+impl Default for Profiles {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Module for Profiles {
+    fn name(&self) -> &'static str {
+        "profiles"
+    }
+
+    fn migrations(&self) -> Vec<Migration> {
+        vec![Migration::new(
+            1,
+            "profiles, handles and holds",
+            include_str!("../migrations/0001_profiles.sql"),
+        )]
+    }
+
+    fn routes(&self) -> OpenApiRouter<AppState> {
+        routes::router(self.env.clone())
+    }
+}
