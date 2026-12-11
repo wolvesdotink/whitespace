@@ -3839,6 +3839,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "ws-protocol"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "ws-crypto",
+]
+
+[[package]]
 name = "ws-worker"
 version = "0.1.0"
 dependencies = [

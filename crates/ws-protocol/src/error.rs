@@ -1,0 +1,149 @@
+//! The one error type of this crate.
+
+/// Everything that can go wrong when building, parsing or verifying a
+/// protocol structure or a downloaded object.
+///
+/// Each variant matches one error code in the specification,
+/// `docs/protocol/storage.md`, section "Error codes". [`Error::code`]
+/// returns that code. The test vectors use the same codes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
+#[non_exhaustive]
+pub enum Error {
+    /// The bytes do not follow the format: truncated input, trailing bytes,
+    /// a bad magic number, a zero where a value is required, a duplicate,
+    /// fields out of order or a value the rules forbid.
+    #[error("malformed input")]
+    Malformed,
+
+    /// A length, count, size or lifetime is above the limit the
+    /// specification sets for it.
+    #[error("over limit")]
+    OverLimit,
+
+    /// The envelope version or the structure version is not one this
+    /// implementation knows.
+    #[error("unknown version")]
+    UnknownVersion,
+
+    /// An extension marked critical has a type this implementation does not
+    /// know.
+    #[error("unknown critical extension")]
+    UnknownCriticalExtension,
+
+    /// A hash algorithm, signature algorithm or key parameter set that this
+    /// version of the protocol does not allow.
+    #[error("unsupported algorithm")]
+    UnsupportedAlgorithm,
+
+    /// An upload grant names a media type this implementation does not
+    /// know.
+    #[error("unknown media type")]
+    UnknownMediaType,
+
+    /// The envelope holds another kind of structure than the caller asked
+    /// for.
+    #[error("wrong structure type")]
+    WrongStructureType,
+
+    /// The envelope names a signer key other than the expected key.
+    #[error("wrong signer")]
+    WrongSigner,
+
+    /// The signature does not verify.
+    #[error("bad signature")]
+    BadSignature,
+
+    /// A time in the structure lies further in the future than the allowed
+    /// clock skew.
+    #[error("not yet valid")]
+    NotYetValid,
+
+    /// An upload grant has expired, after allowing for clock skew.
+    #[error("expired")]
+    Expired,
+
+    /// An upload grant names another storage provider.
+    #[error("wrong provider")]
+    WrongProvider,
+
+    /// A derivation refers to another manifest than the one given.
+    #[error("manifest mismatch")]
+    ManifestMismatch,
+
+    /// A derivation names a source object that is not an original in its
+    /// manifest.
+    #[error("unknown source")]
+    UnknownSource,
+
+    /// A downloaded or uploaded object has a different size than declared.
+    #[error("size mismatch")]
+    SizeMismatch,
+
+    /// A downloaded or uploaded object has a different hash than declared.
+    #[error("hash mismatch")]
+    HashMismatch,
+
+    /// Signing failed: the random source failed, or FIPS 204 rejection
+    /// sampling ran past its bound.
+    #[error("signing failed")]
+    Signing,
+}
+
+impl Error {
+    /// The error code from the specification, such as `"bad_signature"`.
+    ///
+    /// Codes are stable. Test vectors name the expected outcome with them.
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::Malformed => "malformed",
+            Self::OverLimit => "over_limit",
+            Self::UnknownVersion => "unknown_version",
+            Self::UnknownCriticalExtension => "unknown_critical_extension",
+            Self::UnsupportedAlgorithm => "unsupported_algorithm",
+            Self::UnknownMediaType => "unknown_media_type",
+            Self::WrongStructureType => "wrong_structure_type",
+            Self::WrongSigner => "wrong_signer",
+            Self::BadSignature => "bad_signature",
+            Self::NotYetValid => "not_yet_valid",
+            Self::Expired => "expired",
+            Self::WrongProvider => "wrong_provider",
+            Self::ManifestMismatch => "manifest_mismatch",
+            Self::UnknownSource => "unknown_source",
+            Self::SizeMismatch => "size_mismatch",
+            Self::HashMismatch => "hash_mismatch",
+            Self::Signing => "signing_failed",
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn codes_are_distinct() {
+        let all = [
+            Error::Malformed,
+            Error::OverLimit,
+            Error::UnknownVersion,
+            Error::UnknownCriticalExtension,
+            Error::UnsupportedAlgorithm,
+            Error::UnknownMediaType,
+            Error::WrongStructureType,
+            Error::WrongSigner,
+            Error::BadSignature,
+            Error::NotYetValid,
+            Error::Expired,
+            Error::WrongProvider,
+            Error::ManifestMismatch,
+            Error::UnknownSource,
+            Error::SizeMismatch,
+            Error::HashMismatch,
+            Error::Signing,
+        ];
+        let mut codes: Vec<_> = all.iter().map(|e| e.code()).collect();
+        codes.sort_unstable();
+        codes.dedup();
+        assert_eq!(codes.len(), all.len());
+    }
+}
