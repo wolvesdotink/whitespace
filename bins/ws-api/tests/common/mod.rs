@@ -1,0 +1,176 @@
+//! Helpers shared by the ws-api integration tests.
+
+#![allow(dead_code)]
+
+use axum::Json;
+use axum::body::{Body, Bytes, to_bytes};
+use axum::http::{HeaderMap, Request, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::get as get_route;
+use serde::{Deserialize, Serialize};
+use sqlx::PgPool;
+use tower::ServiceExt;
+use utoipa::ToSchema;
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
+use ws_api::config::Limits;
+use ws_core::{AppState, Module, ModuleRegistry};
+
+/// A module that exists only in tests. Its routes exercise the limits and
+/// the module mounting.
+pub struct Probe;
+
+impl Module for Probe {
+    fn name(&self) -> &'static str {
+        "probe"
+    }
+
+    fn routes(&self) -> OpenApiRouter<AppState> {
+        OpenApiRouter::default()
+            .routes(routes!(item))
+            .routes(routes!(echo))
+            .routes(routes!(create))
+            .routes(routes!(slow))
+            // Not documented, so they stay out of the OpenAPI tests.
+            .route("/gzip-error", get_route(gzip_error))
+            .route("/endless-error", get_route(endless_error))
+    }
+}
+
+/// A probe item.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct Item {
+    pub name: String,
+}
+
+/// Returns a fixed item.
+#[utoipa::path(get, path = "/item", responses((status = 200, body = Item)))]
+async fn item() -> Json<Item> {
+    Json(Item {
+        name: "probe".to_owned(),
+    })
+}
+
+/// Returns the number of body bytes it read.
+#[utoipa::path(post, path = "/echo", responses((status = 200, body = usize)))]
+async fn echo(body: Bytes) -> String {
+    body.len().to_string()
+}
+
+/// Accepts an item as JSON.
+#[utoipa::path(post, path = "/items", request_body = Item, responses((status = 200, body = Item)))]
+async fn create(Json(item): Json<Item>) -> Json<Item> {
+    Json(item)
+}
+
+/// Never answers.
+#[utoipa::path(get, path = "/slow", responses((status = 200)))]
+async fn slow() {
+    std::future::pending::<()>().await;
+}
+
+/// A 400 whose plain-text body claims to be gzip and carries digests, with
+/// an `Allow` header.
+async fn gzip_error() -> Response {
+    (
+        StatusCode::BAD_REQUEST,
+        [
+            (header::CONTENT_ENCODING, "gzip"),
+            (header::ALLOW, "GET"),
+            (header::CONTENT_TYPE, "text/plain"),
+            (header::HeaderName::from_static("digest"), "sha-256=old"),
+            (
+                header::HeaderName::from_static("content-digest"),
+                "sha-256=:old:",
+            ),
+            (
+                header::HeaderName::from_static("repr-digest"),
+                "sha-256=:old:",
+            ),
+        ],
+        "internal: connection to replica-3 refused",
+    )
+        .into_response()
+}
+
+/// A 400 with a plain-text body that never ends.
+async fn endless_error() -> Response {
+    let body = futures_util::stream::pending::<Result<Bytes, std::io::Error>>();
+    (
+        StatusCode::BAD_REQUEST,
+        [(header::CONTENT_TYPE, "text/plain")],
+        Body::from_stream(body),
+    )
+        .into_response()
+}
+
+pub fn registry() -> ModuleRegistry {
+    let mut registry = ModuleRegistry::new();
+    registry
+        .register(Probe)
+        .unwrap_or_else(|err| panic!("{err}"));
+    registry
+}
+
+pub fn app(pool: PgPool, limits: Limits) -> axum::Router {
+    ws_api::app(&registry(), AppState::new(pool), limits).unwrap_or_else(|err| panic!("{err}"))
+}
+
+/// A response with its body read.
+pub struct Reply {
+    pub status: StatusCode,
+    pub headers: HeaderMap,
+    pub body: Bytes,
+}
+
+impl Reply {
+    pub fn json(&self) -> serde_json::Value {
+        serde_json::from_slice(&self.body)
+            .unwrap_or_else(|err| panic!("body is not JSON ({err}): {:?}", self.body))
+    }
+
+    pub fn header(&self, name: &str) -> &str {
+        self.headers
+            .get(name)
+            .unwrap_or_else(|| panic!("no {name} header"))
+            .to_str()
+            .unwrap_or_else(|err| panic!("{name}: {err}"))
+    }
+
+    /// Asserts a problem details response with this status and returns it.
+    pub fn assert_problem(&self, status: StatusCode) -> serde_json::Value {
+        assert_eq!(self.status, status, "body: {:?}", self.body);
+        assert_eq!(self.header("content-type"), "application/problem+json");
+        let problem = self.json();
+        assert_eq!(problem["type"], "about:blank");
+        assert_eq!(problem["status"], status.as_u16());
+        assert_eq!(
+            problem["title"],
+            status.canonical_reason().unwrap_or_default()
+        );
+        problem
+    }
+}
+
+pub async fn send(app: &axum::Router, request: Request<Body>) -> Reply {
+    let response: Response = app
+        .clone()
+        .oneshot(request)
+        .await
+        .unwrap_or_else(|err| match err {});
+    let (parts, body) = response.into_parts();
+    let body = to_bytes(body, usize::MAX)
+        .await
+        .unwrap_or_else(|err| panic!("reading the body: {err}"));
+    Reply {
+        status: parts.status,
+        headers: parts.headers,
+        body,
+    }
+}
+
+pub fn get(uri: &str) -> Request<Body> {
+    Request::get(uri)
+        .body(Body::empty())
+        .unwrap_or_else(|err| panic!("{err}"))
+}
