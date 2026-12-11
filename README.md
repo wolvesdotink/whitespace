@@ -23,6 +23,8 @@ crates/       Rust library crates
   ws-crypto   ML-KEM, ML-DSA, XChaCha20-Poly1305 and BLAKE3, the only code that touches algorithms
   ws-mls      Spike: MLS with the pure post-quantum suite through OpenMLS
   ws-protocol Storage and identity protocol formats: manifests, grants, leases, device certificates, signed requests
+  modules/    Feature modules, one crate each. No module depends on another
+    identity  Accounts, device keys, revocations and the check of signed requests
 api/          OpenAPI document, generated from the code
 docs/         Product and architecture plan
   decisions/  Records of technical decisions and the evidence behind them
@@ -154,9 +156,12 @@ For a right-to-left language such as Arabic or Hebrew, also:
 The backend runs as two processes built from the same list of modules. `ws-api` serves HTTP. `ws-worker` delivers events from the outbox to module handlers. With Postgres running and `DATABASE_URL` set as above, start each in its own terminal:
 
 ```sh
+export WS_API_AUDIENCE=$(openssl rand -hex 32)
 cargo run -p ws-api
 cargo run -p ws-worker
 ```
+
+`ws-api` needs `WS_API_AUDIENCE`, the key id of the hub root key, which signed requests name as their audience. The hub has no root key yet, so for local development any 64 lowercase hex digits work.
 
 Both migrate the database at startup, so either can start first. A lock in the database makes sure only one of them applies the migrations. Stop them with Ctrl-C or SIGTERM. A signal during startup, for example while one process waits for the other's migration lock, stops it at once.
 
@@ -182,12 +187,42 @@ Both processes read their settings from environment variables:
 | `WS_DATABASE_POOL_SIZE` | `10` | both | Maximum database connections, 1 to 1000 |
 | `WS_LOG_FORMAT` | `text` | both | `text`, or `json` for one JSON object per line |
 | `RUST_LOG` | `info` | both | Log filter, for example `info,ws_api=debug` |
+| `WS_API_AUDIENCE` | required | ws-api | Key id of the hub root key, 64 lowercase hex digits. A signed request must name it as its audience (section 10.2 of [the identity protocol](docs/protocol/identity.md)) |
 | `WS_API_ADDR` | `127.0.0.1:8080` | ws-api | Address to listen on. Use `0.0.0.0:8080` in a container |
 | `WS_API_BODY_LIMIT_BYTES` | `1048576` | ws-api | Largest request body. A larger `Content-Length` gets 413 at once. Without `Content-Length`, reading past the limit fails: handlers that buffer the body answer 413, and a handler that streams the body itself gets the error and chooses the response. A handler that never reads its body is not stopped, because the limit only bounds what the server buffers |
 | `WS_API_REQUEST_TIMEOUT_SECS` | `30` | ws-api | Time limit per request. Slower ones get 503 |
 | `WS_API_SHUTDOWN_TIMEOUT_SECS` | `20` | ws-api | Time in-flight requests get to finish on shutdown |
 
 An invalid value stops the process at startup with a message that names the variable. Messages and logs never show the database URL.
+
+## Identity
+
+The identity module in `crates/modules/identity` is the hub's half of [docs/protocol/identity.md](docs/protocol/identity.md). It keeps accounts, their root keys, device certificates and revocations in the Postgres schema `identity`, and serves these routes:
+
+| Route | Signed by | Does |
+|---|---|---|
+| `POST /identity/reservations` | nobody | Hands out a new account id for a root key, open for 10 minutes |
+| `POST /identity/accounts` | the new device key, and the body holds a certificate for it signed by the root key | Creates the account with its first device key |
+| `POST /identity/accounts/{account}/certificates` | the new device key, and the body holds a certificate for it signed by the root key | Adds a device key |
+| `POST /identity/accounts/{account}/revocations` | nobody, the body holds a revocation signed by the root key | Revokes a device key |
+| `POST /identity/accounts/{account}/sign-outs` | nobody, the body holds a sign-out signed by the device key | Revokes the signing device key |
+| `GET /identity/accounts/{account}/keys` | a device key | Returns the root key and the stored certificates and revocations |
+
+The hub assigns account ids, so an account is created in two steps: reserve an id, then send a certificate signed over that id. A new device key signs the request that brings its own certificate, so no one can claim a device key they saw in flight for another account. The answers to the unsigned routes name only what the request carried. The keys of an account come only from the signed `GET`. There is no email verification yet. The module docs (`cargo doc -p ws-identity --open`) give the reasons for each choice of signer, and `api/openapi.json` describes every request and response.
+
+Errors are problem details with a `code` member, the error code of section 16 of the protocol or one of the API codes `key_in_use`, `revoked`, `unknown_account` and `account_exists`. Format errors get 400. A refused request signature gets 401 with `WWW-Authenticate: Whitespace-Signature`. A wrong signer, account or signature in the body gets 403, a certificate that is not valid yet 422, an unknown account 404, and a conflict with recorded keys 409.
+
+A route of any module requires a signed request by taking a `ws_core::SignedRequest` as its body. The identity module checks the `Whitespace-Signature` header against the exact body bytes, records the nonce in the same transaction that checks the key is still valid, and hands the handler the caller, those same bytes and the canonical query pairs the signature covers. A signed handler reads the body and the query only from there. Unsigned or badly signed requests never reach the handler. No module depends on the identity module for this: `ws-api` connects the two.
+
+To try the routes, start the API as above. A reservation takes the root key: its encoded ML-DSA-87 verifying key with the tag byte `0x41` in front, in base64url without padding:
+
+```sh
+curl -X POST http://127.0.0.1:8080/identity/reservations \
+  -H 'content-type: application/json' \
+  -d "{\"root_key\": \"$ROOT_KEY\"}"
+```
+
+The other routes need certificates and signatures made with ML-DSA, which no command line tool makes yet. The tests in `crates/modules/identity/tests` walk through every route, with helpers that build each structure, and are the quickest way to see a full flow.
 
 ## Licence
 
