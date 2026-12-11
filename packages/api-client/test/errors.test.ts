@@ -33,6 +33,7 @@ describe("responses", () => {
         detail: "The root key does not parse.",
         instance: "/identity/reservations",
         code: "malformed",
+        pointer: "/root_key",
         retry_after: 5,
         field: { name: "root_key" },
       }),
@@ -49,8 +50,10 @@ describe("responses", () => {
       detail: "The root key does not parse.",
       instance: "/identity/reservations",
       code: "malformed",
+      pointer: "/root_key",
     });
     if (error.kind === "problem") {
+      // A declared member such as `pointer` is not an extension.
       expect(error.extensions).toEqual({ retry_after: 5, field: { name: "root_key" } });
     }
   });
@@ -139,6 +142,7 @@ describe("responses", () => {
         status: { value: 422 },
         detail: false,
         instance: 1,
+        pointer: ["/handle"],
         code: 7,
         hint: "kept",
       }),
@@ -151,6 +155,7 @@ describe("responses", () => {
       title: null,
       detail: null,
       instance: null,
+      pointer: null,
       code: null,
       extensions: { hint: "kept" },
     });

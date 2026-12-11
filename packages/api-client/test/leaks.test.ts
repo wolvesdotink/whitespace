@@ -16,6 +16,7 @@ const marker = {
   title: "TITLEMARKER",
   type: "TYPEMARKER",
   instance: "INSTANCEMARKER",
+  pointer: "POINTERMARKER",
   extension: "EXTENSIONMARKER",
   header: "HEADERMARKER",
   fetchError: "FETCHERRORMARKER",
@@ -117,6 +118,7 @@ const cases: [string, () => Promise<{ result: ApiResult<unknown>; error: ApiErro
               status: 400,
               detail: marker.detail,
               instance: `/${marker.instance}`,
+              pointer: `/${marker.pointer}`,
               code: "malformed",
               hint: { nested: { deeper: marker.extension } },
             }),
@@ -193,6 +195,7 @@ describe("what an error shows of itself", () => {
     expect(error.title).toBe(marker.title);
     expect(error.type).toBe(`https://hub.example/${marker.type}`);
     expect(error.instance).toBe(`/${marker.instance}`);
+    expect(error.pointer).toBe(`/${marker.pointer}`);
     expect(error.extensions).toEqual({ hint: { nested: { deeper: marker.extension } } });
     expect(error.headers.get("X-Debug")).toBe(marker.header);
     expect(Object.keys(error).sort()).toEqual(["code", "kind", "status"]);

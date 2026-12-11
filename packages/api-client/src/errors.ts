@@ -17,7 +17,15 @@ import type { components } from "./generated/openapi.ts";
 type ProblemSchema = components["schemas"]["Problem"];
 
 /** Every member name the spec's `Problem` schema declares. */
-const problemMembers = ["type", "title", "status", "detail", "instance", "code"] as const;
+const problemMembers = [
+  "type",
+  "title",
+  "status",
+  "detail",
+  "instance",
+  "code",
+  "pointer",
+] as const;
 
 // If the spec adds a member to `Problem`, this fails to compile until the list
 // above and `parseProblem` know it.
@@ -75,6 +83,7 @@ interface HiddenProblem {
   readonly title: string | null;
   readonly detail: string | null;
   readonly instance: string | null;
+  readonly pointer: string | null;
   readonly extensions: Readonly<Record<string, unknown>>;
   readonly headers: Headers;
 }
@@ -100,6 +109,7 @@ export interface ProblemMembers {
   readonly title: string | null;
   readonly detail: string | null;
   readonly instance: string | null;
+  readonly pointer: string | null;
   readonly code: string | null;
 }
 
@@ -111,8 +121,8 @@ export interface ProblemMembers {
  * `bad_signature`, or null if the hub sent none. Members the spec does not
  * declare are kept in `extensions`.
  *
- * `type`, `title`, `detail`, `instance`, `extensions` and `headers` are
- * accessors: they can hold text from the hub that does not belong in a log,
+ * `type`, `title`, `detail`, `instance`, `pointer`, `extensions` and
+ * `headers` are accessors: they can hold text from the hub that does not belong in a log,
  * so the error does not show them when it is logged or serialised.
  */
 export class ApiProblem extends ApiErrorBase implements ProblemMembers {
@@ -134,6 +144,7 @@ export class ApiProblem extends ApiErrorBase implements ProblemMembers {
       title: members.title,
       detail: members.detail,
       instance: members.instance,
+      pointer: members.pointer,
       extensions,
       headers,
     });
@@ -157,6 +168,14 @@ export class ApiProblem extends ApiErrorBase implements ProblemMembers {
   /** The URI of this occurrence, or null. */
   get instance(): string | null {
     return hiddenProblem(this).instance;
+  }
+
+  /**
+   * The JSON Pointer to the member of the request body the problem is about,
+   * such as `/handle`, or null if the problem is about no single member.
+   */
+  get pointer(): string | null {
+    return hiddenProblem(this).pointer;
   }
 
   /** The members of the problem object that the spec does not declare. */
@@ -316,7 +335,8 @@ function stringOrNull(value: unknown): string | null {
  *
  * Each member is read on its own. A member of the wrong type is ignored, as
  * RFC 9457 section 3.1 says: a `type` that is not a string becomes
- * `about:blank`, and `title`, `detail`, `instance` and `code` become null.
+ * `about:blank`, and `title`, `detail`, `instance`, `pointer` and `code`
+ * become null.
  * The `status` member is not read at all: the HTTP status is the status.
  */
 export function parseProblem(
@@ -332,6 +352,7 @@ export function parseProblem(
     title: stringOrNull(record.title),
     detail: stringOrNull(record.detail),
     instance: stringOrNull(record.instance),
+    pointer: stringOrNull(record.pointer),
     code: stringOrNull(record.code),
   };
   // Object.fromEntries defines own properties, so a member named __proto__

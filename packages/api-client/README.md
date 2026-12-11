@@ -65,16 +65,16 @@ What the client promises the signer:
 
 | Kind | Class | Meaning |
 |---|---|---|
-| `problem` | `ApiProblem` | The hub answered with `application/problem+json`. It has `status`, `type`, `title`, `detail`, `instance` and `code`, `extensions` for members the spec does not declare, and the response `headers`. `status` is the HTTP status. |
+| `problem` | `ApiProblem` | The hub answered with `application/problem+json`. It has `status`, `type`, `title`, `detail`, `instance`, `pointer` and `code`, `extensions` for members the spec does not declare, and the response `headers`. `status` is the HTTP status. |
 | `response` | `ApiResponseError` | The hub answered with something the spec does not allow: an error without a problem body, a body that is not JSON, a success status the spec does not list. `reason` says which. |
 | `network` | `ApiNetworkError` | `fetch` rejected. `aborted` is true if the caller's signal ended the call. |
 | `redirect` | `ApiRedirectError` | A signed request was redirected. `followed` says whether the transport followed the redirect although the client asked it not to. |
 | `signature` | `ApiSignatureError` | The request was not signed, so it was not sent. |
 | `request` | `ApiRequestError` | The request could not be built, so it was not sent. |
 
-A problem body is read member by member, as RFC 9457 section 3.1 says. A member of the wrong type is ignored: `type` becomes `about:blank`, and `title`, `detail`, `instance` and `code` become null. So a problem without a title, or with a `status` member that is a string, still has its `code`. The `status` member is never read, because the HTTP status is the status. Only a body that is not a JSON object is an `invalid_problem`.
+A problem body is read member by member, as RFC 9457 section 3.1 says. A member of the wrong type is ignored: `type` becomes `about:blank`, and `title`, `detail`, `instance`, `pointer` and `code` become null. So a problem without a title, or with a `status` member that is a string, still has its `code`. The `status` member is never read, because the HTTP status is the status. Only a body that is not a JSON object is an `invalid_problem`.
 
-An error may end up in a log, a crash report or an error tracker, so it shows only safe fields of itself: its class, `kind`, a fixed message, the HTTP status, `reason`, `code`, `aborted` and `followed`. That holds for `String(error)`, `JSON.stringify(error)` (through `toJSON`), `console.error` and Node's `util.inspect` (through the `Symbol.for("nodejs.util.inspect.custom")` method, which needs no Node import). A problem's `type`, `title`, `detail`, `instance` and `extensions`, and the `headers` of a problem or a response error, are accessors over data the error keeps out of sight: code reads them by name, ordinary inspection does not show them. No error has a `cause`. The platform's error from `fetch`, the signer or `JSON.parse` can quote a request body, a signature or a response body, so the client drops it and keeps only a fixed reason or `aborted`.
+An error may end up in a log, a crash report or an error tracker, so it shows only safe fields of itself: its class, `kind`, a fixed message, the HTTP status, `reason`, `code`, `aborted` and `followed`. That holds for `String(error)`, `JSON.stringify(error)` (through `toJSON`), `console.error` and Node's `util.inspect` (through the `Symbol.for("nodejs.util.inspect.custom")` method, which needs no Node import). A problem's `type`, `title`, `detail`, `instance`, `pointer` and `extensions`, and the `headers` of a problem or a response error, are accessors over data the error keeps out of sight: code reads them by name, ordinary inspection does not show them. No error has a `cause`. The platform's error from `fetch`, the signer or `JSON.parse` can quote a request body, a signature or a response body, so the client drops it and keeps only a fixed reason or `aborted`.
 
 ## Regenerate after the spec changes
 
