@@ -2,8 +2,9 @@
 //! identity protocols.
 //!
 //! This crate is the reference implementation of
-//! `docs/protocol/storage.md` and, in the [`identity`] module, of
-//! `docs/protocol/identity.md`. It has no I/O, no networking and no async
+//! `docs/protocol/storage.md`, in the [`identity`] module of
+//! `docs/protocol/identity.md`, and in the [`http`] module of the wire
+//! types of `docs/protocol/storage-http.md`. It has no I/O, no networking and no async
 //! code, so the hub, the storage node and the app bindings can all use it.
 //! Where this crate and a specification disagree, the committed test
 //! vectors in `tests/vectors/` decide, and the other two are fixed.
@@ -27,6 +28,11 @@
 //!
 //! The [`identity`] module adds device certificates, revocations and signed
 //! API requests, which say which keys act for which account.
+//!
+//! The [`http`] module holds the bodies and headers that the HTTP binding
+//! of the storage protocol, `docs/protocol/storage-http.md`, adds around
+//! the signed structures: lease batches and their answers, the provider
+//! description, pages of the delist list and the grant header.
 //!
 //! Each storage and identity structure travels in a signed envelope. Parsing an envelope gives a
 //! [`Signed`] value, whose contents cannot be read. Its `verify` method
@@ -101,6 +107,7 @@ mod download;
 mod envelope;
 mod error;
 mod grant;
+pub mod http;
 pub mod identity;
 mod ids;
 mod lease;

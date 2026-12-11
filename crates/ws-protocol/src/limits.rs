@@ -86,3 +86,39 @@ pub const MAX_QUERY_LEN: usize = 4096;
 
 /// Most name and value pairs in the query string of a signed request.
 pub const MAX_QUERY_PAIRS: usize = 128;
+
+/// Most leases in one lease batch, section 6 of
+/// `docs/protocol/storage-http.md`.
+pub const MAX_LEASE_BATCH: usize = 16;
+
+/// Largest lease batch in bytes: [`MAX_LEASE_BATCH`] envelopes of the
+/// largest size, each with its four-byte length, after the version and the
+/// count, and the largest extension list.
+pub const MAX_LEASE_BATCH_LEN: usize =
+    1 + 2 + MAX_LEASE_BATCH * (4 + MAX_ENVELOPE_LEN) + MAX_EXTENSION_LIST_LEN;
+
+/// Largest lease acknowledgement in bytes: version, lease id, count,
+/// [`MAX_LEASE_OBJECTS`] states and the largest extension list.
+pub const MAX_ACKNOWLEDGEMENT_LEN: usize = 1 + 33 + 2 + MAX_LEASE_OBJECTS + MAX_EXTENSION_LIST_LEN;
+
+/// Largest extension list in bytes: the count and [`MAX_EXTENSIONS`]
+/// entries with the largest value.
+pub const MAX_EXTENSION_LIST_LEN: usize = 1 + MAX_EXTENSIONS * (2 + 2 + MAX_EXTENSION_LEN);
+
+/// Longest problem code in a lease batch answer, in bytes.
+pub const MAX_PROBLEM_CODE_LEN: usize = 32;
+
+/// Most protocol versions a provider description lists.
+pub const MAX_PROTOCOL_VERSIONS: usize = 8;
+
+/// Most content ids on one page of a delist list.
+pub const MAX_DELIST_PAGE: usize = 1024;
+
+/// Longest value of the `Whitespace-Grant` header, in characters. It
+/// carries a grant envelope of at most [`MAX_GRANT_HEADER_ENVELOPE_LEN`]
+/// bytes.
+pub const MAX_GRANT_HEADER_LEN: usize = 8192;
+
+/// Largest grant envelope that fits the `Whitespace-Grant` header, in
+/// bytes: three bytes for every four characters.
+pub const MAX_GRANT_HEADER_ENVELOPE_LEN: usize = MAX_GRANT_HEADER_LEN / 4 * 3;
