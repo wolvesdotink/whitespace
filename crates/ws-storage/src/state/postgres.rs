@@ -22,9 +22,16 @@
 //!   with `SELECT ... FOR UPDATE`. A step that only removes locks the
 //!   existing row.
 //!
-//! The provider clock row is read after the locks, in every step. The
-//! clock row is the last row any transaction locks, and content id locks
-//! are taken in ascending order, so the locks cannot deadlock.
+//! The provider clock row is the third lock. Every step that acts on a
+//! clock reading locks it after its grant id or content id locks, with
+//! `SELECT ... FOR UPDATE`, and samples the system time only once it holds
+//! it. So no step acts on a system time sampled before a lock wait. The
+//! clock row is the last row any transaction locks, content id locks are
+//! taken in ascending order, and no step that holds the clock row waits
+//! for a row another step may hold while it waits for the clock row, so
+//! the locks cannot deadlock. The cost: steps that act on a reading run
+//! one at a time while they hold the clock row, from the clock read to
+//! their commit.
 //!
 //! A statement takes its snapshot before it waits for a row lock, and
 //! after the wait Postgres checks again only the row it locked. So every
@@ -189,8 +196,10 @@ async fn lock_object(
 }
 
 /// Reads the provider clock inside a transaction that already holds its
-/// locks, without storing the reading. Only a step that does not act on
-/// the reading may stop here, see [`StateStore`].
+/// locks, without storing the reading and without the clock row lock.
+/// Only a step that does not act on the reading may stop here, see
+/// [`StateStore`]. The plain read never waits for a lock, so the system
+/// time it samples is not stale.
 async fn peek_clock(
     tx: &mut Transaction<'static, Postgres>,
     system: &dyn SystemClock,
@@ -219,15 +228,24 @@ async fn store_clock(
 
 /// Reads the provider clock inside a transaction that already holds its
 /// locks, and stores the reading in the same transaction.
+///
+/// It first takes the clock row lock and only then samples the system
+/// time. A sample taken before a wait for that lock would be stale when
+/// the step acts on it: the system time can pass a deadline during the
+/// wait. Every step that acts on a reading comes here, after its own
+/// locks, so the readings that steps act on follow the order in which
+/// they hold the clock row, and each is at least the system time at the
+/// moment its step holds every lock it needs.
 async fn read_clock(
     tx: &mut Transaction<'static, Postgres>,
     system: &dyn SystemClock,
 ) -> Result<UnixTime, StorageError> {
-    let stored: i64 = sqlx::query_scalar("SELECT value FROM storage.provider_clock")
+    let stored: i64 = sqlx::query_scalar("SELECT value FROM storage.provider_clock FOR UPDATE")
         .fetch_one(&mut **tx)
         .await?;
     let stored = decode_time(stored);
-    // The system time is read here, under the step's locks, never before.
+    // The system time is read here, under the step's locks and the clock
+    // row lock, never before.
     let system = system.now();
     if system <= stored {
         // The reading equals the stored value, which is durable already.
@@ -659,15 +677,20 @@ impl StateStore for PgStateStore {
             return Ok(None);
         };
         // Serving a live object changes nothing, so the reading is not
-        // stored: every earlier reading serves it too. A refusal because
-        // the object ended acts on the reading and stores it, so that a
-        // system clock set back never serves the object again.
-        let clock = peek_clock(&mut tx, system).await?;
-        let live = row
-            .retain_until
-            .is_some_and(|retain_until| rules::is_live(retain_until, clock));
-        if !live {
-            store_clock(&mut tx, clock).await?;
+        // stored: every earlier reading serves it too. Nor does it take
+        // the clock row lock, so downloads do not wait for each other. A
+        // refusal because the object ended acts on a reading, so it reads
+        // the clock again as every acting step does, under the clock row
+        // lock and with a fresh system time, decides on that reading and
+        // stores it, so that a system clock set back never serves the
+        // object again.
+        let live_at = |clock| {
+            row.retain_until
+                .is_some_and(|retain_until| rules::is_live(retain_until, clock))
+        };
+        if !live_at(peek_clock(&mut tx, system).await?)
+            && !live_at(read_clock(&mut tx, system).await?)
+        {
             tx.commit().await?;
             return Ok(None);
         }

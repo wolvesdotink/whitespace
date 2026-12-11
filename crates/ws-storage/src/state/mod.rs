@@ -11,7 +11,9 @@
 //! 2. only then read the provider clock, which is the larger of the system
 //!    time, read from the [`SystemClock`] passed in at this moment, and the
 //!    largest value stored, and store the reading durably in the same step
-//!    if the step acts on it;
+//!    if the step acts on it. A step that acts on the reading first takes
+//!    the lock of the stored value, and reads the system time only once it
+//!    holds that lock, never before a wait;
 //! 3. make the whole step durable before it returns.
 //!
 //! A step acts on a reading when it changes stored state because of the

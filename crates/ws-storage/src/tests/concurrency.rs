@@ -429,3 +429,91 @@ async fn recovery_by_another_process_fails_a_running_upload_cleanly(pool: PgPool
         }
     );
 }
+
+/// Takes the provider clock row lock in a transaction of the test's own,
+/// as a step of another process would while it acts on a reading.
+async fn hold_clock_row(pool: &PgPool) -> sqlx::Transaction<'static, sqlx::Postgres> {
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SELECT value FROM storage.provider_clock FOR UPDATE")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx
+}
+
+#[sqlx::test(migrations = false)]
+async fn step_two_that_waited_for_the_clock_row_past_the_deadline_fails(pool: PgPool) {
+    let f = Hooked::new(pool).await;
+    let bytes = object(40, 3000);
+    let id = ContentId::of(&bytes);
+    let grant = f.grant(&bytes);
+    let deadline = T0 + GRANT_LIFETIME + 300;
+
+    let completed = Pause::install(&f.hooks, HookPoint::Completed, 1);
+    let p = f.provider.clone();
+    let up = tokio::spawn(async move { upload(&p, &grant, &bytes).await });
+    completed.reached(1).await;
+    // One second before the deadline, and ahead of the stored clock, so a
+    // step that sampled now would have a new reading to store.
+    f.clock.set(t(deadline - 1));
+    let holder = hold_clock_row(&f.pool).await;
+    completed.release(1);
+    // Step 2 holds the content id lock and waits for the clock row.
+    lock_waiters(&f.pool, 1).await;
+    f.clock.set(t(deadline));
+    holder.rollback().await.unwrap();
+
+    assert_eq!(code(join(up).await), "expired");
+    assert_eq!(f.retain_until(id).await, None);
+    assert_eq!(code(f.read(id).await), "not_found");
+    assert_eq!(f.stored_clock().await, deadline);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_reservation_that_waited_for_the_clock_row_past_the_deadline_is_refused(pool: PgPool) {
+    let f = Hooked::new(pool).await;
+    let bytes = object(41, 3000);
+    let grant = f.grant(&bytes);
+    let deadline = T0 + GRANT_LIFETIME + 300;
+
+    let verified = Pause::install(&f.hooks, HookPoint::GrantVerified, 1);
+    let p = f.provider.clone();
+    let g = grant.clone();
+    let start = tokio::spawn(async move { p.start_upload(&g, None).await });
+    verified.reached(1).await;
+    f.clock.set(t(deadline - 1));
+    let holder = hold_clock_row(&f.pool).await;
+    verified.release(1);
+    // Step 4 holds the grant id lock and waits for the clock row.
+    lock_waiters(&f.pool, 1).await;
+    f.clock.set(t(deadline));
+    holder.rollback().await.unwrap();
+
+    assert_eq!(code(join(start).await), "expired");
+    assert_eq!(f.record_state(&grant).await, None);
+    assert_eq!(f.stored_clock().await, deadline);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_lease_that_waited_for_the_clock_row_past_its_end_is_refused(pool: PgPool) {
+    let f = Hooked::new(pool).await;
+    let id = ContentId::of(b"waits for the clock row");
+    let retain_until = T0 + 1000;
+    let lease = f.lease(&[id], t(retain_until));
+
+    let verified = Pause::install(&f.hooks, HookPoint::LeaseVerified, 1);
+    let p = f.provider.clone();
+    let accept = tokio::spawn(async move { p.accept_lease(&lease).await });
+    verified.reached(1).await;
+    f.clock.set(t(retain_until + 299));
+    let holder = hold_clock_row(&f.pool).await;
+    verified.release(1);
+    // The atomic step holds the content id lock and waits for the clock
+    // row.
+    lock_waiters(&f.pool, 1).await;
+    f.clock.set(t(retain_until + 300));
+    holder.rollback().await.unwrap();
+
+    assert_eq!(code(join(accept).await), "expired");
+    assert_eq!(f.retain_until(id).await, None);
+}
