@@ -1,4 +1,5 @@
 import { fireEvent, screen } from "@testing-library/react-native";
+import { Platform } from "react-native";
 import { IconButton } from "../components/IconButton";
 import { renderWithTheme } from "../test-utils";
 import { touch } from "../tokens/scale";
@@ -23,9 +24,45 @@ describe("IconButton", () => {
     expect(button).toHaveStyle({ minWidth: touch.min, minHeight: touch.min });
   });
 
-  it("reports the active state", async () => {
-    await renderWithTheme(<IconButton icon="heart" label="Like" active onPress={() => {}} />);
-    expect(screen.getByRole("button", { name: "Like" })).toBeSelected();
+  // Pressable turns `aria-selected` into `accessibilityState.selected`.
+  const stateOf = (name: string) => {
+    const props = screen.getByRole("button", { name }).props as {
+      accessibilityState?: { selected?: boolean };
+      "aria-pressed"?: boolean;
+    };
+    return { selected: props.accessibilityState?.selected, pressed: props["aria-pressed"] };
+  };
+
+  describe("as a toggle", () => {
+    it.each([true, false])("reports selected=%s on iOS and Android", async (active) => {
+      await renderWithTheme(
+        <IconButton icon="heart" label="Like" active={active} onPress={() => {}} />,
+      );
+      expect(stateOf("Like")).toEqual({ selected: active, pressed: undefined });
+    });
+
+    // The web button role does not allow aria-selected.
+    it.each([true, false])("reports pressed=%s on the web", async (active) => {
+      const os = jest.replaceProperty(Platform, "OS", "web");
+      try {
+        await renderWithTheme(
+          <IconButton icon="heart" label="Like" active={active} onPress={() => {}} />,
+        );
+        expect(stateOf("Like")).toEqual({ selected: undefined, pressed: active });
+      } finally {
+        os.restore();
+      }
+    });
+  });
+
+  it.each(["ios", "web"] as const)("has no toggle state as a plain button on %s", async (os) => {
+    const platform = jest.replaceProperty(Platform, "OS", os);
+    try {
+      await renderWithTheme(<IconButton icon="close" label="Close" onPress={() => {}} />);
+      expect(stateOf("Close")).toEqual({ selected: undefined, pressed: undefined });
+    } finally {
+      platform.restore();
+    }
   });
 
   it("does not compile without a label", () => {

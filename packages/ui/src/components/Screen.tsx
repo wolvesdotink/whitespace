@@ -8,7 +8,8 @@ export type ScreenProps = {
   children: ReactNode;
   /**
    * The screen edges that keep clear of notches, rounded corners and system
-   * bars. Leave out `top` when a navigation header already covers it.
+   * bars. Leave out an edge only when something else already covers it,
+   * such as a navigation header at the top.
    */
   edges?: readonly Edge[];
   testID?: string;
@@ -26,6 +27,11 @@ export function Screen({ children, edges = ALL_EDGES, testID }: ScreenProps) {
   const insets = useSafeAreaInsets();
   const inset = (edge: Edge) => (edges.includes(edge) ? insets[edge] : 0);
   const gutter = theme.layout.gutter;
+  // The left and right insets are physical edges of the device. Start and end
+  // padding swap in a right-to-left layout, and React Native can swap left and
+  // right style props there too. Equal padding on both sides, from the larger
+  // inset, cannot end up on the wrong edge.
+  const side = Math.max(inset("left"), inset("right")) + gutter;
   return (
     <SurfaceProvider surface="frame">
       <View testID={testID} style={{ flex: 1, backgroundColor: theme.colors.frame }}>
@@ -34,8 +40,7 @@ export function Screen({ children, edges = ALL_EDGES, testID }: ScreenProps) {
             flexGrow: 1,
             paddingTop: inset("top") + gutter,
             paddingBottom: inset("bottom") + gutter,
-            paddingStart: inset("left") + gutter,
-            paddingEnd: inset("right") + gutter,
+            paddingHorizontal: side,
           }}
         >
           <View

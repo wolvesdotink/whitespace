@@ -6,6 +6,8 @@ import { useMemo } from "react";
 import { I18nProvider } from "../i18n/I18nProvider";
 import { navigationTheme, STATUS_BAR_STYLE } from "../theme/navigation";
 
+const STACK_OPTIONS = { headerShown: false } as const;
+
 export default function RootLayout() {
   return (
     <I18nProvider>
@@ -28,25 +30,22 @@ function ThemedApp() {
 }
 
 /**
- * Gives the navigation header and screen backgrounds the colours of the
- * frame, and the status bar light content to match.
+ * Gives the screen backgrounds the colours of the frame, and the status bar
+ * light content to match.
+ *
+ * The native navigation header is off. Its title does not grow with the
+ * system font size on iOS, and its bar has a fixed height, so a title that
+ * did grow would be cut off. Screens show their own headings with `Text`,
+ * which always follows the system font size. A screen's `title` option still
+ * names the browser tab on the web.
  */
 function Navigation() {
-  const { colors, fontFamily, typeScale } = useTheme();
+  const { colors } = useTheme();
   const theme = useMemo(() => navigationTheme(colors), [colors]);
   return (
     <NavigationThemeProvider value={theme}>
       <StatusBar style={STATUS_BAR_STYLE} />
-      <Stack
-        screenOptions={{
-          headerShadowVisible: false,
-          headerTitleStyle: {
-            fontSize: typeScale.label.fontSize,
-            fontWeight: typeScale.label.fontWeight,
-            ...(fontFamily !== undefined && { fontFamily }),
-          },
-        }}
-      />
+      <Stack screenOptions={STACK_OPTIONS} />
     </NavigationThemeProvider>
   );
 }

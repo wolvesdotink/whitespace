@@ -2,14 +2,11 @@ import { Logo, Panel, Pill, Screen, Text, useTheme } from "@whitespace/ui";
 import { Stack } from "expo-router";
 import { useIntl } from "react-intl";
 
-// The navigation header covers the top edge.
-const EDGES = ["right", "bottom", "left"] as const;
-
 export default function HomeScreen() {
   const intl = useIntl();
   const { scheme } = useTheme();
   return (
-    <Screen edges={EDGES}>
+    <Screen>
       <Stack.Screen options={{ title: intl.formatMessage({ id: "app.name" }) }} />
       <Logo size={56} />
       <Panel gap="lg">

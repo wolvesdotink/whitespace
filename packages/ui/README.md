@@ -74,11 +74,11 @@ The script accepts only SVG files of the shape coolicons uses now: a 24 by 24 gr
 
 ## Primitives
 
-- `Screen`: the frame of a screen. It fills the background with the near-black frame, keeps content inside the safe area and centres it at a readable width. Its content sits on the frame surface.
+- `Screen`: the frame of a screen. It fills the background with the near-black frame, keeps content inside the safe area and centres it at a readable width. The side padding is equal on both sides and comes from the larger of the left and right insets, so a notch on one side stays clear in right-to-left layouts too. Its content sits on the frame surface.
 - `Panel`: a rounded surface on the frame, off white in the light theme and dark grey in the dark theme. Its content sits on the panel surface.
 - `Text`: text in a variant of the type scale and a tone. `default` and `muted` follow the surface, and the scrim tones are for text on a scrim.
 - `Pill`: a small translucent label for use over photos. The caller picks a `light` or `dark` scrim, because only it knows what lies underneath.
-- `IconButton`: a round button with one icon, a 44 pt target and a required label. Its icon and pressed layer follow the surface.
+- `IconButton`: a round button with one icon, a 44 pt target and a required label. Its icon and pressed layer follow the surface. Pass `active` to make it a toggle: screen readers then announce whether it is on, and the icon is filled while it is. Leave `active` out for a button that only runs an action.
 
 ## What the tests cannot show
 

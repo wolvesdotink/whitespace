@@ -1,16 +1,13 @@
 import { Icon, Panel, Screen, Text, useTheme } from "@whitespace/ui";
 import { Link, Stack } from "expo-router";
 import { useIntl } from "react-intl";
-import { Pressable } from "react-native";
-
-// The navigation header covers the top edge.
-const EDGES = ["right", "bottom", "left"] as const;
+import { Pressable, View } from "react-native";
 
 export default function NotFoundScreen() {
   const intl = useIntl();
   const theme = useTheme();
   return (
-    <Screen edges={EDGES}>
+    <Screen>
       <Stack.Screen options={{ title: intl.formatMessage({ id: "notFound.title" }) }} />
       <Panel>
         <Text variant="title" role="heading">
@@ -31,7 +28,11 @@ export default function NotFoundScreen() {
             paddingHorizontal: theme.space.xl,
           }}
         >
-          <Text variant="label">{intl.formatMessage({ id: "notFound.home" })}</Text>
+          {/* The label may shrink and wrap, so large text or a long
+              translation leaves room for the arrow. */}
+          <View style={{ flexShrink: 1, minWidth: 0 }}>
+            <Text variant="label">{intl.formatMessage({ id: "notFound.home" })}</Text>
+          </View>
           {/* The text says where the link goes, so the arrow is decoration. */}
           <Icon name="forward" decorative />
         </Pressable>

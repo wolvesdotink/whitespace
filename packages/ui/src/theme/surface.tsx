@@ -2,7 +2,7 @@ import { createContext, type ReactNode, useContext } from "react";
 import { type Colors, SURFACES, type Surface, type SurfaceRoles } from "../tokens/colors";
 import { useTheme } from "./ThemeProvider";
 
-// Content outside any Screen or Panel, such as the navigation header, sits on
+// Content outside any Screen or Panel, such as a navigation header, sits on
 // the frame, so that is the default.
 const SurfaceContext = createContext<Surface>("frame");
 

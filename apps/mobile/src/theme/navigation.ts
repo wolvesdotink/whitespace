@@ -2,9 +2,10 @@ import type { Colors } from "@whitespace/ui";
 import { DarkTheme } from "expo-router";
 
 /**
- * The navigation header and the screen backgrounds sit on the frame, which is
- * near black in both colour schemes. So the navigation theme is always the
- * dark one, coloured from the frame tokens.
+ * The screen backgrounds sit on the frame, which is near black in both colour
+ * schemes. So the navigation theme is always the dark one, coloured from the
+ * frame tokens. The native header is off, see the root layout. Its colours
+ * are set all the same, so a screen that turns it on still fits the frame.
  */
 export function navigationTheme(colors: Colors) {
   return {

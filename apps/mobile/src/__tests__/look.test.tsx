@@ -77,6 +77,12 @@ describe.each(["light", "dark"] as ColorScheme[])("in %s", (scheme) => {
     expect(colorOf("Go to the home screen")).toBe(colors.onFrame);
   });
 
+  it("lets the not-found link label shrink beside its arrow", async () => {
+    await renderRouter(routes, { initialUrl: "/does-not-exist" });
+    const label = screen.getByText("Go to the home screen") as unknown as HostNode;
+    expect(label.parent?.props.style).toMatchObject({ flexShrink: 1, minWidth: 0 });
+  });
+
   it("gives the status bar light content for the near-black frame", async () => {
     await renderRouter(routes, { initialUrl: "/" });
     expect(jest.mocked(StatusBar)).toHaveBeenCalledWith(
@@ -85,7 +91,7 @@ describe.each(["light", "dark"] as ColorScheme[])("in %s", (scheme) => {
     );
   });
 
-  it("paints the navigation header in the frame colours", () => {
+  it("colours navigation from the frame tokens", () => {
     const theme = navigationTheme(colors);
     expect(theme.dark).toBe(true);
     expect(theme.colors).toMatchObject({

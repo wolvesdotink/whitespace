@@ -1,4 +1,4 @@
-import { Pressable } from "react-native";
+import { Platform, Pressable } from "react-native";
 import { Icon } from "../icons/Icon";
 import type { IconName } from "../icons/icon-list";
 import { useSurface } from "../theme/surface";
@@ -12,7 +12,11 @@ export type IconButtonProps = {
    */
   label: string;
   onPress: () => void;
-  /** Shows the filled icon, for a control that is switched on. */
+  /**
+   * Makes the button a toggle and says whether it is switched on. Screen
+   * readers then announce the state, and the icon is filled while it is on.
+   * Leave it out for a button that only runs an action.
+   */
   active?: boolean;
   testID?: string;
 };
@@ -21,18 +25,27 @@ export type IconButtonProps = {
  * A round button with one icon and a touch target of at least 44 by 44 pt. The
  * icon and the pressed state take the colours of the surface it sits on.
  */
-export function IconButton({ icon, label, onPress, active = false, testID }: IconButtonProps) {
+export function IconButton({ icon, label, onPress, active, testID }: IconButtonProps) {
   const theme = useTheme();
   const surface = useSurface();
   if (label.trim() === "") {
     throw new Error(`IconButton "${icon}" needs a label for screen readers.`);
   }
+  // A toggle button is `aria-pressed` on the web, where the button role does
+  // not allow `aria-selected`. React Native has no pressed state, so iOS and
+  // Android get the selected state. A plain action button gets neither.
+  const toggleState =
+    active === undefined
+      ? {}
+      : Platform.OS === "web"
+        ? { "aria-pressed": active }
+        : { "aria-selected": active };
   return (
     <Pressable
       testID={testID}
       role="button"
       aria-label={label}
-      aria-selected={active}
+      {...toggleState}
       onPress={onPress}
       style={({ pressed }) => ({
         minWidth: theme.touch.min,
@@ -43,7 +56,7 @@ export function IconButton({ icon, label, onPress, active = false, testID }: Ico
         backgroundColor: pressed ? surface.pressed : undefined,
       })}
     >
-      <Icon name={icon} active={active} decorative />
+      <Icon name={icon} active={active === true} decorative />
     </Pressable>
   );
 }
