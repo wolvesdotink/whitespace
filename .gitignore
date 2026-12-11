@@ -1,0 +1,27 @@
+# Rust
+/target/
+
+# Node
+node_modules/
+.pnpm-store/
+*.tsbuildinfo
+
+# Expo and React Native
+.expo/
+dist/
+web-build/
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+
+# Editors and OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
