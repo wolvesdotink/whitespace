@@ -58,6 +58,8 @@ use crate::{GenerationId, StorageError};
 ///   future is dropped before that. Fences of two generations may share
 ///   a lock, so holders of different generations may wait for each other,
 ///   but never for long: a holder of a fence waits for no database lock.
+///   [`try_fence`](Self::try_fence) takes a fence only if nobody holds
+///   its lock, without waiting.
 /// - One provider at a time uses a backend. [`claim`](Self::claim) gives
 ///   the claim to the first caller and refuses every other caller until
 ///   that claim is dropped, also callers that use a clone of the backend
@@ -102,6 +104,11 @@ pub trait StorageBackend: Send + Sync + 'static {
         &self,
         generation: GenerationId,
     ) -> impl Future<Output = Result<Self::Fence, StorageError>> + Send;
+
+    /// Takes the fence of `generation` if nobody holds its lock, without
+    /// waiting. Returns `None` if somebody does, which may be the holder
+    /// of the fence of another generation that shares the lock.
+    fn try_fence(&self, generation: GenerationId) -> Result<Option<Self::Fence>, StorageError>;
 
     /// Creates a new staged generation with no bytes, holding `fence`
     /// until the creation ended. Fails if the generation already exists

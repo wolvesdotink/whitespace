@@ -60,11 +60,13 @@
 //!    also holds the backend fence of the generation while it confirms
 //!    that its session is still there and creates the file, and every
 //!    deletion of a generation's bytes waits for that fence first. A
-//!    release or a record removal that lists the generation waits for the
-//!    fence too, before it commits. So no creation runs after the listing,
-//!    and a deletion either comes first, and the staging step's
-//!    confirming read fails, or waits until the file exists and then
-//!    deletes it. See [`StorageBackend`]. The only other way a
+//!    release or a record removal that lists the generation holds the
+//!    fence too, before it commits. A record removal only takes a free
+//!    fence and otherwise changes nothing, and the sweep waits for the
+//!    fence outside the step and tries again. So no creation runs after
+//!    the listing, and a deletion either comes first, and the staging
+//!    step's confirming read fails, or waits until the file exists and
+//!    then deletes it. See [`StorageBackend`]. The only other way a
 //!    file appears is the publish of [`StagedWriter::make_durable`], which
 //!    links the staged file to its final name, and a delete removes the
 //!    staged name before the final one, so a publish either fails or
@@ -152,5 +154,5 @@ extern crate self as ws_storage;
 pub use state::{
     CompleteOutcome, Decision, Fencer, HeldFence, LeaseOutcome, MIGRATIONS, PgStateStore,
     RemovalOutcome, Reservation, ReserveOutcome, SCHEMA, ServableOutcome, Served, StagedObject,
-    StateStore,
+    StateStore, TryFencer,
 };

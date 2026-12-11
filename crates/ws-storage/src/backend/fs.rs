@@ -75,7 +75,8 @@ const STAGING_SUFFIX: &str = ".part";
 /// [`delete`](StorageBackend::delete) move it into the blocking job that
 /// creates or unlinks, so it stays held until that job ended, even if the
 /// future that awaits the job is dropped.
-/// A fence names the mutex it guards, so `create` and `delete`
+/// [`try_fence`](StorageBackend::try_fence) takes the mutex only if it is
+/// free. A fence names the mutex it guards, so `create` and `delete`
 /// refuse a fence that another backend object issued, or that belongs to
 /// another generation.
 ///
@@ -268,6 +269,14 @@ impl StorageBackend for FsBackend {
     async fn fence(&self, generation: GenerationId) -> Result<FsFence, StorageError> {
         let mutex = Arc::clone(&self.dirs.fences[fence_slot(generation)]);
         Ok(FsFence::new(generation, mutex.lock_owned().await))
+    }
+
+    fn try_fence(&self, generation: GenerationId) -> Result<Option<FsFence>, StorageError> {
+        let mutex = Arc::clone(&self.dirs.fences[fence_slot(generation)]);
+        Ok(mutex
+            .try_lock_owned()
+            .ok()
+            .map(|guard| FsFence::new(generation, guard)))
     }
 
     async fn create(

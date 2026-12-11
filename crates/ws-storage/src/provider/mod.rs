@@ -25,7 +25,7 @@ pub use upload::{Upload, UploadReceipt};
 
 #[cfg(test)]
 use crate::hooks::Hooks;
-use crate::state::{Fencer, HeldFence};
+use crate::state::{Fencer, HeldFence, TryFencer};
 use crate::{
     GenerationId, KeySource, ProviderError, StateStore, StorageBackend, StorageError, SystemClock,
     UploadId,
@@ -416,8 +416,18 @@ where
         }
     }
 
-    /// Waits for the backend fence of a generation, for the state store
-    /// steps that take one before they commit a listing.
+    /// Takes the backend fence of a generation if it is free, for record
+    /// removal, which may not wait for it.
+    fn try_fencer(&self) -> Box<TryFencer> {
+        let provider = self.clone();
+        Box::new(move |generation| {
+            let fence = provider.inner.backend.try_fence(generation)?;
+            Ok(fence.map(|fence| Box::new(fence) as HeldFence))
+        })
+    }
+
+    /// Waits for the backend fence of a generation, for the release of a
+    /// reservation, which takes it before it commits a listing.
     fn fencer(&self) -> Box<Fencer> {
         let provider = self.clone();
         Box::new(move |generation| {

@@ -364,6 +364,10 @@ impl StorageBackend for StuckBackend {
         self.inner.claim()
     }
 
+    fn try_fence(&self, generation: GenerationId) -> Result<Option<Self::Fence>, StorageError> {
+        self.inner.try_fence(generation)
+    }
+
     async fn fence(&self, generation: GenerationId) -> Result<Self::Fence, StorageError> {
         self.inner.fence(generation).await
     }

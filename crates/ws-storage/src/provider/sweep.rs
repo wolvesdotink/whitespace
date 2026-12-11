@@ -1,9 +1,11 @@
 //! Retention and record removal, sections 10.3 and 10.4.
 
+use ws_protocol::GrantId;
+
 use super::{BATCH, Provider};
 use crate::hooks::hook;
-use crate::state::{Decision, RemovalOutcome};
-use crate::{KeySource, ProviderError, StateStore, StorageBackend, SystemClock};
+use crate::state::{Decision, RemovalOutcome, TryFencer};
+use crate::{GenerationId, KeySource, ProviderError, StateStore, StorageBackend, SystemClock};
 
 /// What one sweep did.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -99,38 +101,74 @@ where
     }
 
     /// Section 10.3 "Removing a record".
+    ///
+    /// A removal of a reserved record whose fence is held changes nothing
+    /// and reports the record busy, see [`StateStore::remove_record`]. The
+    /// sweep goes on with the other records first. Then, for each busy
+    /// record, it waits for the fence outside any step, releases it and
+    /// tries once more; a record that is busy again stays for the next
+    /// sweep.
     async fn remove_records(&self, report: &mut SweepReport) -> Result<(), ProviderError> {
         let state = &self.inner.state;
-        let fence = self.fencer();
+        let try_fence = self.try_fencer();
+        let mut busy = Vec::new();
         loop {
             let clock = self.provider_clock().await?;
             let batch = state.removable_records(clock, BATCH).await?;
-            let mut progress = 0;
+            let removed = report.records_removed;
             for grant_id in &batch {
-                let mut outcome = state
-                    .remove_record(*grant_id, &self.inner.clock, &*fence)
-                    .await?;
-                if let RemovalOutcome::Pending(staged) = outcome {
-                    // First handled as on restart, then removed.
-                    self.handle_pending(&staged).await?;
-                    outcome = state
-                        .remove_record(*grant_id, &self.inner.clock, &*fence)
-                        .await?;
+                if busy.iter().any(|(busy_id, _)| busy_id == grant_id) {
+                    continue;
                 }
-                if let RemovalOutcome::Removed { listed } = outcome {
-                    progress += 1;
-                    report.records_removed += 1;
-                    if let Some(generation) = listed {
-                        hook!(self.inner.hooks, Removed);
-                        if self.try_delete_listed(generation).await {
-                            report.generations_deleted += 1;
-                        }
+                if let Some(generation) = self.remove_record(*grant_id, &*try_fence, report).await?
+                {
+                    busy.push((*grant_id, generation));
+                }
+            }
+            if batch.len() < BATCH as usize || report.records_removed == removed {
+                break;
+            }
+        }
+        for (grant_id, generation) in busy {
+            drop(self.inner.backend.fence(generation).await?);
+            hook!(self.inner.hooks, RemovalRetries);
+            self.remove_record(grant_id, &*try_fence, report).await?;
+        }
+        Ok(())
+    }
+
+    /// Removes one record. Returns the staged generation if the record is
+    /// busy and stays.
+    async fn remove_record(
+        &self,
+        grant_id: GrantId,
+        try_fence: &TryFencer,
+        report: &mut SweepReport,
+    ) -> Result<Option<GenerationId>, ProviderError> {
+        let state = &self.inner.state;
+        let mut outcome = state
+            .remove_record(grant_id, &self.inner.clock, try_fence)
+            .await?;
+        if let RemovalOutcome::Pending(staged) = outcome {
+            // First handled as on restart, then removed.
+            self.handle_pending(&staged).await?;
+            outcome = state
+                .remove_record(grant_id, &self.inner.clock, try_fence)
+                .await?;
+        }
+        match outcome {
+            RemovalOutcome::Removed { listed } => {
+                report.records_removed += 1;
+                if let Some(generation) = listed {
+                    hook!(self.inner.hooks, Removed);
+                    if self.try_delete_listed(generation).await {
+                        report.generations_deleted += 1;
                     }
                 }
+                Ok(None)
             }
-            if batch.len() < BATCH as usize || progress == 0 {
-                return Ok(());
-            }
+            RemovalOutcome::Busy(generation) => Ok(Some(generation)),
+            RemovalOutcome::Kept | RemovalOutcome::Gone | RemovalOutcome::Pending(_) => Ok(None),
         }
     }
 }

@@ -86,28 +86,45 @@
 //! the read and before the creation ran, and a removal could then list
 //! the generation before the file exists. So the two steps that list the
 //! staged generation of a reserved record while uploads run, the release
-//! and record removal, wait for the fence after their database locks and
+//! and record removal, take the fence after their database locks and
 //! hold it until they committed. A creation then ends before the listing
 //! commits, and none starts after it: a staging step that gets the fence
 //! later finds the record gone in its confirming read, or its session
-//! gone. Restart recovery deletes reserved records without the fence; it
+//! gone. A release waits for the fence. Record removal never does, see
+//! below. Restart recovery deletes reserved records without the fence; it
 //! runs before the provider takes uploads and while no other process
 //! does (see `Provider::recover`), so no creation runs then.
 //!
 //! The rule: while a sequence holds a fence, it waits for no database
 //! lock. It runs at most plain reads, which lock nothing, and a commit. A
 //! sequence that waits for a fence while it holds database locks is the
-//! staging step, a release or a record removal, and no fence holder waits
-//! for any of those locks. So no cycle exists: every fence holder goes on
+//! staging step or a release, and no fence holder waits for any of those
+//! locks. So no cycle exists: every fence holder goes on
 //! without a database lock and releases the fence. The sequences that
 //! hold a fence:
 //!
 //! - the staging step, from its confirming read to the end of the
 //!   creation; the read runs on the step's own connection;
 //! - a release or a record removal of a reserved record, from the listing
-//!   to the commit, on the step's own connection. Record removal holds
-//!   the clock row meanwhile, so clock readings wait for at most one
-//!   creation or unlink;
+//!   to the commit, on the step's own connection.
+//!
+//!   Record removal holds the clock row, and every step that acts on a
+//!   reading waits for that row. Fences are striped, so the fence can be
+//!   held by the unlink or the directory sync of another generation. So
+//!   record removal never waits for the fence: it takes it only if it is
+//!   free, and otherwise rolls back and reports the record busy. The
+//!   sweep then waits for the fence outside any transaction, releases it,
+//!   and tries the removal once more with fresh checks; a record that is
+//!   busy again stays for the next sweep.
+//!
+//!   A release waits for the fence while it holds the grant id lock and
+//!   the record's row, but not the clock row. That wait lasts at most one
+//!   creation, unlink or directory sync, and it holds up only what waits
+//!   for those two locks: steps of the same grant id, or of a grant id
+//!   whose advisory key collides, which have nothing to do until the
+//!   release ended, and the deletion of every reserved record by restart
+//!   recovery, which runs while no upload, and so no release, runs. So
+//!   the release keeps its wait;
 //! - the deletion of a listed generation, around the unlink only: it
 //!   checks that the generation is not attached before it waits for the
 //!   fence, and forgets the generation after it released it;
@@ -130,7 +147,7 @@ use crate::hooks::hook;
 use crate::rules;
 use crate::state::{
     CompleteOutcome, Decision, Fencer, LeaseOutcome, RemovalOutcome, Reservation, ReserveOutcome,
-    ServableOutcome, Served, StagedObject, StateStore,
+    ServableOutcome, Served, StagedObject, StateStore, TryFencer,
 };
 use crate::{GenerationId, StorageError, SystemClock, UploadId};
 
@@ -1070,7 +1087,7 @@ impl StateStore for PgStateStore {
         &self,
         grant_id: GrantId,
         system: &dyn SystemClock,
-        fence: &Fencer,
+        try_fence: &TryFencer,
     ) -> Result<RemovalOutcome, StorageError> {
         let mut tx = self.begin().await?;
         lock_grant(&mut tx, grant_id).await?;
@@ -1114,8 +1131,13 @@ impl StateStore for PgStateStore {
             let generation = GenerationId::from_slice(&generation)?;
             list_for_deletion(&mut tx, generation).await?;
             // As in a release: a creation that still runs ends before the
-            // listing commits.
-            (Some(generation), Some(fence(generation).await?))
+            // listing commits. This step holds the clock row, so it never
+            // waits for the fence; the caller does, outside any step.
+            let Some(fence) = try_fence(generation)? else {
+                tx.rollback().await?;
+                return Ok(RemovalOutcome::Busy(generation));
+            };
+            (Some(generation), Some(fence))
         } else {
             (None, None)
         };

@@ -126,6 +126,10 @@ mod imp {
         DecisionLocked,
         /// Record removal holds the grant id lock.
         RemovalLocked,
+        /// A sweep found a record busy, waited for the fence of its staged
+        /// generation outside any step and released it, and has not yet
+        /// tried the removal again.
+        RemovalRetries,
         /// A delisting holds the content id lock and has not yet put the
         /// content id on the delist list.
         DelistLocked,
