@@ -43,9 +43,9 @@ export type MediaCardProps = {
 };
 
 /**
- * A full-bleed photo with rounded corners, room for pills on top and an
- * optional caption below. It holds no counts and no buttons that ask for a
- * reaction.
+ * A photo inset in a panel, with room for pills on its top and bottom edges
+ * and an optional caption below. The photo's corners run parallel to the
+ * panel's. It holds no counts and no buttons that ask for a reaction.
  */
 export function MediaCard({
   uri,
@@ -81,7 +81,7 @@ export function MediaCard({
     gap: theme.space.xs,
   } as const;
   return (
-    <Panel padding={theme.layout.mediaInset} {...(testID !== undefined && { testID })}>
+    <Panel padding="sm" {...(testID !== undefined && { testID })}>
       <View
         {...partID(testID, "media")}
         style={{ width: "100%", aspectRatio: MEDIA_ASPECT_RATIOS[aspect] }}
@@ -130,6 +130,7 @@ export function MediaCard({
           {...partID(testID, "caption")}
           style={{
             paddingHorizontal: theme.space.lg,
+            paddingTop: theme.space.xs,
             paddingBottom: theme.space.lg,
             gap: theme.space.xs,
           }}

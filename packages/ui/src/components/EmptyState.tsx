@@ -1,9 +1,7 @@
 import { View } from "react-native";
 import { Icon } from "../icons/Icon";
 import type { IconName } from "../icons/icon-list";
-import { useSurface } from "../theme/surface";
 import { useTheme } from "../theme/ThemeProvider";
-import { SURFACES } from "../tokens/colors";
 import { PillButton } from "./PillButton";
 import { Text } from "./Text";
 
@@ -19,86 +17,36 @@ export type EmptyStateProps = {
 };
 
 /**
- * What a screen or list shows when it has nothing yet: an icon, a title, a
- * sentence and an optional way forward. It takes the colours of its surface.
+ * What a screen or list shows when it has nothing yet: one icon, a title, a
+ * sentence and an optional way forward, centred with room around them. It
+ * draws no surface of its own and takes the colours of the one it sits on.
  */
 export function EmptyState({ icon, title, body, action, testID }: EmptyStateProps) {
-  const theme = useTheme();
-  const surface = useSurface();
-  const { space, radius, layout } = theme;
+  const { space } = useTheme();
   return (
-    <View testID={testID} style={{ gap: space.xl }}>
-      <View
-        aria-hidden
-        style={{
-          width: "100%",
-          aspectRatio: layout.emptyAspect,
-          borderRadius: radius.card,
-          overflow: "hidden",
-          alignItems: "center",
-          justifyContent: "center",
-          backgroundColor: surface.pressed,
-        }}
-      >
-        {layout.orbits.map(({ size, angle }) => (
-          <View
-            key={size}
-            style={{
-              position: "absolute",
-              width: size,
-              height: size,
-              borderRadius: radius.pill,
-              borderWidth: theme.borderWidth.thin,
-              borderColor: surface.hairline,
-              alignItems: "center",
-              justifyContent: "center",
-              transform: [{ rotate: angle }],
-            }}
-          >
-            <View
-              style={{
-                width: space.sm,
-                height: space.sm,
-                borderRadius: radius.pill,
-                backgroundColor: surface.muted,
-                transform: [{ translateY: size / 2 }],
-              }}
-            />
-          </View>
-        ))}
-        <View
-          style={{
-            width: layout.emptyDisc,
-            height: layout.emptyDisc,
-            borderRadius: radius.pill,
-            backgroundColor: surface.foreground,
-            alignItems: "center",
-            justifyContent: "center",
-          }}
-        >
-          <Icon name={icon} color={SURFACES[surface.surface].background} decorative />
+    <View
+      testID={testID}
+      style={{
+        alignItems: "center",
+        gap: space.sm,
+        paddingHorizontal: space.lg,
+        paddingVertical: space.xxxl,
+      }}
+    >
+      <View style={{ marginBottom: space.md }}>
+        <Icon name={icon} decorative />
+      </View>
+      <Text variant="title" role="heading" align="center">
+        {title}
+      </Text>
+      <Text tone="muted" align="center">
+        {body}
+      </Text>
+      {action !== undefined && (
+        <View style={{ marginTop: space.xl, maxWidth: "100%" }}>
+          <PillButton variant="primary" {...action} />
         </View>
-      </View>
-      <View
-        style={{
-          alignItems: "center",
-          gap: space.sm,
-          paddingHorizontal: space.lg,
-          paddingBottom: space.xl,
-        }}
-      >
-        <Text variant="title" role="heading" align="center">
-          {title}
-        </Text>
-        <Text tone="muted" align="center">
-          {body}
-        </Text>
-        {action !== undefined && (
-          <View style={{ marginTop: space.lg, maxWidth: "100%" }}>
-            <PillButton variant="primary" {...action} />
-          </View>
-        )}
-      </View>
+      )}
     </View>
   );
 }

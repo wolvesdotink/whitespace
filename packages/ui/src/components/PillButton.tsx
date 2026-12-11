@@ -1,19 +1,28 @@
-import { Pressable, View } from "react-native";
-import { Icon } from "../icons/Icon";
+import { Pressable } from "react-native";
 import { useSurface } from "../theme/surface";
 import { useTheme } from "../theme/ThemeProvider";
-import { SURFACES } from "../tokens/colors";
 import { Text } from "./Text";
 
 export type PillButtonProps = {
+  /** What the button does, already translated. */
   label: string;
   onPress: () => void;
+  /**
+   * `primary` fills the pill with the surface's foreground colour, for the
+   * one main action of a screen. `outline` draws only its edge, for the
+   * rest. A screen has at most one primary button.
+   */
   variant?: "outline" | "primary";
+  /** `link` for a control that goes somewhere else. */
   role?: "button" | "link";
+  /** Whether the content it controls is open, for a button that toggles it. */
   expanded?: boolean;
 };
 
-/** The label and arrow form one target, even when the label wraps. */
+/**
+ * A button with a text label in a pill. It is one target of at least 44 by
+ * 44 pt, and its label wraps instead of being cut off.
+ */
 export function PillButton({
   label,
   onPress,
@@ -24,14 +33,6 @@ export function PillButton({
   const theme = useTheme();
   const surface = useSurface();
   const primary = variant === "primary";
-  const shape = {
-    minHeight: theme.touch.min,
-    minWidth: theme.touch.min,
-    borderRadius: theme.radius.pill,
-    justifyContent: "center",
-    alignItems: "center",
-    backgroundColor: primary ? surface.foreground : undefined,
-  } as const;
   return (
     <Pressable
       role={role}
@@ -39,34 +40,30 @@ export function PillButton({
       {...(expanded !== undefined && { "aria-expanded": expanded })}
       onPress={onPress}
       style={({ pressed }) => ({
-        flexDirection: "row",
-        alignItems: "center",
         maxWidth: "100%",
         minHeight: theme.touch.min,
         minWidth: theme.touch.min,
-        opacity: pressed ? theme.layout.pressedOpacity : 1,
+        justifyContent: "center",
+        alignItems: "center",
+        paddingHorizontal: theme.space.xl,
+        paddingVertical: theme.space.sm,
+        borderRadius: theme.radius.pill,
+        borderWidth: theme.borderWidth.thin,
+        borderColor: primary && pressed ? surface.muted : surface.foreground,
+        // A press darkens the primary fill towards the muted colour, and lays
+        // the pressed layer under an outline button.
+        backgroundColor: primary
+          ? pressed
+            ? surface.muted
+            : surface.foreground
+          : pressed
+            ? surface.pressed
+            : undefined,
       })}
     >
-      <View
-        style={{
-          ...shape,
-          flexShrink: 1,
-          minWidth: 0,
-          paddingHorizontal: theme.space.xl,
-          paddingVertical: theme.space.sm,
-          borderWidth: theme.borderWidth.thin,
-          borderColor: surface.foreground,
-        }}
-      >
-        <Text variant="label" align="center" tone={primary ? "inverse" : "default"}>
-          {label}
-        </Text>
-      </View>
-      {primary && (
-        <View style={{ ...shape, marginStart: -theme.space.xs }}>
-          <Icon name="forward" color={SURFACES[surface.surface].background} decorative />
-        </View>
-      )}
+      <Text variant="label" align="center" tone={primary ? "inverse" : "default"}>
+        {label}
+      </Text>
     </Pressable>
   );
 }

@@ -19,7 +19,7 @@ export function NotBuiltScreen({ icon, titleId, bodyId }: NotBuiltScreenProps) {
   return (
     // The tab bar floats over the bottom edge and covers its safe area.
     <Screen edges={["top", "left", "right"]} endSpace={tabBar}>
-      <Panel padding="sm">
+      <Panel>
         <EmptyState
           icon={icon}
           title={intl.formatMessage({ id: titleId })}

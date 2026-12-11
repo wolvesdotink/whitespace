@@ -5,7 +5,6 @@ import {
   Panel,
   StoryRow,
   type StoryRowItem,
-  Text,
   useTheme,
 } from "@whitespace/ui";
 import { useRouter } from "expo-router";
@@ -40,22 +39,10 @@ export default function HomeScreen() {
       label={intl.formatMessage({ id: "feed.label" })}
       items={NO_ITEMS}
       header={
-        <View style={{ gap: theme.space.lg }}>
-          <View
-            style={{
-              paddingHorizontal: theme.space.xl,
-              flexDirection: "row",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: theme.space.lg,
-            }}
-          >
+        <View style={{ gap: theme.space.lg, paddingBottom: theme.space.sm }}>
+          {/* The mark is a quiet signature, in line with the first story. */}
+          <View style={{ paddingHorizontal: theme.space.lg, alignItems: "flex-start" }}>
             <Logo width={logoSize.header} label={intl.formatMessage({ id: "app.name" })} />
-            <View style={{ flexShrink: 1 }}>
-              <Text variant="eyebrow" tone="muted">
-                {intl.formatMessage({ id: "tabs.home" })}
-              </Text>
-            </View>
           </View>
           <StoryRow
             label={intl.formatMessage({ id: "stories.label" })}
@@ -72,7 +59,7 @@ export default function HomeScreen() {
         </View>
       }
       empty={
-        <Panel padding="sm">
+        <Panel>
           <EmptyState
             icon="users"
             title={intl.formatMessage({ id: "feed.emptyTitle" })}

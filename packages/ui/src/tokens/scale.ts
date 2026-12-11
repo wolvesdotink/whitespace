@@ -17,14 +17,19 @@ export const space = {
 
 export type SpaceName = keyof typeof space;
 
-/** Corner radii. Panels and cards use 28 to 36 pt, pills are fully round. */
+/**
+ * Corner radii. A photo inset in a panel by `space.sm` takes `card`, which is
+ * `panel` minus that inset, so the two curves run in parallel. Pills and the
+ * tab bar are fully round.
+ */
 export const radius = {
   thumbnail: 16,
   card: 28,
   panel: 36,
-  sheet: 36,
   pill: 999,
 } as const;
+
+export type RadiusName = keyof typeof radius;
 
 /** Touch targets. Nothing a finger can press is smaller than `min` in either direction. */
 export const touch = {
@@ -38,18 +43,6 @@ export const touch = {
 export const layout = {
   baseWidth: 360,
   gutter: space.sm,
-  mediaInset: "sm",
-  pressedOpacity: 0.72,
-  emptyAspect: 4 / 3,
-  emptyDisc: 64,
-  orbits: [
-    { size: 88, angle: "132deg" },
-    { size: 112, angle: "-56deg" },
-    { size: 164, angle: "42deg" },
-    { size: 232, angle: "-135deg" },
-    { size: 312, angle: "76deg" },
-    { size: 400, angle: "-85deg" },
-  ],
   maxContentWidth: 560,
 } as const;
 
@@ -64,12 +57,10 @@ export type IconSize = keyof typeof iconSize;
 /** The stroke width of icons at their drawn size. */
 export const strokeWidth = 2;
 
-/** Avatar diameters. `story` is the preview in the story row. */
+/** Avatar sizes. `story` is the rounded square in the story row. */
 export const avatarSize = {
-  small: 40,
-  story: 48,
-  featured: 64,
-  large: 96,
+  small: 32,
+  story: 56,
 } as const;
 
 export type AvatarSize = keyof typeof avatarSize;
@@ -83,15 +74,10 @@ export const storyRing = {
   unopened: 3,
   opened: 1,
   gap: 2,
-  /** The round add badge on "your story". */
-  badge: 24,
+  /** The round add badge on "your story" when it shows your photo. */
+  badge: 20,
   /** The width of one preview with its name, which truncates to fit. */
-  itemWidth: 76,
-} as const;
-
-/** The tab bar. The primary action in its centre is a larger round button. */
-export const tabBar = {
-  primarySize: 48,
+  itemWidth: 72,
 } as const;
 
 /** The height of avatar initials as a share of the avatar's diameter. */
@@ -104,6 +90,9 @@ export const borderWidth = {
 
 /** Widths of the logo mark. */
 export const logoSize = {
-  /** At the top of a screen, next to its content. */
-  header: 88,
+  /**
+   * At the top of the home screen. The mark is a quiet signature there, about
+   * as heavy as a line of label text, not a headline.
+   */
+  header: 44,
 } as const;

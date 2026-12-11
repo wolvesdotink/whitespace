@@ -41,7 +41,6 @@ export function Text({ variant = "body", tone = "default", align = "auto", ...pr
       {...props}
       style={{
         ...scale,
-        ...(variant === "eyebrow" && { textTransform: "uppercase" as const }),
         fontFamily: theme.fontFamily,
         color,
         textAlign: align,
