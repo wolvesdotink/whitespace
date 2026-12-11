@@ -152,6 +152,24 @@ function isAbort(error: unknown, signal: AbortSignal | undefined): boolean {
   }
 }
 
+/**
+ * Whether the transport followed a redirect: the response says so, or it
+ * comes from another URL than the one requested. Expo's fetch and Node's
+ * fetch set `redirected`. React Native's legacy fetch does not, but it gives
+ * the URL of the last response as `url`. A fake or minimal response may
+ * leave `url` empty, which says nothing.
+ */
+function wasRedirected(response: Response, requested: URL): boolean {
+  if (response.redirected === true) return true;
+  const url: unknown = response.url;
+  if (typeof url !== "string" || url === "") return false;
+  try {
+    return new URL(url).href !== requested.href;
+  } catch {
+    return true;
+  }
+}
+
 /** A request ready to sign and send. */
 interface Prepared {
   readonly url: URL;
@@ -286,6 +304,12 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
     const status = response.status;
     if (signed && (response.type === "opaqueredirect" || (status >= 300 && status < 400))) {
       return failure(new ApiRedirectError(status, false));
+    }
+    // A transport that ignores `redirect: "manual"` has already followed the
+    // redirect, so the signature has reached the other place. This cannot
+    // undo that. It only keeps the caller from taking the answer for the hub's.
+    if (signed && wasRedirected(response, url)) {
+      return failure(new ApiRedirectError(status, true));
     }
 
     let text: string | undefined;

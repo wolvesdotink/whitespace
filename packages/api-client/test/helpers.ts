@@ -8,12 +8,15 @@ export interface SentRequest {
 /**
  * A fake fetch that records each request and answers from `respond`. It
  * copies a Uint8Array body at the time of the call, so a later change to the
- * array cannot hide what was sent.
+ * array cannot hide what was sent. It refuses a request with a `cache`
+ * option: React Native's fetch adds a query parameter for some of its values,
+ * which would change a signed query after signing.
  */
 export function fakeFetch(respond: (request: SentRequest) => Response | Promise<Response>) {
   const sent: SentRequest[] = [];
   const sentBodies: (Uint8Array | undefined)[] = [];
   const fetch = jest.fn(async (url: string, init: RequestInit) => {
+    if ("cache" in init) throw new Error("The client set a cache option.");
     const request = { url, init };
     sent.push(request);
     const body: unknown = init.body;
