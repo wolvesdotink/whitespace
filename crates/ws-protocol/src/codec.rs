@@ -6,7 +6,7 @@
 use crate::Error;
 
 /// Reads values from a byte slice, front to back.
-pub struct Reader<'a> {
+pub(crate) struct Reader<'a> {
     rest: &'a [u8],
 }
 
@@ -61,9 +61,8 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// Appends values to a byte vector. Public only so the sealed trait can
-/// name it. The module is private, so no other crate can.
-pub struct Writer {
+/// Appends values to a byte vector.
+pub(crate) struct Writer {
     out: Vec<u8>,
 }
 

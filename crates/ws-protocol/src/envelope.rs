@@ -82,18 +82,35 @@ impl StructureType {
 }
 
 pub(crate) mod private {
-    use crate::{Error, codec::Writer};
+    /// Keeps [`Structure`](super::Structure) closed to this crate. It has
+    /// no methods: anything a supertrait carries is callable on every
+    /// `T: Structure`, also outside this crate.
+    pub trait Sealed {}
+}
 
-    /// Keeps [`Structure`](super::Structure) closed to this crate, and holds
-    /// the payload codec.
-    pub trait Sealed: Sized {
-        fn write_payload(&self, w: &mut Writer) -> Result<(), Error>;
-        fn read_payload(bytes: &[u8]) -> Result<Self, Error>;
-    }
+/// The payload codec of a structure.
+///
+/// Crate-private and not a supertrait of [`Structure`], so code outside
+/// this crate cannot turn payload bytes into a structure. The only way in
+/// from bytes is `verify`, which checks the signature first.
+pub(crate) trait Codec: Sized {
+    fn write_payload(&self, w: &mut Writer) -> Result<(), Error>;
+    fn read_payload(bytes: &[u8]) -> Result<Self, Error>;
 }
 
 /// A structure that travels in a signed envelope: [`Manifest`],
 /// [`UploadGrant`] or [`Derivation`]. Other crates cannot implement it.
+///
+/// The trait gives no access to the payload codec, so a generic function
+/// cannot read the contents of an envelope it has not verified:
+///
+/// ```compile_fail,E0599
+/// use ws_protocol::{ENVELOPE_HEADER_LEN, Signed, Structure};
+///
+/// fn peek<T: Structure>(signed: &Signed<T>) -> T {
+///     T::read_payload(&signed.as_bytes()[ENVELOPE_HEADER_LEN..]).unwrap()
+/// }
+/// ```
 ///
 /// [`Manifest`]: crate::Manifest
 /// [`UploadGrant`]: crate::UploadGrant
@@ -104,7 +121,7 @@ pub trait Structure: private::Sealed {
 }
 
 /// The payload bytes of `value`, checked against [`MAX_PAYLOAD_LEN`].
-pub(crate) fn payload_bytes<T: Structure>(value: &T) -> Result<Vec<u8>, Error> {
+pub(crate) fn payload_bytes<T: Structure + Codec>(value: &T) -> Result<Vec<u8>, Error> {
     let mut w = Writer::new();
     value.write_payload(&mut w)?;
     let payload = w.into_vec();
@@ -115,7 +132,7 @@ pub(crate) fn payload_bytes<T: Structure>(value: &T) -> Result<Vec<u8>, Error> {
 }
 
 /// Signs `value` with `key` and returns the envelope.
-pub(crate) fn sign<T: Structure>(value: &T, key: &SigningKey) -> Result<Signed<T>, Error> {
+pub(crate) fn sign<T: Structure + Codec>(value: &T, key: &SigningKey) -> Result<Signed<T>, Error> {
     if key.algorithm() != SIGNATURE_ALGORITHM {
         return Err(Error::UnsupportedAlgorithm);
     }
@@ -230,29 +247,32 @@ impl<T: Structure> Signed<T> {
     pub fn content_id(&self) -> ContentId {
         ContentId::of(&self.bytes)
     }
+}
 
-    /// Checks type, signer and signature, then parses the payload.
-    pub(crate) fn open(&self, key: &VerifyingKey) -> Result<T, Error> {
-        if self.structure_type_code() != T::STRUCTURE_TYPE.code() {
-            return Err(Error::WrongStructureType);
-        }
-        if key.algorithm() != SIGNATURE_ALGORITHM
-            || self.signature.algorithm() != SIGNATURE_ALGORITHM
-        {
-            return Err(Error::UnsupportedAlgorithm);
-        }
-        if self.signer_key_id() != KeyId::of(key) {
-            return Err(Error::WrongSigner);
-        }
-        let signed_len = ENVELOPE_HEADER_LEN + self.payload_len;
-        key.verify(
-            &T::STRUCTURE_TYPE.context(),
-            &self.bytes[..signed_len],
-            &self.signature,
-        )
-        .map_err(|_| Error::BadSignature)?;
-        T::read_payload(&self.bytes[ENVELOPE_HEADER_LEN..signed_len])
+/// Checks the type, signer and signature of `signed`, then parses the
+/// payload. The only place that turns payload bytes into a structure.
+pub(crate) fn open<T: Structure + Codec>(
+    signed: &Signed<T>,
+    key: &VerifyingKey,
+) -> Result<T, Error> {
+    if signed.structure_type_code() != T::STRUCTURE_TYPE.code() {
+        return Err(Error::WrongStructureType);
     }
+    if key.algorithm() != SIGNATURE_ALGORITHM || signed.signature.algorithm() != SIGNATURE_ALGORITHM
+    {
+        return Err(Error::UnsupportedAlgorithm);
+    }
+    if signed.signer_key_id() != KeyId::of(key) {
+        return Err(Error::WrongSigner);
+    }
+    let signed_len = ENVELOPE_HEADER_LEN + signed.payload_len;
+    key.verify(
+        &T::STRUCTURE_TYPE.context(),
+        &signed.bytes[..signed_len],
+        &signed.signature,
+    )
+    .map_err(|_| Error::BadSignature)?;
+    T::read_payload(&signed.bytes[ENVELOPE_HEADER_LEN..signed_len])
 }
 
 impl<T> Clone for Signed<T> {

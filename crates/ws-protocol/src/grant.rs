@@ -5,7 +5,7 @@ use ws_crypto::{SigningKey, VerifyingKey};
 use crate::{
     AccountId, ContentId, Error, GrantId, KeyId, MediaType, ObjectVerifier, ProviderId, UnixTime,
     codec::{Reader, Writer},
-    envelope::{self, Signed, Structure, StructureType, Verified, private::Sealed},
+    envelope::{self, Codec, Signed, Structure, StructureType, Verified, private::Sealed},
     ids::check_not_future,
     limits::{MAX_CLOCK_SKEW_SECS, MAX_GRANT_LIFETIME_SECS, MAX_OBJECT_SIZE},
     object::{Extension, normalize_extensions, read_extensions, write_extensions},
@@ -154,7 +154,9 @@ fn check_period(issued_at: UnixTime, expires_at: UnixTime) -> Result<(), Error> 
     Ok(())
 }
 
-impl Sealed for UploadGrant {
+impl Sealed for UploadGrant {}
+
+impl Codec for UploadGrant {
     fn write_payload(&self, w: &mut Writer) -> Result<(), Error> {
         let f = &self.fields;
         w.u8(GRANT_VERSION);
@@ -233,7 +235,7 @@ impl Signed<UploadGrant> {
         this_provider: &ProviderId,
         now: UnixTime,
     ) -> Result<VerifiedGrant, Error> {
-        let grant = self.open(hub_grant_key)?;
+        let grant = envelope::open(self, hub_grant_key)?;
         if grant.fields.provider != *this_provider {
             return Err(Error::WrongProvider);
         }

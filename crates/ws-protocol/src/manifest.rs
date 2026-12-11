@@ -5,7 +5,7 @@ use ws_crypto::{SigningKey, VerifyingKey};
 use crate::{
     AccountId, ContentId, Error, ObjectEntry, UnixTime,
     codec::{Reader, Writer, narrow},
-    envelope::{self, Signed, Structure, StructureType, Verified, private::Sealed},
+    envelope::{self, Codec, Signed, Structure, StructureType, Verified, private::Sealed},
     ids::check_not_future,
     limits::MAX_MANIFEST_OBJECTS,
     object::{
@@ -128,7 +128,9 @@ fn check_count(count: usize) -> Result<(), Error> {
     }
 }
 
-impl Sealed for Manifest {
+impl Sealed for Manifest {}
+
+impl Codec for Manifest {
     fn write_payload(&self, w: &mut Writer) -> Result<(), Error> {
         w.u8(MANIFEST_VERSION);
         w.bytes(self.account.as_bytes());
@@ -187,7 +189,7 @@ impl Signed<Manifest> {
         creator_key: &VerifyingKey,
         now: UnixTime,
     ) -> Result<VerifiedManifest, Error> {
-        let manifest = self.open(creator_key)?;
+        let manifest = envelope::open(self, creator_key)?;
         check_not_future(manifest.created_at, now)?;
         Ok(Verified::new(self.clone(), manifest))
     }

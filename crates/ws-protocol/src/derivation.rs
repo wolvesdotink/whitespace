@@ -5,7 +5,7 @@ use ws_crypto::{SigningKey, VerifyingKey};
 use crate::{
     ContentId, Error, ObjectEntry, ObjectRole, UnixTime,
     codec::{Reader, Writer, narrow},
-    envelope::{self, Signed, Structure, StructureType, Verified, private::Sealed},
+    envelope::{self, Codec, Signed, Structure, StructureType, Verified, private::Sealed},
     ids::check_not_future,
     limits::MAX_DERIVED_OBJECTS,
     manifest::VerifiedManifest,
@@ -140,7 +140,9 @@ fn check_count(count: usize) -> Result<(), Error> {
     }
 }
 
-impl Sealed for Derivation {
+impl Sealed for Derivation {}
+
+impl Codec for Derivation {
     fn write_payload(&self, w: &mut Writer) -> Result<(), Error> {
         w.u8(DERIVATION_VERSION);
         self.manifest.write(w);
@@ -202,7 +204,7 @@ impl Signed<Derivation> {
         manifest: &VerifiedManifest,
         now: UnixTime,
     ) -> Result<VerifiedDerivation, Error> {
-        let derivation = self.open(hub_media_key)?;
+        let derivation = envelope::open(self, hub_media_key)?;
         if derivation.manifest != manifest.id() {
             return Err(Error::ManifestMismatch);
         }
