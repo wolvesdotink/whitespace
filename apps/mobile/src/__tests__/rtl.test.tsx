@@ -4,9 +4,9 @@ import type { Locale } from "expo-localization";
 import ExpoLocalization from "expo-localization/build/ExpoLocalization";
 import { useLocale } from "expo-router/react-navigation";
 import { act, renderRouter, screen } from "expo-router/testing-library";
-import { Text } from "react-native";
-import RootLayout from "../app/_layout";
-import HomeScreen from "../app/index";
+import { Platform, Text } from "react-native";
+import HomeScreen from "../app/(tabs)/index";
+import { ROUTES } from "../testing/routes";
 
 // ar-XB is the standard RTL pseudo-locale. It exists only in this test: we do
 // not ship an RTL language until it is translated. Its messages are the English
@@ -60,17 +60,33 @@ function expectDirection(direction: "ltr" | "rtl") {
 it("follows the device locale into and out of right to left", async () => {
   setDeviceLocale("en-US");
   await renderRouter(
-    { _layout: RootLayout, index: HomeWithNavigationDirection },
+    { ...ROUTES, "(tabs)/index": HomeWithNavigationDirection },
     { initialUrl: "/" },
   );
-  expect(screen.getByText("Welcome to Whitespace")).toBeOnTheScreen();
+  expect(screen.getByText("Nothing here yet")).toBeOnTheScreen();
   expectDirection("ltr");
 
   await changeDeviceLocale("ar-XB");
-  expect(screen.getByText("‏Welcome to Whitespace‏")).toBeOnTheScreen();
+  expect(screen.getByText("‏Nothing here yet‏")).toBeOnTheScreen();
   expectDirection("rtl");
 
   await changeDeviceLocale("en-US");
-  expect(screen.getByText("Welcome to Whitespace")).toBeOnTheScreen();
+  expect(screen.getByText("Nothing here yet")).toBeOnTheScreen();
   expectDirection("ltr");
+});
+
+it("keeps the tabs in reading order in right to left, so the row mirrors", async () => {
+  // On Android the tabs are named by their labels alone, which keeps the
+  // pseudo-locale's marks simple to read here.
+  const platform = jest.replaceProperty(Platform, "OS", "android");
+  setDeviceLocale("ar-XB");
+  await renderRouter(ROUTES, { initialUrl: "/" });
+  const names = screen
+    .getAllByRole("tab")
+    .map((tab) => (tab.props as { accessibilityLabel?: string }).accessibilityLabel);
+  expect(names).toEqual(["‏Home‏", "‏Explore‏", "‏Create‏", "‏Messages‏", "‏Profile‏"]);
+  expect(screen.getByTestId("tab-bar")).toHaveStyle({ flexDirection: "row" });
+  expect(screen.getByTestId("i18n-root")).toHaveStyle({ direction: "rtl" });
+  setDeviceLocale("en-US");
+  platform.restore();
 });

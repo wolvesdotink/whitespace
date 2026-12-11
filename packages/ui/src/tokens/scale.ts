@@ -50,3 +50,46 @@ export type IconSize = keyof typeof iconSize;
 
 /** The stroke width of icons and the logo at their drawn size. */
 export const strokeWidth = 2;
+
+/** Avatar diameters. `story` is the preview in the story row. */
+export const avatarSize = {
+  small: 40,
+  story: 64,
+  large: 96,
+} as const;
+
+export type AvatarSize = keyof typeof avatarSize;
+
+/**
+ * The ring around a story preview. An unopened story has a thick ring and an
+ * opened one a thin ring, so the state shows in the shape and not in colour
+ * alone. `gap` is the space between the ring and the avatar.
+ */
+export const storyRing = {
+  unopened: 3,
+  opened: 1,
+  gap: 3,
+  /** The round add badge on "your story". */
+  badge: 24,
+  /** The width of one preview with its name, which truncates to fit. */
+  itemWidth: 80,
+} as const;
+
+/** The tab bar. The primary action in its centre is a larger round button. */
+export const tabBar = {
+  primarySize: 52,
+} as const;
+
+/** The height of avatar initials as a share of the avatar's diameter. */
+export const avatarInitialsRatio = 0.4;
+
+/** Border widths for outlined controls. */
+export const borderWidth = {
+  thin: 1,
+} as const;
+
+/** Sizes of the logo mark. */
+export const logoSize = {
+  /** At the top of a screen, next to its content. */
+  header: 40,
+} as const;

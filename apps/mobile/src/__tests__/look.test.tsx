@@ -1,19 +1,18 @@
 import { type ColorScheme, palettes, radius } from "@whitespace/ui";
-import { renderRouter, screen } from "expo-router/testing-library";
+import { renderRouter, screen, within } from "expo-router/testing-library";
 import { StatusBar } from "expo-status-bar";
 import * as ReactNative from "react-native";
-import RootLayout from "../app/_layout";
-import NotFoundScreen from "../app/+not-found";
-import HomeScreen from "../app/index";
+import { ROUTES as routes } from "../testing/routes";
 import { navigationTheme } from "../theme/navigation";
 
 jest.mock("expo-localization", () => ({
   useLocales: () => [{ languageTag: "en-US" }],
 }));
 
-jest.mock("expo-status-bar", () => ({ StatusBar: jest.fn(() => null) }));
-
-const routes = { _layout: RootLayout, index: HomeScreen, "+not-found": NotFoundScreen };
+jest.mock("expo-status-bar", () => ({
+  ...jest.requireActual("expo-status-bar"),
+  StatusBar: jest.fn(() => null),
+}));
 
 type HostNode = {
   props: { style?: unknown };
@@ -54,16 +53,41 @@ describe.each(["light", "dark"] as ColorScheme[])("in %s", (scheme) => {
     jest.spyOn(ReactNative, "useColorScheme").mockReturnValue(scheme);
   });
 
-  it("shows the home screen as a panel on the frame", async () => {
+  it("shows the empty feed as a panel on the frame", async () => {
     await renderRouter(routes, { initialUrl: "/" });
-    const panel = surfaceOf("Welcome to Whitespace");
+    const panel = surfaceOf("Nothing here yet");
     expect(panel.backgroundColor).toBe(colors.panel);
     expect(panel.borderRadius).toBeGreaterThanOrEqual(28);
     expect(panel.borderRadius).toBeLessThanOrEqual(36);
-    expect(colorOf("Welcome to Whitespace")).toBe(colors.onPanel);
+    expect(colorOf("Nothing here yet")).toBe(colors.onPanel);
+    expect(screen.getByTestId("home-feed")).toHaveStyle({ backgroundColor: colors.frame });
+  });
 
-    // The date sits on the frame, under the panel.
-    expect(colorOf(/\d{4}/)).toBe(colors.onFrameMuted);
+  it.each([
+    ["/explore", "Explore is not built yet"],
+    ["/create", "Posting is not built yet"],
+    ["/messages", "Messages are not built yet"],
+    ["/profile", "Your profile is not built yet"],
+  ])("shows %s as a panel on the frame", async (url, title) => {
+    await renderRouter(routes, { initialUrl: url });
+    expect(surfaceOf(title)).toMatchObject({
+      backgroundColor: colors.panel,
+      borderRadius: radius.panel,
+    });
+    expect(colorOf(title)).toBe(colors.onPanel);
+  });
+
+  it("puts the tab bar on the frame, with Create as a round button in the panel colour", async () => {
+    await renderRouter(routes, { initialUrl: "/" });
+    expect(screen.getByTestId("tab-bar")).toHaveStyle({ backgroundColor: colors.frame });
+    // The tests run as iOS, where tabs are buttons named with their position.
+    const create = screen.getByRole("button", { name: "Create, tab, 3 of 5" });
+    const tabs = screen.getAllByRole("button", { name: /, tab, \d of 5$/ });
+    expect(tabs.indexOf(create)).toBe(2);
+    expect(within(create).getByTestId(/-primary$/, { includeHiddenElements: true })).toHaveStyle({
+      backgroundColor: colors.panel,
+      borderRadius: radius.pill,
+    });
   });
 
   it("shows the not-found screen as a panel with a link on the frame", async () => {

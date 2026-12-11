@@ -2,7 +2,18 @@ import { useFonts } from "expo-font";
 import { createContext, type ReactNode, useContext, useMemo } from "react";
 import { I18nManager, useColorScheme } from "react-native";
 import { type ColorScheme, type Colors, palettes } from "../tokens/colors";
-import { iconSize, layout, radius, space, strokeWidth, touch } from "../tokens/scale";
+import {
+  avatarSize,
+  borderWidth,
+  iconSize,
+  layout,
+  radius,
+  space,
+  storyRing,
+  strokeWidth,
+  tabBar,
+  touch,
+} from "../tokens/scale";
 import { typeface, typeScale } from "../tokens/typography";
 
 export type Direction = "ltr" | "rtl";
@@ -24,6 +35,10 @@ export type Theme = {
   iconSize: typeof iconSize;
   strokeWidth: typeof strokeWidth;
   typeScale: typeof typeScale;
+  avatarSize: typeof avatarSize;
+  storyRing: typeof storyRing;
+  tabBar: typeof tabBar;
+  borderWidth: typeof borderWidth;
 };
 
 function buildTheme(
@@ -43,6 +58,10 @@ function buildTheme(
     iconSize,
     strokeWidth,
     typeScale,
+    avatarSize,
+    storyRing,
+    tabBar,
+    borderWidth,
   };
 }
 

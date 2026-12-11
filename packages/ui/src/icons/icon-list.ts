@@ -14,15 +14,19 @@ export const ICON_LIST = {
   add: { source: "plus" },
   back: { source: "chevron-left", mirrorInRtl: true },
   bookmark: { source: "bookmark" },
+  camera: { source: "camera" },
   close: { source: "close" },
+  compass: { source: "compass" },
   forward: { source: "chevron-right", mirrorInRtl: true },
   heart: { source: "heart" },
   home: { source: "house" },
+  lock: { source: "lock" },
   message: { source: "chat" },
   more: { source: "more-horizontal" },
   search: { source: "search" },
   settings: { source: "settings" },
   user: { source: "user" },
+  users: { source: "users" },
 } as const satisfies Record<string, IconSource>;
 
 export type IconSource = {
