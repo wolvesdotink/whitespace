@@ -697,11 +697,11 @@ The account and device key fields let a provider account for storage and audit u
 
 ### 10.4 Leases and deletion
 
-Decision: a provider keeps each object until a time that hub-signed leases set, and deletes it once that time has passed.
+Decision: a provider keeps each object until a time that hub-signed leases set, plus the clock skew, and then deletes it.
 
 A provider stores bytes by content id, and one object can serve several manifests: a story's photo can also be a post. The provider sees grants and bytes, not manifests. So it needs to learn how long each object must stay, in a form it can check without the manifests.
 
-A lease is the hub's signed statement "provider P keeps these content ids until time T". For each content id, the provider keeps one retain until time: the latest of every lease it accepted for that content id and of the upload hold. It deletes the object once its provider clock has passed that time plus the clock skew. A lease can only move that time later. Nothing in version 1 moves it earlier.
+A lease is the hub's signed statement "provider P keeps these content ids until time T". For each content id, the provider keeps one retain until time: the latest of every lease it accepted for that content id and of the upload hold. It stops serving the object when its provider clock reaches that time plus the clock skew, and deletes the bytes within one hour of that point. A lease can only move that time later. Nothing in version 1 moves it earlier.
 
 Why:
 
@@ -777,13 +777,13 @@ After the decision, a cleanup deletes the bytes of each generation on the list, 
 The same rule holds for every copy:
 
 - Caches and replicas. Each copy carries the generation id of the bytes it holds. A cache or replica serves a copy only while that generation is the one attached to the content id, and deletes only the copies of the generations on the list. A copy of a newer generation of the same content id stays.
-- Restart. On restart, before it serves objects, the provider deletes the bytes of every generation on the list, and of every generation that is neither attached nor staged under a completed record that the restart rules of section 10.3 still handle. It never deletes by content id. Then it decides again, with the atomic step above, for every object whose retain until has passed.
+- Restart. On restart, before it serves objects, the provider deletes the bytes of every generation on the list, and of every generation that is neither attached nor staged under a completed record that the restart rules of section 10.3 still handle. It never deletes by content id. Then it decides again, with the atomic step above, for every object that is no longer live.
 
 A provider SHOULD publish how long its backups keep the bytes of deleted objects.
 
-Removing a retain until without an object. A retain until for a content id with no attached generation can be removed once it has passed. The removal is one atomic step: the provider takes the lock of the content id, then reads the provider clock, checks again that no generation is attached, reads the retain until it holds now, and checks that the clock reading is at or after that retain until plus 300 seconds. Only then does it remove the retain until. So a lease or an upload hold that raised the retain until after the provider picked the content id for removal keeps it, and a generation attached in the meantime keeps it too.
+Removing a retain until without an object. A retain until for a content id with no attached generation can be removed once the provider clock reaches it plus 300 seconds. The removal is one atomic step: the provider takes the lock of the content id, then reads the provider clock, checks again that no generation is attached, reads the retain until it holds now, and checks that the clock reading is at or after that retain until plus 300 seconds. Only then does it remove the retain until. So a lease or an upload hold that raised the retain until after the provider picked the content id for removal keeps it, and a generation attached in the meantime keeps it too.
 
-Delisting comes first. A provider that stops serving a delisted object (section 16) does so whatever its leases, and MAY delete it. It deletes it with the same atomic step as above, without the check that the object is not live: it detaches the generation under the lock of the content id and deletes only that generation. It reports a delisted object absent in every acknowledgement.
+Delisting comes first. A provider that records a delisting MUST stop serving the object and detach its generation in the same atomic step under the content id lock. If the provider deletes the bytes, it records the detached generation on the durable deletion list in that step and deletes only by generation id. It does so whatever the object's leases say, and without the check that the object is not live. It reports a delisted object absent in every acknowledgement.
 
 What the hub does:
 
@@ -991,7 +991,7 @@ When the viewer's app, the hub and the provider follow this document:
 
 - The viewer's app stops showing the story at its expiry time plus at most the clock skew, and deletes its cached copies, unless another manifest that has not expired lists the same objects.
 - The hub stops listing the story at its expiry time, refuses access to it except through the archive and a collaboration record (section 17.3), and deletes the preview and renditions it holds for it, unless another live reference uses the same bytes.
-- Each provider deletes each object of the story once no lease and no upload hold keeps it. For a story that nothing else keeps, that is the expiry time plus the clock skew, or the end of the upload hold if that is later. The upload hold ends at most 21600 seconds after the end of the grant's validity (section 10.3), and the app uploads before it signs the manifest, so for a story the hold ends at most about seven hours after created at, well before the expiry time.
+- Each provider deletes each object of the story once no lease and no upload hold keeps it. For a story that nothing else keeps, the provider stops serving the object when its provider clock reaches the later of the story's expiry time and the upload hold's end, plus 300 seconds. It deletes the bytes within one hour of that point. The upload hold ends at most 21600 seconds after the end of the grant's validity (section 10.3), and the app uploads before it signs the manifest, so for a story the hold ends at most about seven hours after created at, well before the expiry time.
 - The hub cannot make the viewer's app show the story longer. The creator signs the expiry time, and the viewer's time floor keeps an expired story expired.
 - The hub publishes a story whose manifest has an expires at of created at plus 86400 seconds with more than 86100 seconds left by its clock, 24 hours minus the 300-second age bound of section 8. The format allows a shorter signed lifetime, and such a story has that much less.
 
@@ -1010,7 +1010,7 @@ The app says this plainly the first time someone posts a story. Expiry means: ap
 |----------|--------|----------------|
 | viewer   | the manifest's expiry, with every verification and again before each display; each derivation against a manifest that has not expired (sections 8, 9.2, 11) | its own, with the skew, through its time floor (section 13) |
 | hub      | refuses to publish an expired story, and one whose created at is 300 seconds or more in the past; stops listing it and serving its manifest and derivations at its expiry time; deletes the preview and renditions it held for it; signs no derivation for it after that time; sends no lease past that time, except those of section 17.3 | its own, without the skew |
-| provider | never sees manifests; accepts leases and answers whether it holds each object (sections 10.4, 10.5); deletes each object when its retain until has passed | its provider clock, with the skew |
+| provider | never sees manifests; accepts leases and answers whether it holds each object (sections 10.4, 10.5); stops serving each object when its provider clock reaches its retain until plus 300 seconds, and deletes the bytes within one hour of that point | its provider clock, with the skew |
 
 The skew is for a verifier whose clock differs from the signer's. The hub decides by its own clock and applies no skew in its own favour, so it stops listing a story exactly at the expiry time.
 
