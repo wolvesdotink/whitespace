@@ -1,10 +1,10 @@
 // Types that turn the generated `paths` into the arguments and results of
 // the client's calls.
 
-import type { ApiError } from "./errors";
-import type { paths } from "./generated/openapi";
+import type { ApiError } from "./errors.ts";
+import type { paths } from "./generated/openapi.ts";
 
-export type { components, paths } from "./generated/openapi";
+export type { components, paths } from "./generated/openapi.ts";
 
 export type HttpMethod = "get" | "put" | "post" | "delete" | "patch";
 

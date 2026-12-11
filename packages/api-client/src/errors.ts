@@ -2,7 +2,7 @@
 // and, for a problem, on `code`, never on a message. Messages are fixed text:
 // they never hold a request body, a signature or a header value.
 
-import type { components } from "./generated/openapi";
+import type { components } from "./generated/openapi.ts";
 
 type ProblemSchema = components["schemas"]["Problem"];
 

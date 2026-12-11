@@ -10,8 +10,8 @@ import {
   ApiResponseError,
   ApiSignatureError,
   parseProblem,
-} from "./errors";
-import { operationTable } from "./generated/operations";
+} from "./errors.ts";
+import { operationTable } from "./generated/operations.ts";
 import type {
   ApiFailure,
   ApiResult,
@@ -20,7 +20,7 @@ import type {
   PathsWith,
   RequestArgs,
   Signer,
-} from "./types";
+} from "./types.ts";
 
 /** The part of `fetch` the client uses. */
 export type FetchFunction = (input: string, init: RequestInit) => Promise<Response>;

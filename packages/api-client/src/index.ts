@@ -3,7 +3,7 @@ export {
   type ApiClientConfig,
   createApiClient,
   type FetchFunction,
-} from "./client";
+} from "./client.ts";
 export {
   type ApiError,
   ApiNetworkError,
@@ -15,7 +15,7 @@ export {
   type RequestErrorReason,
   type ResponseErrorReason,
   type SignatureErrorReason,
-} from "./errors";
+} from "./errors.ts";
 export type {
   ApiFailure,
   ApiResult,
@@ -28,4 +28,4 @@ export type {
   RequestOptions,
   SignatureInput,
   Signer,
-} from "./types";
+} from "./types.ts";
