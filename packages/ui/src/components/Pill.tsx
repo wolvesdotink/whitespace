@@ -1,7 +1,9 @@
+import { useContext } from "react";
 import { View } from "react-native";
 import { Icon } from "../icons/Icon";
 import type { IconName } from "../icons/icon-list";
 import { useTheme } from "../theme/ThemeProvider";
+import { OverlayLines } from "./overlay-lines";
 import { Text } from "./Text";
 
 export type PillProps = {
@@ -18,9 +20,14 @@ export type PillProps = {
   testID?: string;
 };
 
-/** A small translucent label, made to sit on photos. */
+/**
+ * A small translucent label, made to sit on photos. On the overlay of a
+ * `MediaCard` its text truncates to `MEDIA_OVERLAY_LINES`, and screen readers
+ * still read the full text. Elsewhere it wraps.
+ */
 export function Pill({ children, scrim, icon, testID }: PillProps) {
   const theme = useTheme();
+  const lines = useContext(OverlayLines);
   const onScrim = scrim === "dark" ? "onScrimDark" : "onScrimLight";
   return (
     <View
@@ -29,6 +36,7 @@ export function Pill({ children, scrim, icon, testID }: PillProps) {
         flexDirection: "row",
         alignItems: "center",
         alignSelf: "flex-start",
+        flexShrink: 1,
         maxWidth: "100%",
         gap: theme.space.xs,
         paddingVertical: theme.space.xs,
@@ -39,7 +47,11 @@ export function Pill({ children, scrim, icon, testID }: PillProps) {
     >
       {icon !== undefined && <Icon name={icon} size="small" color={onScrim} decorative />}
       <View style={{ flexShrink: 1 }}>
-        <Text variant="label" tone={onScrim}>
+        <Text
+          variant="label"
+          tone={onScrim}
+          {...(lines !== null && { numberOfLines: lines, "aria-label": children })}
+        >
           {children}
         </Text>
       </View>
