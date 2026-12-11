@@ -9,14 +9,19 @@ The full product and architecture plan is in [docs/PLAN.md](docs/PLAN.md).
 ## Repository layout
 
 ```
-apps/mobile/    Expo app for iOS, Android and web
-packages/i18n/  Translation layer: message files, locale helpers
-crates/         Rust library crates
-docs/           Product and architecture plan
-assets/         Logo and other static files
-Cargo.toml      Cargo workspace root
-package.json    pnpm workspace root
-compose.yaml    Postgres for local development
+apps/
+  mobile      Expo app for iOS, Android and web
+packages/
+  i18n        Translation layer: message files, locale helpers
+crates/       Rust library crates
+  ws-core     Module trait, migrations and event outbox
+  ws-crypto   ML-KEM, ML-DSA, XChaCha20-Poly1305 and BLAKE3, the only code that touches algorithms
+docs/         Product and architecture plan
+  decisions/  Records of technical decisions and the evidence behind them
+assets/       Logo and other static files
+Cargo.toml    Cargo workspace root
+package.json  pnpm workspace root
+compose.yaml  Postgres for local development
 ```
 
 The plan adds `bins/` for Rust binaries and more shared packages under `packages/`.
@@ -62,7 +67,7 @@ pnpm --filter @whitespace/mobile export:web
 
 `pnpm typecheck` and `pnpm test` run in every workspace package that has the script. The app's `typecheck` first generates the types for typed routes, so a link to a route that does not exist is a type error.
 
-CI runs these checks on every pull request. It also runs `cargo deny check` for advisories, licences and sources, and a secret scan.
+CI runs these checks on every pull request. It also runs `cargo deny check` for advisories, licences and sources, a secret scan, and `cargo check -p ws-crypto` for the iOS, Android and WebAssembly targets.
 
 ## Run the app
 
