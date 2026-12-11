@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { screen } from "@testing-library/react-native";
@@ -7,7 +8,19 @@ import { palettes } from "../tokens/colors";
 
 const svg = readFileSync(join(__dirname, "../../../../assets/logo.svg"), "utf8");
 
+/**
+ * The SHA-256 digest of the `d` attribute of the logo as the designer
+ * supplied it. The checks below compare the copies with each other, and this
+ * one ties them to the supplied drawing, so a new path in every copy fails.
+ * Change it only for a new logo, with the digest of its supplied path.
+ */
+const SUPPLIED_PATH_SHA256 = "bbe6ddb7a7f86fda5e2211e177d1db4c1b4090123636e232507c84abb0ea7996";
+
 describe("assets/logo.svg", () => {
+  it("draws the path that was supplied", () => {
+    expect(createHash("sha256").update(LOGO_PATH, "utf8").digest("hex")).toBe(SUPPLIED_PATH_SHA256);
+  });
+
   it("draws the same single path as the component and app icon", () => {
     const icon = readFileSync(join(__dirname, "../../../../assets/icon.svg"), "utf8");
     for (const asset of [svg, icon]) {
