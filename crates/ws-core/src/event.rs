@@ -72,9 +72,12 @@ impl EventEnvelope {
 /// disappears with it on rollback. Write the domain change and its event
 /// through the same transaction, and both happen or neither does.
 ///
-/// The event is queued for every handler subscribed to its topic at this
-/// moment. A handler that subscribes later never sees it. If no handler is
-/// subscribed, the event is stored and never delivered.
+/// The event and its deliveries are written by one statement, so `tx` never
+/// holds the event without its deliveries. The event is queued for every
+/// handler subscribed to its topic as that statement sees the
+/// subscriptions inside `tx`. A handler that subscribes later never sees
+/// it. If no handler is subscribed, the event is stored and never
+/// delivered.
 ///
 /// There is deliberately no variant that takes a pool or a bare connection:
 /// an event written outside a transaction could survive a rolled-back
@@ -85,20 +88,19 @@ pub async fn publish<E: Event>(
 ) -> Result<Uuid, Error> {
     let envelope = EventEnvelope::new(event)?;
     sqlx::query(
-        "INSERT INTO ws_core.events (id, topic, payload, occurred_at) VALUES ($1, $2, $3, $4)",
+        "WITH event AS ( \
+             INSERT INTO ws_core.events (id, topic, payload, occurred_at) \
+             VALUES ($1, $2, $3, $4) \
+             RETURNING id, topic \
+         ) \
+         INSERT INTO ws_core.deliveries (event_id, handler) \
+         SELECT event.id, s.handler \
+         FROM event JOIN ws_core.subscriptions s ON s.topic = event.topic",
     )
     .bind(envelope.id)
     .bind(&envelope.topic)
     .bind(&envelope.payload)
     .bind(envelope.occurred_at)
-    .execute(&mut **tx)
-    .await?;
-    sqlx::query(
-        "INSERT INTO ws_core.deliveries (event_id, handler) \
-         SELECT $1, handler FROM ws_core.subscriptions WHERE topic = $2",
-    )
-    .bind(envelope.id)
-    .bind(&envelope.topic)
     .execute(&mut **tx)
     .await?;
     Ok(envelope.id)

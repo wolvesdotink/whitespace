@@ -50,6 +50,15 @@ pub struct Delivery<E> {
 /// The handler name is a stable identifier: the database tracks delivery
 /// progress under `{module}.{handler}`. Renaming a handler makes it a new
 /// handler that only sees events published after the rename.
+///
+/// The dispatcher cancels a handler call by dropping its future, and that
+/// only takes effect at an await point. A handler must reach an await
+/// point regularly and must not block the thread. Move blocking work to
+/// `tokio::task::spawn_blocking`, and keep in mind that a timeout does not
+/// stop such work. The same `(event, handler)` pair never runs twice at
+/// once only while each call ends or yields to cancellation within its
+/// lease, which is the handler timeout plus 30 seconds. A handler that
+/// blocks past the lease can overlap with a retry on another dispatcher.
 #[derive(Clone)]
 pub struct Subscription {
     topic: &'static str,
@@ -162,6 +171,12 @@ pub struct DispatcherConfig {
     pub max_attempts: u32,
     /// How long one handler call may run before it is cancelled and
     /// counted as failed.
+    ///
+    /// Cancellation takes effect only at the handler's next await point. A
+    /// handler that blocks the thread keeps running past this timeout. The
+    /// lease on a pair lasts `handler_timeout` plus 30 seconds. If a handler
+    /// is still running when the lease expires, another dispatcher can
+    /// retry the same pair while the first call still runs.
     pub handler_timeout: Duration,
     /// Delay between failed attempts.
     pub backoff: Backoff,
@@ -226,9 +241,11 @@ impl DispatcherConfig {
 ///   A dispatcher claims a pair with `FOR UPDATE SKIP LOCKED` and holds it
 ///   under a lease of `handler_timeout` plus 30 seconds. Because the
 ///   dispatcher cancels a handler at its timeout, the same pair is never
-///   delivered twice at the same time. If a dispatcher dies mid-delivery,
-///   the lease runs out and another dispatcher retries the pair; the lost
-///   attempt counts toward `max_attempts`.
+///   delivered twice at the same time, as long as the handler yields to
+///   cancellation (see [`Subscription`]). If a dispatcher dies
+///   mid-delivery, the lease runs out and another dispatcher retries the
+///   pair; the lost attempt counts toward `max_attempts`. If it was the
+///   final attempt, the pair is marked `dead` instead.
 /// - **Isolation.** A handler that panics or times out counts as a failed
 ///   attempt. The dispatcher keeps running.
 ///
@@ -297,9 +314,20 @@ impl Dispatcher {
 
     /// Delivers events until `shutdown` is cancelled.
     ///
-    /// On cancellation the dispatcher claims nothing new, lets the handlers
-    /// it already started finish (each bounded by `handler_timeout`), records
-    /// their results and returns. When idle it returns at once.
+    /// The loop checks `shutdown` at the start of each round, before the
+    /// claim query, not during it. A round already past that check when
+    /// `shutdown` is cancelled still claims and returns its batch. That
+    /// batch runs and its results are recorded before `run` returns.
+    /// Dropping it instead would waste an attempt of each claimed pair and
+    /// hold its lease until it expires.
+    ///
+    /// After cancellation the dispatcher claims nothing new, lets the
+    /// handlers of the current batch finish (each bounded by
+    /// `handler_timeout`), records their results and returns. When idle it
+    /// returns at once. If the database answers, shutdown takes at most one
+    /// claim query (with the query before it that marks exhausted
+    /// deliveries dead) plus `handler_timeout`, plus the writes that record
+    /// the results.
     ///
     /// Database errors are logged and retried after `poll_interval`; they
     /// never end the loop.
@@ -323,9 +351,10 @@ impl Dispatcher {
         info!("dispatcher stopped");
     }
 
-    /// Claims one batch, runs it and records the results. Returns how many
-    /// deliveries it claimed.
+    /// Marks exhausted deliveries dead, then claims one batch, runs it and
+    /// records the results. Returns how many deliveries it claimed.
     async fn run_once(&self) -> Result<usize, Error> {
+        self.expire().await?;
         let claims = self.claim().await?;
         let claimed = claims.len();
         let mut tasks = JoinSet::new();
@@ -354,6 +383,23 @@ impl Dispatcher {
         Ok(claimed)
     }
 
+    /// Marks due deliveries that used up their attempts as dead. These are
+    /// pairs whose final attempt lost its lease without a recorded result,
+    /// for example because the process crashed during the handler.
+    async fn expire(&self) -> Result<(), Error> {
+        let rows: Vec<(Uuid, String, i32, Option<String>)> = sqlx::query_as(EXPIRE_SQL)
+            .bind(&self.topics)
+            .bind(&self.names)
+            .bind(self.max_attempts())
+            .fetch_all(self.state.pool())
+            .await?;
+        for (event_id, handler, attempt, last_error) in rows {
+            let error = last_error.unwrap_or_default();
+            error!(%event_id, %handler, attempt, %error, "delivery is dead");
+        }
+        Ok(())
+    }
+
     async fn claim(&self) -> Result<Vec<Claim>, Error> {
         let rows: Vec<(Uuid, String, i32, String, serde_json::Value, OffsetDateTime)> =
             sqlx::query_as(CLAIM_SQL)
@@ -361,6 +407,7 @@ impl Dispatcher {
                 .bind(&self.names)
                 .bind(i64::from(self.config.batch_size))
                 .bind(self.config.lease().as_secs_f64())
+                .bind(self.max_attempts())
                 .fetch_all(self.state.pool())
                 .await?;
         Ok(rows
@@ -380,12 +427,35 @@ impl Dispatcher {
             )
             .collect())
     }
+
+    fn max_attempts(&self) -> i32 {
+        // validate() checked that it fits.
+        i32::try_from(self.config.max_attempts).unwrap_or(i32::MAX)
+    }
 }
 
-/// Picks due pairs for known handlers, skips rows another dispatcher holds,
-/// and takes a lease by counting the attempt and pushing `next_attempt_at`
-/// past the handler timeout. Counting the attempt here, before the handler
-/// runs, means an event that crashes the process still goes dead in the end.
+/// Marks due pending pairs of known handlers dead once they have used up
+/// `max_attempts`. Such a pair is due only because the lease of its final
+/// attempt expired without a recorded result. An earlier error is kept after
+/// the new message.
+const EXPIRE_SQL: &str = "
+UPDATE ws_core.deliveries d
+SET status = 'dead',
+    last_error = 'lease of the final attempt expired without a recorded result'
+        || coalesce('; last recorded error: ' || d.last_error, ''),
+    updated_at = now()
+FROM ws_core.events e, unnest($1::text[], $2::text[]) AS s (topic, handler)
+WHERE e.id = d.event_id AND s.topic = e.topic AND s.handler = d.handler
+    AND d.status = 'pending' AND d.next_attempt_at <= now() AND d.attempts >= $3
+RETURNING d.event_id, d.handler, d.attempts, d.last_error
+";
+
+/// Picks due pairs for known handlers that have attempts left, skips rows
+/// another dispatcher holds, and takes a lease by counting the attempt and
+/// pushing `next_attempt_at` past the handler timeout. The attempt counts
+/// before the handler runs. So if the process crashes during the handler
+/// every time, the pair still runs out of attempts, and [`EXPIRE_SQL`] marks
+/// it dead once the lease of the final attempt expires.
 const CLAIM_SQL: &str = "
 WITH due AS (
     SELECT d.event_id, d.handler
@@ -393,7 +463,7 @@ WITH due AS (
     JOIN ws_core.events e ON e.id = d.event_id
     JOIN unnest($1::text[], $2::text[]) AS s (topic, handler)
         ON s.topic = e.topic AND s.handler = d.handler
-    WHERE d.status = 'pending' AND d.next_attempt_at <= now()
+    WHERE d.status = 'pending' AND d.next_attempt_at <= now() AND d.attempts < $5
     ORDER BY d.next_attempt_at
     LIMIT $3
     FOR UPDATE OF d SKIP LOCKED

@@ -7,7 +7,7 @@
 mod common;
 
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -213,13 +213,34 @@ async fn a_panicking_handler_does_not_stop_the_dispatcher(pool: PgPool) {
     assert_eq!(steady.count(second), 1);
 }
 
+/// Counts its drops, so a test can see when a handler future was dropped.
+struct DropGuard(Arc<AtomicU32>);
+
+impl Drop for DropGuard {
+    fn drop(&mut self) {
+        self.0.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
 #[sqlx::test(migrations = false)]
 async fn a_handler_that_times_out_counts_as_failed(pool: PgPool) {
+    let dropped = Arc::new(AtomicU32::new(0));
+    let overlap = Arc::new(AtomicBool::new(false));
+    let (guards, overlaps) = (dropped.clone(), overlap.clone());
     let registry = registry([TestModule::new("feed").subscribe(Subscription::new(
         "slow",
-        |_state, _delivery: Delivery<Ping>| async {
-            tokio::time::sleep(Duration::from_secs(3600)).await;
-            Ok(())
+        move |_state, delivery: Delivery<Ping>| {
+            let (dropped, overlap) = (guards.clone(), overlaps.clone());
+            async move {
+                // Every earlier attempt must have been dropped, not left
+                // running in the background.
+                if dropped.load(Ordering::SeqCst) < delivery.attempt - 1 {
+                    overlap.store(true, Ordering::SeqCst);
+                }
+                let _guard = DropGuard(dropped);
+                tokio::time::sleep(Duration::from_secs(3600)).await;
+                Ok(())
+            }
         },
     ))]);
     registry.migrate(&pool).await.unwrap();
@@ -240,6 +261,102 @@ async fn a_handler_that_times_out_counts_as_failed(pool: PgPool) {
         dead.last_error.as_deref(),
         Some("handler timed out after 50ms")
     );
+    assert!(
+        !overlap.load(Ordering::SeqCst),
+        "a timed-out handler was still running when its retry started"
+    );
+    assert_eq!(dropped.load(Ordering::SeqCst), 2);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_final_attempt_whose_lease_expired_goes_dead(pool: PgPool) {
+    let calls = Calls::default();
+    let registry = registry([TestModule::new("feed").subscribe(counting("a", &calls))]);
+    registry.migrate(&pool).await.unwrap();
+    let id = publish(&pool, &Ping { n: 1 }).await;
+    let config = fast_config();
+    // The final attempt was claimed, then its process died before it
+    // recorded a result, and the lease has expired.
+    sqlx::query(
+        "UPDATE ws_core.deliveries \
+         SET attempts = $2, last_error = 'boom', next_attempt_at = now() - interval '1 minute' \
+         WHERE event_id = $1",
+    )
+    .bind(id)
+    .bind(i32::try_from(config.max_attempts).unwrap())
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let dispatcher = Running::start(&pool, &registry, config.clone());
+    eventually("delivery settled", || async {
+        delivery(&pool, id, "feed.a")
+            .await
+            .is_some_and(|d| d.status != "pending")
+    })
+    .await;
+    dispatcher.stop().await;
+
+    let dead = delivery(&pool, id, "feed.a").await.unwrap();
+    assert_eq!(dead.status, "dead");
+    assert_eq!(dead.attempts, i32::try_from(config.max_attempts).unwrap());
+    assert_eq!(
+        dead.last_error.as_deref(),
+        Some(
+            "lease of the final attempt expired without a recorded result; \
+             last recorded error: boom"
+        )
+    );
+    assert_eq!(calls.total(), 0);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_stale_result_does_not_overwrite_a_newer_claim(pool: PgPool) {
+    // Each handler simulates another dispatcher that claimed the pair again
+    // after this attempt's lease expired. The result of this attempt then
+    // arrives late and must change nothing.
+    fn reclaimed_then(handler: &'static str, fail: bool, calls: &Calls) -> Subscription {
+        let calls = calls.clone();
+        Subscription::new(handler, move |state, delivery: Delivery<Ping>| {
+            let calls = calls.clone();
+            async move {
+                sqlx::query(
+                    "UPDATE ws_core.deliveries \
+                     SET attempts = attempts + 1, last_error = 'newer claim', \
+                         next_attempt_at = now() + interval '1 hour' \
+                     WHERE event_id = $1 AND handler = $2",
+                )
+                .bind(delivery.event_id)
+                .bind(format!("feed.{handler}"))
+                .execute(state.pool())
+                .await?;
+                calls.record(delivery.event_id);
+                if fail {
+                    return Err::<(), HandlerError>("boom".into());
+                }
+                Ok(())
+            }
+        })
+    }
+
+    let calls = Calls::default();
+    let registry = registry([TestModule::new("feed")
+        .subscribe(reclaimed_then("succeeds", false, &calls))
+        .subscribe(reclaimed_then("fails", true, &calls))]);
+    registry.migrate(&pool).await.unwrap();
+    let id = publish(&pool, &Ping { n: 1 }).await;
+
+    let dispatcher = Running::start(&pool, &registry, fast_config());
+    eventually("both handlers called", || async { calls.count(id) == 2 }).await;
+    // stop() returns only after the batch recorded its results.
+    dispatcher.stop().await;
+
+    for handler in ["feed.succeeds", "feed.fails"] {
+        let row = delivery(&pool, id, handler).await.unwrap();
+        assert_eq!(row.status, "pending", "{handler}");
+        assert_eq!(row.attempts, 2, "{handler}");
+        assert_eq!(row.last_error.as_deref(), Some("newer claim"), "{handler}");
+    }
 }
 
 #[sqlx::test(migrations = false)]

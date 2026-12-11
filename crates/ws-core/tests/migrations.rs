@@ -197,6 +197,70 @@ async fn concurrent_runs_apply_each_migration_once(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
+async fn a_cancelled_run_releases_the_migration_lock(pool: PgPool) {
+    const GATE: i64 = 42;
+    // Advisory locks in this test's database, held by anyone. The check
+    // runs on the server, so it does not matter which pooled connection
+    // asks. A session lock is re-entrant, so a later migrate() on the same
+    // connection would succeed even if that connection still held it.
+    async fn held_advisory_locks(pool: &PgPool) -> i64 {
+        sqlx::query_scalar(
+            "SELECT count(*) FROM pg_locks l JOIN pg_database d ON d.oid = l.database \
+             WHERE l.locktype = 'advisory' AND l.granted AND d.datname = current_database()",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap()
+    }
+
+    // Hold a gate the migration waits on, so the run is stuck inside its
+    // migration, holding the migration lock, when the test cancels it.
+    let mut gate = pool.acquire().await.unwrap();
+    sqlx::query("SELECT pg_advisory_lock($1)")
+        .bind(GATE)
+        .execute(&mut *gate)
+        .await
+        .unwrap();
+    let blocked = Migration::new(1, "blocked", "SELECT pg_advisory_xact_lock(42);");
+    let run = tokio::spawn({
+        let pool = pool.clone();
+        async move { migrate(&pool, "blog", &[blocked]).await }
+    });
+    common::eventually("the migration waits on the gate", || async {
+        count(
+            &pool,
+            "SELECT count(*) FROM pg_locks l JOIN pg_database d ON d.oid = l.database \
+             WHERE l.locktype = 'advisory' AND NOT l.granted AND d.datname = current_database()",
+        )
+        .await
+            == 1
+    })
+    .await;
+    assert_eq!(
+        held_advisory_locks(&pool).await,
+        2,
+        "the gate and the migration lock"
+    );
+
+    run.abort();
+    assert!(run.await.unwrap_err().is_cancelled());
+    // Postgres notices the closed client only after the blocked statement
+    // ends, so open the gate.
+    sqlx::query("SELECT pg_advisory_unlock($1)")
+        .bind(GATE)
+        .execute(&mut *gate)
+        .await
+        .unwrap();
+    drop(gate);
+
+    common::eventually("no advisory lock is held", || async {
+        held_advisory_locks(&pool).await == 0
+    })
+    .await;
+    assert!(applied(&pool, "blog").await.is_empty());
+}
+
+#[sqlx::test(migrations = false)]
 async fn rejects_invalid_module_names(pool: PgPool) {
     for name in ["ws_core", "Blog", "pg_temp", "blog; DROP SCHEMA public"] {
         let err = migrate(&pool, name, &[]).await.unwrap_err();

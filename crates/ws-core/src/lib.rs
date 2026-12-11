@@ -26,6 +26,13 @@
 //! - **No ordering.** Events can arrive in any order, even for one handler.
 //! - **Per-handler tracking.** Each `(event, handler)` pair retries and
 //!   fails on its own, and ends as `done` or `dead`.
+//! - **Cooperative cancellation.** The dispatcher cancels a handler at its
+//!   timeout by dropping its future, which takes effect only at an await
+//!   point. A handler must reach an await point regularly and must not
+//!   block the thread. The same pair never runs twice at once only while
+//!   each call ends or yields to cancellation within its lease, which is
+//!   `handler_timeout` plus a 30-second grace period. A handler that blocks
+//!   past the lease can overlap with a retry on another dispatcher.
 //! - **Late subscribers.** A handler receives only events published after
 //!   its subscription was recorded. There is no backfill, so adding a
 //!   handler never replays history by surprise.

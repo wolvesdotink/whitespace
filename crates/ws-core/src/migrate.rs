@@ -42,6 +42,11 @@ CREATE TABLE IF NOT EXISTS ws_core.schema_migrations (
 /// Use `include_str!` to keep the SQL in a `.sql` file next to the module.
 /// Once a migration has run anywhere, its SQL must never change: the runner
 /// compares checksums and refuses to continue if it did.
+///
+/// The SQL must not contain transaction control statements such as
+/// `COMMIT` or `ROLLBACK`. The runner owns the transaction around each
+/// migration. Ending it early would apply the SQL without recording the
+/// migration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Migration {
     version: i64,
@@ -110,7 +115,10 @@ impl Migration {
 /// the same run stay applied.
 ///
 /// Statements that Postgres refuses to run inside a transaction, such as
-/// `CREATE INDEX CONCURRENTLY`, are not supported.
+/// `CREATE INDEX CONCURRENTLY`, are not supported. Neither are transaction
+/// control statements such as `COMMIT` or `ROLLBACK`: the runner owns the
+/// transaction, and ending it early would apply the SQL without recording
+/// the migration.
 pub async fn migrate(
     pool: &PgPool,
     module: &str,
@@ -129,6 +137,11 @@ pub(crate) async fn run(
     validate_migrations(module, migrations)?;
 
     let mut conn = pool.acquire().await?;
+    // A pooled connection that still holds the lock would block every later
+    // run. If this future is dropped while it holds the lock, the explicit
+    // unlock below never runs. So the connection never goes back to the
+    // pool: closing it ends the session, and that releases the lock.
+    conn.close_on_drop();
     sqlx::query("SELECT pg_advisory_lock($1)")
         .bind(MIGRATION_LOCK_KEY)
         .execute(&mut *conn)
@@ -136,18 +149,13 @@ pub(crate) async fn run(
 
     let result = apply_locked(&mut conn, module, migrations).await;
 
+    // Release the lock now rather than when the connection has closed.
     let unlocked = sqlx::query_scalar::<_, bool>("SELECT pg_advisory_unlock($1)")
         .bind(MIGRATION_LOCK_KEY)
         .fetch_one(&mut *conn)
         .await;
     if !matches!(unlocked, Ok(true)) {
-        // A pooled connection that still holds the lock would block every
-        // later run, so close it instead of returning it to the pool.
-        warn!(
-            ?unlocked,
-            "could not release migration lock, closing connection"
-        );
-        conn.close_on_drop();
+        warn!(?unlocked, "could not release migration lock");
     }
     result
 }
