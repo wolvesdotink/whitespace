@@ -40,3 +40,42 @@ What the script leaves out, and why:
 ## XChaCha20-Poly1305
 
 The one AEAD vector, from section A.3.1 of draft-irtf-cfrg-xchacha-03 (https://datatracker.ietf.org/doc/html/draft-irtf-cfrg-xchacha-03), is short enough to sit inline in `tests/vectors.rs` and `src/aead.rs`.
+
+## Where the tests run
+
+CI runs the whole `ws-crypto` test suite, vectors and property tests, in these builds. Each libcrux path is a separate build, chosen by the environment variables that the libcrux build scripts read.
+
+| Target | Runner | libcrux path | Job and step |
+|---|---|---|---|
+| `x86_64-unknown-linux-gnu` | `ubuntu-latest` | AVX2, chosen at run time | `rust`, `cargo test --workspace` |
+| `x86_64-unknown-linux-gnu` | `ubuntu-latest` | portable, `LIBCRUX_DISABLE_SIMD256=1` | `rust`, portable step |
+| `aarch64-unknown-linux-gnu` | `ubuntu-24.04-arm`, native | NEON | `crypto-aarch64` |
+| `aarch64-unknown-linux-gnu` | `ubuntu-24.04-arm`, native | portable, `LIBCRUX_DISABLE_SIMD128=1` | `crypto-aarch64` |
+| `wasm32-wasip1` | `ubuntu-latest`, in wasmtime | portable, the only one on wasm | `crypto-wasm` |
+
+The vector files are compiled into the test binaries with `include_str!`, so the tests need no file system on any target.
+
+To run the aarch64 and wasm tests on an x86_64 machine, use an emulator or a wasm runtime as the test runner:
+
+```sh
+CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc \
+CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER="qemu-aarch64 -L /usr/aarch64-linux-gnu" \
+  cargo test -p ws-crypto --target aarch64-unknown-linux-gnu
+
+CARGO_TARGET_WASM32_WASIP1_RUNNER=wasmtime \
+  cargo test -p ws-crypto --target wasm32-wasip1
+```
+
+### What the wasm run shows
+
+The web app builds `wasm32-unknown-unknown`. Tests there need a JavaScript host and a harness such as `wasm-bindgen-test`. We test `wasm32-wasip1` instead, which runs under wasmtime with the standard test harness and no change to the tests.
+
+The run shows that the portable libcrux code, BLAKE3 and XChaCha20-Poly1305 give the right answers when compiled to wasm32. Both wasm targets compile that code the same way. It does not show:
+
+- that randomness works on `wasm32-unknown-unknown`. There it comes from Web Crypto through `getrandom`'s `wasm_js` backend. On `wasm32-wasip1` it comes from the WASI `random_get` call.
+- how a browser or Node.js engine runs the code. Wasmtime is a different engine.
+
+### Tests that do not run everywhere
+
+- `context_longer_than_255_bytes_panics` in `tests/api.rs` is ignored on `wasm32-wasip1`. That target aborts on panic, so the test harness cannot catch the expected panic. It runs on every other target.
+- On `wasm32-wasip1` a failing property test aborts the test binary at the first failure, without shrinking the input. Rerun it on x86_64 to get a minimal case.
