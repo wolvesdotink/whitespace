@@ -97,10 +97,12 @@
 //!
 //! # Concurrency and time
 //!
-//! Every writing transaction runs at `READ COMMITTED`, takes its row locks
-//! first in one order, then reads the module clock once and makes every
-//! time decision with that reading. The store's module docs give the lock
-//! order and the reasons. The module clock is the larger of the system time
+//! Every writing transaction runs at `READ COMMITTED` and takes its locks
+//! in one order: the account's row, an advisory lock for each handle it
+//! creates, releases or deletes, those handles' rows, and last the clock
+//! row. Only then does it sample the system time, once, and it makes every
+//! time decision and builds its answer with that reading. The store's
+//! module docs give the reasons. The module clock is the larger of the system time
 //! and the largest value it stored, so it never goes back. The system time
 //! comes from a [`Clock`], which tests replace with a [`ManualClock`].
 //!
