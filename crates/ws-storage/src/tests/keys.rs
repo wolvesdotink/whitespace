@@ -17,20 +17,20 @@ const CUT_OFF: u64 = T0 + 600;
 
 /// A provider for which the fixture's hub key is retired, with the same
 /// cut-off for grants and leases.
-async fn rotated(f: &Hooked) -> TestProvider {
+async fn rotated(f: &mut Hooked) -> TestProvider {
     let current = SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap();
-    f.with_keys(HubKeys::new(current.verifying_key().clone()).with_retired(
+    let keys = HubKeys::new(current.verifying_key().clone()).with_retired(
         f.hub.verifying_key().clone(),
         t(CUT_OFF),
         t(CUT_OFF),
-    ))
-    .await
+    );
+    f.with_keys(keys).await
 }
 
 #[sqlx::test(migrations = false)]
 async fn a_grant_that_waits_across_its_key_cut_off_is_refused(pool: PgPool) {
-    let f = Hooked::new(pool).await;
-    let p = rotated(&f).await;
+    let mut f = Hooked::new(pool).await;
+    let p = rotated(&mut f).await;
     let bytes = object(1, 300);
     let grant = f.grant(&bytes);
     f.clock.set(t(CUT_OFF - 1));
@@ -47,8 +47,8 @@ async fn a_grant_that_waits_across_its_key_cut_off_is_refused(pool: PgPool) {
 
 #[sqlx::test(migrations = false)]
 async fn a_lease_that_waits_across_its_key_cut_off_is_refused(pool: PgPool) {
-    let f = Hooked::new(pool).await;
-    let p = rotated(&f).await;
+    let mut f = Hooked::new(pool).await;
+    let p = rotated(&mut f).await;
     let id = ContentId::of(b"waits across the cut-off");
     f.clock.set(t(CUT_OFF - 1));
     let lease = f.lease(&[id], UnixTime::NEVER);
@@ -86,11 +86,12 @@ impl KeySource for RotatingKeys {
 /// A provider with the fixture's hooks whose key source starts with the
 /// fixture's hub key as the current key.
 async fn rotating(
-    f: &Hooked,
+    f: &mut Hooked,
 ) -> (
     Provider<FsBackend, PgStateStore, RotatingKeys, ws_storage::ManualClock>,
     RotatingKeys,
 ) {
+    f.close_provider().await;
     let keys = RotatingKeys(Arc::new(Mutex::new(HubKeys::new(
         f.hub.verifying_key().clone(),
     ))));
@@ -101,7 +102,8 @@ async fn rotating(
         keys.clone(),
         f.clock.clone(),
         f.hooks.clone(),
-    );
+    )
+    .unwrap();
     p.recover().await.unwrap();
     (p, keys)
 }
@@ -119,8 +121,8 @@ fn rotated_keys(f: &Hooked, until: u64) -> HubKeys {
 
 #[sqlx::test(migrations = false)]
 async fn a_grant_whose_key_is_retired_while_it_waits_is_refused(pool: PgPool) {
-    let f = Hooked::new(pool).await;
-    let (p, keys) = rotating(&f).await;
+    let mut f = Hooked::new(pool).await;
+    let (p, keys) = rotating(&mut f).await;
     let bytes = object(2, 300);
     let grant = f.grant(&bytes);
     // The grant verifies with the current key. Before step 4 reads the
@@ -136,8 +138,8 @@ async fn a_grant_whose_key_is_retired_while_it_waits_is_refused(pool: PgPool) {
 
 #[sqlx::test(migrations = false)]
 async fn a_grant_whose_key_is_retired_with_time_left_is_accepted(pool: PgPool) {
-    let f = Hooked::new(pool).await;
-    let (p, keys) = rotating(&f).await;
+    let mut f = Hooked::new(pool).await;
+    let (p, keys) = rotating(&mut f).await;
     let bytes = object(3, 300);
     let grant = f.grant(&bytes);
     let retired = rotated_keys(&f, T0 + 600);
@@ -151,8 +153,8 @@ async fn a_grant_whose_key_is_retired_with_time_left_is_accepted(pool: PgPool) {
 
 #[sqlx::test(migrations = false)]
 async fn a_lease_whose_key_is_retired_while_it_waits_is_refused(pool: PgPool) {
-    let f = Hooked::new(pool).await;
-    let (p, keys) = rotating(&f).await;
+    let mut f = Hooked::new(pool).await;
+    let (p, keys) = rotating(&mut f).await;
     let id = ContentId::of(b"rotated while it waits");
     let lease = f.lease(&[id], UnixTime::NEVER);
     let retired = rotated_keys(&f, T0);

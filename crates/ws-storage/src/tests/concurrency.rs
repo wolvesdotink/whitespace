@@ -402,34 +402,6 @@ async fn the_sweep_removes_a_reservation_before_step_one(pool: PgPool) {
     upload_while_the_sweep_removes_the_record(HookPoint::StagedDurable, pool).await;
 }
 
-#[sqlx::test(migrations = false)]
-async fn recovery_by_another_process_fails_a_running_upload_cleanly(pool: PgPool) {
-    // The crate requires recovery to run while no upload runs. If it runs
-    // anyway, the upload fails with `reservation_lost` and leaks no file.
-    let f = Hooked::new(pool).await;
-    let bytes = object(33, 3000);
-    let grant = f.grant(&bytes);
-    let pause = Pause::install(&f.hooks, HookPoint::BytesVerified, 1);
-    let p = f.provider.clone();
-    let g = grant.clone();
-    let up = tokio::spawn(async move { upload(&p, &g, &bytes).await });
-    pause.reached(1).await;
-
-    let report = f.restart().await.recover().await.unwrap();
-    assert_eq!(report.reservations_dropped, 1);
-    pause.release(1);
-
-    assert_eq!(refusal(join(up).await), Refusal::ReservationLost);
-    assert_eq!(f.record_state(&grant).await, None);
-    assert_eq!(
-        f.files(),
-        Files {
-            objects: vec![],
-            staging: vec![]
-        }
-    );
-}
-
 /// Takes the provider clock row lock in a transaction of the test's own,
 /// as a step of another process would while it acts on a reading.
 async fn hold_clock_row(pool: &PgPool) -> sqlx::Transaction<'static, sqlx::Postgres> {

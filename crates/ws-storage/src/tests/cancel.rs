@@ -298,6 +298,11 @@ struct TornWriter {
 impl StorageBackend for TornBackend {
     type Writer = TornWriter;
     type Fence = <FsBackend as StorageBackend>::Fence;
+    type Claim = <FsBackend as StorageBackend>::Claim;
+
+    fn claim(&self) -> Result<Self::Claim, StorageError> {
+        self.inner.claim()
+    }
 
     async fn fence(&self, generation: GenerationId) -> Result<Self::Fence, StorageError> {
         self.inner.fence(generation).await
@@ -358,7 +363,8 @@ impl StagedWriter for TornWriter {
 
 #[sqlx::test(migrations = false)]
 async fn a_write_dropped_halfway_never_completes(pool: PgPool) {
-    let f = Hooked::new(pool).await;
+    let mut f = Hooked::new(pool).await;
+    f.close_provider().await;
     let armed = Arc::new(AtomicBool::new(false));
     let prefix_written = Arc::new(Notify::new());
     let p = Provider::new(
@@ -371,7 +377,8 @@ async fn a_write_dropped_halfway_never_completes(pool: PgPool) {
         PgStateStore::new(f.pool.clone()),
         HubKeys::new(f.hub.verifying_key().clone()),
         f.clock.clone(),
-    );
+    )
+    .unwrap();
     p.recover().await.unwrap();
 
     let bytes = object(64, 3000);
@@ -399,16 +406,17 @@ async fn a_write_dropped_halfway_never_completes(pool: PgPool) {
         "{result:?}"
     );
     // Nothing became servable, the grant is free again, and no file stays.
-    assert_eq!(code(f.read(id).await), "not_found");
+    assert_eq!(code(read(&p, id, None).await), "not_found");
     assert_eq!(f.retain_until(id).await, None);
     released(&f, &grant).await;
-    f.upload(&grant, &bytes).await.unwrap();
-    assert_eq!(f.read(id).await.unwrap(), bytes);
+    super::common::upload(&p, &grant, &bytes).await.unwrap();
+    assert_eq!(read(&p, id, None).await.unwrap(), bytes);
 }
 
 #[sqlx::test(migrations = false)]
 async fn a_write_after_a_dropped_write_discards_the_upload(pool: PgPool) {
-    let f = Hooked::new(pool).await;
+    let mut f = Hooked::new(pool).await;
+    f.close_provider().await;
     let armed = Arc::new(AtomicBool::new(false));
     let prefix_written = Arc::new(Notify::new());
     let p = Provider::new(
@@ -421,7 +429,8 @@ async fn a_write_after_a_dropped_write_discards_the_upload(pool: PgPool) {
         PgStateStore::new(f.pool.clone()),
         HubKeys::new(f.hub.verifying_key().clone()),
         f.clock.clone(),
-    );
+    )
+    .unwrap();
     p.recover().await.unwrap();
 
     let bytes = object(65, 3000);
@@ -568,7 +577,8 @@ async fn a_drain_that_panics_midway_keeps_what_it_did_not_release(pool: PgPool) 
 
 #[sqlx::test(migrations = false)]
 async fn a_completion_stopped_with_its_runtime_queues_its_reservation(pool: PgPool) {
-    let f = Hooked::new(pool).await;
+    let mut f = Hooked::new(pool).await;
+    f.close_provider().await;
     let bytes = object(73, 3000);
     let id = ContentId::of(&bytes);
     let grant = f.grant(&bytes);
@@ -602,7 +612,8 @@ async fn a_completion_stopped_with_its_runtime_queues_its_reservation(pool: PgPo
                 keys,
                 clock,
                 hooks,
-            );
+            )
+            .unwrap();
             p.recover().await.unwrap();
             let mut upload = p.start_upload(&g, None).await.unwrap();
             upload.write(&b).await.unwrap();

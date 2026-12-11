@@ -6,6 +6,7 @@
 mod common;
 
 mod cancel;
+mod claim;
 mod concurrency;
 mod download;
 mod fence;
@@ -44,6 +45,7 @@ impl Hooked {
                 p.clock,
                 h.clone(),
             )
+            .expect("the backend is free")
         });
         Self {
             f: Fixture::with_setup(pool, setup).await,

@@ -8,7 +8,7 @@ mod common;
 
 use common::*;
 use sqlx::PgPool;
-use ws_storage::ManualClock;
+use ws_storage::{FsBackend, HubKeys, ManualClock, PgStateStore, Provider};
 
 const AHEAD: u64 = T0 + 50_000;
 
@@ -58,16 +58,26 @@ async fn the_provider_clock_survives_a_restart(pool: PgPool) {
 async fn processes_of_one_provider_share_the_clock(pool: PgPool) {
     let f = Fixture::new(pool).await;
     let id = f.put(&object(5, 100)).await;
-    // A second process whose system clock is behind.
-    let behind = ManualClock::new(t(T0));
-    let other = f.process(&behind).await;
+    // A second process whose system clock is behind, on the same
+    // database. One provider uses a backend at a time, so it keeps its
+    // bytes under a root of its own: the test compares only what the
+    // shared state decides, which `open` reports without reading bytes.
+    let root = TempDir::new();
+    let other = Provider::new(
+        f.provider_id,
+        FsBackend::open(root.path()).await.unwrap(),
+        PgStateStore::new(f.pool.clone()),
+        HubKeys::new(f.hub.verifying_key().clone()),
+        ManualClock::new(t(T0)),
+    )
+    .unwrap();
     other.recover().await.unwrap();
-    read(&other, id, None).await.unwrap();
+    other.open(id, None).await.unwrap();
 
     f.clock.set(t(AHEAD));
     f.provider.sweep().await.unwrap();
     // The other process reads the stored clock, not its own system time.
-    assert_eq!(code(read(&other, id, None).await), "not_found");
+    assert_eq!(code(other.open(id, None).await), "not_found");
 }
 
 #[sqlx::test(migrations = false)]

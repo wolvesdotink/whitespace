@@ -322,7 +322,7 @@ async fn the_last_second_before_the_deadline_completes(pool: PgPool) {
 
 #[sqlx::test(migrations = false)]
 async fn nothing_is_accepted_before_recovery(pool: PgPool) {
-    let f = Fixture::new(pool).await;
+    let mut f = Fixture::new(pool).await;
     let bytes = object(16, 100);
     let fresh = f.restart().await;
     assert!(matches!(

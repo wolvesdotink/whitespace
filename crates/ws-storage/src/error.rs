@@ -93,6 +93,12 @@ pub enum StorageError {
     /// The operating system random source failed.
     #[error("random source failed")]
     Randomness,
+    /// Another provider holds the claim on this backend, see
+    /// [`StorageBackend::claim`](crate::StorageBackend::claim). A provider
+    /// keeps its claim until its last clone is gone, see
+    /// [`Provider::close`](crate::Provider::close).
+    #[error("another provider uses this backend")]
+    BackendClaimed,
     /// A blocking task panicked or was cancelled.
     #[error("background task failed")]
     Task,

@@ -99,6 +99,11 @@ struct GateBackend {
 impl StorageBackend for GateBackend {
     type Writer = <FsBackend as StorageBackend>::Writer;
     type Fence = <FsBackend as StorageBackend>::Fence;
+    type Claim = <FsBackend as StorageBackend>::Claim;
+
+    fn claim(&self) -> Result<Self::Claim, StorageError> {
+        self.inner.claim()
+    }
 
     async fn fence(&self, generation: GenerationId) -> Result<Self::Fence, StorageError> {
         // A timeout of zero polls the wait once: a free fence is taken at
@@ -149,7 +154,8 @@ impl StorageBackend for GateBackend {
 
 #[sqlx::test(migrations = false)]
 async fn a_removal_after_the_session_ended_waits_for_the_creation_and_deletes_it(pool: PgPool) {
-    let f = Hooked::new(pool).await;
+    let mut f = Hooked::new(pool).await;
+    f.close_provider().await;
     let create_reached = Arc::new(Semaphore::new(0));
     let create_release = Arc::new(Semaphore::new(0));
     let fence_waits = Arc::new(Notify::new());
@@ -165,7 +171,8 @@ async fn a_removal_after_the_session_ended_waits_for_the_creation_and_deletes_it
         HubKeys::new(f.hub.verifying_key().clone()),
         f.clock.clone(),
         f.hooks.clone(),
-    );
+    )
+    .unwrap();
     p.recover().await.unwrap();
 
     let bytes = object(81, 300);

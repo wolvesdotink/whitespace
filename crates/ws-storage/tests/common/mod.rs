@@ -9,6 +9,7 @@
 
 #![allow(dead_code)]
 
+use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -20,8 +21,8 @@ use ws_protocol::{
     ProviderId, UnixTime, UploadGrant, UploadGrantFields,
 };
 use ws_storage::{
-    ByteRange, FsBackend, HubKeys, ManualClock, PgStateStore, Provider, ProviderError, Refusal,
-    UploadReceipt,
+    ByteRange, FsBackend, HubKeys, KeySource, ManualClock, PgStateStore, Provider, ProviderError,
+    Refusal, StorageBackend, UploadReceipt,
 };
 
 /// Upper bound for any wait. Tests that pass never wait this long.
@@ -49,7 +50,9 @@ pub type Setup = Arc<dyn Fn(Parts) -> TestProvider + Send + Sync>;
 
 /// A provider without hooks.
 pub fn plain() -> Setup {
-    Arc::new(|p: Parts| Provider::new(p.id, p.backend, p.store, p.keys, p.clock))
+    Arc::new(|p: Parts| {
+        Provider::new(p.id, p.backend, p.store, p.keys, p.clock).expect("the backend is free")
+    })
 }
 
 pub fn t(secs: u64) -> UnixTime {
@@ -82,8 +85,10 @@ impl Drop for TempDir {
 /// One provider with its stores, keys and clock.
 ///
 /// Every provider a fixture builds shares one [`FsBackend`]: only one
-/// backend object may use a root at a time. A provider built as another
-/// process or after a restart clones it.
+/// backend object may use a root at a time, and one provider a backend.
+/// So a restart first closes the fixture's provider and waits until it is
+/// gone, and a test that builds a provider of its own first calls
+/// [`close_provider`](Self::close_provider).
 pub struct Fixture {
     pub pool: PgPool,
     pub dir: TempDir,
@@ -92,7 +97,26 @@ pub struct Fixture {
     pub provider_id: ProviderId,
     pub clock: ManualClock,
     pub setup: Setup,
-    pub provider: TestProvider,
+    pub provider: Slot,
+}
+
+/// The fixture's provider, until a test closes it. It derefs to the
+/// provider.
+pub struct Slot(Option<TestProvider>);
+
+impl Deref for Slot {
+    type Target = TestProvider;
+
+    fn deref(&self) -> &TestProvider {
+        self.0.as_ref().expect("the fixture's provider is closed")
+    }
+}
+
+/// Closes `provider` and waits until every clone of it is gone.
+pub async fn close(provider: TestProvider) {
+    tokio::time::timeout(WAIT_LIMIT, provider.close())
+        .await
+        .expect("a clone of the closed provider still lives");
 }
 
 impl Fixture {
@@ -120,26 +144,30 @@ impl Fixture {
             provider_id,
             clock,
             setup,
-            provider,
+            provider: Slot(Some(provider)),
         }
     }
 
-    /// Another process of the same provider, on the same database and
-    /// backend, with its own system clock. Recovery has not run on it.
-    pub async fn process(&self, clock: &ManualClock) -> TestProvider {
-        build(
-            &self.setup,
-            &self.pool,
-            &self.backend,
-            &self.hub,
-            self.provider_id,
-            clock,
-        )
+    /// Closes the fixture's provider, if it has one, and waits until it is
+    /// gone. Its backend is then free for another provider.
+    pub async fn close_provider(&mut self) {
+        if let Some(provider) = self.provider.0.take() {
+            close(provider).await;
+        }
     }
 
-    /// Another process of the same provider, sharing the clock, that
-    /// checks envelopes against `keys`. Recovery has run on it.
-    pub async fn with_keys(&self, keys: HubKeys) -> TestProvider {
+    /// Takes the fixture's provider out without closing it.
+    pub fn take_provider(&mut self) -> TestProvider {
+        self.provider
+            .0
+            .take()
+            .expect("the fixture's provider is closed")
+    }
+
+    /// Restarts with a provider that checks envelopes against `keys`, and
+    /// recovers it. It replaces the fixture's provider, which is returned.
+    pub async fn with_keys(&mut self, keys: HubKeys) -> TestProvider {
+        self.close_provider().await;
         let provider = (self.setup)(Parts {
             id: self.provider_id,
             backend: self.backend.clone(),
@@ -148,22 +176,30 @@ impl Fixture {
             clock: self.clock.clone(),
         });
         provider.recover().await.unwrap();
+        self.provider = Slot(Some(provider.clone()));
         provider
     }
 
-    /// A new provider on the same database and directory, as after a
-    /// restart. Recovery has not run on it.
-    pub async fn restart(&self) -> TestProvider {
-        self.process(&self.clock).await
+    /// Closes the fixture's provider and builds a new one on the same
+    /// database and directory, as after a restart. The new one replaces
+    /// the fixture's provider and is returned. Recovery has not run on it.
+    pub async fn restart(&mut self) -> TestProvider {
+        self.close_provider().await;
+        let provider = build(
+            &self.setup,
+            &self.pool,
+            &self.backend,
+            &self.hub,
+            self.provider_id,
+            &self.clock,
+        );
+        self.provider = Slot(Some(provider.clone()));
+        provider
     }
 
-    /// A restarted provider that has run recovery, replacing the current
-    /// one.
+    /// Restarts as [`restart`](Self::restart) does, and recovers.
     pub async fn restart_and_recover(&mut self) -> ws_storage::RecoveryReport {
-        let provider = self.restart().await;
-        let report = provider.recover().await.unwrap();
-        self.provider = provider;
-        report
+        self.restart().await.recover().await.unwrap()
     }
 
     pub fn now(&self) -> UnixTime {
@@ -325,8 +361,8 @@ pub fn grant_id_of(grant: &[u8]) -> GrantId {
     GrantId::from_bytes(grant[start..start + 16].try_into().unwrap())
 }
 
-pub async fn upload(
-    provider: &TestProvider,
+pub async fn upload<B: StorageBackend, K: KeySource>(
+    provider: &Provider<B, PgStateStore, K, ManualClock>,
     grant: &[u8],
     bytes: &[u8],
 ) -> Result<UploadReceipt, ProviderError> {
@@ -339,8 +375,8 @@ pub async fn upload(
     upload.finish().await
 }
 
-pub async fn read(
-    provider: &TestProvider,
+pub async fn read<B: StorageBackend, K: KeySource>(
+    provider: &Provider<B, PgStateStore, K, ManualClock>,
     id: ContentId,
     range: Option<ByteRange>,
 ) -> Result<Vec<u8>, ProviderError> {

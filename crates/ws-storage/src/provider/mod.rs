@@ -57,6 +57,16 @@ const BATCH: u32 = 256;
 ///
 /// Clones share everything.
 ///
+/// # One provider per backend
+///
+/// A provider claims its backend in [`new`](Self::new) and keeps the claim
+/// until its last clone is gone, including the clones that tasks of its
+/// operations hold after their callers went away, see
+/// [`StorageBackend::claim`]. Meanwhile a second provider on the same
+/// backend, or on a clone of it, fails to start: its restart recovery
+/// would delete the reservations and staged files of uploads the first
+/// one runs.
+///
 /// # Cancellation
 ///
 /// Every future of these operations may be dropped at any await point.
@@ -89,6 +99,29 @@ struct Inner<B, S, K, C> {
     draining: tokio::sync::Mutex<()>,
     #[cfg(test)]
     hooks: Hooks,
+    /// The claim on the backend. The last field, so that it is released
+    /// after everything else of the provider is gone.
+    claim: Claim,
+}
+
+/// The claim of a provider on its backend, released with the last clone
+/// of the provider.
+struct Claim {
+    /// The backend's guard of the claim. Fields drop in the order they are
+    /// declared, so this one is released before `released` drops.
+    _guard: Box<dyn std::any::Any + Send + Sync>,
+    /// Never sends. Its drop, after the guard's, ends the wait of every
+    /// [`Provider::close`].
+    released: tokio::sync::watch::Sender<()>,
+}
+
+impl Claim {
+    fn new<G: Send + Sync + 'static>(guard: G) -> Self {
+        Self {
+            _guard: Box::new(guard),
+            released: tokio::sync::watch::Sender::new(()),
+        }
+    }
 }
 
 /// The reservation an upload holds until step 1 completes it or the
@@ -163,6 +196,27 @@ impl<B, S, K, C> Provider<B, S, K, C> {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Drops this handle and waits until the provider is gone: until every
+    /// clone of it is dropped, also the clones that tasks of its operations
+    /// hold, and its claim on the backend is released. Then
+    /// [`Provider::new`] on the same backend succeeds, unless another
+    /// provider claimed it first.
+    ///
+    /// This is how a process restarts a provider: close it, then build a
+    /// new one and run [`recover`](Self::recover). The wait ends only once
+    /// the caller dropped every other clone, such as an [`Upload`] it still
+    /// holds. The returned future needs no runtime of its own and may be
+    /// dropped; the provider is then still gone once the clones are.
+    pub fn close(self) -> impl Future<Output = ()> + Send + 'static {
+        let mut released = self.inner.claim.released.subscribe();
+        drop(self);
+        async move {
+            // Nothing is ever sent, so this ends when the sender is
+            // dropped, after the claim.
+            while released.changed().await.is_ok() {}
+        }
+    }
+
     /// How many reservations wait on the cleanup queue. Tests only.
     #[cfg(test)]
     pub(crate) fn queued(&self) -> usize {
@@ -187,8 +241,24 @@ where
 {
     /// A provider whose identity key has the key id `id`. It takes no
     /// uploads, leases or downloads before [`recover`](Self::recover) ran.
-    pub fn new(id: ProviderId, backend: B, state: S, keys: K, clock: C) -> Self {
-        Self {
+    ///
+    /// It claims `backend` until its last clone is gone, see "One provider
+    /// per backend" above. To restart a provider inside one process,
+    /// [`close`](Self::close) the old one, wait for it, and then call this.
+    ///
+    /// # Errors
+    ///
+    /// [`StorageError::BackendClaimed`] while another provider, or a task
+    /// of its operations, still holds the backend or a clone of it.
+    pub fn new(
+        id: ProviderId,
+        backend: B,
+        state: S,
+        keys: K,
+        clock: C,
+    ) -> Result<Self, StorageError> {
+        let claim = Claim::new(backend.claim()?);
+        Ok(Self {
             inner: Arc::new(Inner {
                 id,
                 backend,
@@ -201,8 +271,9 @@ where
                 draining: tokio::sync::Mutex::new(()),
                 #[cfg(test)]
                 hooks: Hooks::new(),
+                claim,
             }),
-        }
+        })
     }
 
     /// Like [`new`](Self::new), with test hooks. Tests only.
@@ -214,8 +285,9 @@ where
         keys: K,
         clock: C,
         hooks: Hooks,
-    ) -> Self {
-        Self {
+    ) -> Result<Self, StorageError> {
+        let claim = Claim::new(backend.claim()?);
+        Ok(Self {
             inner: Arc::new(Inner {
                 id,
                 backend,
@@ -227,8 +299,9 @@ where
                 abandoned: Mutex::new(VecDeque::new()),
                 draining: tokio::sync::Mutex::new(()),
                 hooks,
+                claim,
             }),
-        }
+        })
     }
 
     /// The provider id this provider accepts grants and leases for.

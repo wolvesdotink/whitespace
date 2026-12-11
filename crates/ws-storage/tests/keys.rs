@@ -19,20 +19,20 @@ const LEASES_UNTIL: u64 = T0 + 900;
 
 /// A provider whose current key is new and for which the fixture's hub
 /// key, which signs every grant and lease of the fixture, is retired.
-async fn rotated(f: &Fixture) -> TestProvider {
+async fn rotated(f: &mut Fixture) -> TestProvider {
     let current = SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap();
-    f.with_keys(HubKeys::new(current.verifying_key().clone()).with_retired(
+    let keys = HubKeys::new(current.verifying_key().clone()).with_retired(
         f.hub.verifying_key().clone(),
         t(GRANTS_UNTIL),
         t(LEASES_UNTIL),
-    ))
-    .await
+    );
+    f.with_keys(keys).await
 }
 
 #[sqlx::test(migrations = false)]
 async fn a_retired_key_signs_grants_until_its_cut_off(pool: PgPool) {
-    let f = Fixture::new(pool).await;
-    let p = rotated(&f).await;
+    let mut f = Fixture::new(pool).await;
+    let p = rotated(&mut f).await;
     // The grants are issued well before, so only the key decides.
     for (now, expected) in [
         (GRANTS_UNTIL - 1, None),
@@ -56,8 +56,8 @@ async fn a_retired_key_signs_grants_until_its_cut_off(pool: PgPool) {
 
 #[sqlx::test(migrations = false)]
 async fn a_retired_key_signs_leases_until_its_cut_off(pool: PgPool) {
-    let f = Fixture::new(pool).await;
-    let p = rotated(&f).await;
+    let mut f = Fixture::new(pool).await;
+    let p = rotated(&mut f).await;
     for (now, expected) in [
         (LEASES_UNTIL - 1, None),
         (LEASES_UNTIL, Some("wrong_signer")),

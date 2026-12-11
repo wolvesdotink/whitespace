@@ -65,7 +65,7 @@ fn op() -> impl Strategy<Value = Op> {
 
 #[sqlx::test(migrations = false)]
 async fn reads_match_their_content_id_and_retain_until_never_decreases(pool: PgPool) {
-    let f = Fixture::new(pool).await;
+    let f = std::sync::Mutex::new(Fixture::new(pool).await);
     let runtime = tokio::runtime::Handle::current();
     // Each case gets objects no earlier case used.
     let generation = AtomicU8::new(0);
@@ -78,7 +78,7 @@ async fn reads_match_their_content_id_and_retain_until_never_decreases(pool: PgP
         runner
             .run(&proptest::collection::vec(op(), 1..24), |ops| {
                 let seed = generation.fetch_add(1, Ordering::SeqCst);
-                runtime.block_on(run_case(&f, seed, ops))
+                runtime.block_on(run_case(&mut f.lock().unwrap(), seed, ops))
             })
             .unwrap();
     })
@@ -86,7 +86,7 @@ async fn reads_match_their_content_id_and_retain_until_never_decreases(pool: PgP
     .unwrap();
 }
 
-async fn run_case(f: &Fixture, seed: u8, ops: Vec<Op>) -> Result<(), TestCaseError> {
+async fn run_case(f: &mut Fixture, seed: u8, ops: Vec<Op>) -> Result<(), TestCaseError> {
     let objects: Vec<Vec<u8>> = (0..3u8)
         .map(|i| {
             object(
@@ -161,6 +161,9 @@ async fn run_case(f: &Fixture, seed: u8, ops: Vec<Op>) -> Result<(), TestCaseErr
             }
             Op::Delist { obj } => provider.delist(ids[obj]).await.unwrap(),
             Op::Restart => {
+                // The fixture closes its provider, which waits for this
+                // clone too.
+                drop(provider);
                 provider = f.restart().await;
                 provider.recover().await.unwrap();
             }

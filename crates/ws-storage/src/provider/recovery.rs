@@ -52,7 +52,11 @@ where
     /// pass succeeded returns that pass's report and does nothing else,
     /// so no pass ever runs next to the uploads that a finished pass let
     /// in. A call after a failed pass runs a new pass. A restart is a new
-    /// [`Provider`].
+    /// [`Provider`]: [`close`](Provider::close) this one, wait until it is
+    /// gone, then build the new one with [`Provider::new`] and recover it.
+    /// The new one cannot start before every clone of this one, and every
+    /// task of its operations, is gone, so this pass never runs next to an
+    /// upload of this provider.
     ///
     /// Run it only while no process of this provider runs an upload.
     /// Step 1 below deletes every reserved record in the state store, also

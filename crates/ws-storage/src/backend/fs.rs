@@ -5,6 +5,7 @@ use std::os::fd::OwnedFd;
 use std::os::unix::fs::FileExt;
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use rustix::fs::{AtFlags, CWD, Dir, FileType, Mode, OFlags};
 use rustix::io::Errno;
@@ -61,7 +62,8 @@ const STAGING_SUFFIX: &str = ".part";
 /// without waiting, and keeps it for the backend's lifetime: until the
 /// last clone is dropped. A second `open` of the same root, in this
 /// process or another, fails while the first backend lives. Share one
-/// backend by cloning it.
+/// backend by cloning it; one provider at a time can use it, see the
+/// claim below.
 ///
 /// # Fences
 ///
@@ -76,6 +78,12 @@ const STAGING_SUFFIX: &str = ".part";
 /// A fence names the mutex it guards, so `create` and `delete`
 /// refuse a fence that another backend object issued, or that belongs to
 /// another generation.
+///
+/// # The provider claim
+///
+/// The flag of [`claim`](StorageBackend::claim) lives with the directory
+/// handles, which every clone shares. So a provider that claimed the
+/// backend keeps every other provider off it, also one built on a clone.
 ///
 /// The root must exist when the backend opens, and making its own entry
 /// in its parent durable is the operator's job. The backend creates
@@ -99,6 +107,8 @@ struct Dirs {
     staging: OwnedFd,
     objects: OwnedFd,
     fences: Box<[Arc<tokio::sync::Mutex<()>>]>,
+    /// Whether a provider holds the claim, see [`FsClaim`].
+    claimed: AtomicBool,
 }
 
 /// The fence of one generation of an [`FsBackend`], see the
@@ -135,6 +145,19 @@ impl FsFence {
         } else {
             Ok(())
         }
+    }
+}
+
+/// The claim of one provider on an [`FsBackend`] and its clones, see
+/// [`StorageBackend::claim`]. Dropping it releases the claim.
+#[derive(Debug)]
+pub struct FsClaim {
+    dirs: Arc<Dirs>,
+}
+
+impl Drop for FsClaim {
+    fn drop(&mut self) {
+        self.dirs.claimed.store(false, Ordering::Release);
     }
 }
 
@@ -215,6 +238,7 @@ fn open_dirs(root: &Path) -> Result<Dirs, StorageError> {
         fences: (0..FENCES)
             .map(|_| Arc::new(tokio::sync::Mutex::new(())))
             .collect(),
+        claimed: AtomicBool::new(false),
     })
 }
 
@@ -229,6 +253,17 @@ pub struct FsWriter {
 impl StorageBackend for FsBackend {
     type Writer = FsWriter;
     type Fence = FsFence;
+    type Claim = FsClaim;
+
+    fn claim(&self) -> Result<FsClaim, StorageError> {
+        self.dirs
+            .claimed
+            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .map_err(|_| StorageError::BackendClaimed)?;
+        Ok(FsClaim {
+            dirs: Arc::clone(&self.dirs),
+        })
+    }
 
     async fn fence(&self, generation: GenerationId) -> Result<FsFence, StorageError> {
         let mutex = Arc::clone(&self.dirs.fences[fence_slot(generation)]);

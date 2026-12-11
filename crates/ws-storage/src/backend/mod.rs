@@ -12,7 +12,7 @@ mod fs;
 use std::future::Future;
 
 #[cfg(unix)]
-pub use fs::{FsBackend, FsFence};
+pub use fs::{FsBackend, FsClaim, FsFence};
 
 use crate::{GenerationId, StorageError};
 
@@ -58,6 +58,13 @@ use crate::{GenerationId, StorageError};
 ///   future is dropped before that. Fences of two generations may share
 ///   a lock, so holders of different generations may wait for each other,
 ///   but never for long: a holder of a fence waits for no database lock.
+/// - One provider at a time uses a backend. [`claim`](Self::claim) gives
+///   the claim to the first caller and refuses every other caller until
+///   that claim is dropped, also callers that use a clone of the backend
+///   object. A [`Provider`](crate::Provider) holds the claim for as long
+///   as any clone of it lives, so a second provider, whose restart
+///   recovery would delete the reservations and staged files of the
+///   first, cannot start next to it.
 ///
 /// # Why the fence
 ///
@@ -79,6 +86,16 @@ pub trait StorageBackend: Send + Sync + 'static {
     /// The fence of one generation, held until dropped. See the contract
     /// above.
     type Fence: Send + 'static;
+
+    /// The claim of one provider on the backend, held until dropped. See
+    /// the contract above.
+    type Claim: Send + Sync + 'static;
+
+    /// Claims the backend for one provider. Fails with
+    /// [`StorageError::BackendClaimed`] while a claim on this backend
+    /// object or on any clone of it is held. Dropping the claim releases
+    /// it.
+    fn claim(&self) -> Result<Self::Claim, StorageError>;
 
     /// Waits for the fence of `generation` and takes it.
     fn fence(

@@ -358,6 +358,11 @@ struct StuckBackend {
 impl StorageBackend for StuckBackend {
     type Writer = <FsBackend as StorageBackend>::Writer;
     type Fence = <FsBackend as StorageBackend>::Fence;
+    type Claim = <FsBackend as StorageBackend>::Claim;
+
+    fn claim(&self) -> Result<Self::Claim, StorageError> {
+        self.inner.claim()
+    }
 
     async fn fence(&self, generation: GenerationId) -> Result<Self::Fence, StorageError> {
         self.inner.fence(generation).await
@@ -407,9 +412,10 @@ impl StorageBackend for StuckBackend {
 /// backend cannot delete the generations in `stuck`. Recovery has not run
 /// on it.
 async fn stuck_provider(
-    f: &Hooked,
+    f: &mut Hooked,
     stuck: &Arc<Mutex<HashSet<GenerationId>>>,
 ) -> Provider<StuckBackend, PgStateStore, HubKeys, ws_storage::ManualClock> {
+    f.close_provider().await;
     Provider::new(
         f.provider_id,
         StuckBackend {
@@ -420,6 +426,7 @@ async fn stuck_provider(
         HubKeys::new(f.hub.verifying_key().clone()),
         f.clock.clone(),
     )
+    .unwrap()
 }
 
 async fn generation_of(f: &Hooked, grant: &[u8]) -> GenerationId {
@@ -439,7 +446,7 @@ async fn pending(f: &Hooked) -> i64 {
 
 #[sqlx::test(migrations = false)]
 async fn a_pending_generation_that_cannot_be_deleted_stops_no_record_removal(pool: PgPool) {
-    let f = Hooked::new(pool).await;
+    let mut f = Hooked::new(pool).await;
     // A completed record whose upload stopped after step 1. Its grant
     // expires first, so record removal reaches it first.
     let stuck_bytes = object(19, 3000);
@@ -447,18 +454,17 @@ async fn a_pending_generation_that_cannot_be_deleted_stops_no_record_removal(poo
     spec.fields.expires_at = t(T0 + 100);
     let stuck_grant = f.grant_with(spec);
     crash_upload(&f, HookPoint::Completed, &stuck_grant, &stuck_bytes).await;
-    // A reserved record of an upload its transport lost. Record removal
-    // can remove it on its own.
+    // A reserved record with a staged file, of an upload that stopped
+    // before its bytes were durable. Record removal can remove it on its
+    // own.
     let lost_bytes = object(20, 3000);
     let lost_grant = f.grant(&lost_bytes);
-    let mut lost = f.provider.start_upload(&lost_grant, None).await.unwrap();
-    lost.write(&lost_bytes[..1000]).await.unwrap();
-    std::mem::forget(lost);
+    crash_upload(&f, HookPoint::BytesVerified, &lost_grant, &lost_bytes).await;
 
     let stuck = Arc::new(Mutex::new(HashSet::from([
         generation_of(&f, &stuck_grant).await
     ])));
-    let p = stuck_provider(&f, &stuck).await;
+    let p = stuck_provider(&mut f, &stuck).await;
     f.clock.set(t(T0 + GRANT_LIFETIME + 300));
     // The failed delete of the pending record's generation is logged,
     // and record removal goes on to the next record.
@@ -490,7 +496,7 @@ async fn a_pending_generation_that_cannot_be_deleted_stops_no_record_removal(poo
 
 #[sqlx::test(migrations = false)]
 async fn a_pending_generation_that_cannot_be_deleted_stops_no_recovery(pool: PgPool) {
-    let f = Hooked::new(pool).await;
+    let mut f = Hooked::new(pool).await;
     // Two completed records whose uploads stopped after step 1. Recovery
     // handles them in grant id order: the first one's bytes are damaged
     // and cannot be deleted, the second one's are good.
@@ -512,7 +518,7 @@ async fn a_pending_generation_that_cannot_be_deleted_stops_no_recovery(pool: PgP
     std::fs::write(&path, stored).unwrap();
 
     let stuck = Arc::new(Mutex::new(HashSet::from([bad])));
-    let p = stuck_provider(&f, &stuck).await;
+    let p = stuck_provider(&mut f, &stuck).await;
     // Recovery fails for the stuck generation, after the whole pass.
     assert!(p.recover().await.is_err());
     // The good record was handled all the same.
@@ -533,7 +539,7 @@ async fn a_pending_generation_that_cannot_be_deleted_stops_no_recovery(pool: PgP
 
 #[sqlx::test(migrations = false)]
 async fn a_stale_handler_of_a_pending_record_attaches_nothing(pool: PgPool) {
-    let f = Hooked::new(pool).await;
+    let mut f = Hooked::new(pool).await;
     let bytes = object(90, 3000);
     let id = ContentId::of(&bytes);
     // A first upload attached the object at T0. Its upload hold ends at
@@ -547,21 +553,25 @@ async fn a_stale_handler_of_a_pending_record_attaches_nothing(pool: PgPool) {
     let generation = generation_of(&f, &grant).await;
     assert_eq!(pending(&f).await, 1);
 
-    // Two processes handle the pending record. The first verifies the
-    // staged bytes and is held there.
+    // Restart recovery verifies the staged bytes of the pending record
+    // and is held there.
     let verified = Pause::install(&f.hooks, HookPoint::PendingVerified, 1);
-    let first = f.process(&f.clock).await;
+    let first = f.restart().await;
     let stale = tokio::spawn(async move { first.recover().await });
     verified.reached(1).await;
-    // The disk then changes the staged bytes. The second process finds
-    // that they fail verification, discards them, deletes them and
-    // forgets the generation. A discard starts no upload hold.
-    let path = f.dir.path().join("objects").join(generation.to_text());
-    let mut stored = std::fs::read(&path).unwrap();
-    stored[100] ^= 1;
-    std::fs::write(&path, stored).unwrap();
-    let report = f.process(&f.clock).await.recover().await.unwrap();
-    assert_eq!(report.records_discarded, 1);
+    // Another sequence decides the record first: it discards the staged
+    // generation, deletes its bytes and forgets it. A discard starts no
+    // upload hold.
+    let store = PgStateStore::new(f.pool.clone());
+    let staged = store.pending_records().await.unwrap()[0];
+    assert_eq!(staged.generation, generation);
+    assert_eq!(
+        store.discard_generation(&staged).await.unwrap(),
+        ServableOutcome::Discarded
+    );
+    let fence = f.backend.fence(generation).await.unwrap();
+    f.backend.delete(generation, fence).await.unwrap();
+    store.forget_generation(generation).await.unwrap();
     assert_eq!(pending(&f).await, 0);
     assert_eq!(f.files().objects.len(), 1);
     assert_eq!(
@@ -571,7 +581,7 @@ async fn a_stale_handler_of_a_pending_record_attaches_nothing(pool: PgPool) {
     );
 
     // The attached object ends. The pending record's deadline has not
-    // passed. The first process goes on.
+    // passed. Recovery goes on.
     f.clock.set(t(T0 + 21_600 + 300));
     verified.release(1);
     let report = join(stale).await.unwrap();
@@ -639,7 +649,7 @@ async fn step_two_for_a_removed_record_attaches_nothing(pool: PgPool) {
 
 #[sqlx::test(migrations = false)]
 async fn a_recovery_whose_caller_is_gone_runs_alone_and_once(pool: PgPool) {
-    let f = Hooked::new(pool).await;
+    let mut f = Hooked::new(pool).await;
     // A reservation is left from before the restart.
     let old = object(93, 3000);
     crash_upload(&f, HookPoint::Reserved, &f.grant(&old), &old).await;
