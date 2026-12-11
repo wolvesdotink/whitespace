@@ -52,7 +52,7 @@ aws-lc-rs fails criteria 2 and 4. RustCrypto passes everything except the audit 
 
 - No independent audit. Pre-0.1 version numbers. Any release may change the API.
 - ML-DSA does not wipe secret intermediate values.
-- The proofs do not cover the NEON code that phones run. CI makes up for part of that with tests. The `ws-crypto` tests, with the ACVP, BLAKE3 and XChaCha20-Poly1305 vectors and the property tests, run on native aarch64 Linux with NEON and with the portable path, on x86_64 with AVX2 and with the portable path, and on `wasm32-wasip1` in wasmtime. `libcrux-platform` 0.0.5 reports NEON on every aarch64 CPU, so an aarch64 build always runs the NEON code. `crates/ws-crypto/tests/vectors/README.md` lists what runs where.
+- The proofs do not cover the NEON code that phones run. CI makes up for part of that with tests. The `ws-crypto` tests, with the ACVP, BLAKE3 and XChaCha20-Poly1305 vectors and the property tests, run on native aarch64 Linux with NEON and with the portable path, on x86_64 with AVX2 and with the portable path, and on `wasm32-wasip1` in wasmtime. `libcrux-platform` 0.0.5 reports NEON on every aarch64 CPU, so a default aarch64 build runs the NEON code. Setting `LIBCRUX_DISABLE_SIMD128=1` at build time compiles it out. `crates/ws-crypto/tests/vectors/README.md` lists what runs where.
 - The tests do not run on the exact app targets. Android and iOS builds use the same aarch64 code as the Linux runner, but no test runs on a phone or the iOS simulator. The web build is `wasm32-unknown-unknown`, which runs the same portable code as `wasm32-wasip1` but takes randomness from Web Crypto. No test runs in a browser or Node.js.
 - Constant-time behaviour is not verified on compiled code.
 

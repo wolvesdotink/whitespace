@@ -77,5 +77,5 @@ The run shows that the portable libcrux code, BLAKE3 and XChaCha20-Poly1305 give
 
 ### Tests that do not run everywhere
 
-- `context_longer_than_255_bytes_panics` in `tests/api.rs` is ignored on `wasm32-wasip1`. That target aborts on panic, so the test harness cannot catch the expected panic. It runs on every other target.
-- On `wasm32-wasip1` a failing property test aborts the test binary at the first failure, without shrinking the input. Rerun it on x86_64 to get a minimal case.
+- `context_longer_than_255_bytes_panics` in `tests/api.rs` is ignored on `wasm32-wasip1`. That target aborts on panic, so the test harness cannot catch the expected panic. It runs on every build that unwinds on panic.
+- On `wasm32-wasip1` a property case that panics aborts the test binary, without shrinking the input. Rerun it on x86_64 to get a minimal case. A case that fails through `prop_assert!` returns an error and shrinks as usual.
