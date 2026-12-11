@@ -453,7 +453,7 @@ After parsing, the server looks up the device key by the account and the key id 
 5. ML-DSA-65 verification of the canonical form with the device key and the request context fails: `bad_signature`.
 6. Time more than 300 seconds after the server's current time: `not_yet_valid`.
 7. Server's current time more than 300 seconds after the time: `expired`.
-8. The atomic step of section 11, which checks the replay clock, checks again that the key still acts for the account, and records the nonce: `expired`, `wrong_signer` or `replayed`.
+8. For an enrolment request, perform the atomic step of section 10.8. For every other signed request, perform the atomic step of section 11, which checks the replay clock, checks again that the key still acts for the account, and records the nonce, or refuses with `expired`, `wrong_signer` or `replayed`.
 
 A changed method, path, query, body, time, nonce, account or audience fails at step 5, a changed key id at step 2 or 5.
 
