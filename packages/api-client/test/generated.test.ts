@@ -1,0 +1,70 @@
+import { execFileSync } from "node:child_process";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { operationTable } from "../src/generated/operations";
+
+const packageDir = join(__dirname, "..");
+const generatedDir = join(packageDir, "src", "generated");
+const spec = JSON.parse(readFileSync(join(packageDir, "..", "..", "api", "openapi.json"), "utf8"));
+
+describe("generated files", () => {
+  // The generator runs in its own Node process, because openapi-typescript is
+  // an ES module that Jest's module system does not load. With --print it
+  // renders the files in memory and writes nothing.
+  test("match a fresh rendering of api/openapi.json", () => {
+    const output = execFileSync(process.execPath, ["scripts/generate.ts", "--print"], {
+      cwd: packageDir,
+      encoding: "utf8",
+    });
+    const rendered: Record<string, string> = JSON.parse(output);
+
+    const committed = Object.fromEntries(
+      readdirSync(generatedDir).map((name) => [
+        name,
+        readFileSync(join(generatedDir, name), "utf8"),
+      ]),
+    );
+    // If this fails, run `pnpm --filter @whitespace/api-client generate`.
+    expect(committed).toEqual(rendered);
+  });
+
+  test("the signature table marks exactly the operations the spec secures", () => {
+    const expected: Record<string, boolean> = {};
+    for (const [path, item] of Object.entries<Record<string, { security?: unknown[] }>>(
+      spec.paths,
+    )) {
+      for (const [method, operation] of Object.entries(item)) {
+        const security = operation.security ?? spec.security ?? [];
+        expected[`${method} ${path}`] = security.some(
+          (requirement: unknown) =>
+            typeof requirement === "object" &&
+            requirement !== null &&
+            "whitespace_signature" in requirement,
+        );
+      }
+    }
+
+    const actual: Record<string, boolean> = {};
+    for (const [path, item] of Object.entries(operationTable)) {
+      for (const [method, entry] of Object.entries(item)) {
+        actual[`${method} ${path}`] = entry.signed;
+      }
+    }
+
+    expect(actual).toEqual(expected);
+    // Every other operation is signed. These carry their own authority or come
+    // before any device key exists. A new unsigned operation fails here on
+    // purpose, so that someone looks at it.
+    expect(
+      Object.keys(actual)
+        .filter((key) => !actual[key])
+        .sort(),
+    ).toEqual([
+      "get /healthz",
+      "get /readyz",
+      "post /identity/accounts/{account}/revocations",
+      "post /identity/accounts/{account}/sign-outs",
+      "post /identity/reservations",
+    ]);
+  });
+});
