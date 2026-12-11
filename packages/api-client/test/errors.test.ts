@@ -1,0 +1,288 @@
+import { ApiProblem, type ApiResult, createApiClient } from "../src/index";
+import { account, baseUrl, fakeFetch, json, problem } from "./helpers";
+
+async function reserve(response: () => Response | Promise<Response>) {
+  const { fetch } = fakeFetch(response);
+  const client = createApiClient({ baseUrl, fetch });
+  return client.post("/identity/reservations", { body: { root_key: "AAAA" } });
+}
+
+function errorOf<T>(result: ApiResult<T>) {
+  if (result.ok) throw new Error("expected a failure");
+  return result.error;
+}
+
+describe("responses", () => {
+  test("a success is typed by status", async () => {
+    const result = await reserve(() => json(201, { account, expires_at: 1700000000 }));
+
+    expect(result).toMatchObject({ ok: true, status: 201 });
+    if (result.ok) {
+      // Compiles only because data is typed as a Reservation.
+      const id: string = result.data.account;
+      expect(id).toBe(account);
+    }
+  });
+
+  test("a problem becomes an ApiProblem, unknown members kept apart", async () => {
+    const result = await reserve(() =>
+      problem(400, {
+        type: "https://hub.example/problems/malformed",
+        title: "Bad Request",
+        status: 400,
+        detail: "The root key does not parse.",
+        instance: "/identity/reservations",
+        code: "malformed",
+        retry_after: 5,
+        field: { name: "root_key" },
+      }),
+    );
+
+    const error = errorOf(result);
+    expect(error).toBeInstanceOf(ApiProblem);
+    expect(error).toMatchObject({
+      kind: "problem",
+      name: "ApiProblem",
+      status: 400,
+      type: "https://hub.example/problems/malformed",
+      title: "Bad Request",
+      detail: "The root key does not parse.",
+      instance: "/identity/reservations",
+      code: "malformed",
+    });
+    if (error.kind === "problem") {
+      expect(error.extensions).toEqual({ retry_after: 5, field: { name: "root_key" } });
+    }
+  });
+
+  test("callers branch on the code", async () => {
+    const result = await reserve(() =>
+      problem(401, { type: "about:blank", title: "Unauthorized", status: 401, code: "expired" }),
+    );
+
+    const error = errorOf(result);
+    const expired = error.kind === "problem" && error.code === "expired";
+    expect(expired).toBe(true);
+  });
+
+  test("a problem with only the required members, media type parameters and no type", async () => {
+    const result = await reserve(
+      () =>
+        new Response(JSON.stringify({ title: "Service Unavailable", status: 503 }), {
+          status: 503,
+          headers: { "Content-Type": "Application/Problem+JSON; charset=utf-8" },
+        }),
+    );
+
+    expect(errorOf(result)).toMatchObject({
+      kind: "problem",
+      status: 503,
+      type: "about:blank",
+      title: "Service Unavailable",
+      detail: null,
+      instance: null,
+      code: null,
+      extensions: {},
+    });
+  });
+
+  test("the HTTP status wins over the status member", async () => {
+    const result = await reserve(() => problem(409, { title: "Conflict", status: 400 }));
+
+    expect(errorOf(result)).toMatchObject({ kind: "problem", status: 409 });
+  });
+
+  test("a member named __proto__ stays a plain member", async () => {
+    const result = await reserve(
+      () =>
+        new Response('{"title":"Bad Request","status":400,"__proto__":{"polluted":true}}', {
+          status: 400,
+          headers: { "Content-Type": "application/problem+json" },
+        }),
+    );
+
+    const error = errorOf(result);
+    if (error.kind !== "problem") throw new Error("expected a problem");
+    expect(Object.getPrototypeOf(error.extensions)).toBe(Object.prototype);
+    expect(Object.hasOwn(error.extensions, "__proto__")).toBe(true);
+    expect((error.extensions as { polluted?: unknown }).polluted).toBeUndefined();
+  });
+
+  test.each([
+    ["a code that is not a string", { title: "Bad Request", status: 400, code: 7 }],
+    ["no title", { status: 400, code: "malformed" }],
+    ["a status that is not an integer", { title: "Bad Request", status: "400" }],
+    ["an array", [{ title: "Bad Request" }]],
+  ])("a problem body with %s is an invalid problem", async (_, body) => {
+    const result = await reserve(() => problem(400, body));
+
+    expect(errorOf(result)).toMatchObject({
+      kind: "response",
+      status: 400,
+      reason: "invalid_problem",
+    });
+  });
+
+  test("a problem body that is not JSON", async () => {
+    const result = await reserve(
+      () =>
+        new Response("{not json", {
+          status: 500,
+          headers: { "Content-Type": "application/problem+json" },
+        }),
+    );
+
+    expect(errorOf(result)).toMatchObject({
+      kind: "response",
+      status: 500,
+      reason: "invalid_json",
+    });
+  });
+
+  test("an error status without a problem body", async () => {
+    const result = await reserve(
+      () =>
+        new Response("<html>Bad gateway</html>", {
+          status: 502,
+          headers: { "Content-Type": "text/html" },
+        }),
+    );
+
+    expect(errorOf(result)).toMatchObject({
+      kind: "response",
+      status: 502,
+      reason: "not_a_problem",
+    });
+  });
+
+  test("a success body that is not JSON", async () => {
+    const result = await reserve(
+      () => new Response("{", { status: 201, headers: { "Content-Type": "application/json" } }),
+    );
+
+    expect(errorOf(result)).toMatchObject({
+      kind: "response",
+      status: 201,
+      reason: "invalid_json",
+    });
+  });
+
+  test("a success body of another media type", async () => {
+    const result = await reserve(
+      () => new Response("ok", { status: 201, headers: { "Content-Type": "text/plain" } }),
+    );
+
+    expect(errorOf(result)).toMatchObject({
+      kind: "response",
+      status: 201,
+      reason: "unexpected_content_type",
+    });
+  });
+
+  test("a 204 where the spec lists only a JSON 200 is an unexpected status", async () => {
+    const { fetch } = fakeFetch(() => new Response(null, { status: 204 }));
+    const client = createApiClient({ baseUrl, fetch });
+
+    const result = await client.get("/healthz");
+
+    expect(errorOf(result)).toMatchObject({
+      kind: "response",
+      status: 204,
+      reason: "unexpected_status",
+    });
+  });
+
+  test("a network failure", async () => {
+    const cause = new TypeError("fetch failed");
+    const result = await reserve(() => Promise.reject(cause));
+
+    const error = errorOf(result);
+    expect(error).toMatchObject({ kind: "network", aborted: false, name: "ApiNetworkError" });
+    expect(error.cause).toBe(cause);
+  });
+
+  test("an aborted call", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const client = createApiClient({ baseUrl, fetch: (url, init) => fetch(url, init) });
+
+    const result = await client.get("/healthz", { signal: controller.signal });
+
+    expect(errorOf(result)).toMatchObject({ kind: "network", aborted: true });
+  });
+
+  test("an unknown path is refused before anything is sent", async () => {
+    const { fetch } = fakeFetch(() => json(200, {}));
+    const client = createApiClient({ baseUrl, fetch });
+
+    const results = await Promise.all([
+      (client.get as unknown as (path: string) => Promise<ApiResult<never>>)("/nowhere"),
+      (client.get as unknown as (path: string) => Promise<ApiResult<never>>)("constructor"),
+    ]);
+
+    for (const result of results) {
+      expect(errorOf(result)).toMatchObject({ kind: "request", reason: "unknown_operation" });
+    }
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  test("error messages hold no body, signature or header value", async () => {
+    const secret = "SECRETBODYMARKER";
+    const signature = "U0lHTkFUVVJFTUFSS0VS";
+    const answers: (() => Response | Promise<Response>)[] = [
+      () => Promise.reject(new TypeError("fetch failed")),
+      () =>
+        new Response(`{"${secret}`, {
+          status: 500,
+          headers: { "Content-Type": "application/problem+json" },
+        }),
+      () =>
+        new Response(secret, {
+          status: 502,
+          headers: { "Content-Type": "text/plain", "X-Value": secret },
+        }),
+      () => problem(400, { title: "Bad Request", status: 400, detail: secret, code: "malformed" }),
+      () =>
+        new Response(null, { status: 307, headers: { Location: `https://${secret}.example/` } }),
+    ];
+    for (const answer of answers) {
+      const { fetch } = fakeFetch(answer);
+      const client = createApiClient({ baseUrl, fetch, signer: () => signature });
+      const result = await client.post("/identity/accounts", {
+        body: { account, certificate: secret },
+      });
+      const error = errorOf(result);
+      expect(error.message).not.toContain(secret);
+      expect(error.message).not.toContain(signature);
+      expect(String(error)).not.toContain(secret);
+    }
+  });
+});
+
+describe("configuration", () => {
+  test.each([
+    ["not a URL", "hub.example"],
+    ["another scheme", "ftp://hub.example"],
+    ["a query", "https://hub.example/?a=1"],
+    ["a fragment", "https://hub.example/#a"],
+    // Built from parts, so that the secret scan does not read a URL with
+    // a password in this file.
+    ["user info", `https://${["user", "pass"].join(":")}@hub.example/`],
+  ])("a base URL with %s is refused", (_, baseUrl) => {
+    expect(() => createApiClient({ baseUrl })).toThrow(TypeError);
+  });
+
+  test("the global fetch is looked up at each call", async () => {
+    const original = globalThis.fetch;
+    const client = createApiClient({ baseUrl });
+    const { fetch } = fakeFetch(() => json(200, { status: "ok" }));
+    globalThis.fetch = fetch as unknown as typeof globalThis.fetch;
+    try {
+      const result = await client.get("/healthz");
+      expect(result.ok).toBe(true);
+      expect(fetch).toHaveBeenCalledTimes(1);
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+});
