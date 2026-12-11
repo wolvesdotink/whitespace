@@ -74,9 +74,19 @@ async fn processes_of_one_provider_share_the_clock(pool: PgPool) {
     other.recover().await.unwrap();
     other.open(id, None).await.unwrap();
 
+    // The first process opens the object at a system time past its end.
+    // The refusal stores that reading, and nothing detaches the object.
     f.clock.set(t(AHEAD));
-    f.provider.sweep().await.unwrap();
-    // The other process reads the stored clock, not its own system time.
+    assert_eq!(code(f.read(id).await), "not_found");
+    assert_eq!(f.stored_clock().await, AHEAD);
+    assert_eq!(
+        f.sql_count("SELECT count(*) FROM storage.objects WHERE generation IS NOT NULL")
+            .await,
+        1,
+        "the object is still attached"
+    );
+    // The other process reads the stored clock, not its own system time,
+    // which still finds the object live.
     assert_eq!(code(other.open(id, None).await), "not_found");
 }
 
