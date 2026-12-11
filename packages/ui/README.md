@@ -70,7 +70,7 @@ The script accepts only SVG files of the shape coolicons uses now: a 24 by 24 gr
 
 ## Logo
 
-`Logo` draws the planet mark with 2 pt strokes at every size, the weight of the icons, in the foreground colour of its surface or a colour token. The same shapes are in `assets/logo.svg` at the repository root, with `currentColor` and strokes that stay 2 px wide however the file is scaled. A test keeps the two in step.
+`Logo` takes a width in points and derives its height from the 796 by 198 mark. Use `logoSize.header` (88 pt) in the feed. It fills the open ring with the surface foreground unless you pass a `color` token. Pass a translated `label` for a standalone mark. Without one it stays decorative. The component, `assets/logo.svg` and `assets/icon.svg` share one path. Expo uses a 1024 px export of the icon in `apps/mobile/icon.png`.
 
 ## Primitives
 

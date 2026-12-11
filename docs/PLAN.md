@@ -292,7 +292,7 @@ Rules that make it work with real uploads:
 
 **Icons.** coolicons v5, MIT licensed, 1,918 icons in five styles and three corner radii. We use Line with Round corners as the default and Fill with Round corners for active states. The source is `@coolicons/svg`. A build step turns the icons we use into `react-native-svg` components in `packages/ui`, so the app does not depend on whether `@coolicons/react` runs on native.
 
-**Logo.** The planet mark uses 2px strokes, the same weight as the icons. The supplied SVG is an export from an animated page. It has no stroke colour and leftover dash values, so it renders blank. Phase 1 redraws it as a clean `currentColor` asset and derives the app icon and splash from it.
+**Logo.** The tilted ring leaves the planet out. The asset and app draw one filled path on the original 796 by 198 grid. The app icon centres the light ring on the near-black frame.
 
 ## Open source
 

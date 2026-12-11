@@ -41,7 +41,7 @@ export default function HomeScreen() {
       header={
         <View style={{ gap: theme.space.lg }}>
           <View style={{ paddingHorizontal: theme.layout.gutter }}>
-            <Logo size={logoSize.header} label={intl.formatMessage({ id: "app.name" })} />
+            <Logo width={logoSize.header} label={intl.formatMessage({ id: "app.name" })} />
           </View>
           <StoryRow
             label={intl.formatMessage({ id: "stories.label" })}

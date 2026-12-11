@@ -48,7 +48,7 @@ export const iconSize = {
 
 export type IconSize = keyof typeof iconSize;
 
-/** The stroke width of icons and the logo at their drawn size. */
+/** The stroke width of icons at their drawn size. */
 export const strokeWidth = 2;
 
 /** Avatar diameters. `story` is the preview in the story row. */
@@ -88,8 +88,8 @@ export const borderWidth = {
   thin: 1,
 } as const;
 
-/** Sizes of the logo mark. */
+/** Widths of the logo mark. */
 export const logoSize = {
   /** At the top of a screen, next to its content. */
-  header: 40,
+  header: 88,
 } as const;

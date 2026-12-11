@@ -5,6 +5,7 @@
     "version": "0.1.0",
     "scheme": "whitespace",
     "platforms": ["ios", "android", "web"],
+    "icon": "./icon.png",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
     "backgroundColor": "#0E0E0D",
