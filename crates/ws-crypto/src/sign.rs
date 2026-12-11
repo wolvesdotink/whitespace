@@ -64,10 +64,13 @@ impl SignatureAlgorithm {
 /// FIPS 204 allows, but an empty context separates nothing.
 ///
 /// The bytes must be `'static` on purpose. A context names a purpose that
-/// the protocol fixes in code. A verifier that took the context from the
-/// message it is checking would let the sender choose the purpose, and the
-/// separation would be gone. To handle a message that names its purpose,
-/// match that name against the known constants and verify with the constant.
+/// the protocol fixes in code. A verifier that let the message decide the
+/// context would let the sender choose the purpose, and the separation
+/// would be gone. So the verifier picks the context from the operation it
+/// is performing or from protocol state it already trusts, never from the
+/// message. If the message also names a purpose and that name differs from
+/// the expected one, reject the message. Then verify with the expected
+/// constant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct SigningContext(&'static [u8]);
 
