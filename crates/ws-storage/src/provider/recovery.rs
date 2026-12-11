@@ -114,6 +114,13 @@ where
     /// Handles a completed record whose staged generation is neither
     /// attached nor discarded, as on restart (section 10.3), and marks the
     /// record as handled.
+    ///
+    /// A discarded generation is on the list of generations to delete,
+    /// durably, before the record is marked. The record is marked whether
+    /// or not deleting the bytes then works: a failed delete leaves the
+    /// generation on the list, and the cleanup tries it again. So a
+    /// generation that cannot be deleted never stops the handling of
+    /// other records, record removal or recovery.
     pub(super) async fn handle_pending(
         &self,
         staged: &StagedObject,
@@ -133,7 +140,7 @@ where
                 ) {
                     Handled::Attached
                 } else {
-                    self.delete_listed(staged.generation).await?;
+                    self.try_delete_listed(staged.generation).await;
                     Handled::Discarded
                 }
             } else {
@@ -141,7 +148,7 @@ where
                     .discard_generation(staged.content_id, staged.generation)
                     .await?
                 {
-                    self.delete_listed(staged.generation).await?;
+                    self.try_delete_listed(staged.generation).await;
                 }
                 Handled::Discarded
             }

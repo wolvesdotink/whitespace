@@ -3,9 +3,14 @@
 //! point and runs nothing after it; the test then builds a new provider on
 //! the same database and directory and runs recovery.
 
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
+
 use sqlx::PgPool;
-use ws_protocol::ContentId;
-use ws_storage::Refusal;
+use ws_protocol::{ContentId, GrantId};
+use ws_storage::{
+    FsBackend, GenerationId, HubKeys, PgStateStore, Provider, Refusal, StorageBackend, StorageError,
+};
 
 use super::common::*;
 use super::{Hooked, crash_at, is_crash};
@@ -338,5 +343,175 @@ async fn crash_after_step_one_with_a_trailing_byte(pool: PgPool) {
             objects: vec![],
             staging: vec![]
         }
+    );
+}
+
+/// A backend that cannot delete the generations in `stuck`, as when a
+/// disk refuses to unlink a file.
+struct StuckBackend {
+    inner: FsBackend,
+    stuck: Arc<Mutex<HashSet<GenerationId>>>,
+}
+
+impl StorageBackend for StuckBackend {
+    type Writer = <FsBackend as StorageBackend>::Writer;
+
+    async fn create(&self, generation: GenerationId) -> Result<Self::Writer, StorageError> {
+        self.inner.create(generation).await
+    }
+
+    async fn read_range(
+        &self,
+        generation: GenerationId,
+        offset: u64,
+        len: usize,
+    ) -> Result<Vec<u8>, StorageError> {
+        self.inner.read_range(generation, offset, len).await
+    }
+
+    async fn size(&self, generation: GenerationId) -> Result<u64, StorageError> {
+        self.inner.size(generation).await
+    }
+
+    async fn delete(&self, generation: GenerationId) -> Result<(), StorageError> {
+        if self.stuck.lock().unwrap().contains(&generation) {
+            return Err(StorageError::Io {
+                what: "delete generation",
+                source: std::io::ErrorKind::PermissionDenied.into(),
+            });
+        }
+        self.inner.delete(generation).await
+    }
+
+    async fn list(&self) -> Result<Vec<GenerationId>, StorageError> {
+        self.inner.list().await
+    }
+}
+
+/// Another process of the fixture's provider, without hooks, whose
+/// backend cannot delete the generations in `stuck`. Recovery has not run
+/// on it.
+async fn stuck_provider(
+    f: &Hooked,
+    stuck: &Arc<Mutex<HashSet<GenerationId>>>,
+) -> Provider<StuckBackend, PgStateStore, HubKeys, ws_storage::ManualClock> {
+    Provider::new(
+        f.provider_id,
+        StuckBackend {
+            inner: FsBackend::open(f.dir.path()).await.unwrap(),
+            stuck: Arc::clone(stuck),
+        },
+        PgStateStore::new(f.pool.clone()),
+        HubKeys::new(f.hub.verifying_key().clone()),
+        f.clock.clone(),
+    )
+}
+
+async fn generation_of(f: &Hooked, grant: &[u8]) -> GenerationId {
+    let bytes: Vec<u8> =
+        sqlx::query_scalar("SELECT generation FROM storage.grant_records WHERE grant_id = $1")
+            .bind(grant_id_of(grant).as_bytes().to_vec())
+            .fetch_one(&f.pool)
+            .await
+            .unwrap();
+    GenerationId::from_slice(&bytes).unwrap()
+}
+
+async fn pending(f: &Hooked) -> i64 {
+    f.sql_count("SELECT count(*) FROM storage.grant_records WHERE pending")
+        .await
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_pending_generation_that_cannot_be_deleted_stops_no_record_removal(pool: PgPool) {
+    let f = Hooked::new(pool).await;
+    // A completed record whose upload stopped after step 1. Its grant
+    // expires first, so record removal reaches it first.
+    let stuck_bytes = object(19, 3000);
+    let mut spec = GrantSpec::new(&f, &stuck_bytes);
+    spec.fields.expires_at = t(T0 + 100);
+    let stuck_grant = f.grant_with(spec);
+    crash_upload(&f, HookPoint::Completed, &stuck_grant, &stuck_bytes).await;
+    // A reserved record of an upload its transport lost. Record removal
+    // can remove it on its own.
+    let lost_bytes = object(20, 3000);
+    let lost_grant = f.grant(&lost_bytes);
+    let mut lost = f.provider.start_upload(&lost_grant, None).await.unwrap();
+    lost.write(&lost_bytes[..1000]).await.unwrap();
+    std::mem::forget(lost);
+
+    let stuck = Arc::new(Mutex::new(HashSet::from([
+        generation_of(&f, &stuck_grant).await
+    ])));
+    let p = stuck_provider(&f, &stuck).await;
+    f.clock.set(t(T0 + GRANT_LIFETIME + 300));
+    // The failed delete of the pending record's generation is logged,
+    // and record removal goes on to the next record.
+    let report = p.sweep().await.unwrap();
+    assert_eq!(report.records_removed, 2);
+    assert_eq!(pending(&f).await, 0);
+    assert_eq!(f.record_state(&stuck_grant).await, None);
+    assert_eq!(f.record_state(&lost_grant).await, None);
+    assert!(f.files().staging.is_empty());
+    assert_eq!(f.files().objects.len(), 1);
+    assert_eq!(
+        f.sql_count("SELECT count(*) FROM storage.generations_to_delete")
+            .await,
+        1
+    );
+
+    // The next sweep's cleanup fails on it again, after the whole pass.
+    assert!(p.sweep().await.is_err());
+    // Once the disk deletes again, the next sweep deletes the bytes.
+    stuck.lock().unwrap().clear();
+    p.sweep().await.unwrap();
+    assert!(f.files().objects.is_empty());
+    assert_eq!(
+        f.sql_count("SELECT count(*) FROM storage.generations_to_delete")
+            .await,
+        0
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_pending_generation_that_cannot_be_deleted_stops_no_recovery(pool: PgPool) {
+    let f = Hooked::new(pool).await;
+    // Two completed records whose uploads stopped after step 1. Recovery
+    // handles them in grant id order: the first one's bytes are damaged
+    // and cannot be deleted, the second one's are good.
+    let bad_bytes = object(21, 3000);
+    let mut spec = GrantSpec::new(&f, &bad_bytes);
+    spec.fields.id = GrantId::from_bytes([0; 16]);
+    let bad_grant = f.grant_with(spec);
+    crash_upload(&f, HookPoint::Completed, &bad_grant, &bad_bytes).await;
+    let good_bytes = object(22, 3000);
+    let mut spec = GrantSpec::new(&f, &good_bytes);
+    spec.fields.id = GrantId::from_bytes([0xff; 16]);
+    let good_grant = f.grant_with(spec);
+    crash_upload(&f, HookPoint::Completed, &good_grant, &good_bytes).await;
+
+    let bad = generation_of(&f, &bad_grant).await;
+    let path = f.dir.path().join("objects").join(bad.to_text());
+    let mut stored = std::fs::read(&path).unwrap();
+    stored[100] ^= 1;
+    std::fs::write(&path, stored).unwrap();
+
+    let stuck = Arc::new(Mutex::new(HashSet::from([bad])));
+    let p = stuck_provider(&f, &stuck).await;
+    // Recovery fails for the stuck generation, after the whole pass.
+    assert!(p.recover().await.is_err());
+    // The good record was handled all the same.
+    assert_eq!(pending(&f).await, 0);
+    let good = ContentId::of(&good_bytes);
+    assert_eq!(f.retain_until(good).await, Some(T0 + 21_600));
+
+    stuck.lock().unwrap().clear();
+    p.recover().await.unwrap();
+    let mut download = p.open(good, None).await.unwrap();
+    assert_eq!(download.next_chunk().await.unwrap().unwrap(), good_bytes);
+    assert_eq!(f.files().objects.len(), 1);
+    assert_eq!(
+        code(p.open(ContentId::of(&bad_bytes), None).await),
+        "not_found"
     );
 }
