@@ -1,0 +1,97 @@
+# ws-profiles
+
+The profiles module: the public face of an account. An account has at most one profile, with a unique handle, a display name and an optional bio. The module knows an account only by the `AccountId` that `ws_core::SignedRequest` hands it. It depends on no other module crate and reads no other module's tables.
+
+The crate docs (`cargo doc -p ws-profiles --open`) hold the full rules. This file is the short version.
+
+## Routes
+
+| Route | Signed | Answers |
+|---|---|---|
+| `PUT /profiles/me` | yes | 201 created, 200 replaced or unchanged, 400, 401, 409, 413, 422 |
+| `GET /profiles/me` | yes | 200, 400, 401, 404 |
+| `DELETE /profiles/me` | yes | 204, 400, 401, 404 |
+| `GET /profiles/{handle}` | no | 200, 404 |
+| `GET /profiles/by-account/{account}` | no | 200, 400, 404 |
+
+The account of a signed route is the one that signed it. No body or path names it, and a body with members other than `handle`, `display_name` and `bio` is refused.
+
+## Fields
+
+- **Handle.** ASCII only: `a` to `z`, digits, `_` and `.`. 3 to 30 characters, starts and ends with a letter or digit, no two full stops in a row. Case-insensitive, stored in lowercase. The database makes it unique. The reserved list is in `src/reserved.rs` and nowhere else.
+- **Display name.** The size is checked first, then the characters as sent, then plain spaces (U+0020) are trimmed at both ends and nothing else, then NFC. 1 to 60 grapheme clusters, with at least one letter (`L`), number (`N`) or emoji (a character with the `Emoji` property outside ASCII). A name of punctuation, symbols, marks or spaces alone answers `too_short`. A tab, line break or other separator at an edge is refused, not trimmed.
+- **Bio.** Optional. The size is checked first. CR LF and CR become LF. The characters are checked, then spaces and LF are trimmed at both ends, then NFC. Up to 300 grapheme clusters and 5 line breaks. Empty means no bio. A bio needs no letter.
+- **Size.** Before any character is looked at, a display name of more than 960 code points (60 clusters of at most 16) or a bio of more than 4,800 is refused with `too_long`. The size counts the value as sent, spaces included, and a bio's CR LF as one. No valid value is longer. Every later check is one pass with a fixed amount of work per character and looks at most 7 characters ahead, so the cost is linear in a size that is bounded first.
+- **Characters** of a display name and a bio. They are text that people read. The rule has three goals and no others:
+  1. Nothing sets the direction of text by hand: no bidirectional control characters, which could show a value as something else than it stores, or reorder text far around it.
+  2. Nothing hides: no control characters, no invisible characters except where a script or an emoji needs one, and a display name always shows something.
+  3. Checking is cheap: the cost is linear in the input and bounded before any scan.
+
+  It is not a goal to keep two display names from looking alike. Display names are not unique, two accounts may have the very same one, and the handle is what identifies an account. So a selector or joiner that changes nothing in a given font is accepted where the rule allows it. For example, `Quill` followed by U+FE0E VARIATION SELECTOR-15 looks like `Quill` in most fonts, and is accepted.
+
+  Names and bios in right-to-left scripts are valid, and the rule does not isolate them. Like any right-to-left text, such a value changes the order in which neutral characters next to it are shown, for example digits and punctuation that follow it on the same line. That is a matter of display. Whoever shows a display name or a bio inside other text isolates it: `<bdi>` or `dir="auto"` in HTML, `unicode-bidi: isolate` in CSS, or U+2068 FIRST STRONG ISOLATE before it and U+2069 POP DIRECTIONAL ISOLATE after it in plain text. In plain text, wrap each LF-delimited line of a bio separately with U+2068 before the line and U+2069 after it. A stored value never holds these characters, so adding them needs no check.
+
+  | Character | Display name and bio |
+  |---|---|
+  | `Bidi_Control`: U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069 | refused |
+  | Controls (`Cc`) | refused, except LF in a bio |
+  | `White_Space` other than U+0020, such as tab, no-break space, ideographic space, U+2028 | refused, except LF in a bio (CR becomes LF) |
+  | Blanks: U+00AD, U+115F, U+1160, U+3164, U+FFA0, U+2800, U+1D159 | refused |
+  | Variation selectors (`Variation_Selector`): U+180B to U+180D, U+180F, U+FE00 to U+FE0F, U+E0100 to U+E01EF | one directly after a base. A base is an allowed character that is not a space, line break, selector, joiner, tag character, or nonspacing or enclosing mark. This covers emoji, keycaps, CJK compatibility variants such as U+4FAE U+FE00, ideographic variation sequences, mathematical symbols, Mongolian and Myanmar. A spacing mark is a base, because Myanmar has a variant of U+1031 |
+  | U+200D zero width joiner | after a virama, or between two emoji elements: one `Extended_Pictographic` character, at most one emoji modifier if it is an `Emoji_Modifier_Base`, and at most one U+FE0F before it, and an `Extended_Pictographic` character after it |
+  | U+200C zero width non-joiner | after a virama, or between joining letters (RFC 5892, A.1) with at most 4 transparent marks on each side, as Persian needs |
+  | Tag characters U+E0001, U+E0020 to U+E007F | only in a subdivision flag: U+1F3F4, 1 to 6 tag digits or small letters, U+E007F |
+  | Any other `Default_Ignorable_Code_Point` or format character (`Cf`), such as U+200B, U+2060, U+FEFF | refused |
+  | Prepended concatenation marks, such as U+0600 | allowed: they are format characters that are shown |
+  | Everything else | allowed |
+
+  A refused character answers `invalid_characters`. `src/fields.rs` gives the sources of each context.
+- **Grapheme clusters** may hold at most 16 code points each, so one "character" cannot stack hundreds of marks. The longest emoji sequences have 10.
+- **Times.** `created_at` and `updated_at`. No avatar yet: it arrives with hosted storage as a new nullable column and a new member of the views.
+- **No counts.** No table, type, event or response of this module has a follower, following, like or post count. `tests/no_counts.rs` checks every name, and the SQL in the source for count aggregates and count-like names, with or without `AS`. The scan reads tokens and skips SQL comments and string constants. It does not parse SQL, so a count under another name, such as `sum(1)` with a neutral alias, is for review to catch. A count whose result never leaves the module needs an `internal count:` comment with the reason, and an entry in the test's allowed list, which is empty today.
+
+## Decisions
+
+| Decision | Chosen | Rejected, and why |
+|---|---|---|
+| A lookup of a held handle | 404, the same status, body and headers as a handle never used | A redirect hint to the new handle: it would tell anyone which handles an account had before, which a person who renamed may want to leave behind, and it would show that a handle is held |
+| How long a held handle stays held | 30 days, for the account that gave it up, which can take it back | |
+| How often a handle can change | Once per 14 days, checked at the change, also for taking back a held handle and for creating a profile again after deleting it | No limit: one account could then hold many handles. A limit on renames only: deleting and creating again would get around it |
+| The first handle | Not a change, so a typo can be fixed at once | Counting it: a new account would wait 14 days to fix a typo |
+| Deleting a profile | Holds its handle like a change | Freeing the handle at once: someone could take it and pose as the person who just left |
+| Status codes | 400 for a body that does not parse, 422 for a field that breaks a rule or a reserved handle, 409 for a handle taken, held or changed too soon, 404 for no profile | 429 for a change too soon: it would read as a rate limit that clients may retry automatically |
+| When a change can happen again | `Retry-After` as an HTTP-date on the 409, and `next_handle_change_at` in `GET /profiles/me` | A custom member in the problem |
+| Field errors | `pointer` member in the problem, a JSON Pointer such as `/handle`, added to `ws_core::Problem` | A module-local problem type |
+| Caching | `public, max-age=60` for public reads that find a profile, find none or get a malformed account id. `no-store` for every signed answer and for public errors that may pass, such as 503. Answers that `ws-api` builds before or after the module, such as 413 over the server's body limit and 503 at the timeout, get `no-store` from its outermost layer, which sets it on every response without `Cache-Control` | No caching: every lookup would reach the database. Longer caching: a deleted profile would stay visible longer |
+| Body limit | 96 KiB, above the largest valid profile with every character written as a `\u` escape | The server's 1 MiB: a profile never needs that much |
+| Time | One module clock, the larger of the system time and the largest value stored. A write locks the clock row last, samples the system time only then, and uses that one reading for every decision and for its answer. A read uses the larger of the system time and the stored value and stores nothing. So if `GET /profiles/me` sees a system time past the end of a hold or the change limit that no write has stored, and the system clock then goes back, the next `GET` can show the hold or the limit again, and a `PUT` can refuse the change. The cleanup of ended holds uses the stored value from before the write samples its own reading, so a hold that ends in between stays until a later write | The raw system time: if it went back, recorded times would go back too. A sample taken before waiting for a lock: a hold could end during the wait and the write would not see it |
+| Public view | Account, handle, display name, bio, `created_at` | Also `updated_at`: it would show anyone when a person last edited their profile |
+
+## Concurrency
+
+Every write runs at `READ COMMITTED` and locks, in this order: the account's row, a transaction-scoped advisory lock for each handle whose row it creates, releases or deletes (in the order of their keys, so one handle has one writer at a time), the handle rows it changes in sorted order, rows of ended holds for cleanup (it locks them with `SKIP LOCKED` in the order of their end, then only tries their advisory locks, so it never waits, and rows that another transaction locked never fill its batch), and last the clock row. The system time is sampled once the clock row is locked, and every time check and the answer use that one reading. A statement that waits for a lock reads only the row it locks. `src/store.rs` explains each step, and `src/tests/concurrency.rs` tests the races with hooks and observed lock waits.
+
+## Events
+
+Each change publishes exactly one event through the outbox, in the same transaction as the change. A refused, failed or empty change publishes nothing. The module subscribes to nothing: the identity module publishes no account deletion event yet.
+
+The payloads are the contract with subscribers. They carry no more than the public routes show at the moment of the change:
+
+| Topic | Payload | Example |
+|---|---|---|
+| `profiles.profile_created` | `account`, `handle`, `changed` | `{"account": "8f14…2543", "handle": "quill.fern", "changed": ["handle", "display_name"]}` |
+| `profiles.profile_updated` | `account`, `handle`, `changed` | `{"account": "8f14…2543", "handle": "fern.quill", "changed": ["handle", "bio"]}` |
+| `profiles.profile_deleted` | `account` | `{"account": "8f14…2543"}` |
+
+- `account` is 32 lowercase hex digits.
+- `handle` is the profile's handle after the change. It is public.
+- `changed` names the fields that changed, in the order `handle`, `display_name`, `bio`. For a created profile it names every field the profile has.
+- The topic is the kind of change.
+
+No payload names a handle the account gave up, and the deletion event names no handle: a held handle answers 404 to everyone, and an event must not keep the link between an account and a handle the profile no longer shows. No payload carries the new display name or bio, or a time. A subscriber that needs a value reads the public routes, and the outbox records when the event happened.
+
+## Not here yet
+
+- Rate limiting. It belongs in a shared layer of `ws-api`: per account in front of `PUT /profiles/me`, so that nobody can probe which handles are taken or held, and per client in front of the public lookups, so that nobody can walk the handle space quickly. Like the view limit in the plan, it keeps its state in memory and never writes a client address to disk.
+- Removing the profile when an account is deleted. That needs an account deletion event from the identity module.
+- Avatars, following, search, verification and blocking.

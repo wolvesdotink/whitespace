@@ -34,6 +34,7 @@ sqlx = { workspace = true, features = ["macros", "migrate"] }
 tokio = { workspace = true, features = ["io-util"] }
 tower = { workspace = true, features = ["util"] }
 ws-crypto = { path = "../../crates/ws-crypto" }
+ws-profiles.workspace = true
 
 [lints]
 workspace = true
