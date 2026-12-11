@@ -138,9 +138,15 @@ impl Signed<DeviceRevocation> {
     /// parses the revocation and checks that it is for `account` and not
     /// dated in the future.
     ///
-    /// The method does not check that the revoked key was ever a device key
-    /// of `account`. A revocation of a key the account never had changes
-    /// nothing.
+    /// The method does not check whose key the revoked key id names, so a
+    /// successful call is not enough to act on the revocation. Before the
+    /// caller records it, the caller must check that
+    /// [`device_key`](DeviceRevocation::device_key) names a device key it
+    /// has recorded for `account`, and otherwise refuse the revocation with
+    /// [`Error::WrongAccount`] and record nothing. Without that check the
+    /// root key of one account could revoke a device of another account, or
+    /// block a key id another account is about to certify. See section 9.1
+    /// of `docs/protocol/identity.md`.
     ///
     /// # Errors
     ///

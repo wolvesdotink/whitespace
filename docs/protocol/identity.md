@@ -160,7 +160,7 @@ Rules:
 - An account has exactly one root key at a time. The hub records it when it creates the account.
 - A root key MUST NOT sign anything but the identity structures in its row. It never signs a storage structure or a request. The envelope enforces this: each structure type allows one parameter set (section 7.3).
 - A device MUST generate its own device key and MUST NOT export it. A device MUST use a separate device key for each account it is signed in to.
-- The hub MUST refuse a certificate for a device key whose key id it has already certified for another account, and a certificate for any key id it has seen revoked. So a key id names at most one account, and a revoked key never acts again.
+- The hub MUST refuse a certificate for a device key whose key id it has already certified for another account, and a certificate for any key id whose revocation it has recorded (section 9.4). So a key id names at most one account, and a revoked key never acts again.
 - The key id of a key is computed by storage section 6.4. Because the tag byte is part of the hash, a root key and a device key never share a key id.
 
 Room for more key kinds. Messaging will need a separate ML-DSA-87 key per device, certified by that device's key. It will get its own certificate structure with its own type code and context, defined in a later revision. Type code 19 and the context `whitespace/identity/v1/messaging-key-certificate` are reserved for it. This version defines nothing else about it.
@@ -244,7 +244,7 @@ The chain root key, certificate, device key is then complete: a verifier that tr
 
 A certificate does not expire. Expiry would force the root key to sign again on a schedule, and the root key may be offline, see section 18. A certificate stops counting only through a revocation.
 
-The hub MUST verify a certificate this way before it records it, and MUST also refuse it if the device key's key id is certified for another account or was ever revoked (section 6). The hub creates an account only together with its first device certificate, which proves that whoever creates the account holds the root key.
+The hub MUST verify a certificate this way before it records it, and MUST also refuse it if the device key's key id is certified for another account or has a recorded revocation (section 6). The hub creates an account only together with its first device certificate, which proves that whoever creates the account holds the root key.
 
 What a verifier may conclude from a valid certificate: the holder of the root key of this account stated, at the time given by their own clock, that this device key acts for the account. Nothing about whether the device still exists.
 
@@ -266,7 +266,11 @@ Parsing: version other than 1 gives `unknown_version`, then the fields, the exte
 
 Verifying, with the account's root key: storage section 6.2 as structure type 17, then parsing, then `wrong_account` if the account differs from the expected one, then `not_yet_valid` if signed at is more than 300 seconds after the current time. Same order as section 8.
 
-The revocation names the device key by key id. A revocation of a key id that the account never had changes nothing, so the verifier need not check that the key belonged to the account. One revocation revokes one key. To revoke several, the root key signs several.
+The revocation names the device key by key id. The checks above do not look at whose key that is, so they are not enough to act on a revocation. Before the hub records a device revocation, it MUST check that the key id names a device key it has recorded for the signing account, under a certificate of that account. If it does not, the hub MUST refuse the revocation with `wrong_account` and record nothing: no revocation, no time R, and no ban on certifying that key id. Without this check, the root key of one account could revoke a device of another account, or block a key id that another account is about to certify.
+
+A verifier other than the hub applies the same rule: a revocation counts only against a device key of the account whose root key signed it.
+
+One revocation revokes one key. To revoke several, the root key signs several.
 
 ### 9.2 Sign-out
 
@@ -298,11 +302,11 @@ Why a device key must not revoke other device keys: the person who steals a devi
 
 ### 9.4 When a revocation takes effect
 
-A revocation or sign-out takes effect at the time the hub records receiving it. Call that time R. The signed at field does not decide it.
+A revocation or sign-out takes effect at the time the hub records it. Call that time R. The signed at field does not decide it. The hub records a device revocation only after the ownership check of section 9.1. A sign-out needs no such check, because the key it revokes is the key that signed it, which the hub looked up among the account's device keys.
 
-- Requests. From R on, the hub MUST refuse every request signed by the revoked key, including requests signed before R that arrive after it.
+- Requests. From R on, the hub MUST refuse every request signed by the revoked key, including requests signed before R that arrive after it. What decides is the request's acceptance point, the atomic step of section 11: a request is accepted only if that step happens before the hub records the revocation.
 - Manifests. Storage section 12 states that a manifest signed by a device key revoked at R stays valid only if the hub recorded receiving the manifest before R. R is the time defined here.
-- Certificates. The hub never certifies the key id again, for any account.
+- Certificates. Once it has recorded the revocation, the hub never certifies the key id again, for any account.
 
 Why the receipt time and not the signed time: the signed time comes from the signer's clock, and the signer can choose it. A thief who signs out a stolen device with a signed time far in the past would otherwise invalidate every manifest the owner posted from that device. The hub's receipt time cannot be moved back by the signer. The cost: an owner who learns of a theft late cannot use a revocation to invalidate what the thief posted in between. The owner deletes those posts through the hub instead.
 
@@ -441,7 +445,7 @@ After parsing, the server looks up the device key by the account and the key id 
 5. ML-DSA-65 verification of the canonical form with the device key and the request context fails: `bad_signature`.
 6. Time more than 300 seconds after the server's current time: `not_yet_valid`.
 7. Server's current time more than 300 seconds after the time: `expired`.
-8. The replay check of section 11: `expired` or `replayed`.
+8. The atomic step of section 11, which checks the replay clock, checks again that the key still acts for the account, and records the nonce: `expired`, `wrong_signer` or `replayed`.
 
 A changed method, path, query, body, time, nonce, account or audience fails at step 5, a changed key id at step 2 or 5.
 
@@ -474,9 +478,12 @@ After step 7 of section 10.6 and before it acts on the request in any way, the s
 
 1. Read the replay clock.
 2. If the replay clock is after the request's time plus 300 seconds, refuse the request with `expired`.
-3. Create a replay record for the key id and nonce if none exists. If one exists, refuse the request with `replayed`.
+3. Check again that the device key still acts for the account: a certificate of the account's current root key covers it, and no revocation or sign-out of it is recorded. If not, refuse the request with `wrong_signer`.
+4. Create a replay record for the key id and nonce if none exists. If one exists, refuse the request with `replayed`.
 
-The check of the clock, the check for a record and the creation MUST be one atomic decision, such as an insert under a unique key on key id and nonce in a transaction that also reads the replay clock. So two copies of one request can never both pass, and a copy that passed the signature check and then waited cannot pass after its record was removed.
+The check of the clock, the check of the key, the check for a record and the creation MUST be one atomic decision. An example is one database transaction that reads the replay clock, reads the key's status under a lock that the recording of a revocation also takes, and inserts under a unique key on key id and nonce. So two copies of one request can never both pass, and a copy that passed the signature check and then waited cannot pass after its record was removed.
+
+This step is the request's acceptance point. A server that records a revocation or sign-out (section 9.4) MUST order that recording against this step for the same key: every request of the key is either accepted before the revocation is recorded, or sees it in step 3 and is refused. The key lookup at the start of section 10.6 does not give this by itself, because a revocation can be recorded between that lookup and this step.
 
 A server MUST keep each record until its replay clock is after the record's expiry, and MAY delete it then. From then on, every copy of the request fails step 2, because the replay clock never goes back. A record therefore lives at most about 600 seconds of replay clock time: a request may carry a time up to 300 seconds in the future, and stays acceptable until 300 seconds after that time.
 
@@ -554,7 +561,7 @@ This document uses the codes of storage section 17 and adds three. An implementa
 | `bad_signature` | the signature does not verify, including because a request part or the audience differs |
 | `not_yet_valid` | a time lies more than the allowed skew in the future |
 | `expired` | a request's time lies more than the allowed skew in the past |
-| `wrong_account` | a structure or request names another account than expected |
+| `wrong_account` | a structure or request names another account than expected; also a device revocation for a key that is not a device key of the signing account |
 | `missing_signature` | a request without a `Whitespace-Signature` header |
 | `replayed` | a request whose key id and nonce the server has already recorded |
 

@@ -576,14 +576,22 @@ impl fmt::Debug for RequestSignature {
 ///    the store.
 /// 2. Call [`check_not_expired`](Self::check_not_expired) with that
 ///    reading, and refuse the request if it fails.
-/// 3. Insert a record keyed by [`key_id`](Self::key_id) and
+/// 3. Check again that the device key still acts for the account: a
+///    certificate of the account's current root key covers it and no
+///    revocation or sign-out of it is recorded. If not, refuse the request
+///    with [`Error::WrongSigner`]. The key lookup before
+///    [`RequestSignature::verify`] is not enough, because a revocation can
+///    be recorded between that lookup and this step.
+/// 4. Insert a record keyed by [`key_id`](Self::key_id) and
 ///    [`nonce`](Self::nonce), holding
 ///    [`replay_record_expires_at`](Self::replay_record_expires_at). If a
 ///    record with that key already exists, refuse the request with
 ///    [`Error::Replayed`].
 ///
-/// Steps 1 to 3 must be one atomic decision, such as an insert under a
-/// unique key in a transaction that also reads the replay clock. The server
+/// Steps 1 to 4 must be one atomic decision, such as one transaction that
+/// reads the replay clock, reads the key's status under a lock that the
+/// recording of a revocation also takes, and inserts under a unique key.
+/// This step is the point at which the request is accepted. The server
 /// keeps each record until its replay clock is after the record's expiry,
 /// and may delete it then: from that moment on, step 2 refuses every copy of
 /// the request. Section "Replay protection" of `docs/protocol/identity.md`
