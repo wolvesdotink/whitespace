@@ -2,7 +2,7 @@
 // view of the design system becomes a plain View here. Glass is unavailable,
 // as on Android, the web and older iOS. packages/ui tests the glass path.
 jest.mock("expo-glass-effect", () => {
-  const { View } = jest.requireActual("react-native");
+  const { View } = require("react-native");
   return {
     GlassView: View,
     GlassContainer: View,

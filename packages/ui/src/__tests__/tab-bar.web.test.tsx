@@ -22,7 +22,7 @@ const { createRoot } = jest.requireActual("react-dom/client") as {
 const ITEMS: TabBarItem[] = [
   { key: "home", label: "Home", icon: "home" },
   { key: "explore", label: "Explore", icon: "compass" },
-  { key: "create", label: "Create", icon: "add", primary: true },
+  { key: "create", label: "Create", icon: "create" },
   { key: "messages", label: "Messages", icon: "message" },
   { key: "profile", label: "Profile", icon: "user" },
 ];
@@ -98,7 +98,7 @@ describe("TabBar on the web", () => {
     await show("home", jest.fn(), "ltr", [
       { key: "home", label: "Home", icon: "home", tabId: "t-home", panelId: "p-home" },
       { key: "explore", label: "Explore", icon: "compass", tabId: "t-explore" },
-      { key: "create", label: "Create", icon: "add" },
+      { key: "create", label: "Create", icon: "create" },
     ]);
     expect(tab("home").id).toBe("t-home");
     expect(tab("home").getAttribute("aria-controls")).toBe("p-home");

@@ -12,6 +12,11 @@ export type ScreenProps = {
    * such as a navigation header at the top.
    */
   edges?: readonly Edge[];
+  /**
+   * Room at the end of the content for chrome that floats over the screen,
+   * such as the tab bar, so the last item can scroll clear of it.
+   */
+  endSpace?: number;
   testID?: string;
 };
 
@@ -22,7 +27,7 @@ const ALL_EDGES: readonly Edge[] = ["top", "right", "bottom", "left"];
  * content that scrolls inside the safe area at a readable width. Text, icons
  * and the logo inside it take the frame's foreground colours.
  */
-export function Screen({ children, edges = ALL_EDGES, testID }: ScreenProps) {
+export function Screen({ children, edges = ALL_EDGES, endSpace = 0, testID }: ScreenProps) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const inset = (edge: Edge) => (edges.includes(edge) ? insets[edge] : 0);
@@ -39,7 +44,7 @@ export function Screen({ children, edges = ALL_EDGES, testID }: ScreenProps) {
           contentContainerStyle={{
             flexGrow: 1,
             paddingTop: inset("top") + gutter,
-            paddingBottom: inset("bottom") + gutter,
+            paddingBottom: inset("bottom") + gutter + endSpace,
             paddingHorizontal: side,
           }}
         >

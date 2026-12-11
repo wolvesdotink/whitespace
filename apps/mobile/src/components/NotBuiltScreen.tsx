@@ -1,6 +1,7 @@
 import type { MessageId } from "@whitespace/i18n";
 import { EmptyState, type IconName, Panel, Screen } from "@whitespace/ui";
 import { useIntl } from "react-intl";
+import { useTabBarSpace } from "../navigation/useTabBarSpace";
 
 export type NotBuiltScreenProps = {
   icon: IconName;
@@ -14,9 +15,10 @@ export type NotBuiltScreenProps = {
  */
 export function NotBuiltScreen({ icon, titleId, bodyId }: NotBuiltScreenProps) {
   const intl = useIntl();
+  const tabBar = useTabBarSpace();
   return (
-    // The tab bar keeps clear of the bottom edge.
-    <Screen edges={["top", "left", "right"]}>
+    // The tab bar floats over the bottom edge and covers its safe area.
+    <Screen edges={["top", "left", "right"]} endSpace={tabBar}>
       <Panel padding="sm">
         <EmptyState
           icon={icon}

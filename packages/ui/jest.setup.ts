@@ -10,7 +10,7 @@ jest.mock(
 // Glass starts out unavailable, as on Android, the web and older iOS. Tests
 // of the glass path switch it on.
 jest.mock("expo-glass-effect", () => {
-  const { View } = jest.requireActual("react-native");
+  const { View } = require("react-native");
   return {
     GlassView: View,
     GlassContainer: View,

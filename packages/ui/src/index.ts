@@ -10,12 +10,6 @@ export { Panel, type PanelProps } from "./components/Panel";
 export { Pill, type PillProps } from "./components/Pill";
 export { PillButton, type PillButtonProps } from "./components/PillButton";
 export { Screen, type ScreenProps } from "./components/Screen";
-export {
-  SegmentedControl,
-  type SegmentedControlProps,
-  type SegmentItem,
-} from "./components/SegmentedControl";
-export { StatsBar, type StatsBarProps } from "./components/StatsBar";
 export { StoryRing, type StoryRingProps, type StoryState } from "./components/StoryRing";
 export {
   type OwnStory,

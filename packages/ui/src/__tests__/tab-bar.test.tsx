@@ -4,13 +4,14 @@ import { TabBar, type TabBarItem } from "../components/TabBar";
 import { LONG_NAME, LONG_RTL_NAME } from "../fixtures";
 import { Icon } from "../icons/Icon";
 import { PHONE_METRICS, renderWithTheme } from "../test-utils";
+import { SurfaceProvider } from "../theme/surface";
 import { palettes } from "../tokens/colors";
 import { space, touch } from "../tokens/scale";
 
 const ITEMS: TabBarItem[] = [
   { key: "home", label: "Home", icon: "home" },
   { key: "explore", label: "Explore", icon: "compass" },
-  { key: "create", label: "Create", icon: "add", primary: true },
+  { key: "create", label: "Create", icon: "create" },
   { key: "messages", label: LONG_NAME, icon: "message" },
   { key: "profile", label: LONG_RTL_NAME, icon: "user" },
 ];
@@ -37,6 +38,11 @@ const show = (selectedKey = "home", onSelect = jest.fn(), direction: "ltr" | "rt
     />,
     { direction },
   );
+
+const styleOf = (id: string) => {
+  const { style } = screen.getByTestId(id).props as { style?: unknown };
+  return Object.assign({}, ...[style].flat()) as { backgroundColor?: unknown };
+};
 
 const roleOf = (key: string) => (screen.getByTestId(`tab-${key}`).props as { role?: string }).role;
 const labelOf = (key: string) => {
@@ -128,7 +134,7 @@ describe("TabBar", () => {
   it("is a tab list of tabs named by their labels", async () => {
     await show();
     // The list itself is not focusable, so screen readers reach each tab.
-    expect(screen.getByTestId("bar-segments")).toHaveProp("role", "tablist");
+    expect(screen.getByTestId("bar-list")).toHaveProp("role", "tablist");
     expect(screen.getAllByRole("tab")).toHaveLength(5);
     for (const item of ITEMS) {
       expect(screen.getByRole("tab", { name: item.label })).toBeOnTheScreen();
@@ -197,9 +203,15 @@ describe("TabBar", () => {
   it("draws Line icons when idle and Fill icons when selected", async () => {
     const markup = (id: string) =>
       JSON.stringify(screen.getByTestId(id, { includeHiddenElements: true }).children);
-    await renderWithTheme(<Icon name="compass" color="onPanel" decorative testID="line" />);
+    // The tabs sit on the glass, which is the panel surface.
+    const onPanel = (active: boolean, testID: string) => (
+      <SurfaceProvider surface="panel">
+        <Icon name="compass" active={active} decorative testID={testID} />
+      </SurfaceProvider>
+    );
+    await renderWithTheme(onPanel(false, "line"));
     const line = markup("line");
-    await renderWithTheme(<Icon name="compass" color="panel" active decorative testID="fill" />);
+    await renderWithTheme(onPanel(true, "fill"));
     const fill = markup("fill");
     expect(fill).not.toEqual(line);
 
@@ -209,16 +221,52 @@ describe("TabBar", () => {
     expect(markup("tab-explore-icon")).toEqual(fill);
   });
 
-  it("draws the primary action as a larger round button on the panel colour", async () => {
+  it("draws the create action like every other tab, with no shape of its own", async () => {
     await show();
-    expect(screen.getByTestId("tab-create-primary", { includeHiddenElements: true })).toHaveStyle({
+    expect(screen.queryByTestId("tab-create-primary", { includeHiddenElements: true })).toBeNull();
+    const styles = ITEMS.map((item) => styleOf(`tab-${item.key}`));
+    for (const style of styles) expect(style).toEqual(styles[0]);
+  });
+
+  // One surface: the bar is a Glass capsule holding the tabs directly. The
+  // selected tab has no shape behind it, and no tab has one until pressed.
+  it("marks the selected tab only by its icon, with no shape behind it", async () => {
+    await show("explore");
+    for (const item of ITEMS) {
+      expect(styleOf(`tab-${item.key}`).backgroundColor).toBeUndefined();
+    }
+  });
+
+  it("puts the tabs straight on one capsule, which floats over the content", async () => {
+    await show();
+    const bar = screen.getByTestId("bar");
+    expect(bar).toHaveStyle({ position: "absolute", bottom: 0 });
+    expect(bar).not.toHaveStyle({ backgroundColor: expect.anything() });
+    expect(screen.getByTestId("bar-capsule")).toHaveStyle({
+      borderRadius: 999,
       backgroundColor: palettes.light.panel,
+    });
+    expect(screen.getByTestId("bar-list")).not.toHaveStyle({
+      backgroundColor: expect.anything(),
     });
   });
 
-  it("sits on the frame", async () => {
-    await show();
-    expect(screen.getByTestId("bar")).toHaveStyle({ backgroundColor: palettes.light.frame });
+  it("reports the height it covers, so screens can keep clear of it", async () => {
+    const onHeightChange = jest.fn();
+    await renderWithTheme(
+      <TabBar
+        items={ITEMS}
+        selectedKey="home"
+        onSelect={() => {}}
+        positionLabel={positionLabel}
+        onHeightChange={onHeightChange}
+        testID="bar"
+      />,
+    );
+    await fireEvent(screen.getByTestId("bar"), "layout", {
+      nativeEvent: { layout: { x: 0, y: 0, width: 360, height: 102 } },
+    });
+    expect(onHeightChange).toHaveBeenCalledWith(102);
   });
 
   // React Native mirrors a row in right to left. The bar must keep the items
@@ -230,10 +278,10 @@ describe("TabBar", () => {
       .getAllByRole("tab")
       .map((tab) => (tab.props as { testID?: string }).testID);
     expect(order).toEqual(ITEMS.map((item) => `tab-${item.key}`));
-    expect(screen.getByTestId("bar-segments")).toHaveStyle({ flexDirection: "row" });
-    expect(screen.getByTestId("bar-segments")).not.toHaveStyle({ flexDirection: "row-reverse" });
+    expect(screen.getByTestId("bar-list")).toHaveStyle({ flexDirection: "row" });
+    expect(screen.getByTestId("bar-list")).not.toHaveStyle({ flexDirection: "row-reverse" });
     // The row sets no direction of its own, so I18nManager mirrors it.
-    const style = (screen.getByTestId("bar-segments").props as { style?: object }).style;
+    const style = (screen.getByTestId("bar-list").props as { style?: object }).style;
     expect(style).not.toHaveProperty("direction");
   });
 });

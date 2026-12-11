@@ -8,6 +8,7 @@ import { BookmarkFill, BookmarkLine } from "./bookmark";
 import { CameraFill, CameraLine } from "./camera";
 import { CloseFill, CloseLine } from "./close";
 import { CompassFill, CompassLine } from "./compass";
+import { CreateFill, CreateLine } from "./create";
 import { ForwardFill, ForwardLine } from "./forward";
 import { HeartFill, HeartLine } from "./heart";
 import { HomeFill, HomeLine } from "./home";
@@ -27,6 +28,7 @@ export const GLYPHS = {
   camera: { line: CameraLine, fill: CameraFill },
   close: { line: CloseLine, fill: CloseFill },
   compass: { line: CompassLine, fill: CompassFill },
+  create: { line: CreateLine, fill: CreateFill },
   forward: { line: ForwardLine, fill: ForwardFill },
   heart: { line: HeartLine, fill: HeartFill },
   home: { line: HomeLine, fill: HomeFill },

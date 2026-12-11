@@ -17,6 +17,7 @@ export const ICON_LIST = {
   camera: { source: "camera" },
   close: { source: "close" },
   compass: { source: "compass" },
+  create: { source: "square-plus" },
   forward: { source: "chevron-right", mirrorInRtl: true },
   heart: { source: "heart" },
   home: { source: "house" },
