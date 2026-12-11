@@ -1,6 +1,5 @@
 import { TabBar, type TabBarItem } from "@whitespace/ui";
-import { BottomTabBarHeightCallbackContext, type BottomTabBarProps } from "expo-router/js-tabs";
-import { useContext } from "react";
+import type { BottomTabBarProps } from "expo-router/js-tabs";
 import { useIntl } from "react-intl";
 import { panelIdOf, TABS, tabIdOf } from "./tabs";
 
@@ -9,10 +8,9 @@ import { panelIdOf, TABS, tabIdOf } from "./tabs";
  * same `tabPress` event the default bar sends, so screens can still listen
  * for it, and switches tabs unless a listener prevents that.
  *
- * The bar floats over the screens. It reports its height to the navigator,
- * which hands it to the screens, so they can keep their end clear of it.
- * Until it reports, `useTabBarSpace` uses the bar's least height instead of
- * the navigator's guess.
+ * The bar floats over the screens. It reports its height through
+ * `onHeightChange`, and the tabs layout hands it to the screens, so they can
+ * keep their end clear of it. See `useTabBarSpace`.
  */
 export function AppTabBar({
   state,
@@ -20,9 +18,9 @@ export function AppTabBar({
   emitter,
   navigateToTab,
   insets,
-}: BottomTabBarProps) {
+  onHeightChange,
+}: BottomTabBarProps & { onHeightChange: (height: number) => void }) {
   const intl = useIntl();
-  const setHeight = useContext(BottomTabBarHeightCallbackContext);
   // A route the navigator has not loaded yet has a placeholder descriptor
   // without a route, and the navigator renders nothing for it.
   const mounted = (key: string) => descriptors[key]?.route?.key !== undefined;
@@ -48,7 +46,7 @@ export function AppTabBar({
       items={items}
       selectedKey={selected?.key ?? ""}
       bottomInset={insets.bottom}
-      {...(setHeight !== undefined && { onHeightChange: setHeight })}
+      onHeightChange={onHeightChange}
       positionLabel={(item, position, count) =>
         intl.formatMessage({ id: "tabs.position" }, { label: item.label, position, size: count })
       }

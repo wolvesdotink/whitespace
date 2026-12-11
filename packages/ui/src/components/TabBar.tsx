@@ -138,6 +138,10 @@ export function TabBar({
         start: 0,
         end: 0,
         bottom: 0,
+        // On the web the caller may place the bar before the content in the
+        // document, so the tab list comes first in the focus order. It still
+        // draws above that content.
+        ...(web && { zIndex: 1 }),
         paddingHorizontal: theme.space.xl,
         paddingBottom: inset + theme.space[GAP_BELOW],
       }}
