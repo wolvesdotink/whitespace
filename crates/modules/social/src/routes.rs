@@ -5,6 +5,7 @@
 //! whom it follows, who follows it, and how many. An account id in a path
 //! names the other end of one of the caller's own follows.
 
+use axum::extract::rejection::PathRejection;
 use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::middleware::map_response;
@@ -111,9 +112,23 @@ fn malformed(detail: &'static str) -> Failure {
     Failure::refuse(Code::Malformed, detail)
 }
 
+/// The account parameter of a path, as axum extracted it or failed to.
+///
+/// A handler takes it as a `Result`, so that the extraction itself never
+/// refuses a request. A parameter that axum cannot extract, such as one
+/// that is not UTF-8 once its percent escapes are decoded, then reaches
+/// [`path_account`] and gets the module's `malformed`. That happens in the
+/// handler, after the signature check, as for any other malformed id. So a
+/// request without a valid signature gets the same 401 whatever its path.
+type AccountPath = Result<Path<String>, PathRejection>;
+
 /// The account id of a path: exactly 32 lowercase hex digits.
-fn path_account(text: &str) -> Result<AccountId, Failure> {
-    text::parse_account(text).ok_or_else(|| malformed("An account id is 32 lowercase hex digits."))
+fn path_account(path: AccountPath) -> Result<AccountId, Failure> {
+    let refused = || malformed("An account id is 32 lowercase hex digits.");
+    let Ok(Path(text)) = path else {
+        return Err(refused());
+    };
+    text::parse_account(&text).ok_or_else(refused)
 }
 
 /// The query of a request, checked to have no name but `allowed`, and
@@ -301,10 +316,10 @@ async fn list(
 async fn put_following(
     State(state): State<AppState>,
     Extension(shared): Extension<Shared>,
-    Path(account): Path<String>,
+    account: AccountPath,
     signed: SignedRequest,
 ) -> Result<Response, Failure> {
-    let followee = path_account(&account)?;
+    let followee = path_account(account)?;
     no_query(&signed)?;
     let follower = signed.caller().account();
     if follower == followee {
@@ -367,10 +382,10 @@ async fn put_following(
 async fn delete_following(
     State(state): State<AppState>,
     Extension(shared): Extension<Shared>,
-    Path(account): Path<String>,
+    account: AccountPath,
     signed: SignedRequest,
 ) -> Result<StatusCode, Failure> {
-    let followee = path_account(&account)?;
+    let followee = path_account(account)?;
     no_query(&signed)?;
     let follower = signed.caller().account();
     store::unfollow(state.pool(), &follower, &followee, &shared.env).await?;
@@ -412,10 +427,10 @@ async fn delete_following(
 )]
 async fn get_following(
     State(state): State<AppState>,
-    Path(account): Path<String>,
+    account: AccountPath,
     signed: SignedRequest,
 ) -> Result<Json<FollowView>, Failure> {
-    let followee = path_account(&account)?;
+    let followee = path_account(account)?;
     no_query(&signed)?;
     let follower = signed.caller().account();
     let following = store::follows(state.pool(), &follower, &followee).await?;
@@ -563,10 +578,10 @@ async fn list_followers(
 async fn delete_follower(
     State(state): State<AppState>,
     Extension(shared): Extension<Shared>,
-    Path(account): Path<String>,
+    account: AccountPath,
     signed: SignedRequest,
 ) -> Result<StatusCode, Failure> {
-    let follower = path_account(&account)?;
+    let follower = path_account(account)?;
     no_query(&signed)?;
     let followee = signed.caller().account();
     store::remove_follower(state.pool(), &followee, &follower, &shared.env).await?;

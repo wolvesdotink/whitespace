@@ -170,3 +170,38 @@ async fn errors_from_outside_the_module_are_not_stored(pool: PgPool) {
     reply.assert_problem(StatusCode::PAYLOAD_TOO_LARGE);
     assert_eq!(reply.header("cache-control"), "no-store");
 }
+
+/// A path parameter that axum cannot extract, here one that is not UTF-8
+/// once its percent escapes are decoded, gets the module's `malformed`,
+/// and only after the signature check: an unsigned request or a refused
+/// signature gets the same 401 as on any other path.
+#[sqlx::test(migrations = false)]
+async fn a_path_that_is_not_utf8_is_malformed_after_the_signature_check(pool: PgPool) {
+    let setup = Setup::start(pool).await;
+    let quill = setup.device().await;
+    let moss = setup.device().await;
+    for (method, prefix) in [
+        ("PUT", "/social/following"),
+        ("DELETE", "/social/following"),
+        ("GET", "/social/following"),
+        ("DELETE", "/social/followers"),
+    ] {
+        for bad in ["%FF", "%C3%28", &format!("{}%FF", "a".repeat(30))] {
+            let target = format!("{prefix}/{bad}");
+            let reply = setup.call(&quill, method, &target).await;
+            assert_refused(&reply, StatusCode::BAD_REQUEST, "malformed");
+            assert_eq!(reply.header("cache-control"), "no-store");
+            let reply = setup
+                .send(request(method, &target, String::new(), None))
+                .await;
+            assert_refused(&reply, StatusCode::UNAUTHORIZED, "missing_signature");
+            let signature = setup.sign(&moss, quill.account, method, &target, "");
+            let reply = setup
+                .send(request(method, &target, String::new(), Some(&signature)))
+                .await;
+            assert_refused(&reply, StatusCode::UNAUTHORIZED, "wrong_signer");
+        }
+    }
+    let reply = setup.call(&quill, "GET", "/social/me").await;
+    assert_eq!(reply.json()["following_count"], 0);
+}

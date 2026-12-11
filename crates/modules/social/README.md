@@ -96,7 +96,7 @@ The module subscribes to nothing yet. See "Accounts that do not exist".
 - `tests/privacy.rs`: the two-world test of every route, and that reads store nothing.
 - `tests/outbox.rs`: one event per change, none for a request that changes nothing or is refused.
 - `src/tests/concurrency.rs`: the limit under concurrent follows, opposite follows and removals without deadlock, counts equal to rows after a concurrent mix, and an event that commits with its change or not at all.
-- `bins/ws-api/tests/social.rs`: the routes with real signatures, including the signed query.
+- `bins/ws-api/tests/social.rs`: the routes with real signatures, including the signed query and a path that is not UTF-8, which gets `malformed` only after the signature check.
 
 ## Not here yet
 
