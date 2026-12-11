@@ -3917,10 +3917,13 @@ dependencies = [
 name = "ws-protocol"
 version = "0.1.0"
 dependencies = [
+ "icu_properties",
  "proptest",
  "serde",
  "serde_json",
  "thiserror",
+ "unicode-normalization",
+ "unicode-segmentation",
  "ws-crypto",
 ]
 

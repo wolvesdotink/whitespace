@@ -230,18 +230,38 @@ pub(crate) fn normalize_extensions(mut list: Vec<Extension>) -> Result<Vec<Exten
 }
 
 pub(crate) fn read_extensions(r: &mut Reader<'_>) -> Result<Vec<Extension>, Error> {
+    let (list, critical) = read_extension_list(r, true)?;
+    debug_assert!(!critical, "strict reading stops at a critical extension");
+    Ok(list)
+}
+
+/// Reads an extension list that may hold critical extensions this version
+/// does not know, as a block of a post may. Returns the list and whether it
+/// holds such an extension. Every other rule is that of
+/// [`read_extensions`].
+pub(crate) fn read_block_extensions(r: &mut Reader<'_>) -> Result<(Vec<Extension>, bool), Error> {
+    read_extension_list(r, false)
+}
+
+/// Reads an extension list. With `strict`, an unknown critical extension is
+/// an error. Without it, it is kept and reported.
+fn read_extension_list(r: &mut Reader<'_>, strict: bool) -> Result<(Vec<Extension>, bool), Error> {
     let count = usize::from(r.u8()?);
     if count > MAX_EXTENSIONS {
         return Err(Error::OverLimit);
     }
     let mut list: Vec<Extension> = Vec::with_capacity(count);
+    let mut critical = false;
     for _ in 0..count {
         let kind = r.u16()?;
         if list.last().is_some_and(|previous| previous.kind >= kind) {
             return Err(Error::Malformed);
         }
         if is_critical(kind) {
-            return Err(Error::UnknownCriticalExtension);
+            if strict {
+                return Err(Error::UnknownCriticalExtension);
+            }
+            critical = true;
         }
         let len = usize::from(r.u16()?);
         if len > MAX_EXTENSION_LEN {
@@ -252,7 +272,7 @@ pub(crate) fn read_extensions(r: &mut Reader<'_>) -> Result<Vec<Extension>, Erro
             value: r.bytes(len)?.into(),
         });
     }
-    Ok(list)
+    Ok((list, critical))
 }
 
 pub(crate) fn write_extensions(list: &[Extension], w: &mut Writer) -> Result<(), Error> {

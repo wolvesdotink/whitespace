@@ -13,9 +13,10 @@
 //! | 42 + `P`  | rest   | signature in the `ws-crypto` encoding   |
 //!
 //! The signature covers bytes `0 .. 42 + P`, with the signing context of the
-//! structure type. Storage structures (`docs/protocol/storage.md`) and
-//! identity structures (`docs/protocol/identity.md`) share this layout and
-//! differ in their type codes and contexts. Verifiers check the signature over the bytes they
+//! structure type. Storage structures (`docs/protocol/storage.md`),
+//! identity structures (`docs/protocol/identity.md`) and posts
+//! (`docs/protocol/posts.md`) share this layout and differ in their type
+//! codes and contexts. Verifiers check the signature over the bytes they
 //! received and only then parse the payload, so no structure is ever
 //! re-encoded before verification.
 
@@ -38,8 +39,8 @@ pub const ENVELOPE_VERSION: u8 = 1;
 /// Length of the envelope header before the payload, in bytes.
 pub const ENVELOPE_HEADER_LEN: usize = 42;
 
-/// The signature parameter set of every storage structure and of every
-/// identity structure a device key signs. Structures that an account root
+/// The signature parameter set of every storage structure, of every
+/// identity structure a device key signs, and of posts. Structures that an account root
 /// key signs use ML-DSA-87, see [`StructureType::signature_algorithm`].
 pub const SIGNATURE_ALGORITHM: SignatureAlgorithm = SignatureAlgorithm::MlDsa65;
 
@@ -70,6 +71,8 @@ pub enum StructureType {
     DeviceRevocation,
     /// A sign-out, signed by the device key it revokes. Code 18.
     SignOut,
+    /// A post, signed by a creator device key. Code 32.
+    Post,
 }
 
 impl StructureType {
@@ -83,6 +86,7 @@ impl StructureType {
             Self::DeviceCertificate => 16,
             Self::DeviceRevocation => 17,
             Self::SignOut => 18,
+            Self::Post => 32,
         }
     }
 
@@ -100,6 +104,7 @@ impl StructureType {
                 SigningContext::new(b"whitespace/identity/v1/device-revocation")
             }
             Self::SignOut => SigningContext::new(b"whitespace/identity/v1/sign-out"),
+            Self::Post => SigningContext::new(b"whitespace/posts/v1/post"),
         }
     }
 
@@ -115,7 +120,8 @@ impl StructureType {
             | Self::UploadGrant
             | Self::Derivation
             | Self::Lease
-            | Self::SignOut => SIGNATURE_ALGORITHM,
+            | Self::SignOut
+            | Self::Post => SIGNATURE_ALGORITHM,
         }
     }
 }
@@ -138,9 +144,9 @@ pub(crate) trait Codec: Sized {
 }
 
 /// A structure that travels in a signed envelope: [`Manifest`],
-/// [`UploadGrant`], [`Derivation`], [`Lease`], or one of the identity structures
-/// [`DeviceCertificate`], [`DeviceRevocation`] and [`SignOut`]. Other crates
-/// cannot implement it.
+/// [`UploadGrant`], [`Derivation`], [`Lease`], one of the identity structures
+/// [`DeviceCertificate`], [`DeviceRevocation`] and [`SignOut`], or a
+/// [`Post`]. Other crates cannot implement it.
 ///
 /// The trait gives no access to the payload codec, so a generic function
 /// cannot read the contents of an envelope it has not verified:
@@ -160,6 +166,7 @@ pub(crate) trait Codec: Sized {
 /// [`DeviceCertificate`]: crate::identity::DeviceCertificate
 /// [`DeviceRevocation`]: crate::identity::DeviceRevocation
 /// [`SignOut`]: crate::identity::SignOut
+/// [`Post`]: crate::post::Post
 pub trait Structure: private::Sealed {
     /// The structure type in the envelope header.
     const STRUCTURE_TYPE: StructureType;
