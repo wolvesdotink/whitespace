@@ -57,7 +57,7 @@ A post goes through these steps.
 2. For each file, the app asks the hub for an upload grant. The hub signs a grant that names the exact content id, size and media type, the target storage provider and a short validity period.
 3. The app uploads the bytes straight to the provider, with the grant. The provider checks the grant before it accepts bytes and checks the hash after it has received them.
 4. The app signs a media manifest with the creator's device key. The manifest lists each object by content id, size, media type and role, and where to fetch it. The app sends the manifest to the hub.
-5. The hub fetches the originals, checks them against the manifest, scans them, and makes derived objects such as resized images and HLS video segments. It signs a derivation for each original, which lists the derived objects and binds them to the manifest.
+5. The hub fetches every object the manifest lists, checks each against the manifest and scans it. Only then does it publish the manifest. It makes derived objects such as resized images and HLS video segments, and signs a derivation for each original, which lists the derived objects and binds them to the manifest.
 6. A viewer's app gets the post, the manifest and the derivations from the hub. It checks each signature, fetches the objects it needs from storage providers, and checks every object against its content id before it uses a single byte.
 
 The hub also stores a blurhash, a dominant colour and a small preview for each post, so the feed works when a provider is slow or offline. Those are hub data, outside this protocol, except that a preview MAY be listed as an object in a manifest or derivation.
@@ -110,7 +110,7 @@ This section states what each kind of attacker can and cannot do when every part
 It cannot:
 
 - serve altered bytes without detection. The viewer computes BLAKE3 over what it received and compares it with the signed content id.
-- accept an upload the hub did not authorise and have it appear in a post. The hub only lists objects whose bytes it fetched and checked.
+- get bytes shown to viewers that the hub has not checked. Viewers display only objects listed in a manifest the hub published or in a verified hub-signed derivation of one (section 11). Before it publishes a manifest, the hub fetches every object the manifest lists, whatever its role, checks it against its content id and size, and scans it (section 8). That fetch proves that a provider serves exactly those bytes. It does not prove that an upload grant authorised them.
 - use a grant at another provider, or to upload other bytes. Each grant names one provider, one content id and one size.
 - forge a manifest, a derivation or a grant.
 
@@ -121,6 +121,7 @@ It can:
 - see the IP address of every viewer and uploader, the time of each request, and which content ids each address fetched. Content ids are listed in manifests, so a provider that can read the posts can tell which post a viewer looked at.
 - keep serving an object after the creator deleted the post or the hub delisted it, to anyone who knows its content id.
 - refuse grants, or accept uploads and then lose them.
+- store and serve bytes that no grant authorised. A creator can list them in a manifest. They reach viewers only after the hub has fetched, checked and scanned them like any other object.
 
 ### A malicious hub
 
@@ -151,7 +152,7 @@ It can:
 - see which objects each address fetches, and the contents of public media, unless the transport hides them. Media is public in this version.
 - block, delay or drop any message, and replay old manifests and derivations to a viewer.
 - record traffic now and read it later if the transport encryption is broken later. For public media that reveals who looked at what.
-- race a legitimate upload with a stolen grant. The provider stores the same bytes once.
+- race a legitimate upload with a stolen grant. The provider accepts one upload per grant id, and both uploads carry the same bytes, so the race changes nothing that is stored.
 
 ### What this design does not protect
 
@@ -423,7 +424,17 @@ What a viewer may conclude from a valid manifest: the holder of that device key 
 
 The manifest id is the content id of the whole envelope, signature included. Derivations use it to refer to the manifest. Signing the same manifest twice gives two different envelopes and two manifest ids, because hedged signatures differ. The hub keeps the exact envelope it published.
 
-A creator SHOULD list every original. A creator MAY also list objects it made on its own device, such as a preview or renditions. The hub MUST NOT publish a manifest before it has fetched every original the manifest lists from at least one of its locations and verified it by section 5.3, and scanned it.
+A creator SHOULD list every original. A creator MAY also list objects it made on its own device, such as a preview or renditions.
+
+The publish gate. The hub MUST NOT publish a manifest before it has done all of the following for every object entry the manifest lists, whatever its role, including a role it does not know:
+
+1. Fetched the object from one of its locations, or, for an entry with no locations, from the source it will name to viewers.
+2. Verified it by section 5.3 against the entry's content id and size.
+3. Scanned it.
+
+If any object fails one of these steps, the hub MUST NOT publish the manifest. A preview or rendition that the creator made is checked like an original. The fetch proves that a provider serves exactly the bytes the entry names. It does not prove that an upload grant authorised them, see section 4.
+
+A viewer MUST NOT display an object unless it is listed in a manifest the hub published, or in a derivation of such a manifest that the viewer verified by section 9. See section 11.
 
 ## 9. Derivation
 
@@ -479,7 +490,31 @@ One derivation covers one original. A post with three photos has up to three der
 
 ### 9.3 HLS
 
-The hub SHOULD name segments and variant playlists inside an HLS playlist by their content id in text form, so a player can map each URI to a derivation entry. A viewer MUST verify each playlist and each segment by section 5.3 before it hands the bytes to the player, and MUST NOT play a segment that no verified derivation lists.
+A video reaches viewers as HLS playlists and segments, each an object in a derivation. A playlist names other resources by URI, and a player fetches whatever a playlist names. So a viewer checks every URI in a playlist before the player sees the playlist.
+
+One derivation per playback. A viewer plays a video from one verified manifest M and one original S that M lists. For that playback it uses exactly one derivation D that it verified by section 9.2 against M and whose source is S. Every playlist and segment of the playback MUST resolve to an entry of D. An entry of another derivation does not count, even one of the same manifest. If the hub serves more than one derivation for M and S, the viewer picks one and uses no other for that playback.
+
+URIs. The hub MUST write every URI in a playlist as the text form of a content id (section 5.1), with no scheme, host, path, query or fragment. A viewer resolves such a URI only to the entry of D with that content id.
+
+Tags that carry URIs. In HLS, URIs appear on the URI line of a media segment, on the URI line after `EXT-X-STREAM-INF`, and in the `URI` attribute of `EXT-X-MAP`, `EXT-X-MEDIA`, `EXT-X-I-FRAME-STREAM-INF`, `EXT-X-KEY`, `EXT-X-SESSION-KEY`, `EXT-X-SESSION-DATA`, `EXT-X-PART`, `EXT-X-PRELOAD-HINT` and `EXT-X-RENDITION-REPORT`. `EXT-X-CONTENT-STEERING` carries one in `SERVER-URI`, `EXT-X-DATERANGE` can carry them in client attributes, and `EXT-X-DEFINE` can build them from variables. Later HLS revisions may add more. Version 1 allows only these:
+
+| Playlist     | Where the URI is                            | The entry it names must have          |
+|--------------|---------------------------------------------|---------------------------------------|
+| multivariant | the URI line after `EXT-X-STREAM-INF`       | role HLS playlist, media type 19      |
+| multivariant | `URI` of `EXT-X-MEDIA`                      | role HLS playlist, media type 19      |
+| multivariant | `URI` of `EXT-X-I-FRAME-STREAM-INF`         | role HLS playlist, media type 19      |
+| media        | a media segment URI line                    | role HLS segment, media type 16 or 18 |
+| media        | `URI` of `EXT-X-MAP`                        | role HLS segment, media type 16       |
+
+Tags without URIs that a viewer accepts: `EXTM3U`, `EXT-X-VERSION`, `EXT-X-INDEPENDENT-SEGMENTS`, `EXT-X-START`, `EXT-X-TARGETDURATION`, `EXT-X-MEDIA-SEQUENCE`, `EXT-X-DISCONTINUITY-SEQUENCE`, `EXT-X-PLAYLIST-TYPE`, `EXT-X-ENDLIST`, `EXT-X-I-FRAMES-ONLY`, `EXTINF`, `EXT-X-BYTERANGE`, `EXT-X-DISCONTINUITY`, `EXT-X-PROGRAM-DATE-TIME`, `EXT-X-GAP` and `EXT-X-BITRATE`. Media is public in this version, so nothing is encrypted: `EXT-X-KEY` and `EXT-X-SESSION-KEY` are accepted only with `METHOD=NONE` and no `URI`.
+
+Before it hands a playlist to the player, the viewer MUST:
+
+1. Verify the playlist by section 5.3 against an entry of D with role HLS playlist and media type 19.
+2. Reject the playlist if any line that starts with `#EXT` is a tag the two lists above do not allow. This rejects every other tag that carries a URI, known or unknown.
+3. Reject the playlist if any URI is not the text form of a content id, names no entry of D, or names an entry whose role and media type differ from the table.
+
+A rejected playlist is not played at all. The viewer applies the same checks to each playlist a multivariant playlist names, before the player gets it, and verifies each segment by section 5.3 before the player gets its bytes. The player MUST get every playlist and segment through these checks, for example through a local resource loader, and never fetch from the network itself.
 
 ## 10. Upload grant
 
@@ -539,19 +574,35 @@ The hub SHOULD issue grants valid for 15 minutes or less. The 3600-second limit 
 
 ### 10.3 What a provider does
 
-Before it accepts the first byte of an upload, a provider MUST:
+A provider keeps a grant record for each grant id it has reserved. A record is either reserved or completed, and holds the grant's expires at.
+
+Before it accepts the first byte of an upload, a provider MUST, in this order:
 
 1. Verify the grant envelope by section 6.2, with the hub grant key from the directory, and the checks of section 10.2.
-2. Check that it has not completed an upload under this grant id. Grant ids of completed uploads MUST be kept until the grant's expires at plus 300 seconds have passed by the provider's clock.
-3. Check that no other upload under the same grant id is in progress.
-4. If the transport states the length of the upload in advance, check that it equals the grant's size.
-5. If the provider holds the hub's delist list, check that the content id is not on it.
+2. If the transport states the length of the upload in advance, check that it equals the grant's size.
+3. If the provider holds the hub's delist list, check that the content id is not on it.
+4. Reserve the grant id. In one atomic step, the provider creates a reserved record for the grant id if no record for it exists. If a record exists, reserved or completed, it refuses the upload. The check and the creation MUST be one atomic operation, such as an insert under a unique key, so that two uploads under one grant id can never both pass.
 
-While receiving, it MUST stop and discard the upload as soon as it has received more bytes than the grant's size.
+While receiving, it MUST stop and discard the upload as soon as it has received more bytes than the grant's size. It MUST NOT serve the received bytes before they are verified.
 
-After receiving, it MUST verify the bytes by section 5.3 against the grant's content id and size. If that fails, it MUST discard the bytes and MUST NOT serve them. If it succeeds, it stores the object under its content id with the grant's media type, records the grant id as used, and serves the object from then on. If the provider already holds the object, it MAY skip storing it again, and still records the grant id.
+When the transfer ends, it MUST verify the bytes by section 5.3 against the grant's content id and size. If that fails, or the transfer ends early, it discards the bytes and deletes the reserved record. The grant then stays usable until it expires, so the app can retry.
 
-An upload that ends without success leaves the grant usable until it expires, so the app can retry.
+If the bytes verify, the provider MUST take these steps in this order, and make each one durable before the next:
+
+1. Mark the record completed.
+2. Make the object servable under its content id, with the media type that the rule below gives. If it already holds the object, it discards the new bytes instead of storing them again.
+3. Report success to the uploader.
+
+A provider can crash between any two steps. On restart, before it accepts uploads, it MUST:
+
+- Delete every reserved record and any bytes received under it. No object was made servable under such a grant, so the app can retry with the same grant.
+- For every completed record whose object it does not serve yet: if it still holds the received bytes, verify them again by section 5.3 and make them servable, otherwise discard them. The record stays completed.
+
+Because the record is completed before the object is servable, no grant id lets through a second upload, whatever the point of the crash. The cost: a crash after step 1 and before step 3 can lose one upload. The app got no success report, asks for a new grant and uploads again.
+
+A provider MUST keep each record until the grant's expires at plus 300 seconds have passed by its own clock. The only exception is a reserved record deleted after a failed upload or on restart, as above. Once that time has passed, section 10.2 rejects the grant as expired, so the record is no longer needed.
+
+Media type. The signed object entry in a manifest or derivation is the only authority for an object's media type, see section 11. What a provider serves with an object is a hint for other software and never decides how a viewer decodes it. A provider stores one media type per content id: the media type of the grant whose upload first made the object servable. A provider MUST NOT change the stored media type of an object it holds. A later grant for the same content id with another media type is handled like any other grant: the upload succeeds, the record is completed, and the object and its stored media type stay unchanged. So every provider follows the same rule, and no grant holder can change what viewers of another manifest receive.
 
 The account and device key fields let a provider account for storage and audit uploads. The HTTP API document may require the upload request to be signed by that device key. The format does not depend on it: because the grant binds exact bytes, a grant that leaks lets nobody upload anything new.
 
@@ -559,11 +610,12 @@ The account and device key fields let a provider account for storage and audit u
 
 A viewer that wants to display an object:
 
-1. Gets the manifest envelope from the hub, looks up the signer key id in the directory, checks that the key is a device key of the manifest's account, and verifies the manifest by section 8.
+1. Gets the manifest envelope of a published post from the hub, looks up the signer key id in the directory, checks that the key is a device key of the manifest's account, and verifies the manifest by section 8.
 2. For derived objects, gets the derivation envelopes from the hub and verifies each one by section 9 with the hub media key and the verified manifest.
-3. Skips objects with an unknown role or media type.
-4. Fetches the object from one of its locations, or from a source the hub names, and verifies it by section 5.3. On failure it tries the next source.
-5. Uses the bytes only after verification succeeds.
+3. Takes the object only from an entry of the manifest verified in step 1 or of a derivation verified in step 2. It MUST NOT display any other object, whatever a provider, a link or a playlist offers. For HLS, section 9.3 narrows this to one derivation per playback.
+4. Skips objects with an unknown role or media type.
+5. Fetches the object from one of its locations, or from a source the hub names, and verifies it by section 5.3. On failure it tries the next source.
+6. Uses the bytes only after verification succeeds, and decodes them as the media type of the signed entry. It MUST ignore any media type that a provider sends with the bytes, such as an HTTP `Content-Type`.
 
 A viewer MUST NOT display an object that the hub has marked as delisted, see section 16.
 
@@ -605,7 +657,7 @@ Implementations MUST compute these bounds without overflow: a sum that would exc
 
 Clocks SHOULD be kept in sync, for example with NTP. Effects of a wrong clock:
 
-- A provider whose clock is behind accepts grants longer than intended. It still accepts each grant only once, because it keeps used grant ids until expiry by its own clock. A grant only ever lets through bytes the hub approved, so the harm is small.
+- A provider whose clock is behind accepts grants longer than intended. It still accepts each grant only once, because it keeps each grant record until expires at plus 300 seconds by its own clock. A grant only ever lets through bytes the hub approved, so the harm is small.
 - A provider whose clock is ahead rejects valid grants. The app asks for a new grant and fails again until the clock is fixed.
 - A viewer whose clock is more than 300 seconds behind rejects new manifests and derivations until real time catches up. The app SHOULD warn the user when its clock differs much from the time in the hub's responses.
 - A viewer whose clock is ahead sees no effect: manifests and derivations do not expire.

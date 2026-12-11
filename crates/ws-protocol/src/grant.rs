@@ -41,7 +41,10 @@ pub struct UploadGrantFields {
     pub object: ContentId,
     /// The exact size of the bytes.
     pub size: u64,
-    /// The media type the provider stores and serves the object as.
+    /// The media type the provider stores the object with, if it does not
+    /// hold the object yet. A provider never changes the stored media type
+    /// of an object it holds. Viewers decode by the signed object entry,
+    /// never by what a provider serves.
     pub media_type: MediaType,
     /// When the hub issued the grant. The grant is valid from then on.
     pub issued_at: UnixTime,
@@ -218,9 +221,12 @@ impl Signed<UploadGrant> {
     ///
     /// The grant is valid while `issued_at - skew <= now < expires_at +
     /// skew`, with the skew [`MAX_CLOCK_SKEW_SECS`]. Replay protection needs
-    /// state and is the caller's job: a provider must remember the
-    /// [`GrantId`] of each completed upload until the grant expires, and
-    /// refuse it again.
+    /// state and is the caller's job. Before it accepts the first byte, a
+    /// provider must reserve the [`GrantId`] in one atomic step that fails
+    /// if a record for it already exists, and keep that record until
+    /// `expires_at` plus [`MAX_CLOCK_SKEW_SECS`] by its own clock. After
+    /// that, this method rejects the grant as expired. Section 10.3 of the
+    /// specification gives the order of steps and what to do after a crash.
     ///
     /// # Errors
     ///
