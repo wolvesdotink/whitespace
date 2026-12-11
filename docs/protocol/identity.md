@@ -197,12 +197,13 @@ The canonical form starts with its own magic, ASCII `wsrq`. An envelope starts w
 | 2 | upload grant | hub grant key | ML-DSA-65 | `whitespace/storage/v1/upload-grant` |
 | 3 | derivation | hub media key | ML-DSA-65 | `whitespace/storage/v1/derivation` |
 | 4 | lease | hub grant key | ML-DSA-65 | `whitespace/storage/v1/lease` |
+| 5 | delist page | hub grant key | ML-DSA-65 | `whitespace/storage/v1/delist-page` |
 | 16 | device certificate | root key | ML-DSA-87 | `whitespace/identity/v1/device-certificate` |
 | 17 | device revocation | root key | ML-DSA-87 | `whitespace/identity/v1/device-revocation` |
 | 18 | sign-out | device key | ML-DSA-65 | `whitespace/identity/v1/sign-out` |
 | none | signed request | device key | ML-DSA-65 | `whitespace/identity/v1/api-request` |
 
-Codes 1 to 4 are defined in the storage protocol. Codes 16 to 31 are for identity structures, and 19 is reserved as section 6 says. No other protocol may use a context string that starts with `whitespace/identity/`.
+Codes 1 to 5 are defined in the storage protocol. Codes 16 to 31 are for identity structures, and 19 is reserved as section 6 says. No other protocol may use a context string that starts with `whitespace/identity/`.
 
 A device key signs four kinds of message: manifests, sign-outs, requests, and later messaging key certificates. Each has its own context, and each envelope type its own type code, so no signature of one kind verifies as another.
 
