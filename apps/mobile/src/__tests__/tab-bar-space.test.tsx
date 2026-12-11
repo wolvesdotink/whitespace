@@ -39,7 +39,7 @@ const layout = (height: number) =>
   });
 
 describe("useTabBarSpace", () => {
-  it("clears the bar's least height from the first render, before it measures", async () => {
+  it("reserves the fallback bar's height from the first render, before it measures", async () => {
     await renderProbe();
     expect(space()).toBe(TAB_BAR_MIN_CLEARANCE + mockBottomInset);
   });

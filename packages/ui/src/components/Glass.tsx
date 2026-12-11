@@ -99,7 +99,9 @@ export function useLiquidGlass(): boolean {
  * reports the setting, and stays `null` if the lookup fails. A change event
  * wins over a lookup that resolves after it, because the event is newer.
  * Only iOS has the setting, and only the glass needs it, so other platforms
- * and devices without glass skip the subscription and stay `null`.
+ * and devices without glass skip the subscription and stay `null`. When the
+ * subscription ends, the value is forgotten: the setting can change while
+ * nothing listens, so a new subscription starts from unknown.
  */
 function useReducedTransparency(enabled: boolean): boolean | null {
   const [reduced, setReduced] = useState<boolean | null>(null);
@@ -124,6 +126,7 @@ function useReducedTransparency(enabled: boolean): boolean | null {
     return () => {
       live = false;
       subscription.remove();
+      setReduced(null);
     };
   }, [enabled]);
   return reduced;

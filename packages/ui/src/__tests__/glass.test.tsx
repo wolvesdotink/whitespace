@@ -1,5 +1,6 @@
 import { act, screen } from "@testing-library/react-native";
 import { isGlassEffectAPIAvailable, isLiquidGlassAvailable } from "expo-glass-effect";
+import { useState } from "react";
 import { AccessibilityInfo, Platform } from "react-native";
 import { Glass, liquidGlassAvailable } from "../components/Glass";
 import { Text } from "../components/Text";
@@ -43,6 +44,20 @@ const show = (scheme: "light" | "dark" = "light") =>
     </Glass>,
     { scheme },
   );
+
+/** Renders the host below again, as a parent that re-renders would. */
+let rerender: () => void = () => {};
+
+/** A parent of `Glass` that a test can render again without remounting it. */
+function Host() {
+  const [, bump] = useState(0);
+  rerender = () => bump((n) => n + 1);
+  return (
+    <Glass testID="glass">
+      <Text testID="label">Label</Text>
+    </Glass>
+  );
+}
 
 /** Liquid Glass has a tint and a glass style. The fallback has neither. */
 const isGlass = () => {
@@ -190,6 +205,24 @@ describe("Glass", () => {
     it("keeps the fallback when the lookup fails", async () => {
       const lookup = deferLookup();
       await show();
+      await lookup.reject();
+      expect(isGlass()).toBe(false);
+    });
+
+    it("forgets the setting while glass is unavailable, so an old answer cannot bring glass back", async () => {
+      await renderWithTheme(<Host />);
+      expect(isGlass()).toBe(true);
+
+      liquid.mockReturnValue(false);
+      await act(async () => rerender());
+      expect(isGlass()).toBe(false);
+
+      // The setting may have changed while nothing listened. Glass comes
+      // back only after a new answer, and not at all without one.
+      const lookup = deferLookup();
+      liquid.mockReturnValue(true);
+      await act(async () => rerender());
+      expect(isGlass()).toBe(false);
       await lookup.reject();
       expect(isGlass()).toBe(false);
     });

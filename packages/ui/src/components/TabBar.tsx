@@ -14,12 +14,13 @@ const CAPSULE_PADDING: SpaceName = "xs";
 const GAP_BELOW: SpaceName = "sm";
 
 /**
- * The least height the tab bar covers above the bottom safe area: one touch
- * target, the capsule's padding and the fallback's edge above and below, and
- * the gap under it. It comes from the same tokens the bar lays itself out
- * with. Liquid Glass has no edge, so there the bar covers 2 pt less, and the
- * extra space is harmless. Screens use this, plus the bottom inset, until
- * the bar reports a larger measured height.
+ * The height the fallback tab bar covers above the bottom safe area: one
+ * touch target, the capsule's padding and the fallback's edge above and
+ * below, and the gap under it. It comes from the same tokens the bar lays
+ * itself out with. Liquid Glass has no edge, so there the bar covers 2 pt
+ * less, and the extra space is harmless. Screens reserve this, plus the
+ * bottom inset, from the first render, and a larger measured height takes
+ * over.
  */
 export const TAB_BAR_MIN_CLEARANCE =
   touch.min + 2 * space[CAPSULE_PADDING] + 2 * borderWidth.thin + space[GAP_BELOW];

@@ -64,6 +64,19 @@ const visiblePanels = () =>
   Array.from(document.querySelectorAll('[role="tabpanel"]')).filter((panel) => !hidden(panel));
 
 /**
+ * Whether a browser leaves `element` out of the focus order because it or an
+ * ancestor is inert, hidden or not rendered. `aria-hidden` does not do that:
+ * a browser still moves focus to an element it hides from screen readers.
+ */
+function unfocusable(element: Element) {
+  for (let node: Element | null = element; node !== null; node = node.parentElement) {
+    if (node.hasAttribute("inert") || node.hasAttribute("hidden")) return true;
+    if (getComputedStyle(node).display === "none") return true;
+  }
+  return false;
+}
+
+/**
  * Presses Tab as a browser would: focus moves to the next element in the
  * sequential focus order, which is document order for elements with a
  * tabindex of 0 or that take focus by themselves. jsdom does not move focus
@@ -75,7 +88,7 @@ function pressTab(): HTMLElement | null {
   const focusable = Array.from(
     document.querySelectorAll<HTMLElement>("[tabindex], a[href], button, input, select, textarea"),
   ).filter((element) => {
-    if (element.tabIndex < 0 || hidden(element)) return false;
+    if (element.tabIndex < 0 || unfocusable(element)) return false;
     return !(element as HTMLButtonElement).disabled;
   });
   const active = document.activeElement;
@@ -88,6 +101,8 @@ function pressTab(): HTMLElement | null {
   );
   if (next === undefined) return null;
   next.focus();
+  // The element must really take focus, or the stand-in said too much.
+  expect(document.activeElement).toBe(next);
   return next;
 }
 
