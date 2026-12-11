@@ -2,7 +2,9 @@
 //! `docs/protocol/storage-http.md`.
 //!
 //! The signed structures travel as they are: a grant in the
-//! `Whitespace-Grant` header of an upload, a lease inside a lease batch.
+//! `Whitespace-Grant` header of an upload, a lease inside a lease batch,
+//! and a [`DelistPage`](crate::DelistPage) envelope as the whole body of
+//! the hub's answer to a provider.
 //! This module holds what the HTTP binding adds around them. None of it
 //! is signed, and section 4 of the HTTP document says what a network
 //! attacker can do with each.
@@ -13,8 +15,6 @@
 //!   lease: an acknowledgement or a refusal with a [`ProblemCode`].
 //! - [`ProviderDescription`]: what a provider says about itself: the
 //!   protocol versions it speaks and its limits.
-//! - [`DelistPage`]: one page of the content ids the hub delisted for a
-//!   provider.
 //! - [`encode_grant_header`] and [`decode_grant_header`]: the grant
 //!   envelope in the `Whitespace-Grant` header.
 //!
@@ -26,13 +26,11 @@
 //! read a body.
 
 mod code;
-mod delist;
 mod description;
 mod grant_header;
 mod lease_batch;
 
 pub use code::ProblemCode;
-pub use delist::{DELIST_PAGE_VERSION, DelistPage};
 pub use description::{DESCRIPTION_VERSION, ProviderDescription};
 pub use grant_header::{GRANT_HEADER, decode_grant_header, encode_grant_header};
 pub use lease_batch::{

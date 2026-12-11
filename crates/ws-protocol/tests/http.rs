@@ -8,12 +8,12 @@ use support::*;
 use ws_protocol::{
     ContentId, Error, Extension, LeaseAcknowledgement, ObjectState, SignedLease, VerifiedLease,
     http::{
-        DelistPage, LeaseBatch, LeaseBatchAnswer, LeaseResult, ProblemCode, ProviderDescription,
+        LeaseBatch, LeaseBatchAnswer, LeaseResult, ProblemCode, ProviderDescription,
         decode_grant_header, encode_grant_header,
     },
     limits::{
-        MAX_ACKNOWLEDGEMENT_LEN, MAX_DELIST_PAGE, MAX_ENVELOPE_LEN, MAX_LEASE_BATCH,
-        MAX_LEASE_BATCH_LEN, MAX_OBJECT_SIZE,
+        MAX_ACKNOWLEDGEMENT_LEN, MAX_ENVELOPE_LEN, MAX_GRANT_HEADER_ENVELOPE_LEN,
+        MAX_GRANT_HEADER_LEN, MAX_LEASE_BATCH, MAX_LEASE_BATCH_LEN, MAX_OBJECT_SIZE,
     },
 };
 
@@ -124,6 +124,56 @@ fn lease_batch_rejections_in_order() {
     );
 }
 
+/// Section 6.1: every body of a lease batch request has exactly one
+/// outcome. The byte cap comes before parsing, the parser's codes come
+/// next, and the advertised maximum comes after a successful parse.
+#[test]
+fn lease_batch_request_body_has_one_outcome() {
+    let code = |c: &str| ProblemCode::new(c).unwrap();
+    let three = LeaseBatch::new(vec![vec![1], vec![2], vec![3]]).unwrap();
+    let bytes = three.to_bytes().unwrap();
+    // Within the advertised maximum, the batch.
+    assert_eq!(LeaseBatch::from_request_body(&bytes, 3), Ok(three.clone()));
+    assert_eq!(LeaseBatch::from_request_body(&bytes, 16), Ok(three));
+    // A valid batch above the advertised maximum: too_large.
+    assert_eq!(
+        LeaseBatch::from_request_body(&bytes, 2),
+        Err(code("too_large"))
+    );
+    // A count of 17 is a framing error, whatever the provider advertises.
+    for max in [1, 16] {
+        assert_eq!(
+            LeaseBatch::from_request_body(&[1, 0, 17], max),
+            Err(code("over_limit"))
+        );
+    }
+    // Other framing errors keep their parser codes.
+    assert_eq!(
+        LeaseBatch::from_request_body(&[1, 0, 0, 0], 16),
+        Err(code("malformed"))
+    );
+    assert_eq!(
+        LeaseBatch::from_request_body(&[2, 0, 1, 0, 0, 0, 1, 9, 0], 16),
+        Err(code("unknown_version"))
+    );
+    // A body above the byte cap: too_large, before parsing. The same
+    // bytes alone parse to another error, so the order is visible.
+    let mut over = vec![1, 0, 17];
+    over.resize(MAX_LEASE_BATCH_LEN + 1, 0);
+    assert_eq!(LeaseBatch::from_bytes(&over), Err(Error::OverLimit));
+    assert_eq!(
+        LeaseBatch::from_request_body(&over, 16),
+        Err(code("too_large"))
+    );
+    // A body of exactly the cap is parsed.
+    let mut at_cap = vec![1, 0, 17];
+    at_cap.resize(MAX_LEASE_BATCH_LEN, 0);
+    assert_eq!(
+        LeaseBatch::from_request_body(&at_cap, 16),
+        Err(code("over_limit"))
+    );
+}
+
 // Lease batch answers.
 
 fn answer_for(a: &SignedLease) -> (LeaseBatch, LeaseBatchAnswer) {
@@ -212,7 +262,22 @@ fn lease_batch_answer_rejections_in_order() {
         (vec![2, 0, 1, 2, 1, b'a', 0], Error::UnknownVersion),
         (vec![1, 0, 0, 0], Error::Malformed),
         (vec![1, 0, 17], Error::OverLimit),
-        (vec![1, 0, 1, 3], Error::Malformed),
+        // Tag 3 in front of a complete, valid refusal and in front of a
+        // complete, valid acknowledgement: only the tag check can refuse
+        // these.
+        (vec![1, 0, 1, 3, 1, b'a', 0], Error::Malformed),
+        (
+            {
+                let mut bytes = with_ack(ack.len() as u16, &ack);
+                bytes[3] = 3;
+                bytes
+            },
+            Error::Malformed,
+        ),
+        // An acknowledgement length of 0. Without the explicit check the
+        // acknowledgement parser refuses the empty bytes with the same
+        // code, so this case verifies the observable rejection, not which
+        // of the two checks gives it.
         (with_ack(0, &[]), Error::Malformed),
         (with_ack(over, &[]), Error::OverLimit),
         (with_ack(ack.len() as u16, &bad_state), Error::Malformed),
@@ -327,95 +392,6 @@ fn provider_description_rejections_in_order() {
     assert!(ProviderDescription::from_bytes(&tail(1, 1, &[0])).is_ok());
 }
 
-// Delist pages.
-
-fn ids(n: usize) -> Vec<ContentId> {
-    (0..n)
-        .map(|i| ContentId::of(&(i as u64).to_be_bytes()))
-        .collect()
-}
-
-#[test]
-fn delist_page_round_trips() {
-    let page = DelistPage::new(42, true, ids(3))
-        .unwrap()
-        .with_extensions(vec![extension()])
-        .unwrap();
-    let bytes = page.to_bytes().unwrap();
-    let parsed = DelistPage::from_bytes(&bytes).unwrap();
-    assert_eq!(parsed, page);
-    assert_eq!(parsed.to_bytes().unwrap(), bytes);
-    assert_eq!(parsed.next(), 42);
-    assert!(parsed.more());
-    assert_eq!(parsed.content_ids(), ids(3));
-    let last = DelistPage::new(42, false, vec![]).unwrap();
-    assert_eq!(
-        DelistPage::from_bytes(&last.to_bytes().unwrap()).unwrap(),
-        last
-    );
-}
-
-#[test]
-fn delist_page_constructor_limits() {
-    assert_eq!(
-        DelistPage::new(1, false, ids(MAX_DELIST_PAGE + 1)),
-        Err(Error::OverLimit)
-    );
-    assert!(DelistPage::new(1, false, ids(MAX_DELIST_PAGE)).is_ok());
-    assert_eq!(DelistPage::new(1, true, vec![]), Err(Error::Malformed));
-    let twice = vec![ids(1)[0], ids(1)[0]];
-    assert_eq!(DelistPage::new(1, false, twice), Err(Error::Malformed));
-}
-
-#[test]
-fn delist_page_cursor_moves_on() {
-    let page = DelistPage::new(10, false, ids(1)).unwrap();
-    assert_eq!(page.check_after(9), Ok(()));
-    assert_eq!(page.check_after(10), Err(Error::Malformed));
-    assert_eq!(page.check_after(11), Err(Error::Malformed));
-    let empty = DelistPage::new(10, false, vec![]).unwrap();
-    assert_eq!(empty.check_after(10), Ok(()));
-    assert_eq!(empty.check_after(11), Err(Error::Malformed));
-}
-
-#[test]
-fn delist_page_rejections_in_order() {
-    let page = |more: u8, count: u16, rest: &[u8]| {
-        let mut bytes = vec![1];
-        bytes.extend_from_slice(&5u64.to_be_bytes());
-        bytes.push(more);
-        bytes.extend_from_slice(&count.to_be_bytes());
-        bytes.extend_from_slice(rest);
-        bytes
-    };
-    let id = ids(1)[0].to_bytes();
-    let mut other_algorithm = id;
-    other_algorithm[0] = 2;
-    let mut wrong_version = page(0, 0, &[0]);
-    wrong_version[0] = 0;
-    let twice = [id, id].concat();
-    let cases: Vec<(Vec<u8>, Error)> = vec![
-        (vec![], Error::Malformed),
-        (wrong_version, Error::UnknownVersion),
-        (page(2, 0, &[0]), Error::Malformed),
-        (page(0, 1025, &[]), Error::OverLimit),
-        (page(1, 0, &[0]), Error::Malformed),
-        (page(0, 1, &other_algorithm), Error::UnsupportedAlgorithm),
-        (page(0, 2, &twice), Error::Malformed),
-        (page(0, 1, &id[..32]), Error::Malformed),
-        (
-            page(0, 0, &[1, 0, 2, 0, 0]),
-            Error::UnknownCriticalExtension,
-        ),
-        (page(0, 0, &[]), Error::Malformed),
-        (page(0, 0, &[0, 0]), Error::Malformed),
-    ];
-    for (bytes, error) in cases {
-        assert_eq!(DelistPage::from_bytes(&bytes), Err(error), "{bytes:?}");
-    }
-    assert!(DelistPage::from_bytes(&page(0, 0, &[0])).is_ok());
-}
-
 // The grant header.
 
 #[test]
@@ -428,6 +404,23 @@ fn grant_header_carries_a_grant() {
     assert!(ws_protocol::SignedGrant::from_bytes(&bytes).is_ok());
 }
 
+/// Section 5.2: the largest header value carries the largest grant
+/// envelope, and its field line fits 8000 bytes.
+#[test]
+fn largest_grant_header_fits_one_header_line() {
+    assert_eq!(MAX_GRANT_HEADER_LEN, 7680);
+    assert_eq!(MAX_GRANT_HEADER_ENVELOPE_LEN, 5760);
+    let value = encode_grant_header(&vec![0; MAX_GRANT_HEADER_ENVELOPE_LEN]).unwrap();
+    let field_line = format!("Whitespace-Grant: {value}\r\n");
+    assert_eq!(field_line.len(), 7700);
+    assert!(field_line.len() <= 8000);
+    // A grant without extensions leaves room for two extensions with the
+    // largest values: 2057 bytes of extension list in 2252.
+    let grant = simple_grant().sign(&key("hub-grant")).unwrap();
+    assert_eq!(grant.as_bytes().len(), 3509);
+    assert!(grant.as_bytes().len() - 1 + (1 + 2 * (4 + 1024)) <= MAX_GRANT_HEADER_ENVELOPE_LEN);
+}
+
 // Properties.
 
 proptest! {
@@ -436,7 +429,6 @@ proptest! {
         let _ = LeaseBatch::from_bytes(&bytes);
         let _ = LeaseBatchAnswer::from_bytes(&bytes);
         let _ = ProviderDescription::from_bytes(&bytes);
-        let _ = DelistPage::from_bytes(&bytes);
         let _ = ProblemCode::new(&String::from_utf8_lossy(&bytes));
     }
 
@@ -459,14 +451,6 @@ proptest! {
         let batch = LeaseBatch::new(leases).unwrap();
         let bytes = batch.to_bytes().unwrap();
         prop_assert_eq!(LeaseBatch::from_bytes(&bytes).unwrap(), batch);
-    }
-
-    #[test]
-    fn delist_page_round_trips_any_page(next in any::<u64>(), n in 0usize..50, more in any::<bool>()) {
-        let more = more && n > 0;
-        let page = DelistPage::new(next, more, ids(n)).unwrap();
-        let bytes = page.to_bytes().unwrap();
-        prop_assert_eq!(DelistPage::from_bytes(&bytes).unwrap(), page);
     }
 
     #[test]
@@ -502,11 +486,4 @@ fn every_truncation_is_refused() {
     check(description().to_bytes().unwrap(), &|b| {
         ProviderDescription::from_bytes(b).is_ok()
     });
-    check(
-        DelistPage::new(3, true, ids(2))
-            .unwrap()
-            .to_bytes()
-            .unwrap(),
-        &|b| DelistPage::from_bytes(b).is_ok(),
-    );
 }

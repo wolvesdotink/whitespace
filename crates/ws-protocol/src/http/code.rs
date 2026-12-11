@@ -48,6 +48,12 @@ impl ProblemCode {
         Ok(Self(text.into()))
     }
 
+    /// `too_large`: a body above a limit of the provider, section 9 of
+    /// the HTTP document.
+    pub fn too_large() -> Self {
+        Self("too_large".into())
+    }
+
     /// The code.
     pub fn as_str(&self) -> &str {
         &self.0

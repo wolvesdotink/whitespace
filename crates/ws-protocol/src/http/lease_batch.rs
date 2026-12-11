@@ -5,7 +5,7 @@ use crate::{
     ContentId, Error, LeaseAcknowledgement,
     codec::{Reader, Writer, narrow},
     http::ProblemCode,
-    limits::{MAX_ACKNOWLEDGEMENT_LEN, MAX_ENVELOPE_LEN, MAX_LEASE_BATCH},
+    limits::{MAX_ACKNOWLEDGEMENT_LEN, MAX_ENVELOPE_LEN, MAX_LEASE_BATCH, MAX_LEASE_BATCH_LEN},
     object::{Extension, normalize_extensions, read_extensions, write_extensions},
 };
 
@@ -69,7 +69,40 @@ impl LeaseBatch {
         Ok(self)
     }
 
-    /// Parses a batch.
+    /// What a provider answers to the body of a lease batch request,
+    /// section 6.1 of `docs/protocol/storage-http.md`: the batch, or the
+    /// one problem code the request gets.
+    ///
+    /// In this order: a body longer than [`MAX_LEASE_BATCH_LEN`] gives
+    /// `too_large` without being parsed, a body that [`from_bytes`]
+    /// refuses gives that error's code, and a batch with more leases than
+    /// `max_lease_batch`, the provider's advertised maximum, gives
+    /// `too_large`. So a count of 17 is always `over_limit`, whatever the
+    /// provider advertises, and every body has exactly one outcome.
+    ///
+    /// A provider enforces the byte cap while it reads the body, and calls
+    /// this with what it read, or with a body one byte longer than the cap
+    /// if the body did not end there.
+    ///
+    /// # Errors
+    ///
+    /// The problem code, as above.
+    ///
+    /// [`from_bytes`]: Self::from_bytes
+    pub fn from_request_body(body: &[u8], max_lease_batch: u16) -> Result<Self, ProblemCode> {
+        if body.len() > MAX_LEASE_BATCH_LEN {
+            return Err(ProblemCode::too_large());
+        }
+        let batch = Self::from_bytes(body).map_err(ProblemCode::from)?;
+        if batch.leases.len() > usize::from(max_lease_batch) {
+            return Err(ProblemCode::too_large());
+        }
+        Ok(batch)
+    }
+
+    /// Parses a batch. It does not check the length of the whole body:
+    /// [`from_request_body`](Self::from_request_body) does, before it
+    /// calls this.
     ///
     /// # Errors
     ///

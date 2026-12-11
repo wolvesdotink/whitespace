@@ -111,13 +111,21 @@ pub const MAX_PROBLEM_CODE_LEN: usize = 32;
 /// Most protocol versions a provider description lists.
 pub const MAX_PROTOCOL_VERSIONS: usize = 8;
 
-/// Most content ids on one page of a delist list.
+/// Most content ids on one delist page. The largest page, with the
+/// largest extension list, has a payload of 42077 bytes, far below
+/// [`MAX_PAYLOAD_LEN`].
 pub const MAX_DELIST_PAGE: usize = 1024;
+
+/// How old a delist page may be, by its issued at, before the clock skew,
+/// in seconds: ten minutes, two poll intervals of the HTTP binding.
+pub const MAX_DELIST_PAGE_AGE_SECS: u64 = 600;
 
 /// Longest value of the `Whitespace-Grant` header, in characters. It
 /// carries a grant envelope of at most [`MAX_GRANT_HEADER_ENVELOPE_LEN`]
-/// bytes.
-pub const MAX_GRANT_HEADER_LEN: usize = 8192;
+/// bytes, and its field line, with the name, the separator and the line
+/// end, is 7700 bytes: below the 8 KiB that common servers allow for one
+/// header line by default.
+pub const MAX_GRANT_HEADER_LEN: usize = 7680;
 
 /// Largest grant envelope that fits the `Whitespace-Grant` header, in
 /// bytes: three bytes for every four characters.
