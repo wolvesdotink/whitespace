@@ -1,0 +1,49 @@
+//! Every limit the specification sets, in one place.
+//!
+//! Parsers check each limit as soon as they read the value it applies to,
+//! so hostile input is rejected before it costs memory. Constructors check
+//! the same limits, so whatever this crate encodes, it also parses.
+
+/// Largest envelope in bytes: 528 KiB.
+pub const MAX_ENVELOPE_LEN: usize = 540_672;
+
+/// Largest payload inside an envelope in bytes: 512 KiB.
+pub const MAX_PAYLOAD_LEN: usize = 524_288;
+
+/// Most objects in one media manifest.
+pub const MAX_MANIFEST_OBJECTS: usize = 64;
+
+/// Most objects in one derivation. A ten-minute video in three renditions
+/// with six-second HLS segments needs about 300.
+pub const MAX_DERIVED_OBJECTS: usize = 2048;
+
+/// Most locations listed for one object.
+pub const MAX_LOCATIONS: usize = 4;
+
+/// Most extensions on one structure or one object.
+pub const MAX_EXTENSIONS: usize = 8;
+
+/// Largest extension value in bytes.
+pub const MAX_EXTENSION_LEN: usize = 1024;
+
+/// Largest object of any role in bytes: 4 GiB. Originals and objects of
+/// unknown roles may be this large.
+pub const MAX_OBJECT_SIZE: u64 = 4 * 1024 * 1024 * 1024;
+
+/// Largest rendition in bytes: 1 GiB.
+pub const MAX_RENDITION_SIZE: u64 = 1024 * 1024 * 1024;
+
+/// Largest preview in bytes: 64 KiB.
+pub const MAX_PREVIEW_SIZE: u64 = 64 * 1024;
+
+/// Largest HLS playlist in bytes: 1 MiB.
+pub const MAX_HLS_PLAYLIST_SIZE: u64 = 1024 * 1024;
+
+/// Largest HLS segment in bytes: 32 MiB.
+pub const MAX_HLS_SEGMENT_SIZE: u64 = 32 * 1024 * 1024;
+
+/// Longest validity of an upload grant in seconds: one hour.
+pub const MAX_GRANT_LIFETIME_SECS: u64 = 3600;
+
+/// Clock skew every time check allows, in seconds: five minutes.
+pub const MAX_CLOCK_SKEW_SECS: u64 = 300;

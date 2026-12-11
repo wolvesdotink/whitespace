@@ -1,7 +1,10 @@
 //! The base every Whitespace backend module builds on.
 //!
 //! - [`Module`] and [`ModuleRegistry`]: a feature is a type that implements
-//!   `Module`. The registry checks names, mounts routes and runs migrations.
+//!   `Module`. The registry checks names, mounts routes with their OpenAPI
+//!   description and runs migrations.
+//! - [`Problem`]: the RFC 9457 problem details body that every HTTP error
+//!   response uses.
 //! - [`migrate`](crate::migrate()): each module owns the Postgres schema
 //!   named after it and migrates it independently of the others.
 //! - [`Event`], [`publish`] and [`Dispatcher`]: a transactional outbox.
@@ -50,6 +53,7 @@ mod event;
 mod migrate;
 mod module;
 mod name;
+mod problem;
 
 pub use dispatch::{Backoff, Delivery, Dispatcher, DispatcherConfig, HandlerError, Subscription};
 pub use error::Error;
@@ -57,6 +61,7 @@ pub use event::{Event, EventEnvelope, publish};
 pub use migrate::{Migration, migrate};
 pub use module::{AppState, Module, ModuleRegistry};
 pub use name::{validate_handler_name, validate_module_name, validate_topic};
+pub use problem::{PROBLEM_JSON, Problem};
 
 /// Re-exported so modules can name the cancellation type that
 /// [`Dispatcher::run`] takes without adding the dependency themselves.
