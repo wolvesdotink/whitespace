@@ -1,0 +1,24 @@
+# Local development services. Start with `docker compose up -d`.
+#
+# The credentials are for local development only. The port is bound to
+# localhost so nothing outside this machine can reach the database.
+services:
+  postgres:
+    # Keep the image in step with the service container in .github/workflows/ci.yml.
+    image: postgres:19.0-alpine@sha256:5ff02674c0b20dbb699e58729e56619dec69c9f3f691f303b629c0326f552c89
+    environment:
+      POSTGRES_USER: whitespace
+      POSTGRES_PASSWORD: whitespace
+      POSTGRES_DB: whitespace
+    ports:
+      - "127.0.0.1:54320:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U whitespace -d whitespace"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+volumes:
+  postgres-data:

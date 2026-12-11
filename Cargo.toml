@@ -15,3 +15,24 @@ unsafe_code = "forbid"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
+
+[workspace.dependencies]
+axum = { version = "0.8.9", default-features = false }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.11.3"
+# No TLS feature: TLS needs a crypto backend we have not chosen yet, see docs/PLAN.md.
+sqlx = { version = "0.9.1", default-features = false, features = [
+    "json",
+    "postgres",
+    "runtime-tokio",
+    "time",
+    "uuid",
+] }
+thiserror = "2.0.21"
+time = "0.3.55"
+tokio = "1.54.1"
+tokio-util = "0.7.20"
+tower = { version = "0.5.3", default-features = false }
+tracing = "0.1.44"
+uuid = { version = "1.29.3", features = ["serde", "v7"] }

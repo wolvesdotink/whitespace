@@ -19,6 +19,24 @@ jobs:
   rust:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    services:
+      postgres:
+        # Keep the image in step with compose.yaml.
+        image: postgres:19.0-alpine@sha256:5ff02674c0b20dbb699e58729e56619dec69c9f3f691f303b629c0326f552c89
+        env:
+          POSTGRES_USER: whitespace
+          POSTGRES_PASSWORD: whitespace
+          POSTGRES_DB: whitespace
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U whitespace -d whitespace"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      # The integration tests create one database per test on this server.
+      DATABASE_URL: postgres://whitespace:whitespace@localhost:5432/whitespace
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
