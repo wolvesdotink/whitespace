@@ -2,6 +2,10 @@
 //! cases, and properties checked against a reference written apart from
 //! the code.
 
+use icu_properties::props::{
+    BidiControl, DefaultIgnorableCodePoint, GeneralCategory, GeneralCategoryGroup, WhiteSpace,
+};
+use icu_properties::{CodePointMapData, CodePointSetData};
 use proptest::prelude::*;
 use unicode_normalization::is_nfc;
 use ws_profiles::Code;
@@ -168,6 +172,27 @@ const SUBDIVISION_FLAG: &str = "\u{1F3F4}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{
 const FLAG: &str = "\u{1F1E9}\u{1F1EA}";
 /// An Arabic word, right to left.
 const ARABIC: &str = "\u{0645}\u{0631}\u{062D}\u{0628}\u{0627}";
+/// A Hebrew name, right to left.
+const HEBREW: &str = "\u{05D3}\u{05E0}\u{05D4}";
+/// A Persian word with a zero width non-joiner inside: the joining letter
+/// U+06CC before it, the dual-joining U+062E after it.
+const PERSIAN: &str = "\u{0645}\u{06CC}\u{200C}\u{062E}\u{0648}\u{0627}\u{0647}\u{0645}";
+/// A Devanagari conjunct with a zero width joiner after the virama.
+const DEVANAGARI_ZWJ: &str = "\u{0915}\u{094D}\u{200D}\u{0937}";
+/// A Devanagari conjunct with a zero width non-joiner after the virama.
+const DEVANAGARI_ZWNJ: &str = "\u{0915}\u{094D}\u{200C}\u{0937}";
+/// A rainbow flag: a white flag, an emoji presentation selector, a zero
+/// width joiner and a rainbow.
+const RAINBOW_FLAG: &str = "\u{1F3F3}\u{FE0F}\u{200D}\u{1F308}";
+/// A red heart with an emoji presentation selector.
+const HEART: &str = "\u{2764}\u{FE0F}";
+/// A smiling face with a text presentation selector.
+const SMILE_TEXT: &str = "\u{263A}\u{FE0E}";
+/// A keycap: a digit, an emoji presentation selector and the enclosing
+/// keycap.
+const KEYCAP: &str = "1\u{FE0F}\u{20E3}";
+/// A woman with red hair: a person, a zero width joiner, a hair component.
+const RED_HAIR: &str = "\u{1F469}\u{200D}\u{1F9B0}";
 
 fn name(input: &str) -> Result<String, Option<(Field, Code)>> {
     DisplayName::parse(input)
@@ -229,28 +254,31 @@ fn decomposed_names_are_stored_composed() {
 #[test]
 fn right_to_left_names() {
     assert_eq!(name(ARABIC), Ok(ARABIC.to_owned()));
-    // Bidirectional marks are allowed.
-    let marked = format!("{ARABIC}\u{200F} 7");
-    assert_eq!(name(&marked), Ok(marked.clone()));
-    assert_eq!(name("\u{200E}abc"), Ok("\u{200E}abc".to_owned()));
-    assert_eq!(name("\u{061C}abc"), Ok("\u{061C}abc".to_owned()));
-    // Overrides, embeddings and isolates are not.
+    assert_eq!(name(HEBREW), Ok(HEBREW.to_owned()));
+    let mixed = format!("{ARABIC} 7 {HEBREW}");
+    assert_eq!(name(&mixed), Ok(mixed.clone()));
+    // Every bidirectional control is refused, the marks among them.
     for control in [
-        '\u{202A}', '\u{202B}', '\u{202C}', '\u{202D}', '\u{202E}', '\u{2066}', '\u{2067}',
-        '\u{2068}', '\u{2069}',
+        '\u{061C}', '\u{200E}', '\u{200F}', '\u{202A}', '\u{202B}', '\u{202C}', '\u{202D}',
+        '\u{202E}', '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}',
     ] {
         assert!(is_bidi_control(control));
-        let input = format!("abc{control}def");
-        assert_eq!(
-            name_refused(&input),
-            Some(Code::InvalidCharacters),
-            "{control:?}"
-        );
-        assert_eq!(
-            Bio::parse(&input).err().map(|e| e.code()),
-            Some(Code::InvalidCharacters),
-            "{control:?}"
-        );
+        for input in [
+            format!("{control}{ARABIC}"),
+            format!("{ARABIC}{control} 7"),
+            format!("abc{control}"),
+        ] {
+            assert_eq!(
+                name_refused(&input),
+                Some(Code::InvalidCharacters),
+                "{input:?}"
+            );
+            assert_eq!(
+                Bio::parse(&input).err().map(|e| e.code()),
+                Some(Code::InvalidCharacters),
+                "{input:?}"
+            );
+        }
     }
 }
 
@@ -259,11 +287,10 @@ fn display_name_table() {
     let ok = [
         ("Quill Fern", "Quill Fern"),
         ("  Quill Fern  ", "Quill Fern"),
-        ("\u{3000}Quill\u{3000}", "Quill"),
         ("Q", "Q"),
         ("\u{1F33F}", "\u{1F33F}"),
-        ("a\u{200D}b", "a\u{200D}b"),
-        ("Quill\u{00A0}Fern", "Quill\u{00A0}Fern"),
+        ("7", "7"),
+        ("?", "?"),
     ];
     for (input, stored) in ok {
         assert_eq!(name(input), Ok(stored.to_owned()), "{input:?}");
@@ -271,7 +298,6 @@ fn display_name_table() {
     let bad = [
         ("", Code::TooShort),
         ("   ", Code::TooShort),
-        ("\u{3000}\t ", Code::TooShort),
         ("Quill\nFern", Code::InvalidCharacters),
         ("Quill\rFern", Code::InvalidCharacters),
         ("Quill\r\nFern", Code::InvalidCharacters),
@@ -283,9 +309,265 @@ fn display_name_table() {
         ("Quill\u{001B}Fern", Code::InvalidCharacters),
         ("Quill\u{007F}Fern", Code::InvalidCharacters),
         ("Quill\u{009B}Fern", Code::InvalidCharacters),
+        ("Quill\u{00A0}Fern", Code::InvalidCharacters),
+        ("\u{3000}Quill\u{3000}", Code::InvalidCharacters),
+        ("a\u{200D}b", Code::InvalidCharacters),
+        ("Qu\u{200B}ill", Code::InvalidCharacters),
     ];
     for (input, expected) in bad {
         assert_eq!(name_refused(input), Some(expected), "{input:?}");
+    }
+}
+
+#[test]
+fn forbidden_characters_at_the_edges_are_refused_not_trimmed() {
+    // Only plain spaces are trimmed. Any other character at an edge is
+    // checked like one in the middle.
+    for input in [
+        "\nQuill",
+        "Quill\n",
+        "\tQuill",
+        "Quill\t",
+        "\u{2028}Quill",
+        "Quill\u{2029}",
+        "\rQuill",
+        "Quill\u{0085}",
+        "\u{000B}Quill",
+        "Quill\u{000C}",
+        "\u{00A0}Quill",
+        "Quill\u{3000}",
+        " \tQuill ",
+    ] {
+        assert_eq!(
+            name_refused(input),
+            Some(Code::InvalidCharacters),
+            "{input:?}"
+        );
+    }
+    // The same characters inside the name.
+    for input in ["Qu\nill", "Qu\till", "Qu\u{2028}ill"] {
+        assert_eq!(
+            name_refused(input),
+            Some(Code::InvalidCharacters),
+            "{input:?}"
+        );
+    }
+    // A bio trims spaces and line breaks, but no tab or other separator.
+    assert_eq!(bio("\n Quill \n"), Ok(Some("Quill".to_owned())));
+    for input in [
+        "\tQuill",
+        "Quill\t",
+        "\u{2028}Quill",
+        "Quill\u{2029}",
+        "\u{00A0}Quill",
+    ] {
+        assert_eq!(bio(input), Err(Code::InvalidCharacters), "{input:?}");
+    }
+}
+
+/// Characters a display name and a bio refuse in plain text, named by the
+/// rules: the bidirectional controls, white space other than the space,
+/// controls, default-ignorable characters and the blanks.
+const NAMED_REFUSALS: &[char] = &[
+    // Bidi_Control.
+    '\u{061C}',
+    '\u{200E}',
+    '\u{200F}',
+    '\u{202A}',
+    '\u{202B}',
+    '\u{202C}',
+    '\u{202D}',
+    '\u{202E}',
+    '\u{2066}',
+    '\u{2067}',
+    '\u{2068}',
+    '\u{2069}',
+    // White_Space other than U+0020 and LF.
+    '\u{0009}',
+    '\u{000B}',
+    '\u{000C}',
+    '\u{000D}',
+    '\u{0085}',
+    '\u{00A0}',
+    '\u{1680}',
+    '\u{2000}',
+    '\u{2007}',
+    '\u{200A}',
+    '\u{2028}',
+    '\u{2029}',
+    '\u{202F}',
+    '\u{205F}',
+    '\u{3000}',
+    // Controls.
+    '\u{0000}',
+    '\u{001B}',
+    '\u{007F}',
+    '\u{009B}',
+    // Default_Ignorable_Code_Point and other format characters.
+    '\u{00AD}',
+    '\u{034F}',
+    '\u{115F}',
+    '\u{1160}',
+    '\u{17B4}',
+    '\u{17B5}',
+    '\u{180B}',
+    '\u{180E}',
+    '\u{200B}',
+    '\u{200C}',
+    '\u{200D}',
+    '\u{2060}',
+    '\u{2061}',
+    '\u{2064}',
+    '\u{3164}',
+    '\u{FE00}',
+    '\u{FE0E}',
+    '\u{FE0F}',
+    '\u{FEFF}',
+    '\u{FFA0}',
+    '\u{FFF9}',
+    '\u{FFFB}',
+    '\u{1BCA0}',
+    '\u{1D173}',
+    '\u{E0001}',
+    '\u{E0020}',
+    '\u{E0061}',
+    '\u{E007F}',
+    '\u{E0100}',
+    '\u{E01EF}',
+    // Blanks that no property above covers.
+    '\u{2800}',
+];
+
+/// Asserts that `c` is refused at the start, in the middle and at the end
+/// of a display name and of a bio. A bio turns CR into LF, so a CR passes
+/// there.
+#[track_caller]
+fn assert_refused_everywhere(c: char) {
+    for input in [
+        format!("{c}Quill"),
+        format!("Qu{c}ill"),
+        format!("Quill{c}"),
+    ] {
+        assert_eq!(
+            name_refused(&input),
+            Some(Code::InvalidCharacters),
+            "U+{:04X} in {input:?}",
+            u32::from(c)
+        );
+        if c != '\r' {
+            assert_eq!(
+                bio(&input),
+                Err(Code::InvalidCharacters),
+                "U+{:04X} in {input:?}",
+                u32::from(c)
+            );
+        }
+    }
+}
+
+#[test]
+fn each_named_character_is_refused_at_the_start_middle_and_end() {
+    for &c in NAMED_REFUSALS {
+        assert_refused_everywhere(c);
+    }
+}
+
+#[test]
+fn every_character_of_the_refused_properties_is_refused_in_plain_text() {
+    let set = |c| {
+        CodePointSetData::new::<BidiControl>().contains(c)
+            || CodePointSetData::new::<DefaultIgnorableCodePoint>().contains(c)
+            || (CodePointSetData::new::<WhiteSpace>().contains(c)
+                && !matches!(c, ' ' | '\n' | '\r'))
+            || CodePointMapData::<GeneralCategory>::new().get(c) == GeneralCategory::Control
+                && !matches!(c, '\n' | '\r')
+    };
+    let mut checked = 0;
+    for c in ('\0'..=char::MAX).filter(|&c| set(c)) {
+        assert_refused_everywhere(c);
+        checked += 1;
+    }
+    assert!(checked > 4000, "{checked}");
+}
+
+#[test]
+fn names_of_invisible_characters_alone_are_too_short() {
+    for input in [
+        "\u{0301}",
+        "\u{0301}\u{0302}",
+        " \u{0301} ",
+        "\u{064B}",
+        "\u{20E3}",
+        "\u{0600}",
+    ] {
+        assert_eq!(name_refused(input), Some(Code::TooShort), "{input:?}");
+    }
+    // Joiners, variation selectors, fillers and blanks alone are refused
+    // as characters.
+    for input in [
+        "\u{200D}",
+        "\u{200C}",
+        "\u{200B}",
+        "\u{FE0F}",
+        "\u{2060}",
+        "\u{3164}",
+        "\u{115F}\u{1160}",
+        "\u{2800}",
+        "\u{00AD}",
+        "\u{200D}\u{200D}",
+    ] {
+        assert_eq!(
+            name_refused(input),
+            Some(Code::InvalidCharacters),
+            "{input:?}"
+        );
+    }
+}
+
+#[test]
+fn scripts_and_emoji_that_need_invisible_characters_pass() {
+    for input in [
+        FAMILY,
+        KISS,
+        RAINBOW_FLAG,
+        RED_HAIR,
+        HEART,
+        SMILE_TEXT,
+        KEYCAP,
+        FLAG,
+        SUBDIVISION_FLAG,
+        PERSIAN,
+        DEVANAGARI_ZWJ,
+        DEVANAGARI_ZWNJ,
+        ARABIC,
+        HEBREW,
+    ] {
+        assert_eq!(name(input), Ok(input.to_owned()), "{input:?}");
+        assert_eq!(bio(input), Ok(Some(input.to_owned())), "{input:?}");
+        let framed = format!("Quill {input} Fern");
+        assert_eq!(name(&framed), Ok(framed.clone()), "{framed:?}");
+    }
+    // A decomposed accented name passes, composed.
+    assert_eq!(name("Ve\u{0301}lmor"), Ok("V\u{00E9}lmor".to_owned()));
+    // The same invisible characters out of their context are refused:
+    // a joiner between letters, a selector after a letter, a non-joiner
+    // between Latin letters, a tag run without its cancel tag.
+    for input in [
+        "Quill\u{200D}Fern",
+        "Quill\u{FE0F}",
+        "Quill\u{200C}Fern",
+        "\u{1F469}\u{200D}",
+        "\u{200D}\u{1F469}",
+        "\u{1F3F4}\u{E0067}\u{E0062}",
+        "Quill\u{E0067}\u{E007F}",
+        "\u{E007F}",
+        "\u{0645}\u{200C}",
+    ] {
+        assert_eq!(
+            name_refused(input),
+            Some(Code::InvalidCharacters),
+            "{input:?}"
+        );
     }
 }
 
@@ -315,7 +597,8 @@ fn one_cluster_holds_at_most_16_code_points() {
     );
     // A tag sequence of 16 code points is one cluster and fits.
     let tags: String = std::iter::once('\u{1F3F4}')
-        .chain(('\u{E0061}'..='\u{E007A}').take(15))
+        .chain(('\u{E0061}'..='\u{E007A}').take(14))
+        .chain(['\u{E007F}'])
         .collect();
     assert_eq!(grapheme_len(&tags), 1);
     assert!(name(&tags).is_ok());
@@ -335,7 +618,8 @@ fn bio(input: &str) -> Result<Option<String>, Code> {
 #[test]
 fn bio_table() {
     assert_eq!(bio(""), Ok(None));
-    assert_eq!(bio(" \n\t\r\n "), Ok(None));
+    assert_eq!(bio(" \n\r\n "), Ok(None));
+    assert_eq!(bio(" \n\t\r\n "), Err(Code::InvalidCharacters));
     assert_eq!(bio("Hello"), Ok(Some("Hello".to_owned())));
     assert_eq!(bio("\nHello\n"), Ok(Some("Hello".to_owned())));
     assert_eq!(bio("a\r\nb\rc\nd"), Ok(Some("a\nb\nc\nd".to_owned())));
@@ -385,6 +669,24 @@ fn bios_at_the_grapheme_limit() {
 
 // Properties of normalisation.
 
+/// A letter, number, punctuation or symbol, by its general category: the
+/// visible-character rule, written apart from the code.
+fn visible_by_category(c: char) -> bool {
+    let category = CodePointMapData::<GeneralCategory>::new().get(c);
+    [
+        GeneralCategoryGroup::Letter,
+        GeneralCategoryGroup::Number,
+        GeneralCategoryGroup::Punctuation,
+        GeneralCategoryGroup::Symbol,
+    ]
+    .iter()
+    .any(|group| group.contains(category))
+        && !matches!(
+            c,
+            '\u{3164}' | '\u{FFA0}' | '\u{115F}' | '\u{1160}' | '\u{2800}'
+        )
+}
+
 /// Text with the shapes that matter: letters, marks, emoji parts, white
 /// space, controls, line breaks and bidirectional controls.
 fn texty() -> impl Strategy<Value = String> {
@@ -396,7 +698,16 @@ fn texty() -> impl Strategy<Value = String> {
         1 => proptest::char::range('\u{1100}', '\u{11FF}'),
         1 => proptest::char::range('\u{1F300}', '\u{1F9FF}'),
         1 => Just('\u{200D}'),
+        1 => Just('\u{200C}'),
+        1 => Just('\u{200B}'),
         1 => Just('\u{FE0F}'),
+        1 => Just('\u{094D}'),
+        1 => Just('\u{3164}'),
+        1 => Just('\u{2800}'),
+        1 => Just('\u{E0067}'),
+        1 => Just('\u{1F3F4}'),
+        1 => Just('\u{061C}'),
+        1 => Just('\u{200E}'),
         1 => Just('\n'),
         1 => Just('\r'),
         1 => Just('\t'),
@@ -423,6 +734,10 @@ proptest! {
                     c.is_control() || is_bidi_control(c) || matches!(c, '\u{2028}' | '\u{2029}')
                 };
                 prop_assert!(!text.chars().any(forbidden));
+                // The Unicode data itself, apart from the code.
+                prop_assert!(!text.chars().any(|c| CodePointSetData::new::<BidiControl>().contains(c)));
+                prop_assert!(!text.chars().any(|c| c != ' ' && CodePointSetData::new::<WhiteSpace>().contains(c)));
+                prop_assert!(text.chars().any(visible_by_category), "{:?}", text);
                 let again = DisplayName::parse(text)
                     .map_err(|e| TestCaseError::fail(format!("{e:?}")))?;
                 prop_assert_eq!(again.as_str(), text);
@@ -456,7 +771,7 @@ proptest! {
     }
 
     #[test]
-    fn valid_names_round_trip(words in proptest::collection::vec("[A-Za-z\u{00C0}-\u{00FF}\u{0600}-\u{0620}]{1,8}", 1..6)) {
+    fn valid_names_round_trip(words in proptest::collection::vec("[A-Za-z\u{00C0}-\u{00FF}\u{0621}-\u{064A}]{1,8}", 1..6)) {
         let input = words.join(" ");
         prop_assume!(grapheme_len(&input) <= DISPLAY_NAME_MAX);
         let parsed = DisplayName::parse(&input).map_err(|e| TestCaseError::fail(format!("{e:?}")))?;

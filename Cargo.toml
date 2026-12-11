@@ -26,6 +26,9 @@ blake3 = { version = "1.8.9", default-features = false, features = ["std", "pure
 chacha20poly1305 = { version = "0.11.0", default-features = false, features = ["alloc", "zeroize"] }
 futures-util = { version = "0.3.34", default-features = false }
 getrandom = "0.4.4"
+# Display names and bios: Unicode properties for the character rules. Already
+# in the tree through url and idna, so it adds no crate.
+icu_properties = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
 libcrux-ml-dsa = { version = "0.0.13", default-features = false, features = ["mldsa65", "mldsa87"] }
 libcrux-ml-kem = { version = "0.0.13", default-features = false, features = ["mlkem768", "mlkem1024"] }
 # OpenMLS and its libcrux provider are release candidates, so they are pinned

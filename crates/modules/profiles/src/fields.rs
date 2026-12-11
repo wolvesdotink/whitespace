@@ -16,18 +16,46 @@
 //!
 //! # Display name
 //!
-//! Trimmed of white space at both ends, then normalised to NFC. Then 1 to
-//! 60 grapheme clusters, with no control character, no line or paragraph
-//! separator and no bidirectional override or isolate. Bidirectional marks
-//! (U+200E, U+200F, U+061C) are allowed, because right-to-left text needs
-//! them, and so is the zero width joiner, because emoji sequences need it.
+//! First the characters of the value as sent are checked, see
+//! [Characters](#characters). Then plain spaces (U+0020) are trimmed at
+//! both ends, and nothing else: any other character at an edge has been
+//! checked like one in the middle. Then the name is normalised to NFC, and
+//! has 1 to 60 grapheme clusters, at least one of them visible on its own:
+//! a letter, a number, punctuation or a symbol, which covers emoji. A name
+//! of only spaces, joiners, variation selectors or marks without a base is
+//! too short.
 //!
 //! # Bio
 //!
-//! Optional. CR LF and lone CR become LF, then the text is trimmed and
-//! normalised to NFC. A bio that is empty after that is no bio. Then at
-//! most 300 grapheme clusters and at most 5 line breaks, with the same
-//! character rules as a display name except that LF is allowed.
+//! Optional. CR LF and lone CR become LF. Then the characters are checked
+//! as for a display name, except that LF is allowed. Then plain spaces and
+//! LF are trimmed at both ends, and the text is normalised to NFC. A bio
+//! that is empty after that is no bio. Then at most 300 grapheme clusters
+//! and at most 5 line breaks.
+//!
+//! # Characters
+//!
+//! A display name or bio may not hold:
+//!
+//! - a character with the Unicode property `Bidi_Control`: the
+//!   bidirectional marks U+061C, U+200E and U+200F, the embeddings and
+//!   overrides U+202A to U+202E and the isolates U+2066 to U+2069. They
+//!   change the order in which the text around them is shown;
+//! - a control character (general category `Cc`), other than LF in a bio;
+//! - a `White_Space` character other than U+0020, and LF in a bio: no tab,
+//!   no other line break, no no-break or ideographic space;
+//! - a `Default_Ignorable_Code_Point` or another format character (general
+//!   category `Cf`), outside the few contexts where a script or an emoji
+//!   needs one. The function `ignorable_in_context` in the source lists
+//!   them with their sources: joiners in emoji sequences and after a
+//!   virama, the non-joiner of RFC 5892 that Persian needs inside words,
+//!   emoji variation selectors and emoji tag sequences. The prepended concatenation marks, such as U+0600, are format
+//!   characters that are shown, and are allowed;
+//! - one of the characters that show as nothing or as a blank and are not
+//!   covered above: U+00AD, U+115F, U+1160, U+3164, U+FFA0 and U+2800.
+//!
+//! So a name cannot hide text, look like another name through an invisible
+//! character, or show in another order than it is stored.
 //!
 //! # Grapheme clusters
 //!
@@ -38,7 +66,13 @@
 //! script stays far below. Without the limit, a single "character" could
 //! stack thousands of combining marks over the lines around it.
 
+use icu_properties::props::{
+    BidiControl, DefaultIgnorableCodePoint, Emoji, EmojiModifier, ExtendedPictographic,
+    GeneralCategory, GeneralCategoryGroup, JoiningType, PrependedConcatenationMark, WhiteSpace,
+};
+use icu_properties::{CodePointMapData, CodePointSetData};
 use unicode_normalization::UnicodeNormalization;
+use unicode_normalization::char::canonical_combining_class;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::error::Code;
@@ -176,7 +210,7 @@ impl Handle {
     }
 }
 
-/// A valid display name: trimmed and in NFC.
+/// A valid display name: trimmed of spaces and in NFC.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct DisplayName(String);
 
@@ -184,8 +218,20 @@ impl DisplayName {
     /// Parses and normalises a display name. See the module docs for the
     /// rules.
     pub fn parse(input: &str) -> Result<Self, FieldError> {
-        let name: String = input.trim().nfc().collect();
-        check_text(Field::DisplayName, &name, 1, DISPLAY_NAME_MAX, None)?;
+        check_characters(Field::DisplayName, input)?;
+        let name: String = input.trim_matches(' ').nfc().collect();
+        // NFC keeps every rule of the characters. Checking again costs
+        // little and keeps that true for any later Unicode version.
+        check_characters(Field::DisplayName, &name)?;
+        check_text(Field::DisplayName, &name, DISPLAY_NAME_MAX, None)?;
+        if !name.chars().any(is_visible) {
+            return Err(FieldError::new(
+                Field::DisplayName,
+                Code::TooShort,
+                "A display name has at least 1 visible character: a letter, a number, \
+                 punctuation, a symbol or an emoji.",
+            ));
+        }
         Ok(Self(name))
     }
 
@@ -209,11 +255,13 @@ impl Bio {
     /// was empty or only white space. See the module docs for the rules.
     pub fn parse(input: &str) -> Result<Option<Self>, FieldError> {
         let unified = input.replace("\r\n", "\n").replace('\r', "\n");
-        let bio: String = unified.trim().nfc().collect();
+        check_characters(Field::Bio, &unified)?;
+        let bio: String = unified.trim_matches([' ', '\n']).nfc().collect();
         if bio.is_empty() {
             return Ok(None);
         }
-        check_text(Field::Bio, &bio, 0, BIO_MAX, Some(BIO_MAX_LINE_BREAKS))?;
+        check_characters(Field::Bio, &bio)?;
+        check_text(Field::Bio, &bio, BIO_MAX, Some(BIO_MAX_LINE_BREAKS))?;
         Ok(Some(Self(bio)))
     }
 
@@ -228,50 +276,196 @@ impl Bio {
     }
 }
 
-/// Whether `c` is a bidirectional embedding, override or isolate control:
-/// U+202A to U+202E and U+2066 to U+2069. They change the order in which
-/// the text around them is shown, so a name could show as something else
-/// than it is.
+/// Whether `c` has the Unicode property `Bidi_Control`: U+061C, U+200E,
+/// U+200F, U+202A to U+202E and U+2066 to U+2069. They change the order in
+/// which the text around them is shown, so a name could show as something
+/// else than it is.
 pub fn is_bidi_control(c: char) -> bool {
-    matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+    CodePointSetData::new::<BidiControl>().contains(c)
 }
 
-/// Whether `c` may appear in a display name, or in a bio if `line_breaks`.
-fn allowed(c: char, line_breaks: bool) -> bool {
-    if c == '\n' {
-        return line_breaks;
+/// Characters that show as nothing or as a blank, are not
+/// `Default_Ignorable_Code_Point`, `White_Space` or a control, and so
+/// would pass the other rules: the soft hyphen, the Hangul fillers and the
+/// blank Braille pattern. Some of them are default-ignorable too, which is
+/// fine.
+const BLANKS: [char; 6] = [
+    '\u{00AD}', '\u{115F}', '\u{1160}', '\u{3164}', '\u{FFA0}', '\u{2800}',
+];
+
+fn general_category(c: char) -> GeneralCategory {
+    CodePointMapData::<GeneralCategory>::new().get(c)
+}
+
+/// Whether `c` is visible on its own: a letter, a number, punctuation or a
+/// symbol, the categories that emoji belong to. A mark counts only with a
+/// base, and a base is one of these.
+fn is_visible(c: char) -> bool {
+    let category = general_category(c);
+    !BLANKS.contains(&c)
+        && [
+            GeneralCategoryGroup::Letter,
+            GeneralCategoryGroup::Number,
+            GeneralCategoryGroup::Punctuation,
+            GeneralCategoryGroup::Symbol,
+        ]
+        .iter()
+        .any(|group| group.contains(category))
+}
+
+/// Whether the character at `chars[i]` may stand in a display name, or in
+/// a bio if `line_breaks`. See the module docs.
+fn allowed_at(chars: &[char], i: usize, line_breaks: bool) -> bool {
+    let Some(&c) = chars.get(i) else {
+        return false;
+    };
+    match c {
+        ' ' => return true,
+        '\n' => return line_breaks,
+        _ => {}
     }
-    !(c.is_control() || c == '\u{2028}' || c == '\u{2029}' || is_bidi_control(c))
+    if is_bidi_control(c)
+        || CodePointSetData::new::<WhiteSpace>().contains(c)
+        || general_category(c) == GeneralCategory::Control
+        || BLANKS.contains(&c)
+    {
+        return false;
+    }
+    let ignorable = CodePointSetData::new::<DefaultIgnorableCodePoint>().contains(c);
+    let format = general_category(c) == GeneralCategory::Format;
+    if format && !ignorable && CodePointSetData::new::<PrependedConcatenationMark>().contains(c) {
+        return true;
+    }
+    if ignorable || format {
+        return ignorable_in_context(chars, i);
+    }
+    true
 }
 
-/// Checks normalised text: its characters, its length in grapheme clusters
-/// from `min` to `max`, the length of each cluster, and, when
-/// `max_line_breaks` is set, that it has at most that many LF and no other
-/// line break. Without it, no LF at all.
+const ZWNJ: char = '\u{200C}';
+const ZWJ: char = '\u{200D}';
+const VS15: char = '\u{FE0E}';
+const VS16: char = '\u{FE0F}';
+const TAG_SPECS: std::ops::RangeInclusive<char> = '\u{E0020}'..='\u{E007E}';
+const CANCEL_TAG: char = '\u{E007F}';
+/// The canonical combining class of a virama.
+const VIRAMA: u8 = 9;
+
+/// Whether the default-ignorable or format character at `chars[i]` stands
+/// where a script or an emoji needs it. These are the only contexts that
+/// allow such a character:
+///
+/// - U+200D ZERO WIDTH JOINER between two emoji of an emoji zero width
+///   joiner sequence (Unicode Technical Standard 51, definition ED-16): the
+///   emoji before it, after any emoji modifier or U+FE0F, and the character
+///   after it are `Extended_Pictographic`.
+/// - U+200D after a virama, that is a character with canonical combining
+///   class 9: rule A.2 of RFC 5892, Appendix A. It asks for a conjunct form
+///   in Indic scripts.
+/// - U+200C ZERO WIDTH NON-JOINER after a virama, or between two letters
+///   of a joining script with only transparent marks between them, the
+///   first `Joining_Type` L or D and the second R or D: rule A.1 of
+///   RFC 5892, Appendix A. Persian needs it inside words.
+/// - U+FE0E and U+FE0F directly after a character with the `Emoji`
+///   property, which are the characters they select text or emoji style
+///   for (Unicode Technical Standard 51, emoji-variation-sequences.txt).
+/// - The tag characters U+E0020 to U+E007E after an `Emoji` character or
+///   another tag character, in a run that ends with U+E007F CANCEL TAG, and
+///   U+E007F after such a run: an emoji tag sequence (Unicode Technical
+///   Standard 51, definition ED-14a), as in the flags of England, Scotland
+///   and Wales.
+///
+/// Every other default-ignorable or format character is refused wherever
+/// it stands, as is one of these anywhere else.
+fn ignorable_in_context(chars: &[char], i: usize) -> bool {
+    let at = |j: usize| chars.get(j).copied();
+    let before = i.checked_sub(1).and_then(at);
+    let after = at(i + 1);
+    let emoji = |c: char| CodePointSetData::new::<Emoji>().contains(c);
+    let pictographic = |c: char| CodePointSetData::new::<ExtendedPictographic>().contains(c);
+    let after_virama = before.is_some_and(|c| canonical_combining_class(c) == VIRAMA);
+    match chars[i] {
+        ZWJ => {
+            if after_virama {
+                return true;
+            }
+            // The emoji before it: skip its modifier and presentation
+            // selector.
+            let modifier = |c: char| CodePointSetData::new::<EmojiModifier>().contains(c);
+            let base = chars[..i]
+                .iter()
+                .rev()
+                .find(|&&c| c != VS16 && !modifier(c));
+            base.is_some_and(|&c| pictographic(c)) && after.is_some_and(pictographic)
+        }
+        ZWNJ => {
+            if after_virama {
+                return true;
+            }
+            let joining = |c: char| CodePointMapData::<JoiningType>::new().get(c);
+            let transparent = |c: &&char| joining(**c) == JoiningType::Transparent;
+            let left = chars[..i].iter().rev().find(|c| !transparent(c));
+            let right = chars[i + 1..].iter().find(|c| !transparent(c));
+            left.is_some_and(|&c| {
+                matches!(
+                    joining(c),
+                    JoiningType::LeftJoining | JoiningType::DualJoining
+                )
+            }) && right.is_some_and(|&c| {
+                matches!(
+                    joining(c),
+                    JoiningType::RightJoining | JoiningType::DualJoining
+                )
+            })
+        }
+        VS15 | VS16 => before.is_some_and(emoji),
+        c if TAG_SPECS.contains(&c) => {
+            let base = chars[..i].iter().rev().find(|&&c| !TAG_SPECS.contains(&c));
+            let end = chars[i + 1..].iter().find(|&&c| !TAG_SPECS.contains(&c));
+            base.is_some_and(|&c| emoji(c)) && end == Some(&CANCEL_TAG)
+        }
+        CANCEL_TAG => before.is_some_and(|c| TAG_SPECS.contains(&c)),
+        _ => false,
+    }
+}
+
+/// Checks every character of `text`, see the module docs. LF is allowed
+/// in a bio only.
+fn check_characters(field: Field, text: &str) -> Result<(), FieldError> {
+    let chars: Vec<char> = text.chars().collect();
+    let line_breaks = field == Field::Bio;
+    if (0..chars.len()).all(|i| allowed_at(&chars, i, line_breaks)) {
+        return Ok(());
+    }
+    Err(FieldError::new(
+        field,
+        Code::InvalidCharacters,
+        match field {
+            Field::Bio => {
+                "A bio has no control characters, no white space other than spaces and line \
+                 breaks, no bidirectional controls, and no invisible characters outside \
+                 emoji sequences and the joiners some scripts need."
+            }
+            _ => {
+                "A display name has no control characters, no white space other than \
+                 spaces, no bidirectional controls, and no invisible characters outside \
+                 emoji sequences and the joiners some scripts need."
+            }
+        },
+    ))
+}
+
+/// Checks normalised text whose characters passed: its length in grapheme
+/// clusters up to `max`, the length of each cluster, and, when
+/// `max_line_breaks` is set, that it has at most that many LF.
 fn check_text(
     field: Field,
     text: &str,
-    min: usize,
     max: usize,
     max_line_breaks: Option<usize>,
 ) -> Result<(), FieldError> {
-    use Code::{ClusterTooLong, InvalidCharacters, TooLong, TooManyLineBreaks, TooShort};
+    use Code::{ClusterTooLong, TooLong, TooManyLineBreaks, TooShort};
     let refuse = |code, detail| Err(FieldError::new(field, code, detail));
-    if !text.chars().all(|c| allowed(c, max_line_breaks.is_some())) {
-        return refuse(
-            InvalidCharacters,
-            match field {
-                Field::Bio => {
-                    "A bio has no control characters other than line breaks, and no \
-                     bidirectional overrides or isolates."
-                }
-                _ => {
-                    "A display name has no control characters, no line breaks, and no \
-                     bidirectional overrides or isolates."
-                }
-            },
-        );
-    }
     if let Some(limit) = max_line_breaks
         && text.matches('\n').nth(limit).is_some()
     {
@@ -296,7 +490,7 @@ fn check_text(
             );
         }
     }
-    if len < min {
+    if len == 0 {
         return refuse(TooShort, "A display name has at least 1 character.");
     }
     Ok(())
@@ -327,14 +521,37 @@ mod tests {
     }
 
     #[test]
-    fn bidi_controls_are_exactly_the_nine_overrides_and_isolates() {
+    fn bidi_controls_are_exactly_the_twelve_of_the_unicode_property() {
         let all: Vec<char> = ('\0'..=char::MAX).filter(|&c| is_bidi_control(c)).collect();
         assert_eq!(
             all,
             [
-                '\u{202A}', '\u{202B}', '\u{202C}', '\u{202D}', '\u{202E}', '\u{2066}', '\u{2067}',
-                '\u{2068}', '\u{2069}'
+                '\u{061C}', '\u{200E}', '\u{200F}', '\u{202A}', '\u{202B}', '\u{202C}', '\u{202D}',
+                '\u{202E}', '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}'
             ]
         );
+    }
+
+    #[test]
+    fn the_emoji_properties_cover_the_sequences_in_use() {
+        let pictographic = |c| CodePointSetData::new::<ExtendedPictographic>().contains(c);
+        let emoji = |c| CodePointSetData::new::<Emoji>().contains(c);
+        // Parts of zero width joiner sequences.
+        for c in [
+            '\u{1F469}',
+            '\u{2764}',
+            '\u{1F9B0}',
+            '\u{26A7}',
+            '\u{1F3F3}',
+            '\u{1F525}',
+        ] {
+            assert!(pictographic(c), "{c:?}");
+        }
+        // Bases of variation and tag sequences.
+        for c in ['\u{2764}', '1', '#', '\u{1F3F4}', '\u{263A}'] {
+            assert!(emoji(c), "{c:?}");
+        }
+        assert!(!pictographic('\u{1F3FB}'));
+        assert_eq!(canonical_combining_class('\u{094D}'), VIRAMA);
     }
 }

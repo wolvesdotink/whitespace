@@ -1264,11 +1264,11 @@
               "string",
               "null"
             ],
-            "description": "The bio: at most 300 characters as a reader counts them, after\ntrimming, with at most 5 line breaks. Empty or white space alone\nmeans no bio."
+            "description": "The bio: at most 300 characters as a reader counts them, after\ntrimming spaces and line breaks, with at most 5 line breaks. The\ncharacters follow the rules of the display name, except that line\nbreaks are allowed. Empty, or spaces and line breaks alone, means no\nbio."
           },
           "display_name": {
             "type": "string",
-            "description": "The display name: 1 to 60 characters as a reader counts them\n(grapheme clusters), after trimming. No control characters, no line\nbreaks and no bidirectional overrides or isolates.",
+            "description": "The display name: 1 to 60 characters as a reader counts them\n(grapheme clusters), after trimming spaces, with at least one\nletter, number, punctuation mark or symbol. No control characters,\nno white space other than spaces, no bidirectional controls, and no\ninvisible characters outside emoji sequences and the joiners some\nscripts need.",
             "example": "Quill Fern"
           },
           "handle": {

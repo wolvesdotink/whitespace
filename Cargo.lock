@@ -3877,6 +3877,7 @@ name = "ws-profiles"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "icu_properties",
  "proptest",
  "serde",
  "serde_json",

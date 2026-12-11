@@ -19,8 +19,25 @@ The account of a signed route is the one that signed it. No body or path names i
 ## Fields
 
 - **Handle.** ASCII only: `a` to `z`, digits, `_` and `.`. 3 to 30 characters, starts and ends with a letter or digit, no two full stops in a row. Case-insensitive, stored in lowercase. The database makes it unique. The reserved list is in `src/reserved.rs` and nowhere else.
-- **Display name.** Trimmed, then NFC. 1 to 60 grapheme clusters. No control characters, no line or paragraph separators, no bidirectional overrides or isolates. Bidirectional marks and the zero width joiner are allowed.
-- **Bio.** Optional. CR LF and CR become LF, then trimmed and NFC. Up to 300 grapheme clusters and 5 line breaks. Empty means no bio.
+- **Display name.** The characters are checked as sent, then plain spaces (U+0020) are trimmed at both ends and nothing else, then NFC. 1 to 60 grapheme clusters, at least one of them a letter, number, punctuation or symbol (emoji are symbols). A tab, line break or other separator at an edge is refused, not trimmed.
+- **Bio.** Optional. CR LF and CR become LF. The characters are checked, then spaces and LF are trimmed at both ends, then NFC. Up to 300 grapheme clusters and 5 line breaks. Empty means no bio.
+- **Characters** of a display name and a bio:
+
+  | Character | Display name | Bio |
+  |---|---|---|
+  | `Bidi_Control`: U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069 | refused | refused |
+  | Controls (`Cc`) | refused | refused, except LF |
+  | `White_Space` other than U+0020, such as tab, no-break space, ideographic space, U+2028 | refused | refused, except LF (CR becomes LF) |
+  | U+200D zero width joiner | only between two emoji of a sequence, or after a virama | same |
+  | U+200C zero width non-joiner | only after a virama, or between joining letters (RFC 5892, A.1), as Persian needs | same |
+  | U+FE0E, U+FE0F variation selectors | only directly after an emoji character | same |
+  | Tag characters U+E0020 to U+E007F | only in an emoji tag sequence, such as the flag of Wales | same |
+  | Any other `Default_Ignorable_Code_Point` or format character (`Cf`), such as U+200B, U+2060, U+FEFF | refused | refused |
+  | Prepended concatenation marks, such as U+0600 | allowed | allowed |
+  | Blanks: U+00AD, U+115F, U+1160, U+3164, U+FFA0, U+2800 | refused | refused |
+  | Everything else | allowed | allowed |
+
+  A refused character answers `invalid_characters`. A display name without a visible character answers `too_short`. `src/fields.rs` gives the sources of each context.
 - **Grapheme clusters** may hold at most 16 code points each, so one "character" cannot stack hundreds of marks. The longest emoji sequences have 10.
 - **Times.** `created_at` and `updated_at`. No avatar yet: it arrives with hosted storage as a new nullable column and a new member of the views.
 - **No counts.** No table, type, event or response of this module has a follower, following, like or post count. `tests/no_counts.rs` checks every name.
