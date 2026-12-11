@@ -678,6 +678,69 @@ async fn a_cursor_is_a_position_in_the_callers_own_list(pool: PgPool) {
     }
 }
 
+/// A follow at the largest position the database holds is on the first
+/// page, and a cursor at that position gives the follows below it.
+#[sqlx::test(migrations = false)]
+async fn a_follow_at_the_largest_position_is_on_the_first_page(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let (owl, wren, fern) = (account(1), account(2), account(3));
+    // One follow each way at position 1.
+    site.follow(owl, wren)
+        .await
+        .assert_status(StatusCode::CREATED);
+    site.follow(wren, owl)
+        .await
+        .assert_status(StatusCode::CREATED);
+    // The next position in each of owl's lists is the largest.
+    let moved = sqlx::query(
+        "UPDATE social.accounts SET following_issued = $2, follower_issued = $2
+         WHERE account = $1",
+    )
+    .bind(owl.as_bytes().to_vec())
+    .bind(i64::MAX - 1)
+    .execute(&site.pool)
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(moved.rows_affected(), 1);
+    site.follow(owl, fern)
+        .await
+        .assert_status(StatusCode::CREATED);
+    site.follow(fern, owl)
+        .await
+        .assert_status(StatusCode::CREATED);
+
+    let largest = u64::try_from(i64::MAX).unwrap_or(0);
+    for (followers, list) in [(false, "/social/following"), (true, "/social/followers")] {
+        assert_eq!(
+            positions(&site, owl, followers).await,
+            [(id(fern), largest), (id(wren), 1)],
+            "{list}"
+        );
+        let first = site.call("GET", list, Some(owl)).await;
+        assert_eq!(first.accounts(), [id(fern), id(wren)], "{list}");
+        assert_eq!(first.next_cursor(), None, "{list}");
+        let first = site
+            .call("GET", &format!("{list}?limit=1"), Some(owl))
+            .await;
+        assert_eq!(first.accounts(), [id(fern)], "{list}");
+        assert_eq!(
+            first.next_cursor(),
+            Some(cursor(followers, largest)),
+            "{list}"
+        );
+        // The cursor at the largest position gives what is below it.
+        let below = site
+            .call(
+                "GET",
+                &format!("{list}?cursor={}", cursor(followers, largest)),
+                Some(owl),
+            )
+            .await;
+        assert_eq!(below.accounts(), [id(wren)], "{list}");
+        assert_eq!(below.next_cursor(), None, "{list}");
+    }
+}
+
 #[sqlx::test(migrations = false)]
 async fn a_walk_is_stable_while_the_list_changes(pool: PgPool) {
     let site = Site::start(pool).await;

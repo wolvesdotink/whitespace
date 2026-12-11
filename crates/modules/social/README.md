@@ -39,7 +39,7 @@ No refusal has a `pointer` member: no route takes a body, so no body member can 
 
 ## Who sees what
 
-Follower and following counts are visible to the account they belong to and to nobody else, and so are the lists: an account that could page through another's list could count it. About another account X, the caller learns exactly two facts: whether the caller follows X (`GET /social/following/{X}`), and whether X follows the caller (its own followers list). Every answer is the same whether or not an account has the id X, timing aside. `tests/privacy.rs` builds two worlds that differ only in another account's graph, and checks that every route, as the other account and without a signature, answers the same in both. It takes the routes from the module's API description, so it fails when a route is added without being called. `tests/registration.rs` reads the crate's sources and fails if a route is added in any way but `.routes(routes!(...))` in `router` in `src/routes.rs`, so no route that answers is missing from the description. axum cannot list the routes of a built router, so the check reads the sources.
+Follower and following counts are visible to the account they belong to and to nobody else, and so are the lists: an account that could page through another's list could count it. About another account X, the caller learns exactly two facts: whether the caller follows X (`GET /social/following/{X}`), and whether X follows the caller (its own followers list). Every answer is the same whether or not an account has the id X, timing aside. `tests/privacy.rs` builds two worlds that differ only in another account's graph, and checks that every route, as the other account and without a signature, answers the same in both. It takes the routes from the module's API description, so it fails when a route is added without being called. It sends every `GET` as `HEAD` too, which axum answers through the same handler. `tests/registration.rs` checks how the module registers routes and passes the router to the app. axum cannot list the routes of a built router, so the check reads the sources: routes are added only as `.routes(routes!(...))` in `router` in `src/routes.rs`, and `Social::routes` returns that router unchanged.
 
 The module stores nothing about who looks at what. A read is a query and nothing else, and `tests/privacy.rs` checks that reads change no row.
 
@@ -54,7 +54,7 @@ A cursor is a position in the caller's own list of that kind, and nothing more. 
 What a position tells the owner of the list:
 
 - In the following list, a position counts the follows the caller itself began, including those it ended since. That is only the caller's own actions.
-- In the followers list, a position counts every follow of the caller that began up to that one, including follows that ended since, by an unfollow or a removal, and an account that followed, left and followed again. So from two cursors the caller can work out how many follows of it began and ended between them, even if it never saw them in its list or its count. It does not learn who, and it learns nothing about any other account's graph.
+- In the followers list, a position counts every follow of the caller that began up to that one, including follows that ended since, by an unfollow or a removal, and an account that followed, left and followed again. From two issued cursors, the caller can work out how many follows of it began between those positions, including follows it never saw in its list or count. It does not learn who, and it learns nothing about any other account's graph.
 
 Under the rule that an account sees its own followers, this is about the caller's own followers, and each of those follows was in its list while it lasted. So it does not break the rule. It is still more than the list and the count show at one moment, and the notifications planned on `social.followed` would tell the account about each follow anyway.
 
@@ -104,7 +104,7 @@ The module subscribes to nothing yet. See "Accounts that do not exist".
 
 - `tests/routes.rs`: every route, every refusal code, idempotence, the limit at its edge, page sizes at their bounds, and walks while the lists change.
 - `tests/privacy.rs`: the two-world test of every route, and that reads store nothing.
-- `tests/registration.rs`: every route is registered in one place, through `utoipa_axum::routes!`, so the privacy test sees it.
+- `tests/registration.rs`: how the module registers routes and passes the router to the app.
 - `tests/outbox.rs`: one event per change, none for a request that changes nothing or is refused.
 - `src/tests/concurrency.rs`: the limit under concurrent follows, opposite follows and removals without deadlock, counts equal to rows after a concurrent mix, and an event that commits with its change or not at all.
 - `bins/ws-api/tests/social.rs`: the routes with real signatures, including the signed query and a path that is not UTF-8, which gets `malformed` only after the signature check.

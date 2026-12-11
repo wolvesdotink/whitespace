@@ -17,8 +17,10 @@
 //!
 //! The routes come from the module's API description. The test fails if
 //! the module has a route that the script below does not call.
-//! `tests/registration.rs` checks that every route that answers is in that
-//! description.
+//! `tests/registration.rs` checks how the module registers routes and
+//! passes the router to the app. axum answers `HEAD` through the handler
+//! of `GET` without `HEAD` being in the description, so the script sends
+//! every `GET` as `HEAD` too.
 
 mod common;
 
@@ -174,6 +176,12 @@ async fn script(
                     out.push((format!("GET {next}"), reply));
                 }
                 out.push((format!("{method} {path}"), reply));
+                if method == "get" {
+                    // The same handler answers, and axum keeps the status
+                    // and the headers, the length of the body included.
+                    let reply = site.call("HEAD", &path, caller).await;
+                    out.push((format!("head {path}"), reply));
+                }
             }
         }
     }
@@ -310,7 +318,18 @@ async fn no_answer_tells_moss_or_a_stranger_anything_about_quills_graph(pool: Pg
             a, b,
             "stranger: {request} answers differently in the two worlds"
         );
-        a.assert_refused(StatusCode::UNAUTHORIZED, "missing_signature");
+        if request.starts_with("head ") {
+            // The refusal without its body.
+            assert_eq!(a.status, StatusCode::UNAUTHORIZED, "{request}");
+            assert_eq!(a.body, serde_json::Value::Null, "{request}");
+            assert_eq!(
+                a.header("content-type"),
+                Some("application/problem+json"),
+                "{request}"
+            );
+        } else {
+            a.assert_refused(StatusCode::UNAUTHORIZED, "missing_signature");
+        }
     }
 
     // The script saw what moss is entitled to see, so the comparison is
@@ -322,6 +341,31 @@ async fn no_answer_tells_moss_or_a_stranger_anything_about_quills_graph(pool: Pg
         .map(|(_, reply)| reply.accounts())
         .unwrap_or_else(|| panic!("no followers request"));
     assert_eq!(followers, [id(account(QUILL)), id(account(FERN))]);
+    // Each `HEAD` got the status and the headers of its `GET`, so a body
+    // that differed in length between the worlds would show: the two
+    // requests are next to each other in the script.
+    let mut heads = 0;
+    for pair in one.0.windows(2) {
+        let [(get, got), (head, headed)] = pair else {
+            continue;
+        };
+        let Some(path) = head.strip_prefix("head ") else {
+            continue;
+        };
+        assert_eq!(*get, format!("get {path}"));
+        assert_eq!(headed.status, got.status, "{head}");
+        assert_eq!(headed.headers, got.headers, "{head}");
+        assert_eq!(headed.body, serde_json::Value::Null, "{head}");
+        assert!(
+            headed
+                .header("content-length")
+                .is_some_and(|length| length != "0"),
+            "{head}: {:?}",
+            headed.headers
+        );
+        heads += 1;
+    }
+    assert!(heads >= 2 * (7 + 6 + 6 + 1), "{heads}");
     // Moss's writes went through in both worlds, quill's follow limit
     // aside: moss followed quill, and removed quill as a follower.
     let follow = one

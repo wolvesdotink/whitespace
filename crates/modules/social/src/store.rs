@@ -425,19 +425,22 @@ pub(crate) async fn page(
     let sql = match list {
         List::Following => {
             "SELECT followee, following_position FROM social.follows
-             WHERE follower = $1 AND following_position < $2
+             WHERE follower = $1 AND following_position <= $2
              ORDER BY following_position DESC
              LIMIT $3"
         }
         List::Followers => {
             "SELECT follower, follower_position FROM social.follows
-             WHERE followee = $1 AND follower_position < $2
+             WHERE followee = $1 AND follower_position <= $2
              ORDER BY follower_position DESC
              LIMIT $3"
         }
     };
-    let before = match before {
-        Some(position) => position_to_db(position)?,
+    // The largest position of the page. A cursor is at least 1, so the
+    // position below it is at least 0. Without a cursor the page starts at
+    // the largest position the database holds, and includes a follow there.
+    let upto = match before {
+        Some(position) => position_to_db(position)?.saturating_sub(1),
         None => i64::MAX,
     };
     // One row more than the page, to know whether the list goes on.
@@ -445,7 +448,7 @@ pub(crate) async fn page(
     let mut tx = begin_read(pool).await?;
     let rows: Vec<(Vec<u8>, i64)> = sqlx::query_as(sql)
         .bind(id(account))
-        .bind(before)
+        .bind(upto)
         .bind(fetch)
         .fetch_all(&mut *tx)
         .await?;

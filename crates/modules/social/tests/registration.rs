@@ -1,6 +1,6 @@
 //! Every route of the module is registered in one place, `router` in
-//! `src/routes.rs`, and only through `utoipa_axum::routes!`, so that every
-//! route that answers is in the module's API description.
+//! `src/routes.rs`, and only through `utoipa_axum::routes!`, and
+//! `Social::routes` passes that router to the app unchanged.
 //!
 //! `tests/privacy.rs` takes the routes it calls from that description. A
 //! route added with `OpenApiRouter::route`, `nest`, `merge` or a fallback
@@ -12,7 +12,10 @@
 //!   router;
 //! - `router` is `OpenApiRouter::default()` followed only by
 //!   `.routes(routes!(...))` and `.layer(...)` calls;
-//! - `routes!` is the macro of `utoipa_axum`.
+//! - `routes!` is the macro of `utoipa_axum`;
+//! - `Social::routes` in `src/lib.rs` is `routes::router(self.env.clone())`
+//!   and nothing else, so nothing takes a route out of the description
+//!   after `router` put it there.
 //!
 //! A layer could still answer a request on its own. The layers are all in
 //! `router`, where a reviewer sees them next to the routes.
@@ -23,7 +26,7 @@ use std::path::{Path, PathBuf};
 /// utoipa_axum. A call of a method can also be written as a path, as in
 /// `OpenApiRouter::route(router, ...)`, so these are matched without the
 /// dot.
-const FORBIDDEN: [&str; 15] = [
+const FORBIDDEN: [&str; 19] = [
     "route(",
     "route_service(",
     "route_layer(",
@@ -39,6 +42,10 @@ const FORBIDDEN: [&str; 15] = [
     "Router::",
     "routing",
     "macro_rules! routes",
+    "get_openapi_mut(",
+    "into_openapi(",
+    "split_for_parts(",
+    "with_openapi(",
 ];
 
 /// Every `.rs` file under `dir`.
@@ -128,6 +135,45 @@ fn check_router(body: &str) -> Vec<String> {
     problems
 }
 
+/// Checks that `Social::routes` passes `router` to the app as it is: the
+/// one function named `routes` has the body
+/// `routes::router(self.env.clone())` and nothing else. A body that
+/// changed the router could take a route out of the API description and
+/// leave it answering. Returns the problems.
+fn check_entry(lib: &str) -> Vec<String> {
+    let lines = code(lib);
+    let lines: Vec<&str> = lines
+        .iter()
+        .map(|line| line.trim())
+        .filter(|line| !line.is_empty())
+        .collect();
+    let starts: Vec<usize> = lines
+        .iter()
+        .enumerate()
+        .filter(|(_, line)| line.contains("fn routes("))
+        .map(|(at, _)| at)
+        .collect();
+    let [at] = starts[..] else {
+        return vec![format!(
+            "{} functions named routes in src/lib.rs, not one",
+            starts.len()
+        )];
+    };
+    let body: Vec<&str> = lines.iter().skip(at).take(3).copied().collect();
+    if body
+        != [
+            "fn routes(&self) -> OpenApiRouter<AppState> {",
+            "routes::router(self.env.clone())",
+            "}",
+        ]
+    {
+        return vec![format!(
+            "Social::routes is not routes::router(self.env.clone()) alone: {body:?}"
+        )];
+    }
+    Vec::new()
+}
+
 /// The problems of the crate whose sources are under `src`.
 fn problems(src: &Path) -> Vec<String> {
     let mut files = Vec::new();
@@ -177,6 +223,8 @@ fn problems(src: &Path) -> Vec<String> {
     if routers != 1 {
         problems.push(format!("{routers} functions named router, not one"));
     }
+    let lib = std::fs::read_to_string(src.join("lib.rs")).unwrap_or_default();
+    problems.extend(check_entry(&lib));
     let routes = std::fs::read_to_string(src.join("routes.rs")).unwrap_or_default();
     if !routes
         .lines()
@@ -216,5 +264,44 @@ fn the_check_refuses_a_route_that_bypasses_the_api_description() {
             !check_router(&format!("{good}{bad}")).is_empty(),
             "the check accepts {bad}"
         );
+    }
+}
+
+#[test]
+fn the_check_refuses_an_entry_point_that_changes_the_router() {
+    let good = "impl Module for Social {
+    fn routes(&self) -> OpenApiRouter<AppState> {
+        routes::router(self.env.clone())
+    }
+}";
+    assert_eq!(check_entry(good), Vec::<String>::new());
+    for bad in [
+        // Takes a registered route out of the description.
+        "impl Module for Social {
+    fn routes(&self) -> OpenApiRouter<AppState> {
+        let mut router = routes::router(self.env.clone());
+        router.get_openapi_mut().paths.paths.remove(\"/social/internal\");
+        router
+    }
+}",
+        "impl Module for Social {
+    fn routes(&self) -> OpenApiRouter<AppState> {
+        routes::router(self.env.clone()).route(\"/hidden\", get(hidden))
+    }
+}",
+        "impl Module for Social {
+    fn routes(&self) -> OpenApiRouter<AppState> {
+        routes::router(self.env.clone())
+            .route(\"/hidden\", get(hidden))
+    }
+}",
+        "impl Module for Social {
+    fn routes(&self) -> OpenApiRouter<AppState> {
+        other::router(self.env.clone())
+    }
+}",
+        "impl Module for Social {}",
+    ] {
+        assert!(!check_entry(bad).is_empty(), "the check accepts {bad}");
     }
 }
