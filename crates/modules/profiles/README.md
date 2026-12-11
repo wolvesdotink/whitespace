@@ -40,7 +40,7 @@ The account of a signed route is the one that signed it. No body or path names i
   A refused character answers `invalid_characters`. A display name without a visible character answers `too_short`. `src/fields.rs` gives the sources of each context.
 - **Grapheme clusters** may hold at most 16 code points each, so one "character" cannot stack hundreds of marks. The longest emoji sequences have 10.
 - **Times.** `created_at` and `updated_at`. No avatar yet: it arrives with hosted storage as a new nullable column and a new member of the views.
-- **No counts.** No table, type, event or response of this module has a follower, following, like or post count. `tests/no_counts.rs` checks every name.
+- **No counts.** No table, type, event or response of this module has a follower, following, like or post count. `tests/no_counts.rs` checks every name, and the SQL in the source for count aggregates and count-like aliases. A count whose result never leaves the module needs an `internal count:` comment with the reason, and an entry in the test's allowed list, which is empty today.
 
 ## Decisions
 

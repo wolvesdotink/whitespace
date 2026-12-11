@@ -6,6 +6,12 @@
 //! The names come from four places: the database after migrating, the
 //! OpenAPI description of the routes, the JSON of each event, and every
 //! identifier in the crate's source outside its tests.
+//!
+//! The SQL in the source's string literals is checked too: no count
+//! aggregate and no column alias named like a count. A count that only
+//! decides something inside the module, and never leaves it, is allowed
+//! where a comment says so, see [`INTERNAL_COUNT_MARKER`]. The module has
+//! no such count today, so [`ALLOWED_INTERNAL_COUNTS`] is empty.
 
 mod common;
 
@@ -162,13 +168,27 @@ fn no_event_member_is_named_like_a_count() {
     }
 }
 
-/// The identifiers in Rust source: every word token outside comments,
-/// string literals and character literals.
-fn identifiers(source: &str) -> Vec<String> {
+/// What the scan of Rust source finds: every word token outside comments,
+/// string literals and character literals, and every string literal with
+/// the line it starts on, counted from 1.
+#[derive(Default)]
+struct Scan {
+    identifiers: Vec<String>,
+    literals: Vec<(usize, String)>,
+}
+
+fn scan(source: &str) -> Scan {
     let chars: Vec<char> = source.chars().collect();
-    let mut out = Vec::new();
+    let mut out = Scan::default();
     let mut i = 0;
     let at = |i: usize| chars.get(i).copied().unwrap_or('\0');
+    let line_of = |i: usize| {
+        chars[..i.min(chars.len())]
+            .iter()
+            .filter(|&&c| c == '\n')
+            .count()
+            + 1
+    };
     while i < chars.len() {
         let c = chars[i];
         if c == '/' && at(i + 1) == '/' {
@@ -185,6 +205,7 @@ fn identifiers(source: &str) -> Vec<String> {
             && (at(i + 1) == '"' || (at(i + 1) == '#' && matches!(at(i + 2), '"' | '#')))
         {
             // A raw string: r"...", r#"..."#, and so on.
+            let line = line_of(i);
             let mut hashes = 0;
             i += 1;
             while at(i) == '#' {
@@ -192,24 +213,31 @@ fn identifiers(source: &str) -> Vec<String> {
                 i += 1;
             }
             i += 1;
+            let start = i;
             loop {
                 if i >= chars.len() {
                     break;
                 }
                 if chars[i] == '"' && (1..=hashes).all(|k| at(i + k) == '#') {
-                    i += 1 + hashes;
                     break;
                 }
                 i += 1;
             }
+            out.literals
+                .push((line, chars[start..i.min(chars.len())].iter().collect()));
+            i += 1 + hashes;
         } else if c == '"' {
+            let line = line_of(i);
             i += 1;
+            let start = i;
             while i < chars.len() && chars[i] != '"' {
                 if chars[i] == '\\' {
                     i += 1;
                 }
                 i += 1;
             }
+            out.literals
+                .push((line, chars[start..i.min(chars.len())].iter().collect()));
             i += 1;
         } else if c == '\'' && (at(i + 2) == '\'' || at(i + 1) == '\\') {
             // A character literal. A lifetime has no closing quote.
@@ -226,12 +254,223 @@ fn identifiers(source: &str) -> Vec<String> {
             while i < chars.len() && (chars[i].is_alphanumeric() || chars[i] == '_') {
                 i += 1;
             }
-            out.push(chars[start..i].iter().collect());
+            out.identifiers.push(chars[start..i].iter().collect());
         } else {
             i += 1;
         }
     }
     out
+}
+
+/// The identifiers in Rust source, see [`scan`].
+fn identifiers(source: &str) -> Vec<String> {
+    scan(source).identifiers
+}
+
+/// The comment that allows a count aggregate in SQL: `internal count:`
+/// and a reason why its result never leaves the module. It stands in a
+/// Rust `//` comment on the line where the SQL literal starts or in the
+/// comment lines right above that line, or as an SQL `--` comment inside
+/// the literal.
+const INTERNAL_COUNT_MARKER: &str = "internal count:";
+
+/// The count aggregates the module may use, as (file name, SQL finding),
+/// each marked with [`INTERNAL_COUNT_MARKER`] where it stands. Empty: the
+/// module counts nothing today.
+const ALLOWED_INTERNAL_COUNTS: &[(&str, &str)] = &[];
+
+/// The count aggregates and count-like column aliases in one piece of SQL:
+/// `count` as a word followed by `(`, in any case and with any space
+/// between, and `AS name` where the name looks like a count.
+fn sql_counts(sql: &str) -> Vec<String> {
+    let lower = sql.to_lowercase();
+    let chars: Vec<char> = lower.chars().collect();
+    let word_char = |c: char| c.is_alphanumeric() || c == '_';
+    let mut found = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if !word_char(chars[i]) || (i > 0 && word_char(chars[i - 1])) {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < chars.len() && word_char(chars[i]) {
+            i += 1;
+        }
+        let word: String = chars[start..i].iter().collect();
+        let mut next = i;
+        while next < chars.len() && chars[next].is_whitespace() {
+            next += 1;
+        }
+        if word == "count" && chars.get(next) == Some(&'(') {
+            found.push("count(".to_owned());
+        }
+        if word == "as" {
+            let quoted = chars.get(next) == Some(&'"');
+            let name_start = next + usize::from(quoted);
+            let mut end = name_start;
+            while end < chars.len() && word_char(chars[end]) {
+                end += 1;
+            }
+            let alias: String = chars[name_start..end].iter().collect();
+            if !alias.is_empty() && is_count_name(&alias) {
+                found.push(format!("as {alias}"));
+            }
+        }
+    }
+    found
+}
+
+/// Whether the SQL literal starting on `line` (from 1) of `source`, with
+/// text `sql`, carries the marker with a reason.
+fn marked_internal(source: &str, line: usize, sql: &str) -> bool {
+    let has_reason = |text: &str| {
+        text.find(INTERNAL_COUNT_MARKER).is_some_and(|at| {
+            let reason = text[at + INTERNAL_COUNT_MARKER.len()..].trim();
+            reason.split_whitespace().count() >= 3
+        })
+    };
+    if sql
+        .lines()
+        .filter_map(|text| text.split_once("--").map(|(_, comment)| comment))
+        .any(has_reason)
+    {
+        return true;
+    }
+    let lines: Vec<&str> = source.lines().collect();
+    let Some(index) = line.checked_sub(1) else {
+        return false;
+    };
+    let same_line = lines
+        .get(index)
+        .and_then(|text| text.split_once("//"))
+        .is_some_and(|(_, comment)| has_reason(comment));
+    let above = lines[..index.min(lines.len())]
+        .iter()
+        .rev()
+        .take_while(|text| text.trim_start().starts_with("//"))
+        .any(|text| has_reason(text));
+    same_line || above
+}
+
+/// Every count finding in `source`: (line, finding, marked internal).
+fn count_findings(source: &str) -> Vec<(usize, String, bool)> {
+    scan(source)
+        .literals
+        .into_iter()
+        .flat_map(|(line, sql)| {
+            let marked = marked_internal(source, line, &sql);
+            sql_counts(&sql)
+                .into_iter()
+                .map(move |finding| (line, finding, marked))
+        })
+        .collect()
+}
+
+#[test]
+fn the_sql_scan_finds_count_aggregates_and_aliases() {
+    let source = r##"
+        let a = "SELECT count(*) FROM profiles.handles";
+        let b = "SELECT COUNT (handle) FROM profiles.handles";
+        let c = "SELECT handle AS follower_total FROM profiles.handles";
+        let d = r#"SELECT handle AS "likes" FROM profiles.handles"#;
+        let e = "SELECT account FROM profiles.accounts";
+        let f = "SELECT discount(handle), counter_part FROM x";
+        let g = "SELECT handle AS held FROM profiles.handles";
+        // counts in comments are not SQL: count(*)
+    "##;
+    let found: Vec<(usize, String)> = count_findings(source)
+        .into_iter()
+        .map(|(line, finding, marked)| {
+            assert!(!marked, "{finding}");
+            (line, finding)
+        })
+        .collect();
+    assert_eq!(
+        found,
+        [
+            (2, "count(".to_owned()),
+            (3, "count(".to_owned()),
+            (4, "as follower_total".to_owned()),
+            (5, "as likes".to_owned()),
+        ]
+    );
+}
+
+#[test]
+fn a_count_is_allowed_only_with_a_reason_where_it_stands() {
+    let marked_above = r#"
+        // internal count: compared with the batch size, never returned
+        let a = sqlx::query_scalar("SELECT count(*) FROM profiles.handles");
+    "#;
+    let marked_inline = r#"
+        let a = "SELECT count(*) FROM t"; // internal count: decides a retry, never sent
+    "#;
+    let marked_in_sql = r#"
+        let a = "SELECT count(*) -- internal count: only checks emptiness here
+                 FROM t";
+    "#;
+    for source in [marked_above, marked_inline, marked_in_sql] {
+        let found = count_findings(source);
+        assert_eq!(found.len(), 1, "{source}");
+        assert!(found[0].2, "{source}");
+    }
+    let no_reason = r#"
+        // internal count:
+        let a = "SELECT count(*) FROM t";
+    "#;
+    let too_far = r#"
+        // internal count: compared with the batch size, never returned
+        let b = 1;
+        let a = "SELECT count(*) FROM t";
+    "#;
+    let other_comment = r#"
+        // the number of handles
+        let a = "SELECT count(*) FROM t";
+    "#;
+    for source in [no_reason, too_far, other_comment] {
+        let found = count_findings(source);
+        assert_eq!(found.len(), 1, "{source}");
+        assert!(!found[0].2, "{source}");
+    }
+}
+
+#[test]
+fn the_module_sql_has_no_count_except_the_allowed_ones() {
+    let mut files = Vec::new();
+    rust_files(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+        &mut files,
+    );
+    let mut sql_seen = false;
+    let mut allowed = Vec::new();
+    for file in files {
+        let source = std::fs::read_to_string(&file).unwrap_or_else(|err| panic!("{err}"));
+        let name = file
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default()
+            .to_owned();
+        sql_seen |= scan(&source)
+            .literals
+            .iter()
+            .any(|(_, text)| text.contains("FROM profiles."));
+        for (line, finding, marked) in count_findings(&source) {
+            assert!(
+                marked,
+                "{finding} at {}:{line} looks like a count. If its result never leaves the \
+                 module, say why in a comment that starts with `{INTERNAL_COUNT_MARKER}`.",
+                file.display()
+            );
+            allowed.push((name.clone(), finding));
+        }
+    }
+    assert!(sql_seen, "the scan found no SQL");
+    let expected: Vec<(String, String)> = ALLOWED_INTERNAL_COUNTS
+        .iter()
+        .map(|&(file, finding)| (file.to_owned(), finding.to_owned()))
+        .collect();
+    assert_eq!(allowed, expected);
 }
 
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
