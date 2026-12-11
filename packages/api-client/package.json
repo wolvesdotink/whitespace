@@ -1,0 +1,28 @@
+{
+  "name": "@whitespace/api-client",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "AGPL-3.0-only",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "generate": "node scripts/generate.ts",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json",
+    "test": "jest"
+  },
+  "devDependencies": {
+    "@babel/core": "7.29.17",
+    "@babel/plugin-transform-modules-commonjs": "7.29.17",
+    "@babel/preset-typescript": "7.29.17",
+    "@types/jest": "30.0.0",
+    "@types/node": "24.19.5",
+    "babel-jest": "30.5.2",
+    "jest": "30.5.2",
+    "openapi-typescript": "7.13.0",
+    "typescript": "~6.0.3"
+  }
+}
