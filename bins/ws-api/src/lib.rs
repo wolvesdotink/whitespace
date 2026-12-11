@@ -164,7 +164,9 @@ pub fn state(pool: PgPool, audience: Audience) -> AppState {
 /// Builds the complete HTTP application.
 ///
 /// Every response carries an `x-request-id` header, and every error
-/// response is problem details. A request whose `Content-Length` is over
+/// response is problem details. A response that sets no `Cache-Control`
+/// gets `Cache-Control: no-store`, so only a route that chooses caching,
+/// such as a public profile read, can be cached. A request whose `Content-Length` is over
 /// `limits.body_limit` gets 413 at once. A body without `Content-Length`
 /// fails when a handler reads past the limit, see [`Limits::body_limit`].
 /// A request whose handler takes longer than `limits.request_timeout` to
@@ -181,10 +183,13 @@ pub fn app(
     let (router, openapi) = documented_routes(registry)?.split_for_parts();
     let openapi = Arc::new(openapi);
 
-    // Outermost first. The request id comes before tracing so the span can
-    // record it. The problem layer sits outside the limits so their error
-    // responses get the problem shape too.
+    // Outermost first. The cache default comes first, so it sees every
+    // response, the ones the other layers build included. The request id
+    // comes before tracing so the span can record it. The problem layer
+    // sits outside the limits so their error responses get the problem
+    // shape too.
     let middleware = ServiceBuilder::new()
+        .layer(axum::middleware::from_fn(middleware::default_cache_control))
         .layer(axum::middleware::from_fn(middleware::request_id))
         .layer(
             TraceLayer::new_for_http()

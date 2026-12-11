@@ -43,6 +43,10 @@ struct Setup {
 
 impl Setup {
     async fn start(pool: PgPool) -> Self {
+        Self::start_with(pool, Limits::default()).await
+    }
+
+    async fn start_with(pool: PgPool, limits: Limits) -> Self {
         let registry = ws_app::registry().unwrap_or_else(|err| panic!("{err}"));
         registry
             .migrate(&pool)
@@ -51,7 +55,7 @@ impl Setup {
         let hub =
             SigningKey::generate(SignatureAlgorithm::MlDsa87).unwrap_or_else(|e| panic!("{e}"));
         let audience = Audience::of(hub.verifying_key());
-        let app = ws_api::app(&registry, ws_api::state(pool, audience), Limits::default())
+        let app = ws_api::app(&registry, ws_api::state(pool, audience), limits)
             .unwrap_or_else(|err| panic!("{err}"));
         Self { app, audience }
     }
@@ -284,6 +288,62 @@ async fn the_module_body_limit_is_below_the_server_limit(pool: PgPool) {
         .send(setup.signed(&quill, "PUT", "/profiles/me", &body))
         .await;
     assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
+}
+
+#[sqlx::test(migrations = false)]
+async fn errors_from_outside_the_module_are_not_stored(pool: PgPool) {
+    let limits = Limits {
+        body_limit: 1024,
+        ..Limits::default()
+    };
+    let setup = Setup::start_with(pool, limits).await;
+    // Over the server's limit: refused before the module and its cache
+    // layer see the request.
+    let too_large = Request::put("/profiles/me")
+        .header("content-type", "application/json")
+        .header("content-length", "2048")
+        .body(Body::from(vec![b' '; 2048]))
+        .unwrap_or_else(|err| panic!("{err}"));
+    let reply = setup.send(too_large).await;
+    reply.assert_problem(StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(reply.header("cache-control"), "no-store");
+    // A wrong method and an unknown path under the module.
+    let reply = setup
+        .send(request("POST", "/profiles/me", "{}".to_owned(), None))
+        .await;
+    reply.assert_problem(StatusCode::METHOD_NOT_ALLOWED);
+    assert_eq!(reply.header("cache-control"), "no-store");
+    let reply = setup.send(common::get("/profiles/by-account/a/b")).await;
+    reply.assert_problem(StatusCode::NOT_FOUND);
+    assert_eq!(reply.header("cache-control"), "no-store");
+}
+
+#[sqlx::test(migrations = false)]
+async fn public_reads_keep_their_cache_policy(pool: PgPool) {
+    let setup = Setup::start(pool).await;
+    let quill = setup.device().await;
+    let reply = setup
+        .send(setup.signed(&quill, "PUT", "/profiles/me", &profile("quill.fern")))
+        .await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
+    for path in [
+        "/profiles/quill.fern".to_owned(),
+        "/profiles/nobody.here".to_owned(),
+        format!("/profiles/by-account/{}", hex(quill.account.as_bytes())),
+        "/profiles/by-account/not-hex".to_owned(),
+    ] {
+        let reply = setup.send(common::get(&path)).await;
+        assert_eq!(
+            reply.header("cache-control"),
+            "public, max-age=60",
+            "{path}"
+        );
+        assert_eq!(
+            reply.headers.get_all("cache-control").iter().count(),
+            1,
+            "{path}"
+        );
+    }
 }
 
 #[sqlx::test(migrations = false)]

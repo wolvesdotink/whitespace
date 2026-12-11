@@ -90,6 +90,26 @@ pub fn request_span(request: &Request<Body>) -> Span {
     )
 }
 
+/// The `Cache-Control` value of every response that does not set its own.
+pub const DEFAULT_CACHE_CONTROL: &str = "no-store";
+
+/// Sets `Cache-Control: no-store` on every response that has no
+/// `Cache-Control` header.
+///
+/// It is the outermost layer, so it also covers the responses that the
+/// other layers build themselves, such as 413 for a body over the limit
+/// and 503 at the timeout, and the framework's 404 and 405. A route that
+/// may be cached sets its own header, and this layer leaves it alone. A
+/// shared cache then never keeps an answer that nobody chose to share.
+pub async fn default_cache_control(request: Request, next: Next) -> Response {
+    let mut response = next.run(request).await;
+    response
+        .headers_mut()
+        .entry(header::CACHE_CONTROL)
+        .or_insert(HeaderValue::from_static(DEFAULT_CACHE_CONTROL));
+    response
+}
+
 /// Ends a request that runs longer than the limit with 503.
 ///
 /// The handler's future is dropped at the limit, which cancels it at its
