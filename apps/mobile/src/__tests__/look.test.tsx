@@ -97,3 +97,13 @@ describe.each(["light", "dark"] as ColorScheme[])("in %s", (scheme) => {
     });
   });
 });
+
+// app.json cannot import a token, so it repeats the frame colour. The native
+// root view shows it before the first screen draws. This keeps the two equal.
+describe("launch background", () => {
+  it("is the frame colour in both themes", () => {
+    const config = require("../../app.json") as { expo: { backgroundColor?: string } };
+    expect(config.expo.backgroundColor).toBe(palettes.light.frame);
+    expect(config.expo.backgroundColor).toBe(palettes.dark.frame);
+  });
+});
