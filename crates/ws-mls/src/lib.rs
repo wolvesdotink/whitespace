@@ -16,7 +16,8 @@
 //! - [`DeviceSigner`]: an OpenMLS signer backed by a `ws-crypto` ML-DSA-87
 //!   [`SigningKey`]. OpenMLS never sees the secret key.
 //! - [`ensure_post_quantum`]: checks that a group, and every member in it,
-//!   uses only post-quantum and symmetric algorithms.
+//!   uses only post-quantum and symmetric algorithms, and that the group
+//!   has no external senders.
 //!
 //! # Algorithms
 //!
@@ -74,6 +75,11 @@ pub enum Error {
     /// The group or a member uses an algorithm that is not post-quantum.
     #[error("not post-quantum: {0}")]
     NotPostQuantum(String),
+
+    /// The group context lists external senders. Their keys and credentials
+    /// are not checked, so the group is refused.
+    #[error("the group has external senders")]
+    ExternalSenders,
 
     /// The OpenMLS provider could not start.
     #[error("the OpenMLS provider could not start")]
@@ -193,25 +199,54 @@ pub fn is_post_quantum(ciphersuite: Ciphersuite) -> bool {
 
 /// Checks that `group` uses only post-quantum and symmetric algorithms.
 ///
-/// It checks four things:
+/// It checks five things, in this order:
 ///
 /// - The group cipher suite is [`CIPHERSUITE`] and passes
 ///   [`is_post_quantum`].
+/// - The group context has no external senders. An external sender brings
+///   its own signature key and credential into the group. OpenMLS verifies
+///   external proposals with the group suite but leaves the credential to
+///   the caller, and Whitespace does not use external senders.
 /// - Every member's signature key is an ML-DSA-87 public key.
 /// - Every member's credential is a basic credential. Other credential
 ///   types, such as X.509, could carry a classical certificate chain.
 /// - Every member advertises only post-quantum cipher suites, apart from
 ///   GREASE values, which carry no algorithm.
 ///
+/// It does not check:
+///
+/// - Leaf encryption keys and key package init keys. The group suite fixes
+///   their algorithm to ML-KEM-1024, and the check does not parse them.
+/// - Other group context extensions. Unknown extensions are opaque bytes
+///   that OpenMLS ignores. The required capabilities extension names types,
+///   not keys.
+/// - Proposals that are not yet committed, such as a ReInit proposal that
+///   names another suite, or a group context extensions proposal that adds
+///   external senders. Call the check again after every merged commit.
+/// - Pre-shared keys. They are symmetric secrets that the application puts
+///   in the provider's storage, outside the group state.
+///
+/// A member that joins through an external commit becomes an ordinary leaf,
+/// so the member checks cover it once the commit is merged.
+///
 /// # Errors
 ///
-/// [`Error::NotPostQuantum`] naming the first problem found.
+/// [`Error::NotPostQuantum`] naming the first problem found in the suite or
+/// a member, and [`Error::ExternalSenders`] if the group has external
+/// senders.
 pub fn ensure_post_quantum(group: &MlsGroup) -> Result<(), Error> {
     let ciphersuite = group.ciphersuite();
     if ciphersuite != CIPHERSUITE || !is_post_quantum(ciphersuite) {
         return Err(Error::NotPostQuantum(format!(
             "group cipher suite {ciphersuite}"
         )));
+    }
+    if group
+        .extensions()
+        .external_senders()
+        .is_some_and(|senders| !senders.is_empty())
+    {
+        return Err(Error::ExternalSenders);
     }
     for member in group.members() {
         let index = member.index.u32();

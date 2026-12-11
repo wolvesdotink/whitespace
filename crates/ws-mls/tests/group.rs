@@ -105,11 +105,12 @@ fn three_members_add_message_remove() {
     send_to_all(&mut b2, &mut [&mut a, &mut b1], b"still here");
 }
 
-/// A member who never processes the removal still holds the epoch 2 keys.
-/// OpenMLS rejects the epoch 3 message on its epoch field before any
-/// decryption, so this test shows the refusal, not a failed decryption.
+/// A member who never processes the removal stays in epoch 2. OpenMLS
+/// rejects the epoch 3 message on its epoch field before any decryption.
+/// This test shows that refusal. It does not show that the epoch 2 keys
+/// fail to decrypt.
 #[test]
-fn old_epoch_keys_do_not_open_new_messages() {
+fn stale_member_rejects_new_epoch_message() {
     let mut a = Client::new(b"alice/phone");
     let mut b = Client::new(b"bob/phone");
     let mut c = Client::new(b"carol/phone");
@@ -129,8 +130,11 @@ fn old_epoch_keys_do_not_open_new_messages() {
     assert_eq!(c.epoch(), 2);
     let err = c
         .receive(&after)
-        .expect_err("old epoch keys opened a new message");
-    assert!(err.contains("epoch"), "unexpected error: {err}");
+        .expect_err("member in epoch 2 accepted an epoch 3 message");
+    assert!(
+        err.contains("epoch"),
+        "expected a refusal on the epoch field, got: {err}"
+    );
     assert_eq!(
         b.receive(&after).expect("b decrypts").as_deref(),
         Some(&b"secret"[..])

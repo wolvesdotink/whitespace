@@ -70,11 +70,13 @@ fn ws_crypto_verifies_provider_signatures() {
         .expect("ws-crypto accepts a provider signature with the empty context");
 }
 
-/// A signature the device key makes for another Whitespace purpose does not
-/// pass as an MLS signature over the same bytes, and the reverse. FIPS 204
-/// mixes the context into what it signs, and MLS uses the empty context.
+/// A signature made with a nonempty context does not pass as an MLS
+/// signature over the same bytes, and the reverse. FIPS 204 mixes the
+/// context into what it signs, and MLS uses the empty context. The test
+/// checks one nonempty context. It says nothing about a purpose that also
+/// uses the empty context, which `ws-crypto` allows today.
 #[test]
-fn other_contexts_do_not_pass_as_mls_signatures() {
+fn nonempty_context_signatures_do_not_pass_as_mls_signatures() {
     const POST_MANIFEST: SigningContext = SigningContext::new(b"whitespace/post-manifest/v1");
     let key = SigningKey::generate(SignatureAlgorithm::MlDsa87).expect("random source");
     let provider = ws_mls::provider().expect("provider");
