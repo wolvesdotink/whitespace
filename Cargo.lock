@@ -3905,6 +3905,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "ws-social"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tokio",
+ "tower",
+ "tracing",
+ "utoipa",
+ "utoipa-axum",
+ "ws-core",
+ "ws-protocol",
+]
+
+[[package]]
 name = "ws-worker"
 version = "0.1.0"
 dependencies = [
