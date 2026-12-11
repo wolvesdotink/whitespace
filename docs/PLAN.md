@@ -1,8 +1,8 @@
 # Whitespace plan
 
-Draft 4, 2026-12-11. Status: agreed. One question stays open and does not block the build.
+Draft 5, 2026-12-11. Status: agreed. Open questions are listed at the end and do not block the build.
 
-Whitespace is a social platform for photos, videos and text. Posting is free and there are no ads. Brands pay creators for collaborations through the platform, and the commission on those payments funds it. Users can keep their media on our hosted storage or on a storage provider they run themselves.
+Whitespace is a social platform for photos, videos, text and stories, built for phones first. Posting is free and there are no ads. Brands pay creators for collaborations through the platform, and the commission on those payments funds it. Users can keep their media on our hosted storage or on a storage provider they run themselves.
 
 ## Principles
 
@@ -16,6 +16,7 @@ These are rules the code enforces, and each one has a test.
 6. **Kind by rule.** A comment is published only when it is friendly or constructive. Disagreement is welcome, hostility is not.
 7. **Open source.** All of it, under AGPL-3.0, from the first commit.
 8. **Pluggable.** A new feature is a new module. It does not edit existing ones.
+9. **Mobile first.** The phone app is the product. We design every screen for a phone held in one hand, and test it there before anywhere else. The web build exists and must keep working, but it never holds a mobile feature back.
 
 ## Architecture
 
@@ -30,8 +31,8 @@ crates/
   ws-storage      StorageBackend trait, filesystem and S3 backends
   ws-ffi          UniFFI bindings for the app
   modules/
-    identity  profiles  posts  feed  social  comments  notifications
-    messaging  brands  collabs  payments  moderation  costs
+    identity  profiles  posts  stories  feed  social  comments
+    notifications  messaging  brands  collabs  payments  moderation  costs
 bins/
   ws-api          hosted hub
   ws-worker       background jobs
@@ -74,7 +75,7 @@ Modules publish and consume events through the outbox. A module never reads anot
 
 External services sit behind traits: `StorageBackend`, `MediaProcessor`, `SearchIndex`, `PaymentProvider`, `PushProvider`, `ModerationScanner`, `CommentReviewer`, `CostSource`.
 
-On the client, a post is a list of typed blocks. A registry maps each block type to a composer and a renderer. The first block types are image, video and text. An unknown block type renders a neutral fallback card, so old app versions survive new content types.
+On the client, a post is a list of typed blocks. A registry maps each block type to a composer and a renderer. The first block types are image, video and text. An unknown block type renders a neutral fallback card, so old app versions survive new content types. Stories reuse the same blocks with a full-screen renderer.
 
 We do not build runtime plugin loading now. Compile-time modules cover what we need, and a public API with webhooks can come later.
 
@@ -119,6 +120,8 @@ Two constraints we accept:
 1. Node operators can see the IP addresses of people who load media from them. The app tells users this when they follow someone who self-hosts, and offers a setting to route such media through our proxy.
 2. We remain legally responsible for what the app displays. The hub fetches and scans media at publish time, and can delist any hash.
 
+Story media carries an expiry time in its manifest. A storage provider deletes expired objects, and the conformance suite checks that it does. See "Stories" for what expiry can and cannot promise.
+
 S3-compatible buckets as a third option come after `ws-node` works.
 
 ## Feeds and discovery
@@ -135,9 +138,35 @@ The goal is that users leave when they are done, and that nobody gets sorted int
 
 **Enforced in the type system.** Ordering functions receive an `OrderingInput` that contains only public post attributes, the follow graph and a random seed. It has no fields for likes, comments, views or dwell time, so engagement ranking cannot compile. Principle 3 means the per-user data to build such a ranking never exists.
 
-**No pull-back mechanics.** No streaks, no "you haven't posted in a while", no autoplay into the next video. Notifications cover direct interactions and messages, and users can batch them into a daily digest.
+**No pull-back mechanics.** No streaks, no "you haven't posted in a while", no autoplay into the next video or the next account's story. Notifications cover direct interactions and messages, and users can batch them into a daily digest.
 
 Creator search for brands follows the same rule: filters and an explicit sort, never paid placement.
+
+## Stories
+
+A story is a photo, a video or a text card that fills the screen and disappears 24 hours after it is posted. Stories are how people share the small moments that do not belong on their profile.
+
+**How it looks.** A row of round story previews sits above the following feed, as in the first design reference. Tapping one opens that account's stories full screen in 9:16. Tap right for the next item, left for the previous one, swipe down to close. Text stories use the same typographic layouts as text posts.
+
+**Making one.** The composer opens on the camera, since this is a phone app first. It also takes photos and videos from the library. A story can carry text and a mention of another account. It cannot carry anything that asks for engagement, such as polls with public results or countdowns.
+
+Stories follow every principle above. That shapes them in five ways:
+
+- **Order.** The story row lists the accounts you follow that have a live story, newest story first. Accounts whose stories you have not opened yet come before the ones you have. No closeness score, no ranking by how often you watch someone.
+- **Seen state stays on the phone.** The app remembers locally which stories you opened, to sort the row and draw the ring. It never tells the server. A second device therefore does not know what the first one saw.
+- **No viewer list.** A creator sees how many times a story was viewed, as one number, and not who viewed it. Showing names would mean recording who watched what, which principle 3 forbids.
+- **It stops.** Stories advance on their own within one account. When that account's stories end, the viewer goes back to the row. The app does not roll on into the next account.
+- **No ads in between.** A sponsored story is a creator's own story with the paid-partnership label. Nothing gets inserted between stories.
+
+**Replies and likes.** A viewer can like a story, and only the creator sees the likes. A reply to a story is a direct message, so replies arrive with messaging in phase 5 and are end-to-end encrypted like any other message. The comment review does not run on them, because the server cannot read them. Reporting works as it does for any message.
+
+**After 24 hours.** The hub stops listing the story and the storage provider deletes the media. The creator keeps a private archive of their own stories, off by default, and can pin a story to their profile as a highlight, which turns it into ordinary permanent media.
+
+**What expiry cannot promise.** Anyone who saw a story can have taken a screenshot. A self-hosted storage provider that ignores the protocol can keep the bytes. The app says this plainly the first time someone posts a story. Expiry means we stop showing and stop storing it. It does not mean no copy exists.
+
+**Moderation.** Story media is scanned at publish time like any other media, and the hub can delist it by hash.
+
+**Collaborations.** A story can be a deliverable. Because it disappears, the platform keeps a copy for the collaboration record once the brand approves it, visible only to the creator and that brand, together with the view count the creator chooses to share.
 
 ## Likes, counts and comments
 
@@ -146,7 +175,7 @@ Creator search for brands follows the same rule: filters and an explicit sort, n
 Likes, follower counts and view counts are visible to the account they belong to and to nobody else.
 
 - The API returns counts only to the owner. A test calls every endpoint as a stranger and fails if a count appears.
-- View counts are a plain counter per post. The server increments it without storing who viewed.
+- View counts are a plain counter per post or story. The server increments it without storing who viewed.
 - A liker sees their own like. The creator sees the total and who liked.
 
 Brands still need to judge reach, so creators decide what to share. A creator who joins the collaboration directory shows an audience band, for example 1k to 10k. Exact figures go to a brand only when the creator attaches them to a request. After a sponsored post, the creator can share a signed report with that post's counts.
@@ -244,6 +273,7 @@ Rules that make it work with real uploads:
 - Users choose nothing about fonts or colours.
 - A fixture set of worst-case content runs through visual regression on every component: low-contrast photos, 60-character names, RTL text, missing avatars, panoramas, screenshots.
 - Light and dark themes from the same tokens.
+- Phone first. Layouts start at a 360 pt wide screen. Primary actions sit within thumb reach at the bottom. Gestures have a visible alternative, and touch targets are at least 44 pt.
 
 **Icons.** coolicons v5, MIT licensed, 1,918 icons in five styles and three corner radii. We use Line with Round corners as the default and Fill with Round corners for active states. The source is `@coolicons/svg`. A build step turns the icons we use into `react-native-svg` components in `packages/ui`, so the app does not depend on whether `@coolicons/react` runs on native.
 
@@ -293,18 +323,18 @@ The operating company is a German UG and the platform is open to the world. None
 - `ws-conformance` against `ws-node` and the hosted backend.
 - Architecture tests: module boundaries, the `OrderingInput` rule, and no counts in any response to a non-owner.
 - A labelled comment corpus in several languages, with friendly, critical, sarcastic and hostile examples. CI runs the reviewer against it and fails if criticism gets blocked more often than the agreed limit.
-- App: component tests with React Native Testing Library, Maestro end-to-end flows, visual regression with the worst-case fixtures.
+- App: component tests with React Native Testing Library, Maestro end-to-end flows on an Android emulator and an iOS simulator, visual regression with the worst-case fixtures at phone sizes.
 - CI fails on OpenAPI drift, `cargo deny` findings, clippy warnings, or coverage below the agreed floor on `ws-crypto` and `ws-protocol`.
 - External review of the crypto and messaging design before launch.
 
 ## Phases
 
-1. **Foundations.** Public repo and licences, workspaces, CI, `Module` trait and outbox, crypto spike, MLS spike, translation layer, design tokens, icon pipeline, logo.
+1. **Foundations.** Public repo and licences, workspaces, CI, `Module` trait and outbox, crypto spike, MLS spike, translation layer, design tokens, icon pipeline, logo, Android and iOS development builds in CI.
 2. **Core social.** Accounts and device keys, profiles, photo and text posts, following feed, hosted storage, usage metering, data export and deletion.
-3. **Video and interaction.** Video pipeline, likes, reviewed comments with appeals, notifications, Explore, search, reporting and moderation tools, public cost page.
+3. **Video, stories and interaction.** Video pipeline, stories with camera capture and expiry, likes, reviewed comments with appeals, notifications, Explore, search, reporting and moderation tools, public cost page.
 4. **Storage nodes.** Protocol hardening, `ws-node`, conformance suite, connect flow, footprint screen.
-5. **Messaging.** MLS, direct and group chats, encrypted attachments, backups.
-6. **Brands and collaborations.** Brand accounts, creator directory with audience bands, requests, terms, Stripe Connect, payouts, commission calculation, tax reporting data.
+5. **Messaging.** MLS, direct and group chats, encrypted attachments, backups, story replies.
+6. **Brands and collaborations.** Brand accounts, creator directory with audience bands, requests, terms, story and post deliverables, Stripe Connect, payouts, commission calculation, tax reporting data.
 7. **Hardening.** Load tests, external crypto review, legal review, moderation on-call, store submission.
 
 ## Decided
@@ -321,7 +351,11 @@ The operating company is a German UG and the platform is open to the world. None
 - Commission covers costs only. Ceiling 10 percent, start at the ceiling, reserve of six months.
 - AGPL-3.0 for the whole codebase.
 - Based in Germany as a UG, open globally.
+- Mobile first.
+- Stories, 24 hours, with no viewer list and seen state kept on the phone.
 
 ## Open questions
 
 1. Non-profit status for the company. Not needed to start building. Take it to the tax adviser before phase 6, when money starts to flow.
+2. Stories: confirm the three defaults that follow from the principles. No viewer list, only a total. No auto-advance into the next account's stories. Seen state is not synced between devices.
+3. iOS builds need an Apple developer account and macOS build machines. Decide between Expo's build service and macOS runners on GitHub, which cost ten times the Linux minutes.
