@@ -39,6 +39,15 @@ use crate::{GenerationId, StorageError};
 /// - [`delete`](Self::delete) removes both the temporary and the durable
 ///   copy, and succeeds if neither exists. A publish that runs at the
 ///   same time either fails or publishes before the delete removes it.
+/// - A publish makes readable exactly the bytes its writer wrote and
+///   synced, or fails and leaves nothing under the final name.
+/// - A published generation is immutable: its size and bytes never change
+///   until it is deleted. So [`size`](Self::size) and every range read of
+///   one generation agree, and a range checked against the size the
+///   provider stored stays valid.
+/// - The provider needs exclusive control of where the backend keeps the
+///   bytes. Nothing else creates, replaces or changes them. A backend
+///   that cannot keep others out must detect their changes and fail.
 pub trait StorageBackend: Send + Sync + 'static {
     /// The writer of one staged generation.
     type Writer: StagedWriter;

@@ -275,3 +275,36 @@ async fn a_publish_never_replaces_a_published_generation() {
     backend.delete(generation).await.unwrap();
     assert!(backend.list().await.unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn a_staged_file_replaced_after_create_is_never_published() {
+    let (dir, backend) = backend().await;
+    let generation = GenerationId::random().unwrap();
+    let staged = dir
+        .path()
+        .join("staging")
+        .join(format!("{generation}.part"));
+    let mut writer = backend.create(generation).await.unwrap();
+    writer.append(b"the bytes the upload wrote").await.unwrap();
+    // Another regular file takes the staging name while the writer still
+    // holds its own file open.
+    std::fs::remove_file(&staged).unwrap();
+    std::fs::write(&staged, b"other bytes").unwrap();
+
+    assert!(writer.make_durable().await.is_err());
+    // Nothing is left under the final name, and nothing is readable.
+    assert!(
+        !dir.path()
+            .join("objects")
+            .join(generation.to_text())
+            .exists()
+    );
+    assert!(matches!(
+        backend.size(generation).await,
+        Err(StorageError::MissingGeneration(_))
+    ));
+    // The replacement stays staged, where a delete by generation id
+    // removes it.
+    backend.delete(generation).await.unwrap();
+    assert!(backend.list().await.unwrap().is_empty());
+}

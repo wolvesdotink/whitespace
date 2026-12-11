@@ -39,11 +39,22 @@ const STAGING_SUFFIX: &str = ".part";
 ///
 /// A staged file is created with `O_CREAT | O_EXCL`. Making it durable
 /// syncs the file, publishes it under its final name with a hard link,
-/// which fails if that name exists, and syncs `objects`; then it unlinks
-/// the staged name and syncs `staging`. So a crash leaves the staged file,
+/// which fails if that name exists, checks that the final name holds the
+/// inode the writer synced, and syncs `objects`; then it unlinks the
+/// staged name and syncs `staging`. The writer keeps its descriptor open
+/// until then. If the staging name held another file at the link, the
+/// publish removes the final name again and fails. So a crash leaves the staged file,
 /// the complete final file, or both names of the same complete file,
 /// never a partial file under the final name, and a publish never replaces
 /// a file another publish made. The filesystem must support hard links.
+///
+/// # Exclusive control
+///
+/// The provider needs exclusive control of `staging` and `objects`: no
+/// other process may create, rename or delete entries in them. The checks
+/// above keep a planted link from being followed and a replaced staged
+/// file from being published, but they cannot make bytes that someone
+/// else changes under a final name stay as published.
 ///
 /// The root must exist when the backend opens, and making its own entry
 /// in its parent durable is the operator's job. The backend creates
@@ -251,7 +262,9 @@ impl StagedWriter for FsWriter {
             .sync_all()
             .await
             .map_err(StorageError::io("sync staged generation"))?;
-        drop(self.file);
+        // The descriptor stays open through the publish, so that the
+        // published file can be checked to be the one this writer synced.
+        let file = self.file.into_std().await;
         let (generation, dirs) = (self.generation, self.dirs);
         blocking(move || {
             match rustix::fs::linkat(
@@ -267,6 +280,17 @@ impl StagedWriter for FsWriter {
                 Err(Errno::NOENT) => return Err(StorageError::MissingGeneration(generation)),
                 // Never replace a final file another publish made.
                 Err(e) => return Err(io("publish staged generation")(e)),
+            }
+            // The link published whatever the staging name held at that
+            // moment. If that is not this writer's file, the name was
+            // replaced after `create`: take the publish back.
+            if !published_is(&dirs, generation, &file)? {
+                unlink_if_present(&dirs.objects, object_name(generation))?;
+                rustix::fs::fsync(&dirs.objects).map_err(io("sync directory"))?;
+                return Err(StorageError::Io {
+                    what: "the staged file was replaced before it was published",
+                    source: ErrorKind::InvalidData.into(),
+                });
             }
             rustix::fs::fsync(&dirs.objects).map_err(io("sync directory"))?;
             unlink_if_present(&dirs.staging, staging_name(generation))?;
@@ -308,6 +332,31 @@ fn open_object(dirs: &Dirs, generation: GenerationId) -> Result<std::fs::File, S
         return Err(StorageError::MissingGeneration(generation));
     }
     Ok(std::fs::File::from(fd))
+}
+
+/// Whether the file published under the final name of `generation` is
+/// `file`: the same device and inode. Opens the final name relative to the
+/// objects directory handle, without following a link.
+fn published_is(
+    dirs: &Dirs,
+    generation: GenerationId,
+    file: &std::fs::File,
+) -> Result<bool, StorageError> {
+    let published = match rustix::fs::openat(
+        &dirs.objects,
+        object_name(generation),
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+    ) {
+        Ok(fd) => fd,
+        // A cleanup deleted the generation right after the link.
+        Err(Errno::NOENT) => return Err(StorageError::MissingGeneration(generation)),
+        Err(Errno::LOOP | Errno::MLINK) => return Ok(false),
+        Err(e) => return Err(io("open published generation")(e)),
+    };
+    let published = rustix::fs::fstat(&published).map_err(io("inspect generation"))?;
+    let written = rustix::fs::fstat(file).map_err(io("inspect generation"))?;
+    Ok(published.st_dev == written.st_dev && published.st_ino == written.st_ino)
 }
 
 fn unlink_if_present(dir: &OwnedFd, name: String) -> Result<(), StorageError> {
