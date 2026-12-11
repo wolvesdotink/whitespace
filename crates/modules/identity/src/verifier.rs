@@ -59,10 +59,10 @@ impl IdentityVerifier {
         }
     }
 
-    /// The same verifier, pausing at the points `hooks` asks for. Only with
-    /// the `test-hooks` feature, for tests.
-    #[cfg(feature = "test-hooks")]
-    pub fn with_hooks(mut self, hooks: Arc<dyn crate::hooks::Hooks>) -> Self {
+    /// The same verifier, pausing at the points `hooks` asks for. Only in
+    /// this crate's unit tests.
+    #[cfg(test)]
+    pub(crate) fn with_hooks(mut self, hooks: Arc<dyn crate::hooks::Hooks>) -> Self {
         self.env = self.env.with_hooks(hooks);
         self
     }

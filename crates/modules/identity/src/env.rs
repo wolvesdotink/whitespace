@@ -7,11 +7,11 @@ use ws_protocol::UnixTime;
 
 use crate::clock::Clock;
 
-/// The system clock and, with the `test-hooks` feature, the hooks.
+/// The system clock and, in this crate's unit tests, the hooks.
 #[derive(Clone)]
 pub(crate) struct Env {
     clock: Arc<dyn Clock>,
-    #[cfg(feature = "test-hooks")]
+    #[cfg(test)]
     hooks: Option<Arc<dyn crate::hooks::Hooks>>,
 }
 
@@ -19,12 +19,12 @@ impl Env {
     pub(crate) fn new(clock: Arc<dyn Clock>) -> Self {
         Self {
             clock,
-            #[cfg(feature = "test-hooks")]
+            #[cfg(test)]
             hooks: None,
         }
     }
 
-    #[cfg(feature = "test-hooks")]
+    #[cfg(test)]
     pub(crate) fn with_hooks(mut self, hooks: Arc<dyn crate::hooks::Hooks>) -> Self {
         self.hooks = Some(hooks);
         self
@@ -35,7 +35,7 @@ impl Env {
         self.clock.now()
     }
 
-    #[cfg(feature = "test-hooks")]
+    #[cfg(test)]
     pub(crate) async fn reached(&self, point: crate::hooks::Point) {
         if let Some(hooks) = &self.hooks {
             hooks.reached(point).await;

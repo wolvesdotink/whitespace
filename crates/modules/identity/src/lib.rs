@@ -78,10 +78,13 @@
 //!
 //! # Tests
 //!
-//! The `test-hooks` feature adds [`hooks`]: named points at which a test
-//! can hold an operation, so that tests of races fix the order of events
-//! instead of relying on the order of Postgres lock waiters. Only this
-//! crate's tests turn it on, and a release build refuses it.
+//! The tests of races live in the crate's own unit test target, in
+//! `src/tests`. There the module `hooks` adds named points at which a test
+//! can hold an operation, so that the tests fix the order of events instead
+//! of relying on the order of Postgres lock waiters. The hooks exist only
+//! under `cfg(test)`, so no other build, of any profile, contains them. The
+//! tests of the routes live in `tests/`. Both share the helpers in
+//! `tests/common`.
 //!
 //! # Time
 //!
@@ -93,11 +96,18 @@
 mod clock;
 mod env;
 mod error;
-pub mod hooks;
+mod hooks;
 mod routes;
 mod store;
+#[cfg(test)]
+mod tests;
 mod text;
 mod verifier;
+
+// Lets the helpers in `tests/common`, which `src/tests` shares with the
+// integration tests, name this crate as `ws_identity` in both places.
+#[cfg(test)]
+extern crate self as ws_identity;
 
 use std::sync::Arc;
 
@@ -135,10 +145,10 @@ impl Identity {
         }
     }
 
-    /// The same module, pausing at the points `hooks` asks for. Only with
-    /// the `test-hooks` feature, for tests.
-    #[cfg(feature = "test-hooks")]
-    pub fn with_hooks(mut self, hooks: Arc<dyn hooks::Hooks>) -> Self {
+    /// The same module, pausing at the points `hooks` asks for. Only in
+    /// this crate's unit tests.
+    #[cfg(test)]
+    pub(crate) fn with_hooks(mut self, hooks: Arc<dyn hooks::Hooks>) -> Self {
         self.env = self.env.with_hooks(hooks);
         self
     }

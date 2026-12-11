@@ -4,7 +4,7 @@
 //! Two kinds of control make operations overlap without sleeps:
 //!
 //! - Where a test needs one operation to happen before another, it fixes
-//!   that order with a test hook (`ws_identity::hooks`): it arms a named
+//!   that order with a test hook (`crate::hooks`): it arms a named
 //!   point, waits until an operation reached it and stops there, starts the
 //!   other operation, and then releases the first. No test relies on the
 //!   order in which Postgres grants a lock to its waiters.
@@ -12,15 +12,15 @@
 //!   own transaction and waits until Postgres reports the operations
 //!   waiting for it. The count proves that they wait, not who goes first.
 
-mod common;
-
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use common::*;
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
-use ws_identity::hooks::Point;
 use ws_protocol::AccountId;
+
+use super::common::*;
+use super::gated_hub;
+use crate::hooks::Point;
 
 /// Opens a transaction that holds the lock on the device key `key`: the
 /// row lock every acceptance, revocation and replay cleanup takes first.
@@ -103,7 +103,7 @@ async fn two_copies_sent_at_once_are_accepted_exactly_once(pool: PgPool) {
 
 #[sqlx::test(migrations = false)]
 async fn a_request_accepted_before_a_revocation_stands(pool: PgPool) {
-    let hub = Hub::start(pool.clone()).await;
+    let (hub, gates) = gated_hub(pool.clone()).await;
     let account = hub.create_account().await;
     let other = device_key();
     hub.add_device(&account, &other).await;
@@ -111,7 +111,7 @@ async fn a_request_accepted_before_a_revocation_stands(pool: PgPool) {
 
     // The request records its nonce and stops before it commits, holding
     // the key's lock.
-    let accepted = hub.gates.arm(Point::RequestAccepted);
+    let accepted = gates.arm(Point::RequestAccepted);
     let request = tokio::spawn({
         let hub = hub.clone();
         let request = hub.signed_keys_request(account.id, &account.device, account.id, T0);
@@ -145,13 +145,13 @@ async fn a_request_accepted_before_a_revocation_stands(pool: PgPool) {
 
 #[sqlx::test(migrations = false)]
 async fn a_revocation_recorded_while_a_request_is_in_flight_refuses_it(pool: PgPool) {
-    let hub = Hub::start(pool.clone()).await;
+    let (hub, gates) = gated_hub(pool.clone()).await;
     let account = hub.create_account().await;
     let device = key_id(&account.device);
 
     // The request has looked up the key, which was not revoked then, and
     // verified its signature. It stops before the acceptance step.
-    let verified = hub.gates.arm(Point::RequestVerified);
+    let verified = gates.arm(Point::RequestVerified);
     let request = tokio::spawn({
         let hub = hub.clone();
         let request = hub.signed_keys_request(account.id, &account.device, account.id, T0);
@@ -192,14 +192,14 @@ async fn a_revocation_committed_while_a_request_waits_for_the_lock_refuses_it(po
     // The hub's connections default to REPEATABLE READ. A transaction that
     // kept the snapshot it took before it waited for the key's lock would
     // not see the revocation.
-    let hub = Hub::start(repeatable_read_pool(&pool).await).await;
+    let (hub, gates) = gated_hub(repeatable_read_pool(&pool).await).await;
     let account = hub.create_account().await;
     let device = key_id(&account.device);
 
     // The revocation is recorded and holds the key's lock. Revoking leaves
     // the key's row as it is, and the hub clock does not move, so the
     // request's own statements change nothing it would conflict with.
-    let recorded = hub.gates.arm(Point::RevocationRecorded);
+    let recorded = gates.arm(Point::RevocationRecorded);
     let revocation = tokio::spawn({
         let hub = hub.clone();
         let envelope = revocation(&account.root, account.id, device, T0);
