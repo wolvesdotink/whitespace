@@ -172,8 +172,8 @@ const SUBDIVISION_FLAG: &str = "\u{1F3F4}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{
 const FLAG: &str = "\u{1F1E9}\u{1F1EA}";
 /// An Arabic word, right to left.
 const ARABIC: &str = "\u{0645}\u{0631}\u{062D}\u{0628}\u{0627}";
-/// A Hebrew name, right to left.
-const HEBREW: &str = "\u{05D3}\u{05E0}\u{05D4}";
+/// A Hebrew word, right to left.
+const HEBREW: &str = "\u{05E9}\u{05DC}\u{05D5}\u{05DD}";
 /// A Persian word with a zero width non-joiner inside: the joining letter
 /// U+06CC before it, the dual-joining U+062E after it.
 const PERSIAN: &str = "\u{0645}\u{06CC}\u{200C}\u{062E}\u{0648}\u{0627}\u{0647}\u{0645}";
