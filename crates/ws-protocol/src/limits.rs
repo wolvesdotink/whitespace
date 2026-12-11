@@ -52,7 +52,14 @@ pub const MAX_CLOCK_SKEW_SECS: u64 = 300;
 /// at to its expires at: 24 hours, the lifetime of a story.
 pub const MAX_MANIFEST_LIFETIME_SECS: u64 = 86_400;
 
-/// Most content ids in one lease.
+/// How old a story's created at may be, by the hub's clock, when the hub
+/// publishes it, in seconds: five minutes. So a published story is listed
+/// for more than its lifetime minus this. Not a parser limit. Section 8 of
+/// `docs/protocol/storage.md` uses it.
+pub const MAX_STORY_PUBLISH_DELAY_SECS: u64 = 300;
+
+/// Most content ids in one lease, and so most states in one lease
+/// acknowledgement.
 pub const MAX_LEASE_OBJECTS: usize = 2048;
 
 /// How long after its issued at a provider accepts a lease, in seconds,

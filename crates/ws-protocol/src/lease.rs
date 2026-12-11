@@ -242,8 +242,10 @@ impl Signed<Lease> {
     /// the skew [`MAX_CLOCK_SKEW_SECS`] and the delivery window [`MAX_LEASE_DELIVERY_SECS`]. The provider
     /// then raises the retain until it keeps for each listed content id to
     /// the lease's, in one atomic step that reads its provider clock and
-    /// checks the timing again. Section 10.4 of the specification gives the
-    /// steps.
+    /// checks the timing again, and answers with a
+    /// [`LeaseAcknowledgement`](crate::LeaseAcknowledgement). `now` is the
+    /// provider clock, which never goes back. Section 10.4 of the
+    /// specification gives the steps.
     ///
     /// # Errors
     ///

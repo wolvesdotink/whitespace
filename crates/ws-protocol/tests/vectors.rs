@@ -21,9 +21,9 @@ mod support;
 use serde_json::{Value, json};
 use support::*;
 use ws_protocol::{
-    ContentId, Derivation, Error, Extension, Lease, Manifest, MediaType, ObjectEntry, ObjectRole,
-    SignedDerivation, SignedGrant, SignedLease, SignedManifest, StructureType, UnixTime,
-    UploadGrant, VerifiedManifest,
+    ContentId, Derivation, Error, Extension, Lease, LeaseAcknowledgement, Manifest, MediaType,
+    ObjectEntry, ObjectRole, ObjectState, SignedDerivation, SignedGrant, SignedLease,
+    SignedManifest, StructureType, UnixTime, UploadGrant, VerifiedLease, VerifiedManifest,
     limits::{MAX_ENVELOPE_LEN, MAX_LEASE_OBJECTS, MAX_MANIFEST_OBJECTS, MAX_PAYLOAD_LEN},
 };
 
@@ -1600,6 +1600,230 @@ fn cases() -> Vec<Case> {
     cases
 }
 
+/// The lease id of lease-valid, the lease every acknowledgement case
+/// answers.
+const LEASE_VALID_ID: &str = "01b5d748300042ecf9d20d620f55761fd86cc8f1fbc933e363ed4620fc2455bfe3";
+
+/// The lease id of lease-without-end, for an answer to the wrong lease.
+fn lease_without_end_id(cases: &[Case]) -> ContentId {
+    let case = cases
+        .iter()
+        .find(|c| c.name == "lease-without-end")
+        .expect("lease case");
+    ContentId::of(&case.envelope)
+}
+
+/// The acknowledgement of ack-rendition-absent, by section 10.5: the
+/// provider holds the photo of lease-valid, not the rendition.
+fn hand_acknowledgement() -> Vec<u8> {
+    let mut p = vec![1];
+    p.extend(unhex(LEASE_VALID_ID));
+    p.extend(2u16.to_be_bytes());
+    p.extend([1, 2]);
+    p.push(0);
+    p
+}
+
+/// An acknowledgement of `lease` with the given count and state codes and
+/// raw extension list bytes.
+fn acknowledgement(lease: &ContentId, count: u16, states: &[u8], extensions: &[u8]) -> Vec<u8> {
+    let mut p = vec![1];
+    p.extend(lease.to_bytes());
+    p.extend(count.to_be_bytes());
+    p.extend(states);
+    p.extend(extensions);
+    p
+}
+
+fn state_name(state: ObjectState) -> &'static str {
+    match state {
+        ObjectState::Present => "present",
+        ObjectState::Absent => "absent",
+    }
+}
+
+/// What parsing `bytes` and checking it against `lease` gives.
+fn acknowledgement_outcome(bytes: &[u8], lease: &VerifiedLease) -> Result<Value, Error> {
+    let ack = LeaseAcknowledgement::from_bytes(bytes)?;
+    let absent = ack.absent(lease)?;
+    Ok(json!({
+        "contents": {
+            "lease": ack.lease().to_text(),
+            "states": ack.states().iter().map(|s| state_name(*s)).collect::<Vec<_>>(),
+            "extensions": extensions_json(ack.extensions()),
+        },
+        "absent": absent.iter().map(ContentId::to_text).collect::<Vec<_>>(),
+    }))
+}
+
+fn acknowledgement_expected(result: &Result<Value, Error>) -> Value {
+    match result {
+        Ok(value) => json!({
+            "result": "ok",
+            "contents": value["contents"],
+            "absent": value["absent"],
+        }),
+        Err(e) => json!({ "result": "error", "code": e.code() }),
+    }
+}
+
+/// One acknowledgement case, before it becomes JSON.
+struct AckCase {
+    name: &'static str,
+    description: &'static str,
+    bytes: Vec<u8>,
+    /// The outcome the specification intends. `None` means success.
+    intended: Option<Error>,
+}
+
+fn acknowledgement_cases(cases: &[Case]) -> Vec<AckCase> {
+    let lease = ContentId::from_text(LEASE_VALID_ID).unwrap();
+    let mut other_algorithm = lease.to_bytes();
+    other_algorithm[0] = 2;
+    let mut unknown_hash = vec![1];
+    unknown_hash.extend(other_algorithm);
+    unknown_hash.extend(2u16.to_be_bytes());
+    unknown_hash.extend([1, 1, 0]);
+    let too_many = u16::try_from(MAX_LEASE_OBJECTS + 1).unwrap();
+    let case = |name, description, bytes, intended| AckCase {
+        name,
+        description,
+        bytes,
+        intended,
+    };
+    vec![
+        case(
+            "ack-all-present",
+            "The provider holds both objects of lease-valid.",
+            acknowledgement(&lease, 2, &[1, 1], &[0]),
+            None,
+        ),
+        case(
+            "ack-rendition-absent",
+            "The provider holds the photo of lease-valid, not the rendition. The hub must not publish yet.",
+            hand_acknowledgement(),
+            None,
+        ),
+        case(
+            "ack-optional-extension",
+            "ack-all-present with an optional extension of type 3, which is kept.",
+            acknowledgement(&lease, 2, &[1, 1], &[1, 0, 3, 0, 1, 0x09]),
+            None,
+        ),
+        case(
+            "ack-other-lease",
+            "An answer to lease-without-end, checked against lease-valid.",
+            acknowledgement(&lease_without_end_id(cases), 2, &[1, 1], &[0]),
+            Some(Error::LeaseMismatch),
+        ),
+        case(
+            "ack-missing-state",
+            "An answer to lease-valid with one state for its two objects.",
+            acknowledgement(&lease, 1, &[1], &[0]),
+            Some(Error::LeaseMismatch),
+        ),
+        case(
+            "ack-version-2",
+            "ack-all-present with version 2.",
+            {
+                let mut b = acknowledgement(&lease, 2, &[1, 1], &[0]);
+                b[0] = 2;
+                b
+            },
+            Some(Error::UnknownVersion),
+        ),
+        case(
+            "ack-lease-unknown-hash-algorithm",
+            "A lease id with algorithm byte 2.",
+            unknown_hash,
+            Some(Error::UnsupportedAlgorithm),
+        ),
+        case(
+            "ack-no-objects",
+            "An object count of 0.",
+            acknowledgement(&lease, 0, &[], &[0]),
+            Some(Error::Malformed),
+        ),
+        case(
+            "ack-too-many-objects",
+            "An object count of 2049, rejected before any state is read.",
+            acknowledgement(&lease, too_many, &[], &[]),
+            Some(Error::OverLimit),
+        ),
+        case(
+            "ack-state-0",
+            "A state code of 0.",
+            acknowledgement(&lease, 2, &[1, 0], &[0]),
+            Some(Error::Malformed),
+        ),
+        case(
+            "ack-state-3",
+            "A state code of 3.",
+            acknowledgement(&lease, 2, &[3, 1], &[0]),
+            Some(Error::Malformed),
+        ),
+        case(
+            "ack-truncated",
+            "ack-all-present without its extension list.",
+            acknowledgement(&lease, 2, &[1, 1], &[]),
+            Some(Error::Malformed),
+        ),
+        case(
+            "ack-trailing-byte",
+            "ack-all-present with one more byte.",
+            acknowledgement(&lease, 2, &[1, 1], &[0, 0]),
+            Some(Error::Malformed),
+        ),
+        case(
+            "ack-critical-extension",
+            "ack-all-present with a critical extension of type 2.",
+            acknowledgement(&lease, 2, &[1, 1], &[1, 0, 2, 0, 0]),
+            Some(Error::UnknownCriticalExtension),
+        ),
+    ]
+}
+
+/// lease-valid, verified at its own time, as the provider that answers it.
+fn lease_valid(cases: &[Case]) -> VerifiedLease {
+    let case = cases
+        .iter()
+        .find(|c| c.name == "lease-valid")
+        .expect("lease case");
+    SignedLease::from_bytes(&case.envelope)
+        .and_then(|s| {
+            s.verify(
+                support::key(case.key).verifying_key(),
+                &provider_id(case.provider.expect("lease cases name a provider")),
+                UnixTime::from_secs(case.now),
+            )
+        })
+        .expect("lease-valid verifies")
+}
+
+fn acknowledgement_vectors(cases: &[Case]) -> Vec<Value> {
+    let lease = lease_valid(cases);
+    assert_eq!(lease.content_id().to_text(), LEASE_VALID_ID);
+    acknowledgement_cases(cases)
+        .into_iter()
+        .map(|case| {
+            let result = acknowledgement_outcome(&case.bytes, &lease);
+            assert_eq!(
+                result.as_ref().err().copied(),
+                case.intended,
+                "case {} does not give the intended outcome",
+                case.name
+            );
+            json!({
+                "name": case.name,
+                "description": case.description,
+                "acknowledgement": hex(&case.bytes),
+                "lease": "lease-valid",
+                "expected": acknowledgement_expected(&result),
+            })
+        })
+        .collect()
+}
+
 fn content_id_vectors() -> Vec<Value> {
     let mut out = Vec::new();
     for len in [0usize, 1, 1023, 1024, 1025, 2048, 102_400] {
@@ -1772,6 +1996,7 @@ fn generate() -> String {
         "content_ids": content_id_vectors(),
         "objects": object_vectors(),
         "envelopes": envelopes,
+        "lease_acknowledgements": acknowledgement_vectors(&cases),
     });
     let mut text = serde_json::to_string_pretty(&file).unwrap();
     text.push('\n');
@@ -1885,7 +2110,38 @@ fn committed_vectors_pass() {
         );
     }
 
-    // Every envelope error a verifier can return has at least one case.
+    // Lease acknowledgements, checked against the lease case they name.
+    for case in file["lease_acknowledgements"].as_array().unwrap() {
+        let named = envelopes
+            .iter()
+            .find(|c| c["name"] == case["lease"])
+            .unwrap();
+        let lease = SignedLease::from_bytes(&input(named))
+            .unwrap()
+            .verify(
+                support::key(named["key"].as_str().unwrap()).verifying_key(),
+                &provider_id(named["provider"].as_str().unwrap()),
+                UnixTime::from_secs(named["now"].as_u64().unwrap()),
+            )
+            .unwrap();
+        let bytes = unhex(case["acknowledgement"].as_str().unwrap());
+        let result = acknowledgement_outcome(&bytes, &lease);
+        assert_eq!(
+            acknowledgement_expected(&result),
+            case["expected"],
+            "case {}",
+            case["name"]
+        );
+        seen_codes.insert(
+            case["expected"]["code"]
+                .as_str()
+                .unwrap_or("ok")
+                .to_string(),
+        );
+    }
+
+    // Every envelope and acknowledgement error a verifier can return has
+    // at least one case.
     for error in [
         Error::Malformed,
         Error::OverLimit,
@@ -1901,6 +2157,7 @@ fn committed_vectors_pass() {
         Error::WrongProvider,
         Error::ManifestMismatch,
         Error::UnknownSource,
+        Error::LeaseMismatch,
     ] {
         assert!(
             seen_codes.contains(error.code()),
@@ -2007,4 +2264,19 @@ fn hand_encoded_payloads_verify_to_literal_fields() {
     let objects: Vec<String> = l.objects().iter().map(ContentId::to_text).collect();
     assert_eq!(objects, [PHOTO_ID, RENDITION_ID]);
     assert!(l.extensions().is_empty());
+
+    let lease = lease_valid(&cases);
+    assert_eq!(lease.content_id().to_text(), LEASE_VALID_ID);
+    let ack = ws_protocol::LeaseAcknowledgement::from_bytes(&hand_acknowledgement()).unwrap();
+    assert_eq!(ack.lease().to_text(), LEASE_VALID_ID);
+    assert_eq!(ack.states(), [ObjectState::Present, ObjectState::Absent]);
+    assert!(ack.extensions().is_empty());
+    let absent: Vec<String> = ack
+        .absent(&lease)
+        .unwrap()
+        .iter()
+        .map(ContentId::to_text)
+        .collect();
+    assert_eq!(absent, [RENDITION_ID]);
+    assert_eq!(ack.to_bytes().unwrap(), hand_acknowledgement());
 }

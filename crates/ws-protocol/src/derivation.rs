@@ -203,6 +203,9 @@ impl Signed<Derivation> {
     /// skew after `now`, and [`Error::Expired`] if `manifest` has expired at
     /// `now`. So a derivation never outlives its manifest, even when the
     /// caller verified the manifest earlier.
+    ///
+    /// `now` comes from the caller's [`TimeFloor`](crate::TimeFloor), as
+    /// for [`SignedManifest::verify`](crate::SignedManifest::verify).
     pub fn verify(
         &self,
         hub_media_key: &VerifyingKey,

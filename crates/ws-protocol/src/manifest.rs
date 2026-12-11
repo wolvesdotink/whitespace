@@ -7,7 +7,7 @@ use crate::{
     codec::{Reader, Writer, narrow},
     envelope::{self, Codec, Signed, Structure, StructureType, Verified, private::Sealed},
     ids::{check_not_ended, check_not_future},
-    limits::{MAX_MANIFEST_LIFETIME_SECS, MAX_MANIFEST_OBJECTS},
+    limits::{MAX_MANIFEST_LIFETIME_SECS, MAX_MANIFEST_OBJECTS, MAX_STORY_PUBLISH_DELAY_SECS},
     object::{
         Extension, check_unique, normalize_extensions, read_entries, read_extensions,
         write_extensions,
@@ -116,11 +116,41 @@ impl Manifest {
     /// `verify` runs this check once. A viewer that keeps a verified
     /// manifest runs it again before each use.
     ///
+    /// `now` comes from the viewer's [`TimeFloor`](crate::TimeFloor), never
+    /// straight from the system clock. Then a manifest that has expired
+    /// once stays expired, also after the system clock went back.
+    ///
     /// # Errors
     ///
     /// [`Error::Expired`] if the manifest has expired.
     pub fn check_not_expired(&self, now: UnixTime) -> Result<(), Error> {
         check_not_ended(self.expires_at, now)
+    }
+
+    /// Checks that the hub may publish the manifest at `hub_now`, its own
+    /// clock read in the step that publishes.
+    ///
+    /// A manifest without an expiry time passes. A story passes only while
+    /// `hub_now` is before its expiry time, with no clock skew in the
+    /// hub's favour, and before its created at plus
+    /// [`MAX_STORY_PUBLISH_DELAY_SECS`]. So the hub lists a story it
+    /// publishes for more than its lifetime minus that bound. The hub runs
+    /// this after [`SignedManifest::verify`] and after every object passed
+    /// the publish gate of section 8 of the specification.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Expired`] if the story has expired by `hub_now`, or its
+    /// created at is too old.
+    pub fn check_publishable(&self, hub_now: UnixTime) -> Result<(), Error> {
+        if self.expires_at == UnixTime::NEVER {
+            return Ok(());
+        }
+        let latest = self.created_at.saturating_add(MAX_STORY_PUBLISH_DELAY_SECS);
+        if hub_now >= self.expires_at || hub_now >= latest {
+            return Err(Error::Expired);
+        }
+        Ok(())
     }
 
     /// The objects, in the order the creator listed them.
@@ -232,6 +262,11 @@ impl Signed<Manifest> {
     /// The caller must have established, through the key directory, that
     /// `creator_key` is a device key of the account the manifest names, or
     /// check [`Manifest::account`] against the directory afterwards.
+    ///
+    /// `now` is the caller's current time from a [`TimeFloor`](crate::TimeFloor):
+    /// the later of the system time and every time the caller used before.
+    /// A viewer that passes the raw system time can verify an expired
+    /// story again after its clock went back.
     ///
     /// # Errors
     ///

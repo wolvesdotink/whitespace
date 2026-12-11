@@ -6,13 +6,14 @@ mod support;
 use support::*;
 use ws_crypto::{SignatureAlgorithm, SigningKey};
 use ws_protocol::{
-    AccountId, ContentId, Derivation, Error, Extension, GrantId, KeyId, Lease, Manifest, MediaType,
-    ObjectEntry, ObjectRole, ObjectVerifier, ProviderId, SignedDerivation, SignedGrant,
-    SignedLease, SignedManifest, StructureType, UnixTime, UploadGrant, UploadGrantFields,
+    AccountId, ContentId, Derivation, Error, Extension, GrantId, KeyId, Lease,
+    LeaseAcknowledgement, Manifest, MediaType, ObjectEntry, ObjectRole, ObjectState,
+    ObjectVerifier, ProviderId, SignedDerivation, SignedGrant, SignedLease, SignedManifest,
+    StructureType, TimeFloor, UnixTime, UploadGrant, UploadGrantFields,
     limits::{
         MAX_CLOCK_SKEW_SECS, MAX_DERIVED_OBJECTS, MAX_ENVELOPE_LEN, MAX_EXTENSION_LEN,
         MAX_LEASE_DELIVERY_SECS, MAX_LEASE_OBJECTS, MAX_MANIFEST_LIFETIME_SECS,
-        MAX_MANIFEST_OBJECTS, MAX_OBJECT_SIZE, MAX_PAYLOAD_LEN,
+        MAX_MANIFEST_OBJECTS, MAX_OBJECT_SIZE, MAX_PAYLOAD_LEN, MAX_STORY_PUBLISH_DELAY_SECS,
     },
 };
 
@@ -1391,5 +1392,199 @@ fn leases_and_grants_do_not_cross() {
     assert_eq!(
         verify_lease_at(&spec.build(), NOW).map(|_| ()),
         Err(Error::BadSignature)
+    );
+}
+
+// Lease acknowledgements.
+
+/// A lease for two objects, the photo and its preview, verified by the
+/// provider it names.
+fn two_object_lease() -> ws_protocol::VerifiedLease {
+    let lease = Lease::new(
+        account(),
+        provider_id("provider"),
+        lease_reference(),
+        now(),
+        UnixTime::from_secs(NOW + DAY),
+        vec![ContentId::of(&photo()), ContentId::of(&photo_preview())],
+    )
+    .unwrap();
+    let bytes = lease.sign(&key("hub-grant")).unwrap();
+    verify_lease_at(bytes.as_bytes(), NOW).unwrap()
+}
+
+#[test]
+fn acknowledgement_round_trip_and_absent_objects() {
+    let lease = two_object_lease();
+    let ack =
+        LeaseAcknowledgement::new(&lease, vec![ObjectState::Present, ObjectState::Absent]).unwrap();
+    assert_eq!(ack.lease(), lease.content_id());
+    let bytes = ack.to_bytes().unwrap();
+    // version, lease id, count, one byte per state, empty extension list.
+    assert_eq!(bytes.len(), 1 + 33 + 2 + 2 + 1);
+    let parsed = LeaseAcknowledgement::from_bytes(&bytes).unwrap();
+    assert_eq!(parsed, ack);
+    assert_eq!(
+        parsed.absent(&lease).unwrap(),
+        vec![ContentId::of(&photo_preview())]
+    );
+
+    let all = LeaseAcknowledgement::new(&lease, vec![ObjectState::Present; 2]).unwrap();
+    assert_eq!(all.absent(&lease).unwrap(), Vec::<ContentId>::new());
+}
+
+#[test]
+fn acknowledgement_must_answer_its_lease() {
+    let lease = two_object_lease();
+    assert_eq!(
+        LeaseAcknowledgement::new(&lease, vec![ObjectState::Present]),
+        Err(Error::LeaseMismatch)
+    );
+
+    // An answer to another lease, even one for the same objects.
+    let other = Lease::new(
+        account(),
+        provider_id("provider"),
+        lease_reference(),
+        now(),
+        UnixTime::from_secs(NOW + DAY + 1),
+        vec![ContentId::of(&photo()), ContentId::of(&photo_preview())],
+    )
+    .unwrap()
+    .sign(&key("hub-grant"))
+    .unwrap();
+    let other = verify_lease_at(other.as_bytes(), NOW).unwrap();
+    let ack = LeaseAcknowledgement::new(&other, vec![ObjectState::Present; 2]).unwrap();
+    assert_eq!(ack.absent(&lease), Err(Error::LeaseMismatch));
+
+    // The right lease id with a state missing.
+    let mut bytes = LeaseAcknowledgement::new(&lease, vec![ObjectState::Present; 2])
+        .unwrap()
+        .to_bytes()
+        .unwrap();
+    bytes[34..36].copy_from_slice(&1u16.to_be_bytes());
+    bytes.remove(36);
+    let short = LeaseAcknowledgement::from_bytes(&bytes).unwrap();
+    assert_eq!(short.absent(&lease), Err(Error::LeaseMismatch));
+}
+
+#[test]
+fn acknowledgement_parse_rules() {
+    let lease = two_object_lease();
+    let good = LeaseAcknowledgement::new(&lease, vec![ObjectState::Present; 2])
+        .unwrap()
+        .to_bytes()
+        .unwrap();
+    let parse = |bytes: &[u8]| LeaseAcknowledgement::from_bytes(bytes).map(|_| ());
+    let with = |offset: usize, value: &[u8]| {
+        let mut b = good.clone();
+        b[offset..offset + value.len()].copy_from_slice(value);
+        b
+    };
+    assert_eq!(parse(&good), Ok(()));
+    assert_eq!(parse(&with(0, &[2])), Err(Error::UnknownVersion));
+    assert_eq!(parse(&with(1, &[2])), Err(Error::UnsupportedAlgorithm));
+    assert_eq!(parse(&with(34, &[0, 0])), Err(Error::Malformed));
+    let over = u16::try_from(MAX_LEASE_OBJECTS + 1).unwrap().to_be_bytes();
+    assert_eq!(parse(&with(34, &over)), Err(Error::OverLimit));
+    assert_eq!(parse(&with(36, &[0])), Err(Error::Malformed));
+    assert_eq!(parse(&with(37, &[3])), Err(Error::Malformed));
+    let mut trailing = good.clone();
+    trailing.push(0);
+    assert_eq!(parse(&trailing), Err(Error::Malformed));
+    assert_eq!(parse(&good[..good.len() - 1]), Err(Error::Malformed));
+    assert_eq!(parse(&[]), Err(Error::Malformed));
+    let mut critical = good[..good.len() - 1].to_vec();
+    critical.extend([1, 0, 2, 0, 0]);
+    assert_eq!(parse(&critical), Err(Error::UnknownCriticalExtension));
+    let mut optional = good[..good.len() - 1].to_vec();
+    optional.extend([1, 0, 3, 0, 1, 9]);
+    let kept = LeaseAcknowledgement::from_bytes(&optional).unwrap();
+    assert_eq!(kept.extensions(), [Extension::new(3, &[9]).unwrap()]);
+    assert_eq!(kept.to_bytes().unwrap(), optional);
+}
+
+// Publishing a story.
+
+#[test]
+fn story_is_publishable_only_while_fresh() {
+    let created = UnixTime::from_secs(NOW);
+    let story = story_manifest(created);
+    let at = |secs: u64| story.check_publishable(UnixTime::from_secs(secs));
+    assert_eq!(at(NOW), Ok(()));
+    // The creator's clock may be ahead of the hub's.
+    assert_eq!(at(NOW - MAX_CLOCK_SKEW_SECS), Ok(()));
+    assert_eq!(at(NOW + MAX_STORY_PUBLISH_DELAY_SECS - 1), Ok(()));
+    assert_eq!(at(NOW + MAX_STORY_PUBLISH_DELAY_SECS), Err(Error::Expired));
+    assert_eq!(at(NOW + DAY), Err(Error::Expired));
+
+    // A story shorter than the bound ends first, with no skew for the hub.
+    let short = simple_manifest(created)
+        .with_expiry(UnixTime::from_secs(NOW + 60))
+        .unwrap();
+    assert_eq!(
+        short.check_publishable(UnixTime::from_secs(NOW + 59)),
+        Ok(())
+    );
+    assert_eq!(
+        short.check_publishable(UnixTime::from_secs(NOW + 60)),
+        Err(Error::Expired)
+    );
+
+    // A manifest that does not expire has no such bound.
+    let post = simple_manifest(created);
+    assert_eq!(
+        post.check_publishable(UnixTime::from_secs(NOW + 10 * DAY)),
+        Ok(())
+    );
+}
+
+// Expiry stays observed.
+
+#[test]
+fn expired_story_stays_expired_after_the_clock_goes_back() {
+    let story = story_manifest(now()).sign(&key("creator")).unwrap();
+    let derivation = simple_derivation(story.content_id())
+        .sign(&key("hub-media"))
+        .unwrap();
+    let creator = key("creator");
+    let media = key("hub-media");
+    let mut floor = TimeFloor::new(UnixTime::from_secs(0));
+
+    // The viewer verifies the story and its derivation while it is live.
+    let live = floor.now(now());
+    let verified = story.verify(creator.verifying_key(), live).unwrap();
+    assert!(
+        derivation
+            .verify(media.verifying_key(), &verified, live)
+            .is_ok()
+    );
+
+    // It sees the story expire, and stores the floor.
+    let end = UnixTime::from_secs(NOW + DAY + MAX_CLOCK_SKEW_SECS);
+    let seen = floor.now(end);
+    assert_eq!(
+        verified.contents().check_not_expired(seen),
+        Err(Error::Expired)
+    );
+    let stored = floor.value();
+
+    // The system clock goes back a day and the app restarts. A replay of
+    // the story and of its derivation does not verify again.
+    let mut floor = TimeFloor::new(stored);
+    let later = floor.now(now());
+    assert_eq!(
+        story.verify(creator.verifying_key(), later).map(|_| ()),
+        Err(Error::Expired)
+    );
+    assert_eq!(
+        verified.contents().check_not_expired(later),
+        Err(Error::Expired)
+    );
+    assert_eq!(
+        derivation
+            .verify(media.verifying_key(), &verified, later)
+            .map(|_| ()),
+        Err(Error::Expired)
     );
 }

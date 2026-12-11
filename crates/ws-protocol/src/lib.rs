@@ -17,6 +17,8 @@
 //!   the hub grant key.
 //! - [`Lease`]: how long one provider keeps a set of objects, signed by the
 //!   hub grant key.
+//! - [`LeaseAcknowledgement`]: a provider's answer to a lease, which says
+//!   for each object whether it holds it. It is not signed.
 //!
 //! A manifest can carry an expiry time, which makes it a story. It stops
 //! verifying at that time plus the clock skew, and so do its derivations.
@@ -77,13 +79,22 @@
 //!   envelope was signed by the key the caller passes.
 //! - Keep state. Grant and request replay protection, revocations, the
 //!   delist list and the retain until of each stored object need storage.
+//! - Pass a current time that never goes back. Every `now` argument is
+//!   the time from a [`TimeFloor`] whose value the caller stores durably,
+//!   never the raw system time. Otherwise a viewer whose clock went back
+//!   verifies an expired story again.
 //! - Check a kept [`VerifiedManifest`] again with
 //!   [`Manifest::check_not_expired`] before each use. `verify` checks
 //!   expiry only at the time it is given.
+//! - On the hub, publish a story only if [`Manifest::check_publishable`]
+//!   passes, and only after every provider answered its leases with
+//!   every object present.
 //! - Check downloads with [`ObjectVerifier`] or [`verify_object`], and use
 //!   no byte before the check passes.
 
+mod acknowledgement;
 mod base64;
+mod clock;
 mod codec;
 mod derivation;
 mod download;
@@ -97,6 +108,8 @@ pub mod limits;
 mod manifest;
 mod object;
 
+pub use acknowledgement::{ACKNOWLEDGEMENT_VERSION, LeaseAcknowledgement, ObjectState};
+pub use clock::TimeFloor;
 pub use derivation::{DERIVATION_VERSION, Derivation, SignedDerivation, VerifiedDerivation};
 pub use download::{ObjectVerifier, verify_object};
 pub use envelope::{

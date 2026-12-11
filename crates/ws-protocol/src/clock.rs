@@ -1,0 +1,84 @@
+//! A clock that never goes back.
+
+use crate::UnixTime;
+
+/// The current time for protocol checks: the system time, but never
+/// earlier than any time this floor has handed out before.
+///
+/// Every `now` argument in this crate means the time a caller reads from a
+/// floor like this one, not the raw system time. A viewer that passes the
+/// raw system time would verify an expired story again after its clock
+/// went back, and a replay of the story or of its derivations would then
+/// show it once more. Section 13 of `docs/protocol/storage.md` requires
+/// the floor for viewers, and the provider clock of section 10.3 is the
+/// same rule.
+///
+/// The floor only works if it survives restarts. The caller loads the
+/// stored value with [`TimeFloor::new`], calls [`TimeFloor::now`] with the
+/// system time, and stores [`TimeFloor::value`] durably before it acts on
+/// the time it got.
+///
+/// ```
+/// use ws_protocol::{TimeFloor, UnixTime};
+///
+/// let mut floor = TimeFloor::new(UnixTime::from_secs(0));
+/// assert_eq!(floor.now(UnixTime::from_secs(2_000)), UnixTime::from_secs(2_000));
+/// // The system clock went back. The floor did not.
+/// assert_eq!(floor.now(UnixTime::from_secs(1_000)), UnixTime::from_secs(2_000));
+/// assert_eq!(floor.value(), UnixTime::from_secs(2_000));
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TimeFloor {
+    floor: UnixTime,
+}
+
+impl TimeFloor {
+    /// A floor that starts at `stored`, the value the caller stored last,
+    /// or [`UnixTime::from_secs(0)`](UnixTime::from_secs) on first use.
+    pub const fn new(stored: UnixTime) -> Self {
+        Self { floor: stored }
+    }
+
+    /// The current time: the later of `system` and the floor. The floor
+    /// moves up to it. Store [`value`](Self::value) durably before acting
+    /// on the result.
+    pub fn now(&mut self, system: UnixTime) -> UnixTime {
+        if system > self.floor {
+            self.floor = system;
+        }
+        self.floor
+    }
+
+    /// The floor, to store.
+    pub const fn value(self) -> UnixTime {
+        self.floor
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn never_goes_back() {
+        let mut floor = TimeFloor::new(UnixTime::from_secs(500));
+        assert_eq!(
+            floor.now(UnixTime::from_secs(100)),
+            UnixTime::from_secs(500)
+        );
+        assert_eq!(
+            floor.now(UnixTime::from_secs(900)),
+            UnixTime::from_secs(900)
+        );
+        assert_eq!(
+            floor.now(UnixTime::from_secs(800)),
+            UnixTime::from_secs(900)
+        );
+        assert_eq!(floor.value(), UnixTime::from_secs(900));
+        let mut restored = TimeFloor::new(floor.value());
+        assert_eq!(
+            restored.now(UnixTime::from_secs(0)),
+            UnixTime::from_secs(900)
+        );
+    }
+}
