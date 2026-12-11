@@ -79,6 +79,11 @@ async fn range_reads_at_the_edges() {
     let (_dir, backend) = backend().await;
     let bytes: Vec<u8> = (0..=255u8).collect();
     let generation = store(&backend, &bytes).await;
+    assert_eq!(backend.size(generation).await.unwrap(), 256);
+    assert!(matches!(
+        backend.size(GenerationId::random().unwrap()).await,
+        Err(StorageError::MissingGeneration(_))
+    ));
     assert_eq!(backend.read_range(generation, 0, 1).await.unwrap(), [0]);
     assert_eq!(backend.read_range(generation, 255, 1).await.unwrap(), [255]);
     assert_eq!(backend.read_range(generation, 0, 256).await.unwrap(), bytes);

@@ -315,3 +315,28 @@ async fn a_sweep_stopped_after_a_record_removal_still_deletes_the_staged_bytes(p
         0
     );
 }
+
+#[sqlx::test(migrations = false)]
+async fn crash_after_step_one_with_a_trailing_byte(pool: PgPool) {
+    let mut f = Hooked::new(pool).await;
+    let bytes = object(18, 3000);
+    let grant = f.grant(&bytes);
+    crash_upload(&f, HookPoint::Completed, &grant, &bytes).await;
+    // The right bytes, and one more.
+    let path = f.dir.path().join("objects").join(&f.files().objects[0]);
+    let mut stored = std::fs::read(&path).unwrap();
+    stored.push(0);
+    std::fs::write(&path, stored).unwrap();
+
+    let report = f.restart_and_recover().await;
+    assert_eq!(report.records_discarded, 1);
+    assert_eq!(report.records_attached, 0);
+    assert_eq!(code(f.read(ContentId::of(&bytes)).await), "not_found");
+    assert_eq!(
+        f.files(),
+        Files {
+            objects: vec![],
+            staging: vec![]
+        }
+    );
+}

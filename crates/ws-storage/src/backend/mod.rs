@@ -61,6 +61,14 @@ pub trait StorageBackend: Send + Sync + 'static {
         len: usize,
     ) -> impl Future<Output = Result<Vec<u8>, StorageError>> + Send;
 
+    /// The number of bytes of a published generation. Fails with
+    /// [`StorageError::MissingGeneration`] if it does not exist or is
+    /// still staged.
+    fn size(
+        &self,
+        generation: GenerationId,
+    ) -> impl Future<Output = Result<u64, StorageError>> + Send;
+
     /// Deletes every copy of a generation, durable or temporary.
     fn delete(
         &self,

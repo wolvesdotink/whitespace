@@ -212,6 +212,10 @@ impl StorageBackend for TornBackend {
         self.inner.read_range(generation, offset, len).await
     }
 
+    async fn size(&self, generation: GenerationId) -> Result<u64, StorageError> {
+        self.inner.size(generation).await
+    }
+
     async fn delete(&self, generation: GenerationId) -> Result<(), StorageError> {
         self.inner.delete(generation).await
     }

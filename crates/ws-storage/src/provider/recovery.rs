@@ -153,10 +153,17 @@ where
     }
 
     /// Reads the staged bytes back and verifies them by section 5.3.
-    /// Missing or short bytes fail verification; other read errors are
-    /// storage failures, so that a passing disk error does not discard a
-    /// good upload.
+    /// Missing bytes and a generation of another length, shorter or
+    /// longer, fail verification; other read errors are storage failures,
+    /// so that a passing disk error does not discard a good upload.
     async fn verify_staged(&self, staged: &StagedObject) -> Result<bool, StorageError> {
+        // Section 5.3 step 3 checks the whole length. Reading exactly the
+        // expected size would miss trailing bytes.
+        match self.inner.backend.size(staged.generation).await {
+            Ok(size) if size == staged.size => {}
+            Ok(_) | Err(StorageError::MissingGeneration(_)) => return Ok(false),
+            Err(error) => return Err(error),
+        }
         let mut verifier = ObjectVerifier::new(staged.content_id, staged.size);
         let mut offset = 0u64;
         while offset < staged.size {

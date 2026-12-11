@@ -180,6 +180,18 @@ impl StorageBackend for FsBackend {
         .await
     }
 
+    async fn size(&self, generation: GenerationId) -> Result<u64, StorageError> {
+        let dirs = Arc::clone(&self.dirs);
+        blocking(move || {
+            let file = open_object(&dirs, generation)?;
+            let meta = file
+                .metadata()
+                .map_err(StorageError::io("inspect generation"))?;
+            Ok(meta.len())
+        })
+        .await
+    }
+
     async fn delete(&self, generation: GenerationId) -> Result<(), StorageError> {
         let dirs = Arc::clone(&self.dirs);
         blocking(move || {
