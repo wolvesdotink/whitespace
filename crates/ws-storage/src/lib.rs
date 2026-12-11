@@ -42,8 +42,10 @@
 //!    awaits the task's result. A dropped caller leaves the task running
 //!    to its end. So no state store transaction is ever dropped while it
 //!    runs, and no cleanup starts while a step it depends on may still
-//!    commit. Only the end of the runtime stops such a task, which is a
-//!    crash, and restart recovery handles it as one.
+//!    commit. Only a panic or the end of the runtime stops such a task.
+//!    For the stored state that is a crash, and restart recovery handles
+//!    it as one; a reservation the task owned goes back on the cleanup
+//!    queue, see 4.
 //! 2. A result that holds a reservation reaches its caller as an
 //!    [`Upload`]. If the caller is gone when the task of
 //!    [`Provider::start_upload`] ends, that task releases the reservation
@@ -70,13 +72,20 @@
 //!    listed again after it was forgotten, for example by two processes
 //!    that handle the same completed record; that only deletes files that
 //!    no longer exist.
-//! 4. An [`Upload`] dropped without [`Upload::finish`] or
-//!    [`Upload::abort`] puts its reservation on the provider's cleanup
-//!    queue, a plain list behind a mutex, which needs no runtime. If the
-//!    drop runs inside a Tokio runtime, it also starts a task that drains
-//!    the queue. Otherwise the next [`Provider::start_upload`],
-//!    [`Provider::sweep`] or [`Provider::recover`] drains it before it
-//!    does anything else. A release that fails stays on the queue.
+//! 4. Until step 1 took a reservation over or a release settled it, its
+//!    owner is a guard whose drop puts it on the provider's cleanup queue,
+//!    a plain list behind a mutex, which needs no runtime. The guard lives
+//!    in the [`Upload`], and moves into the task of `finish` or `abort`,
+//!    so a dropped caller, a panic in the task or a runtime that shuts
+//!    down all leave the reservation on the queue. An [`Upload`] dropped
+//!    inside a Tokio runtime also starts a task that drains the queue.
+//!    Otherwise the next [`Provider::start_upload`], [`Provider::sweep`]
+//!    or [`Provider::recover`] drains it before it does anything else. A
+//!    drain takes one entry at a time, under a guard of its own, so a
+//!    drain that is dropped or panics loses nothing. A release that fails
+//!    goes back on the queue for the next drain. A release on the queue
+//!    for a reservation that step 1 completed meanwhile changes nothing:
+//!    it deletes only a record still reserved for that upload.
 //! 5. The grant id lock exists whether or not a record does: the state
 //!    store takes it before any statement that reads or writes the
 //!    record. So a release, a staging step or a removal that comes while a

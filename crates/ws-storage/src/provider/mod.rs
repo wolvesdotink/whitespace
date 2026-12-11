@@ -10,6 +10,7 @@ mod recovery;
 mod sweep;
 mod upload;
 
+use std::collections::VecDeque;
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -60,9 +61,12 @@ const BATCH: u32 = 256;
 /// Every future of these operations may be dropped at any await point.
 /// The work it started runs to its end in a task of its own; only the
 /// result is lost. Dropping an [`Upload`] puts its reservation on a
-/// cleanup queue that works without a runtime. The next `start_upload`,
-/// `sweep` or `recover` drains the queue first, and a drop inside a Tokio
-/// runtime starts a drain at once. The operations need a Tokio runtime.
+/// cleanup queue that works without a runtime, and so does a task that
+/// owns a reservation and ends early, by a panic or because its runtime
+/// shuts down. The next `start_upload`, `sweep` or `recover` drains the
+/// queue first, also on a clone in another runtime, and a drop of an
+/// `Upload` inside a Tokio runtime starts a drain at once. The operations
+/// need a Tokio runtime.
 pub struct Provider<B, S, K, C> {
     inner: Arc<Inner<B, S, K, C>>,
 }
@@ -78,7 +82,7 @@ struct Inner<B, S, K, C> {
     /// succeeded, once one has.
     recovery: tokio::sync::Mutex<Option<RecoveryReport>>,
     /// Reservations of dropped uploads, still to release.
-    abandoned: Mutex<Vec<Held>>,
+    abandoned: Mutex<VecDeque<Held>>,
     /// Held while a drain runs, so that an operation that drains waits for
     /// a drain that already took the queue.
     draining: tokio::sync::Mutex<()>,
@@ -93,6 +97,76 @@ pub(crate) struct Held {
     grant_id: GrantId,
     upload_id: UploadId,
     generation: GenerationId,
+}
+
+/// The owner of a reservation while no durable step owns it: from the
+/// reservation until step 1 took it over or a release settled it.
+///
+/// Dropping a guard that is still armed puts the reservation on the
+/// provider's cleanup queue, whatever ended its owner: an error, a panic,
+/// a dropped future or a runtime that shuts down. The drop needs no
+/// runtime. The guard moves with the work, into every task that may end
+/// the reservation, so no future that can be dropped holds the
+/// reservation alone.
+pub(crate) struct HeldGuard<B, S, K, C> {
+    provider: Provider<B, S, K, C>,
+    held: Option<Held>,
+}
+
+impl<B, S, K, C> HeldGuard<B, S, K, C> {
+    pub(crate) fn new(provider: Provider<B, S, K, C>, held: Held) -> Self {
+        Self {
+            provider,
+            held: Some(held),
+        }
+    }
+
+    /// The reservation this guard owns.
+    pub(crate) fn held(&self) -> Held {
+        self.held.expect("an armed guard holds its reservation")
+    }
+
+    /// Ends the guard without queuing: a durable step took the
+    /// reservation over, or a release settled it.
+    pub(crate) fn disarm(mut self) -> Held {
+        self.held
+            .take()
+            .expect("an armed guard holds its reservation")
+    }
+}
+
+impl<B, S, K, C> Drop for HeldGuard<B, S, K, C> {
+    fn drop(&mut self) {
+        if let Some(held) = self.held.take() {
+            self.provider.enqueue(held);
+        }
+    }
+}
+
+impl<B, S, K, C> std::fmt::Debug for HeldGuard<B, S, K, C> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("HeldGuard").field(&self.held).finish()
+    }
+}
+
+impl<B, S, K, C> Provider<B, S, K, C> {
+    /// Puts a reservation on the cleanup queue. Needs no runtime.
+    fn enqueue(&self, held: Held) {
+        self.queue().push_back(held);
+    }
+
+    fn queue(&self) -> std::sync::MutexGuard<'_, VecDeque<Held>> {
+        self.inner
+            .abandoned
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// How many reservations wait on the cleanup queue. Tests only.
+    #[cfg(test)]
+    pub(crate) fn queued(&self) -> usize {
+        self.queue().len()
+    }
 }
 
 impl<B, S, K, C> Clone for Provider<B, S, K, C> {
@@ -122,7 +196,7 @@ where
                 clock,
                 recovered: AtomicBool::new(false),
                 recovery: tokio::sync::Mutex::new(None),
-                abandoned: Mutex::new(Vec::new()),
+                abandoned: Mutex::new(VecDeque::new()),
                 draining: tokio::sync::Mutex::new(()),
                 #[cfg(test)]
                 hooks: Hooks::new(),
@@ -149,7 +223,7 @@ where
                 clock,
                 recovered: AtomicBool::new(false),
                 recovery: tokio::sync::Mutex::new(None),
-                abandoned: Mutex::new(Vec::new()),
+                abandoned: Mutex::new(VecDeque::new()),
                 draining: tokio::sync::Mutex::new(()),
                 hooks,
             }),
@@ -209,31 +283,23 @@ where
         KeyId::of(&key.key) == *signer && key.until.is_none_or(|until| now < until)
     }
 
-    /// Puts a reservation on the cleanup queue. Needs no runtime.
-    fn enqueue(&self, held: Held) {
-        self.inner
-            .abandoned
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(held);
-    }
-
     /// Releases the reservations on the cleanup queue. Runs inside a task
-    /// of [`detached`](Self::detached) or one of its own. A release that
-    /// fails goes back on the queue for the next drain.
-    async fn drain(&self) {
+    /// of [`detached`](Self::detached) or one of its own.
+    ///
+    /// It takes one entry at a time off the queue, and owns it with a
+    /// [`HeldGuard`] until the release settled it. So a drain that is
+    /// dropped or panics loses nothing: the entry in hand goes back on the
+    /// queue, and the others never left it. It handles at most the entries
+    /// that were on the queue when it started, so an entry whose release
+    /// keeps failing goes back for the next drain and never spins here.
+    pub(crate) async fn drain(&self) {
         let _turn = self.inner.draining.lock().await;
-        let taken = std::mem::take(
-            &mut *self
-                .inner
-                .abandoned
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner),
-        );
-        for held in taken {
-            if !self.release(held).await {
-                self.enqueue(held);
-            }
+        let count = self.queue().len();
+        for _ in 0..count {
+            let Some(held) = self.queue().pop_front() else {
+                return;
+            };
+            self.release(HeldGuard::new(self.clone(), held)).await;
         }
     }
 
@@ -241,15 +307,21 @@ where
     /// its staged generation for deletion, in one step, then deletes the
     /// generation (section 10.3, after a failed upload). Errors are
     /// logged. A failed deletion leaves the generation on the list for the
-    /// next cleanup. Returns false if the release step itself failed, so
-    /// that the caller can try again; record removal and restart recovery
-    /// also list the generation if nobody does.
-    async fn release(&self, held: Held) -> bool {
+    /// next cleanup.
+    ///
+    /// The guard is disarmed once the release step settled the
+    /// reservation: it deleted the record, or found it no longer reserved
+    /// for this upload, completed or gone. A completed record belongs to
+    /// restart recovery and record removal, and whoever removed a record
+    /// listed its generation. If the step fails, or this future is dropped
+    /// first, the guard puts the reservation back on the queue.
+    async fn release(&self, guard: HeldGuard<B, S, K, C>) {
         #[cfg(test)]
         self.inner
             .hooks
             .at(crate::hooks::HookPoint::Releasing)
             .await;
+        let held = guard.held();
         match self
             .inner
             .state
@@ -257,23 +329,16 @@ where
             .await
         {
             Ok(true) => {
+                guard.disarm();
                 self.try_delete_listed(held.generation).await;
-                true
             }
-            // Whoever took the record listed the generation, or owns it
-            // as a completed record.
-            Ok(false) => true,
+            Ok(false) => {
+                guard.disarm();
+            }
             Err(error) => {
                 warn!(%error, "could not delete a reserved grant record; queued again");
-                false
+                drop(guard);
             }
-        }
-    }
-
-    /// Releases a reservation now, or queues it if the release fails.
-    async fn release_or_queue(&self, held: Held) {
-        if !self.release(held).await {
-            self.enqueue(held);
         }
     }
 

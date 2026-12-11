@@ -18,7 +18,7 @@ use ws_storage::{
 
 use super::common::*;
 use super::{Hooked, Pause};
-use crate::hooks::HookPoint;
+use crate::hooks::{HookAction, HookPoint};
 
 /// Waits until the reservation of `grant` is gone, nothing is listed for
 /// deletion and the backend holds no file: what a release leaves.
@@ -439,4 +439,190 @@ async fn a_write_after_a_dropped_write_discards_the_upload(pool: PgPool) {
     );
     released(&f, &grant).await;
     assert_eq!(refusal(upload.finish().await), Refusal::ReservationLost);
+}
+
+/// A hook that panics, as a bug in the provider would.
+fn panic_now() -> HookAction {
+    panic!("a bug in the provider")
+}
+
+/// Makes the first arrival at `point` panic. Later arrivals pass.
+fn panic_on_first(hooks: &crate::hooks::Hooks, point: HookPoint) {
+    let first = Arc::new(AtomicBool::new(true));
+    hooks.set(point, move || {
+        let first = first.swap(false, Ordering::SeqCst);
+        async move {
+            if first {
+                panic_now()
+            } else {
+                HookAction::Continue
+            }
+        }
+    });
+}
+
+/// Waits until `n` reservations wait on the provider's cleanup queue.
+async fn queued(p: &TestProvider, n: usize) {
+    let check = async {
+        while p.queued() != n {
+            tokio::task::yield_now().await;
+        }
+    };
+    tokio::time::timeout(WAIT_LIMIT, check)
+        .await
+        .expect("the reservation did not reach the cleanup queue");
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_completion_that_panics_before_step_one_queues_its_reservation(pool: PgPool) {
+    let f = Hooked::new(pool).await;
+    let bytes = object(70, 3000);
+    let id = ContentId::of(&bytes);
+    let grant = f.grant(&bytes);
+    let mut upload = f.provider.start_upload(&grant, None).await.unwrap();
+    upload.write(&bytes).await.unwrap();
+
+    // The completion runs in its task. Its caller goes away, and the task
+    // then panics before step 1.
+    let verified = Pause::install(&f.hooks, HookPoint::BytesVerified, 1);
+    let task = tokio::spawn(upload.finish());
+    verified.reached(1).await;
+    cancel(task).await;
+    panic_on_first(&f.hooks, HookPoint::StagedDurable);
+    verified.release(1);
+
+    // The task's guard put the reservation on the queue.
+    queued(&f.provider, 1).await;
+    assert_eq!(f.record_state(&grant).await.as_deref(), Some("reserved"));
+    // The next start for the same grant releases it first, and succeeds.
+    f.upload(&grant, &bytes).await.unwrap();
+    assert_eq!(f.read(id).await.unwrap(), bytes);
+    assert_eq!(f.provider.queued(), 0);
+    assert_eq!(f.files().objects.len(), 1);
+    assert!(f.files().staging.is_empty());
+}
+
+/// Two uploads dropped on a thread without a runtime, so both wait on the
+/// cleanup queue.
+async fn two_queued(f: &Hooked) -> [(Vec<u8>, Vec<u8>); 2] {
+    // Both start before either is dropped: a start drains the queue.
+    let mut out = Vec::new();
+    let mut uploads = Vec::new();
+    for seed in [71, 72] {
+        let bytes = object(seed, 3000);
+        let grant = f.grant(&bytes);
+        uploads.push(f.provider.start_upload(&grant, None).await.unwrap());
+        out.push((grant, bytes));
+    }
+    std::thread::spawn(move || drop(uploads)).join().unwrap();
+    assert_eq!(f.provider.queued(), 2);
+    out.try_into().unwrap()
+}
+
+/// Both queued reservations are still there, and the next uploads of
+/// their grants release them and succeed.
+async fn both_still_queued(f: &Hooked, queued: &[(Vec<u8>, Vec<u8>); 2]) {
+    assert_eq!(f.provider.queued(), 2);
+    for (grant, _) in queued {
+        assert_eq!(f.record_state(grant).await.as_deref(), Some("reserved"));
+    }
+    for (grant, bytes) in queued {
+        f.upload(grant, bytes).await.unwrap();
+    }
+    assert_eq!(f.provider.queued(), 0);
+    assert_eq!(f.files().objects.len(), 2);
+    assert!(f.files().staging.is_empty());
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_drain_dropped_midway_keeps_what_it_did_not_release(pool: PgPool) {
+    let f = Hooked::new(pool).await;
+    let queued = two_queued(&f).await;
+    // The drain is dropped while it holds the first entry, before its
+    // release step.
+    let releasing = Pause::install(&f.hooks, HookPoint::Releasing, 1);
+    let p = f.provider.clone();
+    let task = tokio::spawn(async move { p.drain().await });
+    releasing.reached(1).await;
+    cancel(task).await;
+    f.hooks.clear(HookPoint::Releasing);
+    both_still_queued(&f, &queued).await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_drain_that_panics_midway_keeps_what_it_did_not_release(pool: PgPool) {
+    let f = Hooked::new(pool).await;
+    let queued = two_queued(&f).await;
+    panic_on_first(&f.hooks, HookPoint::Releasing);
+    let p = f.provider.clone();
+    let result = tokio::time::timeout(WAIT_LIMIT, tokio::spawn(async move { p.drain().await }))
+        .await
+        .expect("the drain did not end");
+    assert!(result.unwrap_err().is_panic());
+    both_still_queued(&f, &queued).await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_completion_stopped_with_its_runtime_queues_its_reservation(pool: PgPool) {
+    let f = Hooked::new(pool).await;
+    let bytes = object(73, 3000);
+    let id = ContentId::of(&bytes);
+    let grant = f.grant(&bytes);
+    let verified = Pause::install(&f.hooks, HookPoint::BytesVerified, 1);
+
+    // A first runtime runs the provider, with a pool of its own. A finish
+    // is polled until its task is held before step 1, then dropped, and
+    // the runtime shuts down with the task still held.
+    let options = f.pool.connect_options();
+    let (hooks, backend, clock) = (f.hooks.clone(), f.backend.clone(), f.clock.clone());
+    let keys = HubKeys::new(f.hub.verifying_key().clone());
+    let (id_of_provider, g, b) = (f.provider_id, grant.clone(), bytes.clone());
+    let p = tokio::task::spawn_blocking(move || {
+        let first = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let p = first.block_on(async {
+            let pool = sqlx::postgres::PgPoolOptions::new()
+                .connect_with((*options).clone())
+                .await
+                .unwrap();
+            let p = Provider::with_hooks(
+                id_of_provider,
+                backend,
+                PgStateStore::new(pool).with_hooks(hooks.clone()),
+                keys,
+                clock,
+                hooks,
+            );
+            p.recover().await.unwrap();
+            let mut upload = p.start_upload(&g, None).await.unwrap();
+            upload.write(&b).await.unwrap();
+            let finish = upload.finish();
+            tokio::pin!(finish);
+            tokio::select! {
+                biased;
+                result = &mut finish => panic!("the finish ended: {result:?}"),
+                () = verified.reached(1) => {}
+            }
+            p
+        });
+        drop(first);
+        p
+    })
+    .await
+    .unwrap();
+
+    // A clone on this test's runtime, the second one, finds the
+    // reservation on the queue and can use the grant again.
+    let p2 = p.clone();
+    assert_eq!(p2.queued(), 1);
+    assert_eq!(f.record_state(&grant).await.as_deref(), Some("reserved"));
+    upload(&p2, &grant, &bytes).await.unwrap();
+    assert_eq!(read(&p2, id, None).await.unwrap(), bytes);
+    assert_eq!(p2.queued(), 0);
+    assert_eq!(f.files().objects.len(), 1);
+    assert!(f.files().staging.is_empty());
+    p2.state().pool().close().await;
 }

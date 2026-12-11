@@ -4,7 +4,7 @@ use ws_protocol::{
     ContentId, ObjectVerifier, SignedGrant, StructureType, UnixTime, UploadGrantFields,
 };
 
-use super::{Held, Provider};
+use super::{Held, HeldGuard, Provider};
 use crate::hooks::{hook, on_crash};
 use crate::state::{CompleteOutcome, Reservation, ReserveOutcome, ServableOutcome, StagedObject};
 use crate::{
@@ -46,6 +46,10 @@ pub struct UploadReceipt {
 ///   dropped `finish` may still complete the upload and make the object
 ///   servable; only the receipt is lost. A dropped `start_upload` whose
 ///   task reserved the grant id releases the reservation in that task.
+///   If such a task ends before step 1 took the reservation over or a
+///   release settled it, by a panic or because its runtime shuts down,
+///   the reservation goes on the provider's cleanup queue, as for a
+///   dropped `Upload`.
 /// - An `Upload` dropped without `finish` or `abort` puts its reservation
 ///   on the provider's cleanup queue. The release deletes the reserved
 ///   record only if it still holds this upload, and lists the staged
@@ -67,8 +71,8 @@ where
     C: SystemClock,
 {
     provider: Provider<B, S, K, C>,
-    /// The reservation, until `finish` or a release takes it.
-    held: Option<Held>,
+    /// The owner of the reservation, until `finish` or a release takes it.
+    held: Option<HeldGuard<B, S, K, C>>,
     writer: Option<B::Writer>,
     grant: UploadGrantFields,
     verifier: ObjectVerifier,
@@ -86,10 +90,11 @@ where
     C: SystemClock,
 {
     fn drop(&mut self) {
-        let Some(held) = self.disarm() else {
+        let Some(guard) = self.take_guard() else {
             return;
         };
-        self.provider.enqueue(held);
+        // The guard queues the release.
+        drop(guard);
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
             let provider = self.provider.clone();
             runtime.spawn(async move { provider.drain().await });
@@ -150,8 +155,8 @@ where
             let result = provider.set_up(&envelope, declared_len).await;
             if let Err(Ok(mut upload)) = sender.send(result) {
                 // The caller is gone. Nobody else will release this.
-                if let Some(held) = upload.disarm() {
-                    provider.release_or_queue(held).await;
+                if let Some(guard) = upload.take_guard() {
+                    provider.release(guard).await;
                 }
             }
             #[cfg(test)]
@@ -195,6 +200,9 @@ where
             upload_id: UploadId::random()?,
             generation: GenerationId::random()?,
         };
+        // Owns the reservation from before the step that makes it, so no
+        // drop of this task can leave a committed reservation unowned.
+        let guard = HeldGuard::new(self.clone(), held);
         let reservation = Reservation {
             grant_id: held.grant_id,
             upload_id: held.upload_id,
@@ -211,32 +219,40 @@ where
         {
             Ok(outcome) => outcome,
             Err(error) => {
-                on_crash!(error, return Err(error.into()));
+                on_crash!(error, {
+                    guard.disarm();
+                    return Err(error.into());
+                });
                 // The step may have committed, for example if the
                 // connection broke during the commit. The release takes
                 // the grant id lock, so it waits for that transaction if
                 // the server still runs it, and then sees its record.
-                self.release_or_queue(held).await;
+                self.release(guard).await;
                 return Err(error.into());
             }
         };
-        match outcome {
-            ReserveOutcome::Reserved => {}
-            ReserveOutcome::Expired => return Err(ws_protocol::Error::Expired.into()),
-            ReserveOutcome::KeyRetired => return Err(ws_protocol::Error::WrongSigner.into()),
-            ReserveOutcome::InUse => return Err(Refusal::GrantInUse.into()),
+        let refusal: Option<ProviderError> = match outcome {
+            ReserveOutcome::Reserved => None,
+            ReserveOutcome::Expired => Some(ws_protocol::Error::Expired.into()),
+            ReserveOutcome::KeyRetired => Some(ws_protocol::Error::WrongSigner.into()),
+            ReserveOutcome::InUse => Some(Refusal::GrantInUse.into()),
+        };
+        if let Some(refusal) = refusal {
+            // Nothing was reserved for this upload.
+            guard.disarm();
+            return Err(refusal);
         }
         // From here the upload owns the reservation. Its drop queues the
         // release.
         let mut upload = Upload {
             provider: self.clone(),
-            held: Some(held),
+            held: Some(guard),
             writer: None,
             grant,
             verifier: ObjectVerifier::new(grant.object, grant.size),
             torn: false,
         };
-        hook!(self.inner.hooks, Reserved, upload.disarm());
+        hook!(self.inner.hooks, Reserved, upload.forget_reservation());
 
         let backend = &self.inner.backend;
         let staged = self
@@ -257,18 +273,18 @@ where
             Ok(None) => {
                 // A removal took the record before the generation existed.
                 // It listed the generation, and nothing was created.
-                upload.disarm();
+                upload.forget_reservation();
                 Err(Refusal::ReservationLost.into())
             }
             Err(error) => {
                 on_crash!(error, {
-                    upload.disarm();
+                    upload.forget_reservation();
                     return Err(error.into());
                 });
                 // The record, if it still holds this upload, names the
                 // generation. The release lists and deletes it.
-                if let Some(held) = upload.disarm() {
-                    self.release_or_queue(held).await;
+                if let Some(guard) = upload.take_guard() {
+                    self.release(guard).await;
                 }
                 Err(error.into())
             }
@@ -276,29 +292,32 @@ where
     }
 
     /// The steps of [`Upload::finish`] after the bytes verified, inside
-    /// its task.
+    /// its task. `guard` owns the reservation until step 1 took it over or
+    /// a release settled it. If this task ends early, by a panic or
+    /// because its runtime shuts down, the guard queues the release.
     async fn complete(
         &self,
-        held: Held,
+        guard: HeldGuard<B, S, K, C>,
         writer: B::Writer,
         grant: UploadGrantFields,
     ) -> Result<UploadReceipt, ProviderError> {
-        hook!(self.inner.hooks, BytesVerified);
+        let held = guard.held();
+        hook!(self.inner.hooks, BytesVerified, guard.disarm());
         match writer.make_durable().await {
             Ok(()) => {}
             // Only record removal and restart recovery delete the staged
             // generation of a running upload, and both delete its reserved
             // record first.
             Err(StorageError::MissingGeneration(_)) => {
-                self.release_or_queue(held).await;
+                self.release(guard).await;
                 return Err(Refusal::ReservationLost.into());
             }
             Err(error) => {
-                self.release_or_queue(held).await;
+                self.release(guard).await;
                 return Err(error.into());
             }
         }
-        hook!(self.inner.hooks, StagedDurable);
+        hook!(self.inner.hooks, StagedDurable, guard.disarm());
 
         let state = &self.inner.state;
         let generation = held.generation;
@@ -322,11 +341,14 @@ where
             }
             Ok(CompleteOutcome::NoReservation) => Some(Refusal::ReservationLost),
             Err(error) => {
-                on_crash!(error, return Err(error.into()));
+                on_crash!(error, {
+                    guard.disarm();
+                    return Err(error.into());
+                });
                 // The step ran to its end, committed or not. The release
                 // finds out under the grant id lock, and deletes only a
                 // record still reserved for this upload.
-                self.release_or_queue(held).await;
+                self.release(guard).await;
                 return Err(error.into());
             }
         };
@@ -334,10 +356,11 @@ where
             // Step 1 changed no record. The upload failed: release as
             // after any failed upload. If the record is gone, whoever
             // removed it listed the generation.
-            self.release_or_queue(held).await;
+            self.release(guard).await;
             return Err(refusal.into());
         }
-        // The completed record owns the staged generation now.
+        // The completed record owns the staged generation now, durably.
+        guard.disarm();
         hook!(self.inner.hooks, Completed);
 
         // Step 2.
@@ -469,23 +492,17 @@ where
             self.discard().await;
             return Err(error.into());
         }
-        let Some(held) = self.held.take() else {
+        let Some(guard) = self.held.take() else {
             return Err(Refusal::ReservationLost.into());
         };
         let grant = self.grant;
-        let provider = self.provider.clone();
-        match provider
-            .detached(move |p| async move { p.complete(held, writer, grant).await })
-            .await
-        {
-            Ok(result) => result,
-            Err(error) => {
-                // The task did not run to its end. A release deletes only
-                // a record still reserved for this upload.
-                provider.enqueue(held);
-                Err(error.into())
-            }
-        }
+        // The guard moves into the task. If the task does not run to its
+        // end, because it panicked or its runtime stopped, or never
+        // starts, the guard queues the release, whether or not this
+        // future still runs.
+        self.provider
+            .detached(move |p| async move { p.complete(guard, writer, grant).await })
+            .await?
     }
 
     /// Ends the transfer early: discards the staged generation and deletes
@@ -496,26 +513,34 @@ where
         self.discard().await;
     }
 
-    /// Drops the writer and takes the reservation, so that dropping the
-    /// upload releases nothing.
-    fn disarm(&mut self) -> Option<Held> {
+    /// Drops the writer and takes the owner of the reservation, so that
+    /// dropping the upload releases nothing more.
+    fn take_guard(&mut self) -> Option<HeldGuard<B, S, K, C>> {
         drop(self.writer.take());
         self.held.take()
     }
 
+    /// Drops the writer and the reservation without a release, as a crash
+    /// would, or because a removal took the record. Returns the
+    /// reservation it held.
+    fn forget_reservation(&mut self) -> Option<Held> {
+        self.take_guard().map(HeldGuard::disarm)
+    }
+
     /// Drops the writer and releases the reservation in a task of its own.
+    /// The guard moves into the task, so the release is queued if the task
+    /// does not run to its end.
     async fn discard(&mut self) {
         self.torn = false;
-        let Some(held) = self.disarm() else {
+        let Some(guard) = self.take_guard() else {
             return;
         };
-        let released = self
+        // An error here means the task did not end; the guard queued the
+        // release then.
+        let _ = self
             .provider
-            .detached(move |p| async move { p.release_or_queue(held).await })
+            .detached(move |p| async move { p.release(guard).await })
             .await;
-        if released.is_err() {
-            self.provider.enqueue(held);
-        }
     }
 }
 
