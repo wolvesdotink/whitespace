@@ -1,52 +1,169 @@
 import { tabBarMotion } from "@whitespace/ui";
-import { createContext, useContext, useMemo } from "react";
-import type { NativeScrollEvent, NativeSyntheticEvent } from "react-native";
-import type { TabBarMinimizer } from "./tabBarMinimizer";
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
+import type {
+  LayoutChangeEvent,
+  NativeScrollEvent,
+  NativeSyntheticEvent,
+  ScrollViewProps,
+} from "react-native";
+import type { ReportKind, ScrollMetrics, TabBarMinimizer } from "./tabBarMinimizer";
 
 /** The tabs layout's minimizer. Undefined outside the tabs. */
 export const TabBarMinimizerContext = createContext<TabBarMinimizer | undefined>(undefined);
 
 /**
- * The name of the tab a screen belongs to. The tabs layout wraps each screen
- * in it, so a list knows which tab's state it changes.
+ * The tab a screen belongs to, and whether that screen is on screen now. The
+ * tabs layout wraps each screen in it, so a list knows which tab's state it
+ * changes, and can tell when a screen pushed over the tabs hides it.
  */
-export const TabScreenContext = createContext<string | undefined>(undefined);
+export type TabScreen = { name: string; isFocused: () => boolean };
+
+export const TabScreenContext = createContext<TabScreen | undefined>(undefined);
 
 /** The props a scroll view or list spreads to tell the tab bar it scrolls. */
-export type TabBarScrollProps = {
-  onScroll?: (event: NativeSyntheticEvent<NativeScrollEvent>) => void;
-  scrollEventThrottle?: number;
+export type TabBarScrollProps = Pick<
+  ScrollViewProps,
+  | "onScroll"
+  | "onScrollBeginDrag"
+  | "onScrollEndDrag"
+  | "onMomentumScrollEnd"
+  | "onLayout"
+  | "onContentSizeChange"
+  | "scrollEventThrottle"
+>;
+
+/**
+ * The screen's own handlers for the events the hook listens to, which it
+ * calls after its own work, and how the list lies.
+ */
+export type TabBarScrollOptions = Omit<TabBarScrollProps, "scrollEventThrottle"> & {
+  /** Pass the `inverted` you give the list, such as for a chat. */
+  inverted?: boolean;
 };
 
-const NONE: TabBarScrollProps = {};
+type ScrollEvent = NativeSyntheticEvent<NativeScrollEvent>;
+
+/** What the list last said about itself. Sizes are unknown until it says. */
+type Geometry = {
+  offset: number;
+  insetStart: number;
+  insetEnd: number;
+  contentLength?: number;
+  viewportLength?: number;
+};
 
 /**
  * Lets a scrolling screen shrink the tab bar while the user scrolls down and
  * grow it when they scroll back. Spread the result on the screen's main
- * `ScrollView` or `FlatList`:
+ * vertical `ScrollView` or `FlatList`:
  *
- *     const scroll = useTabBarScroll();
+ *     const scroll = useTabBarScroll({ onScroll: handleScroll });
  *     return <FlatList {...scroll} ... />;
  *
- * The scroll event carries the offset and both heights, so nothing else is
- * needed. Events arrive every `tabBarMotion.scrollEventIntervalMs` and only
- * update a few numbers; the bar renders only when its form changes, and the
- * native driver moves it. Outside the tabs it returns no props. A screen that
- * does not use it never shrinks the bar.
+ * It listens to `onScroll`, to the start and end of each drag, to the end of
+ * the momentum, and to the list's layout and content size. Pass the screen's
+ * own handlers for these events to the hook, not to the list: the hook calls
+ * them after its own work, where a prop of the same name on the list would
+ * replace the hook's. It sets `scrollEventThrottle` to
+ * `tabBarMotion.scrollEventIntervalMs`. Pass `inverted` if the list is
+ * inverted. It reads the content insets from each scroll event, so a list
+ * with insets, such as iOS adds for bars, reads its ends right.
+ *
+ * - A drag's start begins a fresh run from where the list really is, and the
+ *   end of a drag and of the momentum count like scroll events, since on iOS
+ *   the last offset of a gesture may come only with them.
+ * - A change of the list's height or its content's height is checked again
+ *   from the last known offset, so a list left at its end, or too short to
+ *   scroll far, grows the bar. It never counts as a gesture.
+ * - While its screen is not on screen, such as under a screen pushed over the
+ *   tabs, the list only notes where it is.
+ * - When the list unmounts, the bar grows if that list was the one driving
+ *   it.
+ *
+ * Each event only updates a few numbers; the bar renders only when its form
+ * changes, and the native driver moves it. Outside the tabs it passes the
+ * screen's handlers through unchanged. A screen that does not use it never
+ * shrinks the bar. It reads vertical scrolling only.
  */
-export function useTabBarScroll(): TabBarScrollProps {
+export function useTabBarScroll(options: TabBarScrollOptions = {}): TabBarScrollProps {
   const minimizer = useContext(TabBarMinimizerContext);
-  const tab = useContext(TabScreenContext);
-  return useMemo(() => {
-    if (minimizer === undefined || tab === undefined) return NONE;
+  const screen = useContext(TabScreenContext);
+  const [id] = useState(() => ({}));
+  const caller = useRef(options);
+  useEffect(() => {
+    caller.current = options;
+  });
+  const tab = screen?.name;
+
+  useEffect(() => {
+    if (minimizer === undefined || tab === undefined) return;
+    return () => minimizer.detach({ tab, id });
+  }, [minimizer, tab, id]);
+
+  const tracked = useMemo((): TabBarScrollProps | undefined => {
+    if (minimizer === undefined || screen === undefined) return undefined;
+    const geometry: Geometry = { offset: 0, insetStart: 0, insetEnd: 0 };
+    const send = (kind: ReportKind) => {
+      const { contentLength, viewportLength } = geometry;
+      if (contentLength === undefined || viewportLength === undefined) return;
+      const metrics: ScrollMetrics = {
+        offset: geometry.offset,
+        contentLength,
+        viewportLength,
+        insetStart: geometry.insetStart,
+        insetEnd: geometry.insetEnd,
+        inverted: caller.current.inverted === true,
+      };
+      minimizer.report({ tab: screen.name, id }, metrics, screen.isFocused() ? kind : "track");
+    };
+    const read = ({ nativeEvent }: ScrollEvent) => {
+      // iOS gives the inset it really applies, bars included, where it can.
+      const event = nativeEvent as NativeScrollEvent & {
+        adjustedContentInset?: NativeScrollEvent["contentInset"];
+      };
+      const inset = event.adjustedContentInset ?? event.contentInset;
+      geometry.offset = event.contentOffset.y;
+      geometry.contentLength = event.contentSize.height;
+      geometry.viewportLength = event.layoutMeasurement.height;
+      geometry.insetStart = inset?.top ?? 0;
+      geometry.insetEnd = inset?.bottom ?? 0;
+    };
     return {
       scrollEventThrottle: tabBarMotion.scrollEventIntervalMs,
-      onScroll: ({ nativeEvent }: NativeSyntheticEvent<NativeScrollEvent>) =>
-        minimizer.report(tab, {
-          offset: nativeEvent.contentOffset.y,
-          contentLength: nativeEvent.contentSize.height,
-          viewportLength: nativeEvent.layoutMeasurement.height,
-        }),
+      onScroll: (event: ScrollEvent) => {
+        read(event);
+        send("scroll");
+        caller.current.onScroll?.(event);
+      },
+      onScrollBeginDrag: (event: ScrollEvent) => {
+        read(event);
+        send("rebase");
+        caller.current.onScrollBeginDrag?.(event);
+      },
+      onScrollEndDrag: (event: ScrollEvent) => {
+        read(event);
+        send("scroll");
+        caller.current.onScrollEndDrag?.(event);
+      },
+      onMomentumScrollEnd: (event: ScrollEvent) => {
+        read(event);
+        send("scroll");
+        caller.current.onMomentumScrollEnd?.(event);
+      },
+      onLayout: (event: LayoutChangeEvent) => {
+        geometry.viewportLength = event.nativeEvent.layout.height;
+        send("rebase");
+        caller.current.onLayout?.(event);
+      },
+      onContentSizeChange: (width: number, height: number) => {
+        geometry.contentLength = height;
+        send("rebase");
+        caller.current.onContentSizeChange?.(width, height);
+      },
     };
-  }, [minimizer, tab]);
+  }, [minimizer, screen, id]);
+
+  if (tracked !== undefined) return tracked;
+  const { inverted: _inverted, ...handlers } = options;
+  return handlers;
 }

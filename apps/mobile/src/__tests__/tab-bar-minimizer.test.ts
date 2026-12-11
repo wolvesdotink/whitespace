@@ -1,7 +1,9 @@
 import { tabBarScroll } from "@whitespace/ui";
 import {
   createTabBarMinimizer,
+  rebase,
   type ScrollMetrics,
+  type ScrollSource,
   type ScrollTrack,
   step,
 } from "../navigation/tabBarMinimizer";
@@ -14,11 +16,11 @@ const at = (offset: number, contentLength = 3000): ScrollMetrics => ({
 });
 
 /** Feeds the offsets to `step` in order and returns the form after each. */
-function run(offsets: number[], contentLength?: number) {
+function run(offsets: number[], contentLength?: number, extra: Partial<ScrollMetrics> = {}) {
   let track: ScrollTrack | undefined;
   let compact = false;
   return offsets.map((offset) => {
-    const next = step(track, compact, at(offset, contentLength));
+    const next = step(track, compact, { ...at(offset, contentLength), ...extra });
     track = next.track;
     compact = next.compact;
     return compact;
@@ -96,10 +98,66 @@ describe("step", () => {
   });
 });
 
+// One list per tab, as the screens have.
+const sources = new Map<string, ScrollSource>();
+const source = (tab: string) => {
+  const known = sources.get(tab) ?? { tab, id: {} };
+  sources.set(tab, known);
+  return known;
+};
+
+describe("step with insets and inverted lists", () => {
+  // iOS reports an offset of minus the top inset at the top of the list.
+  it("reads the top of a list with a top inset as its top", () => {
+    const inset = { insetStart: 100 };
+    // 0, 40 and 70 pt into the list: the second is past the edge, and the
+    // run from the top is past the threshold.
+    expect(run([-100, -60, -30], 3000, inset)).toEqual([false, true, true]);
+  });
+
+  it("reads the end of a list with a bottom inset as its end", () => {
+    const inset = { insetStart: 100, insetEnd: 50 };
+    // The list can scroll 3,000 + 150 - 800 = 2,350 pt, so its end is at an
+    // offset of 2,250. An offset of 2,200 is 50 pt short of it.
+    expect(run([START, START + 200, 2200], 3000, inset).slice(1)).toEqual([true, true]);
+    expect(run([START, START + 200, 2250 - edge], 3000, inset).slice(1)).toEqual([true, false]);
+  });
+
+  // An inverted list starts at its bottom, offset 0, and the user reads up.
+  it("shrinks an inverted list as its offset falls, which is down on screen", () => {
+    expect(run([1500, 1500 - shrinkAfter], 3000, { inverted: true })).toEqual([false, true]);
+    expect(run([1500, 1500 + 200], 3000, { inverted: true })).toEqual([false, false]);
+  });
+
+  it("grows at both ends of an inverted list", () => {
+    const inverted = { inverted: true };
+    expect(run([1500, 1300, 2200 - edge], 3000, inverted).slice(1)).toEqual([true, false]);
+    expect(run([1500, 1300, edge], 3000, inverted).slice(1)).toEqual([true, false]);
+  });
+});
+
+describe("rebase", () => {
+  it("starts a fresh run and keeps the form away from the ends", () => {
+    expect(rebase(true, at(1000))).toEqual({ track: { last: 1000, anchor: 1000 }, compact: true });
+    expect(rebase(false, at(1000)).compact).toBe(false);
+  });
+
+  it("grows the bar when the list is now at its end or too short", () => {
+    // The viewport grew to 2,300 pt, so 700 pt down is the end.
+    expect(rebase(true, { offset: 700, contentLength: 3000, viewportLength: 2300 }).compact).toBe(
+      false,
+    );
+    // The content shrank: the list can scroll less than the minimum range.
+    expect(
+      rebase(true, { offset: 50, contentLength: 800 + minRange - 1, viewportLength: 800 }).compact,
+    ).toBe(false);
+  });
+});
+
 describe("createTabBarMinimizer", () => {
   const scrollDown = (m: ReturnType<typeof createTabBarMinimizer>, tab: string) => {
-    m.report(tab, at(START));
-    m.report(tab, at(START + 200));
+    m.report(source(tab), at(START));
+    m.report(source(tab), at(START + 200));
   };
 
   it("follows the list of the tab on screen and tells its listeners", () => {
@@ -132,14 +190,14 @@ describe("createTabBarMinimizer", () => {
     m.select("index");
     scrollDown(m, "index");
     m.select("explore");
-    m.report("explore", at(0));
+    m.report(source("explore"), at(0));
     m.select("index");
     expect(m.compact()).toBe(false);
     // The feed is still 700 pt down. A small move from there is a small
     // move, not a jump from the other tab's offset.
-    m.report("index", at(START + 205));
+    m.report(source("index"), at(START + 205));
     expect(m.compact()).toBe(false);
-    m.report("index", at(START + 200 + shrinkAfter));
+    m.report(source("index"), at(START + 200 + shrinkAfter));
     expect(m.compact()).toBe(true);
   });
 
@@ -149,9 +207,48 @@ describe("createTabBarMinimizer", () => {
     scrollDown(m, "index");
     m.expand();
     expect(m.compact()).toBe(false);
-    m.report("index", at(START + 200 + shrinkAfter - 1));
+    m.report(source("index"), at(START + 200 + shrinkAfter - 1));
     expect(m.compact()).toBe(false);
-    m.report("index", at(START + 200 + shrinkAfter));
+    m.report(source("index"), at(START + 200 + shrinkAfter));
+    expect(m.compact()).toBe(true);
+  });
+
+  it("starts a fresh run at the start of a drag", () => {
+    const m = createTabBarMinimizer();
+    m.select("index");
+    m.report(source("index"), at(START));
+    // The list moved on with no event in between, then a drag starts.
+    m.report(source("index"), at(START + 400), "rebase");
+    m.report(source("index"), at(START + 410));
+    expect(m.compact()).toBe(false);
+  });
+
+  it("only notes where a list is while its screen is hidden", () => {
+    const m = createTabBarMinimizer();
+    m.select("index");
+    m.report(source("index"), at(START), "track");
+    m.report(source("index"), at(START + 300), "track");
+    expect(m.compact()).toBe(false);
+    // Back on screen, a small move from the noted place is a small move.
+    m.report(source("index"), at(START + 310));
+    expect(m.compact()).toBe(false);
+  });
+
+  it("grows when the list driving the tab on screen goes away", () => {
+    const m = createTabBarMinimizer();
+    m.select("index");
+    scrollDown(m, "index");
+    m.detach(source("index"));
+    expect(m.compact()).toBe(false);
+  });
+
+  it("ignores a list going away that was not the one driving the tab", () => {
+    const m = createTabBarMinimizer();
+    m.select("index");
+    const other = { tab: "index", id: {} };
+    m.report(other, at(START));
+    scrollDown(m, "index");
+    m.detach(other);
     expect(m.compact()).toBe(true);
   });
 

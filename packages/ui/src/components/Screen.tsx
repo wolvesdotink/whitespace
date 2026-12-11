@@ -21,7 +21,16 @@ export type ScreenProps = {
    * Scroll handling for the screen's scroll view, such as the props that let
    * the tab bar shrink while the screen scrolls down.
    */
-  scroll?: Pick<ScrollViewProps, "onScroll" | "scrollEventThrottle">;
+  scroll?: Pick<
+    ScrollViewProps,
+    | "onScroll"
+    | "onScrollBeginDrag"
+    | "onScrollEndDrag"
+    | "onMomentumScrollEnd"
+    | "onLayout"
+    | "onContentSizeChange"
+    | "scrollEventThrottle"
+  >;
   testID?: string;
 };
 

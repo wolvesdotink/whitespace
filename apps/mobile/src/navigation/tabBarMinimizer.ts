@@ -2,29 +2,58 @@ import { tabBarScroll } from "@whitespace/ui";
 
 /** Where a scrolling list is, as its scroll event reports it, in points. */
 export type ScrollMetrics = {
-  /** How far the list has scrolled from its top. Negative while pulled down. */
+  /** The vertical content offset as the scroll view reports it. */
   offset: number;
   /** The height of everything in the list. */
   contentLength: number;
   /** The height of the list on screen. */
   viewportLength: number;
+  /**
+   * The content insets above and below the content, such as the ones iOS
+   * adds for bars. With an inset above, the offset at the top is minus that
+   * inset. Zero when left out.
+   */
+  insetStart?: number;
+  insetEnd?: number;
+  /**
+   * The list is inverted, as a chat is: offset 0 is at the bottom of the
+   * screen, and a growing offset moves the content down.
+   */
+  inverted?: boolean;
 };
 
 /**
- * What one tab remembers about its list: the last offset it reported, and
- * where the current run in one direction started.
+ * What one tab remembers about its list: the last place it reported, and
+ * where the current run in one direction started. Both are in reading
+ * order: 0 is the top of the list as the user sees it.
  */
 export type ScrollTrack = { last: number; anchor: number };
 
 export type Step = { track: ScrollTrack; compact: boolean };
 
 /**
+ * Where the list is, from 0 at its top as the user sees it to `end` at its
+ * bottom. The insets are added in first, and the offset is held within the
+ * ends, so pull to refresh and the rubber band past either end read as
+ * resting at that end. An inverted list is read from the other end.
+ */
+function place(m: ScrollMetrics): { y: number; end: number } {
+  const start = m.insetStart ?? 0;
+  const end = Math.max(0, m.contentLength + start + (m.insetEnd ?? 0) - m.viewportLength);
+  const y = Math.min(Math.max(m.offset + start, 0), end);
+  return { y: m.inverted === true ? end - y : y, end };
+}
+
+/** Whether the list asks for the full bar wherever it scrolls from here. */
+function wantsFull(y: number, end: number): boolean {
+  return end < tabBarScroll.minRange || y <= tabBarScroll.edge || y >= end - tabBarScroll.edge;
+}
+
+/**
  * Decides the bar's form from one scroll event. It is pure, so the rules can
  * be tested without a list.
  *
  * - A list that can scroll less than `minRange` keeps the bar full.
- * - The offset is held within the list's ends first, so pull to refresh and
- *   the rubber band past either end read as resting at that end.
  * - Within `edge` of the top or the end the bar is full. At the end, the bar
  *   grows so the last item shows above the full bar, which is the room the
  *   list reserves.
@@ -33,11 +62,8 @@ export type Step = { track: ScrollTrack; compact: boolean };
  *   shorter than that changes nothing.
  */
 export function step(previous: ScrollTrack | undefined, compact: boolean, m: ScrollMetrics): Step {
-  const end = Math.max(0, m.contentLength - m.viewportLength);
-  const y = Math.min(Math.max(m.offset, 0), end);
-  if (end < tabBarScroll.minRange || y <= tabBarScroll.edge || y >= end - tabBarScroll.edge) {
-    return { track: { last: y, anchor: y }, compact: false };
-  }
+  const { y, end } = place(m);
+  if (wantsFull(y, end)) return { track: { last: y, anchor: y }, compact: false };
   if (previous === undefined) return { track: { last: y, anchor: y }, compact };
   const { last } = previous;
   let { anchor } = previous;
@@ -50,6 +76,32 @@ export function step(previous: ScrollTrack | undefined, compact: boolean, m: Scr
 }
 
 /**
+ * Starts a fresh run from where the list is now, with no distance counted.
+ * For the start of a drag, and for a change of the list's size, which moves
+ * no finger. The ends and the minimum range still apply, so a list that a
+ * size change leaves at its end, or too short, gets the full bar.
+ */
+export function rebase(compact: boolean, m: ScrollMetrics): Step {
+  const { y, end } = place(m);
+  return { track: { last: y, anchor: y }, compact: compact && !wantsFull(y, end) };
+}
+
+/**
+ * How a report counts. `scroll` is the list moving under a finger or a
+ * fling: a scroll event, the end of a drag or the end of the momentum.
+ * `rebase` starts a fresh run, for the start of a drag and for a change of
+ * the list's size. `track` only notes where a list is whose tab is not on
+ * screen, so it changes nothing now and its place is right when it returns.
+ */
+export type ReportKind = "scroll" | "rebase" | "track";
+
+/**
+ * One list that reports to the minimizer: the tab it is in, and a value
+ * that is its own, so the minimizer can tell when that list goes away.
+ */
+export type ScrollSource = { tab: string; id: object };
+
+/**
  * Holds the tab bar's form for the tabs layout, outside React state, so a
  * change renders the bar alone and not every screen. Each tab keeps its own
  * track, so a list that comes back into view carries on from where it was.
@@ -60,11 +112,20 @@ export type TabBarMinimizer = {
   /** Whether the bar should be compact now. */
   compact: () => boolean;
   subscribe: (listener: () => void) => () => void;
-  /** A list in `tab` scrolled. */
-  report: (tab: string, metrics: ScrollMetrics) => void;
+  /** A list reports where it is. See `ReportKind`. */
+  report: (source: ScrollSource, metrics: ScrollMetrics, kind?: ReportKind) => void;
+  /**
+   * A list went away. If it was the last to report in the tab on screen,
+   * the bar grows, since nothing is left to grow it at the top or the end.
+   */
+  detach: (source: ScrollSource) => void;
   /** The user opened `tab`. Switching tabs grows the bar. */
   select: (tab: string) => void;
-  /** The user brought the bar back, such as with a press on it. */
+  /**
+   * The bar grows, and the next shrink needs a full run: after a press on
+   * it, and when the tabs come back into view, from a screen pushed over
+   * them or from the background.
+   */
   expand: () => void;
 };
 
@@ -72,6 +133,8 @@ export function createTabBarMinimizer(): TabBarMinimizer {
   let compact = false;
   let active: string | undefined;
   const tracks = new Map<string, ScrollTrack>();
+  // The list in each tab that reported last.
+  const owners = new Map<string, object>();
   const listeners = new Set<() => void>();
   const set = (next: boolean) => {
     if (next === compact) return;
@@ -92,10 +155,20 @@ export function createTabBarMinimizer(): TabBarMinimizer {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    report: (tab, metrics) => {
-      const result = step(tracks.get(tab), tab === active ? compact : false, metrics);
+    report: ({ tab, id }, metrics, kind = "scroll") => {
+      owners.set(tab, id);
+      const live = tab === active && kind !== "track";
+      const current = live && compact;
+      const result =
+        kind === "scroll" ? step(tracks.get(tab), current, metrics) : rebase(current, metrics);
       tracks.set(tab, result.track);
-      if (tab === active) set(result.compact);
+      if (live) set(result.compact);
+    },
+    detach: ({ tab, id }) => {
+      if (owners.get(tab) !== id) return;
+      owners.delete(tab);
+      tracks.delete(tab);
+      if (tab === active) set(false);
     },
     select: (tab) => {
       if (tab === active) return;

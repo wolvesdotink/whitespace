@@ -1,5 +1,5 @@
 import { Tabs } from "expo-router/js-tabs";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import { useIntl } from "react-intl";
 import { Platform, View } from "react-native";
 import { AppTabBar } from "../../navigation/AppTabBar";
@@ -43,7 +43,9 @@ export default function TabsLayout() {
         <Tabs
           screenOptions={{ headerShown: false, ...(web && { tabBarPosition: "top" }) }}
           tabBar={(props) => <AppTabBar {...props} onHeightChange={setBarHeight} />}
-          screenLayout={web ? TabPanel : TabScreen}
+          // The navigator calls this as a function, not as a component, so
+          // it returns elements and holds no hooks of its own.
+          screenLayout={(props) => (web ? <TabPanel {...props} /> : <TabScreen {...props} />)}
         >
           {TABS.map((tab) => (
             <Tabs.Screen
@@ -58,12 +60,25 @@ export default function TabsLayout() {
   );
 }
 
-/** Names the screen's tab for `useTabBarScroll`. Native screens get no view. */
-function TabScreen({ route, children }: { route: { name: string }; children: ReactNode }) {
-  return <TabScreenContext value={route.name}>{children}</TabScreenContext>;
+type ScreenLayoutProps = {
+  route: { name: string };
+  navigation: { isFocused: () => boolean };
+  children: ReactNode;
+};
+
+/**
+ * Names the screen's tab for `useTabBarScroll`, and tells it whether the
+ * screen is on screen. Native screens get no view.
+ */
+function TabScreen({ route, navigation, children }: ScreenLayoutProps) {
+  const screen = useMemo(
+    () => ({ name: route.name, isFocused: () => navigation.isFocused() }),
+    [route.name, navigation],
+  );
+  return <TabScreenContext value={screen}>{children}</TabScreenContext>;
 }
 
-function TabPanel({ route, children }: { route: { name: string }; children: ReactNode }) {
+function TabPanel({ route, navigation, children }: ScreenLayoutProps) {
   return (
     <View
       role="tabpanel"
@@ -72,7 +87,9 @@ function TabPanel({ route, children }: { route: { name: string }; children: Reac
       tabIndex={0}
       style={{ flex: 1 }}
     >
-      <TabScreen route={route}>{children}</TabScreen>
+      <TabScreen route={route} navigation={navigation}>
+        {children}
+      </TabScreen>
     </View>
   );
 }
