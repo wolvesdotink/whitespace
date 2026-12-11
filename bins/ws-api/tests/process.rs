@@ -34,6 +34,9 @@ fn database_url(pool: &PgPool) -> String {
     format!("{server}/{database}{query}")
 }
 
+/// A made-up audience: 64 lowercase hex digits.
+const AUDIENCE: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+
 /// The key of the advisory lock that ws-core's migration runner takes
 /// (`MIGRATION_LOCK_KEY` in `crates/ws-core/src/migrate.rs`).
 const MIGRATION_LOCK_KEY: i64 = 0x7773_5f63_6f72_6501;
@@ -77,6 +80,7 @@ impl Server {
         let mut child = Command::new(env!("CARGO_BIN_EXE_ws-api"))
             .env("DATABASE_URL", database_url)
             .env("WS_API_ADDR", "127.0.0.1:0")
+            .env("WS_API_AUDIENCE", AUDIENCE)
             .env("WS_LOG_FORMAT", "json")
             .env("RUST_LOG", "info")
             .stdout(Stdio::piped())
@@ -213,6 +217,7 @@ fn invalid_configuration_fails_without_showing_the_database_url() {
             concat!("postgres://app:", "hunter2", "@db.internal/whitespace"),
         )
         .env("WS_API_REQUEST_TIMEOUT_SECS", "forever")
+        .env("WS_API_AUDIENCE", AUDIENCE)
         .output()
         .unwrap_or_else(|err| panic!("cannot run ws-api: {err}"));
     assert_eq!(output.status.code(), Some(1), "{output:?}");
@@ -222,6 +227,38 @@ fn invalid_configuration_fails_without_showing_the_database_url() {
         "ws-api: invalid configuration: WS_API_REQUEST_TIMEOUT_SECS: \"forever\" is not a whole number from 1 to 3600"
     );
     assert!(!String::from_utf8_lossy(&output.stdout).contains("hunter2"));
+}
+
+#[test]
+fn startup_fails_clearly_without_a_valid_audience() {
+    // Written in pieces so the secret scanner in CI does not take this
+    // made-up URL for a credential.
+    let database_url = concat!("postgres://app:", "hunter2", "@db.internal/whitespace");
+    for (value, message) in [
+        (
+            None,
+            "ws-api: invalid configuration: WS_API_AUDIENCE: is not set. Set it to the key id \
+             of the hub root key, 64 lowercase hex digits",
+        ),
+        (
+            Some("hub.example"),
+            "ws-api: invalid configuration: WS_API_AUDIENCE: \"hub.example\" is not a key id: \
+             use 64 lowercase hex digits",
+        ),
+    ] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ws-api"));
+        command
+            .env("DATABASE_URL", database_url)
+            .env_remove("WS_API_AUDIENCE");
+        if let Some(value) = value {
+            command.env("WS_API_AUDIENCE", value);
+        }
+        let output = command
+            .output()
+            .unwrap_or_else(|err| panic!("cannot run ws-api: {err}"));
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert_eq!(String::from_utf8_lossy(&output.stderr).trim(), message);
+    }
 }
 
 #[test]

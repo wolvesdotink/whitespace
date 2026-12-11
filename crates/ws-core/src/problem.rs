@@ -20,7 +20,8 @@ const ABOUT_BLANK: &str = "about:blank";
 /// [`Problem::new`] creates an `about:blank` problem whose title is the
 /// standard reason phrase of the status, as RFC 9457 asks for that type. A
 /// module that needs clients to tell problems apart by more than the status
-/// sets its own `type` URI with [`Problem::with_type`].
+/// sets its own `type` URI with [`Problem::with_type`], or a stable `code`
+/// with [`Problem::with_code`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[schema(
     description = "An error response as defined by RFC 9457. Every error response of the API \
@@ -50,6 +51,13 @@ pub struct Problem {
     /// A URI that identifies this occurrence.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     instance: Option<String>,
+    /// A stable, machine-readable error code, such as `bad_signature`. An
+    /// extension member in the sense of RFC 9457. The identity module uses
+    /// the error codes of `docs/protocol/identity.md` here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    // Boxed so that a `Result` with a problem stays small.
+    #[schema(value_type = Option<String>, example = "bad_signature", pattern = "^[a-z][a-z0-9_]*$")]
+    code: Option<Box<str>>,
 }
 
 impl Problem {
@@ -61,6 +69,7 @@ impl Problem {
             status: status.as_u16(),
             detail: None,
             instance: None,
+            code: None,
         }
     }
 
@@ -81,6 +90,14 @@ impl Problem {
     /// Sets the URI that identifies this occurrence.
     pub fn with_instance(mut self, instance: impl Into<String>) -> Self {
         self.instance = Some(instance.into());
+        self
+    }
+
+    /// Sets the machine-readable error code. Clients tell problems apart by
+    /// it, so a code must never change its meaning. Use lowercase ASCII
+    /// letters, digits and `_`.
+    pub fn with_code(mut self, code: impl Into<String>) -> Self {
+        self.code = Some(code.into().into_boxed_str());
         self
     }
 
@@ -108,6 +125,11 @@ impl Problem {
     /// The URI of this occurrence, if any.
     pub fn instance(&self) -> Option<&str> {
         self.instance.as_deref()
+    }
+
+    /// The machine-readable error code, if any.
+    pub fn code(&self) -> Option<&str> {
+        self.code.as_deref()
     }
 }
 
@@ -142,7 +164,8 @@ mod tests {
         let problem = Problem::new(StatusCode::CONFLICT)
             .with_type("https://example.org/problems/taken", "Name taken")
             .with_detail("The name is in use.")
-            .with_instance("/posts/1");
+            .with_instance("/posts/1")
+            .with_code("name_taken");
         assert_eq!(
             serde_json::to_value(&problem)?,
             serde_json::json!({
@@ -151,6 +174,7 @@ mod tests {
                 "status": 409,
                 "detail": "The name is in use.",
                 "instance": "/posts/1",
+                "code": "name_taken",
             })
         );
         assert_eq!(

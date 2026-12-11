@@ -1,0 +1,286 @@
+//! Error codes, HTTP statuses and the problem responses built from them.
+
+use axum::http::StatusCode;
+use tracing::error;
+use ws_core::Problem;
+
+/// A machine-readable error code. Every code of section 16 of
+/// `docs/protocol/identity.md` that the hub can return, plus four codes of
+/// the HTTP API, which the protocol leaves open: `key_in_use`, `revoked`,
+/// `unknown_account` and `account_exists`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Code {
+    /// `malformed`
+    Malformed,
+    /// `over_limit`
+    OverLimit,
+    /// `unknown_version`
+    UnknownVersion,
+    /// `unknown_critical_extension`
+    UnknownCriticalExtension,
+    /// `unsupported_algorithm`
+    UnsupportedAlgorithm,
+    /// `wrong_structure_type`
+    WrongStructureType,
+    /// `wrong_signer`
+    WrongSigner,
+    /// `bad_signature`
+    BadSignature,
+    /// `not_yet_valid`
+    NotYetValid,
+    /// `expired`
+    Expired,
+    /// `wrong_account`
+    WrongAccount,
+    /// `missing_signature`
+    MissingSignature,
+    /// `replayed`
+    Replayed,
+    /// `key_in_use`: the device key is certified for another account, or
+    /// under another certificate.
+    KeyInUse,
+    /// `revoked`: the device key has a recorded revocation or sign-out.
+    Revoked,
+    /// `unknown_account`: no account and no open reservation has this id.
+    UnknownAccount,
+    /// `account_exists`: the account was already created, with another
+    /// first certificate.
+    AccountExists,
+}
+
+impl Code {
+    /// Every code, for tests and documentation.
+    pub const ALL: [Self; 17] = [
+        Self::Malformed,
+        Self::OverLimit,
+        Self::UnknownVersion,
+        Self::UnknownCriticalExtension,
+        Self::UnsupportedAlgorithm,
+        Self::WrongStructureType,
+        Self::WrongSigner,
+        Self::BadSignature,
+        Self::NotYetValid,
+        Self::Expired,
+        Self::WrongAccount,
+        Self::MissingSignature,
+        Self::Replayed,
+        Self::KeyInUse,
+        Self::Revoked,
+        Self::UnknownAccount,
+        Self::AccountExists,
+    ];
+
+    /// The code as it appears in the `code` member of a problem.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Malformed => "malformed",
+            Self::OverLimit => "over_limit",
+            Self::UnknownVersion => "unknown_version",
+            Self::UnknownCriticalExtension => "unknown_critical_extension",
+            Self::UnsupportedAlgorithm => "unsupported_algorithm",
+            Self::WrongStructureType => "wrong_structure_type",
+            Self::WrongSigner => "wrong_signer",
+            Self::BadSignature => "bad_signature",
+            Self::NotYetValid => "not_yet_valid",
+            Self::Expired => "expired",
+            Self::WrongAccount => "wrong_account",
+            Self::MissingSignature => "missing_signature",
+            Self::Replayed => "replayed",
+            Self::KeyInUse => "key_in_use",
+            Self::Revoked => "revoked",
+            Self::UnknownAccount => "unknown_account",
+            Self::AccountExists => "account_exists",
+        }
+    }
+
+    /// The code for a protocol error, or `None` for errors that cannot
+    /// come from parsing or verifying identity structures.
+    pub(crate) fn from_protocol(error: ws_protocol::Error) -> Option<Self> {
+        use ws_protocol::Error as E;
+        Some(match error {
+            E::Malformed => Self::Malformed,
+            E::OverLimit => Self::OverLimit,
+            E::UnknownVersion => Self::UnknownVersion,
+            E::UnknownCriticalExtension => Self::UnknownCriticalExtension,
+            E::UnsupportedAlgorithm => Self::UnsupportedAlgorithm,
+            E::WrongStructureType => Self::WrongStructureType,
+            E::WrongSigner => Self::WrongSigner,
+            E::BadSignature => Self::BadSignature,
+            E::NotYetValid => Self::NotYetValid,
+            E::Expired => Self::Expired,
+            E::WrongAccount => Self::WrongAccount,
+            E::MissingSignature => Self::MissingSignature,
+            E::Replayed => Self::Replayed,
+            _ => return None,
+        })
+    }
+}
+
+/// Where a check failed. The same code gets a different status in the
+/// signature of a request than in a statement the request carries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    /// The `Whitespace-Signature` header and the request it signs.
+    Signature,
+    /// The body or the path: a key, a certificate, a revocation or a
+    /// sign-out, or an account id.
+    Content,
+}
+
+/// The HTTP status of a refusal with `code` at `place`.
+///
+/// For the signature of a request, everything that says the caller is not
+/// who it claims, or the request is not fresh, is 401. A header that does
+/// not parse is 400. For content, a statement that does not parse is 400,
+/// one signed by a key without authority over the account is 403, a time
+/// in the future is 422, a conflict with what the hub recorded is 409, and
+/// an unknown account is 404.
+pub const fn status(code: Code, place: Place) -> StatusCode {
+    match (code, place) {
+        (
+            Code::Malformed
+            | Code::OverLimit
+            | Code::UnknownVersion
+            | Code::UnknownCriticalExtension
+            | Code::UnsupportedAlgorithm
+            | Code::WrongStructureType,
+            _,
+        ) => StatusCode::BAD_REQUEST,
+        (
+            Code::MissingSignature
+            | Code::WrongSigner
+            | Code::BadSignature
+            | Code::NotYetValid
+            | Code::Expired
+            | Code::WrongAccount
+            | Code::Replayed,
+            Place::Signature,
+        ) => StatusCode::UNAUTHORIZED,
+        (Code::WrongSigner | Code::BadSignature | Code::WrongAccount, Place::Content) => {
+            StatusCode::FORBIDDEN
+        }
+        (Code::NotYetValid, Place::Content) => StatusCode::UNPROCESSABLE_ENTITY,
+        (Code::KeyInUse | Code::Revoked | Code::AccountExists, _) => StatusCode::CONFLICT,
+        (Code::UnknownAccount, _) => StatusCode::NOT_FOUND,
+        // Request-only codes never occur in content. Should one appear, it
+        // is still a client error.
+        (Code::MissingSignature | Code::Expired | Code::Replayed, Place::Content) => {
+            StatusCode::BAD_REQUEST
+        }
+    }
+}
+
+/// Why the hub refused a request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refusal {
+    code: Code,
+    place: Place,
+    detail: String,
+}
+
+impl Refusal {
+    /// A refusal with `code` at `place`, explained by `detail`.
+    pub(crate) fn new(code: Code, place: Place, detail: impl Into<String>) -> Self {
+        Self {
+            code,
+            place,
+            detail: detail.into(),
+        }
+    }
+
+    /// The error code.
+    pub fn code(&self) -> Code {
+        self.code
+    }
+}
+
+/// Everything a route or the verifier can fail with.
+#[derive(Debug)]
+pub(crate) enum Failure {
+    /// The request breaks a rule. The client gets the code.
+    Refused(Refusal),
+    /// The database failed.
+    Database(sqlx::Error),
+    /// The hub's own records are inconsistent, or a protocol call failed in
+    /// a way that input cannot cause.
+    Internal(&'static str),
+}
+
+impl Failure {
+    /// A refusal with `code` at `place`.
+    pub(crate) fn refuse(code: Code, place: Place, detail: impl Into<String>) -> Self {
+        Self::Refused(Refusal::new(code, place, detail))
+    }
+
+    /// A refusal for a protocol error found in `what` at `place`.
+    pub(crate) fn protocol(error: ws_protocol::Error, place: Place, what: &str) -> Self {
+        match Code::from_protocol(error) {
+            Some(code) => Self::refuse(code, place, format!("{what}: {error}.")),
+            None => Self::Internal("unexpected protocol error"),
+        }
+    }
+}
+
+impl From<sqlx::Error> for Failure {
+    fn from(error: sqlx::Error) -> Self {
+        Self::Database(error)
+    }
+}
+
+impl From<Failure> for Problem {
+    fn from(failure: Failure) -> Self {
+        match failure {
+            Failure::Refused(refusal) => Problem::new(status(refusal.code, refusal.place))
+                .with_code(refusal.code.as_str())
+                .with_detail(refusal.detail),
+            Failure::Database(err) => {
+                error!(error = %err, "identity: database error");
+                Problem::new(StatusCode::SERVICE_UNAVAILABLE)
+                    .with_detail("The database did not answer.")
+            }
+            Failure::Internal(what) => {
+                error!(what, "identity: internal error");
+                Problem::new(StatusCode::INTERNAL_SERVER_ERROR)
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn codes_match_the_protocol_crate() {
+        use ws_protocol::Error as E;
+        for error in [
+            E::Malformed,
+            E::OverLimit,
+            E::UnknownVersion,
+            E::UnknownCriticalExtension,
+            E::UnsupportedAlgorithm,
+            E::WrongStructureType,
+            E::WrongSigner,
+            E::BadSignature,
+            E::NotYetValid,
+            E::Expired,
+            E::WrongAccount,
+            E::MissingSignature,
+            E::Replayed,
+        ] {
+            assert_eq!(
+                Code::from_protocol(error).map(Code::as_str),
+                Some(error.code())
+            );
+        }
+    }
+
+    #[test]
+    fn every_status_is_a_client_error() {
+        for code in Code::ALL {
+            for place in [Place::Signature, Place::Content] {
+                assert!(status(code, place).is_client_error(), "{code:?} {place:?}");
+            }
+        }
+    }
+}

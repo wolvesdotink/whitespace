@@ -1,10 +1,13 @@
 //! The `Module` trait and the registry that assembles modules into an app.
 
 use std::collections::HashSet;
+use std::fmt;
+use std::sync::Arc;
 
 use sqlx::PgPool;
 use utoipa_axum::router::OpenApiRouter;
 
+use crate::auth::RequestVerifier;
 use crate::dispatch::Subscription;
 use crate::migrate::{self, Migration};
 use crate::name::{validate_handler_name, validate_module_name, validate_topic};
@@ -13,21 +16,48 @@ use crate::{Error, dispatch};
 /// Shared state for route handlers and event handlers.
 ///
 /// Modules publish events with [`publish`](crate::publish) on a transaction
-/// they open from [`AppState::pool`], so the pool is all the state needs.
-#[derive(Debug, Clone)]
+/// they open from [`AppState::pool`]. Routes that require a signed request
+/// use the [`RequestVerifier`] through the
+/// [`SignedRequest`](crate::SignedRequest) extractor.
+#[derive(Clone)]
 pub struct AppState {
     pool: PgPool,
+    verifier: Option<Arc<dyn RequestVerifier>>,
 }
 
 impl AppState {
-    /// Creates the state around a connection pool.
+    /// Creates the state around a connection pool, without a request
+    /// verifier. Routes that require a signed request then answer 500.
     pub fn new(pool: PgPool) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            verifier: None,
+        }
+    }
+
+    /// Sets the verifier that [`SignedRequest`](crate::SignedRequest) uses.
+    pub fn with_request_verifier(mut self, verifier: impl RequestVerifier) -> Self {
+        self.verifier = Some(Arc::new(verifier));
+        self
     }
 
     /// The Postgres pool.
     pub fn pool(&self) -> &PgPool {
         &self.pool
+    }
+
+    /// The request verifier, if one is set.
+    pub fn request_verifier(&self) -> Option<&dyn RequestVerifier> {
+        self.verifier.as_deref()
+    }
+}
+
+impl fmt::Debug for AppState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AppState")
+            .field("pool", &self.pool)
+            .field("request_verifier", &self.verifier.is_some())
+            .finish()
     }
 }
 

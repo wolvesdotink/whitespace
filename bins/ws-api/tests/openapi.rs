@@ -57,6 +57,47 @@ fn documents_health_endpoints_and_problem_details() {
 }
 
 #[test]
+fn documents_the_identity_routes_and_the_signature_scheme() {
+    let registry = ws_app::registry().unwrap_or_else(|err| panic!("{err}"));
+    let doc =
+        serde_json::to_value(ws_api::openapi(&registry).unwrap_or_else(|err| panic!("{err}")))
+            .unwrap_or_else(|err| panic!("{err}"));
+    let scheme = &doc["components"]["securitySchemes"][ws_core::SIGNATURE_SECURITY_SCHEME];
+    assert_eq!(scheme["type"], "apiKey", "{doc:#}");
+    assert_eq!(scheme["in"], "header");
+    assert_eq!(scheme["name"], "Whitespace-Signature");
+
+    let paths = &doc["paths"];
+    for (path, method, signed) in [
+        ("/identity/reservations", "post", false),
+        ("/identity/accounts", "post", true),
+        ("/identity/accounts/{account}/certificates", "post", true),
+        ("/identity/accounts/{account}/revocations", "post", false),
+        ("/identity/accounts/{account}/sign-outs", "post", false),
+        ("/identity/accounts/{account}/keys", "get", true),
+    ] {
+        let operation = &paths[path][method];
+        assert!(operation.is_object(), "{path} is not documented");
+        let security = &operation["security"];
+        if signed {
+            assert_eq!(
+                security,
+                &serde_json::json!([{ws_core::SIGNATURE_SECURITY_SCHEME: []}]),
+                "{path}"
+            );
+        } else {
+            assert!(security.is_null(), "{path} must not require a signature");
+        }
+    }
+    let problem = &doc["components"]["schemas"]["Problem"]["properties"]["code"];
+    assert_eq!(
+        problem["type"],
+        serde_json::json!(["string", "null"]),
+        "{problem}"
+    );
+}
+
+#[test]
 fn module_paths_appear_under_the_module_name() {
     let doc = serde_json::to_value(
         ws_api::openapi(&common::registry()).unwrap_or_else(|err| panic!("{err}")),
@@ -74,6 +115,7 @@ fn module_paths_appear_under_the_module_name() {
             "/probe/echo",
             "/probe/item",
             "/probe/items",
+            "/probe/signed",
             "/probe/slow",
             "/readyz"
         ]

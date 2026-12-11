@@ -2,6 +2,8 @@
 
 #![allow(dead_code)]
 
+use std::sync::Mutex;
+
 use axum::Json;
 use axum::body::{Body, Bytes, to_bytes};
 use axum::http::{HeaderMap, Request, StatusCode, header};
@@ -14,7 +16,7 @@ use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_api::config::Limits;
-use ws_core::{AppState, Module, ModuleRegistry};
+use ws_core::{AppState, Module, ModuleRegistry, SignedRequest};
 
 /// A module that exists only in tests. Its routes exercise the limits and
 /// the module mounting.
@@ -31,6 +33,7 @@ impl Module for Probe {
             .routes(routes!(echo))
             .routes(routes!(create))
             .routes(routes!(slow))
+            .routes(routes!(signed))
             // Not documented, so they stay out of the OpenAPI tests.
             .route("/gzip-error", get_route(gzip_error))
             .route("/endless-error", get_route(endless_error))
@@ -67,6 +70,47 @@ async fn create(Json(item): Json<Item>) -> Json<Item> {
 #[utoipa::path(get, path = "/slow", responses((status = 200)))]
 async fn slow() {
     std::future::pending::<()>().await;
+}
+
+/// Every body the signed probe handler received. Tests run in parallel,
+/// so each test looks only for its own bodies.
+pub static SIGNED_BODIES: Mutex<Vec<Vec<u8>>> = Mutex::new(Vec::new());
+
+/// Whether the signed probe handler ever received `body`.
+pub fn signed_handler_saw(body: &[u8]) -> bool {
+    SIGNED_BODIES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter()
+        .any(|seen| seen == body)
+}
+
+/// Echoes the verified caller, the body the signature covers and the query
+/// pairs it covers, each name and value in hex.
+#[utoipa::path(
+    post,
+    path = "/signed",
+    security(("whitespace_signature" = [])),
+    responses((status = 200, body = Object)),
+)]
+async fn signed(signed: SignedRequest) -> Json<serde_json::Value> {
+    SIGNED_BODIES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push(signed.body().to_vec());
+    let caller = signed.caller();
+    let hex = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let query: Vec<[String; 2]> = signed
+        .query_pairs()
+        .iter()
+        .map(|(name, value)| [hex(name), hex(value)])
+        .collect();
+    Json(serde_json::json!({
+        "account": format!("{:?}", caller.account()),
+        "key_id": format!("{:?}", caller.key_id()),
+        "body": String::from_utf8_lossy(signed.body()),
+        "query": query,
+    }))
 }
 
 /// A 400 whose plain-text body claims to be gzip and carries digests, with
@@ -108,6 +152,16 @@ pub fn registry() -> ModuleRegistry {
     let mut registry = ModuleRegistry::new();
     registry
         .register(Probe)
+        .unwrap_or_else(|err| panic!("{err}"));
+    registry
+}
+
+/// The probe module together with the identity module.
+pub fn registry_with_identity() -> ModuleRegistry {
+    let mut registry = ModuleRegistry::new();
+    registry
+        .register(ws_identity::Identity::new())
+        .and_then(|r| r.register(Probe))
         .unwrap_or_else(|err| panic!("{err}"));
     registry
 }

@@ -9,7 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-axum = { workspace = true, features = ["json"] }
+axum = { workspace = true, features = ["json", "original-uri"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -22,6 +22,7 @@ tracing.workspace = true
 utoipa.workspace = true
 utoipa-axum.workspace = true
 uuid.workspace = true
+ws-protocol.workspace = true
 
 [dev-dependencies]
 # sqlx::test needs "migrate" even with `migrations = false`. Tests only.
