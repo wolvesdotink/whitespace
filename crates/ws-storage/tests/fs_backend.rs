@@ -15,9 +15,24 @@ async fn backend() -> (TempDir, FsBackend) {
     (dir, backend)
 }
 
+/// Creates a staged generation under its fence.
+async fn create(
+    backend: &FsBackend,
+    generation: GenerationId,
+) -> Result<<FsBackend as StorageBackend>::Writer, StorageError> {
+    let fence = backend.fence(generation).await?;
+    backend.create(generation, fence).await
+}
+
+/// Deletes a generation under its fence.
+async fn delete(backend: &FsBackend, generation: GenerationId) -> Result<(), StorageError> {
+    let fence = backend.fence(generation).await?;
+    backend.delete(generation, fence).await
+}
+
 async fn store(backend: &FsBackend, bytes: &[u8]) -> GenerationId {
     let generation = GenerationId::random().unwrap();
-    let mut writer = backend.create(generation).await.unwrap();
+    let mut writer = create(backend, generation).await.unwrap();
     writer.append(bytes).await.unwrap();
     writer.make_durable().await.unwrap();
     generation
@@ -27,7 +42,7 @@ async fn store(backend: &FsBackend, bytes: &[u8]) -> GenerationId {
 async fn a_crash_before_durability_leaves_only_a_temporary_file() {
     let (dir, backend) = backend().await;
     let generation = GenerationId::random().unwrap();
-    let mut writer = backend.create(generation).await.unwrap();
+    let mut writer = create(&backend, generation).await.unwrap();
     writer.append(b"partial bytes").await.unwrap();
     // The process dies here: the writer is dropped without make_durable.
     drop(writer);
@@ -50,7 +65,7 @@ async fn a_crash_before_durability_leaves_only_a_temporary_file() {
     ));
     // Recovery sees the temporary file and deletes it.
     assert_eq!(backend.list().await.unwrap(), vec![generation]);
-    backend.delete(generation).await.unwrap();
+    delete(&backend, generation).await.unwrap();
     assert!(!staged.exists());
     assert!(backend.list().await.unwrap().is_empty());
 }
@@ -98,10 +113,10 @@ async fn range_reads_at_the_edges() {
 async fn a_generation_cannot_be_created_twice() {
     let (_dir, backend) = backend().await;
     let generation = store(&backend, b"first").await;
-    assert!(backend.create(generation).await.is_err());
+    assert!(create(&backend, generation).await.is_err());
     let staged = GenerationId::random().unwrap();
-    let _writer = backend.create(staged).await.unwrap();
-    assert!(backend.create(staged).await.is_err());
+    let _writer = create(&backend, staged).await.unwrap();
+    assert!(create(&backend, staged).await.is_err());
     assert_eq!(
         backend.read_range(generation, 0, 5).await.unwrap(),
         b"first"
@@ -113,12 +128,11 @@ async fn delete_is_by_generation_and_idempotent() {
     let (_dir, backend) = backend().await;
     let a = store(&backend, b"same bytes").await;
     let b = store(&backend, b"same bytes").await;
-    backend.delete(a).await.unwrap();
-    backend.delete(a).await.unwrap();
+    delete(&backend, a).await.unwrap();
+    delete(&backend, a).await.unwrap();
     assert!(backend.read_range(a, 0, 1).await.is_err());
     assert_eq!(backend.read_range(b, 0, 10).await.unwrap(), b"same bytes");
-    backend
-        .delete(GenerationId::random().unwrap())
+    delete(&backend, GenerationId::random().unwrap())
         .await
         .unwrap();
 }
@@ -163,7 +177,7 @@ async fn reads_never_follow_a_symbolic_link() {
         dir.path().join("staging").join(format!("{staged}.part")),
     )
     .unwrap();
-    assert!(backend.create(staged).await.is_err());
+    assert!(create(&backend, staged).await.is_err());
     assert_eq!(std::fs::read(&secret).unwrap(), b"not an object");
 }
 
@@ -258,10 +272,10 @@ async fn a_publish_never_replaces_a_published_generation() {
 
     // Two creates of one id both pass: the first staged file is out of
     // the way while the second create checks.
-    let mut first = backend.create(generation).await.unwrap();
+    let mut first = create(&backend, generation).await.unwrap();
     first.append(b"first").await.unwrap();
     std::fs::rename(&staged, staging.join("aside")).unwrap();
-    let mut second = backend.create(generation).await.unwrap();
+    let mut second = create(&backend, generation).await.unwrap();
     second.append(b"second").await.unwrap();
     second.make_durable().await.unwrap();
 
@@ -272,7 +286,7 @@ async fn a_publish_never_replaces_a_published_generation() {
         backend.read_range(generation, 0, 6).await.unwrap(),
         b"second"
     );
-    backend.delete(generation).await.unwrap();
+    delete(&backend, generation).await.unwrap();
     assert!(backend.list().await.unwrap().is_empty());
 }
 
@@ -284,7 +298,7 @@ async fn a_staged_file_replaced_after_create_is_never_published() {
         .path()
         .join("staging")
         .join(format!("{generation}.part"));
-    let mut writer = backend.create(generation).await.unwrap();
+    let mut writer = create(&backend, generation).await.unwrap();
     writer.append(b"the bytes the upload wrote").await.unwrap();
     // Another regular file takes the staging name while the writer still
     // holds its own file open.
@@ -305,6 +319,42 @@ async fn a_staged_file_replaced_after_create_is_never_published() {
     ));
     // The replacement stays staged, where a delete by generation id
     // removes it.
-    backend.delete(generation).await.unwrap();
+    delete(&backend, generation).await.unwrap();
+    assert!(backend.list().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_root_takes_one_backend_at_a_time() {
+    let (dir, backend) = backend().await;
+    let clone = backend.clone();
+    // A second backend on the same root fails while the first lives, in
+    // this process as in any other: its fences would not see the first.
+    match FsBackend::open(dir.path()).await {
+        Err(StorageError::Io { source, .. }) => {
+            assert_eq!(source.kind(), std::io::ErrorKind::WouldBlock);
+        }
+        other => panic!("a second backend opened the root: {other:?}"),
+    }
+    // A clone shares the first one and keeps the root.
+    drop(backend);
+    assert!(FsBackend::open(dir.path()).await.is_err());
+    // Once every clone is gone, the root opens again, as after a restart.
+    drop(clone);
+    FsBackend::open(dir.path()).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_fence_excludes_every_other_holder_of_its_generation() {
+    let (_dir, backend) = backend().await;
+    let generation = GenerationId::random().unwrap();
+    let held = backend.fence(generation).await.unwrap();
+    // A timeout of zero polls the wait once: it would take a free fence.
+    let again = tokio::time::timeout(std::time::Duration::ZERO, backend.fence(generation));
+    assert!(again.await.is_err(), "the fence was taken twice");
+    drop(held);
+    let fence = backend.fence(generation).await.unwrap();
+    // A fence works only for its own generation.
+    let other = GenerationId::random().unwrap();
+    assert!(backend.create(other, fence).await.is_err());
     assert!(backend.list().await.unwrap().is_empty());
 }

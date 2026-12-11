@@ -355,9 +355,18 @@ struct StuckBackend {
 
 impl StorageBackend for StuckBackend {
     type Writer = <FsBackend as StorageBackend>::Writer;
+    type Fence = <FsBackend as StorageBackend>::Fence;
 
-    async fn create(&self, generation: GenerationId) -> Result<Self::Writer, StorageError> {
-        self.inner.create(generation).await
+    async fn fence(&self, generation: GenerationId) -> Result<Self::Fence, StorageError> {
+        self.inner.fence(generation).await
+    }
+
+    async fn create(
+        &self,
+        generation: GenerationId,
+        fence: Self::Fence,
+    ) -> Result<Self::Writer, StorageError> {
+        self.inner.create(generation, fence).await
     }
 
     async fn read_range(
@@ -373,14 +382,18 @@ impl StorageBackend for StuckBackend {
         self.inner.size(generation).await
     }
 
-    async fn delete(&self, generation: GenerationId) -> Result<(), StorageError> {
+    async fn delete(
+        &self,
+        generation: GenerationId,
+        fence: Self::Fence,
+    ) -> Result<(), StorageError> {
         if self.stuck.lock().unwrap().contains(&generation) {
             return Err(StorageError::Io {
                 what: "delete generation",
                 source: std::io::ErrorKind::PermissionDenied.into(),
             });
         }
-        self.inner.delete(generation).await
+        self.inner.delete(generation, fence).await
     }
 
     async fn list(&self) -> Result<Vec<GenerationId>, StorageError> {
@@ -398,7 +411,7 @@ async fn stuck_provider(
     Provider::new(
         f.provider_id,
         StuckBackend {
-            inner: FsBackend::open(f.dir.path()).await.unwrap(),
+            inner: f.backend.clone(),
             stuck: Arc::clone(stuck),
         },
         PgStateStore::new(f.pool.clone()),

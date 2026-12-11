@@ -12,7 +12,7 @@ mod fs;
 use std::future::Future;
 
 #[cfg(unix)]
-pub use fs::FsBackend;
+pub use fs::{FsBackend, FsFence};
 
 use crate::{GenerationId, StorageError};
 
@@ -48,15 +48,51 @@ use crate::{GenerationId, StorageError};
 /// - The provider needs exclusive control of where the backend keeps the
 ///   bytes. Nothing else creates, replaces or changes them. A backend
 ///   that cannot keep others out must detect their changes and fail.
+/// - Every generation has a fence, which [`fence`](Self::fence) waits
+///   for. A fence excludes every other holder of the fence of the same
+///   generation, in every process that uses the backend's bytes, and it
+///   does not depend on the state store: it stays held when a database
+///   session ends. [`create`](Self::create) and [`delete`](Self::delete)
+///   take the fence by value, so nobody calls them without it, and they
+///   keep it held until their work on the bytes ended, even if their
+///   future is dropped before that. Fences of two generations may share
+///   a lock, so holders of different generations may wait for each other,
+///   but never for long: a holder of a fence waits for no database lock.
+///
+/// # Why the fence
+///
+/// The staging step creates a generation while its state store
+/// transaction holds the grant id lock. If the database session of that
+/// transaction ends, the database releases the lock, and a step that
+/// removes the record can list the generation, delete its bytes and
+/// forget it before the creation runs. The fence closes that gap without
+/// the database: the staging step waits for the fence, confirms with a
+/// read on its own session that the session still holds its locks, and
+/// creates the generation while it holds the fence. Every deletion waits
+/// for the fence first. So a deletion either comes first, and the read
+/// then fails and nothing is created, or waits until the creation ended,
+/// and then deletes what it created.
 pub trait StorageBackend: Send + Sync + 'static {
     /// The writer of one staged generation.
     type Writer: StagedWriter;
 
-    /// Creates a new staged generation with no bytes. Fails if the
-    /// generation already exists in any form.
+    /// The fence of one generation, held until dropped. See the contract
+    /// above.
+    type Fence: Send + 'static;
+
+    /// Waits for the fence of `generation` and takes it.
+    fn fence(
+        &self,
+        generation: GenerationId,
+    ) -> impl Future<Output = Result<Self::Fence, StorageError>> + Send;
+
+    /// Creates a new staged generation with no bytes, holding `fence`
+    /// until the creation ended. Fails if the generation already exists
+    /// in any form, or if `fence` is not the fence of `generation`.
     fn create(
         &self,
         generation: GenerationId,
+        fence: Self::Fence,
     ) -> impl Future<Output = Result<Self::Writer, StorageError>> + Send;
 
     /// Reads `len` bytes of a durable generation, starting at `offset`.
@@ -78,10 +114,13 @@ pub trait StorageBackend: Send + Sync + 'static {
         generation: GenerationId,
     ) -> impl Future<Output = Result<u64, StorageError>> + Send;
 
-    /// Deletes every copy of a generation, durable or temporary.
+    /// Deletes every copy of a generation, durable or temporary, holding
+    /// `fence` until the deletion ended. Fails if `fence` is not the fence
+    /// of `generation`.
     fn delete(
         &self,
         generation: GenerationId,
+        fence: Self::Fence,
     ) -> impl Future<Output = Result<(), StorageError>> + Send;
 
     /// Every generation the backend holds in any form, for restart

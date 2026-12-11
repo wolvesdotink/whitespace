@@ -53,7 +53,14 @@
 //!    list of generations to delete. The staging step creates the file
 //!    under the grant id lock, after it found the reserved record that
 //!    holds this upload, and every step that removes a reserved record
-//!    takes the same lock and lists the generation. The only other way a
+//!    takes the same lock and lists the generation. The database releases
+//!    that lock if the session of the staging step ends, so the step
+//!    also holds the backend fence of the generation while it confirms
+//!    that its session is still there and creates the file, and every
+//!    deletion of a generation's bytes waits for that fence first. A
+//!    deletion therefore either comes first, and the staging step's
+//!    confirming read fails, or waits until the file exists and then
+//!    deletes it. See [`StorageBackend`]. The only other way a
 //!    file appears is the publish of [`StagedWriter::make_durable`], which
 //!    links the staged file to its final name, and a delete removes the
 //!    staged name before the final one, so a publish either fails or
@@ -82,10 +89,13 @@
 //!
 //! - Run [`Provider::recover`] once at start, before anything else, and
 //!   only while no process of the provider runs an upload. Several
-//!   processes can share the stores, but recovery deletes every reserved
-//!   record and its staged bytes, so it would end the uploads that another
-//!   process is running. Start or restart all processes together, or stop
-//!   the others' uploads first. See [`Provider::recover`].
+//!   processes can share the state store, if they share a backend whose
+//!   fences reach across processes. [`FsBackend`] does not: it allows one
+//!   backend object per root, so a provider on it runs as one process.
+//!   Recovery deletes every reserved record and its staged bytes, so it
+//!   would end the uploads that another process is running. Start or
+//!   restart all processes together, or stop the others' uploads first.
+//!   See [`Provider::recover`].
 //! - Run [`Provider::sweep`] every few minutes. It also releases the
 //!   reservations of uploads that were dropped on a thread without a
 //!   Tokio runtime, see [`Upload`].
@@ -105,7 +115,7 @@ pub mod rules;
 mod state;
 
 #[cfg(unix)]
-pub use backend::FsBackend;
+pub use backend::{FsBackend, FsFence};
 pub use backend::{StagedWriter, StorageBackend};
 pub use clock::{ManualClock, OsClock, SystemClock};
 pub use error::{ProviderError, Refusal, StorageError};

@@ -230,24 +230,33 @@ pub trait StateStore: Send + Sync + 'static {
     /// Section 10.3 "While receiving": creates the staged generation of
     /// an upload. Takes the grant id lock and checks that a reserved record
     /// for `grant_id` still holds `upload_id`. If none does, returns `None`
-    /// and does not call `create`. Otherwise calls `create`, which creates
-    /// the generation the record names, and releases the lock only once
-    /// `create` returned.
+    /// and calls neither closure. Otherwise waits for the backend fence of
+    /// the generation with `fence`, confirms with a read that waits for no
+    /// lock that the step still holds its locks, then calls `create` with
+    /// the fence, and releases the locks only once `create` returned.
     ///
     /// So a step that removes the record and lists its generation either
     /// comes first, and no generation is created, or waits until the
-    /// generation exists, and its cleanup then finds the bytes. A staged
-    /// generation never appears after the step that listed it.
-    fn stage<T, F, Fut>(
+    /// generation exists, and its cleanup then finds the bytes. If the
+    /// store loses its locks before the confirming read, for example
+    /// because its database session ended, the read fails and nothing is
+    /// created. If it loses them after the read, a deletion of the
+    /// generation waits for the fence, so it removes what `create` made.
+    /// Neither closure may wait for a lock of the state store.
+    fn stage<G, T, FF, FFut, CF, CFut>(
         &self,
         grant_id: GrantId,
         upload_id: UploadId,
-        create: F,
+        fence: FF,
+        create: CF,
     ) -> impl Future<Output = Result<Option<T>, StorageError>> + Send
     where
+        G: Send,
         T: Send,
-        F: FnOnce() -> Fut + Send,
-        Fut: Future<Output = Result<T, StorageError>> + Send;
+        FF: FnOnce() -> FFut + Send,
+        FFut: Future<Output = Result<G, StorageError>> + Send,
+        CF: FnOnce(G) -> CFut + Send,
+        CFut: Future<Output = Result<T, StorageError>> + Send;
 
     /// Section 10.3 step 1. Takes the grant id lock, checks that a
     /// reserved record holds `upload_id`, then reads the provider clock and

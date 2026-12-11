@@ -80,9 +80,14 @@ impl Drop for TempDir {
 }
 
 /// One provider with its stores, keys and clock.
+///
+/// Every provider a fixture builds shares one [`FsBackend`]: only one
+/// backend object may use a root at a time. A provider built as another
+/// process or after a restart clones it.
 pub struct Fixture {
     pub pool: PgPool,
     pub dir: TempDir,
+    pub backend: FsBackend,
     pub hub: SigningKey,
     pub provider_id: ProviderId,
     pub clock: ManualClock,
@@ -104,11 +109,13 @@ impl Fixture {
         let provider_id = ProviderId::from_bytes([7; 32]);
         let clock = ManualClock::new(t(T0));
         PgStateStore::new(pool.clone()).migrate().await.unwrap();
-        let provider = build(&setup, &pool, dir.path(), &hub, provider_id, &clock).await;
+        let backend = FsBackend::open(dir.path()).await.unwrap();
+        let provider = build(&setup, &pool, &backend, &hub, provider_id, &clock);
         provider.recover().await.unwrap();
         Self {
             pool,
             dir,
+            backend,
             hub,
             provider_id,
             clock,
@@ -118,17 +125,16 @@ impl Fixture {
     }
 
     /// Another process of the same provider, on the same database and
-    /// directory, with its own system clock. Recovery has not run on it.
+    /// backend, with its own system clock. Recovery has not run on it.
     pub async fn process(&self, clock: &ManualClock) -> TestProvider {
         build(
             &self.setup,
             &self.pool,
-            self.dir.path(),
+            &self.backend,
             &self.hub,
             self.provider_id,
             clock,
         )
-        .await
     }
 
     /// Another process of the same provider, sharing the clock, that
@@ -136,7 +142,7 @@ impl Fixture {
     pub async fn with_keys(&self, keys: HubKeys) -> TestProvider {
         let provider = (self.setup)(Parts {
             id: self.provider_id,
-            backend: FsBackend::open(self.dir.path()).await.unwrap(),
+            backend: self.backend.clone(),
             store: PgStateStore::new(self.pool.clone()),
             keys,
             clock: self.clock.clone(),
@@ -272,17 +278,17 @@ impl Fixture {
     }
 }
 
-pub async fn build(
+pub fn build(
     setup: &Setup,
     pool: &PgPool,
-    dir: &Path,
+    backend: &FsBackend,
     hub: &SigningKey,
     id: ProviderId,
     clock: &ManualClock,
 ) -> TestProvider {
     setup(Parts {
         id,
-        backend: FsBackend::open(dir).await.unwrap(),
+        backend: backend.clone(),
         store: PgStateStore::new(pool.clone()),
         keys: HubKeys::new(hub.verifying_key().clone()),
         clock: clock.clone(),

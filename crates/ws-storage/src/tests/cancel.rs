@@ -293,10 +293,19 @@ struct TornWriter {
 
 impl StorageBackend for TornBackend {
     type Writer = TornWriter;
+    type Fence = <FsBackend as StorageBackend>::Fence;
 
-    async fn create(&self, generation: GenerationId) -> Result<TornWriter, StorageError> {
+    async fn fence(&self, generation: GenerationId) -> Result<Self::Fence, StorageError> {
+        self.inner.fence(generation).await
+    }
+
+    async fn create(
+        &self,
+        generation: GenerationId,
+        fence: Self::Fence,
+    ) -> Result<TornWriter, StorageError> {
         Ok(TornWriter {
-            inner: self.inner.create(generation).await?,
+            inner: self.inner.create(generation, fence).await?,
             armed: Arc::clone(&self.armed),
             prefix_written: Arc::clone(&self.prefix_written),
         })
@@ -315,8 +324,12 @@ impl StorageBackend for TornBackend {
         self.inner.size(generation).await
     }
 
-    async fn delete(&self, generation: GenerationId) -> Result<(), StorageError> {
-        self.inner.delete(generation).await
+    async fn delete(
+        &self,
+        generation: GenerationId,
+        fence: Self::Fence,
+    ) -> Result<(), StorageError> {
+        self.inner.delete(generation, fence).await
     }
 
     async fn list(&self) -> Result<Vec<GenerationId>, StorageError> {
@@ -347,7 +360,7 @@ async fn a_write_dropped_halfway_never_completes(pool: PgPool) {
     let p = Provider::new(
         f.provider_id,
         TornBackend {
-            inner: FsBackend::open(f.dir.path()).await.unwrap(),
+            inner: f.backend.clone(),
             armed: Arc::clone(&armed),
             prefix_written: Arc::clone(&prefix_written),
         },
@@ -397,7 +410,7 @@ async fn a_write_after_a_dropped_write_discards_the_upload(pool: PgPool) {
     let p = Provider::new(
         f.provider_id,
         TornBackend {
-            inner: FsBackend::open(f.dir.path()).await.unwrap(),
+            inner: f.backend.clone(),
             armed: Arc::clone(&armed),
             prefix_written: Arc::clone(&prefix_written),
         },

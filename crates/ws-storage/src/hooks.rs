@@ -94,8 +94,11 @@ mod imp {
         /// Step 4 of section 10.3 holds the grant id lock.
         ReserveLocked,
         /// The staging step holds the grant id lock, has found the reserved
-        /// record and has not yet created the staged generation.
+        /// record and has not yet waited for the fence of the generation.
         StagingLocked,
+        /// The staging step holds the fence of the generation and has not
+        /// yet confirmed that its session still holds the locks.
+        StagingFenced,
         /// The task of `start_upload` has handed its result to the caller,
         /// or released the reservation because the caller was gone. Only
         /// pauses.

@@ -242,9 +242,12 @@ where
         let staged = self
             .inner
             .state
-            .stage(held.grant_id, held.upload_id, || {
-                backend.create(held.generation)
-            })
+            .stage(
+                held.grant_id,
+                held.upload_id,
+                || backend.fence(held.generation),
+                |fence| backend.create(held.generation, fence),
+            )
             .await;
         match staged {
             Ok(Some(writer)) => {

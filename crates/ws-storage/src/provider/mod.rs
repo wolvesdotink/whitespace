@@ -275,12 +275,20 @@ where
     /// Deletes the bytes of a generation on the list of generations to
     /// delete, then removes it from the list. Never deletes an attached
     /// generation, section 10.4. Returns whether it deleted.
+    ///
+    /// The deletion waits for the backend fence of the generation, so a
+    /// staging step that still creates the generation, after the database
+    /// released its locks, finishes first and its file is deleted here.
+    /// The fence is held only around the deletion of the bytes, and no
+    /// state store call runs while it is held.
     async fn delete_listed(&self, generation: GenerationId) -> Result<bool, StorageError> {
         if self.inner.state.generation_attached(generation).await? {
             warn!(%generation, "an attached generation is on the deletion list; kept");
             return Ok(false);
         }
-        self.inner.backend.delete(generation).await?;
+        let backend = &self.inner.backend;
+        let fence = backend.fence(generation).await?;
+        backend.delete(generation, fence).await?;
         self.inner.state.forget_generation(generation).await?;
         Ok(true)
     }

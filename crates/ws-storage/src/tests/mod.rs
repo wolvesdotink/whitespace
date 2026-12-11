@@ -8,6 +8,7 @@ mod common;
 mod cancel;
 mod concurrency;
 mod download;
+mod fence;
 mod keys;
 mod lease;
 mod recovery;

@@ -96,7 +96,7 @@ async fn rotating(
     ))));
     let p = Provider::with_hooks(
         f.provider_id,
-        FsBackend::open(f.dir.path()).await.unwrap(),
+        f.backend.clone(),
         PgStateStore::new(f.pool.clone()).with_hooks(f.hooks.clone()),
         keys.clone(),
         f.clock.clone(),

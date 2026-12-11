@@ -54,6 +54,38 @@
 //! `UPDATE`, `DELETE`, `INSERT ... ON CONFLICT`) reads only the row it
 //! locks: no join, no subquery, no other row. Everything else a step
 //! needs, it reads in a later statement, once the lock is held.
+//!
+//! # The backend fence
+//!
+//! Postgres releases every lock of a session when the session ends, also
+//! in the middle of a step. A step that does work outside the database
+//! while it holds a lock, such as creating a staged file, can then go on
+//! after another step took the lock. The backend fence of a generation
+//! (see [`StorageBackend`](crate::StorageBackend)) does not depend on the
+//! session, and the staging step uses it: it takes the grant id lock and
+//! the record's row lock, waits for the fence, confirms with a read that
+//! waits for no lock that its session is still there, and creates the
+//! file while it holds the fence. Every deletion of a generation's bytes
+//! waits for the fence first.
+//!
+//! The rule: while a sequence holds a fence, it waits for no database
+//! lock. It runs at most plain reads, which lock nothing. A sequence that
+//! waits for a fence holds database locks only in the staging step, and
+//! those are locks that no fence holder waits for. So no cycle exists:
+//! every fence holder goes on without a database lock and releases the
+//! fence, and the staging step then gets it. The sequences that hold a
+//! fence:
+//!
+//! - the staging step, from its confirming read to the end of the
+//!   creation; the read runs on the step's own connection;
+//! - the deletion of a listed generation, around the unlink only: it
+//!   checks that the generation is not attached before it waits for the
+//!   fence, and forgets the generation after it released it;
+//! - restart recovery, around its check that nothing names a generation
+//!   and the unlink. The check needs a pool connection. Staging steps hold
+//!   their connections while they wait for a fence, so a pool that they
+//!   fill would stall this check; recovery runs while no upload runs,
+//!   so none waits then.
 
 use std::future::Future;
 
@@ -463,27 +495,33 @@ impl StateStore for PgStateStore {
         Ok(true)
     }
 
-    async fn stage<T, F, Fut>(
+    async fn stage<G, T, FF, FFut, CF, CFut>(
         &self,
         grant_id: GrantId,
         upload_id: UploadId,
-        create: F,
+        fence: FF,
+        create: CF,
     ) -> Result<Option<T>, StorageError>
     where
+        G: Send,
         T: Send,
-        F: FnOnce() -> Fut + Send,
-        Fut: Future<Output = Result<T, StorageError>> + Send,
+        FF: FnOnce() -> FFut + Send,
+        FFut: Future<Output = Result<G, StorageError>> + Send,
+        CF: FnOnce(G) -> CFut + Send,
+        CFut: Future<Output = Result<T, StorageError>> + Send,
     {
         let mut tx = self.begin().await?;
         lock_grant(&mut tx, grant_id).await?;
+        let key = grant_id.as_bytes().to_vec();
+        let upload = upload_id.as_bytes().to_vec();
         // The row lock orders this step against restart recovery, which
         // deletes reserved records without the advisory lock.
         let held: Option<bool> = sqlx::query_scalar(
             "SELECT true FROM storage.grant_records \
              WHERE grant_id = $1 AND state = 'reserved' AND upload_id = $2 FOR SHARE",
         )
-        .bind(grant_id.as_bytes().to_vec())
-        .bind(upload_id.as_bytes().to_vec())
+        .bind(&key)
+        .bind(&upload)
         .fetch_optional(&mut *tx)
         .await?;
         if held.is_none() {
@@ -491,10 +529,31 @@ impl StateStore for PgStateStore {
             return Ok(None);
         }
         hook!(self.hooks, StagingLocked);
-        // The generation is created while this transaction holds the
-        // locks, and the locks are released only once it exists. If the
-        // creation fails, the transaction rolls back when it is dropped.
-        let created = create().await?;
+        // The fence comes after the database locks: a holder of a fence
+        // waits for no database lock, see the module documentation.
+        let fence = fence().await?;
+        hook!(self.hooks, StagingFenced);
+        // The database releases the locks when the session ends, also
+        // while this step waited for the fence, and a removal may then
+        // have listed, deleted and forgotten the generation. This read
+        // waits for no lock and fails if the session is gone. If it
+        // succeeds, the session held the locks until now, and every
+        // deletion of the generation waits for the fence held here.
+        let still: Option<bool> = sqlx::query_scalar(
+            "SELECT true FROM storage.grant_records \
+             WHERE grant_id = $1 AND state = 'reserved' AND upload_id = $2",
+        )
+        .bind(&key)
+        .bind(&upload)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if still.is_none() {
+            return Err(StorageError::Corrupt("a locked reservation vanished"));
+        }
+        // The generation is created while this step holds the fence. If
+        // the creation fails, the transaction rolls back when it is
+        // dropped.
+        let created = create(fence).await?;
         tx.commit().await?;
         Ok(Some(created))
     }

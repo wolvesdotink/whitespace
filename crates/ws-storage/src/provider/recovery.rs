@@ -108,8 +108,12 @@ where
         report.generations_deleted += deleted;
         cleaned?;
         for generation in backend.list().await? {
+            // The fence first, so that a staging step that still creates
+            // this generation finishes before the check. The check is a
+            // plain read that waits for no lock.
+            let fence = backend.fence(generation).await?;
             if !state.generation_referenced(generation).await? {
-                backend.delete(generation).await?;
+                backend.delete(generation, fence).await?;
                 report.generations_deleted += 1;
             }
         }

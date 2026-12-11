@@ -56,6 +56,24 @@ const STAGING_SUFFIX: &str = ".part";
 /// file from being published, but they cannot make bytes that someone
 /// else changes under a final name stay as published.
 ///
+/// Only one backend object may use a root at a time, in one process.
+/// [`open`](Self::open) takes an exclusive `flock` on the root directory,
+/// without waiting, and keeps it for the backend's lifetime: until the
+/// last clone is dropped. A second `open` of the same root, in this
+/// process or another, fails while the first backend lives. Share one
+/// backend by cloning it.
+///
+/// # Fences
+///
+/// Because one backend object owns the root, the fences of the
+/// [`StorageBackend`] contract live in this process: a fixed array of
+/// Tokio mutexes, one picked by a hash of the generation id. Two
+/// generations that share a mutex only wait for each other. A fence is
+/// an owned guard of its mutex. [`create`](StorageBackend::create) and
+/// [`delete`](StorageBackend::delete) move it into the blocking job that
+/// creates or unlinks, so it stays held until that job ended, even if the
+/// future that awaits the job is dropped.
+///
 /// The root must exist when the backend opens, and making its own entry
 /// in its parent durable is the operator's job. The backend creates
 /// `staging` and `objects` in it if they are missing, and syncs the root
@@ -67,10 +85,47 @@ pub struct FsBackend {
     dirs: Arc<Dirs>,
 }
 
+/// How many mutexes the fences of a backend share.
+const FENCES: usize = 64;
+
 #[derive(Debug)]
 struct Dirs {
+    /// The root, locked with `flock` for the backend's lifetime. Closing
+    /// the descriptor releases the lock.
+    _root: OwnedFd,
     staging: OwnedFd,
     objects: OwnedFd,
+    fences: Box<[Arc<tokio::sync::Mutex<()>>]>,
+}
+
+/// The fence of one generation of an [`FsBackend`], see the
+/// [`StorageBackend`] contract. Held until dropped.
+#[derive(Debug)]
+pub struct FsFence {
+    generation: GenerationId,
+    _guard: tokio::sync::OwnedMutexGuard<()>,
+}
+
+impl FsFence {
+    /// Fails unless this is the fence of `generation`.
+    fn check(&self, generation: GenerationId) -> Result<(), StorageError> {
+        if self.generation == generation {
+            Ok(())
+        } else {
+            Err(StorageError::Io {
+                what: "the fence belongs to another generation",
+                source: ErrorKind::InvalidInput.into(),
+            })
+        }
+    }
+}
+
+/// Which fence mutex `generation` uses.
+fn fence_slot(generation: GenerationId) -> usize {
+    let folded = generation.as_bytes().iter().fold(0usize, |acc, byte| {
+        acc.wrapping_mul(31).wrapping_add(usize::from(*byte))
+    });
+    folded % FENCES
 }
 
 impl FsBackend {
@@ -80,9 +135,10 @@ impl FsBackend {
     /// # Errors
     ///
     /// [`StorageError::Io`] if `root` does not exist or is not a
-    /// directory, if a directory cannot be created, or if `staging` or
-    /// `objects` exists and is not a directory, for example a symbolic
-    /// link.
+    /// directory, if another backend holds it (kind
+    /// [`ErrorKind::WouldBlock`]), if a directory cannot be created, or if
+    /// `staging` or `objects` exists and is not a directory, for example a
+    /// symbolic link.
     pub async fn open(root: impl AsRef<Path>) -> Result<Self, StorageError> {
         let root = root.as_ref().to_path_buf();
         let dirs = blocking(move || open_dirs(&root)).await?;
@@ -100,6 +156,16 @@ fn open_dirs(root: &Path) -> Result<Dirs, StorageError> {
         Mode::empty(),
     )
     .map_err(io("open backend root"))?;
+    // One backend object per root: the fences live in that object.
+    rustix::fs::flock(&root, rustix::fs::FlockOperation::NonBlockingLockExclusive).map_err(
+        |e| match e {
+            Errno::WOULDBLOCK => StorageError::Io {
+                what: "another backend holds the backend root",
+                source: ErrorKind::WouldBlock.into(),
+            },
+            e => io("lock backend root")(e),
+        },
+    )?;
     let open_child = |name: &str| -> Result<OwnedFd, StorageError> {
         match rustix::fs::mkdirat(&root, name, Mode::RWXU) {
             Ok(()) | Err(Errno::EXIST) => {}
@@ -120,13 +186,18 @@ fn open_dirs(root: &Path) -> Result<Dirs, StorageError> {
             e => io("open backend directory")(e),
         })
     };
-    let dirs = Dirs {
-        staging: open_child(STAGING_DIR)?,
-        objects: open_child(OBJECTS_DIR)?,
-    };
+    let staging = open_child(STAGING_DIR)?;
+    let objects = open_child(OBJECTS_DIR)?;
     // Makes the entries of `staging` and `objects` durable.
     rustix::fs::fsync(&root).map_err(io("sync backend root"))?;
-    Ok(dirs)
+    Ok(Dirs {
+        _root: root,
+        staging,
+        objects,
+        fences: (0..FENCES)
+            .map(|_| Arc::new(tokio::sync::Mutex::new(())))
+            .collect(),
+    })
 }
 
 /// Writes one staged generation of an [`FsBackend`].
@@ -139,10 +210,27 @@ pub struct FsWriter {
 
 impl StorageBackend for FsBackend {
     type Writer = FsWriter;
+    type Fence = FsFence;
 
-    async fn create(&self, generation: GenerationId) -> Result<FsWriter, StorageError> {
+    async fn fence(&self, generation: GenerationId) -> Result<FsFence, StorageError> {
+        let mutex = Arc::clone(&self.dirs.fences[fence_slot(generation)]);
+        Ok(FsFence {
+            generation,
+            _guard: mutex.lock_owned().await,
+        })
+    }
+
+    async fn create(
+        &self,
+        generation: GenerationId,
+        fence: FsFence,
+    ) -> Result<FsWriter, StorageError> {
+        fence.check(generation)?;
         let dirs = Arc::clone(&self.dirs);
         let file = blocking(move || {
+            // Held until the file exists or the creation failed, even if
+            // nobody awaits this job any more.
+            let _fence = fence;
             match rustix::fs::statat(
                 &dirs.objects,
                 object_name(generation),
@@ -203,9 +291,13 @@ impl StorageBackend for FsBackend {
         .await
     }
 
-    async fn delete(&self, generation: GenerationId) -> Result<(), StorageError> {
+    async fn delete(&self, generation: GenerationId, fence: FsFence) -> Result<(), StorageError> {
+        fence.check(generation)?;
         let dirs = Arc::clone(&self.dirs);
         blocking(move || {
+            // Held until the unlinks ended, even if nobody awaits this job
+            // any more.
+            let _fence = fence;
             // The staged name goes first. A publish that still runs links
             // the staged name to the final one: once the staged name is
             // gone it fails, and a final name it made before is removed
