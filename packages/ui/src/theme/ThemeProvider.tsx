@@ -1,5 +1,5 @@
 import { useFonts } from "expo-font";
-import { createContext, type ReactNode, useContext, useMemo, useState } from "react";
+import { createContext, type ReactNode, useContext, useMemo } from "react";
 import { I18nManager, useColorScheme } from "react-native";
 import { type ColorScheme, type Colors, palettes } from "../tokens/colors";
 import {
@@ -64,11 +64,19 @@ function buildTheme(
 
 const ThemeContext = createContext<Theme | null>(null);
 
+// Whether the typeface had loaded when the app first locked the face. Kept
+// for the runtime, so a root the router mounts again keeps the same face.
+let lockedFace: boolean | undefined;
+
 export type ThemeProviderProps = {
   children: ReactNode;
   /** Forces a colour scheme. Leave it out to follow the device setting. */
   scheme?: ColorScheme;
-  /** Keep the current face when the opening reveals the screen. */
+  /**
+   * Keep the face that shows when this first turns true, for the rest of the
+   * JS runtime, so a font that arrives after the reveal never reflows visible
+   * text, not even in a provider mounted later.
+   */
   lockFont?: boolean;
   /**
    * The layout direction of the locale the app shows. Icons that point, such
@@ -87,9 +95,9 @@ export function ThemeProvider({ children, scheme, direction, lockFont }: ThemePr
   const resolvedScheme: ColorScheme = scheme ?? (device === "dark" ? "dark" : "light");
   const resolvedDirection: Direction = direction ?? (I18nManager.isRTL ? "rtl" : "ltr");
   const [fontLoaded] = useFonts([typeface]);
-  const [lockedFace, setLockedFace] = useState<boolean>();
-  if (lockFont && lockedFace === undefined) setLockedFace(fontLoaded);
-  const fontFamily = (lockedFace ?? fontLoaded) ? typeface.fontFamily : undefined;
+  if (lockFont && lockedFace === undefined) lockedFace = fontLoaded;
+  const face = lockFont ? (lockedFace ?? fontLoaded) : fontLoaded;
+  const fontFamily = face ? typeface.fontFamily : undefined;
   const theme = useMemo(
     () => buildTheme(resolvedScheme, resolvedDirection, fontFamily),
     [resolvedScheme, resolvedDirection, fontFamily],
