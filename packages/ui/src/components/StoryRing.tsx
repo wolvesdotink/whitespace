@@ -19,6 +19,12 @@ export type StoryRingProps = {
   name: string;
   /** The avatar image. Leave it out for the initials fallback. */
   uri?: string;
+  /**
+   * The name the avatar fallback takes its initials from, when it differs
+   * from the label under it, as on "your story". An empty string shows a
+   * person icon. Defaults to `name`.
+   */
+  avatarName?: string;
   state: StoryState;
   /**
    * What screen readers announce, already translated. It must hold the full
@@ -37,7 +43,16 @@ export type StoryRingProps = {
  * shows opened and unopened state by its thickness, so it does not depend on
  * colour alone.
  */
-export function StoryRing({ name, uri, state, label, onPress, badge, testID }: StoryRingProps) {
+export function StoryRing({
+  name,
+  uri,
+  avatarName = name,
+  state,
+  label,
+  onPress,
+  badge,
+  testID,
+}: StoryRingProps) {
   const theme = useTheme();
   const surface = useSurface();
   const { unopened, opened, gap, badge: badgeSize, itemWidth } = theme.storyRing;
@@ -69,7 +84,7 @@ export function StoryRing({ name, uri, state, label, onPress, badge, testID }: S
           padding,
         }}
       >
-        <Avatar name={name} size="story" {...(uri !== undefined && { uri })} />
+        <Avatar name={avatarName} size="story" {...(uri !== undefined && { uri })} />
         {badge === "add" && (
           <View
             {...partID(testID, "badge")}

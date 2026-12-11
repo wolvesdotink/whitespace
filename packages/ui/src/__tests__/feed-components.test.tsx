@@ -197,6 +197,37 @@ describe("StoryRow", () => {
     );
     expect(screen.getAllByRole("button")).toHaveLength(1);
   });
+
+  it('does not take initials from the words "Your story"', async () => {
+    await renderWithTheme(
+      <StoryRow
+        items={[]}
+        onOpen={() => {}}
+        label="Stories"
+        own={{ name: "Your story", state: "none", label: "own", onPress: () => {} }}
+      />,
+    );
+    expect(JSON.stringify(screen.toJSON())).not.toContain('"YS"');
+    expect(screen.getByText("Your story", { includeHiddenElements: true })).toBeTruthy();
+  });
+
+  it("takes initials from your account name when there is one", async () => {
+    await renderWithTheme(
+      <StoryRow
+        items={[]}
+        onOpen={() => {}}
+        label="Stories"
+        own={{
+          name: "Your story",
+          accountName: "Mira Tolvane",
+          state: "none",
+          label: "own",
+          onPress: () => {},
+        }}
+      />,
+    );
+    expect(JSON.stringify(screen.toJSON())).toContain('"MT"');
+  });
 });
 
 describe("MediaCard", () => {

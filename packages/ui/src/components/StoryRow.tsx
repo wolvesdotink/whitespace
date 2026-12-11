@@ -14,7 +14,10 @@ export type StoryRowItem = {
 };
 
 export type OwnStory = {
+  /** The text under the preview, such as "Your story", already translated. */
   name: string;
+  /** Your display name, for the avatar's initials. Leave it out to show a person icon. */
+  accountName?: string;
   uri?: string;
   /** The state of your own story, or `none` when you have no live story. */
   state: StoryState;
@@ -66,6 +69,7 @@ export function StoryRow({ items, onOpen, own, label, testID }: StoryRowProps) {
           <StoryRing
             testID="story-own"
             name={entry.own.name}
+            avatarName={entry.own.accountName ?? ""}
             {...(entry.own.uri !== undefined && { uri: entry.own.uri })}
             state={entry.own.state}
             label={entry.own.label}
