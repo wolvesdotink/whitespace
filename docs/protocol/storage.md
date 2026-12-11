@@ -17,16 +17,17 @@ It covers what is signed, how it is encoded and how it is verified. It does not 
 7. Object entries
 8. Media manifest
 9. Derivation
-10. Upload grant
+10. Upload grants and leases
 11. Downloads
 12. Keys and the directory
 13. Time
 14. Limits
 15. Versioning and extension
 16. Delisting
-17. Error codes
-18. Test vectors
-19. Open questions
+17. Expiry
+18. Error codes
+19. Test vectors
+20. Open questions
 
 ## 1. Conventions
 
@@ -57,8 +58,11 @@ A post goes through these steps.
 2. For each file, the app asks the hub for an upload grant. The hub signs a grant that names the exact content id, size and media type, the target storage provider and a short validity period.
 3. The app uploads the bytes straight to the provider, with the grant. The provider checks the grant before it accepts bytes and checks the hash after it has received them.
 4. The app signs a media manifest with the creator's device key. The manifest lists each object by content id, size, media type and role, and where to fetch it. The app sends the manifest to the hub.
-5. The hub fetches every object the manifest lists, checks each against the manifest and scans it. Only then does it publish the manifest. It makes derived objects such as resized images and HLS video segments, and signs a derivation for each original, which lists the derived objects and binds them to the manifest.
-6. A viewer's app gets the post, the manifest and the derivations from the hub. It checks each signature, fetches the objects it needs from storage providers, and checks every object against its content id before it uses a single byte.
+5. The hub fetches every object the manifest lists, checks each against the manifest and scans it. It makes derived objects such as resized images and HLS video segments, and signs a derivation for each original, which lists the derived objects and binds them to the manifest.
+6. The hub signs a lease for each provider that holds objects of the post. A lease tells the provider how long to keep those objects. The hub publishes the manifest only after each provider has accepted its lease.
+7. A viewer's app gets the post, the manifest and the derivations from the hub. It checks each signature, fetches the objects it needs from storage providers, and checks every object against its content id before it uses a single byte.
+
+A story works the same way, with an expiry time in its manifest. Viewers stop showing it at that time, the hub stops listing it, and its leases end then, so providers delete what nothing else keeps. Section 17 says what expiry promises and what it cannot.
 
 The hub also stores a blurhash, a dominant colour and a small preview for each post, so the feed works when a provider is slow or offline. Those are hub data, outside this protocol, except that a preview MAY be listed as an object in a manifest or derivation.
 
@@ -76,7 +80,7 @@ A creator is trusted for one thing: the choice of the original bytes of their ow
 
 The central server. It runs the accounts, stores posts and manifests, issues upload grants, scans media, makes derived objects and can delist any content id. It holds two signing keys for this protocol:
 
-- The hub grant key signs upload grants.
+- The hub grant key signs upload grants and leases.
 - The hub media key signs derivations.
 
 The two keys are separate so that a leak of the grant key, which an online service uses all the time, does not let anyone sign derived media.
@@ -84,18 +88,19 @@ The two keys are separate so that a leak of the grant key, which an online servi
 The hub is trusted for:
 
 - authorising uploads, and so for what reaches providers that follow its grants;
+- how long providers that follow its leases keep objects;
 - making derived objects that faithfully show the original;
 - availability of posts, manifests and derivations;
 - delisting;
 - running the key directory, within the limits that the directory document will set.
 
-The hub is not trusted to alter a creator's originals or the creator's list of objects: it cannot do that without the creator's device key.
+The hub is not trusted to alter a creator's originals, the creator's list of objects or a story's expiry time: it cannot do that without the creator's device key.
 
 ### Storage provider
 
 A server that stores objects by content id and serves them. It has an identity key whose key id is its provider id. In this version the identity key signs nothing. It names the provider in grants and manifests, and the directory maps it to the provider's current addresses.
 
-A storage provider is untrusted for integrity: viewers check every byte against a content id, so a provider cannot change content without being caught. It is partly trusted for availability: it can refuse to store or serve, and viewers then fall back to other locations or to the hub's preview. It sees who fetches what, see section 4.
+A storage provider is untrusted for integrity: viewers check every byte against a content id, so a provider cannot change content without being caught. It is partly trusted for availability: it can refuse to store or serve, and viewers then fall back to other locations or to the hub's preview. It is trusted to delete: it keeps each object only as long as leases and the upload hold say, and nothing can check that it deleted (section 10.4). It sees who fetches what, see section 4.
 
 ### Viewer
 
@@ -121,6 +126,8 @@ It can:
 - see the IP address of every viewer and uploader, the time of each request, and which content ids each address fetched. Content ids are listed in manifests, so a provider that can read the posts can tell which post a viewer looked at.
 - keep serving an object after the creator deleted the post or the hub delisted it, to anyone who knows its content id.
 - refuse grants, or accept uploads and then lose them.
+- keep an object after every lease on it has ended, and serve it to anyone who knows its content id. Expiry does not stop this, see section 17.5.
+- delete an object before its leases end.
 - store and serve bytes that no grant authorised. A creator can list them in a manifest. They reach viewers only after the hub has fetched, checked and scanned them like any other object.
 
 ### A malicious hub
@@ -129,13 +136,16 @@ It cannot:
 
 - change a creator's originals or the list of objects in a signed manifest.
 - make a provider accept bytes other than the exact bytes named in a grant.
+- make a viewer that follows this document show a story after its expiry time plus the clock skew. The creator signs the expiry time, and a derivation stops verifying when its manifest expires.
 
 It can:
 
 - withhold, delay or delist any post, manifest, derivation or object, and refuse grants.
-- serve a manifest the creator later deleted. This protocol has no way to revoke a manifest, see section 19.
+- serve a manifest the creator later deleted. This protocol has no way to revoke a manifest, see section 20.
 - sign derivations whose objects do not faithfully show the original, for example a "resized" image with different content. Viewers that display derived objects trust the hub for this. A viewer can compare against the creator-signed original, which this protocol does not require.
 - issue grants for any bytes to any provider that trusts its grant key.
+- sign leases that keep any object on such a provider for as long as it likes, also a story's objects after the story expired. Providers cannot check a lease against the creator's manifest.
+- withhold leases, so that providers delete objects early.
 - see everything about posts and uploads that passes through it.
 - impersonate a creator if it can add a device key to that creator's account in the directory. Section 12 lists what the directory must do to prevent this. Until the directory exists, this protection is not in place.
 
@@ -150,7 +160,8 @@ The protocol makes no security property depend on TLS. An attacker who can read 
 It can:
 
 - see which objects each address fetches, and the contents of public media, unless the transport hides them. Media is public in this version.
-- block, delay or drop any message, and replay old manifests and derivations to a viewer.
+- block, delay or drop any message, and replay old manifests and derivations to a viewer. A replayed story stops verifying at its expiry time like the original.
+- drop or delay leases, so that a provider deletes objects when the last lease it accepted ends. It cannot make a provider keep an object longer: a replayed lease sets no later time than the hub signed, and a provider refuses a lease after its delivery window.
 - record traffic now and read it later if the transport encryption is broken later. For public media that reveals who looked at what.
 - race a legitimate upload with a stolen grant. The provider accepts one upload per grant id, and both uploads carry the same bytes, so the race changes nothing that is stored.
 
@@ -159,7 +170,8 @@ It can:
 - Confidentiality of media. Posts are public. Private media is future work.
 - Viewer privacy from providers and from the network. The app plans a proxy option, outside this protocol.
 - Availability. A provider or the hub can make content unavailable.
-- Freshness. A replayed old manifest verifies. Deletion and delisting are enforced by the hub and by honest providers, not by cryptography.
+- Freshness. A replayed old manifest verifies until its expiry time, if it has one. Deletion and delisting are enforced by the hub and by honest providers, not by cryptography.
+- That no copy of an expired story exists. See section 17.1.
 - Faithful derivation. Viewers trust the hub for derived objects.
 - Creator authenticity against a hub that controls the directory without the safeguards of section 12.
 
@@ -298,8 +310,9 @@ Each structure type has its own type code and its own ML-DSA context string. The
 | 1         | media manifest  | creator device key | ML-DSA-65   | `whitespace/storage/v1/media-manifest` |
 | 2         | upload grant    | hub grant key    | ML-DSA-65     | `whitespace/storage/v1/upload-grant`     |
 | 3         | derivation      | hub media key    | ML-DSA-65     | `whitespace/storage/v1/derivation`       |
+| 4         | lease           | hub grant key    | ML-DSA-65     | `whitespace/storage/v1/lease`            |
 
-The identity protocol uses the same envelope for its own structures. It assigns codes 16 to 18, reserves codes up to 31, and lists them with their parameter sets and contexts in its section 7.3. Codes 0, 4 to 15 and 32 to 255 are not assigned. No other protocol may use a context string that starts with `whitespace/storage/`.
+The identity protocol uses the same envelope for its own structures. It assigns codes 16 to 18, reserves codes up to 31, and lists them with their parameter sets and contexts in its section 7.3. Codes 0, 5 to 15 and 32 to 255 are not assigned. No other protocol may use a context string that starts with `whitespace/storage/`.
 
 ### 6.6 Shared payload elements
 
@@ -402,25 +415,35 @@ A media manifest lists the objects of one post, signed by one device key of the 
 | version      | `u8`        | 1                                     |
 | account      | `bytes[16]` | the creator's account id              |
 | created at   | `u64`       | seconds since the Unix epoch, creator's clock |
+| expires at   | `u64`       | seconds since the Unix epoch, creator's clock; after created at and at most 86400 seconds after it, or the largest `u64` for never |
 | object count | `u16`       | 1 to 64                               |
 | objects      | entries     | section 7, no content id twice        |
 | extensions   | extension list | section 6.6                        |
 
+A manifest whose expires at is not the largest `u64` is a story. Section 8.1 gives the reasons for this field, and section 17 what expiry does.
+
 Parsing, in this order:
 
 1. Version other than 1: `unknown_version`.
-2. Object count 0: `malformed`.
-3. Object count above 64: `over_limit`.
-4. Each entry by section 7. After each entry, a content id equal to an earlier entry's: `malformed`.
-5. The extension list, then no trailing bytes.
+2. Expires at not the largest `u64`, and not after created at: `malformed`.
+3. Expires at not the largest `u64`, and more than 86400 seconds after created at: `over_limit`.
+4. Object count 0: `malformed`.
+5. Object count above 64: `over_limit`.
+6. Each entry by section 7. After each entry, a content id equal to an earlier entry's: `malformed`.
+7. The extension list, then no trailing bytes.
 
 Checks after parsing:
 
 1. Created at more than 300 seconds after the verifier's current time: `not_yet_valid`.
+2. Expires at not the largest `u64`, and the verifier's current time at or after expires at plus 300 seconds: `expired`.
+
+The two checks cannot both fail, because expires at is after created at. A verifier that keeps a verified manifest MUST run check 2 again before each use of it, see section 11.
+
+A retained copy. The creator's private archive and a collaboration record keep an expired story (section 17.3). Only for these, a verifier performs every check of this section except check 2. The result is a retained manifest, not a verified one: no derivation verifies against it (section 9.2), and a viewer MUST NOT display it anywhere but in that archive or record.
 
 The verifier MUST also check, through the directory, that the signing key is a device key of the account the manifest names, and was valid when the hub received the manifest. A manifest is not bound to a post id: the hub binds the manifest to the post it publishes.
 
-What a viewer may conclude from a valid manifest: the holder of that device key chose exactly these bytes, with these media types and roles, for this account, and suggested these locations. Nothing more. It says nothing about whether the post still exists.
+What a viewer may conclude from a valid manifest: the holder of that device key chose exactly these bytes, with these media types and roles, for this account, suggested these locations, and, for a story, chose when it ends. Nothing more. It says nothing about whether the post still exists.
 
 The manifest id is the content id of the whole envelope, signature included. Derivations use it to refer to the manifest. Signing the same manifest twice gives two different envelopes and two manifest ids, because hedged signatures differ. The hub keeps the exact envelope it published.
 
@@ -431,10 +454,34 @@ The publish gate. The hub MUST NOT publish a manifest before it has done all of 
 1. Fetched the object from one of its locations, or, for an entry with no locations, from the source it will name to viewers.
 2. Verified it by section 5.3 against the entry's content id and size.
 3. Scanned it.
+4. Had each provider listed as a location of the entry accept a lease that keeps the object at least until the manifest's expiry time, or without end for a manifest that does not expire (section 10.4).
 
-If any object fails one of these steps, the hub MUST NOT publish the manifest. A preview or rendition that the creator made is checked like an original. The fetch proves that a provider serves exactly the bytes the entry names. It does not prove that an upload grant authorised them, see section 4.
+If any object fails one of these steps, the hub MUST NOT publish the manifest. The hub also MUST NOT publish a story whose expiry time has passed by its own clock. A preview or rendition that the creator made is checked like an original. The fetch proves that a provider serves exactly the bytes the entry names. It does not prove that an upload grant authorised them, see section 4.
 
 A viewer MUST NOT display an object unless it is listed in a manifest the hub published, or in a derivation of such a manifest that the viewer verified by section 9. See section 11.
+
+### 8.1 Decision: the creator signs the expiry time
+
+A story's expiry time is a field of the manifest, so the creator's device key signs it.
+
+Why:
+
+- The hub cannot change it. A hub that serves a story after its expiry time cannot make a viewer that follows this document show it, because the viewer checks the signed time itself.
+- Every viewer checks it offline, from the manifest alone, with the clock skew rules that every other time check uses (section 13).
+- Derivations need no expiry of their own. A derivation verifies only against a manifest that has not expired (section 9.2).
+
+Why these rules:
+
+- A fixed field, not an extension. Every verifier must apply expiry. A field cannot be left out by mistake, and version 1 is not deployed, so changing its layout costs nothing now.
+- The largest `u64` means never. Zero would read as a time long past. The value stays a plain time for the comparison, and section 13 makes it never pass.
+- At most 86400 seconds after created at. A story lives 24 hours, and the limit keeps expiry from turning into a general retention setting. A later revision can raise it.
+- Measured from created at, not from publication. The creator's device cannot know when the hub publishes. The app sets expires at to created at plus 86400 seconds when the user posts, so a story lives slightly less than 24 hours after publication: the time the hub needs to check and scan it.
+
+Rejected alternatives:
+
+- Expiry only in the hub's database. Viewers would have to trust the hub to stop serving, and the hub could extend a story without the creator.
+- Expiry in a hub-signed statement next to the manifest. The same problem: the hub would set the time, not the creator.
+- A new structure type for stories. A story's objects, locations, derivations and checks are those of a post. One field covers the difference.
 
 ## 9. Derivation
 
@@ -485,6 +532,11 @@ Checks after parsing. The verifier has a manifest it has already verified:
 1. The manifest field differs from that manifest's id: `manifest_mismatch`.
 2. The source is not the content id of an entry with role original in that manifest: `unknown_source`.
 3. Created at more than 300 seconds after the current time: `not_yet_valid`.
+4. That manifest has expired at the current time, by check 2 of section 8: `expired`.
+
+Check 4 runs against the current time, also when the verifier verified the manifest earlier. So a derivation never outlives its manifest. A derivation has no expiry time of its own, and the hub MUST NOT sign a derivation for a manifest whose expiry time has passed by its own clock. A retained manifest (section 8) is not a verified manifest, so no derivation verifies against it.
+
+Rejected alternative: an expiry time in the derivation. It would repeat the manifest's time and could disagree with it, and the hub, not the creator, would set when derived media ends.
 
 One derivation covers one original. A post with three photos has up to three derivations. The limit of 2048 objects covers about ten minutes of video in three renditions with six-second segments, plus playlists. The payload limit of 512 KiB also applies, and holds 2048 entries with up to four locations each.
 
@@ -516,7 +568,7 @@ Before it hands a playlist to the player, the viewer MUST:
 
 A rejected playlist is not played at all. The viewer applies the same checks to each playlist a multivariant playlist names, before the player gets it, and verifies each segment by section 5.3 before the player gets its bytes. The player MUST get every playlist and segment through these checks, for example through a local resource loader, and never fetch from the network itself.
 
-## 10. Upload grant
+## 10. Upload grants and leases
 
 ### 10.1 Decision: bind the exact content
 
@@ -576,14 +628,14 @@ The hub SHOULD issue grants valid for 15 minutes or less. The 3600-second limit 
 
 A provider keeps a grant record for each grant id it has reserved. A record is either reserved or completed, and holds the grant's expires at.
 
-A provider also keeps a grant clock. The grant clock is the larger of the system time and the largest grant clock value the provider has stored durably. Before the provider acts on a grant clock reading, it stores that reading durably. So the grant clock never goes back, whatever the system time does, in small steps or large ones, and across restarts. A provider that runs as several processes shares one grant clock, for example by keeping it in the database that holds the grant records.
+A provider also keeps a provider clock. The provider clock is the larger of the system time and the largest provider clock value the provider has stored durably. Before the provider acts on a provider clock reading, it stores that reading durably. So the provider clock never goes back, whatever the system time does, in small steps or large ones, and across restarts. A provider that runs as several processes shares one provider clock, for example by keeping it in the database that holds the grant records. The provider uses the same clock for leases and deletion (section 10.4).
 
 Before it accepts the first byte of an upload, a provider MUST, in this order:
 
 1. Verify the grant envelope by section 6.2, with the hub grant key from the directory, and the checks of section 10.2.
 2. If the transport states the length of the upload in advance, check that it equals the grant's size.
 3. If the provider holds the hub's delist list, check that the content id is not on it.
-4. Reserve the grant id. In one atomic step, the provider reads its grant clock, checks again that the grant has not expired by rule 3 of section 10.2, and creates a reserved record for the grant id if no record for it exists. If the grant has expired, or a record exists, reserved or completed, it refuses the upload. The expiry check, the check for a record and the creation MUST be one atomic decision, and no record of this grant id may be removed for expiry between the clock reading and the creation. One way: a transaction first takes a lock on the grant id, then reads the grant clock and compares it with expires at, then inserts under a unique key. The removal of an expired record, described below, takes the same lock and reads the grant clock after it holds the lock. A transaction that reads the grant clock first and waits for the lock afterwards holds a stale reading, and can insert after the expired record was removed. So only one upload at a time can hold a reservation for a grant id, a grant id with a completed record lets no further upload pass, and an upload that passed step 1 and then waited cannot reserve a grant id after its record was removed for expiry. The deletion of a reserved record after a failed upload or on restart is a different case: it frees the grant id on purpose, so that the app can retry while the grant is valid.
+4. Reserve the grant id. In one atomic step, the provider reads its provider clock, checks again that the grant has not expired by rule 3 of section 10.2, and creates a reserved record for the grant id if no record for it exists. If the grant has expired, or a record exists, reserved or completed, it refuses the upload. The expiry check, the check for a record and the creation MUST be one atomic decision, and no record of this grant id may be removed for expiry between the clock reading and the creation. One way: a transaction first takes a lock on the grant id, then reads the provider clock and compares it with expires at, then inserts under a unique key. The removal of an expired record, described below, takes the same lock and reads the provider clock after it holds the lock. A transaction that reads the provider clock first and waits for the lock afterwards holds a stale reading, and can insert after the expired record was removed. So only one upload at a time can hold a reservation for a grant id, a grant id with a completed record lets no further upload pass, and an upload that passed step 1 and then waited cannot reserve a grant id after its record was removed for expiry. The deletion of a reserved record after a failed upload or on restart is a different case: it frees the grant id on purpose, so that the app can retry while the grant is valid.
 
 While receiving, it MUST stop and discard the upload as soon as it has received more bytes than the grant's size. It MUST NOT serve the received bytes before they are verified.
 
@@ -592,34 +644,122 @@ When the transfer ends, it MUST verify the bytes by section 5.3 against the gran
 If the bytes verify, the provider MUST take these steps in this order, and make each one durable before the next:
 
 1. Mark the record completed.
-2. Make the object servable under its content id, with the media type that the rule below gives. This MUST be one atomic create-if-absent of the object together with its media type, keyed by the content id. If an object with that content id is already servable, the step changes nothing and the provider discards the new bytes. So when two uploads of the same bytes finish at the same time, exactly one of them creates the object and sets its media type, and both succeed.
+2. Make the object servable under its content id, with the media type that the rule below gives, and start its upload hold. This MUST be one atomic step, keyed by the content id: a create-if-absent of the object together with its media type, and, in the same step, raising the object's retain until to the provider clock plus the upload hold of 21600 seconds (section 10.4) if it is earlier. If an object with that content id is already servable, the create changes nothing and the provider discards the new bytes, and the hold is still raised. So when two uploads of the same bytes finish at the same time, exactly one of them creates the object and sets its media type, and both succeed.
 3. Report success to the uploader.
 
 A provider can crash between any two steps. On restart, before it accepts uploads, it MUST:
 
 - Delete every reserved record and any bytes received under it. No object was made servable under such a grant, so the app can retry with the same grant.
-- For every completed record whose object it does not serve yet: if it still holds the received bytes, verify them again by section 5.3 and make them servable with the same atomic create-if-absent as in step 2, otherwise discard them. The record stays completed.
+- For every completed record whose object it does not serve yet: if it still holds the received bytes and its provider clock is before the grant's expires at plus 300 seconds, verify them again by section 5.3 and make them servable with the same atomic step as in step 2, upload hold included. Otherwise discard them. The record stays completed. The time limit matters: the upload hold of a completed upload lasts longer than the grant, so no object can have been deleted for retention (section 10.4) while its grant is still valid, and an object deleted later is never brought back by an old record.
 
 Because the record is completed before the object is servable, no grant id lets through a second upload, whatever the point of the crash. The cost: a crash after step 1 and before step 3 can lose one upload. The app got no success report, asks for a new grant and uploads again.
 
-A provider MUST keep each record until its grant clock is at or after the grant's expires at plus 300 seconds. The only exception is a reserved record deleted after a failed upload or on restart, as above. Step 4 reads the same grant clock, and the grant clock never goes back. So once a record may be removed, every later step 4 refuses the grant as expired, and the record is no longer needed.
+A provider MUST keep each record until its provider clock is at or after the grant's expires at plus 300 seconds. The only exception is a reserved record deleted after a failed upload or on restart, as above. Step 4 reads the same provider clock, and the provider clock never goes back. So once a record may be removed, every later step 4 refuses the grant as expired, and the record is no longer needed.
 
 Media type. The signed object entry in a manifest or derivation is the only authority for an object's media type, see section 11. What a provider serves with an object is a hint for other software and never decides how a viewer decodes it. A provider stores one media type per content id: the media type of the grant whose upload first made the object servable. A provider MUST NOT change the stored media type of an object it holds. A later grant for the same content id with another media type is handled like any other grant: the upload succeeds, the record is completed, and the object and its stored media type stay unchanged. So every provider follows the same rule, and no grant holder can change what viewers of another manifest receive.
 
 The account and device key fields let a provider account for storage and audit uploads. The HTTP API document may require the upload request to be signed by that device key. The format does not depend on it: because the grant binds exact bytes, a grant that leaks lets nobody upload anything new.
 
+### 10.4 Leases and deletion
+
+Decision: a provider keeps each object until a time that hub-signed leases set, and deletes it once that time has passed.
+
+A provider stores bytes by content id, and one object can serve several manifests: a story's photo can also be a post. The provider sees grants and bytes, not manifests. So it needs to learn how long each object must stay, in a form it can check without the manifests.
+
+A lease is the hub's signed statement "provider P keeps these content ids until time T". For each content id, the provider keeps one retain until time: the latest of every lease it accepted for that content id and of the upload hold. It deletes the object once its provider clock has passed that time plus the clock skew. A lease can only move that time later. Nothing in version 1 moves it earlier.
+
+Why:
+
+- Expiry needs no message. A story's lease ends at the story's expiry time, and the provider deletes the bytes by its own clock. Dropping, delaying or replaying messages cannot keep them longer than the latest lease the hub signed for them.
+- Shared bytes need no counting. A story photo that is also a post has the post's lease, which has no end, so the story's expiry does not touch it.
+- Every failure has a direction. A lease that is lost or late leaves the object to be deleted when its earlier lease or upload hold ends: failures go toward deletion. The hub publishes no manifest before the leases it needs are accepted (section 8), so this never removes a published post.
+- Replays are harmless. A lease sets no later time than the hub signed, and raising a time to a value it already has changes nothing.
+- The state is one time per content id, changed in one atomic step.
+
+Rejected alternatives:
+
+- A retention time only in the upload grant. The hub issues the grant before the manifest exists, so it does not know the story's expiry time. Every extension, such as pinning a story as a highlight, would need the app to upload the same bytes again. Version 1 keeps one part of the idea: a completed upload holds its object for a fixed time, the upload hold, so that the object survives until the hub's lease arrives, and abandoned uploads go away.
+- Reference counting by the provider, with hub messages that add and remove references. A story's deletion would then depend on a remove message arriving, and a lost message would keep the bytes forever: the wrong direction for a story. A remove must not overtake its add, and a replayed add after a remove brings the reference back unless the provider remembers every removed reference forever. The provider would mirror the hub's state of every post.
+- Leases signed by the creator. The creator's device is often offline when a lease is needed, and providers would need the directory chain of every creator. The hub acts on creator-signed statements instead, and each lease names the manifest it serves, so that it can be traced to one.
+
+The hub grant key signs leases. Providers already trust that key for what they store. A separate key would add a directory entry and protect little: whoever holds the grant key can already make providers store bytes. The type code and the context string keep leases and grants apart.
+
+Layout. Structure type 4, signed by the hub grant key.
+
+| Field        | Type        | Rule                                           |
+|--------------|-------------|------------------------------------------------|
+| version      | `u8`        | 1                                              |
+| account      | `bytes[16]` | the account whose objects the lease keeps, for accounting |
+| provider     | `bytes[32]` | provider id of the only provider the lease is for |
+| reference    | `bytes[33]` | the manifest id of the manifest the lease serves |
+| issued at    | `u64`       | seconds since the Unix epoch, hub clock        |
+| retain until | `u64`       | after issued at; the largest `u64` for no end  |
+| object count | `u16`       | 1 to 2048                                      |
+| objects      | `bytes[33]` each | content ids, no content id twice          |
+| extensions   | extension list | section 6.6                                 |
+
+Parsing, in this order:
+
+1. Version other than 1: `unknown_version`.
+2. Reference with an algorithm byte other than `0x01`: `unsupported_algorithm`.
+3. Retain until not after issued at: `malformed`.
+4. Object count 0: `malformed`.
+5. Object count above 2048: `over_limit`.
+6. Each content id: an algorithm byte other than `0x01` gives `unsupported_algorithm`, and a content id equal to an earlier one gives `malformed`.
+7. The extension list, then no trailing bytes.
+
+Checks after parsing. The verifier is a provider that knows its own provider id:
+
+1. Provider differs from the verifier's own provider id: `wrong_provider`.
+2. Current time plus 300 seconds is before issued at: `not_yet_valid`.
+3. Current time is at or after issued at plus 3600 seconds plus 300 seconds: `expired`. This is the delivery window.
+4. Retain until is not the largest `u64`, and the current time is at or after retain until plus 300 seconds: `expired`.
+
+So a provider accepts a lease while `issued_at - 300 <= now < issued_at + 3900` and, for a lease with an end, `now < retain_until + 300`.
+
+The delivery window limits how long a captured lease is of use. It lets providers stop accepting leases signed by a rotated grant key one hour after the rotation, as for grants (section 12). And it leaves room for a later statement that ends a lease early, which needs to know that no old lease can still arrive (section 20). The hub signs a new lease for one it could not deliver in time.
+
+The reference is for tracing, not for the provider. A provider does not check it. With the manifests, anyone who holds the leases can see which manifest each one serves, and whether a story's lease outlives the story (section 17.5).
+
+What a provider keeps. For each content id it has accepted a lease for or completed an upload of, one retain until time. The object with that content id is live while the provider clock is before its retain until plus 300 seconds. A retain until of the largest `u64` never passes.
+
+Accepting a lease. A provider MUST, in this order:
+
+1. Verify the lease envelope by section 6.2, with the hub grant key from the directory, and the checks above.
+2. In one atomic step: read the provider clock, check the lease again by checks 3 and 4, and for each content id the lease lists, raise its retain until to the lease's retain until if it is earlier, creating the time if none exists. This covers content ids the provider does not hold yet, so that a later upload is covered too. The step MUST be durable before the next one.
+3. Report success. The HTTP API document will define the report, including which listed objects the provider holds.
+
+A crash before step 2 completes changes nothing, and the hub sends the lease again. A crash after it changes nothing that a repeat would not.
+
+The upload hold. When an upload completes, step 2 of section 10.3 raises the object's retain until to the provider clock plus 21600 seconds. Six hours cover the time from upload to publication. A post that waits longer, such as a collaboration draft that waits for the brand's approval, needs a lease from the hub with the draft's manifest as its reference.
+
+Deleting. Once an object is no longer live, a provider MUST stop serving it at once, and MUST delete its bytes, with every copy in caches and replicas it controls, within one hour. The decision is atomic with lease acceptance and upload completion for the same content id. One way: a transaction takes a lock on the content id, reads the provider clock after it holds the lock, checks that the object is not live, removes the retain until and makes the object not servable. Lease acceptance takes the locks of all its content ids, in ascending order of content id, before it reads the provider clock. So a lease or an upload either raises the time before the decision, and the object stays, or comes after it and finds no object, as for any new content id. The bytes are deleted after the transaction. On restart, before it serves objects, the provider deletes the bytes of every object that is not servable, and decides again for every object whose retain until has passed. A provider SHOULD publish how long its backups keep the bytes of deleted objects.
+
+A retain until for a content id the provider does not hold can be removed once it has passed.
+
+Delisting comes first. A provider that stops serving a delisted object (section 16) does so whatever its leases, and MAY delete it.
+
+What the hub does:
+
+- For each manifest it publishes, and for each provider listed as a location of an entry of the manifest or of a derivation of it, the hub sends leases that keep those objects: until the expiry time for a story, without end for a manifest that does not expire. A lease lists at most 2048 objects, so one manifest can need several leases.
+- It publishes the manifest only after the providers have accepted these leases (section 8). It sends the leases for derived objects before it serves the derivation.
+- For a story, it MUST NOT send a lease that ends after the story's expiry time, except the leases of section 17.3.
+- It renews a lease with an end before that end, if the object must stay longer. A renewal is a new lease with a later retain until. The hub SHOULD send it at least a day before the old one ends, so that a lost renewal can be sent again.
+
 ## 11. Downloads
 
 A viewer that wants to display an object:
 
-1. Gets the manifest envelope of a published post from the hub, looks up the signer key id in the directory, checks that the key is a device key of the manifest's account, and verifies the manifest by section 8.
-2. For derived objects, gets the derivation envelopes from the hub and verifies each one by section 9 with the hub media key and the verified manifest.
+1. Gets the manifest envelope of a published post from the hub, looks up the signer key id in the directory, checks that the key is a device key of the manifest's account, and verifies the manifest by section 8 at its current time.
+2. For derived objects, gets the derivation envelopes from the hub and verifies each one by section 9 with the hub media key and the verified manifest, at its current time.
 3. Takes the object only from an entry of the manifest verified in step 1 or of a derivation verified in step 2. It MUST NOT display any other object, whatever a provider, a link or a playlist offers. For HLS, section 9.3 narrows this to one derivation per playback.
 4. Skips objects with an unknown role or media type.
 5. Fetches the object from one of its locations, or from a source the hub names, and verifies it by section 5.3. On failure it tries the next source.
 6. Uses the bytes only after verification succeeds, and decodes them as the media type of the signed entry. It MUST ignore any media type that a provider sends with the bytes, such as an HTTP `Content-Type`.
 
 A viewer MUST NOT display an object that the hub has marked as delisted, see section 16.
+
+A viewer that keeps a verified manifest, its derivations or cached objects MUST run check 2 of section 8 again before each display. Once the manifest has expired, the viewer MUST stop displaying its objects and the objects of its derivations, and MUST delete its cached copies of them, except copies that another manifest it holds and that has not expired lists.
 
 ## 12. Keys and the directory
 
@@ -644,7 +784,7 @@ Rotation and revocation, as this protocol needs them:
 
 - A creator can add a device key at any time, and manifests signed by it verify once the directory lists it.
 - A manifest signed by a device key that was revoked at time R stays valid only if the hub recorded receiving the manifest before R. R is the time the hub recorded receiving the revocation, see section 9.4 of the identity protocol. The created at field cannot decide this, because the holder of a stolen key can set it to any time. The directory or the hub MUST therefore provide the hub's receipt time for each published manifest.
-- After a rotation of the hub grant key, providers MUST accept grants signed by the old key until the old key's last grant has expired, and no longer. After a rotation of the hub media key, derivations signed by the old key stay valid unless the key is revoked.
+- After a rotation of the hub grant key, providers MUST accept grants signed by the old key until the old key's last grant has expired, and leases signed by it until 3900 seconds after the rotation, and no longer. Leases a provider accepted before stay in force. After a rotation of the hub media key, derivations signed by the old key stay valid unless the key is revoked.
 
 ## 13. Time
 
@@ -652,17 +792,24 @@ All times are `u64` seconds since 1970-01-01 00:00:00 UTC, not counting leap sec
 
 Every time check allows a clock skew of 300 seconds:
 
-- A time that should not lie in the future (the created at of a manifest or derivation, the issued at of a grant) fails with `not_yet_valid` only if it is more than 300 seconds after the verifier's current time.
+- A time that should not lie in the future (the created at of a manifest or derivation, the issued at of a grant or lease) fails with `not_yet_valid` only if it is more than 300 seconds after the verifier's current time.
 - A grant fails with `expired` only when the verifier's current time is at or after expires at plus 300 seconds.
+- A manifest, and so each derivation of it, fails with `expired` only when the verifier's current time is at or after its expires at plus 300 seconds.
+- A lease fails with `expired` only when the verifier's current time is at or after its issued at plus 3600 seconds plus 300 seconds, or at or after its retain until plus 300 seconds.
+- A provider keeps an object live until its provider clock is at or after the object's retain until plus 300 seconds.
 
 Implementations MUST compute these bounds without overflow: a sum that would exceed the largest `u64` stays at the largest value.
 
+The largest `u64` as an expires at or a retain until means never. Such a time never passes, also when the current time is the largest `u64`, where the saturated sum alone would let it pass. Implementations MUST test for it before they compare.
+
 Clocks SHOULD be kept in sync, for example with NTP. Effects of a wrong clock:
 
-- A provider whose clock is behind accepts grants longer than intended. It still accepts each grant only once, because it keeps each grant record until its grant clock reaches expires at plus 300 seconds, and that clock never goes back (section 10.3). A grant only ever lets through bytes the hub approved, so the harm is small.
+- A provider whose clock is behind accepts grants longer than intended. It still accepts each grant only once, because it keeps each grant record until its provider clock reaches expires at plus 300 seconds, and that clock never goes back (section 10.3). A grant only ever lets through bytes the hub approved, so the harm is small.
 - A provider whose clock is ahead rejects valid grants. The app asks for a new grant and fails again until the clock is fixed.
 - A viewer whose clock is more than 300 seconds behind rejects new manifests and derivations until real time catches up. The app SHOULD warn the user when its clock differs much from the time in the hub's responses.
-- A viewer whose clock is ahead sees no effect: manifests and derivations do not expire.
+- A viewer whose clock is ahead hides stories early, by as much as its clock is ahead minus 300 seconds. Manifests without an expiry time and their derivations are not affected.
+- A viewer whose clock is behind shows a story longer, by as much as its clock is behind plus 300 seconds. The hub stops listing the story at its expiry time by the hub's clock, so a viewer that asks the hub again no longer finds it.
+- A provider whose clock is ahead deletes objects early. Its provider clock never goes back, so a jump forward deletes them for good. A provider whose clock is behind keeps objects longer.
 
 ## 14. Limits
 
@@ -683,9 +830,13 @@ A parser MUST check each limit as soon as it has read the value the limit applie
 | object size, HLS playlist         | 1 byte to 1 MiB           |
 | object size, HLS segment          | 1 byte to 32 MiB          |
 | grant lifetime                    | 1 to 3600 seconds         |
+| manifest lifetime, created at to expires at | 1 to 86400 seconds, or never |
+| objects in a lease                | 1 to 2048                 |
+| lease delivery window             | 3600 seconds after issued at |
+| upload hold                       | 21600 seconds             |
 | clock skew                        | 300 seconds               |
 
-Everything else in the formats has a fixed length.
+Everything else in the formats has a fixed length. The upload hold is not a parser limit. Section 10.4 uses it.
 
 ## 15. Versioning and extension
 
@@ -717,16 +868,101 @@ When the hub delists a content id:
 
 - The hub MUST NOT issue grants for it.
 - The hub MUST tell viewers that the object is delisted, through the HTTP API, wherever it serves a manifest or derivation that lists it. It MAY stop serving the whole post.
-- The hub's own hosted provider MUST stop serving the object and SHOULD delete it.
+- The hub's own hosted provider MUST stop serving the object and SHOULD delete it, whatever its leases.
 - The hub SHOULD tell every provider listed as a location. A provider run by Whitespace MUST then stop serving the object. A provider run by someone else SHOULD stop serving it. The hub cannot force that provider, but it can stop listing it as a location and refuse it future grants.
 
 A viewer's app MUST NOT display a delisted object, even if it holds a verified copy, and MUST delete cached copies once it learns of the delisting.
 
 What remains: anyone who knows the content id can still fetch the object from a provider that ignores the delisting. This protocol cannot prevent that.
 
-The format of a delisting notice that providers could act on automatically is an open question, see section 19.
+The format of a delisting notice that providers could act on automatically is an open question, see section 20.
 
-## 17. Error codes
+## 17. Expiry
+
+A story is a manifest with an expiry time (section 8). Expiry ends that manifest as a reference to its objects. It does not end the objects themselves: the same content id can also be listed by a post, a highlight or another story, and stays as long as one of them needs it.
+
+### 17.1 What expiry promises and what it cannot
+
+When the viewer's app, the hub and the provider follow this document:
+
+- The viewer's app stops showing the story at its expiry time plus at most the clock skew, and deletes its cached copies, unless another manifest that has not expired lists the same objects.
+- The hub stops listing the story at its expiry time, refuses access to it except through the archive and a collaboration record (section 17.3), and deletes the preview and renditions it holds for it, unless another live reference uses the same bytes.
+- Each provider deletes each object of the story once no lease and no upload hold keeps it. For a story that nothing else keeps, that is the expiry time plus the clock skew.
+- The hub cannot make the viewer's app show the story longer. The creator signs the expiry time.
+
+What expiry cannot promise:
+
+- Anyone who saw a story can have kept a copy: a screenshot, a screen recording, or the bytes an app that ignores this document cached.
+- A provider that ignores this document can keep the bytes and serve them to anyone who knows the content ids. Every viewer of a story learned its content ids from its manifest.
+- The hub, or anyone who holds the hub grant key, can keep objects on providers longer with leases. A provider cannot check a lease against the creator's manifest.
+- A provider's backups can hold the bytes after it deleted them.
+
+The app says this plainly the first time someone posts a story. Expiry means: apps that follow this document stop showing the story, and providers that follow it delete what nothing else keeps. It does not mean that no copy exists.
+
+### 17.2 Who checks what
+
+| Party    | Checks | By which clock |
+|----------|--------|----------------|
+| viewer   | the manifest's expiry, with every verification and again before each display; each derivation against a manifest that has not expired (sections 8, 9.2, 11) | its own, with the skew |
+| hub      | refuses to publish an expired story; stops listing it and serving its manifest and derivations at its expiry time; deletes the preview and renditions it held for it; signs no derivation for it after that time; sends no lease past that time, except those of section 17.3 | its own, without the skew |
+| provider | never sees manifests; accepts leases (section 10.4) and deletes each object when its retain until has passed | its provider clock, with the skew |
+
+The skew is for a verifier whose clock differs from the signer's. The hub decides by its own clock and applies no skew in its own favour, so it stops listing a story exactly at the expiry time.
+
+### 17.3 Keeping a story
+
+The plan names three things that keep a story's reference alive. Each maps onto a lease with its own end and its own reference.
+
+| Keeps the story | The creator's statement | Lease | Access rule in the plan |
+|-----------------|-------------------------|-------|-------------------------|
+| a highlight | a new manifest without an expiry time, for the same originals, signed by the creator's device key | no end; reference: the new manifest | public |
+| the private archive | the archive setting, sent as a signed request (identity section 10) | an end the hub sets and renews; reference: the story's manifest | the creator only |
+| a collaboration record | the collaboration terms, signed by both parties | an end the hub sets and renews; reference: the story's manifest | the creator and that brand |
+
+A highlight is an ordinary post. The hub publishes its manifest through the publish gate of section 8, can sign derivations for it, and those may list the same derived bytes as the story's. Nothing in this protocol differs from a post.
+
+The archive and a collaboration record keep the story's own manifest, expired. They do not get a new manifest without an expiry time, because such a manifest would verify forever: a hub could serve it as a post, and every viewer would show it. An expired manifest verifies only as a retained copy (section 8), which no feed and no derivation accepts. The creator's app and the brand's app verify it that way and show it only in the archive or the record. Their leases list the originals only. Renditions, HLS and previews end with the story.
+
+The hub SHOULD give archive and collaboration leases an end, such as 30 days, and renew them while the archive setting or the record needs them. Version 1 has no statement that ends a lease early (section 20). A lease without an end would keep the bytes after the creator turns the archive off.
+
+What version 1 does for the access rules:
+
+- Highlight: public, as the plan says. Nothing is missing.
+- Archive and collaboration record: the hub serves the retained manifest only to the creator, and for a record also to the brand, after it has authenticated the request (identity section 10). That is all. A provider serves each object it holds to anyone who asks for its content id, and every viewer of the story learned the content ids. So while an archive or collaboration lease keeps the bytes, anyone who saw the story and kept its manifest can fetch them from a provider that follows this document.
+
+So the plan's rule "readable only by the creator", and "readable only by the creator and that brand", is not met against former viewers. Version 1 states the gap and does not try to close it with a partial scheme. Closing it needs one of these, each a later revision:
+
+- A retained copy the viewers never saw. When the story expires, the creator's app uploads the originals again, encrypted with a key only the creator holds, or for a record also the brand. The encrypted copy has a new content id that no viewer knows, and the story's own objects expire as usual. This needs encryption of stored media.
+- Signed download authorisation: after the story's expiry time, a provider serves the objects only to a request the hub or the creator authorised. This needs a provider to know which objects are private, which leases cannot express today.
+- An archive kept only on the creator's phone. This needs nothing from the protocol, and a collaboration record would still need one of the two above.
+
+Until one of these exists, the archive and collaboration records keep bytes that former viewers can fetch.
+
+### 17.4 Collaborations
+
+The plan asks the platform to check that a published story is the draft the brand approved, by content hash. The manifest already gives this, and this version adds nothing for it.
+
+The creator's device key signs the content id, size, media type and role of each original. The collaboration record stores the originals of the draft manifest the brand approved: content id and size of each. When the story is published, the hub compares the originals of the story's manifest with that list. The brand can check the same itself: it verifies the published manifest with the creator's device key from the directory, and compares. The comparison uses the originals, not the manifest id: the published manifest has its own created at and expires at, so its manifest id differs from the draft's.
+
+What the manifest does not cover: text, the mention, the paid-partnership label, and a text story that is not an object. Those are hub data. Approving them by hash needs signed post metadata, see section 20.
+
+### 17.5 Threats to expiry
+
+| Attack | By | Result |
+|--------|----|--------|
+| keep the bytes after every lease ended | a malicious or lazy provider | named. The conformance suite checks deletion on providers that claim to follow this document. The hub can stop listing such a provider as a location and refuse it grants and leases. |
+| delete the bytes early | a provider, also by a clock that runs ahead | named. Viewers see a failed fetch and fall back to the hub's preview, as for any lost object. |
+| keep a copy | a viewer | named, section 17.1. |
+| show a story after its expiry time to viewers that follow this document | the hub, or a network attacker that replays it | prevented. The creator signs the expiry time, derivations end with their manifest, and a retained copy verifies only as such. |
+| change a story's expiry time | anyone but the creator | prevented by the creator's signature. |
+| give a story a life longer than 24 hours | the creator | prevented by the limit of section 8. |
+| keep a story's bytes on providers after it expired, without the creator | the hub, or anyone who holds the hub grant key | named, and detectable by audit. Each lease names its reference, so anyone who holds the leases and the manifests can see a story's lease that outlives the story. Only the archive or a collaboration record explains such a lease, and the hub's records of those are not signed by the creator in this version. Providers cannot check it. |
+| keep bytes longer by replaying an old lease | a network attacker | prevented. A lease raises a time to no later than the hub signed, and is refused after its delivery window. |
+| make bytes go early by dropping or delaying leases | a network attacker, or a hub that withholds them | fails toward deletion. The object goes when the last accepted lease or upload hold ends. A post or highlight is never published before its leases were accepted, so only a renewal can be lost, and the hub sends renewals a day ahead. |
+| shorten how long bytes live | anyone, the hub included | prevented. No message moves a retain until earlier. Delisting stops serving, which is a separate decision (section 16). |
+| read an archived story or a collaboration record | anyone who saw the story | not prevented in this version, section 17.3. |
+
+## 18. Error codes
 
 Implementations report failures with these codes. The test vectors use them. An implementation MUST agree with the vectors on whether each case is accepted. It SHOULD report the same code, which it does if it performs the checks in the order this document gives.
 
@@ -742,14 +978,14 @@ Implementations report failures with these codes. The test vectors use them. An 
 | `wrong_signer`               | the envelope names another key than the expected one      |
 | `bad_signature`              | the signature does not verify                             |
 | `not_yet_valid`              | a time lies more than the allowed skew in the future      |
-| `expired`                    | a grant has expired, after the allowed skew               |
-| `wrong_provider`             | a grant names another provider                            |
+| `expired`                    | a grant or a manifest has expired, a derivation's manifest has expired, or a lease's delivery window or retain until has passed, each after the allowed skew |
+| `wrong_provider`             | a grant or a lease names another provider                 |
 | `manifest_mismatch`          | a derivation names another manifest                       |
 | `unknown_source`             | a derivation's source is not an original of its manifest  |
 | `size_mismatch`              | object bytes of another size than declared                |
 | `hash_mismatch`              | object bytes with another hash than declared              |
 
-## 18. Test vectors
+## 19. Test vectors
 
 The file `crates/ws-protocol/tests/vectors/storage-v1.json` holds machine-readable test vectors. The vectors decide when this document and the reference implementation disagree. The reference implementation's tests check every vector on each change, and regenerate the file to check that it is up to date.
 
@@ -760,12 +996,12 @@ The file is JSON with these members:
 - `objects`: an input of `data_pattern_len` bytes in the same pattern, an expected content id and size, and the outcome of verifying the input against them.
 - `envelopes`: the main cases. Each case has:
   - `envelope`: the envelope bytes in hex. If `pad_with_zeros_to_len` is present, append zero bytes until the input has that length.
-  - `verify_as`: the structure type to verify as: `media-manifest`, `upload-grant` or `derivation`.
+  - `verify_as`: the structure type to verify as: `media-manifest`, `upload-grant`, `derivation` or `lease`, or `retained-media-manifest` for a manifest verified as a retained copy, without the expiry check (section 8).
   - `key`: the name of the expected signer's key in `keys`.
   - `now`: the current time to use.
-  - `provider`, for grants: the name of the key whose key id is the verifying provider's own id.
-  - `manifest`, for derivations: the name of the envelope case that holds the manifest to check against. That case is always valid.
-  - `expected`: either `{"result": "error", "code": ...}`, or `{"result": "ok", "id": ..., "contents": ...}` with the content id of the envelope and every parsed field. Byte fields are hex, content ids are in text form, media types and roles are codes, and extensions are lists of `type` and `value`.
+  - `provider`, for grants and leases: the name of the key whose key id is the verifying provider's own id.
+  - `manifest`, for derivations: the name of the envelope case that holds the manifest to check against. That case is valid at its own `now`. Verify the manifest at that time, then the derivation at the derivation case's `now`.
+  - `expected`: either `{"result": "error", "code": ...}`, or `{"result": "ok", "id": ..., "contents": ...}` with the content id of the envelope and every parsed field. Byte fields are hex, content ids are in text form, media types and roles are codes, and extensions are lists of `type` and `value`. An `expires_at` or `retain_until` of never, the largest `u64`, is `null`, so that every number in the file fits in 53 bits.
 
 To test an implementation, run every case and compare the outcome with `expected`. The signatures were made in the deterministic mode of FIPS 204, with the context strings of section 6.5, so an implementation can also reproduce every envelope byte for byte from the seeds.
 
@@ -777,19 +1013,21 @@ WS_PROTOCOL_WRITE_VECTORS=1 cargo test -p ws-protocol --test vectors
 
 Regenerating is only for deliberate changes to the format. A change that alters the vectors is a change to the protocol, and this document changes with it.
 
-## 19. Open questions
+## 20. Open questions
 
 These are undecided. None of them blocks version 1 of the formats.
 
 1. The HTTP API between app, hub and providers: endpoints, status codes, how upload requests are authenticated, how a provider reports and fetches the delist list, and how a viewer learns delisting. Follow-up document: `docs/protocol/storage-http.md`.
 2. The key directory, section 12. Follow-up document: `docs/protocol/directory.md`. In particular: key transparency or pinning for root keys, and how the hub's receipt time of a manifest is published. Section 18 of the identity protocol lists the constraints it puts on the directory.
 3. A signed delisting notice from the hub, so that `ws-node` can act on delisting without trusting the transport. It would be a fourth structure type.
-4. Deleting a post. A manifest has no expiry and no revocation. Whether creators need a signed deletion request that honest providers act on.
-5. Provider receipts. A provider could sign a receipt for each completed upload, with its identity key, so that a lost object can be shown to be the provider's fault. The identity key exists for this, but nothing signs with it yet.
-6. Derivations made by providers. Version 1 has only the hub sign derivations. If `ws-node` transcodes, the hub fetches and checks its output and signs. Whether providers should ever sign derived media themselves.
-7. Spot checks of derivations. Whether the app should sometimes compare a rendition with the original to detect a hub that alters derived media.
-8. Signed post metadata. The blurhash and dominant colour are hub data. Whether the creator should sign them, or the preview, in the manifest.
-9. Verified streaming. Whether a later version adds Bao outboard verification for large single objects, section 5.4.
-10. Private media. Encryption of media for non-public posts is future work and changes the threat model.
-11. A cargo-fuzz target for the envelope and payload parsers, which the plan asks for and this version only covers with property tests.
-12. The concrete limits. The numbers in section 14 are a first choice, made to fit the expected media, and need checking against real posts before version 1 is frozen.
+4. Deleting a post, removing a highlight, and turning the archive off. A manifest without an expiry time has no revocation, and a lease cannot be ended early. Ending a lease needs a hub-signed release that names the lease, which a provider acts on only if no other lease keeps the object. That changes the provider's state from one time per content id to one record per lease. The delivery window of section 10.4 already bounds how long a provider must remember a released lease to refuse a replay of it.
+5. Access control for retained stories. The archive and collaboration records do not meet the plan's access rules against former viewers, section 17.3. Encrypted retained copies, signed download authorisation or a phone-only archive close the gap.
+6. Signed creator consent for archive and collaboration leases. Today the hub's records of the archive setting and of a collaboration explain such a lease, and an auditor has to trust them. A creator-signed statement that names the story and the reason would make every lease traceable to the creator.
+7. Provider receipts. A provider could sign a receipt for each completed upload, with its identity key, so that a lost object can be shown to be the provider's fault. The identity key exists for this, but nothing signs with it yet.
+8. Derivations made by providers. Version 1 has only the hub sign derivations. If `ws-node` transcodes, the hub fetches and checks its output and signs. Whether providers should ever sign derived media themselves.
+9. Spot checks of derivations. Whether the app should sometimes compare a rendition with the original to detect a hub that alters derived media.
+10. Signed post metadata. The blurhash and dominant colour are hub data. Whether the creator should sign them, or the preview, in the manifest. The same holds for the text, mention and paid-partnership label of a collaboration story, which the brand approves by hash today only for its media, section 17.4.
+11. Verified streaming. Whether a later version adds Bao outboard verification for large single objects, section 5.4.
+12. Private media. Encryption of media for non-public posts is future work and changes the threat model.
+13. A cargo-fuzz target for the envelope and payload parsers, which the plan asks for and this version only covers with property tests.
+14. The concrete limits. The numbers in section 14 are a first choice, made to fit the expected media, and need checking against real posts before version 1 is frozen. This includes the manifest lifetime of 24 hours, the lease delivery window and the upload hold of six hours.
