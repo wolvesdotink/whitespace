@@ -37,6 +37,7 @@ impl Module for Probe {
             // Not documented, so they stay out of the OpenAPI tests.
             .route("/gzip-error", get_route(gzip_error))
             .route("/endless-error", get_route(endless_error))
+            .route("/cached", get_route(cached))
     }
 }
 
@@ -135,6 +136,11 @@ async fn gzip_error() -> Response {
         "internal: connection to replica-3 refused",
     )
         .into_response()
+}
+
+/// A 200 that chooses its own caching.
+async fn cached() -> Response {
+    ([(header::CACHE_CONTROL, "public, max-age=5")], "cached").into_response()
 }
 
 /// A 400 with a plain-text body that never ends.

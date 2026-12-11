@@ -98,6 +98,69 @@ fn documents_the_identity_routes_and_the_signature_scheme() {
 }
 
 #[test]
+fn documents_the_profiles_routes() {
+    let registry = ws_app::registry().unwrap_or_else(|err| panic!("{err}"));
+    let doc =
+        serde_json::to_value(ws_api::openapi(&registry).unwrap_or_else(|err| panic!("{err}")))
+            .unwrap_or_else(|err| panic!("{err}"));
+    let paths = &doc["paths"];
+    for (path, method, signed, statuses) in [
+        (
+            "/profiles/me",
+            "put",
+            true,
+            &["200", "201", "400", "401", "409", "413", "422"][..],
+        ),
+        (
+            "/profiles/me",
+            "get",
+            true,
+            &["200", "400", "401", "404"][..],
+        ),
+        (
+            "/profiles/me",
+            "delete",
+            true,
+            &["204", "400", "401", "404"][..],
+        ),
+        ("/profiles/{handle}", "get", false, &["200", "404"][..]),
+        (
+            "/profiles/by-account/{account}",
+            "get",
+            false,
+            &["200", "400", "404"][..],
+        ),
+    ] {
+        let operation = &paths[path][method];
+        assert!(operation.is_object(), "{method} {path} is not documented");
+        let security = &operation["security"];
+        if signed {
+            assert_eq!(
+                security,
+                &serde_json::json!([{ws_core::SIGNATURE_SECURITY_SCHEME: []}]),
+                "{path}"
+            );
+        } else {
+            assert!(security.is_null(), "{path} must not require a signature");
+        }
+        let mut documented: Vec<&str> = operation["responses"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(|(status, _)| status.as_str())
+            .collect();
+        documented.sort_unstable();
+        assert_eq!(documented, statuses, "{method} {path}");
+    }
+    let pointer = &doc["components"]["schemas"]["Problem"]["properties"]["pointer"];
+    assert_eq!(
+        pointer["type"],
+        serde_json::json!(["string", "null"]),
+        "{pointer}"
+    );
+}
+
+#[test]
 fn module_paths_appear_under_the_module_name() {
     let doc = serde_json::to_value(
         ws_api::openapi(&common::registry()).unwrap_or_else(|err| panic!("{err}")),

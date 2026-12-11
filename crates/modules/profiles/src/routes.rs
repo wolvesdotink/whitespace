@@ -1,0 +1,487 @@
+//! The HTTP routes of the profiles module, mounted under `/profiles`.
+
+use axum::extract::{DefaultBodyLimit, Path, State};
+use axum::http::{HeaderValue, StatusCode, header};
+use axum::middleware::map_response;
+use axum::response::{IntoResponse, Response};
+use axum::{Extension, Json};
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
+use ws_core::{AppState, Problem, SignedRequest};
+
+use crate::env::Env;
+use crate::error::{Code, Failure};
+use crate::fields::{Bio, DisplayName, FieldError, Handle};
+use crate::store::{self, NewProfile, OwnProfile, Profile, Saved};
+use crate::text;
+
+/// The largest body the module reads: 96 KiB. The largest valid profile
+/// is about 70 KiB as JSON when every character is written as a `\u`
+/// escape, so every valid profile fits in any encoding without padding.
+/// The server-wide limit of `ws-api` is larger, and this one applies first.
+pub const BODY_LIMIT_BYTES: usize = 96 * 1024;
+
+/// `Cache-Control` of public reads that found something, found nothing or
+/// could never find anything. One minute: a shared cache may serve a
+/// changed or deleted profile for at most that long.
+pub const PUBLIC_CACHE: &str = "public, max-age=60";
+
+/// `Cache-Control` of every answer to a signed route, and of public reads
+/// that failed for a reason that may pass, such as an unreachable
+/// database.
+pub const NO_STORE: &str = "no-store";
+
+/// What every handler needs besides the app state.
+#[derive(Clone)]
+struct Shared {
+    env: Env,
+}
+
+/// The routes, with the clock the handlers read.
+pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
+    let own = OpenApiRouter::default()
+        .routes(routes!(put_own, get_own, delete_own))
+        .layer(DefaultBodyLimit::max(BODY_LIMIT_BYTES))
+        .layer(map_response(private_cache));
+    let public = OpenApiRouter::default()
+        .routes(routes!(by_handle))
+        .routes(routes!(by_account))
+        .layer(map_response(public_cache));
+    own.merge(public).layer(Extension(Shared { env }))
+}
+
+async fn private_cache(mut response: Response) -> Response {
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static(NO_STORE));
+    response
+}
+
+async fn public_cache(mut response: Response) -> Response {
+    let value = match response.status() {
+        StatusCode::OK | StatusCode::BAD_REQUEST | StatusCode::NOT_FOUND => PUBLIC_CACHE,
+        _ => NO_STORE,
+    };
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static(value));
+    response
+}
+
+// Request and response bodies.
+
+/// A profile, as the caller wants it to be.
+///
+/// `PUT /profiles/me` replaces the whole profile, so a missing or null
+/// `bio` removes the bio. Members other than these three are refused.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ProfileInput {
+    /// The handle, in any case. ASCII letters, digits, `_` and `.`, 3 to 30
+    /// characters, starting and ending with a letter or digit, and no two
+    /// full stops in a row. Stored in lowercase.
+    #[schema(example = "quill.fern")]
+    pub handle: String,
+    /// The display name: 1 to 60 characters as a reader counts them
+    /// (grapheme clusters), after trimming spaces, and at most 960 code
+    /// points as sent. At least one letter, number or emoji. No control
+    /// characters, no white space other than spaces, no bidirectional
+    /// controls, and no invisible characters outside emoji sequences,
+    /// variation sequences and the joiners some scripts need.
+    #[schema(example = "Quill Fern")]
+    pub display_name: String,
+    /// The bio: at most 300 characters as a reader counts them, after
+    /// trimming spaces and line breaks, with at most 5 line breaks, and at
+    /// most 4,800 code points as sent, where a CR LF pair counts as one.
+    /// CR LF and CR become LF. The characters follow the rules of
+    /// the display name, except that line breaks are allowed and no letter
+    /// is needed. Empty, or spaces and line breaks alone, means no bio.
+    #[serde(default)]
+    pub bio: Option<String>,
+}
+
+/// A profile as anyone sees it.
+///
+/// It names no counts of any kind: counts are visible only to the account
+/// they belong to, and no other module's data is part of a profile.
+/// There is no avatar yet. It arrives with hosted storage, as a new member
+/// here.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ProfileView {
+    /// The account, 32 lowercase hex digits.
+    #[schema(example = "8f14e45fceea167a5a36dedd4bea2543")]
+    pub account: String,
+    /// The handle, in lowercase.
+    #[schema(example = "quill.fern")]
+    pub handle: String,
+    /// The display name, in NFC. It may be in a right-to-left script and
+    /// holds no bidirectional control characters. Isolate it when you
+    /// show it inside other text, for example with `<bdi>` in HTML or
+    /// with U+2068 before it and U+2069 after it in plain text.
+    pub display_name: String,
+    /// The bio, in NFC with LF line breaks, or null. Isolate it like the
+    /// display name when you show it inside other text. In plain text,
+    /// wrap each LF-delimited line of a bio separately with U+2068 before
+    /// the line and U+2069 after it.
+    pub bio: Option<String>,
+    /// When the profile was created, in seconds since the Unix epoch.
+    pub created_at: u64,
+}
+
+/// A handle held for the caller's account.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct HeldHandleView {
+    /// The handle.
+    pub handle: String,
+    /// When the hold ends, in seconds since the Unix epoch. Until then
+    /// only this account can take the handle.
+    pub held_until: u64,
+}
+
+/// A profile as its own account sees it: the public profile and what only
+/// the account needs.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct OwnProfileView {
+    /// The account, 32 lowercase hex digits.
+    pub account: String,
+    /// The handle, in lowercase.
+    pub handle: String,
+    /// The display name, in NFC. Isolate it when you show it inside other
+    /// text, as [`ProfileView`] says.
+    pub display_name: String,
+    /// The bio, in NFC with LF line breaks, or null. Isolate it like the
+    /// display name. In plain text, wrap each LF-delimited line of a bio
+    /// separately with U+2068 before the line and U+2069 after it.
+    pub bio: Option<String>,
+    /// When the profile was created, in seconds since the Unix epoch.
+    pub created_at: u64,
+    /// When the profile last changed, in seconds since the Unix epoch.
+    pub updated_at: u64,
+    /// When the handle can change again, in seconds since the Unix epoch,
+    /// or null if it can change now.
+    pub next_handle_change_at: Option<u64>,
+    /// The handles held for this account, which it can take back, by the
+    /// end of their hold.
+    pub held_handles: Vec<HeldHandleView>,
+}
+
+fn profile_view(profile: Profile) -> ProfileView {
+    ProfileView {
+        account: text::hex(profile.account.as_bytes()),
+        handle: profile.handle,
+        display_name: profile.display_name,
+        bio: profile.bio,
+        created_at: profile.created_at,
+    }
+}
+
+fn own_view(own: OwnProfile) -> OwnProfileView {
+    let OwnProfile {
+        profile,
+        next_handle_change_at,
+        held,
+    } = own;
+    OwnProfileView {
+        account: text::hex(profile.account.as_bytes()),
+        handle: profile.handle,
+        display_name: profile.display_name,
+        bio: profile.bio,
+        created_at: profile.created_at,
+        updated_at: profile.updated_at,
+        next_handle_change_at,
+        held_handles: held
+            .into_iter()
+            .map(|held| HeldHandleView {
+                handle: held.handle,
+                held_until: held.held_until,
+            })
+            .collect(),
+    }
+}
+
+fn field_refusal(error: FieldError) -> Failure {
+    Failure::refuse(error.code(), error.detail()).at(error.field().pointer())
+}
+
+/// Parses and checks a profile body. The first field that breaks a rule,
+/// in the order handle, display name, bio, decides the refusal.
+fn new_profile(body: &[u8]) -> Result<NewProfile, Failure> {
+    let input: ProfileInput =
+        serde_json::from_slice(body).map_err(|_| Failure::malformed_body())?;
+    Ok(NewProfile {
+        handle: Handle::parse(&input.handle).map_err(field_refusal)?,
+        display_name: DisplayName::parse(&input.display_name).map_err(field_refusal)?,
+        bio: match input.bio.as_deref() {
+            Some(bio) => Bio::parse(bio).map_err(field_refusal)?,
+            None => None,
+        },
+    })
+}
+
+// Handlers.
+
+/// Create or replace your profile.
+///
+/// The account is the one that signed the request, never one named in the
+/// body or the path. The first call creates the profile and answers 201,
+/// later calls replace it and answer 200. A call that changes nothing
+/// answers 200 and records nothing.
+///
+/// A handle other than the current one is a handle change. The old handle
+/// is then held for this account for 30 days: nobody else can take it, and
+/// this account can take it back. After a change, the next one is possible
+/// after 14 days. The first handle of an account is not a change.
+#[utoipa::path(
+    put,
+    path = "/me",
+    tag = "profiles",
+    request_body = ProfileInput,
+    security(("whitespace_signature" = [])),
+    responses(
+        (
+            status = 201,
+            description = "The profile was created.",
+            body = OwnProfileView,
+            headers(("Location" = String, description = "The public path of the profile.")),
+        ),
+        (status = 200, description = "The profile was replaced.", body = OwnProfileView),
+        (
+            status = 400,
+            description = "`malformed`: the body is not JSON with exactly the members of \
+                           ProfileInput. Or the signature header does not parse.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 401,
+            description = "The request is not signed, or the signature was refused.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 409,
+            description = "`handle_taken`: another profile uses the handle. `handle_held`: \
+                           another account gave the handle up less than 30 days ago. \
+                           `handle_change_too_soon`: the handle changed less than 14 days \
+                           ago, and `Retry-After` says when it can change again. The \
+                           `pointer` member is `/handle`.",
+            body = Problem,
+            content_type = "application/problem+json",
+            headers(("Retry-After" = String, description = "With `handle_change_too_soon` \
+                      only: the time the handle can change again, as an HTTP-date.")),
+        ),
+        (
+            status = 413,
+            description = "The body is larger than 96 KiB.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 422,
+            description = "A field breaks a rule. `code` says which rule: `too_short`, \
+                           `too_long`, `invalid_characters`, `invalid_format`, \
+                           `too_many_line_breaks`, `cluster_too_long` or `handle_reserved`. \
+                           `pointer` names the field: `/handle`, `/display_name` or `/bio`.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+    ),
+)]
+async fn put_own(
+    State(state): State<AppState>,
+    Extension(shared): Extension<Shared>,
+    signed: SignedRequest,
+) -> Result<Response, Failure> {
+    let new = new_profile(signed.body())?;
+    let account = signed.caller().account();
+    let (saved, own) = store::put(state.pool(), &account, &new, &shared.env).await?;
+    let view = own_view(own);
+    Ok(match saved {
+        Saved::Created => {
+            let location = HeaderValue::from_str(&format!("/profiles/{}", view.handle))
+                .map_err(|_| Failure::Internal("a handle is not a header value"))?;
+            (
+                StatusCode::CREATED,
+                [(header::LOCATION, location)],
+                Json(view),
+            )
+                .into_response()
+        }
+        Saved::Updated | Saved::Unchanged => (StatusCode::OK, Json(view)).into_response(),
+    })
+}
+
+/// Read your profile.
+///
+/// The profile with what only its account sees: when it last changed,
+/// when the handle can change again, and the handles held for the account.
+#[utoipa::path(
+    get,
+    path = "/me",
+    tag = "profiles",
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "The caller's profile.", body = OwnProfileView),
+        (
+            status = 400,
+            description = "The signature header does not parse.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 401,
+            description = "The request is not signed, or the signature was refused.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 404,
+            description = "`profile_not_found`: the caller's account has no profile.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+    ),
+)]
+async fn get_own(
+    State(state): State<AppState>,
+    Extension(shared): Extension<Shared>,
+    signed: SignedRequest,
+) -> Result<Json<OwnProfileView>, Failure> {
+    let account = signed.caller().account();
+    store::own(state.pool(), &account, &shared.env)
+        .await?
+        .map(|own| Json(own_view(own)))
+        .ok_or_else(Failure::not_found)
+}
+
+/// Delete your profile.
+///
+/// The handle is then held for this account for 30 days, as after a
+/// handle change. A new profile of this account may take it back. Creating
+/// a profile again is a handle change, so the 14 days between changes
+/// apply.
+#[utoipa::path(
+    delete,
+    path = "/me",
+    tag = "profiles",
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 204, description = "The profile was deleted."),
+        (
+            status = 400,
+            description = "The signature header does not parse.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 401,
+            description = "The request is not signed, or the signature was refused.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 404,
+            description = "`profile_not_found`: the caller's account has no profile.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+    ),
+)]
+async fn delete_own(
+    State(state): State<AppState>,
+    Extension(shared): Extension<Shared>,
+    signed: SignedRequest,
+) -> Result<StatusCode, Failure> {
+    let account = signed.caller().account();
+    if store::delete(state.pool(), &account, &shared.env).await? {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(Failure::not_found())
+    }
+}
+
+/// Read a profile by handle.
+///
+/// Public, no signature. The handle is matched in any case. A handle that
+/// is held after a change or a deletion finds nothing, exactly like a
+/// handle that was never used or could never be one: the same status, the
+/// same body, the same headers. So nobody learns from this route that a
+/// handle was used, or which handle an account had before.
+#[utoipa::path(
+    get,
+    path = "/{handle}",
+    tag = "profiles",
+    params(("handle" = String, Path, description = "The handle, in any case.")),
+    responses(
+        (
+            status = 200,
+            description = "The profile.",
+            body = ProfileView,
+            headers(("Cache-Control" = String, description = "`public, max-age=60`")),
+        ),
+        (
+            status = 404,
+            description = "`profile_not_found`: no profile has this handle.",
+            body = Problem,
+            content_type = "application/problem+json",
+            headers(("Cache-Control" = String, description = "`public, max-age=60`")),
+        ),
+    ),
+)]
+async fn by_handle(
+    State(state): State<AppState>,
+    Path(handle): Path<String>,
+) -> Result<Json<ProfileView>, Failure> {
+    let Ok(handle) = Handle::parse(&handle) else {
+        return Err(Failure::not_found());
+    };
+    store::by_handle(state.pool(), &handle)
+        .await?
+        .map(|profile| Json(profile_view(profile)))
+        .ok_or_else(Failure::not_found)
+}
+
+/// Read a profile by account.
+///
+/// Public, no signature.
+#[utoipa::path(
+    get,
+    path = "/by-account/{account}",
+    tag = "profiles",
+    params(("account" = String, Path, description = "The account id, 32 lowercase hex digits.")),
+    responses(
+        (
+            status = 200,
+            description = "The profile.",
+            body = ProfileView,
+            headers(("Cache-Control" = String, description = "`public, max-age=60`")),
+        ),
+        (
+            status = 400,
+            description = "`malformed`: the account id is not 32 lowercase hex digits.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 404,
+            description = "`profile_not_found`: the account has no profile.",
+            body = Problem,
+            content_type = "application/problem+json",
+            headers(("Cache-Control" = String, description = "`public, max-age=60`")),
+        ),
+    ),
+)]
+async fn by_account(
+    State(state): State<AppState>,
+    Path(account): Path<String>,
+) -> Result<Json<ProfileView>, Failure> {
+    let account = text::parse_account(&account).ok_or_else(|| {
+        Failure::refuse(Code::Malformed, "An account id is 32 lowercase hex digits.")
+    })?;
+    store::by_account(state.pool(), &account)
+        .await?
+        .map(|profile| Json(profile_view(profile)))
+        .ok_or_else(Failure::not_found)
+}
