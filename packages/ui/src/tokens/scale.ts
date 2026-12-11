@@ -87,3 +87,13 @@ export const avatarInitialsRatio = 0.4;
 export const borderWidth = {
   thin: 1,
 } as const;
+
+/** Widths of the logo mark. */
+export const logoSize = {
+  /**
+   * In the opening. The splash in apps/mobile/app.json and the web launch
+   * layer in apps/mobile/public/index.html use the same width; a test in
+   * apps/mobile checks it.
+   */
+  opening: 144,
+} as const;

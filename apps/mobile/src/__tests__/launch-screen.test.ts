@@ -1,0 +1,46 @@
+// The native splash and the web launch layer are static files that cannot
+// import tokens, so this keeps them in step with the opening.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { logoSize, palettes } from "@whitespace/ui";
+
+const root = join(__dirname, "..", "..");
+const read = (file: string) => readFileSync(join(root, file), "utf8");
+const lower = (colour: string) => colour.toLowerCase();
+
+// The frame and the ring are the same in both themes.
+const frame = lower(palettes.dark.frame);
+const onFrame = lower(palettes.dark.onFrame);
+
+it("uses one frame colour in both themes", () => {
+  expect(lower(palettes.light.frame)).toBe(frame);
+  expect(lower(palettes.light.onFrame)).toBe(onFrame);
+});
+
+it("gives the native splash the frame colour and the mark width", () => {
+  const { expo } = JSON.parse(read("app.json"));
+  expect(lower(expo.backgroundColor)).toBe(frame);
+  const splash = expo.plugins.find(
+    (plugin: unknown) => Array.isArray(plugin) && plugin[0] === "expo-splash-screen",
+  );
+  expect(splash).toBeDefined();
+  expect(lower(splash[1].backgroundColor)).toBe(frame);
+  expect(splash[1].imageWidth).toBe(logoSize.opening);
+});
+
+it("gives the web launch layer the frame colour and the mark width", () => {
+  const html = read("public/index.html");
+  expect(lower(html.match(/name="theme-color" content="([^"]+)"/)?.[1] ?? "")).toBe(frame);
+  expect(lower(html.match(/body \{[^}]*background: ([^;]+);/)?.[1] ?? "")).toBe(frame);
+  const launch = html.match(/#launch \{[^}]*background: (#[0-9a-fA-F]{6}) [^;]*\/ (\d+)px/);
+  expect(launch).not.toBeNull();
+  expect(lower(launch?.[1] ?? "")).toBe(frame);
+  expect(Number(launch?.[2])).toBe(logoSize.opening);
+});
+
+it("hides the launch layer and shows the fallback text in the ring colour when scripts are off", () => {
+  const html = read("public/index.html");
+  const noscript = html.match(/<noscript>\s*<style>([\s\S]*?)<\/style>/)?.[1] ?? "";
+  expect(noscript).toMatch(/#launch \{ display: none; \}/);
+  expect(lower(noscript.match(/body \{ color: ([^;]+);/)?.[1] ?? "")).toBe(onFrame);
+});
