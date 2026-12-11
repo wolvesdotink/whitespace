@@ -151,6 +151,62 @@ describe("Glass", () => {
     expect(isGlass()).toBe(true);
   });
 
+  describe("while the Reduce Transparency lookup is pending", () => {
+    /** A lookup the test answers when it chooses. */
+    function deferLookup() {
+      let resolve: (value: boolean) => void = () => {};
+      let reject: (error: Error) => void = () => {};
+      const pending = new Promise<boolean>((res, rej) => {
+        resolve = res;
+        reject = rej;
+      });
+      jest.spyOn(AccessibilityInfo, "isReduceTransparencyEnabled").mockReturnValue(pending);
+      return {
+        resolve: (value: boolean) => act(async () => resolve(value)),
+        reject: () => act(async () => reject(new Error("lookup failed"))),
+      };
+    }
+
+    it("shows the fallback until the system answers", async () => {
+      deferLookup();
+      await show();
+      expect(isGlass()).toBe(false);
+    });
+
+    it("shows glass once the setting is confirmed off", async () => {
+      const lookup = deferLookup();
+      await show();
+      await lookup.resolve(false);
+      expect(isGlass()).toBe(true);
+    });
+
+    it("keeps the fallback when the setting is on", async () => {
+      const lookup = deferLookup();
+      await show();
+      await lookup.resolve(true);
+      expect(isGlass()).toBe(false);
+    });
+
+    it("keeps the fallback when the lookup fails", async () => {
+      const lookup = deferLookup();
+      await show();
+      await lookup.reject();
+      expect(isGlass()).toBe(false);
+    });
+
+    it.each([true, false])(
+      "lets a change event (on: %s) win over a lookup that answers after it",
+      async (on) => {
+        const lookup = deferLookup();
+        await show();
+        await act(async () => listener?.(on));
+        expect(isGlass()).toBe(!on);
+        await lookup.resolve(!on);
+        expect(isGlass()).toBe(!on);
+      },
+    );
+  });
+
   it.each([true, false])(
     "puts its children on the panel surface (glass: %s)",
     async (available) => {

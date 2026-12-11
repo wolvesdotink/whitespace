@@ -18,11 +18,14 @@ export type GlassProps = {
  * component checks the platform for it.
  *
  * On iOS 26 and later it is Liquid Glass, tinted with `glassTint`. Everywhere
- * else, and on iOS while Reduce Transparency is on, it is a solid panel with
- * a hairline edge and a soft shadow, so it stays apart from a panel of the
- * same colour that scrolls under it. The children sit on the panel surface
+ * else it is a solid panel with a hairline edge and a soft shadow, so it
+ * stays apart from a panel of the same colour that scrolls under it. The children sit on the panel surface
  * in both cases, so they take the panel's foreground colours, which the tint
  * keeps readable over any photo.
+ *
+ * On iOS it also stays the solid panel while Reduce Transparency is on, while
+ * the setting is still unknown, and when the system cannot report it, so
+ * glass appears only once the setting is known to be off.
  *
  * Use it for controls and navigation only. Content, such as posts, text and
  * photos, sits on a `Panel`.
@@ -80,32 +83,43 @@ export function liquidGlassAvailable(): boolean {
   }
 }
 
-/** Whether to draw Liquid Glass now: available, and Reduce Transparency off. */
+/**
+ * Whether to draw Liquid Glass now: available, and Reduce Transparency
+ * confirmed off. Until the system answers, and if it cannot answer, the
+ * fallback shows, so a user who turned glass off never sees it flash.
+ */
 export function useLiquidGlass(): boolean {
   const available = liquidGlassAvailable();
   const reduced = useReducedTransparency(available);
-  return available && !reduced;
+  return available && reduced === false;
 }
 
 /**
- * Follows the iOS Reduce Transparency setting. Only iOS has it, and only the
- * glass needs it, so other platforms and devices without glass skip the
- * subscription and report false.
+ * Follows the iOS Reduce Transparency setting. It is `null` until the system
+ * reports the setting, and stays `null` if the lookup fails. A change event
+ * wins over a lookup that resolves after it, because the event is newer.
+ * Only iOS has the setting, and only the glass needs it, so other platforms
+ * and devices without glass skip the subscription and stay `null`.
  */
-function useReducedTransparency(enabled: boolean): boolean {
-  const [reduced, setReduced] = useState(false);
+function useReducedTransparency(enabled: boolean): boolean | null {
+  const [reduced, setReduced] = useState<boolean | null>(null);
   useEffect(() => {
     if (!enabled) return;
     let live = true;
-    AccessibilityInfo.isReduceTransparencyEnabled().then(
-      (value) => {
-        if (live) setReduced(value);
-      },
-      () => {},
-    );
+    let changed = false;
     const subscription = AccessibilityInfo.addEventListener(
       "reduceTransparencyChanged",
-      setReduced,
+      (value: boolean) => {
+        changed = true;
+        setReduced(value);
+      },
+    );
+    AccessibilityInfo.isReduceTransparencyEnabled().then(
+      (value) => {
+        if (live && !changed) setReduced(value);
+      },
+      // A failed lookup leaves the setting unknown, so the fallback stays.
+      () => {},
     );
     return () => {
       live = false;
