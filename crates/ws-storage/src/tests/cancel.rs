@@ -626,3 +626,24 @@ async fn a_completion_stopped_with_its_runtime_queues_its_reservation(pool: PgPo
     assert!(f.files().staging.is_empty());
     p2.state().pool().close().await;
 }
+
+#[sqlx::test(migrations = false)]
+async fn a_drain_whose_releases_keep_failing_ends(pool: PgPool) {
+    let f = Hooked::new(pool).await;
+    let queued = two_queued(&f).await;
+    // Every release step fails while the table is away.
+    sqlx::query("ALTER TABLE storage.grant_records RENAME TO grant_records_away")
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    // The drain tries each entry once, puts it back, and ends.
+    tokio::time::timeout(WAIT_LIMIT, f.provider.drain())
+        .await
+        .expect("the drain did not end");
+    assert_eq!(f.provider.queued(), 2);
+    sqlx::query("ALTER TABLE storage.grant_records_away RENAME TO grant_records")
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    both_still_queued(&f, &queued).await;
+}
