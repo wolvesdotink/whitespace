@@ -98,7 +98,7 @@ const scrims = {
 export const palettes: Record<ColorScheme, Colors> = {
   light: {
     ...frame,
-    panel: "#F7F5F0",
+    panel: "#F3F0EA",
     onPanel: "#171614",
     onPanelMuted: "#5C5852",
     panelHairline: "rgba(23, 22, 20, 0.12)",

@@ -20,7 +20,7 @@ export type SpaceName = keyof typeof space;
 /** Corner radii. Panels and cards use 28 to 36 pt, pills are fully round. */
 export const radius = {
   card: 28,
-  panel: 32,
+  panel: 36,
   sheet: 36,
   pill: 999,
 } as const;
@@ -37,6 +37,7 @@ export const touch = {
 export const layout = {
   baseWidth: 360,
   gutter: space.xl,
+  pressedOpacity: 0.72,
   maxContentWidth: 560,
 } as const;
 
@@ -77,7 +78,7 @@ export const storyRing = {
 
 /** The tab bar. The primary action in its centre is a larger round button. */
 export const tabBar = {
-  primarySize: 52,
+  primarySize: 48,
 } as const;
 
 /** The height of avatar initials as a share of the avatar's diameter. */

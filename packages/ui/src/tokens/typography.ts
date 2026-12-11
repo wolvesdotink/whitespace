@@ -41,13 +41,14 @@ type TextStyleToken = {
  */
 export const typeScale = {
   /** Short text posts and other text that carries a screen on its own. */
-  display: { fontSize: 34, lineHeight: 40, letterSpacing: -0.6, fontWeight: fontWeight.medium },
+  display: { fontSize: 34, lineHeight: 40, letterSpacing: -0.9, fontWeight: fontWeight.regular },
   /** Screen and section titles. */
-  title: { fontSize: 24, lineHeight: 30, letterSpacing: -0.3, fontWeight: fontWeight.semibold },
+  title: { fontSize: 24, lineHeight: 30, letterSpacing: -0.5, fontWeight: fontWeight.medium },
   /** Running text. */
   body: { fontSize: 17, lineHeight: 24, letterSpacing: 0, fontWeight: fontWeight.regular },
   /** Buttons, pills and other controls. */
-  label: { fontSize: 15, lineHeight: 20, letterSpacing: 0, fontWeight: fontWeight.medium },
+  label: { fontSize: 14, lineHeight: 19, letterSpacing: 0, fontWeight: fontWeight.medium },
+  eyebrow: { fontSize: 11, lineHeight: 16, letterSpacing: 1.2, fontWeight: fontWeight.semibold },
   /** Dates, counts and other small print. */
   caption: { fontSize: 13, lineHeight: 18, letterSpacing: 0.1, fontWeight: fontWeight.regular },
 } as const satisfies Record<string, TextStyleToken>;

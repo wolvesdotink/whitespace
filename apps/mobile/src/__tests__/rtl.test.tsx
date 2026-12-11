@@ -85,7 +85,7 @@ it("keeps the tabs in reading order in right to left, so the row mirrors", async
     .getAllByRole("tab")
     .map((tab) => (tab.props as { accessibilityLabel?: string }).accessibilityLabel);
   expect(names).toEqual(["‏Home‏", "‏Explore‏", "‏Create‏", "‏Messages‏", "‏Profile‏"]);
-  expect(screen.getByTestId("tab-bar")).toHaveStyle({ flexDirection: "row" });
+  expect(screen.getByTestId("tab-bar-segments")).toHaveStyle({ flexDirection: "row" });
   expect(screen.getByTestId("i18n-root")).toHaveStyle({ direction: "rtl" });
   setDeviceLocale("en-US");
   platform.restore();

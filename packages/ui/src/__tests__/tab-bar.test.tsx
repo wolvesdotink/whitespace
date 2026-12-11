@@ -128,7 +128,7 @@ describe("TabBar", () => {
   it("is a tab list of tabs named by their labels", async () => {
     await show();
     // The list itself is not focusable, so screen readers reach each tab.
-    expect(screen.getByTestId("bar")).toHaveProp("role", "tablist");
+    expect(screen.getByTestId("bar-segments")).toHaveProp("role", "tablist");
     expect(screen.getAllByRole("tab")).toHaveLength(5);
     for (const item of ITEMS) {
       expect(screen.getByRole("tab", { name: item.label })).toBeOnTheScreen();
@@ -197,9 +197,9 @@ describe("TabBar", () => {
   it("draws Line icons when idle and Fill icons when selected", async () => {
     const markup = (id: string) =>
       JSON.stringify(screen.getByTestId(id, { includeHiddenElements: true }).children);
-    await renderWithTheme(<Icon name="compass" decorative testID="line" />);
+    await renderWithTheme(<Icon name="compass" color="onPanel" decorative testID="line" />);
     const line = markup("line");
-    await renderWithTheme(<Icon name="compass" active decorative testID="fill" />);
+    await renderWithTheme(<Icon name="compass" color="panel" active decorative testID="fill" />);
     const fill = markup("fill");
     expect(fill).not.toEqual(line);
 
@@ -230,10 +230,10 @@ describe("TabBar", () => {
       .getAllByRole("tab")
       .map((tab) => (tab.props as { testID?: string }).testID);
     expect(order).toEqual(ITEMS.map((item) => `tab-${item.key}`));
-    expect(screen.getByTestId("bar")).toHaveStyle({ flexDirection: "row" });
-    expect(screen.getByTestId("bar")).not.toHaveStyle({ flexDirection: "row-reverse" });
+    expect(screen.getByTestId("bar-segments")).toHaveStyle({ flexDirection: "row" });
+    expect(screen.getByTestId("bar-segments")).not.toHaveStyle({ flexDirection: "row-reverse" });
     // The row sets no direction of its own, so I18nManager mirrors it.
-    const style = (screen.getByTestId("bar").props as { style?: object }).style;
+    const style = (screen.getByTestId("bar-segments").props as { style?: object }).style;
     expect(style).not.toHaveProperty("direction");
   });
 });

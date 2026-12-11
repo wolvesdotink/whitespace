@@ -1,10 +1,9 @@
 import type { ReactNode } from "react";
-import { Pressable, View } from "react-native";
+import { View } from "react-native";
 import { excerptOf, graphemes } from "../text";
-import { useSurface } from "../theme/surface";
-import { useTheme } from "../theme/ThemeProvider";
 import { TEXT_POST_LAYOUT } from "../tokens/media";
 import { Panel } from "./Panel";
+import { PillButton } from "./PillButton";
 import { Text } from "./Text";
 
 export type TextPostLayout = "display" | "body" | "article";
@@ -61,44 +60,16 @@ export function TextCard({ text, title, header, readMore, testID }: TextCardProp
           <Text variant="body" tone={title === undefined ? "default" : "muted"}>
             {full ? text.trim() : excerptOf(text, TEXT_POST_LAYOUT.excerptLength)}
           </Text>
-          {readMore !== undefined && <ReadMore {...readMore} />}
+          {readMore !== undefined && (
+            <View style={{ alignItems: "flex-start" }}>
+              <PillButton
+                {...readMore}
+                role={readMore.expanded === undefined ? "link" : "button"}
+              />
+            </View>
+          )}
         </>
       )}
     </Panel>
-  );
-}
-
-function ReadMore({
-  label,
-  onPress,
-  expanded,
-}: {
-  label: string;
-  onPress: () => void;
-  expanded?: boolean;
-}) {
-  const theme = useTheme();
-  const surface = useSurface();
-  return (
-    <Pressable
-      {...(expanded === undefined
-        ? { role: "link" as const }
-        : { role: "button" as const, "aria-expanded": expanded })}
-      onPress={onPress}
-      style={({ pressed }) => ({
-        alignSelf: "flex-start",
-        minWidth: theme.touch.min,
-        minHeight: theme.touch.min,
-        justifyContent: "center",
-        paddingHorizontal: theme.space.md,
-        marginHorizontal: -theme.space.md,
-        borderRadius: theme.radius.pill,
-        backgroundColor: pressed ? surface.pressed : undefined,
-      })}
-    >
-      <View style={{ flexShrink: 1 }}>
-        <Text variant="label">{label}</Text>
-      </View>
-    </Pressable>
   );
 }

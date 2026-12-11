@@ -8,7 +8,7 @@ import type { TextVariant } from "../tokens/typography";
  * are for text on a scrim, which is no surface of its own: only the caller
  * knows that it lies there.
  */
-export type TextTone = "default" | "muted" | "onScrimDark" | "onScrimLight";
+export type TextTone = "inverse" | "default" | "muted" | "onScrimDark" | "onScrimLight";
 
 export type TextProps = Omit<
   NativeTextProps,
@@ -29,12 +29,19 @@ export function Text({ variant = "body", tone = "default", align = "auto", ...pr
   const surface = useSurface();
   const scale = theme.typeScale[variant];
   const color =
-    tone === "default" ? surface.foreground : tone === "muted" ? surface.muted : theme.colors[tone];
+    tone === "inverse"
+      ? surface.background
+      : tone === "default"
+        ? surface.foreground
+        : tone === "muted"
+          ? surface.muted
+          : theme.colors[tone];
   return (
     <NativeText
       {...props}
       style={{
         ...scale,
+        ...(variant === "eyebrow" && { textTransform: "uppercase" as const }),
         fontFamily: theme.fontFamily,
         color,
         textAlign: align,
