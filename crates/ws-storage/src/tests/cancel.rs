@@ -62,6 +62,7 @@ async fn start_dropped_at(point: HookPoint, pool: PgPool) {
     let bytes = object(60, 3000);
     let grant = f.grant(&bytes);
     let pause = Pause::install(&f.hooks, point, 1);
+    let ended = Pause::install(&f.hooks, HookPoint::SetupEnded, 1);
     let p = f.provider.clone();
     let g = grant.clone();
     let task = tokio::spawn(async move { p.start_upload(&g, None).await.map(drop) });
@@ -69,6 +70,10 @@ async fn start_dropped_at(point: HookPoint, pool: PgPool) {
 
     cancel(task).await;
     pause.release(1);
+    // Before the hold ended, the reservation may not be visible yet, so
+    // wait for the task to end before looking at what it left.
+    ended.reached(1).await;
+    ended.release(1);
     released(&f, &grant).await;
     f.upload(&grant, &bytes).await.unwrap();
     assert_eq!(f.read(ContentId::of(&bytes)).await.unwrap(), bytes);
