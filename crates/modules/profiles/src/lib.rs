@@ -77,6 +77,9 @@
 //! transaction: `profiles.profile_created`, `profiles.profile_updated` and
 //! `profiles.profile_deleted`, see [`events`]. A refused or failed change
 //! publishes nothing, and a request that changes nothing publishes nothing.
+//! A payload names the account, the fields that changed and the current
+//! handle, never a handle the account gave up. The deletion event names no
+//! handle.
 //! The module subscribes to no event: the identity module publishes none
 //! yet, not even for a deleted account.
 //!

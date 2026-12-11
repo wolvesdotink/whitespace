@@ -25,6 +25,40 @@ fn assert_new_events(all: &[(String, Value)], before: usize, expected: &[(&str, 
     assert_eq!(new, expected);
 }
 
+/// Every string in `value`, at any depth.
+fn strings<'a>(value: &'a Value, out: &mut Vec<&'a str>) {
+    match value {
+        Value::String(text) => out.push(text),
+        Value::Array(items) => items.iter().for_each(|item| strings(item, out)),
+        Value::Object(map) => map.values().for_each(|item| strings(item, out)),
+        _ => {}
+    }
+}
+
+/// Asserts that the newest event names no handle that the public routes
+/// would not show for its account right now: every handle in the payload
+/// is a profile's handle, and no handle row that answers 404 appears.
+async fn assert_newest_event_shows_only_public_handles(site: &Site) {
+    let all = site.all_events().await;
+    let (topic, payload) = all.last().unwrap_or_else(|| panic!("no event"));
+    let account = payload["account"].as_str().unwrap_or_default();
+    let mut texts = Vec::new();
+    strings(payload, &mut texts);
+    let known: Vec<String> = site.handle_rows().await.into_iter().map(|r| r.0).collect();
+    for text in texts {
+        if !known.iter().any(|handle| handle == text) {
+            continue;
+        }
+        let reply = site.get(&format!("/profiles/{text}")).await;
+        assert_eq!(
+            reply.status,
+            StatusCode::OK,
+            "{topic} names {text}, which the public routes do not show: {payload}"
+        );
+        assert_eq!(reply.body["account"], account, "{topic}: {payload}");
+    }
+}
+
 #[sqlx::test(migrations = false)]
 async fn each_change_writes_exactly_one_event(pool: PgPool) {
     let site = Site::start(pool).await;
@@ -43,9 +77,10 @@ async fn each_change_writes_exactly_one_event(pool: PgPool) {
         0,
         &[(
             "profiles.profile_created",
-            json!({"account": id, "handle": "quill.fern", "at": T0}),
+            json!({"account": id, "handle": "quill.fern", "changed": ["handle", "display_name"]}),
         )],
     );
+    assert_newest_event_shows_only_public_handles(&site).await;
 
     site.clock.advance(5);
     site.put(
@@ -60,16 +95,13 @@ async fn each_change_writes_exactly_one_event(pool: PgPool) {
         1,
         &[(
             "profiles.profile_updated",
-            json!({
-                "account": id,
-                "changed": ["display_name"],
-                "old_handle": null,
-                "new_handle": null,
-                "at": T0 + 5,
-            }),
+            json!({"account": id, "handle": "quill.fern", "changed": ["display_name"]}),
         )],
     );
+    assert_newest_event_shows_only_public_handles(&site).await;
 
+    // A rename names the new handle only. The old one is held and
+    // answers 404, so the event does not name it.
     site.clock.advance(5);
     site.put(
         quill,
@@ -83,16 +115,12 @@ async fn each_change_writes_exactly_one_event(pool: PgPool) {
         2,
         &[(
             "profiles.profile_updated",
-            json!({
-                "account": id,
-                "changed": ["handle", "bio"],
-                "old_handle": "quill.fern",
-                "new_handle": "fern.quill",
-                "at": T0 + 10,
-            }),
+            json!({"account": id, "handle": "fern.quill", "changed": ["handle", "bio"]}),
         )],
     );
+    assert_newest_event_shows_only_public_handles(&site).await;
 
+    // The deletion names no handle.
     site.clock.advance(5);
     site.delete(quill)
         .await
@@ -101,11 +129,33 @@ async fn each_change_writes_exactly_one_event(pool: PgPool) {
     assert_new_events(
         &all,
         3,
+        &[("profiles.profile_deleted", json!({"account": id}))],
+    );
+    assert_newest_event_shows_only_public_handles(&site).await;
+
+    // Created again, with a bio, under the handle it held.
+    site.clock.advance(15 * DAY);
+    site.put(
+        quill,
+        &json!({"handle": "quill.fern", "display_name": "Quill", "bio": "Lark."}),
+    )
+    .await
+    .assert_status(StatusCode::CREATED);
+    let all = site.all_events().await;
+    assert_new_events(
+        &all,
+        4,
         &[(
-            "profiles.profile_deleted",
-            json!({"account": id, "handle": "fern.quill", "at": T0 + 15}),
+            "profiles.profile_created",
+            json!({
+                "account": id,
+                "handle": "quill.fern",
+                "changed": ["handle", "display_name", "bio"],
+            }),
         )],
     );
+    assert_newest_event_shows_only_public_handles(&site).await;
+
     for (_, payload) in &all {
         assert_no_count_keys(payload);
     }

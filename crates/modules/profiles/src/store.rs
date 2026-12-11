@@ -635,12 +635,16 @@ pub(crate) async fn put(
             .bind(at)
             .execute(&mut *tx)
             .await?;
+            let mut changed = vec![ProfileField::Handle, ProfileField::DisplayName];
+            if bio.is_some() {
+                changed.push(ProfileField::Bio);
+            }
             publish(
                 &mut tx,
                 &ProfileCreated {
                     account: text::hex(account.as_bytes()),
                     handle: target.to_owned(),
-                    at: now,
+                    changed,
                 },
             )
             .await
@@ -680,10 +684,8 @@ pub(crate) async fn put(
                     &mut tx,
                     &ProfileUpdated {
                         account: text::hex(account.as_bytes()),
+                        handle: target.to_owned(),
                         changed,
-                        old_handle: is_change.then(|| old.handle.clone()),
-                        new_handle: is_change.then(|| target.to_owned()),
-                        at: now,
                     },
                 )
                 .await
@@ -745,8 +747,6 @@ pub(crate) async fn delete(pool: &PgPool, account: &AccountId, env: &Env) -> Res
         &mut tx,
         &ProfileDeleted {
             account: text::hex(account.as_bytes()),
-            handle: profile.handle,
-            at: now,
         },
     )
     .await

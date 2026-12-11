@@ -134,28 +134,23 @@ fn no_route_schema_or_member_is_named_like_a_count() {
 #[test]
 fn no_event_member_is_named_like_a_count() {
     let id = "ab".repeat(16);
+    let all = vec![
+        ProfileField::Handle,
+        ProfileField::DisplayName,
+        ProfileField::Bio,
+    ];
     let events = [
         serde_json::to_value(ProfileCreated {
             account: id.clone(),
             handle: "quill.fern".to_owned(),
-            at: 1,
+            changed: all.clone(),
         }),
         serde_json::to_value(ProfileUpdated {
             account: id.clone(),
-            changed: vec![
-                ProfileField::Handle,
-                ProfileField::DisplayName,
-                ProfileField::Bio,
-            ],
-            old_handle: Some("old.fern".to_owned()),
-            new_handle: Some("new.fern".to_owned()),
-            at: 1,
+            handle: "new.fern".to_owned(),
+            changed: all,
         }),
-        serde_json::to_value(ProfileDeleted {
-            account: id,
-            handle: "quill.fern".to_owned(),
-            at: 1,
-        }),
+        serde_json::to_value(ProfileDeleted { account: id }),
     ];
     for event in events {
         let event = event.unwrap_or_else(|err| panic!("{err}"));

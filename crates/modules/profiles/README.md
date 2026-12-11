@@ -48,7 +48,22 @@ Every write runs at `READ COMMITTED` and locks, in this order: the account's row
 
 ## Events
 
-`profiles.profile_created`, `profiles.profile_updated` (with the changed field names, and the old and new handle when the handle changed) and `profiles.profile_deleted`, each published through the outbox in the same transaction as the change. A refused, failed or empty change publishes nothing. The module subscribes to nothing: the identity module publishes no account deletion event yet.
+Each change publishes exactly one event through the outbox, in the same transaction as the change. A refused, failed or empty change publishes nothing. The module subscribes to nothing: the identity module publishes no account deletion event yet.
+
+The payloads are the contract with subscribers. They carry no more than the public routes show at the moment of the change:
+
+| Topic | Payload | Example |
+|---|---|---|
+| `profiles.profile_created` | `account`, `handle`, `changed` | `{"account": "8f14…2543", "handle": "quill.fern", "changed": ["handle", "display_name"]}` |
+| `profiles.profile_updated` | `account`, `handle`, `changed` | `{"account": "8f14…2543", "handle": "fern.quill", "changed": ["handle", "bio"]}` |
+| `profiles.profile_deleted` | `account` | `{"account": "8f14…2543"}` |
+
+- `account` is 32 lowercase hex digits.
+- `handle` is the profile's handle after the change. It is public.
+- `changed` names the fields that changed, in the order `handle`, `display_name`, `bio`. For a created profile it names every field the profile has.
+- The topic is the kind of change.
+
+No payload names a handle the account gave up, and the deletion event names no handle: a held handle answers 404 to everyone, and an event must not keep the link between an account and a handle the profile no longer shows. No payload carries the new display name or bio, or a time. A subscriber that needs a value reads the public routes, and the outbox records when the event happened.
 
 ## Not here yet
 
