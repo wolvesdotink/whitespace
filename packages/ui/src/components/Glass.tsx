@@ -1,6 +1,7 @@
 import { GlassView, isGlassEffectAPIAvailable, isLiquidGlassAvailable } from "expo-glass-effect";
-import { type ReactNode, useEffect, useState } from "react";
-import { AccessibilityInfo, Platform, View } from "react-native";
+import type { ReactNode } from "react";
+import { Platform, View } from "react-native";
+import { useAccessibilitySetting } from "../accessibility";
 import { SurfaceProvider } from "../theme/surface";
 import { useTheme } from "../theme/ThemeProvider";
 import type { SpaceName } from "../tokens/scale";
@@ -29,6 +30,14 @@ export type GlassProps = {
  *
  * Use it for controls and navigation only. Content, such as posts, text and
  * photos, sits on a `Panel`.
+ *
+ * To animate a glass, move or scale it, or a view around it, with a
+ * transform, and keep its opacity and every view above it at 1. Apple advises
+ * against opacity below 1 on a glass view or its parents, and UIKit leaves
+ * the effect out while the combined opacity is near zero. Do not change its
+ * size or its glass props while it moves either: `expo-glass-effect` sets the
+ * effect again on every prop change. The fallback panel takes the same
+ * transforms, so a caller animates both paths the same way.
  */
 export function Glass({ children, padding = "none", testID }: GlassProps) {
   const theme = useTheme();
@@ -90,47 +99,8 @@ export function liquidGlassAvailable(): boolean {
  */
 export function useLiquidGlass(): boolean {
   const available = liquidGlassAvailable();
-  const reduced = useReducedTransparency(available);
+  // Only iOS has the setting, and only the glass needs it, so other
+  // platforms and devices without glass skip the subscription.
+  const reduced = useAccessibilitySetting("reduceTransparency", available);
   return available && reduced === false;
-}
-
-/**
- * Follows the iOS Reduce Transparency setting. It is `null` until the system
- * reports the setting, and stays `null` if the lookup fails. A change event
- * wins over a lookup that resolves after it, because the event is newer.
- * Only iOS has the setting, and only the glass needs it, so other platforms
- * and devices without glass skip the subscription and stay `null`. When the
- * subscription ends, the value is forgotten: the setting can change while
- * nothing listens, so a new subscription starts from unknown.
- */
-function useReducedTransparency(enabled: boolean): boolean | null {
-  const [reduced, setReduced] = useState<boolean | null>(null);
-  useEffect(() => {
-    if (!enabled) return;
-    let live = true;
-    let changed = false;
-    const subscription = AccessibilityInfo.addEventListener(
-      "reduceTransparencyChanged",
-      (value: boolean) => {
-        // An event that was already on its way when the subscription ended
-        // must not undo the reset in the cleanup below.
-        if (!live) return;
-        changed = true;
-        setReduced(value);
-      },
-    );
-    AccessibilityInfo.isReduceTransparencyEnabled().then(
-      (value) => {
-        if (live && !changed) setReduced(value);
-      },
-      // A failed lookup leaves the setting unknown, so the fallback stays.
-      () => {},
-    );
-    return () => {
-      live = false;
-      subscription.remove();
-      setReduced(null);
-    };
-  }, [enabled]);
-  return reduced;
 }
