@@ -46,18 +46,27 @@ pub struct Problem {
     #[schema(minimum = 100, maximum = 599)]
     status: u16,
     /// An explanation of this occurrence, meant for a human.
+    // This and the optional members below are boxed, so that a `Result`
+    // with a problem stays small.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    detail: Option<String>,
+    #[schema(value_type = Option<String>)]
+    detail: Option<Box<str>>,
     /// A URI that identifies this occurrence.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    instance: Option<String>,
+    #[schema(value_type = Option<String>)]
+    instance: Option<Box<str>>,
     /// A stable, machine-readable error code, such as `bad_signature`. An
     /// extension member in the sense of RFC 9457. The identity module uses
     /// the error codes of `docs/protocol/identity.md` here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    // Boxed so that a `Result` with a problem stays small.
     #[schema(value_type = Option<String>, example = "bad_signature", pattern = "^[a-z][a-z0-9_]*$")]
     code: Option<Box<str>>,
+    /// A JSON Pointer (RFC 6901) to the member of the request body that
+    /// caused the problem, such as `/handle`. An extension member in the
+    /// sense of RFC 9457. Set only when one member of the body is at fault.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<String>, example = "/handle")]
+    pointer: Option<Box<str>>,
 }
 
 impl Problem {
@@ -70,6 +79,7 @@ impl Problem {
             detail: None,
             instance: None,
             code: None,
+            pointer: None,
         }
     }
 
@@ -83,13 +93,13 @@ impl Problem {
     /// Sets the human-readable explanation of this occurrence. It is sent to
     /// the client, so it must not contain secrets or internal details.
     pub fn with_detail(mut self, detail: impl Into<String>) -> Self {
-        self.detail = Some(detail.into());
+        self.detail = Some(detail.into().into_boxed_str());
         self
     }
 
     /// Sets the URI that identifies this occurrence.
     pub fn with_instance(mut self, instance: impl Into<String>) -> Self {
-        self.instance = Some(instance.into());
+        self.instance = Some(instance.into().into_boxed_str());
         self
     }
 
@@ -98,6 +108,14 @@ impl Problem {
     /// letters, digits and `_`.
     pub fn with_code(mut self, code: impl Into<String>) -> Self {
         self.code = Some(code.into().into_boxed_str());
+        self
+    }
+
+    /// Sets the JSON Pointer (RFC 6901) to the member of the request body
+    /// that caused the problem, such as `/handle`. The root of the body is
+    /// the empty pointer.
+    pub fn with_pointer(mut self, pointer: impl Into<String>) -> Self {
+        self.pointer = Some(pointer.into().into_boxed_str());
         self
     }
 
@@ -130,6 +148,11 @@ impl Problem {
     /// The machine-readable error code, if any.
     pub fn code(&self) -> Option<&str> {
         self.code.as_deref()
+    }
+
+    /// The JSON Pointer to the member of the body at fault, if any.
+    pub fn pointer(&self) -> Option<&str> {
+        self.pointer.as_deref()
     }
 }
 
@@ -165,7 +188,9 @@ mod tests {
             .with_type("https://example.org/problems/taken", "Name taken")
             .with_detail("The name is in use.")
             .with_instance("/posts/1")
-            .with_code("name_taken");
+            .with_code("name_taken")
+            .with_pointer("/name");
+        assert_eq!(problem.pointer(), Some("/name"));
         assert_eq!(
             serde_json::to_value(&problem)?,
             serde_json::json!({
@@ -175,6 +200,7 @@ mod tests {
                 "detail": "The name is in use.",
                 "instance": "/posts/1",
                 "code": "name_taken",
+                "pointer": "/name",
             })
         );
         assert_eq!(

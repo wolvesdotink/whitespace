@@ -230,6 +230,47 @@ async fn cancels_a_request_at_the_timeout(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
+async fn responses_without_their_own_cache_policy_are_not_stored(pool: PgPool) {
+    let quick = Limits {
+        body_limit: 16,
+        request_timeout: Duration::from_millis(50),
+    };
+    let app = app(pool, quick);
+    let too_large = Request::post("/probe/echo")
+        .header("content-length", "17")
+        .body(Body::from(vec![b'x'; 17]))
+        .unwrap();
+    let wrong_method = Request::delete("/healthz").body(Body::empty()).unwrap();
+    for (request, status) in [
+        (get("/nowhere"), StatusCode::NOT_FOUND),
+        (wrong_method, StatusCode::METHOD_NOT_ALLOWED),
+        (too_large, StatusCode::PAYLOAD_TOO_LARGE),
+        (get("/probe/slow"), StatusCode::SERVICE_UNAVAILABLE),
+        (get("/probe/gzip-error"), StatusCode::BAD_REQUEST),
+        (get("/healthz"), StatusCode::OK),
+        (get("/openapi.json"), StatusCode::OK),
+    ] {
+        let path = request.uri().to_string();
+        let reply = send(&app, request).await;
+        assert_eq!(reply.status, status, "{path}");
+        assert_eq!(reply.header("cache-control"), "no-store", "{path}");
+        assert_eq!(
+            reply.headers.get_all("cache-control").iter().count(),
+            1,
+            "{path}"
+        );
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_route_keeps_its_own_cache_policy(pool: PgPool) {
+    let reply = send(&app(pool, Limits::default()), get("/probe/cached")).await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert_eq!(reply.header("cache-control"), "public, max-age=5");
+    assert_eq!(reply.headers.get_all("cache-control").iter().count(), 1);
+}
+
+#[sqlx::test(migrations = false)]
 async fn serves_the_openapi_document(pool: PgPool) {
     let reply = send(&app(pool, Limits::default()), get("/openapi.json")).await;
     assert_eq!(reply.status, StatusCode::OK);

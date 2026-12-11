@@ -26,6 +26,9 @@ blake3 = { version = "1.8.9", default-features = false, features = ["std", "pure
 chacha20poly1305 = { version = "0.11.0", default-features = false, features = ["alloc", "zeroize"] }
 futures-util = { version = "0.3.34", default-features = false }
 getrandom = "0.4.4"
+# Display names and bios: Unicode properties for the character rules. Already
+# in the tree through url and idna, so it adds no crate.
+icu_properties = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
 libcrux-ml-dsa = { version = "0.0.13", default-features = false, features = ["mldsa65", "mldsa87"] }
 libcrux-ml-kem = { version = "0.0.13", default-features = false, features = ["mlkem768", "mlkem1024"] }
 # OpenMLS and its libcrux provider are release candidates, so they are pinned
@@ -61,6 +64,9 @@ tower = { version = "0.5.3", default-features = false }
 tower-http = { version = "0.7.1", default-features = false }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", default-features = false }
+# Display names and bios: NFC normalisation and grapheme clusters.
+unicode-normalization = { version = "0.1.25", default-features = false, features = ["std"] }
+unicode-segmentation = "1.14.0"
 utoipa = "6.0.0"
 utoipa-axum = "0.3.0"
 uuid = { version = "1.29.3", features = ["serde", "v7"] }
@@ -68,5 +74,6 @@ ws-app = { path = "crates/ws-app" }
 ws-core = { path = "crates/ws-core" }
 ws-crypto = { path = "crates/ws-crypto" }
 ws-identity = { path = "crates/modules/identity" }
+ws-profiles = { path = "crates/modules/profiles" }
 ws-protocol = { path = "crates/ws-protocol" }
 zeroize = "1.9.2"
