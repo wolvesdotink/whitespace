@@ -4,9 +4,12 @@
 //!
 //! The test builds two worlds that are the same from moss's side and
 //! differ everywhere else in quill's graph: whom quill follows, who
-//! follows quill, quill's counts, and whether quill is at the follow
-//! limit. In both worlds quill follows moss, so moss is entitled to see
-//! quill in its followers list. Then moss, and a caller without a
+//! follows quill, both of quill's counts, and whether quill is at the
+//! follow limit. In both worlds quill follows moss, so moss is entitled to
+//! see quill in its followers list. Moss's own graph, the order of its
+//! lists and their positions are the same in both. The test asserts all of
+//! that before it compares, so an edit of the worlds cannot make them the
+//! same where they must differ. Then moss, and a caller without a
 //! signature, go through every route of the module with the same
 //! requests, writes included. Every answer must be exactly the same in
 //! both worlds: status, headers and body. An answer that told moss
@@ -31,6 +34,8 @@ const MOSS: u8 = 2;
 const WREN: u8 = 3;
 /// Moss's other follower, the same in both worlds.
 const FERN: u8 = 4;
+/// An account that follows quill in the second world only.
+const ROOK: u8 = 5;
 /// An id that no account in either world uses.
 const NOBODY: u8 = 0x99;
 
@@ -54,11 +59,14 @@ async fn build(site: &Site, which: u8) {
                 .assert_status(StatusCode::CREATED);
         }
         _ => {
-            // Quill is at the follow limit, followed by wren, and
+            // Quill is at the follow limit, followed by wren and rook, and
             // follows moss last.
             site.fill_following(quill, ws_social::FOLLOWING_LIMIT - 1)
                 .await;
             site.follow(wren, quill)
+                .await
+                .assert_status(StatusCode::CREATED);
+            site.follow(account(ROOK), quill)
                 .await
                 .assert_status(StatusCode::CREATED);
             site.follow(quill, moss)
@@ -79,6 +87,7 @@ fn requests(template: &str, method: &str) -> Option<Vec<String>> {
         id(account(MOSS)),
         id(account(WREN)),
         id(account(FERN)),
+        id(account(ROOK)),
         id(account(NOBODY)),
         "not-an-id".to_owned(),
     ];
@@ -169,6 +178,73 @@ async fn script(
     out
 }
 
+/// What an account's own routes show of its graph: its counts, its
+/// following list and its followers list, each walked to the end.
+#[derive(Debug, PartialEq)]
+struct Graph {
+    following_count: u64,
+    follower_count: u64,
+    following: Vec<String>,
+    followers: Vec<String>,
+}
+
+async fn graph(site: &Site, account: AccountId) -> Graph {
+    let (following_count, follower_count) = site.counts(account).await;
+    Graph {
+        following_count,
+        follower_count,
+        following: site.walk(account, false, 100).await,
+        followers: site.walk(account, true, 100).await,
+    }
+}
+
+/// The rows of `account` as stored: its account row, and every follow from
+/// or to it with the position that orders its own list.
+async fn stored(site: &Site, account: AccountId) -> (Vec<(i32, i64, i64, i64)>, Vec<Vec<u8>>) {
+    let row = sqlx::query_as(
+        "SELECT following_count, follower_count, following_issued, follower_issued
+         FROM social.accounts WHERE account = $1",
+    )
+    .bind(account.as_bytes().to_vec())
+    .fetch_all(&site.pool)
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
+    let follows: Vec<(Vec<u8>, Vec<u8>, i64, i64)> = sqlx::query_as(
+        "SELECT follower, followee, following_position, follower_position
+         FROM social.follows WHERE follower = $1 OR followee = $1
+         ORDER BY follower, followee",
+    )
+    .bind(account.as_bytes().to_vec())
+    .fetch_all(&site.pool)
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
+    // The position that orders moss's own list, with the other account.
+    // The position in the other account's list is not moss's to see.
+    let own = follows
+        .into_iter()
+        .map(
+            |(follower, followee, following_position, follower_position)| {
+                if follower == account.as_bytes() {
+                    [
+                        b"following ".to_vec(),
+                        followee,
+                        following_position.to_be_bytes().to_vec(),
+                    ]
+                    .concat()
+                } else {
+                    [
+                        b"follower ".to_vec(),
+                        follower,
+                        follower_position.to_be_bytes().to_vec(),
+                    ]
+                    .concat()
+                }
+            },
+        )
+        .collect();
+    (row, own)
+}
+
 /// Empties the module's tables and the outbox, so the next world starts
 /// from nothing.
 async fn reset(site: &Site) {
@@ -192,18 +268,33 @@ async fn no_answer_tells_moss_or_a_stranger_anything_about_quills_graph(pool: Pg
     assert_eq!(routes.len(), 7, "{routes:?}");
 
     let mut worlds = Vec::new();
-    let mut quill_sees = Vec::new();
+    let mut quill_has = Vec::new();
+    let mut moss_has = Vec::new();
     for which in [1, 2] {
         reset(&site).await;
         build(&site, which).await;
-        quill_sees.push(site.me(account(QUILL)).await.body);
+        quill_has.push(graph(&site, account(QUILL)).await);
+        moss_has.push((
+            graph(&site, account(MOSS)).await,
+            stored(&site, account(MOSS)).await,
+        ));
         let moss = script(&site, &routes, Some(account(MOSS))).await;
         let stranger = script(&site, &routes, None).await;
         worlds.push((moss, stranger));
     }
 
-    // The worlds differ where moss must not look.
-    assert_ne!(quill_sees[0], quill_sees[1]);
+    // The worlds differ in each of quill's counts and lists, where moss
+    // must not look, and are the same in moss's own graph and positions.
+    let (a, b) = (&quill_has[0], &quill_has[1]);
+    assert_ne!(a.following_count, b.following_count);
+    assert_ne!(a.follower_count, b.follower_count);
+    assert_ne!(a.following, b.following);
+    assert_ne!(a.followers, b.followers);
+    assert_eq!(moss_has[0], moss_has[1]);
+    assert_eq!(
+        moss_has[0].0.followers,
+        [id(account(QUILL)), id(account(FERN))]
+    );
     let (one, two) = (&worlds[0], &worlds[1]);
     assert_eq!(one.0.len(), two.0.len());
     for ((request, a), (_, b)) in one.0.iter().zip(&two.0) {
