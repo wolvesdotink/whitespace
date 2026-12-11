@@ -1,0 +1,333 @@
+//! The signed envelope that carries every protocol structure.
+//!
+//! Layout, all integers big-endian:
+//!
+//! | Offset    | Length | Field                                   |
+//! |-----------|--------|-----------------------------------------|
+//! | 0         | 4      | magic, ASCII `wssp`                     |
+//! | 4         | 1      | envelope version, 1                     |
+//! | 5         | 1      | structure type                          |
+//! | 6         | 32     | signer key id                           |
+//! | 38        | 4      | payload length `P`                      |
+//! | 42        | `P`    | payload                                 |
+//! | 42 + `P`  | rest   | signature in the `ws-crypto` encoding   |
+//!
+//! The signature covers bytes `0 .. 42 + P`, with the signing context of the
+//! structure type. Verifiers check the signature over the bytes they
+//! received and only then parse the payload, so no structure is ever
+//! re-encoded before verification.
+
+use core::{fmt, marker::PhantomData};
+
+use ws_crypto::{Signature, SignatureAlgorithm, SigningContext, SigningKey, VerifyingKey};
+
+use crate::{
+    ContentId, Error, KeyId,
+    codec::{Reader, Writer, narrow},
+    limits::{MAX_ENVELOPE_LEN, MAX_PAYLOAD_LEN},
+};
+
+/// The first four bytes of every envelope: ASCII `wssp`.
+pub const ENVELOPE_MAGIC: [u8; 4] = *b"wssp";
+
+/// The envelope version this crate reads and writes.
+pub const ENVELOPE_VERSION: u8 = 1;
+
+/// Length of the envelope header before the payload, in bytes.
+pub const ENVELOPE_HEADER_LEN: usize = 42;
+
+/// The only signature parameter set protocol version 1 allows, for every
+/// signer.
+pub const SIGNATURE_ALGORITHM: SignatureAlgorithm = SignatureAlgorithm::MlDsa65;
+
+/// `ws-crypto` tag byte of an ML-DSA-65 signature.
+const ML_DSA_65_SIGNATURE_TAG: u8 = 0x32;
+/// `ws-crypto` tag byte of an ML-DSA-87 signature.
+const ML_DSA_87_SIGNATURE_TAG: u8 = 0x42;
+
+/// Which structure an envelope carries.
+///
+/// The type byte sits in the signed header, and each type also has its own
+/// signing context, so a signature made for one type never verifies as
+/// another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum StructureType {
+    /// A media manifest, signed by a creator device key. Code 1.
+    MediaManifest,
+    /// An upload grant, signed by the hub grant key. Code 2.
+    UploadGrant,
+    /// A derivation, signed by the hub media key. Code 3.
+    Derivation,
+}
+
+impl StructureType {
+    /// The code in the envelope header.
+    pub const fn code(self) -> u8 {
+        match self {
+            Self::MediaManifest => 1,
+            Self::UploadGrant => 2,
+            Self::Derivation => 3,
+        }
+    }
+
+    /// The signing context for this structure type.
+    pub const fn context(self) -> SigningContext {
+        match self {
+            Self::MediaManifest => SigningContext::new(b"whitespace/storage/v1/media-manifest"),
+            Self::UploadGrant => SigningContext::new(b"whitespace/storage/v1/upload-grant"),
+            Self::Derivation => SigningContext::new(b"whitespace/storage/v1/derivation"),
+        }
+    }
+}
+
+pub(crate) mod private {
+    use crate::{Error, codec::Writer};
+
+    /// Keeps [`Structure`](super::Structure) closed to this crate, and holds
+    /// the payload codec.
+    pub trait Sealed: Sized {
+        fn write_payload(&self, w: &mut Writer) -> Result<(), Error>;
+        fn read_payload(bytes: &[u8]) -> Result<Self, Error>;
+    }
+}
+
+/// A structure that travels in a signed envelope: [`Manifest`],
+/// [`UploadGrant`] or [`Derivation`]. Other crates cannot implement it.
+///
+/// [`Manifest`]: crate::Manifest
+/// [`UploadGrant`]: crate::UploadGrant
+/// [`Derivation`]: crate::Derivation
+pub trait Structure: private::Sealed {
+    /// The structure type in the envelope header.
+    const STRUCTURE_TYPE: StructureType;
+}
+
+/// The payload bytes of `value`, checked against [`MAX_PAYLOAD_LEN`].
+pub(crate) fn payload_bytes<T: Structure>(value: &T) -> Result<Vec<u8>, Error> {
+    let mut w = Writer::new();
+    value.write_payload(&mut w)?;
+    let payload = w.into_vec();
+    if payload.len() > MAX_PAYLOAD_LEN {
+        return Err(Error::OverLimit);
+    }
+    Ok(payload)
+}
+
+/// Signs `value` with `key` and returns the envelope.
+pub(crate) fn sign<T: Structure>(value: &T, key: &SigningKey) -> Result<Signed<T>, Error> {
+    if key.algorithm() != SIGNATURE_ALGORITHM {
+        return Err(Error::UnsupportedAlgorithm);
+    }
+    let payload = payload_bytes(value)?;
+    let mut w = Writer::new();
+    w.bytes(&ENVELOPE_MAGIC);
+    w.u8(ENVELOPE_VERSION);
+    w.u8(T::STRUCTURE_TYPE.code());
+    w.bytes(KeyId::of(key.verifying_key()).as_bytes());
+    w.u32(narrow(payload.len())?);
+    w.bytes(&payload);
+    let mut bytes = w.into_vec();
+    let signature = key
+        .sign(&T::STRUCTURE_TYPE.context(), &bytes)
+        .map_err(|_| Error::Signing)?;
+    bytes.extend_from_slice(signature.as_bytes());
+    Signed::from_bytes(&bytes)
+}
+
+/// An envelope that has been parsed but not verified.
+///
+/// [`Signed::from_bytes`] checks only the envelope layout. Nothing in the
+/// payload is readable until `verify` succeeds and returns a [`Verified`]
+/// value, so unverified content cannot be used by accident. The signer key
+/// id is available before verification, to look up the key.
+pub struct Signed<T> {
+    bytes: Box<[u8]>,
+    payload_len: usize,
+    signature: Signature,
+    structure: PhantomData<fn() -> T>,
+}
+
+impl<T: Structure> Signed<T> {
+    /// Parses an envelope.
+    ///
+    /// Checks, in this order: total length against [`MAX_ENVELOPE_LEN`],
+    /// header length, magic, envelope version, payload length, and the
+    /// signature encoding. It does not check the structure type, the
+    /// signer or the signature, and it does not parse the payload: `verify`
+    /// does that.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::OverLimit`] if the envelope is longer than
+    ///   [`MAX_ENVELOPE_LEN`] or the payload length is above
+    ///   [`MAX_PAYLOAD_LEN`].
+    /// - [`Error::UnknownVersion`] for an envelope version other than 1.
+    /// - [`Error::UnsupportedAlgorithm`] if the signature tag is not an
+    ///   ML-DSA signature tag.
+    /// - [`Error::Malformed`] for everything else.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        if bytes.len() > MAX_ENVELOPE_LEN {
+            return Err(Error::OverLimit);
+        }
+        if bytes.len() < ENVELOPE_HEADER_LEN {
+            return Err(Error::Malformed);
+        }
+        let mut r = Reader::new(bytes);
+        if r.array::<4>()? != ENVELOPE_MAGIC {
+            return Err(Error::Malformed);
+        }
+        if r.u8()? != ENVELOPE_VERSION {
+            return Err(Error::UnknownVersion);
+        }
+        let _structure_type = r.u8()?;
+        let _key_id: [u8; 32] = r.array()?;
+        let payload_len = usize::try_from(r.u32()?).map_err(|_| Error::OverLimit)?;
+        if payload_len > MAX_PAYLOAD_LEN {
+            return Err(Error::OverLimit);
+        }
+        if payload_len == 0 {
+            return Err(Error::Malformed);
+        }
+        r.bytes(payload_len)?;
+        let signature_bytes = r.remaining();
+        let signature = match signature_bytes.first() {
+            None => return Err(Error::Malformed),
+            Some(&ML_DSA_65_SIGNATURE_TAG | &ML_DSA_87_SIGNATURE_TAG) => {
+                Signature::from_bytes(signature_bytes).map_err(|_| Error::Malformed)?
+            }
+            Some(_) => return Err(Error::UnsupportedAlgorithm),
+        };
+        Ok(Self {
+            bytes: bytes.into(),
+            payload_len,
+            signature,
+            structure: PhantomData,
+        })
+    }
+
+    /// The envelope bytes, exactly as parsed or signed.
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    /// The structure type code in the header. It may not match `T` until
+    /// `verify` has checked it.
+    pub fn structure_type_code(&self) -> u8 {
+        self.bytes[5]
+    }
+
+    /// The key id the envelope claims as signer. Unverified: use it only
+    /// to look up the expected key, then call `verify` with that key.
+    pub fn signer_key_id(&self) -> KeyId {
+        let mut id = [0u8; 32];
+        id.copy_from_slice(&self.bytes[6..38]);
+        KeyId::from_bytes(id)
+    }
+
+    /// The content id of the whole envelope. For a manifest this is the
+    /// manifest id that derivations refer to.
+    pub fn content_id(&self) -> ContentId {
+        ContentId::of(&self.bytes)
+    }
+
+    /// Checks type, signer and signature, then parses the payload.
+    pub(crate) fn open(&self, key: &VerifyingKey) -> Result<T, Error> {
+        if self.structure_type_code() != T::STRUCTURE_TYPE.code() {
+            return Err(Error::WrongStructureType);
+        }
+        if key.algorithm() != SIGNATURE_ALGORITHM
+            || self.signature.algorithm() != SIGNATURE_ALGORITHM
+        {
+            return Err(Error::UnsupportedAlgorithm);
+        }
+        if self.signer_key_id() != KeyId::of(key) {
+            return Err(Error::WrongSigner);
+        }
+        let signed_len = ENVELOPE_HEADER_LEN + self.payload_len;
+        key.verify(
+            &T::STRUCTURE_TYPE.context(),
+            &self.bytes[..signed_len],
+            &self.signature,
+        )
+        .map_err(|_| Error::BadSignature)?;
+        T::read_payload(&self.bytes[ENVELOPE_HEADER_LEN..signed_len])
+    }
+}
+
+impl<T> Clone for Signed<T> {
+    fn clone(&self) -> Self {
+        Self {
+            bytes: self.bytes.clone(),
+            payload_len: self.payload_len,
+            signature: self.signature.clone(),
+            structure: PhantomData,
+        }
+    }
+}
+
+impl<T> PartialEq for Signed<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.bytes == other.bytes
+    }
+}
+
+impl<T> Eq for Signed<T> {}
+
+impl<T> fmt::Debug for Signed<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Signed")
+            .field("len", &self.bytes.len())
+            .finish_non_exhaustive()
+    }
+}
+
+/// A structure whose envelope verified against the expected key, together
+/// with that envelope.
+///
+/// Only the `verify` methods of [`Signed`] create values of this type.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Verified<T> {
+    signed: Signed<T>,
+    contents: T,
+}
+
+impl<T: Structure> Verified<T> {
+    pub(crate) fn new(signed: Signed<T>, contents: T) -> Self {
+        Self { signed, contents }
+    }
+
+    /// The verified contents.
+    pub fn contents(&self) -> &T {
+        &self.contents
+    }
+
+    /// The key id of the key that signed, which is the key passed to
+    /// `verify`.
+    pub fn signer(&self) -> KeyId {
+        self.signed.signer_key_id()
+    }
+
+    /// The envelope bytes, for storing or forwarding.
+    pub fn as_bytes(&self) -> &[u8] {
+        self.signed.as_bytes()
+    }
+
+    /// The content id of the envelope bytes.
+    pub fn content_id(&self) -> ContentId {
+        self.signed.content_id()
+    }
+
+    /// The envelope, for passing on to a party that verifies it again.
+    pub fn signed(&self) -> &Signed<T> {
+        &self.signed
+    }
+}
+
+impl<T: fmt::Debug> fmt::Debug for Verified<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Verified")
+            .field("contents", &self.contents)
+            .finish_non_exhaustive()
+    }
+}

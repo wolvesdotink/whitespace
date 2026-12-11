@@ -1,0 +1,92 @@
+//! Data formats and verification rules of the Whitespace storage protocol.
+//!
+//! This crate is the reference implementation of
+//! `docs/protocol/storage.md`. It has no I/O, no networking and no async
+//! code, so the hub, the storage node and the app bindings can all use it.
+//! Where this crate and the specification disagree, the committed test
+//! vectors in `tests/vectors/` decide, and the other two are fixed.
+//!
+//! # Structures
+//!
+//! - [`Manifest`]: the objects of a post, signed by a creator device key.
+//! - [`Derivation`]: objects the hub made from an original, such as
+//!   renditions and HLS segments, signed by the hub media key.
+//! - [`UploadGrant`]: permission for one upload to one provider, signed by
+//!   the hub grant key.
+//!
+//! Each travels in a signed envelope. Parsing an envelope gives a
+//! [`Signed`] value, whose contents cannot be read. Its `verify` method
+//! takes the expected key and the current time and returns a [`Verified`]
+//! value, which can. So code cannot use an unverified structure by
+//! accident.
+//!
+//! ```
+//! use ws_crypto::{SignatureAlgorithm, SigningKey};
+//! use ws_protocol::{
+//!     AccountId, ContentId, Manifest, MediaType, ObjectEntry, ObjectRole, ProviderId,
+//!     SignedManifest, UnixTime, verify_object,
+//! };
+//!
+//! let device_key = SigningKey::generate(SignatureAlgorithm::MlDsa65)?;
+//! let photo = b"pretend these are image bytes";
+//! let now = UnixTime::from_secs(1_800_000_000);
+//! let entry = ObjectEntry::new(
+//!     ContentId::of(photo),
+//!     photo.len() as u64,
+//!     MediaType::Avif,
+//!     ObjectRole::Original,
+//!     vec![ProviderId::from_bytes([7; 32])],
+//! )?;
+//! let manifest = Manifest::new(AccountId::from_bytes([1; 16]), now, vec![entry])?;
+//! let bytes = manifest.sign(&device_key)?.as_bytes().to_vec();
+//!
+//! // A viewer receives the bytes and looks up the creator's key.
+//! let verified = SignedManifest::from_bytes(&bytes)?.verify(device_key.verifying_key(), now)?;
+//! let entry = &verified.contents().objects()[0];
+//! verify_object(&entry.id(), entry.size(), photo)?;
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+//!
+//! # Guarantees
+//!
+//! - No input makes a parser or verifier panic.
+//! - Every limit in [`limits`] is checked while parsing, before memory is
+//!   spent on the value it limits.
+//! - Whatever the constructors accept encodes to bytes that parse back to
+//!   the same value, and each value has exactly one encoding.
+//! - Signatures are ML-DSA-65 through `ws-crypto`, with one signing context
+//!   per structure type, see [`StructureType::context`].
+//!
+//! # What callers must still do
+//!
+//! - Find the right key. The key directory says which keys belong to which
+//!   account, and which keys the hub uses. This crate checks only that the
+//!   envelope was signed by the key the caller passes.
+//! - Keep state. Grant replay protection and the delist list need storage.
+//! - Check downloads with [`ObjectVerifier`] or [`verify_object`], and use
+//!   no byte before the check passes.
+
+mod codec;
+mod derivation;
+mod download;
+mod envelope;
+mod error;
+mod grant;
+mod ids;
+pub mod limits;
+mod manifest;
+mod object;
+
+pub use derivation::{DERIVATION_VERSION, Derivation, SignedDerivation, VerifiedDerivation};
+pub use download::{ObjectVerifier, verify_object};
+pub use envelope::{
+    ENVELOPE_HEADER_LEN, ENVELOPE_MAGIC, ENVELOPE_VERSION, SIGNATURE_ALGORITHM, Signed, Structure,
+    StructureType, Verified,
+};
+pub use error::Error;
+pub use grant::{GRANT_VERSION, SignedGrant, UploadGrant, UploadGrantFields, VerifiedGrant};
+pub use ids::{
+    AccountId, CONTENT_ID_LEN, ContentId, GrantId, HASH_BLAKE3_256, KeyId, ProviderId, UnixTime,
+};
+pub use manifest::{MANIFEST_VERSION, Manifest, SignedManifest, VerifiedManifest};
+pub use object::{Extension, MediaType, ObjectEntry, ObjectRole};
