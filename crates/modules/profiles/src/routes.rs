@@ -94,7 +94,8 @@ pub struct ProfileInput {
     pub display_name: String,
     /// The bio: at most 300 characters as a reader counts them, after
     /// trimming spaces and line breaks, with at most 5 line breaks, and at
-    /// most 4,800 code points as sent. The characters follow the rules of
+    /// most 4,800 code points as sent, where a CR LF pair counts as one.
+    /// CR LF and CR become LF. The characters follow the rules of
     /// the display name, except that line breaks are allowed and no letter
     /// is needed. Empty, or spaces and line breaks alone, means no bio.
     #[serde(default)]
@@ -115,9 +116,13 @@ pub struct ProfileView {
     /// The handle, in lowercase.
     #[schema(example = "quill.fern")]
     pub handle: String,
-    /// The display name, in NFC.
+    /// The display name, in NFC. It may be in a right-to-left script and
+    /// holds no bidirectional control characters. Isolate it when you
+    /// show it inside other text, for example with `<bdi>` in HTML or
+    /// with U+2068 before it and U+2069 after it in plain text.
     pub display_name: String,
-    /// The bio, in NFC with LF line breaks, or null.
+    /// The bio, in NFC with LF line breaks, or null. Isolate it like the
+    /// display name when you show it inside other text.
     pub bio: Option<String>,
     /// When the profile was created, in seconds since the Unix epoch.
     pub created_at: u64,
@@ -141,9 +146,11 @@ pub struct OwnProfileView {
     pub account: String,
     /// The handle, in lowercase.
     pub handle: String,
-    /// The display name, in NFC.
+    /// The display name, in NFC. Isolate it when you show it inside other
+    /// text, as [`ProfileView`] says.
     pub display_name: String,
-    /// The bio, in NFC with LF line breaks, or null.
+    /// The bio, in NFC with LF line breaks, or null. Isolate it like the
+    /// display name.
     pub bio: Option<String>,
     /// When the profile was created, in seconds since the Unix epoch.
     pub created_at: u64,

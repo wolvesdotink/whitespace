@@ -41,8 +41,10 @@
 //! [`BIO_MAX_CHARS`], is refused as too long. That is the grapheme limit
 //! times the limit of 16 code points in one cluster, so no valid value is
 //! longer. The size counts the value as sent, before trimming and
-//! normalisation. The byte length is checked first, which costs nothing,
-//! and then the code points, which stops at the limit.
+//! normalisation, with one exception: a CR LF pair in a bio counts as one
+//! code point, because it becomes one LF. The byte length is checked
+//! first, which costs nothing, and then the code points, which stops at
+//! the limit.
 //!
 //! Every later check is a single pass with a fixed amount of work per
 //! character. No check looks more than [`LOOKAHEAD_MAX`] characters ahead
@@ -54,8 +56,9 @@
 //! A display name and a bio are text that people read. The rule for their
 //! characters has three goals and no others:
 //!
-//! 1. Nothing reorders the text around it: no bidirectional control
-//!    characters.
+//! 1. Nothing sets the direction of text by hand: no bidirectional
+//!    control characters, which could show a value as something else than
+//!    it stores, or reorder text far around it.
 //! 2. Nothing hides: no control characters, no invisible characters except
 //!    where a script or an emoji needs one, and a display name always
 //!    shows something.
@@ -68,6 +71,16 @@
 //! changes nothing in a given font is accepted where the rule allows it.
 //! For example, `Quill` followed by U+FE0E looks like `Quill` in most
 //! fonts, and is accepted.
+//!
+//! Names and bios in right-to-left scripts are valid, and the rule does
+//! not isolate them. Like any right-to-left text, such a value changes
+//! the order in which neutral characters next to it are shown, for
+//! example digits and punctuation that follow it on the same line. That
+//! is a matter of display. Whoever shows a display name or a bio inside
+//! other text isolates it: `<bdi>` or `dir="auto"` in HTML,
+//! `unicode-bidi: isolate` in CSS, or U+2068 FIRST STRONG ISOLATE before
+//! it and U+2069 POP DIRECTIONAL ISOLATE after it in plain text. A stored
+//! value never holds these characters, so adding them needs no check.
 //!
 //! Refused everywhere:
 //!
@@ -292,7 +305,7 @@ impl DisplayName {
     /// Parses and normalises a display name. See the module docs for the
     /// rules.
     pub fn parse(input: &str) -> Result<Self, FieldError> {
-        check_size(Field::DisplayName, input, DISPLAY_NAME_MAX_CHARS, 0)?;
+        check_size(Field::DisplayName, input, DISPLAY_NAME_MAX_CHARS, false)?;
         check_characters(Field::DisplayName, input)?;
         let name: String = input.trim_matches(' ').nfc().collect();
         // NFC keeps every rule of the characters. Checking again costs
@@ -328,11 +341,8 @@ impl Bio {
     /// Parses and normalises a bio. `Ok(None)` means no bio: the input
     /// was empty or only white space. See the module docs for the rules.
     pub fn parse(input: &str) -> Result<Option<Self>, FieldError> {
-        // A valid bio may hold up to 5 CR LF as sent, one code point more
-        // each than after they become LF.
-        check_size(Field::Bio, input, BIO_MAX_CHARS, BIO_MAX_LINE_BREAKS)?;
+        check_size(Field::Bio, input, BIO_MAX_CHARS, true)?;
         let unified = input.replace("\r\n", "\n").replace('\r', "\n");
-        check_size(Field::Bio, &unified, BIO_MAX_CHARS, 0)?;
         check_characters(Field::Bio, &unified)?;
         let bio: String = unified.trim_matches([' ', '\n']).nfc().collect();
         if bio.is_empty() {
@@ -365,13 +375,23 @@ fn too_long(field: Field) -> FieldError {
     )
 }
 
-/// Refuses `text` if it has more than `max_chars` plus `slack` code
-/// points, before any character is looked at: first by its length in
-/// bytes, which costs nothing, then by its code points, which stops at the
-/// limit.
-fn check_size(field: Field, text: &str, max_chars: usize, slack: usize) -> Result<(), FieldError> {
-    let max = max_chars.saturating_add(slack);
-    if text.len() > max.saturating_mul(4) || text.chars().nth(max).is_some() {
+/// Refuses `text` if it has more than `max_chars` code points, before any
+/// character is looked at: first by its length in bytes, which costs
+/// nothing, then by its code points, which stops at the limit. With
+/// `pairs`, a CR LF pair counts as one code point, as it does once a bio's
+/// line breaks are LF. A pair has 2 bytes, so the byte limit holds for it
+/// too, and the count reads at most 2 code points for each one it counts.
+fn check_size(field: Field, text: &str, max_chars: usize, pairs: bool) -> Result<(), FieldError> {
+    if text.len() > max_chars.saturating_mul(4) {
+        return Err(too_long(field));
+    }
+    let mut after_cr = false;
+    let mut counted = text.chars().filter(|&c| {
+        let ends_pair = pairs && after_cr && c == '\n';
+        after_cr = c == '\r';
+        !ends_pair
+    });
+    if counted.nth(max_chars).is_some() {
         return Err(too_long(field));
     }
     Ok(())

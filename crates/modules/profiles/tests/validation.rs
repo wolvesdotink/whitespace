@@ -824,6 +824,18 @@ fn size_is_checked_before_the_characters() {
     assert_eq!(sent.chars().count(), BIO_MAX_CHARS + BIO_MAX_LINE_BREAKS);
     assert_eq!(bio(&sent), Ok(Some(lines.replace("\r\n", "\n"))));
     assert_eq!(bio(&format!(" {sent}")), Err(Code::TooLong));
+    // The count is of the value as sent with each CR LF as one, however
+    // many pairs there are and wherever they stand.
+    let ending = |spaces: usize| format!("{}a\r\n", " ".repeat(spaces));
+    assert_eq!(bio(&ending(BIO_MAX_CHARS - 2)), Ok(Some("a".to_owned())));
+    assert_eq!(bio(&ending(BIO_MAX_CHARS - 1)), Err(Code::TooLong));
+    let pairs = |n: usize| format!("{}a", "\r\n".repeat(n));
+    assert_eq!(bio(&pairs(BIO_MAX_CHARS - 1)), Ok(Some("a".to_owned())));
+    assert_eq!(bio(&pairs(BIO_MAX_CHARS)), Err(Code::TooLong));
+    // A lone CR and a lone LF count as one each: only the pair is one.
+    let lone = |n: usize| format!("{}a", "\r\r\n\n".repeat(n));
+    assert_eq!(bio(&lone(BIO_MAX_CHARS / 3 - 1)), Ok(Some("a".to_owned())));
+    assert_eq!(bio(&lone(BIO_MAX_CHARS / 3)), Err(Code::TooLong));
 }
 
 #[test]

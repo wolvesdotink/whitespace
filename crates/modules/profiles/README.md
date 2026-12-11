@@ -23,11 +23,13 @@ The account of a signed route is the one that signed it. No body or path names i
 - **Bio.** Optional. The size is checked first. CR LF and CR become LF. The characters are checked, then spaces and LF are trimmed at both ends, then NFC. Up to 300 grapheme clusters and 5 line breaks. Empty means no bio. A bio needs no letter.
 - **Size.** Before any character is looked at, a display name of more than 960 code points (60 clusters of at most 16) or a bio of more than 4,800 is refused with `too_long`. The size counts the value as sent, spaces included, and a bio's CR LF as one. No valid value is longer. Every later check is one pass with a fixed amount of work per character and looks at most 7 characters ahead, so the cost is linear in a size that is bounded first.
 - **Characters** of a display name and a bio. They are text that people read. The rule has three goals and no others:
-  1. Nothing reorders the text around it: no bidirectional control characters.
+  1. Nothing sets the direction of text by hand: no bidirectional control characters, which could show a value as something else than it stores, or reorder text far around it.
   2. Nothing hides: no control characters, no invisible characters except where a script or an emoji needs one, and a display name always shows something.
   3. Checking is cheap: the cost is linear in the input and bounded before any scan.
 
   It is not a goal to keep two display names from looking alike. Display names are not unique, two accounts may have the very same one, and the handle is what identifies an account. So a selector or joiner that changes nothing in a given font is accepted where the rule allows it. For example, `Quill` followed by U+FE0E VARIATION SELECTOR-15 looks like `Quill` in most fonts, and is accepted.
+
+  Names and bios in right-to-left scripts are valid, and the rule does not isolate them. Like any right-to-left text, such a value changes the order in which neutral characters next to it are shown, for example digits and punctuation that follow it on the same line. That is a matter of display. Whoever shows a display name or a bio inside other text isolates it: `<bdi>` or `dir="auto"` in HTML, `unicode-bidi: isolate` in CSS, or U+2068 FIRST STRONG ISOLATE before it and U+2069 POP DIRECTIONAL ISOLATE after it in plain text. A stored value never holds these characters, so adding them needs no check.
 
   | Character | Display name and bio |
   |---|---|

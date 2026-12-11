@@ -1147,7 +1147,7 @@
               "string",
               "null"
             ],
-            "description": "The bio, in NFC with LF line breaks, or null."
+            "description": "The bio, in NFC with LF line breaks, or null. Isolate it like the\ndisplay name."
           },
           "created_at": {
             "type": "integer",
@@ -1157,7 +1157,7 @@
           },
           "display_name": {
             "type": "string",
-            "description": "The display name, in NFC."
+            "description": "The display name, in NFC. Isolate it when you show it inside other\ntext, as [`ProfileView`] says."
           },
           "handle": {
             "type": "string",
@@ -1264,7 +1264,7 @@
               "string",
               "null"
             ],
-            "description": "The bio: at most 300 characters as a reader counts them, after\ntrimming spaces and line breaks, with at most 5 line breaks, and at\nmost 4,800 code points as sent. The characters follow the rules of\nthe display name, except that line breaks are allowed and no letter\nis needed. Empty, or spaces and line breaks alone, means no bio."
+            "description": "The bio: at most 300 characters as a reader counts them, after\ntrimming spaces and line breaks, with at most 5 line breaks, and at\nmost 4,800 code points as sent, where a CR LF pair counts as one.\nCR LF and CR become LF. The characters follow the rules of\nthe display name, except that line breaks are allowed and no letter\nis needed. Empty, or spaces and line breaks alone, means no bio."
           },
           "display_name": {
             "type": "string",
@@ -1299,7 +1299,7 @@
               "string",
               "null"
             ],
-            "description": "The bio, in NFC with LF line breaks, or null."
+            "description": "The bio, in NFC with LF line breaks, or null. Isolate it like the\ndisplay name when you show it inside other text."
           },
           "created_at": {
             "type": "integer",
@@ -1309,7 +1309,7 @@
           },
           "display_name": {
             "type": "string",
-            "description": "The display name, in NFC."
+            "description": "The display name, in NFC. It may be in a right-to-left script and\nholds no bidirectional control characters. Isolate it when you\nshow it inside other text, for example with `<bdi>` in HTML or\nwith U+2068 before it and U+2069 after it in plain text."
           },
           "handle": {
             "type": "string",
