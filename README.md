@@ -110,7 +110,7 @@ The app follows the system's light or dark setting.
 
 ## Design system
 
-Screens are built from `packages/ui` (`@whitespace/ui`): colour, spacing, radius and type tokens, light and dark themes, the coolicons icon set, the open ring logo and a few primitives. [packages/ui/README.md](packages/ui/README.md) lists its rules and explains how to add an icon or change the typeface.
+Screens are built from `packages/ui` (`@whitespace/ui`): colour, spacing, radius and type tokens, light and dark themes, the coolicons icon set, the open ring logo and a few primitives. The tab bar floats over the content on one capsule, which is Liquid Glass on iOS 26 and later and a solid panel elsewhere. [packages/ui/README.md](packages/ui/README.md) lists its rules and explains how to add an icon or change the typeface.
 
 ## Translations
 

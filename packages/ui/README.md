@@ -6,6 +6,8 @@ The look follows docs/PLAN.md: a near-black frame, warm off-white panels, corner
 
 The light theme is that look and the default. The dark theme keeps the near-black frame and makes the panels dark, so no large light surface remains at night.
 
+The look is restraint: few surfaces, each with one job, a lot of calm space, and one clear thing per area.
+
 ## Rules
 
 - Components read every colour, size and space from the tokens in `src/tokens`. They write no numbers of their own.
@@ -14,6 +16,9 @@ The light theme is that look and the default. The dark theme keeps the near-blac
 - Every pressable control is at least 44 by 44 pt (`touch.min`).
 - An icon is either decorative and hidden from screen readers, or it carries a translated label. `Icon` demands one of the two, and `IconButton` requires a label.
 - Layouts are designed for a screen 360 pt wide.
+- One surface per element. A surface does not sit inside another surface unless it is a photo. A control on a panel shows its state through its icon or its outline, not through another box behind it.
+- Chrome that floats over content, such as the tab bar, sits on `Glass`. Content, such as posts, text and photos, sits on a `Panel` and never on glass.
+- Components do not check the platform for glass. `Glass` decides.
 
 ## Use it
 
@@ -29,7 +34,7 @@ Wrap the app in `ThemeProvider` and pass the layout direction of the locale the 
 </ThemeProvider>
 ```
 
-`useTheme()` returns the tokens for the current scheme: `colors`, `space`, `radius`, `touch`, `layout`, `typeScale`, `iconSize` and the loaded `fontFamily`.
+`useTheme()` returns the tokens for the current scheme: `colors`, `space`, `radius`, `touch`, `layout`, `typeScale`, `iconSize`, `avatarSize`, `storyRing`, `borderWidth` and the loaded `fontFamily`.
 
 ## Surfaces
 
@@ -41,17 +46,29 @@ Content sits on one of two surfaces: the frame or a panel. Each has its own colo
 
 A caller can still override the surface for a special case. `Text` takes a scrim tone and `Icon` and `Logo` take a `color` token. `Pill` uses both for its text and icon on the scrim.
 
+`Glass` puts its content on the panel surface, so controls on it take the panel's colours whether it draws Liquid Glass or its fallback.
+
+## Liquid Glass
+
+`Glass` is the one place that decides how floating chrome looks. On iOS 26 and later it draws `GlassView` from `expo-glass-effect` with the `regular` style, the app's colour scheme and the `glassTint` token as its tint. It does so only when `isLiquidGlassAvailable()` and `isGlassEffectAPIAvailable()` both return true, because some iOS 26 betas lack the API and crash on it, and only while Reduce Transparency is off. Everywhere else, on Android, on the web, on older iOS and with Reduce Transparency on, it draws a solid panel with a hairline edge and a soft `floatShadow`, so it stays apart from a panel of the same colour that scrolls under it.
+
+Glass floats over photos of any colour, and how much the system blurs and lightens them is not ours to control. So the tint is the panel colour at 70 %, strong enough that the panel's foreground meets WCAG AA on the tint alone over a pure white or a pure black photo, without counting on the glass. A test checks both extremes in both themes. Only foreground text and icons go on glass, never muted text.
+
+Use glass for navigation and controls that float over content, the way iOS 26 uses it for its own tab bars and toolbars: the tab bar today, and later a floating header or round buttons over a full-screen photo. Do not put posts, text or photos on it. The pills on photos in the feed keep their scrim: they label content rather than control it, and dozens of glass views in a recycled list are where `expo-glass-effect` has had bugs.
+
+Jest runs without native code, and jest-expo's stand-in for a native view drops its children, so `jest.setup.ts` replaces `expo-glass-effect` with a plain `View` that keeps its props, and reports glass as unavailable. The glass tests switch it on.
+
 ## Tokens
 
-- `src/tokens/colors.ts`: the two palettes and `SURFACES`, which maps each surface's roles to tokens. Names say what a colour is for. Each surface has a background (`frame`, `panel`), a foreground (`onFrame`, `onPanel`), muted text (`onFrameMuted`, `onPanelMuted`), a hairline (`frameHairline`, `panelHairline`) and a pressed layer (`framePressed`, `panelPressed`). The scrims for pills over photos complete the set. Both palettes have the same names.
-- `src/tokens/scale.ts`: spacing on a 4 pt grid, radii, the touch target, layout widths and icon sizes.
+- `src/tokens/colors.ts`: the two palettes and `SURFACES`, which maps each surface's roles to tokens. Names say what a colour is for. Each surface has a background (`frame`, `panel`), a foreground (`onFrame`, `onPanel`), muted text (`onFrameMuted`, `onPanelMuted`), a hairline (`frameHairline`, `panelHairline`) and a pressed layer (`framePressed`, `panelPressed`). The scrims for pills over photos, the glass tint and the shadow under floating chrome complete the set. Both palettes have the same names.
+- `src/tokens/scale.ts`: spacing on a 4 pt grid, radii, the touch target, layout widths and icon sizes. There are four radii: `thumbnail` for story previews, `card` for a photo inset in a panel, `panel`, and `pill`. `card` is `panel` minus the `space.sm` inset, so a photo's corners run parallel to its panel's.
 - `src/tokens/typography.ts`: the typeface and the type scale, from `display` for short text posts down to `caption`.
 
 The tests compute the contrast of each surface's foreground and muted text on that surface in both themes and require WCAG AA (4.5:1). Hairlines carry no text, so AA does not apply, but they must show: the tests require 1.25:1 against their surface, and 1.15:1 for the pressed layer. They also check text on each scrim over a white and a black photo.
 
 ## Typeface
 
-The app uses Hanken Grotesk under the SIL Open Font Licence, in weights 400, 500 and 600, from `@expo-google-fonts/hanken-grotesk`. To change the family, edit `typeface` in `src/tokens/typography.ts`: swap the three weight imports for the same weights of another `@expo-google-fonts/*` package and change the family name. Nothing else names the family. Add the new package to `apps/mobile` with `npx expo install`.
+The app uses Hanken Grotesk under the SIL Open Font Licence, in weights 400 and 500, from `@expo-google-fonts/hanken-grotesk`. Regular sets reading text and display type, medium sets titles and controls. To change the family, edit `typeface` in `src/tokens/typography.ts`: swap the two weight imports for the same weights of another `@expo-google-fonts/*` package and change the family name. Nothing else names the family. Add the new package to `apps/mobile` with `npx expo install`.
 
 ## Icons
 
@@ -70,18 +87,17 @@ The script accepts only SVG files of the shape coolicons uses now: a 24 by 24 gr
 
 ## Logo
 
-`Logo` takes a width in points and derives its height from the 796 by 198 mark. Use `logoSize.header` (88 pt) in the feed. It fills the open ring with the surface foreground unless you pass a `color` token. Pass a translated `label` for a standalone mark. Without one it stays decorative. The component, `assets/logo.svg` and `assets/icon.svg` share one path. Expo uses a 1024 px export of the icon in `apps/mobile/icon.png`.
+`Logo` takes a width in points and derives its height from the view box of the mark, which is 796 by 198. Use `logoSize.header` (44 pt) at the top of the home screen: the mark is a quiet signature there, about as heavy as a line of label text. It fills the open ring with the surface foreground unless you pass a `color` token. Pass a translated `label` for a standalone mark. Without one it stays decorative. The component, `assets/logo.svg` and `assets/icon.svg` share one path. The app icon draws the ring at 60 % of its width, so it sits in the icon's mask with room around it. Expo uses a 1024 px export of the icon in `apps/mobile/icon.png`.
 
 ## Primitives
 
 - `Screen`: the frame of a screen. It fills the background with the near-black frame, keeps content inside the safe area and centres it at a readable width. The side padding is equal on both sides and comes from the larger of the left and right insets, so a notch on one side stays clear in right-to-left layouts too. Its content sits on the frame surface.
 - `Panel`: a rounded surface on the frame, off white in the light theme and dark grey in the dark theme. Its content sits on the panel surface.
-- `Text`: text in a variant of the type scale and a tone. Use `eyebrow` for small, spaced capitals. `default` and `muted` follow the surface, `inverse` uses the background on filled controls, and the scrim tones are for text on a scrim.
+- `Text`: text in a variant of the type scale and a tone. `default` and `muted` follow the surface, `inverse` uses the background on filled controls, and the scrim tones are for text on a scrim.
 - `Pill`: a small translucent label for use over photos. The caller picks a `light` or `dark` scrim, because only it knows what lies underneath. On a `MediaCard` overlay its text truncates to `MEDIA_OVERLAY_LINES`, and elsewhere it wraps.
 - `IconButton`: a round button with one icon, a 44 pt target and a required label. Its icon and pressed layer follow the surface. Pass `active` to make it a toggle: screen readers then announce whether it is on, and the icon is filled while it is. Leave `active` out for a button that only runs an action.
-- `PillButton` draws an outlined action by default. Use `variant="primary"` for a filled label with an attached round chevron. Both parts share one target. Use `role="link"` for navigation and `expanded` for a disclosure.
-- `SegmentedControl` shows a row of icon tabs on a grey track. The selected segment inverts the surface colours. Supply translated labels, a position formatter, the selected key and an `onSelect` handler. It shares the keyboard behaviour below with `TabBar`.
-- `StatsBar` wraps short, translated content details with decorative icons. Each entry takes a stable key, an icon and a label. It renders nothing for an empty list. Keep engagement counts private.
+- `PillButton`: a text button in a pill, outlined by default. Use `variant="primary"` for the one main action of a screen, filled with the surface's foreground. Its label wraps instead of being cut off. Use `role="link"` for navigation and `expanded` for a disclosure.
+- `Glass`: the surface for chrome that floats over content. See Liquid Glass above.
 
 ## Feed components
 
@@ -89,11 +105,11 @@ These take content from the server and lay it out. None of them takes or shows a
 
 - `Avatar`: a round photo, or a rounded square in the story strip. Without one, or when it fails to load, it shows initials, taken by grapheme so emoji and combining marks stay whole, or a person icon for an empty name. Sizes come from `avatarSize`.
 - `StoryRing`: a rounded thumbnail with a matching outline. An unopened story has a thick ring and an opened one a thin ring, so the state does not rest on colour. The name truncates to one line, and the caller's label gives screen readers the full name and the state.
-- `StoryRow`: a sideways list of story previews, in the order given. It never sorts. "Your story" comes first with an add badge. The strip enlarges the thumbnail named by `selectedKey`, or your own by default.
+- `StoryRow`: a sideways list of story previews of one size, in the order given. It never sorts. "Your story" comes first as the way to add one: without a photo it is a quiet tile with the add icon, and with your photo it gets a small add badge.
 - `MediaCard`: a photo that fills the inset of a panel at one of the ratios in `src/tokens/media.ts` (4:5, 1:1, 16:9, 9:16). Any other ratio clamps to the nearest one. The dominant colour fills the card while the image loads. A value that is not `#RRGGBB` shows `MEDIA_FALLBACK_COLOR`, and `dominantColorOf` is the one place that checks it. `top` and `bottom` take a function of the overlay the card chose, so pills on it stay readable. They are for short pills only: each edge is one row and at most half the card, and a pill's text truncates to `MEDIA_OVERLAY_LINES` while screen readers get the full text. `caption` sits on the same panel and takes content of any length below the photo, which is never truncated and makes the card taller.
 - `TextCard`: a text post on a panel. Up to 120 graphemes it is set in display type, up to 600 in body type, and beyond that, or with a title, it becomes an article with an excerpt. The thresholds are `TEXT_POST_LAYOUT` in `src/tokens/media.ts`. `readMore` adds a control under the excerpt. Without `expanded` it is a link that opens the full text elsewhere. With `expanded` it is a button with its expanded state that shows the full text in place. The card keeps no state: the caller holds it and passes the label that fits it.
-- `TabBar`: the bottom bar. It places a segmented control in a rounded panel above the home indicator. It shows icons only, Line when idle and Fill when selected, with each destination's name for screen readers. It keeps clear of the home indicator, and an item marked `primary` is a larger round button. On Android and the web each item is a tab with its selected state. On iOS, where React Native gives the tab role no meaning, it is a selected button, and the caller's `positionLabel` names it with its place in the row, such as "Home, tab, 1 of 5". On the web only the selected tab is in the tab order: the arrow keys move focus in the reading direction, Home and End go to the first and last tab, and Enter or Space opens the focused one. The row takes the direction of the theme there, and the arrow keys follow it, so the order on screen and the keys agree even under a document in the other direction. On iOS and Android the row follows `I18nManager`. On the web an item's `tabId` becomes the tab's id and its `panelId` the tab's `aria-controls`, so the caller can relate each tab to its `tabpanel`. The bar knows nothing of the navigator: the caller passes `panelId` only while that panel is in the document, so no tab names a missing element. Native platforms ignore both.
-- `EmptyState`: a decorative field of rings, a centred heading, muted copy and an optional primary action. Use it in a panel with `padding="sm"` to match photo insets.
+- `TabBar`: the bottom bar, one `Glass` capsule that floats over the content above the home indicator, with the tabs straight on it. It shows icons only, Line when idle and Fill when selected, so selection shows in the shape and nothing else marks it. Create is a tab like the others. Each destination's name is on its tab for screen readers. The bar reports the height it covers through `onHeightChange`, so screens can pad their end by that much; `Screen` takes it as `endSpace`. On Android and the web each item is a tab with its selected state. On iOS, where React Native gives the tab role no meaning, it is a selected button, and the caller's `positionLabel` names it with its place in the row, such as "Home, tab, 1 of 5". On the web only the selected tab is in the tab order: the arrow keys move focus in the reading direction, Home and End go to the first and last tab, and Enter or Space opens the focused one. The row takes the direction of the theme there, and the arrow keys follow it, so the order on screen and the keys agree even under a document in the other direction. On iOS and Android the row follows `I18nManager`. On the web an item's `tabId` becomes the tab's id and its `panelId` the tab's `aria-controls`, so the caller can relate each tab to its `tabpanel`. The bar knows nothing of the navigator: the caller passes `panelId` only while that panel is in the document, so no tab names a missing element. Native platforms ignore both.
+- `EmptyState`: one icon, a centred heading, muted copy and an optional primary action, with room around them. It draws no surface of its own: put it in a `Panel` or straight on the frame.
 
 ### Overlays on photos
 
