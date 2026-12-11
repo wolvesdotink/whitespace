@@ -271,7 +271,7 @@ named(ApiNetworkError, "ApiNetworkError");
  * browser's opaque redirect). `followed` is true when the transport followed
  * the redirect although the client asked it not to: the signed request has
  * then already reached the other place, and `status` is the status of the
- * last response.
+ * last response, which may itself be a 3xx.
  */
 export class ApiRedirectError extends ApiErrorBase {
   readonly kind = "redirect";

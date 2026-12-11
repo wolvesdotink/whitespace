@@ -70,10 +70,13 @@ describe("redirects the transport followed", () => {
     expect(result).toMatchObject({ ok: true, status: 200 });
   });
 
-  test("an unfollowed redirect is not marked as followed", async () => {
+  test("a followed redirect that ends in a 3xx is marked as followed", async () => {
+    // The transport followed a 307 and got a 302 without Location at the
+    // other place, which it could not follow further.
     const { fetch } = fakeFetch(() =>
-      reported(new Response(null, { status: 302, headers: { Location: "/x" } }), {
+      reported(new Response(null, { status: 302 }), {
         redirected: true,
+        url: `https://other.example/identity/accounts/${account}/keys`,
       }),
     );
     const client = createApiClient({ baseUrl, fetch, signer: () => "c2ln" });
@@ -83,6 +86,40 @@ describe("redirects the transport followed", () => {
     expect(!result.ok && result.error).toMatchObject({
       kind: "redirect",
       status: 302,
+      followed: true,
+    });
+  });
+
+  test.each([
+    ["only redirected", { redirected: true }],
+    ["only the final URL", { url: `https://other.example/identity/accounts/${account}/keys` }],
+  ])("a 3xx from a transport that reports %s is marked as followed", async (_, fields) => {
+    const { fetch } = fakeFetch(() => reported(new Response(null, { status: 302 }), fields));
+    const client = createApiClient({ baseUrl, fetch, signer: () => "c2ln" });
+
+    const result = await client.get(keys, { path: { account } });
+
+    expect(!result.ok && result.error).toMatchObject({
+      kind: "redirect",
+      status: 302,
+      followed: true,
+    });
+  });
+
+  test("a 3xx from the URL requested is an unfollowed redirect", async () => {
+    const { fetch } = fakeFetch((request) =>
+      reported(new Response(null, { status: 307, headers: { Location: "/x" } }), {
+        redirected: false,
+        url: request.url,
+      }),
+    );
+    const client = createApiClient({ baseUrl, fetch, signer: () => "c2ln" });
+
+    const result = await client.get(keys, { path: { account } });
+
+    expect(!result.ok && result.error).toMatchObject({
+      kind: "redirect",
+      status: 307,
       followed: false,
     });
   });

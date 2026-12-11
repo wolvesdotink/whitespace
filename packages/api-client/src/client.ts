@@ -375,14 +375,17 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
     }
 
     const status = response.status;
-    if (signed && (response.type === "opaqueredirect" || (status >= 300 && status < 400))) {
-      return failure(new ApiRedirectError(status, false));
-    }
-    // A transport that ignores `redirect: "manual"` has already followed the
-    // redirect, so the signature has reached the other place. This cannot
-    // undo that. It only keeps the caller from taking the answer for the hub's.
-    if (signed && wasRedirected(response, url)) {
-      return failure(new ApiRedirectError(status, true));
+    if (signed) {
+      // The evidence of a followed redirect comes first. A transport that
+      // ignores `redirect: "manual"` may follow a 307 and then get a 302
+      // without `Location` at the other place: that 3xx is the other place's
+      // answer, and the signature has already reached it. This cannot undo
+      // that. It only keeps the caller from taking the answer for the hub's.
+      if (wasRedirected(response, url)) return failure(new ApiRedirectError(status, true));
+      // Otherwise a 3xx or a browser's opaque redirect came back unfollowed.
+      if (response.type === "opaqueredirect" || (status >= 300 && status < 400)) {
+        return failure(new ApiRedirectError(status, false));
+      }
     }
 
     let text: string | undefined;
