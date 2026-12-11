@@ -20,8 +20,9 @@ const result = await hub.post("/identity/accounts/{account}/certificates", {
 
 if (result.ok) {
   // result.status is 200 or 201, result.data is typed by the spec.
-} else if (result.error.kind === "problem" && result.error.code === "expired") {
-  // The device clock is off. result.error.headers has the hub's Date.
+} else if (result.error.kind === "problem" && result.error.is("expired")) {
+  // The device clock is off. The hub's Date header tells by how much.
+  const hubDate = result.error.read().headers.get("Date");
 }
 ```
 
@@ -65,16 +66,29 @@ What the client promises the signer:
 
 | Kind | Class | Meaning |
 |---|---|---|
-| `problem` | `ApiProblem` | The hub answered with `application/problem+json`. It has `status`, `type`, `title`, `detail`, `instance`, `pointer` and `code`, `extensions` for members the spec does not declare, and the response `headers`. `status` is the HTTP status. |
-| `response` | `ApiResponseError` | The hub answered with something the spec does not allow: an error without a problem body, a body that is not JSON, a success status the spec does not list. `reason` says which. |
+| `problem` | `ApiProblem` | The hub answered with `application/problem+json`. `status` is the HTTP status. `is(code)` says whether the problem has that code. `read()` returns `code`, `type`, `title`, `detail`, `instance`, `pointer`, `extensions` for members the spec does not declare, and the response `headers`. |
+| `response` | `ApiResponseError` | The hub answered with something the spec does not allow: an error without a problem body, a body that is not JSON, a success status the spec does not list. `reason` says which. `read()` returns the response `headers`. |
 | `network` | `ApiNetworkError` | `fetch` rejected. `aborted` is true if the caller's signal ended the call. |
 | `redirect` | `ApiRedirectError` | A signed request was redirected. `followed` says whether the transport followed the redirect although the client asked it not to. |
 | `signature` | `ApiSignatureError` | The request was not signed, so it was not sent. |
 | `request` | `ApiRequestError` | The request could not be built, so it was not sent. |
 
-A problem body is read member by member, as RFC 9457 section 3.1 says. A member of the wrong type is ignored: `type` becomes `about:blank`, and `title`, `detail`, `instance`, `pointer` and `code` become null. So a problem without a title, or with a `status` member that is a string, still has its `code`. The `status` member is never read, because the HTTP status is the status. Only a body that is not a JSON object is an `invalid_problem`.
+A problem body is read member by member, as RFC 9457 section 3.1 says. A member of the wrong type is ignored: `type` becomes `about:blank`, and `title`, `detail`, `instance`, `pointer` and `code` become null. So a problem without a title, or with a `status` member that is a string, still has its code. The `status` member is never read, because the HTTP status is the status. Only a body that is not a JSON object is an `invalid_problem`.
 
-An error may end up in a log, a crash report or an error tracker, so it shows only safe fields of itself: its class, `kind`, a fixed message, the HTTP status, `reason`, `code`, `aborted` and `followed`. That holds for `String(error)`, `JSON.stringify(error)` (through `toJSON`), `console.error` and Node's `util.inspect` (through the `Symbol.for("nodejs.util.inspect.custom")` method, which needs no Node import). A problem's `type`, `title`, `detail`, `instance`, `pointer` and `extensions`, and the `headers` of a problem or a response error, are accessors over data the error keeps out of sight: code reads them by name, ordinary inspection does not show them. No error has a `cause`. The platform's error from `fetch`, the signer or `JSON.parse` can quote a request body, a signature or a response body, so the client drops it and keeps only a fixed reason or `aborted`.
+Branch on a problem with `error.is("expired")`. It compares the code the hub sent with the string you pass, and is false when the hub sent no code. `read()` returns a new plain object on each call, with new `extensions` and a new `Headers`, so changing it changes nothing in the error.
+
+An error may end up in a log, a crash report or an error tracker. Such a tool may read own properties, walk the prototype chain and call every getter, or call `toJSON`. The hub and the transport decide what a problem, a header or a body says, and any of it may hold a secret. The spec gives the problem code only a pattern, not a list, so the client cannot tell a real code from other text either. So no error has a property, own or inherited, data or getter, that holds text or headers from the hub or from a transport. Its properties are:
+
+- `name`, the class name, on the prototype;
+- `kind`;
+- `message`, a fixed sentence that holds at most the status number and the `reason`;
+- `status`, an integer from 0 to 999 (a transport that gives anything else gets 0);
+- `reason`, one of the client's own words;
+- `aborted` and `followed`, booleans.
+
+What the hub sent is kept in a module-level `WeakMap` and comes out only through `is` and `read`, methods that no logger calls. `String(error)`, `JSON.stringify(error)` (through `toJSON`), `console.error` and Node's `util.inspect` (through the `Symbol.for("nodejs.util.inspect.custom")` method, which needs no Node import) show the class, the message and the properties above. With `customInspect: false`, Node also shows the stack, which holds the fixed message and the call sites. No error has a `cause`. The platform's error from `fetch`, the signer or `JSON.parse` can quote a request body, a signature or a response body, so the client drops it and keeps only a fixed reason or `aborted`.
+
+The result of a failed call is `{ ok: false, error }` and holds nothing else. A successful result holds `data` and `headers` from the hub on purpose: they are what the caller asked for, so do not log a successful result whole.
 
 ## Regenerate after the spec changes
 

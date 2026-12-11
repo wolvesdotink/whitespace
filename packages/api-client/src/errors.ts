@@ -1,16 +1,19 @@
 // The failures a call can end in. Each has a `kind`, so callers branch on it
-// and, for a problem, on `code`, never on a message.
+// and, for a problem, on its code through `is`, never on a message.
 //
 // An error may be logged, shown in a crash report or sent to an error
-// tracker, so what it shows of itself is limited to safe fields: its class,
-// `kind`, a fixed message, the HTTP status, fixed words such as `reason` and
-// `code`, and booleans. It keeps no underlying error (`cause`), because a
-// platform error can quote a request body, a header or a response body.
-// Problem members other than `code`, the problem's extension members and the
-// response headers are kept out of sight: code reads them by name through
-// accessors, but `String`, `JSON.stringify`, `console.error` and Node's
-// `util.inspect` do not show them. The data lives in a WeakMap rather than in
-// private fields, which every target platform supports.
+// tracker. Such a tool may read own properties, walk the prototype chain and
+// call every getter it finds, or call `toJSON`. So no error has a property,
+// own or inherited, data or accessor, that holds text or headers from the hub
+// or from a transport. Its properties hold only what the client sets from
+// fixed words and numbers: the class name, `kind`, a fixed message, `status`
+// as a number, `reason` from the client's own list, and booleans. Everything
+// the hub sent, the problem code included, sits in a WeakMap and comes out
+// only through a method, `read` or `is`, which no logger calls. The WeakMap
+// works on every target platform, unlike private fields in some of them.
+//
+// An error keeps no underlying error (`cause`), because a platform error can
+// quote a request body, a header or a response body.
 
 import type { components } from "./generated/openapi.ts";
 
@@ -38,7 +41,18 @@ void allMembersListed;
 const inspectKey: unique symbol = Symbol.for("nodejs.util.inspect.custom");
 
 /** The own fields an error may show when it is logged or serialised. */
-const safeFields = ["kind", "status", "code", "reason", "aborted", "followed"] as const;
+const safeFields = ["kind", "status", "reason", "aborted", "followed"] as const;
+
+/**
+ * A status as a property may hold it: an integer from 0 to 999. Anything else,
+ * which only a broken or hostile transport gives, becomes 0, so no text from
+ * outside reaches a property or the message.
+ */
+function safeStatus(status: unknown): number {
+  return typeof status === "number" && Number.isInteger(status) && status >= 0 && status <= 999
+    ? status
+    : 0;
+}
 
 function shown(error: Error): Record<string, unknown> {
   const fields: Record<string, unknown> = { name: error.name, message: error.message };
@@ -77,30 +91,33 @@ function named(errorClass: { prototype: Error }, name: string): void {
   });
 }
 
-/** The members of a problem besides `status` and `code`, kept out of sight. */
-interface HiddenProblem {
+/** What the hub sent with a problem, as `ApiProblem.read` returns it. */
+export interface ProblemData {
+  /** The stable error code, such as `expired`, or null if the hub sent none. */
+  readonly code: string | null;
+  /** The problem type URI, `about:blank` if the hub sent none. */
   readonly type: string;
+  /** The short summary of the problem type, or null. */
   readonly title: string | null;
+  /** The explanation of this occurrence, meant for a human, or null. */
   readonly detail: string | null;
+  /** The URI of this occurrence, or null. */
   readonly instance: string | null;
+  /**
+   * The JSON Pointer to the member of the request body the problem is about,
+   * such as `/handle`, or null if the problem is about no single member.
+   */
   readonly pointer: string | null;
-  readonly extensions: Readonly<Record<string, unknown>>;
+  /** The members of the problem object that the spec does not declare. */
+  readonly extensions: Record<string, unknown>;
+  /** The response headers, for example `Date` to compare clocks. */
   readonly headers: Headers;
 }
 
-const hiddenProblems = new WeakMap<object, HiddenProblem>();
-const hiddenHeaders = new WeakMap<object, Headers>();
-
-function hiddenProblem(problem: object): HiddenProblem {
-  const hidden = hiddenProblems.get(problem);
-  if (hidden === undefined) throw new TypeError("Not an ApiProblem made by the client.");
-  return hidden;
-}
-
-function hiddenHeadersOf(error: object): Headers {
-  const headers = hiddenHeaders.get(error);
-  if (headers === undefined) throw new TypeError("Not an error made by the client.");
-  return headers;
+/** What the hub sent with an unusable response, as `ApiResponseError.read` returns it. */
+export interface ResponseErrorData {
+  /** The response headers. */
+  readonly headers: Headers;
 }
 
 /** The members of a problem as `parseProblem` read them. */
@@ -113,22 +130,33 @@ export interface ProblemMembers {
   readonly code: string | null;
 }
 
+interface StoredProblem extends ProblemMembers {
+  /** The extension members as JSON, so each read gets its own copy. */
+  readonly extensions: string;
+  readonly headers: Headers;
+}
+
+const storedProblems = new WeakMap<object, StoredProblem>();
+const storedHeaders = new WeakMap<object, Headers>();
+
+function storedProblem(problem: object): StoredProblem {
+  const stored = storedProblems.get(problem);
+  if (stored === undefined) throw new TypeError("Not an ApiProblem made by the client.");
+  return stored;
+}
+
 /**
  * The hub answered with `application/problem+json` (RFC 9457).
  *
  * `status` is the HTTP status of the response, which RFC 9457 makes the
- * authoritative one. `code` is the stable error code, such as
- * `bad_signature`, or null if the hub sent none. Members the spec does not
- * declare are kept in `extensions`.
- *
- * `type`, `title`, `detail`, `instance`, `pointer`, `extensions` and
- * `headers` are accessors: they can hold text from the hub that does not belong in a log,
- * so the error does not show them when it is logged or serialised.
+ * authoritative one. Everything else the hub sent, the code included, comes
+ * out through methods: `is(code)` compares the code, and `read()` returns a
+ * fresh object with every member and the headers. A logger reads properties
+ * and calls getters and `toJSON`, never these methods, so it sees none of it.
  */
-export class ApiProblem extends ApiErrorBase implements ProblemMembers {
+export class ApiProblem extends ApiErrorBase {
   readonly kind = "problem";
   readonly status: number;
-  readonly code: string | null;
 
   constructor(
     status: number,
@@ -136,56 +164,43 @@ export class ApiProblem extends ApiErrorBase implements ProblemMembers {
     extensions: Record<string, unknown>,
     headers: Headers,
   ) {
-    super(`The hub answered ${status} with a problem.`);
-    this.status = status;
-    this.code = members.code;
-    hiddenProblems.set(this, {
+    const safe = safeStatus(status);
+    super(`The hub answered ${safe} with a problem.`);
+    this.status = safe;
+    storedProblems.set(this, {
+      code: members.code,
       type: members.type,
       title: members.title,
       detail: members.detail,
       instance: members.instance,
       pointer: members.pointer,
-      extensions,
+      extensions: JSON.stringify(extensions),
       headers,
     });
   }
 
-  /** The problem type URI, `about:blank` if the hub sent none. */
-  get type(): string {
-    return hiddenProblem(this).type;
-  }
-
-  /** The short summary of the problem type, or null if the hub sent none. */
-  get title(): string | null {
-    return hiddenProblem(this).title;
-  }
-
-  /** The explanation of this occurrence, meant for a human, or null. */
-  get detail(): string | null {
-    return hiddenProblem(this).detail;
-  }
-
-  /** The URI of this occurrence, or null. */
-  get instance(): string | null {
-    return hiddenProblem(this).instance;
+  /** Whether the hub sent this code, such as `expired`. */
+  is(code: string): boolean {
+    const stored = storedProblem(this).code;
+    return stored !== null && stored === code;
   }
 
   /**
-   * The JSON Pointer to the member of the request body the problem is about,
-   * such as `/handle`, or null if the problem is about no single member.
+   * What the hub sent: the members of the problem and the response headers.
+   * Each call returns new objects, so changing them changes nothing here.
    */
-  get pointer(): string | null {
-    return hiddenProblem(this).pointer;
-  }
-
-  /** The members of the problem object that the spec does not declare. */
-  get extensions(): Readonly<Record<string, unknown>> {
-    return hiddenProblem(this).extensions;
-  }
-
-  /** The response headers, for example `Date` to compare clocks. */
-  get headers(): Headers {
-    return hiddenProblem(this).headers;
+  read(): ProblemData {
+    const stored = storedProblem(this);
+    return {
+      code: stored.code,
+      type: stored.type,
+      title: stored.title,
+      detail: stored.detail,
+      instance: stored.instance,
+      pointer: stored.pointer,
+      extensions: JSON.parse(stored.extensions) as Record<string, unknown>,
+      headers: new Headers(stored.headers),
+    };
   }
 }
 named(ApiProblem, "ApiProblem");
@@ -204,8 +219,9 @@ export type ResponseErrorReason =
   | "unexpected_content_type";
 
 /**
- * The hub answered, but not with anything the spec allows. `headers` is an
- * accessor that the error does not show when it is logged or serialised.
+ * The hub answered, but not with anything the spec allows. `read()` returns
+ * the response headers. They come out only through that method, so a logger
+ * does not see them.
  */
 export class ApiResponseError extends ApiErrorBase {
   readonly kind = "response";
@@ -213,15 +229,18 @@ export class ApiResponseError extends ApiErrorBase {
   readonly reason: ResponseErrorReason;
 
   constructor(status: number, reason: ResponseErrorReason, headers: Headers) {
-    super(`The hub answered ${status} with an unusable response: ${reason}.`);
-    this.status = status;
+    const safe = safeStatus(status);
+    super(`The hub answered ${safe} with an unusable response: ${reason}.`);
+    this.status = safe;
     this.reason = reason;
-    hiddenHeaders.set(this, headers);
+    storedHeaders.set(this, headers);
   }
 
-  /** The response headers. */
-  get headers(): Headers {
-    return hiddenHeadersOf(this);
+  /** What the hub sent: the response headers, as a new copy on each call. */
+  read(): ResponseErrorData {
+    const headers = storedHeaders.get(this);
+    if (headers === undefined) throw new TypeError("Not an ApiResponseError made by the client.");
+    return { headers: new Headers(headers) };
   }
 }
 named(ApiResponseError, "ApiResponseError");
@@ -265,7 +284,7 @@ export class ApiRedirectError extends ApiErrorBase {
         ? "The transport followed a redirect of a signed request, which the client asked it not to do."
         : "The hub answered a signed request with a redirect, which the client does not follow.",
     );
-    this.status = status;
+    this.status = safeStatus(status);
     this.followed = followed;
   }
 }

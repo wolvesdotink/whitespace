@@ -1,6 +1,9 @@
 // An error of the client may end up in a log, a crash report or an error
 // tracker. These tests put a marker in every place a secret could come from
-// and check that no way of printing an error shows one.
+// and check that no way of printing or walking an error shows one: the
+// string, JSON, the console, Node's inspect in several option sets, and a
+// walker that reads every property of the error and its prototype chain and
+// calls every getter, as an error tracker might.
 
 import { Console } from "node:console";
 import { Writable } from "node:stream";
@@ -17,6 +20,8 @@ const marker = {
   type: "TYPEMARKER",
   instance: "INSTANCEMARKER",
   pointer: "POINTERMARKER",
+  code: "CODEMARKER",
+  status: "STATUSMARKER",
   extension: "EXTENSIONMARKER",
   header: "HEADERMARKER",
   fetchError: "FETCHERRORMARKER",
@@ -39,12 +44,77 @@ function consoleOutput(value: unknown): string {
   return output;
 }
 
+/**
+ * Every string a tracker could find by walking a value: for the value and each
+ * object on its prototype chain, it reads every own property descriptor, takes
+ * data values and calls every getter with the value as receiver, iterates
+ * iterables such as Headers, and recurses into what it finds to a fixed depth.
+ */
+function walk(root: unknown): string[] {
+  const found: string[] = [];
+  const seen = new Set<unknown>();
+  const visit = (value: unknown, depth: number): void => {
+    if (typeof value === "string") {
+      found.push(value);
+      return;
+    }
+    if (typeof value === "symbol") {
+      found.push(String(value.description));
+      return;
+    }
+    if (value === null || (typeof value !== "object" && typeof value !== "function")) return;
+    if (depth > 6 || seen.has(value)) return;
+    seen.add(value);
+    for (
+      let holder: object | null = value;
+      holder !== null;
+      holder = Object.getPrototypeOf(holder)
+    ) {
+      for (const key of Reflect.ownKeys(holder)) {
+        if (typeof key === "string") found.push(key);
+        const descriptor = Object.getOwnPropertyDescriptor(holder, key);
+        if (descriptor === undefined) continue;
+        if ("value" in descriptor) visit(descriptor.value, depth + 1);
+        if (descriptor.get !== undefined) {
+          try {
+            visit(descriptor.get.call(value), depth + 1);
+          } catch {
+            // Some getters, such as Function.prototype.caller, throw.
+          }
+        }
+      }
+    }
+    if (typeof value === "object" && Symbol.iterator in value) {
+      try {
+        let count = 0;
+        for (const item of value as Iterable<unknown>) {
+          if (count++ > 100) break;
+          visit(item, depth + 1);
+        }
+      } catch {
+        // Iterating an iterator prototype without an instance throws.
+      }
+    }
+  };
+  visit(root, 0);
+  return found;
+}
+
 function views(value: unknown): Record<string, string> {
   return {
     string: String(value),
     json: JSON.stringify(value),
-    inspect: inspect(value, { depth: 5, showHidden: false }),
+    inspect: inspect(value),
+    inspectHidden: inspect(value, { depth: null, showHidden: true, getters: true }),
+    inspectRaw: inspect(value, {
+      customInspect: false,
+      showHidden: true,
+      getters: true,
+      depth: null,
+    }),
     console: consoleOutput(value),
+    walk: walk(value).join("\n"),
+    entries: JSON.stringify([Object.entries(value as object), { ...(value as object) }]),
   };
 }
 
@@ -119,7 +189,7 @@ const cases: [string, () => Promise<{ result: ApiResult<unknown>; error: ApiErro
               detail: marker.detail,
               instance: `/${marker.instance}`,
               pointer: `/${marker.pointer}`,
-              code: "malformed",
+              code: marker.code,
               hint: { nested: { deeper: marker.extension } },
             }),
             { status: 400, headers: problemHeaders },
@@ -136,6 +206,18 @@ const cases: [string, () => Promise<{ result: ApiResult<unknown>; error: ApiErro
             headers: { "Content-Type": "text/plain", "X-Debug": marker.header },
           }),
       ),
+  ],
+  [
+    "a transport that gives a status that is not a number",
+    () =>
+      failWith(async () => {
+        const response = new Response(marker.responseBody, {
+          status: 502,
+          headers: { "Content-Type": "text/plain", "X-Debug": marker.header },
+        });
+        Object.defineProperty(response, "status", { value: marker.status });
+        return response;
+      }),
   ],
   [
     "a redirect",
@@ -170,7 +252,19 @@ describe("what an error shows of itself", () => {
     }
   });
 
-  test("an error shows its class, kind, fixed message, status and code", async () => {
+  test("the walker finds what a getter returns", () => {
+    // Guards the walker itself: a getter on the prototype, as the errors had
+    // before, would be found.
+    class Leaky extends Error {
+      get detail(): string {
+        return marker.detail;
+      }
+    }
+    expect(walk(new Leaky("x"))).toContain(marker.detail);
+    expect(walk({ headers: new Headers({ "X-Debug": marker.header }) })).toContain(marker.header);
+  });
+
+  test("an error shows its class, kind, fixed message and status", async () => {
     const { error } = await run(4);
 
     expect(JSON.parse(JSON.stringify(error))).toEqual({
@@ -178,34 +272,44 @@ describe("what an error shows of itself", () => {
       message: "The hub answered 400 with a problem.",
       kind: "problem",
       status: 400,
-      code: "malformed",
     });
     const text = inspect(error);
     expect(text).toContain("ApiProblem: The hub answered 400 with a problem.");
     expect(text).toContain('kind: "problem"');
-    expect(text).toContain('code: "malformed"');
     expect(String(error)).toBe("ApiProblem: The hub answered 400 with a problem.");
+    expect(Object.keys(error).sort()).toEqual(["kind", "status"]);
   });
 
-  test("a problem's hidden members stay readable by name", async () => {
+  test("a status that is not a number becomes 0", async () => {
+    const { error } = await run(6);
+
+    expect(error).toMatchObject({ kind: "response", status: 0, reason: "not_a_problem" });
+    expect(error.message).toBe("The hub answered 0 with an unusable response: not_a_problem.");
+  });
+
+  test("a problem's members come out through read and is", async () => {
     const { error } = await run(4);
     if (error.kind !== "problem") throw new Error("expected a problem");
 
-    expect(error.detail).toBe(marker.detail);
-    expect(error.title).toBe(marker.title);
-    expect(error.type).toBe(`https://hub.example/${marker.type}`);
-    expect(error.instance).toBe(`/${marker.instance}`);
-    expect(error.pointer).toBe(`/${marker.pointer}`);
-    expect(error.extensions).toEqual({ hint: { nested: { deeper: marker.extension } } });
-    expect(error.headers.get("X-Debug")).toBe(marker.header);
-    expect(Object.keys(error).sort()).toEqual(["code", "kind", "status"]);
+    expect(error.is(marker.code)).toBe(true);
+    const data = error.read();
+    expect(data).toMatchObject({
+      code: marker.code,
+      detail: marker.detail,
+      title: marker.title,
+      type: `https://hub.example/${marker.type}`,
+      instance: `/${marker.instance}`,
+      pointer: `/${marker.pointer}`,
+      extensions: { hint: { nested: { deeper: marker.extension } } },
+    });
+    expect(data.headers.get("X-Debug")).toBe(marker.header);
   });
 
-  test("a response error's headers stay readable by name", async () => {
+  test("a response error's headers come out through read", async () => {
     const { error } = await run(5);
     if (error.kind !== "response") throw new Error("expected a response error");
 
-    expect(error.headers.get("X-Debug")).toBe(marker.header);
+    expect(error.read().headers.get("X-Debug")).toBe(marker.header);
     expect(Object.keys(error).sort()).toEqual(["kind", "reason", "status"]);
   });
 

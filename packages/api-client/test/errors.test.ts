@@ -12,6 +12,13 @@ function errorOf<T>(result: ApiResult<T>) {
   return result.error;
 }
 
+/** The status of a problem and what `read` returns for it. */
+function problemOf<T>(result: ApiResult<T>) {
+  const error = errorOf(result);
+  if (!(error instanceof ApiProblem)) throw new Error(`expected a problem, got ${error.kind}`);
+  return { status: error.status, ...error.read() };
+}
+
 describe("responses", () => {
   test("a success is typed by status", async () => {
     const result = await reserve(() => json(201, { account, expires_at: 1700000000 }));
@@ -41,9 +48,8 @@ describe("responses", () => {
 
     const error = errorOf(result);
     expect(error).toBeInstanceOf(ApiProblem);
-    expect(error).toMatchObject({
-      kind: "problem",
-      name: "ApiProblem",
+    expect(error).toMatchObject({ kind: "problem", name: "ApiProblem", status: 400 });
+    expect(problemOf(result)).toMatchObject({
       status: 400,
       type: "https://hub.example/problems/malformed",
       title: "Bad Request",
@@ -51,11 +57,9 @@ describe("responses", () => {
       instance: "/identity/reservations",
       code: "malformed",
       pointer: "/root_key",
-    });
-    if (error.kind === "problem") {
       // A declared member such as `pointer` is not an extension.
-      expect(error.extensions).toEqual({ retry_after: 5, field: { name: "root_key" } });
-    }
+      extensions: { retry_after: 5, field: { name: "root_key" } },
+    });
   });
 
   test("callers branch on the code", async () => {
@@ -64,8 +68,35 @@ describe("responses", () => {
     );
 
     const error = errorOf(result);
-    const expired = error.kind === "problem" && error.code === "expired";
+    const expired = error.kind === "problem" && error.is("expired");
     expect(expired).toBe(true);
+    expect(error.kind === "problem" && error.is("malformed")).toBe(false);
+  });
+
+  test("a problem without a code matches no code", async () => {
+    const result = await reserve(() => problem(401, { title: "Unauthorized", status: 401 }));
+
+    const error = errorOf(result);
+    if (error.kind !== "problem") throw new Error("expected a problem");
+    expect(error.is("")).toBe(false);
+    expect(error.is("null")).toBe(false);
+    expect(error.read().code).toBeNull();
+  });
+
+  test("read returns a new copy each time", async () => {
+    const result = await reserve(() =>
+      problem(400, { code: "malformed", hint: { field: "root_key" } }),
+    );
+
+    const error = errorOf(result);
+    if (error.kind !== "problem") throw new Error("expected a problem");
+    const first = error.read();
+    (first.extensions as { hint: { field: string } }).hint.field = "changed";
+    first.headers.set("X-Changed", "1");
+    const second = error.read();
+    expect(second).not.toBe(first);
+    expect(second.extensions).toEqual({ hint: { field: "root_key" } });
+    expect(second.headers.has("X-Changed")).toBe(false);
   });
 
   test("a problem with only the required members, media type parameters and no type", async () => {
@@ -77,8 +108,7 @@ describe("responses", () => {
         }),
     );
 
-    expect(errorOf(result)).toMatchObject({
-      kind: "problem",
+    expect(problemOf(result)).toMatchObject({
       status: 503,
       type: "about:blank",
       title: "Service Unavailable",
@@ -92,7 +122,7 @@ describe("responses", () => {
   test("the HTTP status wins over the status member", async () => {
     const result = await reserve(() => problem(409, { title: "Conflict", status: 400 }));
 
-    expect(errorOf(result)).toMatchObject({ kind: "problem", status: 409 });
+    expect(problemOf(result)).toMatchObject({ status: 409 });
   });
 
   test("a member named __proto__ stays a plain member", async () => {
@@ -104,11 +134,10 @@ describe("responses", () => {
         }),
     );
 
-    const error = errorOf(result);
-    if (error.kind !== "problem") throw new Error("expected a problem");
-    expect(Object.getPrototypeOf(error.extensions)).toBe(Object.prototype);
-    expect(Object.hasOwn(error.extensions, "__proto__")).toBe(true);
-    expect((error.extensions as { polluted?: unknown }).polluted).toBeUndefined();
+    const { extensions } = problemOf(result);
+    expect(Object.getPrototypeOf(extensions)).toBe(Object.prototype);
+    expect(Object.hasOwn(extensions, "__proto__")).toBe(true);
+    expect((extensions as { polluted?: unknown }).polluted).toBeUndefined();
   });
 
   test("a problem with a status member of the wrong type keeps its code", async () => {
@@ -120,14 +149,13 @@ describe("responses", () => {
         }),
     );
 
-    expect(errorOf(result)).toMatchObject({ kind: "problem", status: 400, code: "expired" });
+    expect(problemOf(result)).toMatchObject({ status: 400, code: "expired" });
   });
 
   test("a problem without a title is still a problem", async () => {
     const result = await reserve(() => problem(401, { status: 401, code: "expired" }));
 
-    expect(errorOf(result)).toMatchObject({
-      kind: "problem",
+    expect(problemOf(result)).toMatchObject({
       status: 401,
       title: null,
       code: "expired",
@@ -148,8 +176,7 @@ describe("responses", () => {
       }),
     );
 
-    expect(errorOf(result)).toMatchObject({
-      kind: "problem",
+    expect(problemOf(result)).toMatchObject({
       status: 422,
       type: "about:blank",
       title: null,
@@ -172,7 +199,7 @@ describe("responses", () => {
       }),
     );
 
-    expect(errorOf(result)).toMatchObject({
+    expect(problemOf(result)).toMatchObject({
       type: "https://hub.example/problems/taken",
       title: null,
       detail: "taken",

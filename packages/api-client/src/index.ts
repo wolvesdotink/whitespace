@@ -12,7 +12,9 @@ export {
   ApiRequestError,
   ApiResponseError,
   ApiSignatureError,
+  type ProblemData,
   type RequestErrorReason,
+  type ResponseErrorData,
   type ResponseErrorReason,
   type SignatureErrorReason,
 } from "./errors.ts";

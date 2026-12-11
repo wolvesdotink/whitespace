@@ -35,7 +35,10 @@ test("calls are typed by path and method", async () => {
   } else {
     switch (result.error.kind) {
       case "problem":
-        void (result.error.code satisfies string | null);
+        void (result.error.is("expired") satisfies boolean);
+        void (result.error.read().code satisfies string | null);
+        // @ts-expect-error: the code is not a property, so a logger cannot read it.
+        void result.error.code;
         break;
       case "response":
       case "network":
