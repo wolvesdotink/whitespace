@@ -42,8 +42,9 @@ export interface ApiClientConfig {
    * Lets signed requests go to an `http:` base URL. Off by default: a signed
    * request must reach the hub with a request target in origin form, and over
    * cleartext HTTP a transport that uses a forward proxy sends the absolute
-   * form, and the proxy sees the signature. With a signer configured, a
-   * signed operation over `http:` is refused before the signer is called. Turn it on only for development
+   * form, and the proxy sees the signature. By default, with a signer
+   * configured and after request preparation succeeds, a signed operation
+   * over `http:` is refused before the signer is called. Turn it on only for development
    * against a hub that no proxy stands in front of.
    */
   readonly allowCleartextSigning?: boolean;
