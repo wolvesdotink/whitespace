@@ -6,6 +6,7 @@ import { partID } from "../test-id";
 import { useTheme } from "../theme/ThemeProvider";
 import { MEDIA_ASPECT_RATIOS, MEDIA_OVERLAY_LINES, nearestAspect } from "../tokens/media";
 import { OverlayLines } from "./overlay-lines";
+import { Panel } from "./Panel";
 
 export type MediaCardProps = {
   /** The image address. Leave it out to show only the placeholder. */
@@ -80,7 +81,7 @@ export function MediaCard({
     gap: theme.space.xs,
   } as const;
   return (
-    <View testID={testID} style={{ width: "100%", gap: theme.space.sm }}>
+    <Panel padding={theme.layout.mediaInset} {...(testID !== undefined && { testID })}>
       <View
         {...partID(testID, "media")}
         style={{ width: "100%", aspectRatio: MEDIA_ASPECT_RATIOS[aspect] }}
@@ -124,7 +125,18 @@ export function MediaCard({
           )}
         </OverlayLines.Provider>
       </View>
-      {caption !== undefined && <View {...partID(testID, "caption")}>{caption}</View>}
-    </View>
+      {caption !== undefined && (
+        <View
+          {...partID(testID, "caption")}
+          style={{
+            paddingHorizontal: theme.space.lg,
+            paddingBottom: theme.space.lg,
+            gap: theme.space.xs,
+          }}
+        >
+          {caption}
+        </View>
+      )}
+    </Panel>
   );
 }

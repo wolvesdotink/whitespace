@@ -85,7 +85,7 @@ export function Feed({ items, header, empty, label, testID }: FeedProps) {
       ListEmptyComponent={inset(empty)}
       contentContainerStyle={{
         flexGrow: 1,
-        gap: theme.space.lg,
+        gap: theme.space.sm,
         paddingTop: insets.top + theme.space.lg,
         paddingBottom: theme.layout.gutter,
       }}

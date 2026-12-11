@@ -35,11 +35,12 @@ export type StoryRingProps = {
   onPress: () => void;
   /** Shows a round add badge, for "your story". */
   badge?: "add";
+  featured?: boolean;
   testID?: string;
 };
 
 /**
- * A round story preview: the avatar in a ring, with the name below. The ring
+ * A rounded story preview: the avatar in a ring, with the name below. The ring
  * shows opened and unopened state by its thickness, so it does not depend on
  * colour alone.
  */
@@ -51,6 +52,7 @@ export function StoryRing({
   label,
   onPress,
   badge,
+  featured = false,
   testID,
 }: StoryRingProps) {
   const theme = useTheme();
@@ -78,13 +80,19 @@ export function StoryRing({
       <View
         {...partID(testID, "ring")}
         style={{
-          borderRadius: theme.radius.pill,
+          borderRadius: theme.radius.thumbnail + gap + unopened,
+          marginVertical: featured ? 0 : (theme.avatarSize.featured - theme.avatarSize.story) / 2,
           borderWidth: ringWidth,
           borderColor: state === "unopened" ? surface.foreground : surface.muted,
           padding,
         }}
       >
-        <Avatar name={avatarName} size="story" {...(uri !== undefined && { uri })} />
+        <Avatar
+          name={avatarName}
+          size={featured ? "featured" : "story"}
+          {...partID(testID, "thumbnail")}
+          {...(uri !== undefined && { uri })}
+        />
         {badge === "add" && (
           <View
             {...partID(testID, "badge")}

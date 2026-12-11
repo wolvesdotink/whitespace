@@ -28,7 +28,7 @@ import {
   MEDIA_OVERLAY_LINES,
   TEXT_POST_LAYOUT,
 } from "../tokens/media";
-import { avatarSize, layout, space, storyRing, touch } from "../tokens/scale";
+import { avatarSize, borderWidth, layout, radius, space, storyRing, touch } from "../tokens/scale";
 import { typeScale } from "../tokens/typography";
 
 const IMAGE = "https://example.invalid/photo.jpg";
@@ -184,6 +184,20 @@ describe("StoryRow", () => {
     expect(onOwn).toHaveBeenCalledTimes(1);
   });
 
+  it("enlarges the selected thumbnail without reordering stories", async () => {
+    await renderWithTheme(
+      <StoryRow items={items} selectedKey="a" onOpen={() => {}} label="Stories" />,
+    );
+    expect(byID("story-a-thumbnail")).toHaveStyle({
+      width: avatarSize.featured,
+      borderRadius: radius.thumbnail,
+    });
+    expect(byID("story-c-thumbnail")).toHaveStyle({
+      width: avatarSize.story,
+      borderRadius: radius.thumbnail,
+    });
+  });
+
   it("scrolls sideways and is named for screen readers", async () => {
     await renderWithTheme(
       <StoryRow items={items} onOpen={() => {}} label="Stories" testID="row" />,
@@ -253,6 +267,10 @@ describe("MediaCard", () => {
         testID="card"
       />,
     );
+    expect(screen.getByTestId("card")).toHaveStyle({
+      padding: space[layout.mediaInset],
+      borderRadius: radius.panel,
+    });
     expect(screen.getByTestId("card-media")).toHaveStyle({ aspectRatio: expected });
   });
 
@@ -315,7 +333,9 @@ describe("MediaCard", () => {
     // The worst case: a landscape card is the shortest, and a 60-character
     // name in both overlays at twice the default text size.
     const FONT_SCALE = 2;
-    const cardHeight = (layout.baseWidth - 2 * layout.gutter) / MEDIA_ASPECT_RATIOS.landscape;
+    const cardHeight =
+      (layout.baseWidth - 2 * (layout.gutter + space[layout.mediaInset])) /
+      MEDIA_ASPECT_RATIOS.landscape;
 
     const showWorstCase = async (caption?: string) => {
       const rn = jest.requireActual("react-native") as typeof import("react-native");
@@ -351,9 +371,11 @@ describe("MediaCard", () => {
     it("fits a one-line pill at each edge in the card, at twice the text size", () => {
       // Jest does not lay out, so this adds up the heights from the tokens.
       // A pill is its text lines plus its padding, and an edge adds its own.
-      const pill = typeScale.label.lineHeight * FONT_SCALE * MEDIA_OVERLAY_LINES + 2 * space.xs;
+      const pill =
+        typeScale.label.lineHeight * FONT_SCALE * MEDIA_OVERLAY_LINES +
+        2 * (space.xs + borderWidth.thin);
       const edge = pill + 2 * space.md;
-      expect(cardHeight).toBeCloseTo(175.5, 1);
+      expect(cardHeight).toBeCloseTo(184.5, 1);
       expect(edge).toBeLessThanOrEqual(cardHeight / 2);
       expect(MEDIA_OVERLAY_LINES).toBeGreaterThanOrEqual(1);
       expect(MEDIA_OVERLAY_LINES).toBeLessThanOrEqual(2);

@@ -25,7 +25,7 @@ export type AvatarProps = {
 };
 
 /**
- * A round photo of an account. Without a photo, or when it fails to load, it
+ * An account photo, round except in the thumbnail strip. Without a photo, or when it fails to load, it
  * shows the initials of the name on a quiet disc, or a person icon when the
  * name has no visible characters.
  *
@@ -56,7 +56,8 @@ export function Avatar({ name, uri, size = "small", label, testID }: AvatarProps
       style={{
         width: diameter,
         height: diameter,
-        borderRadius: theme.radius.pill,
+        borderRadius:
+          size === "story" || size === "featured" ? theme.radius.thumbnail : theme.radius.pill,
         backgroundColor: surface.hairline,
         alignItems: "center",
         justifyContent: "center",

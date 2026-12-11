@@ -19,6 +19,7 @@ export type SpaceName = keyof typeof space;
 
 /** Corner radii. Panels and cards use 28 to 36 pt, pills are fully round. */
 export const radius = {
+  thumbnail: 16,
   card: 28,
   panel: 36,
   sheet: 36,
@@ -36,7 +37,8 @@ export const touch = {
  */
 export const layout = {
   baseWidth: 360,
-  gutter: space.xl,
+  gutter: space.sm,
+  mediaInset: "sm",
   pressedOpacity: 0.72,
   maxContentWidth: 560,
 } as const;
@@ -55,7 +57,8 @@ export const strokeWidth = 2;
 /** Avatar diameters. `story` is the preview in the story row. */
 export const avatarSize = {
   small: 40,
-  story: 64,
+  story: 48,
+  featured: 64,
   large: 96,
 } as const;
 
@@ -69,11 +72,11 @@ export type AvatarSize = keyof typeof avatarSize;
 export const storyRing = {
   unopened: 3,
   opened: 1,
-  gap: 3,
+  gap: 2,
   /** The round add badge on "your story". */
   badge: 24,
   /** The width of one preview with its name, which truncates to fit. */
-  itemWidth: 80,
+  itemWidth: 76,
 } as const;
 
 /** The tab bar. The primary action in its centre is a larger round button. */

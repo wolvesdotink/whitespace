@@ -42,6 +42,8 @@ export function Pill({ children, scrim, icon, testID }: PillProps) {
         paddingVertical: theme.space.xs,
         paddingHorizontal: theme.space.md,
         borderRadius: theme.radius.pill,
+        borderWidth: theme.borderWidth.thin,
+        borderColor: scrim === "dark" ? theme.colors.frameHairline : theme.colors.panelHairline,
         backgroundColor: scrim === "dark" ? theme.colors.scrimDark : theme.colors.scrimLight,
       }}
     >

@@ -1,6 +1,7 @@
 import {
   Avatar,
   excerptOf,
+  graphemes,
   MediaCard,
   Pill,
   TEXT_POST_LAYOUT,
@@ -29,6 +30,7 @@ export function FeedItemView({ item, expanded = false, onToggleExpanded }: FeedI
   const intl = useIntl();
   if (item.kind === "photo") {
     const { photo, author } = item;
+    const short = graphemes(item.caption ?? "").length <= TEXT_POST_LAYOUT.displayMax;
     return (
       <MediaCard
         {...(photo.url !== "" && { uri: photo.url })}
@@ -42,8 +44,17 @@ export function FeedItemView({ item, expanded = false, onToggleExpanded }: FeedI
         // length, so it goes below the photo, where it is never truncated.
         top={(overlay) => <Pill scrim={overlay.scrim}>{author.displayName}</Pill>}
         {...(item.caption !== undefined &&
-          item.caption !== "" && {
-            caption: <Text variant="body">{item.caption}</Text>,
+          item.caption.trim() !== "" && {
+            caption: (
+              <>
+                <Text variant={short ? "title" : "body"} align={short ? "center" : "auto"}>
+                  {item.caption}
+                </Text>
+                <Text variant="caption" tone="muted" align={short ? "center" : "auto"}>
+                  {intl.formatDate(item.createdAt, { dateStyle: "medium" })}
+                </Text>
+              </>
+            ),
           })}
       />
     );

@@ -110,6 +110,10 @@ describe("Feed", () => {
 
   it.each(["light", "dark"] as const)("puts author pills on the photos in %s", async (scheme) => {
     await renderFeed(<Feed items={ITEMS} empty={EMPTY} label="Feed" />, scheme);
+    expect(screen.getByText("Night mode")).toHaveStyle({
+      textAlign: "center",
+      color: palettes[scheme].onPanel,
+    });
     // A light photo gets a dark pill and a dark photo a light one.
     expect(screen.getByText(LONG_NAME)).toHaveStyle({ color: palettes[scheme].onScrimDark });
     expect(screen.getByText("🌿")).toHaveStyle({ color: palettes[scheme].onScrimLight });
@@ -131,7 +135,7 @@ describe("Feed", () => {
     expect(screen.getByLabelText(LONG_NAME)).toBe(name);
     const text = screen.getByText(caption);
     expect(text).not.toHaveProp("numberOfLines");
-    expect(text).toHaveStyle({ color: palettes.light.onFrame });
+    expect(text).toHaveStyle({ color: palettes.light.onPanel });
     // The caption is outside the box with the fixed ratio, so it grows the item.
     const media = screen.getByRole("img").parent;
     expect(media?.props).toHaveProperty("style.aspectRatio", MEDIA_ASPECT_RATIOS.landscape);

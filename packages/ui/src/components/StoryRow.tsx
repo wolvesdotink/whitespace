@@ -32,6 +32,7 @@ export type StoryRowProps = {
    * order comes from the rule in docs/PLAN.md, applied before this point.
    */
   items: readonly StoryRowItem[];
+  selectedKey?: string;
   onOpen: (key: string) => void;
   /** "Your story", shown first with an add badge. */
   own?: OwnStory;
@@ -45,7 +46,7 @@ type Entry = { kind: "own"; own: OwnStory } | { kind: "item"; item: StoryRowItem
 const OWN_KEY = "own";
 
 /** A row of story previews that scrolls sideways. */
-export function StoryRow({ items, onOpen, own, label, testID }: StoryRowProps) {
+export function StoryRow({ items, onOpen, own, label, testID, selectedKey }: StoryRowProps) {
   const theme = useTheme();
   const entries: Entry[] = [
     ...(own === undefined ? [] : [{ kind: "own", own } as const]),
@@ -61,7 +62,7 @@ export function StoryRow({ items, onOpen, own, label, testID }: StoryRowProps) {
       keyExtractor={(entry) => (entry.kind === "own" ? OWN_KEY : `story-${entry.item.key}`)}
       showsHorizontalScrollIndicator={false}
       contentContainerStyle={{
-        paddingHorizontal: theme.layout.gutter,
+        paddingHorizontal: theme.space.lg,
         gap: theme.space.xs,
       }}
       renderItem={({ item: entry }) =>
@@ -75,11 +76,13 @@ export function StoryRow({ items, onOpen, own, label, testID }: StoryRowProps) {
             label={entry.own.label}
             onPress={entry.own.onPress}
             badge="add"
+            featured={selectedKey === undefined}
           />
         ) : (
           <StoryRing
             testID={`story-${entry.item.key}`}
             name={entry.item.name}
+            featured={selectedKey === entry.item.key}
             {...(entry.item.uri !== undefined && { uri: entry.item.uri })}
             state={entry.item.opened ? "opened" : "unopened"}
             label={entry.item.label}
