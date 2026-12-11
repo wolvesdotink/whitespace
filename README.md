@@ -14,6 +14,7 @@ docs/         Product and architecture plan
 assets/       Logo and other static files
 Cargo.toml    Cargo workspace root
 package.json  pnpm workspace root
+compose.yaml  Postgres for local development
 ```
 
 The plan adds `bins/` for Rust binaries, `apps/` for the Expo app and `packages/` for shared JavaScript packages. None of them exist yet.
@@ -25,6 +26,16 @@ You need:
 - Rust through rustup. The toolchain version is pinned in `rust-toolchain.toml`, and rustup installs it on first use.
 - Node.js 24 or later.
 - pnpm 11.17.0, the version set in `package.json`.
+- Docker with Compose, for the Postgres database the Rust tests use.
+
+Start Postgres and point the tests at it:
+
+```sh
+docker compose up -d --wait
+export DATABASE_URL=postgres://whitespace:whitespace@localhost:54320/whitespace
+```
+
+The database listens on localhost port 54320, so it does not clash with a Postgres you may already run on 5432. The credentials are for local development only. Stop it with `docker compose down`, and add `--volumes` to delete its data.
 
 Rust:
 
@@ -34,6 +45,8 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 ```
+
+The integration tests need `DATABASE_URL`. Each test creates its own database on that server and drops it when it passes, so tests do not interfere with each other or with data you keep there.
 
 JavaScript:
 

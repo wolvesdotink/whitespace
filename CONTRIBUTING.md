@@ -4,6 +4,13 @@ Read [docs/PLAN.md](docs/PLAN.md) first. It describes what we build and why.
 
 ## Build and check
 
+The Rust integration tests run against a real Postgres. Start the one in `compose.yaml` and set `DATABASE_URL`:
+
+```sh
+docker compose up -d --wait
+export DATABASE_URL=postgres://whitespace:whitespace@localhost:54320/whitespace
+```
+
 Rust:
 
 ```sh
@@ -20,6 +27,8 @@ pnpm lint
 ```
 
 Run `pnpm format` to fix formatting in JSON and JavaScript files, and `cargo fmt --all` for Rust. CI runs the same checks, plus `cargo deny check` and a secret scan. A pull request must pass all of them.
+
+Tests must be deterministic. Do not sleep for a fixed time and then assert. Wait for the state you expect with a timeout instead, as the tests in `crates/ws-core/tests` do.
 
 Never commit secrets, keys or `.env` files.
 
