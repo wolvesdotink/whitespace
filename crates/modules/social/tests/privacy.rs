@@ -17,6 +17,8 @@
 //!
 //! The routes come from the module's API description. The test fails if
 //! the module has a route that the script below does not call.
+//! `tests/registration.rs` checks that every route that answers is in that
+//! description.
 
 mod common;
 
