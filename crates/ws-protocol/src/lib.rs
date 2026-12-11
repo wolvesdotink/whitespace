@@ -1,12 +1,14 @@
-//! Data formats and verification rules of the Whitespace storage protocol.
+//! Data formats and verification rules of the Whitespace storage and
+//! identity protocols.
 //!
 //! This crate is the reference implementation of
-//! `docs/protocol/storage.md`. It has no I/O, no networking and no async
+//! `docs/protocol/storage.md` and, in the [`identity`] module, of
+//! `docs/protocol/identity.md`. It has no I/O, no networking and no async
 //! code, so the hub, the storage node and the app bindings can all use it.
-//! Where this crate and the specification disagree, the committed test
+//! Where this crate and a specification disagree, the committed test
 //! vectors in `tests/vectors/` decide, and the other two are fixed.
 //!
-//! # Structures
+//! # Storage structures
 //!
 //! - [`Manifest`]: the objects of a post, signed by a creator device key.
 //! - [`Derivation`]: objects the hub made from an original, such as
@@ -14,7 +16,10 @@
 //! - [`UploadGrant`]: permission for one upload to one provider, signed by
 //!   the hub grant key.
 //!
-//! Each travels in a signed envelope. Parsing an envelope gives a
+//! The [`identity`] module adds device certificates, revocations and signed
+//! API requests, which say which keys act for which account.
+//!
+//! Each storage and identity structure travels in a signed envelope. Parsing an envelope gives a
 //! [`Signed`] value, whose contents cannot be read. Its `verify` method
 //! takes the expected key and the current time and returns a [`Verified`]
 //! value, which can. So code cannot use an unverified structure by
@@ -54,24 +59,28 @@
 //!   spent on the value it limits.
 //! - Whatever the constructors accept encodes to bytes that parse back to
 //!   the same value, and each value has exactly one encoding.
-//! - Signatures are ML-DSA-65 through `ws-crypto`, with one signing context
-//!   per structure type, see [`StructureType::context`].
+//! - Signatures are ML-DSA through `ws-crypto`, with one signing context
+//!   and one parameter set per structure type, see
+//!   [`StructureType::context`] and [`StructureType::signature_algorithm`].
 //!
 //! # What callers must still do
 //!
 //! - Find the right key. The key directory says which keys belong to which
 //!   account, and which keys the hub uses. This crate checks only that the
 //!   envelope was signed by the key the caller passes.
-//! - Keep state. Grant replay protection and the delist list need storage.
+//! - Keep state. Grant and request replay protection, revocations and the
+//!   delist list need storage.
 //! - Check downloads with [`ObjectVerifier`] or [`verify_object`], and use
 //!   no byte before the check passes.
 
+mod base64;
 mod codec;
 mod derivation;
 mod download;
 mod envelope;
 mod error;
 mod grant;
+pub mod identity;
 mod ids;
 pub mod limits;
 mod manifest;

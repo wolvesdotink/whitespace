@@ -1,0 +1,117 @@
+//! Base64url without padding, as in RFC 4648 section 5, for the request
+//! signature header.
+//!
+//! Decoding is strict, so that each byte string has exactly one text form:
+//! only the 64 characters of the URL-safe alphabet, no padding, no
+//! whitespace, no length that leaves a single character over, and the bits
+//! that the last character carries beyond the data must be zero.
+
+const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+pub(crate) fn encode(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b = [
+            chunk[0],
+            chunk.get(1).copied().unwrap_or(0),
+            chunk.get(2).copied().unwrap_or(0),
+        ];
+        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
+        // A chunk of k bytes gives k + 1 characters.
+        for i in 0..=chunk.len() {
+            let index = (n >> (18 - 6 * i)) & 0x3f;
+            out.push(char::from(ALPHABET[index as usize]));
+        }
+    }
+    out
+}
+
+fn value(c: u8) -> Option<u32> {
+    let v = match c {
+        b'A'..=b'Z' => c - b'A',
+        b'a'..=b'z' => c - b'a' + 26,
+        b'0'..=b'9' => c - b'0' + 52,
+        b'-' => 62,
+        b'_' => 63,
+        _ => return None,
+    };
+    Some(u32::from(v))
+}
+
+/// `None` for any text that [`encode`] does not produce.
+pub(crate) fn decode(text: &str) -> Option<Vec<u8>> {
+    let text = text.as_bytes();
+    if text.len() % 4 == 1 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(text.len() / 4 * 3 + 2);
+    for chunk in text.chunks(4) {
+        let mut n = 0u32;
+        for (i, &c) in chunk.iter().enumerate() {
+            n |= value(c)? << (18 - 6 * i);
+        }
+        let bytes = n.to_be_bytes();
+        // A chunk of k characters carries k - 1 bytes.
+        let len = chunk.len() - 1;
+        // The low bits of the last character that carry no data must be 0.
+        let unused = u32::MAX.checked_shr(8 + 8 * len as u32).unwrap_or(0);
+        if n & unused != 0 {
+            return None;
+        }
+        out.extend_from_slice(&bytes[1..=len]);
+    }
+    Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rfc_4648_vectors() {
+        // RFC 4648 section 10, without padding. These inputs have the same
+        // encoding in the standard and the URL-safe alphabet.
+        let cases: [(&[u8], &str); 7] = [
+            (b"", ""),
+            (b"f", "Zg"),
+            (b"fo", "Zm8"),
+            (b"foo", "Zm9v"),
+            (b"foob", "Zm9vYg"),
+            (b"fooba", "Zm9vYmE"),
+            (b"foobar", "Zm9vYmFy"),
+        ];
+        for (bytes, text) in cases {
+            assert_eq!(encode(bytes), text);
+            assert_eq!(decode(text).as_deref(), Some(bytes));
+        }
+    }
+
+    #[test]
+    fn url_safe_alphabet() {
+        assert_eq!(encode(&[0xfb, 0xff]), "-_8");
+        assert_eq!(decode("-_8"), Some(vec![0xfb, 0xff]));
+        assert_eq!(decode("+/8"), None);
+    }
+
+    #[test]
+    fn rejects_non_canonical_text() {
+        // Padding, whitespace, a lone final character.
+        assert_eq!(decode("Zg=="), None);
+        assert_eq!(decode("Zm9v "), None);
+        assert_eq!(decode("Zm9vY"), None);
+        // "Zh" decodes to the same byte as "Zg" if the unused bits are
+        // ignored.
+        assert_eq!(decode("Zh"), None);
+        assert_eq!(decode("Zm9"), None);
+        assert_eq!(decode("Zm8"), Some(b"fo".to_vec()));
+        assert_eq!(decode("é"), None);
+    }
+
+    #[test]
+    fn round_trips_every_length() {
+        for len in 0..300 {
+            let bytes: Vec<u8> = (0..len).map(|i| (i * 7 + 3) as u8).collect();
+            assert_eq!(decode(&encode(&bytes)), Some(bytes));
+        }
+    }
+}

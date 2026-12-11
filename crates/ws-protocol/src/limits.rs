@@ -47,3 +47,19 @@ pub const MAX_GRANT_LIFETIME_SECS: u64 = 3600;
 
 /// Clock skew every time check allows, in seconds: five minutes.
 pub const MAX_CLOCK_SKEW_SECS: u64 = 300;
+
+/// Longest value of the request signature header, in characters.
+pub const MAX_SIGNATURE_HEADER_LEN: usize = 8192;
+
+/// Longest HTTP method of a signed request, in bytes.
+pub const MAX_METHOD_LEN: usize = 16;
+
+/// Longest path of a signed request, in bytes, as sent.
+pub const MAX_PATH_LEN: usize = 2048;
+
+/// Longest query string of a signed request, in bytes, as sent and
+/// without the `?`.
+pub const MAX_QUERY_LEN: usize = 4096;
+
+/// Most name and value pairs in the query string of a signed request.
+pub const MAX_QUERY_PAIRS: usize = 128;

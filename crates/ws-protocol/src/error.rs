@@ -1,11 +1,12 @@
 //! The one error type of this crate.
 
 /// Everything that can go wrong when building, parsing or verifying a
-/// protocol structure or a downloaded object.
+/// protocol structure, a signed request or a downloaded object.
 ///
-/// Each variant matches one error code in the specification,
-/// `docs/protocol/storage.md`, section "Error codes". [`Error::code`]
-/// returns that code. The test vectors use the same codes.
+/// Each variant matches one error code in the specifications, section
+/// "Error codes" of `docs/protocol/storage.md` and of
+/// `docs/protocol/identity.md`. [`Error::code`] returns that code. The test
+/// vectors use the same codes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
 #[non_exhaustive]
 pub enum Error {
@@ -83,6 +84,22 @@ pub enum Error {
     #[error("hash mismatch")]
     HashMismatch,
 
+    /// An identity structure or a signed request names another account
+    /// than the one the verifier expects.
+    #[error("wrong account")]
+    WrongAccount,
+
+    /// A request carries no signature header.
+    #[error("missing signature")]
+    MissingSignature,
+
+    /// A request reuses a nonce the server has already recorded for the
+    /// same device key. This crate never returns it: replay protection
+    /// needs state, so the server's replay check returns it. It is here so
+    /// that every error code of the specification has one variant.
+    #[error("replayed")]
+    Replayed,
+
     /// Signing failed: the random source failed, or FIPS 204 rejection
     /// sampling ran past its bound.
     #[error("signing failed")]
@@ -111,6 +128,9 @@ impl Error {
             Self::UnknownSource => "unknown_source",
             Self::SizeMismatch => "size_mismatch",
             Self::HashMismatch => "hash_mismatch",
+            Self::WrongAccount => "wrong_account",
+            Self::MissingSignature => "missing_signature",
+            Self::Replayed => "replayed",
             Self::Signing => "signing_failed",
         }
     }
@@ -139,6 +159,9 @@ mod tests {
             Error::UnknownSource,
             Error::SizeMismatch,
             Error::HashMismatch,
+            Error::WrongAccount,
+            Error::MissingSignature,
+            Error::Replayed,
             Error::Signing,
         ];
         let mut codes: Vec<_> = all.iter().map(|e| e.code()).collect();

@@ -1,6 +1,6 @@
 [package]
 name = "ws-protocol"
-description = "Data formats and verification rules of the Whitespace storage protocol."
+description = "Data formats and verification rules of the Whitespace storage and identity protocols."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

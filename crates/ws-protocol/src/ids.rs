@@ -184,8 +184,14 @@ impl fmt::Debug for ProviderId {
     }
 }
 
-/// Names an account on the hub: 16 opaque bytes the hub assigns, such as a
-/// UUID.
+/// Names an account on the hub: 16 opaque bytes the hub assigns when it
+/// creates the account.
+///
+/// The hub never assigns an account id twice, also not after an account
+/// was deleted, and should draw it from a secure random source. The id does
+/// not derive from the account's root key, so it stays the same when the
+/// root key changes. Section "Account ids" of `docs/protocol/identity.md`
+/// gives the reasons.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct AccountId([u8; 16]);
 
