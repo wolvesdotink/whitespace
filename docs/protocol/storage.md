@@ -581,7 +581,7 @@ Before it accepts the first byte of an upload, a provider MUST, in this order:
 1. Verify the grant envelope by section 6.2, with the hub grant key from the directory, and the checks of section 10.2.
 2. If the transport states the length of the upload in advance, check that it equals the grant's size.
 3. If the provider holds the hub's delist list, check that the content id is not on it.
-4. Reserve the grant id. In one atomic step, the provider creates a reserved record for the grant id if no record for it exists. If a record exists, reserved or completed, it refuses the upload. The check and the creation MUST be one atomic operation, such as an insert under a unique key, so that two uploads under one grant id can never both pass.
+4. Reserve the grant id. In one atomic step, the provider reads its clock, checks again that the grant has not expired by rule 3 of section 10.2, and creates a reserved record for the grant id if no record for it exists. If the grant has expired, or a record exists, reserved or completed, it refuses the upload. The expiry check, the check for a record and the creation MUST be one atomic decision, such as an insert under a unique key in a transaction that also compares the clock with expires at. So two uploads under one grant id can never both pass, and an upload that passed step 1 and then waited cannot reserve a grant id after its record was removed.
 
 While receiving, it MUST stop and discard the upload as soon as it has received more bytes than the grant's size. It MUST NOT serve the received bytes before they are verified.
 
@@ -590,17 +590,17 @@ When the transfer ends, it MUST verify the bytes by section 5.3 against the gran
 If the bytes verify, the provider MUST take these steps in this order, and make each one durable before the next:
 
 1. Mark the record completed.
-2. Make the object servable under its content id, with the media type that the rule below gives. If it already holds the object, it discards the new bytes instead of storing them again.
+2. Make the object servable under its content id, with the media type that the rule below gives. This MUST be one atomic create-if-absent of the object together with its media type, keyed by the content id. If an object with that content id is already servable, the step changes nothing and the provider discards the new bytes. So when two uploads of the same bytes finish at the same time, exactly one of them creates the object and sets its media type, and both succeed.
 3. Report success to the uploader.
 
 A provider can crash between any two steps. On restart, before it accepts uploads, it MUST:
 
 - Delete every reserved record and any bytes received under it. No object was made servable under such a grant, so the app can retry with the same grant.
-- For every completed record whose object it does not serve yet: if it still holds the received bytes, verify them again by section 5.3 and make them servable, otherwise discard them. The record stays completed.
+- For every completed record whose object it does not serve yet: if it still holds the received bytes, verify them again by section 5.3 and make them servable with the same atomic create-if-absent as in step 2, otherwise discard them. The record stays completed.
 
 Because the record is completed before the object is servable, no grant id lets through a second upload, whatever the point of the crash. The cost: a crash after step 1 and before step 3 can lose one upload. The app got no success report, asks for a new grant and uploads again.
 
-A provider MUST keep each record until the grant's expires at plus 300 seconds have passed by its own clock. The only exception is a reserved record deleted after a failed upload or on restart, as above. Once that time has passed, section 10.2 rejects the grant as expired, so the record is no longer needed.
+A provider MUST keep each record until the grant's expires at plus 300 seconds have passed by its own clock. The only exception is a reserved record deleted after a failed upload or on restart, as above. Once that time has passed, step 4 refuses the grant as expired, so the record is no longer needed. This holds only while the clock that step 4 reads does not go back past the time at which a record was removed. A provider that cannot rule that out MUST keep records longer by the largest step back it allows.
 
 Media type. The signed object entry in a manifest or derivation is the only authority for an object's media type, see section 11. What a provider serves with an object is a hint for other software and never decides how a viewer decodes it. A provider stores one media type per content id: the media type of the grant whose upload first made the object servable. A provider MUST NOT change the stored media type of an object it holds. A later grant for the same content id with another media type is handled like any other grant: the upload succeeds, the record is completed, and the object and its stored media type stay unchanged. So every provider follows the same rule, and no grant holder can change what viewers of another manifest receive.
 
