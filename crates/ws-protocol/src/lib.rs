@@ -15,6 +15,13 @@
 //!   renditions and HLS segments, signed by the hub media key.
 //! - [`UploadGrant`]: permission for one upload to one provider, signed by
 //!   the hub grant key.
+//! - [`Lease`]: how long one provider keeps a set of objects, signed by the
+//!   hub grant key.
+//!
+//! A manifest can carry an expiry time, which makes it a story. It stops
+//! verifying at that time plus the clock skew, and so do its derivations.
+//! [`RetainedManifest`] is the one way to read an expired story, for the
+//! creator's archive and a collaboration record.
 //!
 //! The [`identity`] module adds device certificates, revocations and signed
 //! API requests, which say which keys act for which account.
@@ -68,8 +75,11 @@
 //! - Find the right key. The key directory says which keys belong to which
 //!   account, and which keys the hub uses. This crate checks only that the
 //!   envelope was signed by the key the caller passes.
-//! - Keep state. Grant and request replay protection, revocations and the
-//!   delist list need storage.
+//! - Keep state. Grant and request replay protection, revocations, the
+//!   delist list and the retain until of each stored object need storage.
+//! - Check a kept [`VerifiedManifest`] again with
+//!   [`Manifest::check_not_expired`] before each use. `verify` checks
+//!   expiry only at the time it is given.
 //! - Check downloads with [`ObjectVerifier`] or [`verify_object`], and use
 //!   no byte before the check passes.
 
@@ -82,6 +92,7 @@ mod error;
 mod grant;
 pub mod identity;
 mod ids;
+mod lease;
 pub mod limits;
 mod manifest;
 mod object;
@@ -97,5 +108,8 @@ pub use grant::{GRANT_VERSION, SignedGrant, UploadGrant, UploadGrantFields, Veri
 pub use ids::{
     AccountId, CONTENT_ID_LEN, ContentId, GrantId, HASH_BLAKE3_256, KeyId, ProviderId, UnixTime,
 };
-pub use manifest::{MANIFEST_VERSION, Manifest, SignedManifest, VerifiedManifest};
+pub use lease::{LEASE_VERSION, Lease, SignedLease, VerifiedLease};
+pub use manifest::{
+    MANIFEST_VERSION, Manifest, RetainedManifest, SignedManifest, VerifiedManifest,
+};
 pub use object::{Extension, MediaType, ObjectEntry, ObjectRole};

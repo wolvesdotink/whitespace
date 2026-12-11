@@ -1,6 +1,6 @@
 # Protocol test vectors
 
-`storage-v1.json` holds the test vectors for version 1 of the storage protocol. Section 18 of [docs/protocol/storage.md](../../../../docs/protocol/storage.md) explains the file and how an independent implementation uses it.
+`storage-v1.json` holds the test vectors for version 1 of the storage protocol. Section 19 of [docs/protocol/storage.md](../../../../docs/protocol/storage.md) explains the file and how an independent implementation uses it.
 
 `identity-v1.json` holds the test vectors for version 1 of the identity protocol. Section 17 of [docs/protocol/identity.md](../../../../docs/protocol/identity.md) explains it.
 

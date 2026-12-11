@@ -22,6 +22,9 @@ pub const DERIVATION_VERSION: u8 = 1;
 /// images, a transcoded video and its HLS playlist and segments, signed by
 /// the hub media key.
 ///
+/// A derivation has no expiry time of its own. It verifies only against a
+/// manifest that has not expired, so it ends with its manifest.
+///
 /// The creator cannot sign bytes they never saw, so the hub signs these.
 /// The signature says: the hub vouches that these objects were made from
 /// that original and that it scanned them. A viewer can check that each
@@ -195,9 +198,11 @@ impl Signed<Derivation> {
     /// [`Signed::<Manifest>::verify`](crate::SignedManifest::verify), then in
     /// this order: [`Error::ManifestMismatch`] if the derivation names
     /// another manifest, [`Error::UnknownSource`] if its source is not an
-    /// object with role [`ObjectRole::Original`] in `manifest`, and
+    /// object with role [`ObjectRole::Original`] in `manifest`,
     /// [`Error::NotYetValid`] if `created_at` is more than the allowed clock
-    /// skew after `now`.
+    /// skew after `now`, and [`Error::Expired`] if `manifest` has expired at
+    /// `now`. So a derivation never outlives its manifest, even when the
+    /// caller verified the manifest earlier.
     pub fn verify(
         &self,
         hub_media_key: &VerifyingKey,
@@ -216,6 +221,7 @@ impl Signed<Derivation> {
             return Err(Error::UnknownSource);
         }
         check_not_future(derivation.created_at, now)?;
+        manifest.contents().check_not_expired(now)?;
         Ok(Verified::new(self.clone(), derivation))
     }
 }

@@ -21,32 +21,49 @@ mod support;
 use serde_json::{Value, json};
 use support::*;
 use ws_protocol::{
-    ContentId, Derivation, Error, Extension, Manifest, MediaType, ObjectEntry, ObjectRole,
-    SignedDerivation, SignedGrant, SignedManifest, StructureType, UnixTime, UploadGrant,
-    VerifiedManifest,
-    limits::{MAX_ENVELOPE_LEN, MAX_MANIFEST_OBJECTS, MAX_PAYLOAD_LEN},
+    ContentId, Derivation, Error, Extension, Lease, Manifest, MediaType, ObjectEntry, ObjectRole,
+    SignedDerivation, SignedGrant, SignedLease, SignedManifest, StructureType, UnixTime,
+    UploadGrant, VerifiedManifest,
+    limits::{MAX_ENVELOPE_LEN, MAX_LEASE_OBJECTS, MAX_MANIFEST_OBJECTS, MAX_PAYLOAD_LEN},
 };
 
 const VECTOR_FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/vectors/storage-v1.json");
 const REGENERATE: &str = "WS_PROTOCOL_WRITE_VECTORS=1 cargo test -p ws-protocol --test vectors";
 
-/// The structure a case is verified as.
-fn structure_name(structure: StructureType) -> &'static str {
-    match structure {
-        StructureType::MediaManifest => "media-manifest",
-        StructureType::UploadGrant => "upload-grant",
-        StructureType::Derivation => "derivation",
-        _ => unreachable!("only three structure types exist"),
+/// What a case is verified as: a structure type, or a manifest verified
+/// as a retained copy, without the expiry check.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum VerifyAs {
+    Structure(StructureType),
+    RetainedManifest,
+}
+
+fn verify_as_name(verify_as: VerifyAs) -> &'static str {
+    match verify_as {
+        VerifyAs::Structure(StructureType::MediaManifest) => "media-manifest",
+        VerifyAs::Structure(StructureType::UploadGrant) => "upload-grant",
+        VerifyAs::Structure(StructureType::Derivation) => "derivation",
+        VerifyAs::Structure(StructureType::Lease) => "lease",
+        VerifyAs::RetainedManifest => "retained-media-manifest",
+        VerifyAs::Structure(_) => unreachable!("only four storage structure types exist"),
     }
 }
 
-fn structure_from_name(name: &str) -> StructureType {
+fn verify_as_from_name(name: &str) -> VerifyAs {
     match name {
-        "media-manifest" => StructureType::MediaManifest,
-        "upload-grant" => StructureType::UploadGrant,
-        "derivation" => StructureType::Derivation,
+        "media-manifest" => VerifyAs::Structure(StructureType::MediaManifest),
+        "upload-grant" => VerifyAs::Structure(StructureType::UploadGrant),
+        "derivation" => VerifyAs::Structure(StructureType::Derivation),
+        "lease" => VerifyAs::Structure(StructureType::Lease),
+        "retained-media-manifest" => VerifyAs::RetainedManifest,
         other => panic!("unknown structure {other}"),
     }
+}
+
+/// A time that may be never, as JSON: `null` for never, so that no value
+/// in the file needs more than 53 bits.
+fn time_or_never(time: Option<UnixTime>) -> Value {
+    time.map_or(Value::Null, |t| json!(t.as_secs()))
 }
 
 // JSON views of verified contents. The checker builds the same view from
@@ -73,6 +90,7 @@ fn manifest_json(m: &Manifest) -> Value {
     json!({
         "account": hex(m.account().as_bytes()),
         "created_at": m.created_at().as_secs(),
+        "expires_at": time_or_never(m.expires_at()),
         "objects": m.objects().iter().map(entry_json).collect::<Vec<_>>(),
         "extensions": extensions_json(m.extensions()),
     })
@@ -104,9 +122,21 @@ fn derivation_json(d: &Derivation) -> Value {
     })
 }
 
+fn lease_json(l: &Lease) -> Value {
+    json!({
+        "account": hex(l.account().as_bytes()),
+        "provider": hex(l.provider().as_bytes()),
+        "reference": l.reference().to_text(),
+        "issued_at": l.issued_at().as_secs(),
+        "retain_until": time_or_never(l.retain_until()),
+        "objects": l.objects().iter().map(|o| o.to_text()).collect::<Vec<_>>(),
+        "extensions": extensions_json(l.extensions()),
+    })
+}
+
 /// What verifying `envelope` gives: the contents as JSON, or the error.
 fn outcome(
-    structure: StructureType,
+    verify_as: VerifyAs,
     envelope: &[u8],
     key: &str,
     now: u64,
@@ -116,10 +146,22 @@ fn outcome(
     let vk = support::key(key);
     let vk = vk.verifying_key();
     let now = UnixTime::from_secs(now);
+    let structure = match verify_as {
+        VerifyAs::RetainedManifest => {
+            let v = SignedManifest::from_bytes(envelope)?.verify_retained(vk, now)?;
+            return Ok(json!({ "id": v.id().to_text(), "contents": manifest_json(v.contents()) }));
+        }
+        VerifyAs::Structure(structure) => structure,
+    };
     match structure {
         StructureType::MediaManifest => {
             let v = SignedManifest::from_bytes(envelope)?.verify(vk, now)?;
             Ok(json!({ "id": v.id().to_text(), "contents": manifest_json(v.contents()) }))
+        }
+        StructureType::Lease => {
+            let provider = provider_id(provider.expect("lease cases name a provider"));
+            let v = SignedLease::from_bytes(envelope)?.verify(vk, &provider, now)?;
+            Ok(json!({ "id": v.content_id().to_text(), "contents": lease_json(v.contents()) }))
         }
         StructureType::UploadGrant => {
             let provider = provider_id(provider.expect("grant cases name a provider"));
@@ -131,7 +173,7 @@ fn outcome(
             let v = SignedDerivation::from_bytes(envelope)?.verify(vk, manifest, now)?;
             Ok(json!({ "id": v.content_id().to_text(), "contents": derivation_json(v.contents()) }))
         }
-        _ => unreachable!("only three structure types exist"),
+        _ => unreachable!("only four storage structure types exist"),
     }
 }
 
@@ -146,7 +188,7 @@ fn expected_json(result: &Result<Value, Error>) -> Value {
 struct Case {
     name: &'static str,
     description: &'static str,
-    verify_as: StructureType,
+    verify_as: VerifyAs,
     envelope: Vec<u8>,
     pad_to_len: Option<usize>,
     key: &'static str,
@@ -166,18 +208,28 @@ impl Case {
         key: &'static str,
         intended: Option<Error>,
     ) -> Self {
+        let needs_provider = matches!(verify_as, StructureType::UploadGrant | StructureType::Lease);
         Self {
             name,
             description,
-            verify_as,
+            verify_as: VerifyAs::Structure(verify_as),
             envelope,
             pad_to_len: None,
             key,
             now: NOW,
-            provider: (verify_as == StructureType::UploadGrant).then_some("provider"),
+            provider: needs_provider.then_some("provider"),
             manifest: (verify_as == StructureType::Derivation).then_some("manifest-full"),
             intended,
         }
+    }
+
+    fn retained(mut self) -> Self {
+        assert_eq!(
+            self.verify_as,
+            VerifyAs::Structure(StructureType::MediaManifest)
+        );
+        self.verify_as = VerifyAs::RetainedManifest;
+        self
     }
 
     fn at(mut self, now: u64) -> Self {
@@ -297,8 +349,14 @@ const PROVIDER_ID: &str = "8445f92f605ab05902b77e75c582378ebb2e4e20ac1bd3b2eb384
 const PHOTO_ID: &str = "01b43670a52d1af24abdac5d2c3ed19ff4e62b60a618e823ad555888b1b0b91cff";
 /// Content id of the 2000-byte pattern, the original of manifest-full.
 const SOURCE_ID: &str = "015e4cc0becd359be50f72a89580a2a5e4d4473b2f9a58d4bce9106de4ed5f5341";
+/// Content id of the envelope of manifest-story.
+const MANIFEST_STORY_ID: &str =
+    "0123f8f4cdde2a534a965c58f97c820f4b497c1f770157f765257887b42a6c5fe6";
+/// Created at and expires at of manifest-story: now and 24 hours later.
+const STORY_CREATED: u64 = 1_800_000_000;
+const STORY_EXPIRES: u64 = 1_800_086_400;
 /// Content id of the envelope of manifest-full.
-const MANIFEST_FULL_ID: &str = "012431e7f31b46ced4cb88b1d1429c28835c3012c61027e7613e122d8977ccd327";
+const MANIFEST_FULL_ID: &str = "01267102702ec668c52233c0b4a4a752fb9550ff1e1eea6ca2c0815e11cd9915d7";
 /// Content ids of the 200, 300, 301 and 400-byte patterns.
 const PLAYLIST_ID: &str = "01f9c991a91ce818ab00f3bf22cef993a2f8d9ab0206f2b9efcef063bb19046966";
 const SEGMENT_1_ID: &str = "011309d44c9edaf51147844a5f38f884225acb365d7a5b4de34ef328671b5c6af5";
@@ -334,15 +392,73 @@ fn hand_entry(
     out.push(0);
 }
 
-/// The payload of manifest-minimal, by section 8.
+/// The payload of manifest-minimal, by section 8. It does not expire.
 fn hand_manifest_minimal() -> Vec<u8> {
     let mut p = vec![1];
     p.extend(unhex(ACCOUNT_HEX));
     p.extend(1_800_000_000u64.to_be_bytes());
+    p.extend([0xff; 8]);
     p.extend(1u16.to_be_bytes());
     hand_entry(&mut p, PHOTO_ID, 1000, 1, 1, &[PROVIDER_ID]);
     p.push(0);
     p
+}
+
+/// The payload of manifest-story, by section 8: the photo of
+/// manifest-minimal as a story.
+fn hand_manifest_story() -> Vec<u8> {
+    let mut p = vec![1];
+    p.extend(unhex(ACCOUNT_HEX));
+    p.extend(STORY_CREATED.to_be_bytes());
+    p.extend(STORY_EXPIRES.to_be_bytes());
+    p.extend(1u16.to_be_bytes());
+    hand_entry(&mut p, PHOTO_ID, 1000, 1, 1, &[PROVIDER_ID]);
+    p.push(0);
+    p
+}
+
+/// The payload of lease-valid, by section 10.4: the provider keeps the
+/// story's photo and its rendition until the story expires.
+fn hand_lease() -> Vec<u8> {
+    let mut p = vec![1];
+    p.extend(unhex(ACCOUNT_HEX));
+    p.extend(unhex(PROVIDER_ID));
+    p.extend(unhex(MANIFEST_STORY_ID));
+    p.extend(STORY_CREATED.to_be_bytes());
+    p.extend(STORY_EXPIRES.to_be_bytes());
+    p.extend(2u16.to_be_bytes());
+    p.extend(unhex(PHOTO_ID));
+    p.extend(unhex(RENDITION_ID));
+    p.push(0);
+    p
+}
+
+/// The rendition the hub derives from the story's photo.
+fn story_derivation(manifest_id: ContentId) -> Derivation {
+    Derivation::new(
+        manifest_id,
+        ContentId::of(&pattern(1000)),
+        UnixTime::from_secs(NOW),
+        vec![entry(
+            &pattern(400),
+            MediaType::Avif,
+            ObjectRole::Rendition,
+            &["provider"],
+        )],
+    )
+    .unwrap()
+}
+
+fn lease_for(retain_until: UnixTime) -> Lease {
+    Lease::new(
+        account(),
+        provider_id("provider"),
+        ContentId::from_text(MANIFEST_STORY_ID).unwrap(),
+        UnixTime::from_secs(NOW),
+        retain_until,
+        vec![ContentId::of(&pattern(1000)), ContentId::of(&pattern(400))],
+    )
+    .unwrap()
 }
 
 /// The payload of grant-valid, by section 10.2.
@@ -399,7 +515,7 @@ fn appended(mut bytes: Vec<u8>, tail: &[u8]) -> Vec<u8> {
 
 fn cases() -> Vec<Case> {
     use Error::*;
-    use StructureType::{Derivation as D, MediaManifest as M, UploadGrant as G};
+    use StructureType::{Derivation as D, Lease as L, MediaManifest as M, UploadGrant as G};
 
     let creator = key("creator");
     let other_creator = key("other-creator");
@@ -417,9 +533,10 @@ fn cases() -> Vec<Case> {
     let env = |payload: &[u8]| EnvelopeSpec::new(M, payload.to_vec(), &creator);
     let m = |payload: Vec<u8>| env(&payload).build();
     // Manifest payload offsets: version 0, account 1, created_at 17,
-    // count 25, first object 27. In an object: id +0, size +33, media type
-    // +41, role +43, location count +44, first location +45.
-    let o = 27;
+    // expires_at 25, count 33, first object 35. In an object: id +0, size
+    // +33, media type +41, role +43, location count +44, first location
+    // +45.
+    let o = 35;
     // The minimal payload ends with the object's and the manifest's empty
     // extension lists.
     let without_ext = minimal[..minimal.len() - 1].to_vec();
@@ -447,6 +564,42 @@ fn cases() -> Vec<Case> {
     let d = |payload: Vec<u8>| EnvelopeSpec::new(D, payload, &hub_media).build();
     // Derivation offsets: version 0, manifest 1, source 34, created_at 67,
     // count 75, first object 77, its role at 77 + 43.
+
+    let story = hand_manifest_story();
+    assert_eq!(
+        story,
+        story_manifest(now()).to_payload_bytes().unwrap(),
+        "the encoder disagrees with the hand-encoded story"
+    );
+    let story_envelope = m(story.clone());
+    let story_id = ContentId::of(&story_envelope);
+    assert_eq!(story_id.to_text(), MANIFEST_STORY_ID);
+    let story_derivation_payload = story_derivation(story_id).to_payload_bytes().unwrap();
+    // 24 hours after creation, plus the skew: the first time the story has
+    // expired.
+    let story_end = STORY_EXPIRES + 300;
+    let story_with_expiry = |expires: u64| {
+        let mut p = minimal.clone();
+        p[25..33].copy_from_slice(&expires.to_be_bytes());
+        m(p)
+    };
+
+    let lease = hand_lease();
+    assert_eq!(
+        lease,
+        lease_for(UnixTime::from_secs(STORY_EXPIRES))
+            .to_payload_bytes()
+            .unwrap(),
+        "the encoder disagrees with the hand-encoded lease"
+    );
+    let l = |payload: Vec<u8>| EnvelopeSpec::new(L, payload, &hub_grant).build();
+    // Lease offsets: version 0, account 1, provider 17, reference 49,
+    // issued_at 82, retain_until 90, count 98, first object 100.
+    let lease_short = lease_for(UnixTime::from_secs(NOW + 100))
+        .to_payload_bytes()
+        .unwrap();
+    let lease_open = lease_for(UnixTime::NEVER).to_payload_bytes().unwrap();
+    let lease_object = lease[100..133].to_vec();
 
     let mut cases = vec![
         // Valid structures.
@@ -690,7 +843,7 @@ fn cases() -> Vec<Case> {
             "manifest-no-objects",
             "Object count 0.",
             M,
-            m(appended(patch(minimal[..o].to_vec(), 25, &[0, 0]), &[0])),
+            m(appended(patch(minimal[..o].to_vec(), 33, &[0, 0]), &[0])),
             "creator",
             Some(Malformed),
         ),
@@ -700,7 +853,7 @@ fn cases() -> Vec<Case> {
             M,
             m(patch(
                 minimal.clone(),
-                25,
+                33,
                 &(MAX_MANIFEST_OBJECTS as u16 + 1).to_be_bytes(),
             )),
             "creator",
@@ -711,7 +864,7 @@ fn cases() -> Vec<Case> {
             "The same object listed twice.",
             M,
             m(appended(
-                appended(patch(minimal[..o].to_vec(), 25, &[0, 2]), &one_object),
+                appended(patch(minimal[..o].to_vec(), 33, &[0, 2]), &one_object),
                 &appended(one_object.clone(), &[0]),
             )),
             "creator",
@@ -1103,6 +1256,343 @@ fn cases() -> Vec<Case> {
             "hub-media",
             Some(OverLimit),
         ),
+        // Expiring manifests. manifest-story was created at NOW and expires
+        // 24 hours later.
+        Case::new(
+            "manifest-story",
+            "The photo of manifest-minimal as a story: expires 86400 seconds after creation, the longest lifetime allowed.",
+            M,
+            story_envelope.clone(),
+            "creator",
+            None,
+        ),
+        Case::new(
+            "manifest-story-at-latest",
+            "manifest-story checked 299 seconds after it expires.",
+            M,
+            story_envelope.clone(),
+            "creator",
+            None,
+        )
+        .at(story_end - 1),
+        Case::new(
+            "manifest-story-expired",
+            "manifest-story checked 300 seconds after it expires.",
+            M,
+            story_envelope.clone(),
+            "creator",
+            Some(Expired),
+        )
+        .at(story_end),
+        Case::new(
+            "manifest-minimal-ten-years-later",
+            "A manifest that does not expire still verifies ten years later.",
+            M,
+            m(minimal.clone()),
+            "creator",
+            None,
+        )
+        .at(NOW + 3650 * 86_400),
+        Case::new(
+            "manifest-lifetime-over-limit",
+            "Expires 86401 seconds after creation.",
+            M,
+            story_with_expiry(NOW + 86_401),
+            "creator",
+            Some(OverLimit),
+        ),
+        Case::new(
+            "manifest-expires-at-creation",
+            "expires_at equals created_at.",
+            M,
+            story_with_expiry(NOW),
+            "creator",
+            Some(Malformed),
+        ),
+        Case::new(
+            "manifest-expires-before-creation",
+            "expires_at one second before created_at.",
+            M,
+            story_with_expiry(NOW - 1),
+            "creator",
+            Some(Malformed),
+        ),
+        Case::new(
+            "manifest-expires-at-zero",
+            "expires_at 0, which does not mean never.",
+            M,
+            story_with_expiry(0),
+            "creator",
+            Some(Malformed),
+        ),
+        Case::new(
+            "retained-story-after-expiry",
+            "manifest-story verified as a retained copy ten days after it expired.",
+            M,
+            story_envelope.clone(),
+            "creator",
+            None,
+        )
+        .retained()
+        .at(STORY_EXPIRES + 10 * 86_400),
+        Case::new(
+            "retained-story-other-signer",
+            "manifest-story verified as a retained copy with another creator's key.",
+            M,
+            story_envelope.clone(),
+            "other-creator",
+            Some(WrongSigner),
+        )
+        .retained()
+        .at(story_end),
+        Case::new(
+            "retained-story-created-in-future",
+            "A story created 301 seconds after now, verified as a retained copy.",
+            M,
+            story_manifest(UnixTime::from_secs(NOW + 301))
+                .to_payload_bytes()
+                .map(m)
+                .unwrap(),
+            "creator",
+            Some(NotYetValid),
+        )
+        .retained(),
+        Case::new(
+            "derivation-of-story",
+            "A rendition derived from the photo of manifest-story.",
+            D,
+            d(story_derivation_payload.clone()),
+            "hub-media",
+            None,
+        )
+        .manifest("manifest-story"),
+        Case::new(
+            "derivation-of-story-at-latest",
+            "derivation-of-story checked 299 seconds after the story expires.",
+            D,
+            d(story_derivation_payload.clone()),
+            "hub-media",
+            None,
+        )
+        .manifest("manifest-story")
+        .at(story_end - 1),
+        Case::new(
+            "derivation-of-expired-story",
+            "derivation-of-story checked 300 seconds after the story expires, against manifest-story verified at its own now.",
+            D,
+            d(story_derivation_payload.clone()),
+            "hub-media",
+            Some(Expired),
+        )
+        .manifest("manifest-story")
+        .at(story_end),
+        // Leases. lease-valid was issued at NOW and keeps the story's
+        // objects until the story expires.
+        Case::new(
+            "lease-valid",
+            "The provider keeps the photo and rendition of manifest-story until the story expires.",
+            L,
+            l(lease.clone()),
+            "hub-grant",
+            None,
+        ),
+        Case::new(
+            "lease-without-end",
+            "The same objects kept with no end, as for a highlight.",
+            L,
+            l(lease_open.clone()),
+            "hub-grant",
+            None,
+        ),
+        Case::new(
+            "lease-at-earliest",
+            "lease-valid checked 300 seconds before issue.",
+            L,
+            l(lease.clone()),
+            "hub-grant",
+            None,
+        )
+        .at(NOW - 300),
+        Case::new(
+            "lease-not-yet-valid",
+            "lease-valid checked 301 seconds before issue.",
+            L,
+            l(lease.clone()),
+            "hub-grant",
+            Some(NotYetValid),
+        )
+        .at(NOW - 301),
+        Case::new(
+            "lease-delivery-at-latest",
+            "lease-without-end checked 3899 seconds after issue.",
+            L,
+            l(lease_open.clone()),
+            "hub-grant",
+            None,
+        )
+        .at(NOW + 3600 + 299),
+        Case::new(
+            "lease-delivered-late",
+            "lease-without-end checked 3900 seconds after issue.",
+            L,
+            l(lease_open.clone()),
+            "hub-grant",
+            Some(Expired),
+        )
+        .at(NOW + 3600 + 300),
+        Case::new(
+            "lease-short-at-latest",
+            "A lease that keeps the objects for 100 seconds, checked 399 seconds after issue.",
+            L,
+            l(lease_short.clone()),
+            "hub-grant",
+            None,
+        )
+        .at(NOW + 399),
+        Case::new(
+            "lease-ended",
+            "The same lease checked 400 seconds after issue, inside the delivery window.",
+            L,
+            l(lease_short.clone()),
+            "hub-grant",
+            Some(Expired),
+        )
+        .at(NOW + 400),
+        Case::new(
+            "lease-for-other-provider",
+            "lease-valid presented to another provider.",
+            L,
+            l(lease.clone()),
+            "hub-grant",
+            Some(WrongProvider),
+        )
+        .provider("other-provider"),
+        Case::new(
+            "lease-signed-by-media-key",
+            "A lease signed by the hub media key, verified with the grant key.",
+            L,
+            EnvelopeSpec::new(L, lease.clone(), &hub_media).build(),
+            "hub-grant",
+            Some(WrongSigner),
+        ),
+        Case::new(
+            "lease-verified-as-grant",
+            "lease-valid, verified as an upload grant.",
+            G,
+            l(lease.clone()),
+            "hub-grant",
+            Some(WrongStructureType),
+        ),
+        Case::new(
+            "grant-verified-as-lease",
+            "grant-valid, verified as a lease.",
+            L,
+            g(grant.clone()),
+            "hub-grant",
+            Some(WrongStructureType),
+        ),
+        Case::new(
+            "lease-type-byte-set-to-grant",
+            "lease-valid with its type byte changed to 2 after signing, verified as a grant.",
+            G,
+            patch(l(lease.clone()), 5, &[2]),
+            "hub-grant",
+            Some(BadSignature),
+        ),
+        Case::new(
+            "lease-signed-with-grant-context",
+            "A lease signed with the upload grant context string.",
+            L,
+            {
+                let mut s = EnvelopeSpec::new(L, lease.clone(), &hub_grant);
+                s.context = G.context();
+                s.build()
+            },
+            "hub-grant",
+            Some(BadSignature),
+        ),
+        Case::new(
+            "lease-version-2",
+            "Lease payload version 2.",
+            L,
+            l(patch(lease.clone(), 0, &[2])),
+            "hub-grant",
+            Some(UnknownVersion),
+        ),
+        Case::new(
+            "lease-reference-unknown-hash-algorithm",
+            "The reference starts with algorithm byte 0x02.",
+            L,
+            l(patch(lease.clone(), 49, &[2])),
+            "hub-grant",
+            Some(UnsupportedAlgorithm),
+        ),
+        Case::new(
+            "lease-retain-until-at-issue",
+            "retain_until equals issued_at.",
+            L,
+            l(patch(lease.clone(), 90, &NOW.to_be_bytes())),
+            "hub-grant",
+            Some(Malformed),
+        ),
+        Case::new(
+            "lease-no-objects",
+            "Object count 0.",
+            L,
+            l(appended(patch(lease[..100].to_vec(), 98, &[0, 0]), &[0])),
+            "hub-grant",
+            Some(Malformed),
+        ),
+        Case::new(
+            "lease-too-many-objects",
+            "Object count 2049, one above the maximum.",
+            L,
+            l(patch(
+                lease.clone(),
+                98,
+                &(MAX_LEASE_OBJECTS as u16 + 1).to_be_bytes(),
+            )),
+            "hub-grant",
+            Some(OverLimit),
+        ),
+        Case::new(
+            "lease-object-unknown-hash-algorithm",
+            "The first object starts with algorithm byte 0x02.",
+            L,
+            l(patch(lease.clone(), 100, &[2])),
+            "hub-grant",
+            Some(UnsupportedAlgorithm),
+        ),
+        Case::new(
+            "lease-duplicate-object",
+            "The photo listed twice.",
+            L,
+            l(appended(
+                appended(lease[..100].to_vec(), &lease_object),
+                &appended(lease_object.clone(), &[0]),
+            )),
+            "hub-grant",
+            Some(Malformed),
+        ),
+        Case::new(
+            "lease-trailing-byte",
+            "One byte after the extension list.",
+            L,
+            l(appended(lease.clone(), &[0])),
+            "hub-grant",
+            Some(Malformed),
+        ),
+        Case::new(
+            "lease-critical-extension",
+            "An extension of even type 4, which no version 1 parser knows.",
+            L,
+            l(appended(
+                lease[..lease.len() - 1].to_vec(),
+                &[1, 0, 4, 0, 0],
+            )),
+            "hub-grant",
+            Some(UnknownCriticalExtension),
+        ),
     ];
     // Keeps the list in one place and catches a typo in a name.
     cases.sort_by_key(|c| c.name);
@@ -1187,7 +1677,7 @@ fn object_vectors() -> Vec<Value> {
 }
 
 fn verified_manifests(cases: &[Case]) -> Vec<(&'static str, VerifiedManifest)> {
-    ["manifest-minimal", "manifest-full"]
+    ["manifest-minimal", "manifest-full", "manifest-story"]
         .into_iter()
         .map(|name| {
             let case = cases
@@ -1236,7 +1726,7 @@ fn generate() -> String {
         let mut value = json!({
             "name": case.name,
             "description": case.description,
-            "verify_as": structure_name(case.verify_as),
+            "verify_as": verify_as_name(case.verify_as),
             "envelope": hex(&case.envelope),
             "key": case.key,
             "now": case.now,
@@ -1374,7 +1864,7 @@ fn committed_vectors_pass() {
     for case in envelopes {
         let manifest = case["manifest"].as_str().map(manifest_named);
         let result = outcome(
-            structure_from_name(case["verify_as"].as_str().unwrap()),
+            verify_as_from_name(case["verify_as"].as_str().unwrap()),
             &input(case),
             case["key"].as_str().unwrap(),
             case["now"].as_u64().unwrap(),
@@ -1483,4 +1973,38 @@ fn hand_encoded_payloads_verify_to_literal_fields() {
         assert_entry(entry, id, size, media_type, role);
     }
     assert!(d.extensions().is_empty());
+
+    let envelope = EnvelopeSpec::new(
+        StructureType::MediaManifest,
+        hand_manifest_story(),
+        &creator,
+    )
+    .build();
+    assert_eq!(ContentId::of(&envelope).to_text(), MANIFEST_STORY_ID);
+    let story = SignedManifest::from_bytes(&envelope)
+        .unwrap()
+        .verify(creator.verifying_key(), now())
+        .unwrap();
+    let m = story.contents();
+    assert_eq!(hex(m.account().as_bytes()), ACCOUNT_HEX);
+    assert_eq!(m.created_at().as_secs(), STORY_CREATED);
+    assert_eq!(m.expires_at(), Some(UnixTime::from_secs(STORY_EXPIRES)));
+    assert_eq!(m.objects().len(), 1);
+    assert_entry(&m.objects()[0], PHOTO_ID, 1000, 1, 1);
+    assert!(m.extensions().is_empty());
+
+    let envelope = EnvelopeSpec::new(StructureType::Lease, hand_lease(), &hub_grant).build();
+    let lease = SignedLease::from_bytes(&envelope)
+        .unwrap()
+        .verify(hub_grant.verifying_key(), &provider_id("provider"), now())
+        .unwrap();
+    let l = lease.contents();
+    assert_eq!(hex(l.account().as_bytes()), ACCOUNT_HEX);
+    assert_eq!(hex(l.provider().as_bytes()), PROVIDER_ID);
+    assert_eq!(l.reference().to_text(), MANIFEST_STORY_ID);
+    assert_eq!(l.issued_at().as_secs(), STORY_CREATED);
+    assert_eq!(l.retain_until(), Some(UnixTime::from_secs(STORY_EXPIRES)));
+    let objects: Vec<String> = l.objects().iter().map(ContentId::to_text).collect();
+    assert_eq!(objects, [PHOTO_ID, RENDITION_ID]);
+    assert!(l.extensions().is_empty());
 }
