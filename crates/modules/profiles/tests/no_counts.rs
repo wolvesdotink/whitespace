@@ -238,8 +238,8 @@ fn scan(source: &str) -> Scan {
                 }
                 i += 1;
             }
-            out.literals
-                .push((line, chars[start..i.min(chars.len())].iter().collect()));
+            let written: String = chars[start..i.min(chars.len())].iter().collect();
+            out.literals.push((line, unescape(&written)));
             i += 1;
         } else if c == '\'' && (at(i + 2) == '\'' || at(i + 1) == '\\') {
             // A character literal. A lifetime has no closing quote.
@@ -259,6 +259,52 @@ fn scan(source: &str) -> Scan {
             out.identifiers.push(chars[start..i].iter().collect());
         } else {
             i += 1;
+        }
+    }
+    out
+}
+
+/// The text of an ordinary Rust string literal as the program holds it:
+/// with its escapes decoded. SQL is scanned as Postgres gets it, so `\n`
+/// in the source is a line break, which ends a `--` comment, and `\"` is
+/// a quote. A raw string has no escapes and does not pass through here.
+fn unescape(written: &str) -> String {
+    let mut out = String::new();
+    let mut chars = written.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('n') => out.push('\n'),
+            Some('r') => out.push('\r'),
+            Some('t') => out.push('\t'),
+            Some('0') => out.push('\0'),
+            Some('x') => {
+                let hex: String = chars.by_ref().take(2).collect();
+                out.extend(u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32));
+            }
+            Some('u') => {
+                // `\u{...}`: the closing brace is read and dropped.
+                let hex: String = chars
+                    .by_ref()
+                    .skip_while(|&c| c == '{')
+                    .take_while(|&c| c != '}')
+                    .filter(|&c| c != '_')
+                    .collect();
+                out.extend(u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32));
+            }
+            // A backslash at the end of a line joins the next line and
+            // drops the white space it starts with.
+            Some('\n') => {
+                while chars.peek().is_some_and(|c| c.is_whitespace()) {
+                    chars.next();
+                }
+            }
+            // `\\`, `\"` and `\'`.
+            Some(other) => out.push(other),
+            None => {}
         }
     }
     out
@@ -453,6 +499,11 @@ fn the_sql_scan_finds_count_aggregates_and_aliases() {
         let n = "SELECT x FROM t -- follower_count, count(*)";
         let o = "SELECT x /* views /* nested */ count(*) */ FROM t";
         let p = "SELECT x FROM t WHERE c = 'it''s' AND d = 'views'";
+        let q = "SELECT 1 -- annotation\n, count(*) FROM t";
+        let r = "SELECT \"follower_count\" FROM t";
+        let s = "SELECT 1 -- a comment \
+                 that goes on, count(*) FROM t";
+        let t = "SELECT 1 -- annotation\u{a}, count(*) FROM t -- \x0a, likes";
         // counts in comments are not SQL: count(*)
     "##;
     let found: Vec<(usize, String)> = count_findings(source)
@@ -475,6 +526,10 @@ fn the_sql_scan_finds_count_aggregates_and_aliases() {
             (13, "name tally".to_owned()),
             (13, "name counter_part".to_owned()),
             (14, "name Follower Count".to_owned()),
+            (19, "count(".to_owned()),
+            (20, "name follower_count".to_owned()),
+            (23, "count(".to_owned()),
+            (23, "name likes".to_owned()),
         ]
     );
 }
