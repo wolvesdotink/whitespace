@@ -1,0 +1,67 @@
+//! Accepting leases, sections 10.4 and 10.5.
+
+use ws_protocol::{LeaseAcknowledgement, SignedLease, StructureType, UnixTime};
+
+use super::Provider;
+use crate::hooks::hook;
+use crate::state::LeaseOutcome;
+use crate::{KeySource, ProviderError, StateStore, StorageBackend, SystemClock};
+
+impl<B, S, K, C> Provider<B, S, K, C>
+where
+    B: StorageBackend,
+    S: StateStore,
+    K: KeySource,
+    C: SystemClock,
+{
+    /// Accepts a lease and returns the acknowledgement to send, section
+    /// 10.4 "Accepting a lease".
+    ///
+    /// 1. Verifies the lease envelope by section 6.2 with the hub grant
+    ///    key, and checks 1 to 4 of section 10.4, at the provider clock.
+    /// 2. In one atomic step: takes the locks of every listed content id in
+    ///    ascending order, reads the provider clock, checks the lease again
+    ///    by checks 3 and 4, raises each retain until to the lease's, and
+    ///    decides each state. The step is durable when it returns.
+    /// 3. Returns the acknowledgement of section 10.5 with those states.
+    ///    Encode it with [`LeaseAcknowledgement::to_bytes`].
+    ///
+    /// # Errors
+    ///
+    /// - [`ProviderError::NotRecovered`] before [`recover`](Self::recover).
+    /// - [`Refusal::Protocol`](crate::Refusal::Protocol) with the code of
+    ///   the failed check of sections 6.2 and 10.4, including `expired` if
+    ///   check 3 or 4 fails at step 2.
+    /// - [`ProviderError::Storage`] if the state store fails.
+    pub async fn accept_lease(
+        &self,
+        lease_envelope: &[u8],
+    ) -> Result<LeaseAcknowledgement, ProviderError> {
+        self.check_recovered()?;
+        let signed = SignedLease::from_bytes(lease_envelope)?;
+        let clock = self.provider_clock().await?;
+        let key =
+            self.inner
+                .keys
+                .hub_grant_key(&signed.signer_key_id(), StructureType::Lease, clock);
+        let lease = signed.verify(&key, &self.inner.id, clock)?;
+        hook!(self.inner.hooks, LeaseVerified);
+
+        let contents = lease.contents();
+        let retain_until = contents.retain_until().unwrap_or(UnixTime::NEVER);
+        let outcome = self
+            .inner
+            .state
+            .accept_lease(
+                contents.objects(),
+                contents.issued_at(),
+                retain_until,
+                self.system_now(),
+            )
+            .await?;
+        match outcome {
+            LeaseOutcome::Accepted(states) => Ok(LeaseAcknowledgement::new(&lease, states)?),
+            LeaseOutcome::Expired => Err(ws_protocol::Error::Expired.into()),
+        }
+    }
+}

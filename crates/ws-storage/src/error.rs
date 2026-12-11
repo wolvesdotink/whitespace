@@ -1,0 +1,139 @@
+//! Errors: protocol refusals apart from storage failures.
+
+use crate::GenerationId;
+
+/// Why a provider refused a request. The request broke a rule of the
+/// protocol, or asked for something the provider does not have. Sending
+/// the same request again gives the same answer, unless time or state
+/// changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum Refusal {
+    /// A check of `docs/protocol/storage.md` failed, with the error code of
+    /// its section 18. For example `wrong_provider` for a grant of another
+    /// provider, `expired` for a grant whose completion deadline passed
+    /// (section 10.3) and `size_mismatch` or `hash_mismatch` for uploaded
+    /// bytes (section 5.3).
+    #[error("{0}")]
+    Protocol(ws_protocol::Error),
+    /// The grant id already has a record, reserved or completed, so this
+    /// upload cannot reserve it (section 10.3, step 4).
+    #[error("grant already used")]
+    GrantInUse,
+    /// The reserved record of this upload no longer exists or holds
+    /// another upload id when the upload completes (section 10.3, step 1).
+    #[error("reservation lost")]
+    ReservationLost,
+    /// The content id is on the provider's delist list (section 16).
+    #[error("delisted")]
+    Delisted,
+    /// The provider does not serve this content id: it never had it, the
+    /// object is no longer live, or its bytes are not attached yet
+    /// (section 11).
+    #[error("not found")]
+    NotFound,
+    /// The requested byte range is empty or reaches past the end of the
+    /// object.
+    #[error("range not satisfiable")]
+    RangeNotSatisfiable,
+}
+
+impl Refusal {
+    /// A stable code for the refusal. For [`Refusal::Protocol`] it is the
+    /// code from section 18 of the specification. The other codes are not
+    /// in the specification yet; the HTTP API document will fix them.
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::Protocol(error) => error.code(),
+            Self::GrantInUse => "grant_in_use",
+            Self::ReservationLost => "reservation_lost",
+            Self::Delisted => "delisted",
+            Self::NotFound => "not_found",
+            Self::RangeNotSatisfiable => "range_not_satisfiable",
+        }
+    }
+}
+
+impl From<ws_protocol::Error> for Refusal {
+    fn from(error: ws_protocol::Error) -> Self {
+        Self::Protocol(error)
+    }
+}
+
+/// A failure of the provider's own storage: the disk, the database or the
+/// operating system. The request may succeed when sent again.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum StorageError {
+    /// A filesystem operation failed.
+    #[error("{what}: {source}")]
+    Io {
+        /// What the backend was doing.
+        what: &'static str,
+        /// The error from the operating system.
+        #[source]
+        source: std::io::Error,
+    },
+    /// The backend has no bytes for this generation.
+    #[error("generation {0} has no bytes")]
+    MissingGeneration(GenerationId),
+    /// A database query failed.
+    #[error("database: {0}")]
+    Database(#[from] sqlx::Error),
+    /// The schema migrations failed.
+    #[error("migration: {0}")]
+    Migration(#[from] ws_core::Error),
+    /// Stored state breaks an invariant, for example a content id of the
+    /// wrong length in the database.
+    #[error("corrupt state: {0}")]
+    Corrupt(&'static str),
+    /// The operating system random source failed.
+    #[error("random source failed")]
+    Randomness,
+    /// A blocking task panicked or was cancelled.
+    #[error("background task failed")]
+    Task,
+    /// A test hook stopped the operation here, as a crash would.
+    #[cfg(feature = "test-hooks")]
+    #[error("simulated crash")]
+    Crashed,
+}
+
+impl StorageError {
+    pub(crate) fn io(what: &'static str) -> impl FnOnce(std::io::Error) -> Self {
+        move |source| Self::Io { what, source }
+    }
+}
+
+/// Everything a [`Provider`](crate::Provider) operation can return as an
+/// error.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum ProviderError {
+    /// The request was refused under the protocol.
+    #[error("refused: {0}")]
+    Refused(#[from] Refusal),
+    /// The provider's storage failed.
+    #[error("storage: {0}")]
+    Storage(#[from] StorageError),
+    /// [`Provider::recover`](crate::Provider::recover) has not run yet.
+    /// Section 10.3 requires restart recovery before the first upload.
+    #[error("restart recovery has not run")]
+    NotRecovered,
+}
+
+impl ProviderError {
+    /// The refusal, if this is one.
+    pub fn refusal(&self) -> Option<Refusal> {
+        match self {
+            Self::Refused(refusal) => Some(*refusal),
+            _ => None,
+        }
+    }
+}
+
+impl From<ws_protocol::Error> for ProviderError {
+    fn from(error: ws_protocol::Error) -> Self {
+        Self::Refused(Refusal::Protocol(error))
+    }
+}

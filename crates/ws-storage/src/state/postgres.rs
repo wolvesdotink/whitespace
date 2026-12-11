@@ -1,0 +1,849 @@
+//! The state store on Postgres.
+//!
+//! # Transactions and locks
+//!
+//! Every transaction starts with `SET TRANSACTION ISOLATION LEVEL READ
+//! COMMITTED` and `SET LOCAL synchronous_commit TO on`, whatever the
+//! server or pool defaults are. Read committed is the level the lock rule
+//! of section 10.3 needs: each statement sees what other transactions
+//! committed before it started, so a statement that runs after a lock was
+//! granted sees every change the previous holder of the lock made,
+//! including its provider clock reading. Synchronous commit makes each
+//! step durable before it returns, as section 10.3 requires before the
+//! next step.
+//!
+//! The locks are row locks:
+//!
+//! - The grant id lock is the row of `grant_records`. Step 4 takes it by
+//!   inserting the row; a concurrent insert of the same grant id waits
+//!   for the first transaction to end.
+//! - The content id lock is the row of `objects`. A step that may create
+//!   a retain until inserts the row if it is missing and then locks it
+//!   with `SELECT ... FOR UPDATE`. A step that only removes locks the
+//!   existing row.
+//!
+//! The provider clock row is read after the locks, in every step. The
+//! clock row is the last row any transaction locks, and content id locks
+//! are taken in ascending order, so the locks cannot deadlock.
+
+use sqlx::{PgPool, Postgres, Transaction};
+use ws_core::Migration;
+use ws_protocol::limits::{MAX_CLOCK_SKEW_SECS, MAX_LEASE_DELIVERY_SECS};
+use ws_protocol::{ContentId, GrantId, MediaType, ObjectState, UnixTime};
+
+#[cfg(feature = "test-hooks")]
+use crate::hooks::Hooks;
+use crate::hooks::hook;
+use crate::rules;
+use crate::state::{
+    CompleteOutcome, Decision, LeaseOutcome, RemovalOutcome, Reservation, ReserveOutcome,
+    ServableOutcome, Served, StagedObject, StateStore,
+};
+use crate::{GenerationId, StorageError, UploadId};
+
+/// The schema that holds the provider's tables.
+pub const SCHEMA: &str = "storage";
+
+/// The migrations of the `storage` schema, in order.
+pub const MIGRATIONS: &[Migration] = &[Migration::new(
+    1,
+    "provider_state",
+    include_str!("../../migrations/0001_provider_state.sql"),
+)];
+
+/// A [`StateStore`] in the `storage` schema of a Postgres database.
+///
+/// Several processes of one provider can share one database: the locks
+/// and the provider clock live in the database.
+#[derive(Debug, Clone)]
+pub struct PgStateStore {
+    pool: PgPool,
+    #[cfg(feature = "test-hooks")]
+    hooks: Hooks,
+}
+
+impl PgStateStore {
+    /// A store on `pool`. Call [`migrate`](Self::migrate) once before
+    /// first use.
+    pub fn new(pool: PgPool) -> Self {
+        Self {
+            pool,
+            #[cfg(feature = "test-hooks")]
+            hooks: Hooks::new(),
+        }
+    }
+
+    /// Uses `hooks` to pause or stop steps inside their transactions.
+    #[cfg(feature = "test-hooks")]
+    #[must_use]
+    pub fn with_hooks(mut self, hooks: Hooks) -> Self {
+        self.hooks = hooks;
+        self
+    }
+
+    /// Applies the migrations of the `storage` schema with the workspace's
+    /// migration runner.
+    ///
+    /// # Errors
+    ///
+    /// [`StorageError::Migration`] if a migration fails.
+    pub async fn migrate(&self) -> Result<(), StorageError> {
+        ws_core::migrate(&self.pool, SCHEMA, MIGRATIONS).await?;
+        Ok(())
+    }
+
+    /// The pool, for tests and operational queries.
+    pub fn pool(&self) -> &PgPool {
+        &self.pool
+    }
+
+    async fn begin(&self) -> Result<Transaction<'static, Postgres>, StorageError> {
+        let mut tx = self.pool.begin().await?;
+        sqlx::raw_sql(
+            "SET TRANSACTION ISOLATION LEVEL READ COMMITTED; SET LOCAL synchronous_commit TO on",
+        )
+        .execute(&mut *tx)
+        .await?;
+        Ok(tx)
+    }
+}
+
+/// The row of a content id, locked.
+#[derive(Debug, Clone, Copy)]
+struct ObjectRow {
+    /// `None` if this transaction created the row as a lock and it has no
+    /// retain until yet.
+    retain_until: Option<UnixTime>,
+    attached: Option<Served>,
+}
+
+type ObjectTuple = (i64, Option<Vec<u8>>, Option<i64>, Option<i32>);
+
+fn object_row(tuple: ObjectTuple) -> Result<ObjectRow, StorageError> {
+    let (retain_until, generation, size, media_type) = tuple;
+    let attached = match (generation, size, media_type) {
+        (Some(generation), Some(size), Some(media_type)) => Some(Served {
+            generation: GenerationId::from_slice(&generation)?,
+            size: decode_size(size)?,
+            media_type: decode_media_type(media_type)?,
+        }),
+        (None, None, None) => None,
+        _ => return Err(StorageError::Corrupt("partly attached object")),
+    };
+    Ok(ObjectRow {
+        retain_until: Some(decode_time(retain_until)),
+        attached,
+    })
+}
+
+/// Takes the content id lock. With `create`, inserts the row first if it
+/// is missing; the second value says whether this transaction inserted
+/// it. The caller must give an inserted row a retain until or delete it
+/// before it commits.
+async fn lock_object(
+    tx: &mut Transaction<'static, Postgres>,
+    content_id: ContentId,
+    create: bool,
+) -> Result<Option<(ObjectRow, bool)>, StorageError> {
+    let key = content_id.to_bytes().to_vec();
+    loop {
+        if create {
+            let inserted: Option<bool> = sqlx::query_scalar(
+                "INSERT INTO storage.objects (content_id, retain_until) VALUES ($1, $2) \
+                 ON CONFLICT (content_id) DO NOTHING RETURNING true",
+            )
+            .bind(&key)
+            .bind(encode_time(UnixTime::from_secs(0)))
+            .fetch_optional(&mut **tx)
+            .await?;
+            if inserted.is_some() {
+                let row = ObjectRow {
+                    retain_until: None,
+                    attached: None,
+                };
+                return Ok(Some((row, true)));
+            }
+        }
+        let row: Option<ObjectTuple> = sqlx::query_as(
+            "SELECT retain_until, generation, size, media_type FROM storage.objects \
+             WHERE content_id = $1 FOR UPDATE",
+        )
+        .bind(&key)
+        .fetch_optional(&mut **tx)
+        .await?;
+        match row {
+            Some(tuple) => return Ok(Some((object_row(tuple)?, false))),
+            // A deletion removed the row between the insert and the lock.
+            // Insert it again.
+            None if create => continue,
+            None => return Ok(None),
+        }
+    }
+}
+
+/// Reads the provider clock inside a transaction that already holds its
+/// locks, and stores the reading in the same transaction.
+async fn read_clock(
+    tx: &mut Transaction<'static, Postgres>,
+    system: UnixTime,
+) -> Result<UnixTime, StorageError> {
+    let stored: i64 = sqlx::query_scalar("SELECT value FROM storage.provider_clock")
+        .fetch_one(&mut **tx)
+        .await?;
+    let stored = decode_time(stored);
+    if system <= stored {
+        // The reading equals the stored value, which is durable already.
+        return Ok(stored);
+    }
+    let value: i64 = sqlx::query_scalar(
+        "UPDATE storage.provider_clock SET value = GREATEST(value, $1) RETURNING value",
+    )
+    .bind(encode_time(system))
+    .fetch_one(&mut **tx)
+    .await?;
+    Ok(decode_time(value))
+}
+
+async fn delete_object_row(
+    tx: &mut Transaction<'static, Postgres>,
+    content_id: ContentId,
+) -> Result<(), StorageError> {
+    sqlx::query("DELETE FROM storage.objects WHERE content_id = $1")
+        .bind(content_id.to_bytes().to_vec())
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
+
+async fn list_for_deletion(
+    tx: &mut Transaction<'static, Postgres>,
+    generation: GenerationId,
+) -> Result<(), StorageError> {
+    sqlx::query(
+        "INSERT INTO storage.generations_to_delete (generation) VALUES ($1) \
+         ON CONFLICT (generation) DO NOTHING",
+    )
+    .bind(generation.as_bytes().to_vec())
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+async fn delisted_in(
+    tx: &mut Transaction<'static, Postgres>,
+    content_id: ContentId,
+) -> Result<bool, StorageError> {
+    Ok(
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM storage.delisted WHERE content_id = $1)")
+            .bind(content_id.to_bytes().to_vec())
+            .fetch_one(&mut **tx)
+            .await?,
+    )
+}
+
+impl StateStore for PgStateStore {
+    async fn clock(&self, system: UnixTime) -> Result<UnixTime, StorageError> {
+        let mut tx = self.begin().await?;
+        let clock = read_clock(&mut tx, system).await?;
+        tx.commit().await?;
+        Ok(clock)
+    }
+
+    async fn reserve(
+        &self,
+        reservation: &Reservation,
+        system: UnixTime,
+    ) -> Result<ReserveOutcome, StorageError> {
+        let mut tx = self.begin().await?;
+        let grant_id = reservation.grant_id.as_bytes().to_vec();
+        // Inserting the row takes the grant id lock. If another
+        // transaction holds it, this waits until that one ends.
+        let inserted: Option<bool> = sqlx::query_scalar(
+            "INSERT INTO storage.grant_records \
+             (grant_id, state, grant_expires_at, upload_id, generation) \
+             VALUES ($1, 'reserved', $2, $3, $4) \
+             ON CONFLICT (grant_id) DO NOTHING RETURNING true",
+        )
+        .bind(&grant_id)
+        .bind(encode_time(reservation.grant_expires_at))
+        .bind(reservation.upload_id.as_bytes().to_vec())
+        .bind(reservation.generation.as_bytes().to_vec())
+        .fetch_optional(&mut *tx)
+        .await?;
+        if inserted.is_none() {
+            tx.commit().await?;
+            return Ok(ReserveOutcome::InUse);
+        }
+        hook!(self.hooks, ReserveLocked);
+        let clock = read_clock(&mut tx, system).await?;
+        if !rules::before_deadline(reservation.grant_expires_at, clock) {
+            // Keep the clock reading the refusal acted on, drop the record.
+            sqlx::query("DELETE FROM storage.grant_records WHERE grant_id = $1")
+                .bind(&grant_id)
+                .execute(&mut *tx)
+                .await?;
+            tx.commit().await?;
+            return Ok(ReserveOutcome::Expired);
+        }
+        tx.commit().await?;
+        Ok(ReserveOutcome::Reserved)
+    }
+
+    async fn release_reservation(
+        &self,
+        grant_id: GrantId,
+        upload_id: UploadId,
+    ) -> Result<bool, StorageError> {
+        let mut tx = self.begin().await?;
+        let deleted: Option<bool> = sqlx::query_scalar(
+            "DELETE FROM storage.grant_records \
+             WHERE grant_id = $1 AND state = 'reserved' AND upload_id = $2 RETURNING true",
+        )
+        .bind(grant_id.as_bytes().to_vec())
+        .bind(upload_id.as_bytes().to_vec())
+        .fetch_optional(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(deleted.is_some())
+    }
+
+    async fn complete_reservation(
+        &self,
+        staged: &StagedObject,
+        upload_id: UploadId,
+        system: UnixTime,
+    ) -> Result<CompleteOutcome, StorageError> {
+        let mut tx = self.begin().await?;
+        let grant_id = staged.grant_id.as_bytes().to_vec();
+        let row: Option<(String, Vec<u8>, Vec<u8>)> = sqlx::query_as(
+            "SELECT state, upload_id, generation FROM storage.grant_records \
+             WHERE grant_id = $1 FOR UPDATE",
+        )
+        .bind(&grant_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        hook!(self.hooks, CompleteLocked);
+        let clock = read_clock(&mut tx, system).await?;
+        if !rules::before_deadline(staged.grant_expires_at, clock) {
+            tx.commit().await?;
+            return Ok(CompleteOutcome::DeadlinePassed);
+        }
+        let holds_ours = row.is_some_and(|(state, held, generation)| {
+            state == "reserved"
+                && held == upload_id.as_bytes()
+                && generation == staged.generation.as_bytes()
+        });
+        if !holds_ours {
+            tx.commit().await?;
+            return Ok(CompleteOutcome::NoReservation);
+        }
+        sqlx::query(
+            "UPDATE storage.grant_records \
+             SET state = 'completed', content_id = $2, size = $3, media_type = $4, pending = true \
+             WHERE grant_id = $1",
+        )
+        .bind(&grant_id)
+        .bind(staged.content_id.to_bytes().to_vec())
+        .bind(encode_size(staged.size)?)
+        .bind(i32::from(staged.media_type.code()))
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(CompleteOutcome::Completed)
+    }
+
+    async fn make_servable(
+        &self,
+        staged: &StagedObject,
+        system: UnixTime,
+    ) -> Result<ServableOutcome, StorageError> {
+        let mut tx = self.begin().await?;
+        let Some((row, inserted)) = lock_object(&mut tx, staged.content_id, true).await? else {
+            return Err(StorageError::Corrupt("content id lock not taken"));
+        };
+        hook!(self.hooks, ServableLocked);
+        let clock = read_clock(&mut tx, system).await?;
+
+        let listed: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM storage.generations_to_delete WHERE generation = $1)",
+        )
+        .bind(staged.generation.as_bytes().to_vec())
+        .fetch_one(&mut *tx)
+        .await?;
+        let refusal = if listed {
+            Some(ServableOutcome::Discarded)
+        } else if !rules::before_deadline(staged.grant_expires_at, clock) {
+            Some(ServableOutcome::DeadlinePassed)
+        } else if delisted_in(&mut tx, staged.content_id).await? {
+            Some(ServableOutcome::Delisted)
+        } else {
+            None
+        };
+        if let Some(outcome) = refusal {
+            // Attach nothing and change no retain until.
+            if inserted {
+                delete_object_row(&mut tx, staged.content_id).await?;
+            }
+            if outcome != ServableOutcome::Discarded {
+                list_for_deletion(&mut tx, staged.generation).await?;
+            }
+            tx.commit().await?;
+            return Ok(outcome);
+        }
+
+        let retain_until = rules::raise(row.retain_until, rules::upload_hold_end(clock));
+        let key = staged.content_id.to_bytes().to_vec();
+        let outcome = match row.attached {
+            None => {
+                sqlx::query(
+                    "UPDATE storage.objects \
+                     SET retain_until = $2, generation = $3, size = $4, media_type = $5 \
+                     WHERE content_id = $1",
+                )
+                .bind(&key)
+                .bind(encode_time(retain_until))
+                .bind(staged.generation.as_bytes().to_vec())
+                .bind(encode_size(staged.size)?)
+                .bind(i32::from(staged.media_type.code()))
+                .execute(&mut *tx)
+                .await?;
+                ServableOutcome::Attached
+            }
+            Some(attached) => {
+                sqlx::query("UPDATE storage.objects SET retain_until = $2 WHERE content_id = $1")
+                    .bind(&key)
+                    .bind(encode_time(retain_until))
+                    .execute(&mut *tx)
+                    .await?;
+                if attached.generation == staged.generation {
+                    ServableOutcome::AttachedBefore
+                } else {
+                    list_for_deletion(&mut tx, staged.generation).await?;
+                    ServableOutcome::AlreadyAttached
+                }
+            }
+        };
+        tx.commit().await?;
+        Ok(outcome)
+    }
+
+    async fn settle_record(
+        &self,
+        grant_id: GrantId,
+        generation: GenerationId,
+    ) -> Result<(), StorageError> {
+        let mut tx = self.begin().await?;
+        sqlx::query(
+            "UPDATE storage.grant_records SET pending = false \
+             WHERE grant_id = $1 AND generation = $2 AND state = 'completed'",
+        )
+        .bind(grant_id.as_bytes().to_vec())
+        .bind(generation.as_bytes().to_vec())
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    async fn take_reserved_records(&self) -> Result<Vec<GenerationId>, StorageError> {
+        let mut tx = self.begin().await?;
+        let rows: Vec<Vec<u8>> = sqlx::query_scalar(
+            "DELETE FROM storage.grant_records WHERE state = 'reserved' RETURNING generation",
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        rows.iter().map(|g| GenerationId::from_slice(g)).collect()
+    }
+
+    async fn pending_records(&self) -> Result<Vec<StagedObject>, StorageError> {
+        let rows: Vec<RecordTuple> = sqlx::query_as(
+            "SELECT grant_id, generation, content_id, size, media_type, grant_expires_at \
+             FROM storage.grant_records WHERE pending ORDER BY grant_id",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        rows.into_iter().map(staged_object).collect()
+    }
+
+    async fn discard_generation(
+        &self,
+        content_id: ContentId,
+        generation: GenerationId,
+    ) -> Result<bool, StorageError> {
+        let mut tx = self.begin().await?;
+        let Some((row, inserted)) = lock_object(&mut tx, content_id, true).await? else {
+            return Err(StorageError::Corrupt("content id lock not taken"));
+        };
+        if row.attached.is_some_and(|a| a.generation == generation) {
+            tx.commit().await?;
+            return Ok(false);
+        }
+        if inserted {
+            delete_object_row(&mut tx, content_id).await?;
+        }
+        list_for_deletion(&mut tx, generation).await?;
+        tx.commit().await?;
+        Ok(true)
+    }
+
+    async fn generation_referenced(&self, generation: GenerationId) -> Result<bool, StorageError> {
+        Ok(sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM storage.objects WHERE generation = $1) \
+             OR EXISTS (SELECT 1 FROM storage.generations_to_delete WHERE generation = $1) \
+             OR EXISTS (SELECT 1 FROM storage.grant_records \
+                        WHERE generation = $1 AND (state = 'reserved' OR pending))",
+        )
+        .bind(generation.as_bytes().to_vec())
+        .fetch_one(&self.pool)
+        .await?)
+    }
+
+    async fn accept_lease(
+        &self,
+        objects: &[ContentId],
+        issued_at: UnixTime,
+        retain_until: UnixTime,
+        system: UnixTime,
+    ) -> Result<LeaseOutcome, StorageError> {
+        let mut order: Vec<usize> = (0..objects.len()).collect();
+        order.sort_by_key(|&i| objects[i]);
+        let mut tx = self.begin().await?;
+        let mut rows: Vec<Option<(ObjectRow, bool)>> = vec![None; objects.len()];
+        for &i in &order {
+            rows[i] = lock_object(&mut tx, objects[i], true).await?;
+        }
+        hook!(self.hooks, LeaseLocked);
+        let clock = read_clock(&mut tx, system).await?;
+        let delivery_end = issued_at.saturating_add(MAX_LEASE_DELIVERY_SECS + MAX_CLOCK_SKEW_SECS);
+        if clock >= delivery_end || !rules::is_live(retain_until, clock) {
+            for (i, row) in rows.iter().enumerate() {
+                if matches!(row, Some((_, true))) {
+                    delete_object_row(&mut tx, objects[i]).await?;
+                }
+            }
+            tx.commit().await?;
+            return Ok(LeaseOutcome::Expired);
+        }
+        let keys: Vec<Vec<u8>> = objects.iter().map(|id| id.to_bytes().to_vec()).collect();
+        let delisted: Vec<Vec<u8>> = sqlx::query_scalar(
+            "SELECT content_id FROM storage.delisted WHERE content_id = ANY($1)",
+        )
+        .bind(&keys)
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut states = Vec::with_capacity(objects.len());
+        for (i, row) in rows.iter().enumerate() {
+            let Some((row, _)) = row else {
+                return Err(StorageError::Corrupt("content id lock not taken"));
+            };
+            let raised = rules::raise(row.retain_until, retain_until);
+            sqlx::query("UPDATE storage.objects SET retain_until = $2 WHERE content_id = $1")
+                .bind(&keys[i])
+                .bind(encode_time(raised))
+                .execute(&mut *tx)
+                .await?;
+            let present = row.attached.is_some() && !delisted.contains(&keys[i]);
+            states.push(if present {
+                ObjectState::Present
+            } else {
+                ObjectState::Absent
+            });
+        }
+        tx.commit().await?;
+        Ok(LeaseOutcome::Accepted(states))
+    }
+
+    async fn serving(
+        &self,
+        content_id: ContentId,
+        system: UnixTime,
+    ) -> Result<Option<Served>, StorageError> {
+        let mut tx = self.begin().await?;
+        let row: Option<ObjectTuple> = sqlx::query_as(
+            "SELECT retain_until, generation, size, media_type FROM storage.objects \
+             WHERE content_id = $1 FOR SHARE",
+        )
+        .bind(content_id.to_bytes().to_vec())
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(row) = row.map(object_row).transpose()? else {
+            tx.commit().await?;
+            return Ok(None);
+        };
+        let clock = read_clock(&mut tx, system).await?;
+        let live = row
+            .retain_until
+            .is_some_and(|retain_until| rules::is_live(retain_until, clock));
+        let served = match row.attached {
+            Some(attached) if live && !delisted_in(&mut tx, content_id).await? => Some(attached),
+            _ => None,
+        };
+        tx.commit().await?;
+        Ok(served)
+    }
+
+    async fn deletion_candidates(
+        &self,
+        clock: UnixTime,
+        limit: u32,
+    ) -> Result<Vec<ContentId>, StorageError> {
+        let Some(bound) = rules::expired_bound(clock) else {
+            return Ok(Vec::new());
+        };
+        let rows: Vec<Vec<u8>> = sqlx::query_scalar(
+            "SELECT content_id FROM storage.objects \
+             WHERE retain_until <= $1 AND retain_until <> $2 ORDER BY retain_until LIMIT $3",
+        )
+        .bind(encode_time(bound))
+        .bind(encode_time(UnixTime::NEVER))
+        .bind(i64::from(limit))
+        .fetch_all(&self.pool)
+        .await?;
+        rows.iter().map(|b| decode_content_id(b)).collect()
+    }
+
+    async fn decide_deletion(
+        &self,
+        content_id: ContentId,
+        system: UnixTime,
+    ) -> Result<Decision, StorageError> {
+        let mut tx = self.begin().await?;
+        let Some((row, _)) = lock_object(&mut tx, content_id, false).await? else {
+            tx.commit().await?;
+            return Ok(Decision::NoObject);
+        };
+        hook!(self.hooks, DecisionLocked);
+        let clock = read_clock(&mut tx, system).await?;
+        let live = row
+            .retain_until
+            .is_some_and(|retain_until| rules::is_live(retain_until, clock));
+        if live {
+            tx.commit().await?;
+            return Ok(Decision::Live);
+        }
+        let detached = row.attached.map(|a| a.generation);
+        if let Some(generation) = detached {
+            list_for_deletion(&mut tx, generation).await?;
+        }
+        delete_object_row(&mut tx, content_id).await?;
+        tx.commit().await?;
+        Ok(Decision::Removed { detached })
+    }
+
+    async fn generations_to_delete(&self, limit: u32) -> Result<Vec<GenerationId>, StorageError> {
+        let rows: Vec<Vec<u8>> = sqlx::query_scalar(
+            "SELECT generation FROM storage.generations_to_delete ORDER BY generation LIMIT $1",
+        )
+        .bind(i64::from(limit))
+        .fetch_all(&self.pool)
+        .await?;
+        rows.iter().map(|g| GenerationId::from_slice(g)).collect()
+    }
+
+    async fn generation_attached(&self, generation: GenerationId) -> Result<bool, StorageError> {
+        Ok(sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM storage.objects WHERE generation = $1)",
+        )
+        .bind(generation.as_bytes().to_vec())
+        .fetch_one(&self.pool)
+        .await?)
+    }
+
+    async fn forget_generation(&self, generation: GenerationId) -> Result<(), StorageError> {
+        let mut tx = self.begin().await?;
+        sqlx::query("DELETE FROM storage.generations_to_delete WHERE generation = $1")
+            .bind(generation.as_bytes().to_vec())
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    async fn removable_records(
+        &self,
+        clock: UnixTime,
+        limit: u32,
+    ) -> Result<Vec<GrantId>, StorageError> {
+        let Some(bound) = rules::expired_bound(clock) else {
+            return Ok(Vec::new());
+        };
+        let rows: Vec<Vec<u8>> = sqlx::query_scalar(
+            "SELECT grant_id FROM storage.grant_records WHERE grant_expires_at <= $1 \
+             ORDER BY grant_expires_at LIMIT $2",
+        )
+        .bind(encode_time(bound))
+        .bind(i64::from(limit))
+        .fetch_all(&self.pool)
+        .await?;
+        rows.iter().map(|g| decode_grant_id(g)).collect()
+    }
+
+    async fn remove_record(
+        &self,
+        grant_id: GrantId,
+        system: UnixTime,
+    ) -> Result<RemovalOutcome, StorageError> {
+        let mut tx = self.begin().await?;
+        let key = grant_id.as_bytes().to_vec();
+        let row: Option<(String, bool, i64, Vec<u8>)> = sqlx::query_as(
+            "SELECT state, pending, grant_expires_at, generation \
+             FROM storage.grant_records WHERE grant_id = $1 FOR UPDATE",
+        )
+        .bind(&key)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some((state, pending, expires_at, generation)) = row else {
+            tx.commit().await?;
+            return Ok(RemovalOutcome::Gone);
+        };
+        hook!(self.hooks, RemovalLocked);
+        let clock = read_clock(&mut tx, system).await?;
+        if !rules::record_removable(decode_time(expires_at), clock) {
+            tx.commit().await?;
+            return Ok(RemovalOutcome::Kept);
+        }
+        if pending {
+            let record: RecordTuple = sqlx::query_as(
+                "SELECT grant_id, generation, content_id, size, media_type, grant_expires_at \
+                 FROM storage.grant_records WHERE grant_id = $1",
+            )
+            .bind(&key)
+            .fetch_one(&mut *tx)
+            .await?;
+            tx.commit().await?;
+            return Ok(RemovalOutcome::Pending(staged_object(record)?));
+        }
+        sqlx::query("DELETE FROM storage.grant_records WHERE grant_id = $1")
+            .bind(&key)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        let discard = if state == "reserved" {
+            Some(GenerationId::from_slice(&generation)?)
+        } else {
+            None
+        };
+        Ok(RemovalOutcome::Removed { discard })
+    }
+
+    async fn delist(&self, content_id: ContentId) -> Result<Option<GenerationId>, StorageError> {
+        let mut tx = self.begin().await?;
+        // Insert-or-lock, so a concurrent step 2 that is creating the row
+        // finishes first and this step sees what it attached.
+        let Some((row, _)) = lock_object(&mut tx, content_id, true).await? else {
+            return Err(StorageError::Corrupt("content id lock not taken"));
+        };
+        sqlx::query(
+            "INSERT INTO storage.delisted (content_id) VALUES ($1) ON CONFLICT (content_id) DO NOTHING",
+        )
+        .bind(content_id.to_bytes().to_vec())
+        .execute(&mut *tx)
+        .await?;
+        let detached = row.attached.map(|a| a.generation);
+        if let Some(generation) = detached {
+            list_for_deletion(&mut tx, generation).await?;
+        }
+        delete_object_row(&mut tx, content_id).await?;
+        tx.commit().await?;
+        Ok(detached)
+    }
+
+    async fn is_delisted(&self, content_id: ContentId) -> Result<bool, StorageError> {
+        Ok(sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM storage.delisted WHERE content_id = $1)",
+        )
+        .bind(content_id.to_bytes().to_vec())
+        .fetch_one(&self.pool)
+        .await?)
+    }
+}
+
+type RecordTuple = (
+    Vec<u8>,
+    Vec<u8>,
+    Option<Vec<u8>>,
+    Option<i64>,
+    Option<i32>,
+    i64,
+);
+
+fn staged_object(tuple: RecordTuple) -> Result<StagedObject, StorageError> {
+    let (grant_id, generation, content_id, size, media_type, expires_at) = tuple;
+    let (Some(content_id), Some(size), Some(media_type)) = (content_id, size, media_type) else {
+        return Err(StorageError::Corrupt("completed record without its object"));
+    };
+    Ok(StagedObject {
+        grant_id: decode_grant_id(&grant_id)?,
+        generation: GenerationId::from_slice(&generation)?,
+        content_id: decode_content_id(&content_id)?,
+        size: decode_size(size)?,
+        media_type: decode_media_type(media_type)?,
+        grant_expires_at: decode_time(expires_at),
+    })
+}
+
+/// Maps a u64 time to a bigint with the same order: `secs - 2^63`.
+fn encode_time(time: UnixTime) -> i64 {
+    i64::from_ne_bytes((time.as_secs() ^ (1 << 63)).to_ne_bytes())
+}
+
+fn decode_time(value: i64) -> UnixTime {
+    UnixTime::from_secs(u64::from_ne_bytes(value.to_ne_bytes()) ^ (1 << 63))
+}
+
+fn encode_size(size: u64) -> Result<i64, StorageError> {
+    i64::try_from(size).map_err(|_| StorageError::Corrupt("size above the bigint range"))
+}
+
+fn decode_size(size: i64) -> Result<u64, StorageError> {
+    u64::try_from(size).map_err(|_| StorageError::Corrupt("negative size"))
+}
+
+fn decode_media_type(code: i32) -> Result<MediaType, StorageError> {
+    u16::try_from(code)
+        .ok()
+        .and_then(|code| MediaType::from_code(code).ok())
+        .ok_or(StorageError::Corrupt("media type"))
+}
+
+fn decode_content_id(bytes: &[u8]) -> Result<ContentId, StorageError> {
+    ContentId::from_bytes(bytes).map_err(|_| StorageError::Corrupt("content id"))
+}
+
+fn decode_grant_id(bytes: &[u8]) -> Result<GrantId, StorageError> {
+    <[u8; 16]>::try_from(bytes)
+        .map(GrantId::from_bytes)
+        .map_err(|_| StorageError::Corrupt("grant id"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn time_encoding_keeps_order_and_round_trips() {
+        let times = [
+            0,
+            1,
+            299,
+            1_800_000_000,
+            i64::MAX as u64,
+            (i64::MAX as u64) + 1,
+            u64::MAX - 1,
+            u64::MAX,
+        ];
+        for pair in times.windows(2) {
+            let (a, b) = (UnixTime::from_secs(pair[0]), UnixTime::from_secs(pair[1]));
+            assert!(encode_time(a) < encode_time(b));
+        }
+        for t in times {
+            assert_eq!(
+                decode_time(encode_time(UnixTime::from_secs(t))).as_secs(),
+                t
+            );
+        }
+        assert_eq!(encode_time(UnixTime::from_secs(0)), i64::MIN);
+        assert_eq!(encode_time(UnixTime::NEVER), i64::MAX);
+    }
+}

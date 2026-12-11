@@ -1,0 +1,59 @@
+//! The storage provider side of the Whitespace storage protocol, version
+//! 1, as `docs/protocol/storage.md` defines it.
+//!
+//! A storage provider takes uploads under hub-signed grants, keeps each
+//! object as long as hub-signed leases and the upload hold say, serves the
+//! bytes by content id, and deletes them afterwards. The hosted hub and the
+//! self-hostable `ws-node` both wrap this crate with HTTP. This crate has
+//! no HTTP.
+//!
+//! # Parts
+//!
+//! - [`Provider`]: the operations a transport calls. See its documentation
+//!   for the list.
+//! - [`StorageBackend`]: where the bytes live, by [`GenerationId`].
+//!   [`FsBackend`] stores them in a local directory.
+//! - [`StateStore`]: grant records, retain untils, attached generations,
+//!   the list of generations to delete, the delist list and the provider
+//!   clock. Each method is one atomic step of the specification.
+//!   [`PgStateStore`] keeps them in Postgres.
+//! - [`KeySource`]: the hub grant key, standing in for the key directory
+//!   of section 12. [`HubKeys`] takes it from configuration.
+//! - [`SystemClock`]: the system time, injected so tests control it.
+//!   [`OsClock`] reads the operating system clock.
+//!
+//! # Errors
+//!
+//! A [`ProviderError`] is either a [`Refusal`], which the protocol
+//! decides and which carries the error code of section 18 where the
+//! specification has one, or a [`StorageError`], which is the provider's
+//! own failure.
+//!
+//! # What callers must still do
+//!
+//! - Run [`Provider::recover`] once at start, before anything else.
+//! - Run [`Provider::sweep`] every few minutes.
+//! - Authenticate upload requests if the HTTP API document requires it.
+
+mod backend;
+mod clock;
+mod error;
+pub mod hooks;
+mod ids;
+mod keys;
+mod provider;
+pub mod rules;
+mod state;
+
+pub use backend::{FsBackend, StagedWriter, StorageBackend};
+pub use clock::{ManualClock, OsClock, SystemClock};
+pub use error::{ProviderError, Refusal, StorageError};
+pub use ids::{GenerationId, UploadId};
+pub use keys::{HubKeys, KeySource};
+pub use provider::{
+    ByteRange, CHUNK_LEN, Download, Provider, RecoveryReport, SweepReport, Upload, UploadReceipt,
+};
+pub use state::{
+    CompleteOutcome, Decision, LeaseOutcome, MIGRATIONS, PgStateStore, RemovalOutcome, Reservation,
+    ReserveOutcome, SCHEMA, ServableOutcome, Served, StagedObject, StateStore,
+};

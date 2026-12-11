@@ -61,4 +61,6 @@ utoipa-axum = "0.3.0"
 uuid = { version = "1.29.3", features = ["serde", "v7"] }
 ws-app = { path = "crates/ws-app" }
 ws-core = { path = "crates/ws-core" }
+ws-crypto = { path = "crates/ws-crypto" }
+ws-protocol = { path = "crates/ws-protocol" }
 zeroize = "1.9.2"

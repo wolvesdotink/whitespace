@@ -1,0 +1,173 @@
+//! Restart recovery, sections 10.3 and 10.4 "Restart".
+
+use std::io::ErrorKind;
+use std::sync::atomic::Ordering;
+
+use ws_protocol::ObjectVerifier;
+
+use super::sweep::SweepReport;
+use super::{CHUNK_LEN, Provider};
+use crate::rules;
+use crate::state::{ServableOutcome, StagedObject};
+use crate::{KeySource, ProviderError, StateStore, StorageBackend, StorageError, SystemClock};
+
+/// What restart recovery did.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RecoveryReport {
+    /// Reserved records deleted, each with its staged generation.
+    pub reservations_dropped: usize,
+    /// Completed records whose staged bytes verified again and were made
+    /// servable, or found attached already.
+    pub records_attached: usize,
+    /// Completed records whose staged bytes were discarded: they failed
+    /// verification, their deadline passed, or another generation was
+    /// attached.
+    pub records_discarded: usize,
+    /// Generations deleted from the list and generations nothing named.
+    pub generations_deleted: usize,
+    /// Objects detached by the deletion decision after the restart.
+    pub objects_deleted: usize,
+}
+
+/// How a pending completed record ended.
+pub(super) enum Handled {
+    Attached,
+    Discarded,
+}
+
+impl<B, S, K, C> Provider<B, S, K, C>
+where
+    B: StorageBackend,
+    S: StateStore,
+    K: KeySource,
+    C: SystemClock,
+{
+    /// Restart recovery. Run it once at start; uploads, leases and
+    /// downloads are refused until it succeeded.
+    ///
+    /// In this order:
+    ///
+    /// 1. Deletes every reserved record and discards its staged generation
+    ///    (section 10.3).
+    /// 2. For every completed record whose staged generation is neither
+    ///    attached nor discarded: verifies the staged bytes again by
+    ///    section 5.3, and if they verify makes them servable with the
+    ///    atomic step of step 2, deadline check included. Otherwise, or if
+    ///    the provider clock has reached the deadline, discards them.
+    /// 3. Deletes the bytes of every generation on the list, and of every
+    ///    generation that nothing names (section 10.4 "Restart").
+    /// 4. Runs the deletion decision for every object whose retain until
+    ///    has passed.
+    ///
+    /// # Errors
+    ///
+    /// [`ProviderError::Storage`] if storage fails. Recovery can run again.
+    pub async fn recover(&self) -> Result<RecoveryReport, ProviderError> {
+        let mut report = RecoveryReport::default();
+        let state = &self.inner.state;
+        let backend = &self.inner.backend;
+
+        for generation in state.take_reserved_records().await? {
+            backend.delete(generation).await?;
+            report.reservations_dropped += 1;
+        }
+
+        for staged in state.pending_records().await? {
+            match self.handle_pending(&staged).await? {
+                Handled::Attached => report.records_attached += 1,
+                Handled::Discarded => report.records_discarded += 1,
+            }
+        }
+
+        report.generations_deleted += self.cleanup().await?;
+        for generation in backend.list().await? {
+            if !state.generation_referenced(generation).await? {
+                backend.delete(generation).await?;
+                report.generations_deleted += 1;
+            }
+        }
+
+        let mut sweep = SweepReport::default();
+        self.decide_all(&mut sweep).await?;
+        report.objects_deleted = sweep.objects_deleted;
+        report.generations_deleted += sweep.generations_deleted;
+
+        self.inner.recovered.store(true, Ordering::Release);
+        Ok(report)
+    }
+
+    /// Handles a completed record whose staged generation is neither
+    /// attached nor discarded, as on restart (section 10.3), and marks the
+    /// record as handled.
+    pub(super) async fn handle_pending(
+        &self,
+        staged: &StagedObject,
+    ) -> Result<Handled, ProviderError> {
+        let state = &self.inner.state;
+        let handled = if state.generation_attached(staged.generation).await? {
+            Handled::Attached
+        } else {
+            let clock = self.provider_clock().await?;
+            let verified = rules::before_deadline(staged.grant_expires_at, clock)
+                && self.verify_staged(staged).await?;
+            if verified {
+                let outcome = state.make_servable(staged, self.system_now()).await?;
+                if matches!(
+                    outcome,
+                    ServableOutcome::Attached | ServableOutcome::AttachedBefore
+                ) {
+                    Handled::Attached
+                } else {
+                    self.delete_listed(staged.generation).await?;
+                    Handled::Discarded
+                }
+            } else {
+                if state
+                    .discard_generation(staged.content_id, staged.generation)
+                    .await?
+                {
+                    self.delete_listed(staged.generation).await?;
+                }
+                Handled::Discarded
+            }
+        };
+        state
+            .settle_record(staged.grant_id, staged.generation)
+            .await?;
+        Ok(handled)
+    }
+
+    /// Reads the staged bytes back and verifies them by section 5.3.
+    /// Missing or short bytes fail verification; other read errors are
+    /// storage failures, so that a passing disk error does not discard a
+    /// good upload.
+    async fn verify_staged(&self, staged: &StagedObject) -> Result<bool, StorageError> {
+        let mut verifier = ObjectVerifier::new(staged.content_id, staged.size);
+        let mut offset = 0u64;
+        while offset < staged.size {
+            let len = usize::try_from(staged.size - offset)
+                .unwrap_or(CHUNK_LEN)
+                .min(CHUNK_LEN);
+            let bytes = match self
+                .inner
+                .backend
+                .read_range(staged.generation, offset, len)
+                .await
+            {
+                Ok(bytes) => bytes,
+                Err(StorageError::MissingGeneration(_)) => return Ok(false),
+                Err(StorageError::Io { source, .. })
+                    if source.kind() == ErrorKind::UnexpectedEof =>
+                {
+                    return Ok(false);
+                }
+                Err(error) => return Err(error),
+            };
+            if verifier.update(&bytes).is_err() {
+                return Ok(false);
+            }
+            offset += len as u64;
+        }
+        Ok(verifier.finish().is_ok())
+    }
+}

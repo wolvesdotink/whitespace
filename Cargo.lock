@@ -3850,6 +3850,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "ws-storage"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "sqlx",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "ws-core",
+ "ws-crypto",
+ "ws-protocol",
+ "ws-storage",
+]
+
+[[package]]
 name = "ws-worker"
 version = "0.1.0"
 dependencies = [
