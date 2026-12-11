@@ -472,6 +472,12 @@ async fn reads_of_missing_profiles(pool: PgPool) {
         "AB".repeat(16),
         "zz".repeat(16),
         "ab".repeat(17),
+        // Not UTF-8 once the percent escapes are decoded: refused like
+        // any other malformed id, not by the path extractor.
+        "%FF".to_owned(),
+        "%C3%28".to_owned(),
+        format!("{}%FF", "ab".repeat(16)),
+        format!("{}%FF", "a".repeat(30)),
     ] {
         let reply = site.get(&format!("/profiles/by-account/{bad}")).await;
         reply.assert_refused(StatusCode::BAD_REQUEST, "malformed", None);
@@ -550,6 +556,17 @@ async fn a_held_handle_reads_exactly_like_one_never_used(pool: PgPool) {
 
     let never = public_answer(&site, "/profiles/never.used").await;
     assert_eq!(never.0, StatusCode::NOT_FOUND);
+    assert_eq!(never.1["code"], "profile_not_found");
+    for (name, value) in [
+        ("cache-control", PUBLIC_CACHE),
+        ("content-type", "application/problem+json"),
+    ] {
+        assert!(
+            never.2.contains(&(name.to_owned(), value.to_owned())),
+            "{:?}",
+            never.2
+        );
+    }
     for path in [
         "/profiles/old.quill",
         "/profiles/OLD.QUILL",
@@ -558,6 +575,10 @@ async fn a_held_handle_reads_exactly_like_one_never_used(pool: PgPool) {
         "/profiles/x",
         "/profiles/not%20a%20handle",
         "/profiles/%C3%BC%C3%BC%C3%BC",
+        // Not UTF-8 once the percent escapes are decoded.
+        "/profiles/%FF",
+        "/profiles/%C3%28",
+        &format!("/profiles/{}%FF", "a".repeat(30)),
     ] {
         assert_eq!(public_answer(&site, path).await, never, "{path}");
     }

@@ -1,5 +1,6 @@
 //! The HTTP routes of the profiles module, mounted under `/profiles`.
 
+use axum::extract::rejection::PathRejection;
 use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::middleware::map_response;
@@ -12,7 +13,7 @@ use utoipa_axum::routes;
 use ws_core::{AppState, Problem, SignedRequest};
 
 use crate::env::Env;
-use crate::error::{Code, Failure};
+use crate::error::{Code, Failure, Refused};
 use crate::fields::{Bio, DisplayName, FieldError, Handle};
 use crate::store::{self, NewProfile, OwnProfile, Profile, Saved};
 use crate::text;
@@ -59,9 +60,15 @@ async fn private_cache(mut response: Response) -> Response {
     response
 }
 
+/// Sets `Cache-Control` on a public read. A 400 or 404 is public only
+/// when the module built it as a refusal, so an error that axum or another
+/// layer builds inside the module, such as an extractor rejection, is
+/// never kept by a shared cache.
 async fn public_cache(mut response: Response) -> Response {
+    let refused = response.extensions().get::<Refused>().is_some();
     let value = match response.status() {
-        StatusCode::OK | StatusCode::BAD_REQUEST | StatusCode::NOT_FOUND => PUBLIC_CACHE,
+        StatusCode::OK => PUBLIC_CACHE,
+        StatusCode::BAD_REQUEST | StatusCode::NOT_FOUND if refused => PUBLIC_CACHE,
         _ => NO_STORE,
     };
     response
@@ -219,6 +226,15 @@ fn new_profile(body: &[u8]) -> Result<NewProfile, Failure> {
         },
     })
 }
+
+/// A path parameter, as axum extracted it or failed to.
+///
+/// A public handler takes it as a `Result`, so that the extraction itself
+/// never refuses a request. A parameter that axum cannot extract, such as
+/// one that is not UTF-8 once its percent escapes are decoded, then gets
+/// the module's own answer for a value that can never match: `malformed`
+/// for an account id, and `profile_not_found` for a handle.
+type PathParam = Result<Path<String>, PathRejection>;
 
 // Handlers.
 
@@ -432,8 +448,11 @@ async fn delete_own(
 )]
 async fn by_handle(
     State(state): State<AppState>,
-    Path(handle): Path<String>,
+    handle: PathParam,
 ) -> Result<Json<ProfileView>, Failure> {
+    let Ok(Path(handle)) = handle else {
+        return Err(Failure::not_found());
+    };
     let Ok(handle) = Handle::parse(&handle) else {
         return Err(Failure::not_found());
     };
@@ -475,13 +494,49 @@ async fn by_handle(
 )]
 async fn by_account(
     State(state): State<AppState>,
-    Path(account): Path<String>,
+    account: PathParam,
 ) -> Result<Json<ProfileView>, Failure> {
-    let account = text::parse_account(&account).ok_or_else(|| {
-        Failure::refuse(Code::Malformed, "An account id is 32 lowercase hex digits.")
-    })?;
+    let refused = || Failure::refuse(Code::Malformed, "An account id is 32 lowercase hex digits.");
+    let Ok(Path(account)) = account else {
+        return Err(refused());
+    };
+    let account = text::parse_account(&account).ok_or_else(refused)?;
     store::by_account(state.pool(), &account)
         .await?
         .map(|profile| Json(profile_view(profile)))
         .ok_or_else(Failure::not_found)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn cache_of(response: Response) -> String {
+        let response = public_cache(response).await;
+        response.headers()[header::CACHE_CONTROL]
+            .to_str()
+            .unwrap_or_default()
+            .to_owned()
+    }
+
+    #[tokio::test]
+    async fn only_the_modules_own_refusals_are_public() {
+        assert_eq!(cache_of(StatusCode::OK.into_response()).await, PUBLIC_CACHE);
+        assert_eq!(
+            cache_of(Failure::not_found().into_response()).await,
+            PUBLIC_CACHE
+        );
+        assert_eq!(
+            cache_of(Failure::malformed_body().into_response()).await,
+            PUBLIC_CACHE
+        );
+        // Errors that something other than the module built.
+        for status in [StatusCode::BAD_REQUEST, StatusCode::NOT_FOUND] {
+            assert_eq!(cache_of(status.into_response()).await, NO_STORE);
+        }
+        assert_eq!(
+            cache_of(StatusCode::SERVICE_UNAVAILABLE.into_response()).await,
+            NO_STORE
+        );
+    }
 }
