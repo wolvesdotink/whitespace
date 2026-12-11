@@ -232,6 +232,99 @@ async fn a_revocation_committed_while_a_request_waits_for_the_lock_refuses_it(po
     assert_eq!(accepted, 0);
 }
 
+/// Revokes `device` of `account` and stops once the revocation is recorded,
+/// holding the key's lock. Returns the task and the gate to release it.
+async fn pause_revocation(
+    hub: &Hub,
+    gates: &super::Gates,
+    account: &Account,
+    device: ws_protocol::KeyId,
+) -> (
+    tokio::task::JoinHandle<Reply>,
+    std::sync::Arc<super::Gate>,
+) {
+    let recorded = gates.arm(Point::RevocationRecorded);
+    let task = tokio::spawn({
+        let hub = hub.clone();
+        let envelope = revocation(&account.root, account.id, device, T0);
+        let path = format!("/identity/accounts/{}/revocations", account.hex());
+        async move {
+            hub.post(&path, serde_json::json!({"revocation": b64(&envelope)}))
+                .await
+        }
+    });
+    recorded.reached().await;
+    (task, recorded)
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_enrolment_retry_that_waited_for_a_revocation_is_refused(pool: PgPool) {
+    let (hub, gates) = gated_hub(pool.clone()).await;
+    let account = hub.create_account().await;
+    let laptop = device_key();
+    let certificate = certificate(&account.root, account.id, &laptop, T0);
+    hub.add_certificate(&account, &certificate, &laptop)
+        .await
+        .assert_status(StatusCode::CREATED);
+
+    // The revocation of the laptop is recorded and holds the key's lock.
+    let (revoking, recorded) = pause_revocation(&hub, &gates, &account, key_id(&laptop)).await;
+
+    // A retry of the enrolment, signed again, finds the key recorded and
+    // waits for its lock.
+    let retry = tokio::spawn({
+        let hub = hub.clone();
+        let request = hub.signed_post(
+            &format!("/identity/accounts/{}/certificates", account.hex()),
+            &serde_json::json!({"certificate": b64(&certificate)}),
+            &laptop,
+            account.id,
+        );
+        async move { hub.send(request).await }
+    });
+    hub.wait_for_lock_waiters(1).await;
+    recorded.release();
+
+    let revoking = revoking.await.unwrap_or_else(|err| panic!("{err}"));
+    revoking.assert_status(StatusCode::CREATED);
+    let retry = retry.await.unwrap_or_else(|err| panic!("{err}"));
+    retry.assert_refused(StatusCode::CONFLICT, "revoked");
+    assert_eq!(replay_records_of(&pool, key_id(&laptop)).await, 0);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_creation_retry_that_waited_for_a_revocation_is_refused(pool: PgPool) {
+    let (hub, gates) = gated_hub(pool.clone()).await;
+    let root = root_key();
+    let device = device_key();
+    let id = hub.reserve(&root).await;
+    let certificate = certificate(&root, id, &device, T0);
+    hub.complete(id, &certificate, &device)
+        .await
+        .assert_status(StatusCode::CREATED);
+    let account = Account { id, root, device };
+
+    // The revocation of the creation key is recorded and holds its lock.
+    let (revoking, recorded) =
+        pause_revocation(&hub, &gates, &account, key_id(&account.device)).await;
+
+    // A retry of the creation, signed again, finds the account created with
+    // this certificate and waits for the key's lock.
+    let retry = tokio::spawn({
+        let hub = hub.clone();
+        let request = hub.creation(account.id, &certificate, &account.device);
+        async move { hub.send(request).await }
+    });
+    hub.wait_for_lock_waiters(1).await;
+    recorded.release();
+
+    let revoking = revoking.await.unwrap_or_else(|err| panic!("{err}"));
+    revoking.assert_status(StatusCode::CREATED);
+    let retry = retry.await.unwrap_or_else(|err| panic!("{err}"));
+    retry.assert_refused(StatusCode::CONFLICT, "revoked");
+    assert_eq!(replay_records_of(&pool, key_id(&account.device)).await, 0);
+}
+
 #[sqlx::test(migrations = false)]
 async fn a_creation_that_waited_for_its_reservation_reads_the_clock_after(pool: PgPool) {
     let hub = Hub::start(pool.clone()).await;

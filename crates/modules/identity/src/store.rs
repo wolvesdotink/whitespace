@@ -19,6 +19,14 @@
 //! the first statement of the transaction, or held because the transaction
 //! inserted the row.
 //!
+//! A statement that waits for a row lock reads nothing else. At `READ
+//! COMMITTED` a statement takes its snapshot when it starts. If it then
+//! waits for a lock, Postgres reads the newest version of the locked row
+//! once the wait ends, but it does not read joined rows, subqueries or
+//! other rows again. So the state that a lock protects, such as the
+//! revocation of a key, is read in a later statement, which takes a new
+//! snapshot after the lock is held.
+//!
 //! Every transaction takes the row locks it needs first and reads the hub
 //! clock after it holds them, because a reading taken before a wait is
 //! stale once the wait ends. It then decides, with that reading, whether to
@@ -272,15 +280,19 @@ async fn insert_device(
     if inserted == 1 {
         return Ok(Ok(()));
     }
-    let (owner, revoked): (Vec<u8>, bool) = sqlx::query_as(
-        "SELECT d.account, r.key_id IS NOT NULL
-         FROM identity.device_keys d LEFT JOIN identity.revocations r ON r.key_id = d.key_id
-         WHERE d.key_id = $1
-         FOR NO KEY UPDATE OF d",
+    // Lock first, read the standing after, in two statements. A statement
+    // that waits for a row lock keeps the snapshot it took before the wait.
+    // After the wait, Postgres reads the newest version of the locked row
+    // only, not of joined rows or other tables. So a join with the
+    // revocations here could miss a revocation that the lock holder
+    // committed while this statement waited.
+    let owner: Vec<u8> = sqlx::query_scalar(
+        "SELECT account FROM identity.device_keys WHERE key_id = $1 FOR NO KEY UPDATE",
     )
     .bind(&device.key_id.as_bytes()[..])
     .fetch_one(&mut *conn)
     .await?;
+    let revoked = is_revoked(conn, &device.key_id).await?;
     Ok(Err(if revoked {
         Conflict::Revoked
     } else if owner == account.as_bytes() {
@@ -288,6 +300,19 @@ async fn insert_device(
     } else {
         Conflict::OtherAccount
     }))
+}
+
+/// Whether a revocation or sign-out of `key` is recorded. A caller that
+/// holds the key's lock calls this in a statement of its own after the
+/// statement that took the lock, so it sees every revocation committed
+/// before it got the lock.
+async fn is_revoked(conn: &mut PgConnection, key: &KeyId) -> Result<bool, Failure> {
+    Ok(
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM identity.revocations WHERE key_id = $1)")
+            .bind(&key.as_bytes()[..])
+            .fetch_one(&mut *conn)
+            .await?,
+    )
 }
 
 fn conflict_refusal(conflict: &Conflict) -> Failure {
@@ -679,12 +704,7 @@ async fn still_acts(
     if owner != Some(&request.account().as_bytes()[..]) {
         return Ok(false);
     }
-    let revoked: bool =
-        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM identity.revocations WHERE key_id = $1)")
-            .bind(&request.key_id().as_bytes()[..])
-            .fetch_one(&mut *conn)
-            .await?;
-    Ok(!revoked)
+    Ok(!is_revoked(conn, &request.key_id()).await?)
 }
 
 type DeviceRow = (
