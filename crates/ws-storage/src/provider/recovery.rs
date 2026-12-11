@@ -111,7 +111,7 @@ where
             let verified = rules::before_deadline(staged.grant_expires_at, clock)
                 && self.verify_staged(staged).await?;
             if verified {
-                let outcome = state.make_servable(staged, self.system_now()).await?;
+                let outcome = state.make_servable(staged, &self.inner.clock).await?;
                 if matches!(
                     outcome,
                     ServableOutcome::Attached | ServableOutcome::AttachedBefore

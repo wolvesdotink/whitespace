@@ -134,13 +134,9 @@ where
         &self.inner.state
     }
 
-    fn system_now(&self) -> UnixTime {
-        self.inner.clock.now()
-    }
-
     /// The provider clock, read and stored durably, section 10.3.
     async fn provider_clock(&self) -> Result<UnixTime, StorageError> {
-        self.inner.state.clock(self.system_now()).await
+        self.inner.state.clock(&self.inner.clock).await
     }
 
     fn check_recovered(&self) -> Result<(), ProviderError> {
@@ -180,5 +176,13 @@ where
                 return Ok(deleted);
             }
         }
+    }
+}
+
+impl<B, S, K, C> std::fmt::Debug for Provider<B, S, K, C> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Provider")
+            .field("id", &self.inner.id)
+            .finish_non_exhaustive()
     }
 }

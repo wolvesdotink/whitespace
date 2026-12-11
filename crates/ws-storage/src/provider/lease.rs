@@ -56,7 +56,7 @@ where
                 contents.objects(),
                 contents.issued_at(),
                 retain_until,
-                self.system_now(),
+                &self.inner.clock,
             )
             .await?;
         match outcome {

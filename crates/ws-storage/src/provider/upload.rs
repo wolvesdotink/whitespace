@@ -106,7 +106,7 @@ where
         match self
             .inner
             .state
-            .reserve(&reservation, self.system_now())
+            .reserve(&reservation, &self.inner.clock)
             .await?
         {
             ReserveOutcome::Reserved => {}
@@ -262,7 +262,7 @@ where
 
         // Step 1.
         let completed = state
-            .complete_reservation(&staged, self.upload_id, provider.system_now())
+            .complete_reservation(&staged, self.upload_id, &provider.inner.clock)
             .await;
         let refusal = match completed {
             Ok(CompleteOutcome::Completed) => None,
@@ -286,7 +286,7 @@ where
         hook!(provider.inner.hooks, Completed);
 
         // Step 2.
-        let outcome = state.make_servable(&staged, provider.system_now()).await?;
+        let outcome = state.make_servable(&staged, &provider.inner.clock).await?;
         hook!(provider.inner.hooks, Servable);
         let result = match outcome {
             ServableOutcome::Attached | ServableOutcome::AttachedBefore => Ok(true),
@@ -360,5 +360,22 @@ where
                 warn!("an upload was dropped outside a runtime; restart recovery discards it")
             }
         }
+    }
+}
+
+impl<B, S, K, C> std::fmt::Debug for Upload<B, S, K, C>
+where
+    B: StorageBackend,
+    S: StateStore,
+    K: KeySource,
+    C: SystemClock,
+{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Upload")
+            .field("grant", &self.grant)
+            .field("generation", &self.generation)
+            .field("received", &self.verifier.received())
+            .field("open", &self.open)
+            .finish_non_exhaustive()
     }
 }

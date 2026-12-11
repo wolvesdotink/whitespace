@@ -39,7 +39,7 @@ use crate::state::{
     CompleteOutcome, Decision, LeaseOutcome, RemovalOutcome, Reservation, ReserveOutcome,
     ServableOutcome, Served, StagedObject, StateStore,
 };
-use crate::{GenerationId, StorageError, UploadId};
+use crate::{GenerationId, StorageError, SystemClock, UploadId};
 
 /// The schema that holds the provider's tables.
 pub const SCHEMA: &str = "storage";
@@ -185,12 +185,14 @@ async fn lock_object(
 /// locks, and stores the reading in the same transaction.
 async fn read_clock(
     tx: &mut Transaction<'static, Postgres>,
-    system: UnixTime,
+    system: &dyn SystemClock,
 ) -> Result<UnixTime, StorageError> {
     let stored: i64 = sqlx::query_scalar("SELECT value FROM storage.provider_clock")
         .fetch_one(&mut **tx)
         .await?;
     let stored = decode_time(stored);
+    // The system time is read here, under the step's locks, never before.
+    let system = system.now();
     if system <= stored {
         // The reading equals the stored value, which is durable already.
         return Ok(stored);
@@ -242,7 +244,7 @@ async fn delisted_in(
 }
 
 impl StateStore for PgStateStore {
-    async fn clock(&self, system: UnixTime) -> Result<UnixTime, StorageError> {
+    async fn clock(&self, system: &dyn SystemClock) -> Result<UnixTime, StorageError> {
         let mut tx = self.begin().await?;
         let clock = read_clock(&mut tx, system).await?;
         tx.commit().await?;
@@ -252,7 +254,7 @@ impl StateStore for PgStateStore {
     async fn reserve(
         &self,
         reservation: &Reservation,
-        system: UnixTime,
+        system: &dyn SystemClock,
     ) -> Result<ReserveOutcome, StorageError> {
         let mut tx = self.begin().await?;
         let grant_id = reservation.grant_id.as_bytes().to_vec();
@@ -311,7 +313,7 @@ impl StateStore for PgStateStore {
         &self,
         staged: &StagedObject,
         upload_id: UploadId,
-        system: UnixTime,
+        system: &dyn SystemClock,
     ) -> Result<CompleteOutcome, StorageError> {
         let mut tx = self.begin().await?;
         let grant_id = staged.grant_id.as_bytes().to_vec();
@@ -355,7 +357,7 @@ impl StateStore for PgStateStore {
     async fn make_servable(
         &self,
         staged: &StagedObject,
-        system: UnixTime,
+        system: &dyn SystemClock,
     ) -> Result<ServableOutcome, StorageError> {
         let mut tx = self.begin().await?;
         let Some((row, inserted)) = lock_object(&mut tx, staged.content_id, true).await? else {
@@ -504,7 +506,7 @@ impl StateStore for PgStateStore {
         objects: &[ContentId],
         issued_at: UnixTime,
         retain_until: UnixTime,
-        system: UnixTime,
+        system: &dyn SystemClock,
     ) -> Result<LeaseOutcome, StorageError> {
         let mut order: Vec<usize> = (0..objects.len()).collect();
         order.sort_by_key(|&i| objects[i]);
@@ -557,7 +559,7 @@ impl StateStore for PgStateStore {
     async fn serving(
         &self,
         content_id: ContentId,
-        system: UnixTime,
+        system: &dyn SystemClock,
     ) -> Result<Option<Served>, StorageError> {
         let mut tx = self.begin().await?;
         let row: Option<ObjectTuple> = sqlx::query_as(
@@ -606,7 +608,7 @@ impl StateStore for PgStateStore {
     async fn decide_deletion(
         &self,
         content_id: ContentId,
-        system: UnixTime,
+        system: &dyn SystemClock,
     ) -> Result<Decision, StorageError> {
         let mut tx = self.begin().await?;
         let Some((row, _)) = lock_object(&mut tx, content_id, false).await? else {
@@ -682,7 +684,7 @@ impl StateStore for PgStateStore {
     async fn remove_record(
         &self,
         grant_id: GrantId,
-        system: UnixTime,
+        system: &dyn SystemClock,
     ) -> Result<RemovalOutcome, StorageError> {
         let mut tx = self.begin().await?;
         let key = grant_id.as_bytes().to_vec();

@@ -9,8 +9,8 @@
 //!    several content id locks in ascending order of content id, never a
 //!    grant id lock and a content id lock together);
 //! 2. only then read the provider clock, which is the larger of the system
-//!    time passed in and the largest value stored, and store the reading
-//!    durably in the same step;
+//!    time, read from the [`SystemClock`] passed in at this moment, and the
+//!    largest value stored, and store the reading durably in the same step;
 //! 3. make the whole step durable before it returns.
 //!
 //! [`PgStateStore`] is the implementation for Postgres.
@@ -23,7 +23,7 @@ use ws_protocol::{ContentId, GrantId, MediaType, ObjectState, UnixTime};
 
 pub use postgres::{MIGRATIONS, PgStateStore, SCHEMA};
 
-use crate::{GenerationId, StorageError, UploadId};
+use crate::{GenerationId, StorageError, SystemClock, UploadId};
 
 /// A new reservation of a grant id, section 10.3 step 4.
 ///
@@ -174,7 +174,7 @@ pub trait StateStore: Send + Sync + 'static {
     /// and picking candidates for a sweep.
     fn clock(
         &self,
-        system: UnixTime,
+        system: &dyn SystemClock,
     ) -> impl Future<Output = Result<UnixTime, StorageError>> + Send;
 
     /// Section 10.3 step 4. Takes the grant id lock, then reads the
@@ -183,7 +183,7 @@ pub trait StateStore: Send + Sync + 'static {
     fn reserve(
         &self,
         reservation: &Reservation,
-        system: UnixTime,
+        system: &dyn SystemClock,
     ) -> impl Future<Output = Result<ReserveOutcome, StorageError>> + Send;
 
     /// Section 10.3, after a failed upload. Holding the grant id lock,
@@ -203,7 +203,7 @@ pub trait StateStore: Send + Sync + 'static {
         &self,
         staged: &StagedObject,
         upload_id: UploadId,
-        system: UnixTime,
+        system: &dyn SystemClock,
     ) -> impl Future<Output = Result<CompleteOutcome, StorageError>> + Send;
 
     /// Section 10.3 step 2, also used by restart recovery. Takes the
@@ -216,7 +216,7 @@ pub trait StateStore: Send + Sync + 'static {
     fn make_servable(
         &self,
         staged: &StagedObject,
-        system: UnixTime,
+        system: &dyn SystemClock,
     ) -> impl Future<Output = Result<ServableOutcome, StorageError>> + Send;
 
     /// Holding the grant id lock, notes in a completed record that its
@@ -266,7 +266,7 @@ pub trait StateStore: Send + Sync + 'static {
         objects: &[ContentId],
         issued_at: UnixTime,
         retain_until: UnixTime,
-        system: UnixTime,
+        system: &dyn SystemClock,
     ) -> impl Future<Output = Result<LeaseOutcome, StorageError>> + Send;
 
     /// Section 11: what the provider serves for `content_id` at the
@@ -275,7 +275,7 @@ pub trait StateStore: Send + Sync + 'static {
     fn serving(
         &self,
         content_id: ContentId,
-        system: UnixTime,
+        system: &dyn SystemClock,
     ) -> impl Future<Output = Result<Option<Served>, StorageError>> + Send;
 
     /// Content ids whose retain until passed by `clock`, at most `limit`.
@@ -293,7 +293,7 @@ pub trait StateStore: Send + Sync + 'static {
     fn decide_deletion(
         &self,
         content_id: ContentId,
-        system: UnixTime,
+        system: &dyn SystemClock,
     ) -> impl Future<Output = Result<Decision, StorageError>> + Send;
 
     /// Section 10.4: the list of generations to delete, at most `limit`.
@@ -329,7 +329,7 @@ pub trait StateStore: Send + Sync + 'static {
     fn remove_record(
         &self,
         grant_id: GrantId,
-        system: UnixTime,
+        system: &dyn SystemClock,
     ) -> impl Future<Output = Result<RemovalOutcome, StorageError>> + Send;
 
     /// Section 10.4 "Delisting comes first" and section 16. Takes the

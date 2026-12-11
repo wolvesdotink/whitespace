@@ -55,7 +55,7 @@ where
             let mut progress = 0;
             for content_id in &batch {
                 match state
-                    .decide_deletion(*content_id, self.system_now())
+                    .decide_deletion(*content_id, &self.inner.clock)
                     .await?
                 {
                     Decision::Removed {
@@ -89,11 +89,11 @@ where
             let batch = state.removable_records(clock, BATCH).await?;
             let mut progress = 0;
             for grant_id in &batch {
-                let mut outcome = state.remove_record(*grant_id, self.system_now()).await?;
+                let mut outcome = state.remove_record(*grant_id, &self.inner.clock).await?;
                 if let RemovalOutcome::Pending(staged) = outcome {
                     // First handled as on restart, then removed.
                     self.handle_pending(&staged).await?;
-                    outcome = state.remove_record(*grant_id, self.system_now()).await?;
+                    outcome = state.remove_record(*grant_id, &self.inner.clock).await?;
                 }
                 if let RemovalOutcome::Removed { discard } = outcome {
                     progress += 1;

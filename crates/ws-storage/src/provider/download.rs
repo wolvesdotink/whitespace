@@ -63,7 +63,7 @@ where
         let served = self
             .inner
             .state
-            .serving(content_id, self.system_now())
+            .serving(content_id, &self.inner.clock)
             .await?
             .ok_or(Refusal::NotFound)?;
         let range = range.unwrap_or(ByteRange {
@@ -137,7 +137,7 @@ where
         hook!(inner.hooks, ChunkRead);
         let still = inner
             .state
-            .serving(self.content_id, self.provider.system_now())
+            .serving(self.content_id, &self.provider.inner.clock)
             .await?;
         if still.map(|s| s.generation) != Some(self.served.generation) {
             self.next = self.end;
@@ -145,5 +145,16 @@ where
         }
         self.next += len as u64;
         Ok(Some(bytes))
+    }
+}
+
+impl<B, S, K, C> std::fmt::Debug for Download<B, S, K, C> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Download")
+            .field("content_id", &self.content_id)
+            .field("served", &self.served)
+            .field("next", &self.next)
+            .field("end", &self.end)
+            .finish_non_exhaustive()
     }
 }
