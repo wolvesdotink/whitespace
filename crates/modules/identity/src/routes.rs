@@ -1,0 +1,732 @@
+//! The HTTP routes of the identity module, mounted under `/identity`.
+
+use std::sync::Arc;
+
+use axum::Json;
+use axum::body::Bytes;
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::{Extension, response::IntoResponse};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
+use ws_core::{AppState, Problem, SignedRequest};
+use ws_crypto::VerifyingKey;
+use ws_protocol::identity::{
+    ROOT_KEY_ALGORITHM, SignedDeviceCertificate, SignedDeviceRevocation, SignedSignOut,
+};
+use ws_protocol::{AccountId, KeyId, StructureType};
+
+use crate::clock::Clock;
+use crate::error::{Code, Failure, Place};
+use crate::store::{self, AccountKeys, Creation, Device, NewDevice, Revocation, RevocationKind};
+use crate::text;
+
+/// What every handler needs besides the app state.
+#[derive(Clone)]
+struct Shared {
+    clock: Arc<dyn Clock>,
+}
+
+/// The routes, with the clock the handlers read.
+pub(crate) fn router(clock: Arc<dyn Clock>) -> OpenApiRouter<AppState> {
+    OpenApiRouter::default()
+        .routes(routes!(reserve))
+        .routes(routes!(create_account))
+        .routes(routes!(account_keys))
+        .routes(routes!(add_certificate))
+        .routes(routes!(revoke))
+        .routes(routes!(sign_out))
+        .layer(Extension(Shared { clock }))
+}
+
+// Request and response bodies.
+
+/// The root key that a new account will have.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ReservationRequest {
+    /// The root key's encoded ML-DSA-87 verifying key, tag byte `0x41`
+    /// included, in base64url without padding.
+    pub root_key: String,
+}
+
+/// An account id the hub handed out for a root key.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct Reservation {
+    /// The account id, 32 lowercase hex digits. The root key signs the
+    /// first device certificate over it.
+    #[schema(example = "8f14e45fceea167a5a36dedd4bea2543")]
+    pub account: String,
+    /// The last hub clock reading, in seconds since the Unix epoch, at
+    /// which the account can still be created.
+    pub expires_at: u64,
+}
+
+/// A reserved account id and the first device certificate for it.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct NewAccount {
+    /// The reserved account id, 32 lowercase hex digits.
+    pub account: String,
+    /// The device certificate envelope, signed by the root key given in
+    /// the reservation, in base64url without padding.
+    pub certificate: String,
+}
+
+/// A device certificate for an existing account.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct NewCertificate {
+    /// The device certificate envelope, signed by the account's root key,
+    /// in base64url without padding.
+    pub certificate: String,
+}
+
+/// A device revocation.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct NewRevocation {
+    /// The device revocation envelope, signed by the account's root key,
+    /// in base64url without padding.
+    pub revocation: String,
+}
+
+/// A sign-out.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct NewSignOut {
+    /// The sign-out envelope, signed by the device key it revokes, in
+    /// base64url without padding.
+    pub sign_out: String,
+}
+
+/// Which statement revoked a device key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RevocationKindView {
+    /// A device revocation, structure type 17, signed by the root key.
+    DeviceRevocation,
+    /// A sign-out, structure type 18, signed by the device key itself.
+    SignOut,
+}
+
+/// A recorded revocation or sign-out.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct RevocationView {
+    /// Which statement it is.
+    pub kind: RevocationKindView,
+    /// The envelope exactly as the hub received it, in base64url without
+    /// padding.
+    pub envelope: String,
+    /// R: when the hub recorded it, by the hub clock, in seconds since the
+    /// Unix epoch. The revocation takes effect at R (section 9.4 of the
+    /// identity protocol).
+    pub recorded_at: u64,
+}
+
+/// A device key of an account.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct DeviceView {
+    /// The key id of the device key, 64 lowercase hex digits.
+    pub key_id: String,
+    /// The device certificate envelope exactly as the hub received it, in
+    /// base64url without padding. It holds the device key itself.
+    pub certificate: String,
+    /// When the hub recorded the certificate, by the hub clock, in seconds
+    /// since the Unix epoch.
+    pub recorded_at: u64,
+    /// The revocation or sign-out of the key, if the hub recorded one. A
+    /// key with a revocation never acts again.
+    pub revocation: Option<RevocationView>,
+}
+
+/// Every key that acts or acted for an account, as the hub recorded it.
+///
+/// A client verifies it chain by chain: it checks each certificate and each
+/// device revocation against the root key, and each sign-out against the
+/// device key its certificate holds. It should trust the root key only from
+/// a source it trusts for the account. Until the key directory exists, that
+/// source is this hub (section 4 of the identity protocol).
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AccountKeysView {
+    /// The account id, 32 lowercase hex digits.
+    pub account: String,
+    /// The account's root key: an encoded ML-DSA-87 verifying key in
+    /// base64url without padding.
+    pub root_key: String,
+    /// The key id of the root key, 64 lowercase hex digits.
+    pub root_key_id: String,
+    /// When the hub recorded the root key, by the hub clock, in seconds
+    /// since the Unix epoch.
+    pub root_key_recorded_at: u64,
+    /// The device keys, in the order the hub recorded them.
+    pub devices: Vec<DeviceView>,
+}
+
+fn revocation_view(revocation: &Revocation) -> RevocationView {
+    RevocationView {
+        kind: match revocation.kind {
+            RevocationKind::DeviceRevocation => RevocationKindView::DeviceRevocation,
+            RevocationKind::SignOut => RevocationKindView::SignOut,
+        },
+        envelope: text::base64(&revocation.envelope),
+        recorded_at: revocation.recorded_at,
+    }
+}
+
+fn device_view(device: &Device) -> DeviceView {
+    DeviceView {
+        key_id: text::hex(device.key_id.as_bytes()),
+        certificate: text::base64(&device.certificate),
+        recorded_at: device.recorded_at,
+        revocation: device.revocation.as_ref().map(revocation_view),
+    }
+}
+
+fn keys_view(account: &AccountId, keys: &AccountKeys) -> Result<AccountKeysView, Failure> {
+    let root_key = VerifyingKey::from_bytes(&keys.root_key)
+        .map_err(|_| Failure::Internal("a stored root key does not parse"))?;
+    Ok(AccountKeysView {
+        account: text::hex(account.as_bytes()),
+        root_key: text::base64(&keys.root_key),
+        root_key_id: text::hex(KeyId::of(&root_key).as_bytes()),
+        root_key_recorded_at: keys.root_key_recorded_at,
+        devices: keys.devices.iter().map(device_view).collect(),
+    })
+}
+
+// Parsing input.
+
+fn malformed(detail: impl Into<String>) -> Failure {
+    Failure::refuse(Code::Malformed, Place::Content, detail)
+}
+
+/// Parses a JSON body. The `Content-Type` header is not consulted: every
+/// route reads its body as JSON and nothing else.
+fn json<T: DeserializeOwned>(body: &[u8]) -> Result<T, Failure> {
+    serde_json::from_slice(body)
+        .map_err(|_| malformed("The body is not JSON of the shape this endpoint accepts."))
+}
+
+fn account_id(text: &str) -> Result<AccountId, Failure> {
+    text::parse_account(text).ok_or_else(|| malformed("An account id is 32 lowercase hex digits."))
+}
+
+fn envelope(text: &str, what: &str) -> Result<Vec<u8>, Failure> {
+    text::parse_base64(text)
+        .ok_or_else(|| malformed(format!("The {what} is not base64url without padding.")))
+}
+
+fn unknown_account() -> Failure {
+    Failure::refuse(
+        Code::UnknownAccount,
+        Place::Content,
+        "No account has this id.",
+    )
+}
+
+fn stored_key(bytes: &[u8]) -> Result<VerifyingKey, Failure> {
+    VerifyingKey::from_bytes(bytes).map_err(|_| Failure::Internal("a stored key does not parse"))
+}
+
+/// The current root key of `account`, or `unknown_account`.
+async fn root_key_of(state: &AppState, account: &AccountId) -> Result<VerifyingKey, Failure> {
+    match store::root_key(state.pool(), account).await? {
+        Some(bytes) => stored_key(&bytes),
+        None => Err(unknown_account()),
+    }
+}
+
+/// 201 if this request recorded something, 200 if it was recorded before.
+fn created_or_ok(created: bool) -> StatusCode {
+    if created {
+        StatusCode::CREATED
+    } else {
+        StatusCode::OK
+    }
+}
+
+// Handlers.
+
+/// Reserve an account id for a root key.
+///
+/// The first of two steps to create an account. The hub draws a random
+/// account id, which it never hands out again, and keeps it for this root
+/// key for 600 seconds. The app then signs the first device certificate
+/// over that id with the root key and sends it to `POST /identity/accounts`.
+///
+/// Not signed: there is no device key yet. A reservation binds nothing to
+/// anyone: only the holder of this root key can complete it, and the id is
+/// random, so no one can pick or squat a particular id.
+///
+/// There is no email verification yet. When it comes, this request will
+/// carry the email address and the account will be created only after the
+/// address is confirmed.
+#[utoipa::path(
+    post,
+    path = "/reservations",
+    tag = "identity",
+    request_body = ReservationRequest,
+    responses(
+        (status = 201, description = "The account id is reserved.", body = Reservation),
+        (
+            status = 400,
+            description = "`malformed`: the body or key does not parse. \
+                           `unsupported_algorithm`: the key is not ML-DSA-87.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+    ),
+)]
+async fn reserve(
+    State(state): State<AppState>,
+    Extension(shared): Extension<Shared>,
+    body: Bytes,
+) -> Result<impl IntoResponse, Problem> {
+    let request: ReservationRequest = json(&body)?;
+    let bytes = text::parse_base64(&request.root_key)
+        .ok_or_else(|| malformed("The root key is not base64url without padding."))?;
+    let root_key = VerifyingKey::from_bytes(&bytes)
+        .map_err(|_| malformed("The root key is not an encoded verifying key."))?;
+    if root_key.algorithm() != ROOT_KEY_ALGORITHM {
+        return Err(Failure::refuse(
+            Code::UnsupportedAlgorithm,
+            Place::Content,
+            "A root key is ML-DSA-87.",
+        )
+        .into());
+    }
+    let (account, expires_at) = store::reserve(state.pool(), &bytes, &*shared.clock).await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(Reservation {
+            account: text::hex(account.as_bytes()),
+            expires_at: expires_at.as_secs(),
+        }),
+    ))
+}
+
+/// Create an account with its first device certificate.
+///
+/// The second step after `POST /identity/reservations`. The hub verifies
+/// the certificate with the reserved root key, as section 8 of the identity
+/// protocol says, and refuses it if the device key is certified for another
+/// account or revoked. Then it records the account, its root key and the
+/// certificate in one transaction, and closes the reservation.
+///
+/// Not signed: the certificate, signed by the root key over the reserved
+/// id, is the proof that the caller holds the root key.
+///
+/// Sending the same request again after it succeeded answers 200 with the
+/// account's keys.
+#[utoipa::path(
+    post,
+    path = "/accounts",
+    tag = "identity",
+    request_body = NewAccount,
+    responses(
+        (status = 201, description = "The account was created.", body = AccountKeysView),
+        (status = 200, description = "The account was created before with this certificate.", body = AccountKeysView),
+        (
+            status = 400,
+            description = "The body or the certificate does not parse: `malformed`, `over_limit`, \
+                           `unknown_version`, `unknown_critical_extension`, \
+                           `unsupported_algorithm`, `wrong_structure_type`.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 403,
+            description = "The certificate is not signed by the reserved root key (`wrong_signer`, \
+                           `bad_signature`) or names another account (`wrong_account`).",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 404,
+            description = "`unknown_account`: no open reservation and no account has this id.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 409,
+            description = "`key_in_use`: the device key is certified for another account. \
+                           `revoked`: the device key was revoked. `account_exists`: the account \
+                           was created with another certificate.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 422,
+            description = "`not_yet_valid`: the certificate is dated more than 300 seconds ahead.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+    ),
+)]
+async fn create_account(
+    State(state): State<AppState>,
+    Extension(shared): Extension<Shared>,
+    body: Bytes,
+) -> Result<(StatusCode, Json<AccountKeysView>), Problem> {
+    let request: NewAccount = json(&body)?;
+    let account = account_id(&request.account)?;
+    let certificate = envelope(&request.certificate, "certificate")?;
+    let signed = SignedDeviceCertificate::from_bytes(&certificate)
+        .map_err(|err| Failure::protocol(err, Place::Content, "certificate"))?;
+
+    if let Some(root_bytes) = store::reservation_root_key(state.pool(), &account).await? {
+        let root_key = stored_key(&root_bytes)?;
+        let verified = signed
+            .verify(&root_key, &account, shared.clock.now())
+            .map_err(|err| Failure::protocol(err, Place::Content, "certificate"))?;
+        let device = NewDevice {
+            key_id: verified.contents().device_key_id(),
+            device_key: verified.contents().device_key().as_bytes(),
+            certificate: &certificate,
+        };
+        let creation =
+            store::create_account(state.pool(), &account, &root_bytes, &device, &*shared.clock)
+                .await?;
+        if let Creation::Created = creation {
+            return answer_keys(&state, &account, StatusCode::CREATED).await;
+        }
+    }
+
+    // No open reservation. A retry of a creation that succeeded finds its
+    // certificate recorded for the account.
+    match store::account_keys(state.pool(), &account).await? {
+        Some(keys) if keys.devices.iter().any(|d| d.certificate == certificate) => {
+            Ok((StatusCode::OK, Json(keys_view(&account, &keys)?)))
+        }
+        Some(_) => Err(Failure::refuse(
+            Code::AccountExists,
+            Place::Content,
+            "The account was already created with another certificate.",
+        )
+        .into()),
+        None => Err(Failure::refuse(
+            Code::UnknownAccount,
+            Place::Content,
+            "No open reservation and no account has this id. Reservations expire after 600 \
+             seconds.",
+        )
+        .into()),
+    }
+}
+
+async fn answer_keys(
+    state: &AppState,
+    account: &AccountId,
+    status: StatusCode,
+) -> Result<(StatusCode, Json<AccountKeysView>), Problem> {
+    let keys = store::account_keys(state.pool(), account)
+        .await?
+        .ok_or(Failure::Internal("a created account is missing"))?;
+    Ok((status, Json(keys_view(account, &keys)?)))
+}
+
+/// Read which keys act for an account.
+///
+/// Returns the root key, every device certificate and every recorded
+/// revocation and sign-out, with the times the hub recorded them, so that
+/// a client can verify each chain itself. These are the stored envelopes,
+/// not a signed directory answer.
+///
+/// Signed by any device key that acts for any account: the app signs every
+/// request to the hub.
+#[utoipa::path(
+    get,
+    path = "/accounts/{account}/keys",
+    tag = "identity",
+    params(("account" = String, Path, description = "The account id, 32 lowercase hex digits.")),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "The account's keys.", body = AccountKeysView),
+        (
+            status = 400,
+            description = "`malformed`: the account id or the signature header does not parse. \
+                           Also `over_limit`, `unknown_version` and `unsupported_algorithm` for \
+                           the signature header.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 401,
+            description = "The request signature was refused: `missing_signature`, \
+                           `wrong_signer`, `wrong_account`, `bad_signature`, `not_yet_valid`, \
+                           `expired` or `replayed`.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 404,
+            description = "`unknown_account`: no account has this id.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+    ),
+)]
+async fn account_keys(
+    State(state): State<AppState>,
+    Path(account): Path<String>,
+    _signed: SignedRequest,
+) -> Result<Json<AccountKeysView>, Problem> {
+    let account = account_id(&account)?;
+    let keys = store::account_keys(state.pool(), &account)
+        .await?
+        .ok_or_else(unknown_account)?;
+    Ok(Json(keys_view(&account, &keys)?))
+}
+
+/// Add a device key to an account.
+///
+/// The hub verifies the certificate with the account's root key, as
+/// section 8 of the identity protocol says, and refuses it if the device
+/// key is certified for another account or revoked.
+///
+/// Not signed: the new device has no key the hub knows yet, and the
+/// certificate, signed by the root key, is the authority to add it. If the
+/// key already acts for this account, the hub keeps the certificate it has
+/// and answers 200 with it.
+#[utoipa::path(
+    post,
+    path = "/accounts/{account}/certificates",
+    tag = "identity",
+    params(("account" = String, Path, description = "The account id, 32 lowercase hex digits.")),
+    request_body = NewCertificate,
+    responses(
+        (status = 201, description = "The device key was recorded.", body = DeviceView),
+        (status = 200, description = "The device key already acts for this account.", body = DeviceView),
+        (
+            status = 400,
+            description = "The account id, the body or the certificate does not parse: \
+                           `malformed`, `over_limit`, `unknown_version`, \
+                           `unknown_critical_extension`, `unsupported_algorithm`, \
+                           `wrong_structure_type`.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 403,
+            description = "The certificate is not signed by the account's root key \
+                           (`wrong_signer`, `bad_signature`) or names another account \
+                           (`wrong_account`).",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 404,
+            description = "`unknown_account`: no account has this id.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 409,
+            description = "`key_in_use`: the device key is certified for another account. \
+                           `revoked`: the device key was revoked.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 422,
+            description = "`not_yet_valid`: the certificate is dated more than 300 seconds ahead.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+    ),
+)]
+async fn add_certificate(
+    State(state): State<AppState>,
+    Extension(shared): Extension<Shared>,
+    Path(account): Path<String>,
+    body: Bytes,
+) -> Result<(StatusCode, Json<DeviceView>), Problem> {
+    let account = account_id(&account)?;
+    let root_key = root_key_of(&state, &account).await?;
+    let request: NewCertificate = json(&body)?;
+    let certificate = envelope(&request.certificate, "certificate")?;
+    let verified = SignedDeviceCertificate::from_bytes(&certificate)
+        .and_then(|signed| signed.verify(&root_key, &account, shared.clock.now()))
+        .map_err(|err| Failure::protocol(err, Place::Content, "certificate"))?;
+    let device = NewDevice {
+        key_id: verified.contents().device_key_id(),
+        device_key: verified.contents().device_key().as_bytes(),
+        certificate: &certificate,
+    };
+    let (recorded, created) =
+        store::add_device(state.pool(), &account, &device, &*shared.clock).await?;
+    Ok((created_or_ok(created), Json(device_view(&recorded))))
+}
+
+/// Revoke a device key with the root key.
+///
+/// The hub verifies the revocation with the account's root key, as section
+/// 9.1 of the identity protocol says, and records it only if the revoked
+/// key id is a device key of this account. It takes effect at R, the time
+/// the hub records it. From then on the hub refuses every request signed
+/// by the key, and never certifies the key again.
+///
+/// Not signed: the revocation, signed by the root key, is the authority.
+/// A user who lost every device still holds the root key and can revoke.
+/// If the key was revoked before, the first revocation stands and the hub
+/// answers 200 with it.
+#[utoipa::path(
+    post,
+    path = "/accounts/{account}/revocations",
+    tag = "identity",
+    params(("account" = String, Path, description = "The account id, 32 lowercase hex digits.")),
+    request_body = NewRevocation,
+    responses(
+        (status = 201, description = "The revocation was recorded.", body = DeviceView),
+        (status = 200, description = "The key was revoked before.", body = DeviceView),
+        (
+            status = 400,
+            description = "The account id, the body or the revocation does not parse: \
+                           `malformed`, `over_limit`, `unknown_version`, \
+                           `unknown_critical_extension`, `unsupported_algorithm`, \
+                           `wrong_structure_type`.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 403,
+            description = "The revocation is not signed by the account's root key \
+                           (`wrong_signer`, `bad_signature`), names another account, or revokes \
+                           a key id that is not a device key of this account (`wrong_account`).",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 404,
+            description = "`unknown_account`: no account has this id.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 422,
+            description = "`not_yet_valid`: the revocation is dated more than 300 seconds ahead.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+    ),
+)]
+async fn revoke(
+    State(state): State<AppState>,
+    Extension(shared): Extension<Shared>,
+    Path(account): Path<String>,
+    body: Bytes,
+) -> Result<(StatusCode, Json<DeviceView>), Problem> {
+    let account = account_id(&account)?;
+    let root_key = root_key_of(&state, &account).await?;
+    let request: NewRevocation = json(&body)?;
+    let bytes = envelope(&request.revocation, "revocation")?;
+    let verified = SignedDeviceRevocation::from_bytes(&bytes)
+        .and_then(|signed| signed.verify(&root_key, &account, shared.clock.now()))
+        .map_err(|err| Failure::protocol(err, Place::Content, "revocation"))?;
+    let (device, created) = store::record_revocation(
+        state.pool(),
+        &account,
+        &verified.contents().device_key(),
+        RevocationKind::DeviceRevocation,
+        &bytes,
+        &*shared.clock,
+    )
+    .await?;
+    Ok((created_or_ok(created), Json(device_view(&device))))
+}
+
+/// Sign a device out with its own key.
+///
+/// The hub looks up the signing key among the account's device keys and
+/// verifies the sign-out with it, as section 9.2 of the identity protocol
+/// says. It takes effect at R, the time the hub records it.
+///
+/// Not signed: the sign-out is signed by the same device key a request
+/// signature would use, so a request signature would add nothing. If the
+/// key was revoked before, the first revocation stands and the hub answers
+/// 200 with it.
+#[utoipa::path(
+    post,
+    path = "/accounts/{account}/sign-outs",
+    tag = "identity",
+    params(("account" = String, Path, description = "The account id, 32 lowercase hex digits.")),
+    request_body = NewSignOut,
+    responses(
+        (status = 201, description = "The sign-out was recorded.", body = DeviceView),
+        (status = 200, description = "The key was revoked before.", body = DeviceView),
+        (
+            status = 400,
+            description = "The account id, the body or the sign-out does not parse: \
+                           `malformed`, `over_limit`, `unknown_version`, \
+                           `unknown_critical_extension`, `unsupported_algorithm`, \
+                           `wrong_structure_type`.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 403,
+            description = "The signer is not a device key of this account (`wrong_signer`), the \
+                           signature does not verify (`bad_signature`), or the sign-out names \
+                           another account (`wrong_account`).",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 404,
+            description = "`unknown_account`: no account has this id.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 422,
+            description = "`not_yet_valid`: the sign-out is dated more than 300 seconds ahead.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+    ),
+)]
+async fn sign_out(
+    State(state): State<AppState>,
+    Extension(shared): Extension<Shared>,
+    Path(account): Path<String>,
+    body: Bytes,
+) -> Result<(StatusCode, Json<DeviceView>), Problem> {
+    let account = account_id(&account)?;
+    root_key_of(&state, &account).await?;
+    let request: NewSignOut = json(&body)?;
+    let bytes = envelope(&request.sign_out, "sign-out")?;
+    let signed = SignedSignOut::from_bytes(&bytes)
+        .map_err(|err| Failure::protocol(err, Place::Content, "sign-out"))?;
+    // The key lookup needs the signer key id, but the type check comes
+    // first in envelope verification, so check it before the lookup too.
+    if signed.structure_type_code() != StructureType::SignOut.code() {
+        return Err(Failure::protocol(
+            ws_protocol::Error::WrongStructureType,
+            Place::Content,
+            "sign-out",
+        )
+        .into());
+    }
+    let signer = signed.signer_key_id();
+    let Some((key_bytes, _revoked)) = store::device_key(state.pool(), &account, &signer).await?
+    else {
+        return Err(Failure::refuse(
+            Code::WrongSigner,
+            Place::Content,
+            "The sign-out is not signed by a device key of this account.",
+        )
+        .into());
+    };
+    signed
+        .verify(&stored_key(&key_bytes)?, &account, shared.clock.now())
+        .map_err(|err| Failure::protocol(err, Place::Content, "sign-out"))?;
+    let (device, created) = store::record_revocation(
+        state.pool(),
+        &account,
+        &signer,
+        RevocationKind::SignOut,
+        &bytes,
+        &*shared.clock,
+    )
+    .await?;
+    Ok((created_or_ok(created), Json(device_view(&device))))
+}

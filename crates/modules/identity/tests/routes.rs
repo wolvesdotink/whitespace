@@ -1,0 +1,959 @@
+//! Each route of the identity module: the happy path and every refusal
+//! the identity protocol names, with the exact error code.
+
+mod common;
+
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use common::*;
+use serde_json::json;
+use sqlx::PgPool;
+use ws_crypto::VerifyingKey;
+use ws_protocol::identity::{DeviceCertificate, SignedDeviceCertificate, SignedDeviceRevocation};
+use ws_protocol::{AccountId, KeyId, StructureType, UnixTime};
+
+const BAD: StatusCode = StatusCode::BAD_REQUEST;
+const UNAUTHORIZED: StatusCode = StatusCode::UNAUTHORIZED;
+const FORBIDDEN: StatusCode = StatusCode::FORBIDDEN;
+const NOT_FOUND: StatusCode = StatusCode::NOT_FOUND;
+const CONFLICT: StatusCode = StatusCode::CONFLICT;
+const UNPROCESSABLE: StatusCode = StatusCode::UNPROCESSABLE_ENTITY;
+
+/// A copy of `envelope` with one bit of its signature flipped.
+fn tampered(envelope: &[u8]) -> Vec<u8> {
+    let mut bytes = envelope.to_vec();
+    let last = bytes.len() - 1;
+    bytes[last - 100] ^= 1;
+    bytes
+}
+
+/// A copy of `envelope` with another envelope version.
+fn other_version(envelope: &[u8]) -> Vec<u8> {
+    let mut bytes = envelope.to_vec();
+    bytes[4] = 2;
+    bytes
+}
+
+/// A device certificate payload with a critical extension of unknown type.
+fn payload_with_critical_extension(account: AccountId, device: &ws_crypto::SigningKey) -> Vec<u8> {
+    let mut payload =
+        DeviceCertificate::new(account, device.verifying_key(), UnixTime::from_secs(T0))
+            .and_then(|c| c.to_payload_bytes())
+            .unwrap_or_else(|err| panic!("{err}"));
+    // The empty extension list is one count byte. Replace it with one
+    // extension of the critical (even) type 2 and no value.
+    payload.pop();
+    payload.extend_from_slice(&[1, 0, 2, 0, 0]);
+    payload
+}
+
+// POST /identity/reservations
+
+#[sqlx::test(migrations = false)]
+async fn reserve_hands_out_fresh_ids(pool: PgPool) {
+    let hub = Hub::start(pool).await;
+    let root = root_key();
+    let reply = hub
+        .post(
+            "/identity/reservations",
+            json!({"root_key": b64(root.verifying_key().as_bytes())}),
+        )
+        .await;
+    let body = reply.assert_status(StatusCode::CREATED);
+    assert_eq!(body["account"].as_str().map(str::len), Some(32), "{body}");
+    assert_eq!(body["expires_at"], T0 + 600);
+
+    // The same root key gets another id every time.
+    let first = hub.reserve(&root).await;
+    let second = hub.reserve(&root).await;
+    assert_ne!(first, second);
+}
+
+#[sqlx::test(migrations = false)]
+async fn reserve_refuses_bad_root_keys(pool: PgPool) {
+    let hub = Hub::start(pool).await;
+    for (body, code) in [
+        (json!({"root_key": 1}), "malformed"),
+        (json!({}), "malformed"),
+        (json!({"root_key": "not base64!"}), "malformed"),
+        (json!({"root_key": b64(&[0x41, 1, 2, 3])}), "malformed"),
+        (
+            json!({"root_key": b64(device_key().verifying_key().as_bytes())}),
+            "unsupported_algorithm",
+        ),
+    ] {
+        hub.post("/identity/reservations", body)
+            .await
+            .assert_refused(BAD, code);
+    }
+    hub.send(post_request("/identity/reservations", "{"))
+        .await
+        .assert_refused(BAD, "malformed");
+}
+
+// POST /identity/accounts
+
+#[sqlx::test(migrations = false)]
+async fn create_account_records_the_root_key_and_the_certificate(pool: PgPool) {
+    let hub = Hub::start(pool).await;
+    let root = root_key();
+    let device = device_key();
+    let account = hub.reserve(&root).await;
+    hub.clock.advance(5);
+    let certificate = certificate(&root, account, &device, hub.now());
+
+    let reply = hub.complete(account, &certificate).await;
+    let body = reply.assert_status(StatusCode::CREATED).clone();
+    assert_eq!(body["account"], hex(account.as_bytes()));
+    assert_eq!(body["root_key"], b64(root.verifying_key().as_bytes()));
+    assert_eq!(body["root_key_id"], hex(key_id(&root).as_bytes()));
+    assert_eq!(body["root_key_recorded_at"], T0 + 5);
+    assert_eq!(
+        body["devices"],
+        json!([{
+            "key_id": hex(key_id(&device).as_bytes()),
+            "certificate": b64(&certificate),
+            "recorded_at": T0 + 5,
+            "revocation": null,
+        }])
+    );
+
+    // Sending the same request again answers with the account.
+    let again = hub.complete(account, &certificate).await;
+    assert_eq!(again.assert_status(StatusCode::OK), &body);
+
+    // Another first certificate for the same account is refused.
+    let other = certificate_for(&root, account, &device_key(), hub.now());
+    hub.complete(account, &other)
+        .await
+        .assert_refused(CONFLICT, "account_exists");
+
+    // The new device can sign requests.
+    let account = Account {
+        id: account,
+        root,
+        device,
+    };
+    hub.read_keys(&account, &account.device)
+        .await
+        .assert_status(StatusCode::OK);
+}
+
+fn certificate_for(
+    root: &ws_crypto::SigningKey,
+    account: AccountId,
+    device: &ws_crypto::SigningKey,
+    at: u64,
+) -> Vec<u8> {
+    certificate(root, account, device, at)
+}
+
+#[sqlx::test(migrations = false)]
+async fn create_account_refuses_certificates_that_do_not_verify(pool: PgPool) {
+    let hub = Hub::start(pool).await;
+    let root = root_key();
+    let device = device_key();
+    let account = hub.reserve(&root).await;
+    let good = certificate(&root, account, &device, T0);
+    let other_root = root_key();
+    let other_account = AccountId::from_bytes([7; 16]);
+    let revocation = revocation(&root, account, key_id(&device), T0);
+    let mut too_long = good.clone();
+    too_long.resize(600_000, 0);
+
+    let cases: Vec<(Vec<u8>, StatusCode, &str)> = vec![
+        (vec![1, 2, 3], BAD, "malformed"),
+        (too_long, BAD, "over_limit"),
+        (other_version(&good), BAD, "unknown_version"),
+        (revocation, BAD, "wrong_structure_type"),
+        (
+            // Type 16 signed with an ML-DSA-65 key.
+            raw_envelope(
+                StructureType::DeviceCertificate,
+                key_id(&root),
+                &device,
+                &DeviceCertificate::new(account, device.verifying_key(), UnixTime::from_secs(T0))
+                    .and_then(|c| c.to_payload_bytes())
+                    .unwrap_or_else(|err| panic!("{err}")),
+            ),
+            BAD,
+            "unsupported_algorithm",
+        ),
+        (
+            raw_envelope(
+                StructureType::DeviceCertificate,
+                key_id(&root),
+                &root,
+                &payload_with_critical_extension(account, &device),
+            ),
+            BAD,
+            "unknown_critical_extension",
+        ),
+        (
+            certificate(&other_root, account, &device, T0),
+            FORBIDDEN,
+            "wrong_signer",
+        ),
+        (tampered(&good), FORBIDDEN, "bad_signature"),
+        (
+            certificate(&root, other_account, &device, T0),
+            FORBIDDEN,
+            "wrong_account",
+        ),
+        (
+            certificate(&root, account, &device, T0 + 301),
+            UNPROCESSABLE,
+            "not_yet_valid",
+        ),
+    ];
+    for (certificate, status, code) in cases {
+        hub.complete(account, &certificate)
+            .await
+            .assert_refused(status, code);
+    }
+
+    // A certificate dated 300 seconds ahead is still fine, and nothing above
+    // used up the reservation.
+    hub.complete(account, &certificate(&root, account, &device, T0 + 300))
+        .await
+        .assert_status(StatusCode::CREATED);
+}
+
+#[sqlx::test(migrations = false)]
+async fn create_account_refuses_bad_input_and_unknown_ids(pool: PgPool) {
+    let hub = Hub::start(pool).await;
+    let root = root_key();
+    let device = device_key();
+    let account = hub.reserve(&root).await;
+    let good = certificate(&root, account, &device, T0);
+
+    for body in [
+        json!({"account": hex(account.as_bytes())}),
+        json!({"account": "ABC", "certificate": b64(&good)}),
+        json!({"account": hex(account.as_bytes()).to_uppercase(), "certificate": b64(&good)}),
+        json!({"account": hex(account.as_bytes()), "certificate": format!("{}=", b64(&good))}),
+    ] {
+        hub.post("/identity/accounts", body)
+            .await
+            .assert_refused(BAD, "malformed");
+    }
+
+    // An id that was never reserved.
+    let unknown = AccountId::from_bytes([9; 16]);
+    hub.complete(unknown, &certificate(&root, unknown, &device, T0))
+        .await
+        .assert_refused(NOT_FOUND, "unknown_account");
+
+    // An expired reservation.
+    hub.clock.advance(601);
+    hub.complete(account, &certificate(&root, account, &device, hub.now()))
+        .await
+        .assert_refused(NOT_FOUND, "unknown_account");
+}
+
+#[sqlx::test(migrations = false)]
+async fn create_account_refuses_taken_and_revoked_device_keys(pool: PgPool) {
+    let hub = Hub::start(pool.clone()).await;
+    let first = hub.create_account().await;
+
+    // The device key of the first account, for a second account.
+    let root = root_key();
+    let second = hub.reserve(&root).await;
+    hub.complete(second, &certificate(&root, second, &first.device, T0))
+        .await
+        .assert_refused(CONFLICT, "key_in_use");
+
+    // Nothing was recorded, and the reservation is still open.
+    let accounts: i64 = sqlx::query_scalar("SELECT count(*) FROM identity.accounts")
+        .fetch_one(&pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(accounts, 1);
+
+    // Once the key is revoked, the code says so.
+    hub.revoke(
+        &first,
+        &revocation(&first.root, first.id, key_id(&first.device), T0),
+    )
+    .await
+    .assert_status(StatusCode::CREATED);
+    hub.complete(second, &certificate(&root, second, &first.device, T0))
+        .await
+        .assert_refused(CONFLICT, "revoked");
+
+    // With a fresh device key the reservation completes.
+    hub.complete(second, &certificate(&root, second, &device_key(), T0))
+        .await
+        .assert_status(StatusCode::CREATED);
+}
+
+// POST /identity/accounts/{account}/certificates
+
+#[sqlx::test(migrations = false)]
+async fn add_certificate_records_a_second_device(pool: PgPool) {
+    let hub = Hub::start(pool).await;
+    let account = hub.create_account().await;
+    let laptop = device_key();
+    hub.clock.advance(10);
+    let certificate = certificate(&account.root, account.id, &laptop, hub.now());
+
+    let reply = hub.add_certificate(&account, &certificate).await;
+    let body = reply.assert_status(StatusCode::CREATED).clone();
+    assert_eq!(
+        body,
+        json!({
+            "key_id": hex(key_id(&laptop).as_bytes()),
+            "certificate": b64(&certificate),
+            "recorded_at": T0 + 10,
+            "revocation": null,
+        })
+    );
+
+    // Again, or with another certificate for the same key: the hub keeps
+    // the first one.
+    hub.clock.advance(10);
+    let newer = certificate_for(&account.root, account.id, &laptop, hub.now());
+    for certificate in [&certificate, &newer] {
+        let again = hub.add_certificate(&account, certificate).await;
+        assert_eq!(again.assert_status(StatusCode::OK), &body);
+    }
+
+    // The second device signs requests and sees both devices.
+    let keys = hub.read_keys(&account, &laptop).await;
+    let devices = keys.assert_status(StatusCode::OK)["devices"].clone();
+    assert_eq!(devices.as_array().map(Vec::len), Some(2));
+    assert_eq!(devices[1], body);
+}
+
+#[sqlx::test(migrations = false)]
+async fn add_certificate_refuses_what_section_8_refuses(pool: PgPool) {
+    let hub = Hub::start(pool).await;
+    let account = hub.create_account().await;
+    let other = hub.create_account().await;
+    let device = device_key();
+    let good = certificate(&account.root, account.id, &device, T0);
+
+    let cases: Vec<(Vec<u8>, StatusCode, &str)> = vec![
+        (vec![0; 10], BAD, "malformed"),
+        (other_version(&good), BAD, "unknown_version"),
+        (
+            sign_out(&account.device, account.id, T0),
+            BAD,
+            "wrong_structure_type",
+        ),
+        (
+            certificate(&other.root, account.id, &device, T0),
+            FORBIDDEN,
+            "wrong_signer",
+        ),
+        (tampered(&good), FORBIDDEN, "bad_signature"),
+        (
+            certificate(&account.root, other.id, &device, T0),
+            FORBIDDEN,
+            "wrong_account",
+        ),
+        (
+            certificate(&account.root, account.id, &device, T0 + 301),
+            UNPROCESSABLE,
+            "not_yet_valid",
+        ),
+        (
+            // The other account's device key.
+            certificate(&account.root, account.id, &other.device, T0),
+            CONFLICT,
+            "key_in_use",
+        ),
+    ];
+    for (certificate, status, code) in cases {
+        hub.add_certificate(&account, &certificate)
+            .await
+            .assert_refused(status, code);
+    }
+
+    // A revoked key is never certified again, not even for its account.
+    hub.revoke(
+        &account,
+        &revocation(&account.root, account.id, key_id(&account.device), T0),
+    )
+    .await
+    .assert_status(StatusCode::CREATED);
+    hub.add_certificate(
+        &account,
+        &certificate(&account.root, account.id, &account.device, T0),
+    )
+    .await
+    .assert_refused(CONFLICT, "revoked");
+
+    // Unknown and malformed account ids.
+    let unknown = Account {
+        id: AccountId::from_bytes([3; 16]),
+        root: root_key(),
+        device: device_key(),
+    };
+    hub.add_certificate(
+        &unknown,
+        &certificate(&unknown.root, unknown.id, &device, T0),
+    )
+    .await
+    .assert_refused(NOT_FOUND, "unknown_account");
+    hub.post(
+        "/identity/accounts/xyz/certificates",
+        json!({"certificate": b64(&good)}),
+    )
+    .await
+    .assert_refused(BAD, "malformed");
+    hub.post(
+        &format!("/identity/accounts/{}/certificates", account.hex()),
+        json!({"certificate": 1}),
+    )
+    .await
+    .assert_refused(BAD, "malformed");
+}
+
+// POST /identity/accounts/{account}/revocations
+
+#[sqlx::test(migrations = false)]
+async fn revocation_records_r_and_stops_the_key(pool: PgPool) {
+    let hub = Hub::start(pool).await;
+    let account = hub.create_account().await;
+    let phone = &account.device;
+    let laptop = device_key();
+    hub.add_device(&account, &laptop).await;
+
+    hub.clock.advance(20);
+    let envelope = revocation(&account.root, account.id, key_id(phone), T0);
+    let reply = hub.revoke(&account, &envelope).await;
+    let body = reply.assert_status(StatusCode::CREATED).clone();
+    assert_eq!(
+        body["revocation"],
+        json!({"kind": "device_revocation", "envelope": b64(&envelope), "recorded_at": T0 + 20})
+    );
+
+    // R is the hub's time, not the signed time, and a second revocation of
+    // the same key does not move it.
+    hub.clock.advance(20);
+    let later = revocation(&account.root, account.id, key_id(phone), hub.now());
+    for envelope in [&envelope, &later] {
+        assert_eq!(
+            hub.revoke(&account, envelope)
+                .await
+                .assert_status(StatusCode::OK),
+            &body
+        );
+    }
+
+    // The revoked key's requests are refused. The other device still works
+    // and sees the revocation.
+    hub.read_keys(&account, phone)
+        .await
+        .assert_refused(UNAUTHORIZED, "wrong_signer");
+    let keys = hub.read_keys(&account, &laptop).await;
+    let listed = keys.assert_status(StatusCode::OK)["devices"]
+        .as_array()
+        .and_then(|devices| devices.iter().find(|d| d["key_id"] == body["key_id"]))
+        .cloned();
+    assert_eq!(listed.as_ref(), Some(&body));
+
+    // A client can check the chain: the revocation verifies with the root
+    // key from the answer.
+    let root = VerifyingKey::from_bytes(&unb64(keys.body["root_key"].as_str().unwrap_or_default()))
+        .unwrap_or_else(|err| panic!("{err}"));
+    let id = account.id;
+    let verified = SignedDeviceRevocation::from_bytes(&unb64(
+        body["revocation"]["envelope"].as_str().unwrap_or_default(),
+    ))
+    .and_then(|signed| signed.verify(&root, &id, UnixTime::from_secs(T0)))
+    .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(verified.contents().device_key(), key_id(phone));
+    let certificate = SignedDeviceCertificate::from_bytes(&unb64(
+        body["certificate"].as_str().unwrap_or_default(),
+    ))
+    .and_then(|signed| signed.verify(&root, &id, UnixTime::from_secs(T0)))
+    .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(certificate.contents().device_key_id(), key_id(phone));
+}
+
+#[sqlx::test(migrations = false)]
+async fn revocation_counts_only_for_a_device_key_of_the_signing_account(pool: PgPool) {
+    let hub = Hub::start(pool.clone()).await;
+    let account = hub.create_account().await;
+    let other = hub.create_account().await;
+
+    // The root key of one account revokes the other account's device.
+    hub.revoke(
+        &account,
+        &revocation(&account.root, account.id, key_id(&other.device), T0),
+    )
+    .await
+    .assert_refused(FORBIDDEN, "wrong_account");
+
+    // A key id that no account has. Recording it would block that key.
+    let unused = device_key();
+    hub.revoke(
+        &account,
+        &revocation(&account.root, account.id, key_id(&unused), T0),
+    )
+    .await
+    .assert_refused(FORBIDDEN, "wrong_account");
+
+    // Nothing was recorded: no revocation, no ban on the key id.
+    let revocations: i64 = sqlx::query_scalar("SELECT count(*) FROM identity.revocations")
+        .fetch_one(&pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(revocations, 0);
+    hub.read_keys(&other, &other.device)
+        .await
+        .assert_status(StatusCode::OK);
+    hub.add_device(&other, &unused).await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn revocation_refuses_what_section_9_1_refuses(pool: PgPool) {
+    let hub = Hub::start(pool).await;
+    let account = hub.create_account().await;
+    let other = hub.create_account().await;
+    let target = key_id(&account.device);
+    let good = revocation(&account.root, account.id, target, T0);
+
+    let cases: Vec<(Vec<u8>, StatusCode, &str)> = vec![
+        (vec![0; 10], BAD, "malformed"),
+        (other_version(&good), BAD, "unknown_version"),
+        (
+            certificate(&account.root, account.id, &device_key(), T0),
+            BAD,
+            "wrong_structure_type",
+        ),
+        (
+            // A device key cannot revoke: type 17 needs ML-DSA-87.
+            raw_envelope(
+                StructureType::DeviceRevocation,
+                key_id(&account.device),
+                &account.device,
+                &ws_protocol::identity::DeviceRevocation::new(
+                    account.id,
+                    target,
+                    UnixTime::from_secs(T0),
+                )
+                .to_payload_bytes()
+                .unwrap_or_else(|err| panic!("{err}")),
+            ),
+            BAD,
+            "unsupported_algorithm",
+        ),
+        (
+            revocation(&other.root, account.id, target, T0),
+            FORBIDDEN,
+            "wrong_signer",
+        ),
+        (tampered(&good), FORBIDDEN, "bad_signature"),
+        (
+            revocation(&account.root, other.id, target, T0),
+            FORBIDDEN,
+            "wrong_account",
+        ),
+        (
+            revocation(&account.root, account.id, target, T0 + 301),
+            UNPROCESSABLE,
+            "not_yet_valid",
+        ),
+    ];
+    for (envelope, status, code) in cases {
+        hub.revoke(&account, &envelope)
+            .await
+            .assert_refused(status, code);
+    }
+    let unknown = Account {
+        id: AccountId::from_bytes([3; 16]),
+        root: root_key(),
+        device: device_key(),
+    };
+    hub.revoke(&unknown, &good)
+        .await
+        .assert_refused(NOT_FOUND, "unknown_account");
+
+    // None of that revoked anything.
+    hub.read_keys(&account, &account.device)
+        .await
+        .assert_status(StatusCode::OK);
+}
+
+// POST /identity/accounts/{account}/sign-outs
+
+#[sqlx::test(migrations = false)]
+async fn sign_out_revokes_the_signing_key(pool: PgPool) {
+    let hub = Hub::start(pool).await;
+    let account = hub.create_account().await;
+    let laptop = device_key();
+    hub.add_device(&account, &laptop).await;
+
+    hub.clock.advance(30);
+    // Backdated: R is still the time the hub records it.
+    let envelope = sign_out(&laptop, account.id, T0 - 10_000);
+    let reply = hub.sign_out(&account, &envelope).await;
+    let body = reply.assert_status(StatusCode::CREATED).clone();
+    assert_eq!(body["key_id"], hex(key_id(&laptop).as_bytes()));
+    assert_eq!(
+        body["revocation"],
+        json!({"kind": "sign_out", "envelope": b64(&envelope), "recorded_at": T0 + 30})
+    );
+
+    // Again: the first record stands. A root key revocation afterwards
+    // does not move R either.
+    assert_eq!(
+        hub.sign_out(&account, &envelope)
+            .await
+            .assert_status(StatusCode::OK),
+        &body
+    );
+    let late = revocation(&account.root, account.id, key_id(&laptop), hub.now());
+    assert_eq!(
+        hub.revoke(&account, &late)
+            .await
+            .assert_status(StatusCode::OK),
+        &body
+    );
+
+    hub.read_keys(&account, &laptop)
+        .await
+        .assert_refused(UNAUTHORIZED, "wrong_signer");
+    hub.read_keys(&account, &account.device)
+        .await
+        .assert_status(StatusCode::OK);
+}
+
+#[sqlx::test(migrations = false)]
+async fn sign_out_refuses_what_section_9_2_refuses(pool: PgPool) {
+    let hub = Hub::start(pool).await;
+    let account = hub.create_account().await;
+    let other = hub.create_account().await;
+    let good = sign_out(&account.device, account.id, T0);
+    let payload = ws_protocol::identity::SignOut::new(account.id, UnixTime::from_secs(T0))
+        .to_payload_bytes()
+        .unwrap_or_else(|err| panic!("{err}"));
+
+    let cases: Vec<(Vec<u8>, StatusCode, &str)> = vec![
+        (vec![0; 10], BAD, "malformed"),
+        (other_version(&good), BAD, "unknown_version"),
+        (
+            revocation(&account.root, account.id, key_id(&account.device), T0),
+            BAD,
+            "wrong_structure_type",
+        ),
+        (
+            // Names the device key but carries an ML-DSA-87 signature.
+            raw_envelope(
+                StructureType::SignOut,
+                key_id(&account.device),
+                &account.root,
+                &payload,
+            ),
+            BAD,
+            "unsupported_algorithm",
+        ),
+        (
+            // A device key of another account.
+            sign_out(&other.device, account.id, T0),
+            FORBIDDEN,
+            "wrong_signer",
+        ),
+        (tampered(&good), FORBIDDEN, "bad_signature"),
+        (
+            sign_out(&account.device, other.id, T0),
+            FORBIDDEN,
+            "wrong_account",
+        ),
+        (
+            sign_out(&account.device, account.id, T0 + 301),
+            UNPROCESSABLE,
+            "not_yet_valid",
+        ),
+    ];
+    for (envelope, status, code) in cases {
+        hub.sign_out(&account, &envelope)
+            .await
+            .assert_refused(status, code);
+    }
+    let unknown = Account {
+        id: AccountId::from_bytes([3; 16]),
+        root: root_key(),
+        device: device_key(),
+    };
+    hub.sign_out(&unknown, &good)
+        .await
+        .assert_refused(NOT_FOUND, "unknown_account");
+
+    hub.read_keys(&account, &account.device)
+        .await
+        .assert_status(StatusCode::OK);
+    hub.read_keys(&other, &other.device)
+        .await
+        .assert_status(StatusCode::OK);
+}
+
+// GET /identity/accounts/{account}/keys, and signed requests in general
+
+#[sqlx::test(migrations = false)]
+async fn keys_of_another_account_can_be_read(pool: PgPool) {
+    let hub = Hub::start(pool).await;
+    let reader = hub.create_account().await;
+    let target = hub.create_account().await;
+    let request = hub.signed_keys_request(reader.id, &reader.device, target.id, T0);
+    let reply = hub.send(request).await;
+    let body = reply.assert_status(StatusCode::OK);
+    assert_eq!(body["account"], target.hex());
+    assert_eq!(body["root_key_id"], hex(key_id(&target.root).as_bytes()));
+
+    let unknown = AccountId::from_bytes([5; 16]);
+    let request = hub.signed_keys_request(reader.id, &reader.device, unknown, T0);
+    hub.send(request)
+        .await
+        .assert_refused(NOT_FOUND, "unknown_account");
+
+    let path = "/identity/accounts/nothex/keys";
+    let header = sign(
+        &reader.device,
+        reader.id,
+        &hub.audience,
+        "GET",
+        path,
+        "",
+        b"",
+        T0,
+        None,
+    );
+    let request = Request::get(path)
+        .header("whitespace-signature", header)
+        .body(Body::empty())
+        .unwrap_or_else(|err| panic!("{err}"));
+    hub.send(request).await.assert_refused(BAD, "malformed");
+}
+
+/// A GET of the account's keys with these signature header values.
+fn keys_request(account: &Account, headers: &[&str]) -> Request<Body> {
+    let mut builder = Request::get(format!("/identity/accounts/{}/keys", account.hex()));
+    for value in headers {
+        builder = builder.header("whitespace-signature", *value);
+    }
+    builder
+        .body(Body::empty())
+        .unwrap_or_else(|err| panic!("{err}"))
+}
+
+#[sqlx::test(migrations = false)]
+async fn signature_header_refusals_follow_section_10_5(pool: PgPool) {
+    let hub = Hub::start(pool).await;
+    let account = hub.create_account().await;
+    let good = hub
+        .signed_keys_request(account.id, &account.device, account.id, T0)
+        .headers()["whitespace-signature"]
+        .to_str()
+        .unwrap_or_default()
+        .to_owned();
+    let block = unb64(&good);
+    let with_block = |change: &dyn Fn(&mut Vec<u8>)| {
+        let mut bytes = block.clone();
+        change(&mut bytes);
+        b64(&bytes)
+    };
+    let too_long = "A".repeat(8193);
+    let padded = format!("{good}=");
+    let version_2 = with_block(&|b| b[0] = 2);
+    let short = with_block(&|b| b.truncate(72));
+    let no_signature = with_block(&|b| b.truncate(73));
+    let unknown_tag = with_block(&|b| b[73] = 0x99);
+    let wrong_length = with_block(&|b| {
+        b.pop();
+    });
+
+    let cases: Vec<(Vec<&str>, StatusCode, &str)> = vec![
+        (vec![], UNAUTHORIZED, "missing_signature"),
+        (vec![&good, &good], BAD, "malformed"),
+        (vec![&too_long], BAD, "over_limit"),
+        (vec![&padded], BAD, "malformed"),
+        (vec![&short], BAD, "malformed"),
+        (vec![&version_2], BAD, "unknown_version"),
+        (vec![&no_signature], BAD, "malformed"),
+        (vec![&wrong_length], BAD, "malformed"),
+        (vec![&unknown_tag], BAD, "unsupported_algorithm"),
+    ];
+    for (headers, status, code) in cases {
+        hub.send(keys_request(&account, &headers))
+            .await
+            .assert_refused(status, code);
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn request_verification_refusals_follow_section_10_6(pool: PgPool) {
+    let hub = Hub::start(pool).await;
+    let account = hub.create_account().await;
+    let other = hub.create_account().await;
+    let path = format!("/identity/accounts/{}/keys", account.hex());
+    let get = |header: String, uri: &str| -> Request<Body> {
+        Request::get(uri)
+            .header("whitespace-signature", header)
+            .body(Body::empty())
+            .unwrap_or_else(|err| panic!("{err}"))
+    };
+    let signed = |device: &ws_crypto::SigningKey,
+                  account: AccountId,
+                  audience: &ws_protocol::identity::Audience,
+                  query: &str,
+                  body: &[u8],
+                  time: u64|
+     -> String {
+        sign(
+            device, account, audience, "GET", &path, query, body, time, None,
+        )
+    };
+
+    // A key the hub does not know, and a known key claiming another account.
+    let stranger = device_key();
+    let cases = [
+        (
+            signed(&stranger, account.id, &hub.audience, "", b"", T0),
+            path.clone(),
+            "wrong_signer",
+        ),
+        (
+            signed(&other.device, account.id, &hub.audience, "", b"", T0),
+            path.clone(),
+            "wrong_signer",
+        ),
+        (
+            // For another service.
+            signed(
+                &account.device,
+                account.id,
+                &ws_protocol::identity::Audience::from_bytes([1; 32]),
+                "",
+                b"",
+                T0,
+            ),
+            path.clone(),
+            "bad_signature",
+        ),
+        (
+            // Signed with a query and a body the request does not carry.
+            signed(&account.device, account.id, &hub.audience, "a=1", b"", T0),
+            path.clone(),
+            "bad_signature",
+        ),
+        (
+            signed(&account.device, account.id, &hub.audience, "", b"{}", T0),
+            path.clone(),
+            "bad_signature",
+        ),
+        (
+            signed(
+                &account.device,
+                account.id,
+                &hub.audience,
+                "",
+                b"",
+                T0 + 301,
+            ),
+            path.clone(),
+            "not_yet_valid",
+        ),
+        (
+            signed(
+                &account.device,
+                account.id,
+                &hub.audience,
+                "",
+                b"",
+                T0 - 301,
+            ),
+            path.clone(),
+            "expired",
+        ),
+        (
+            // A query that breaks the canonical form.
+            signed(&account.device, account.id, &hub.audience, "", b"", T0),
+            format!("{path}?a=%zz"),
+            "malformed",
+        ),
+    ];
+    for (header, uri, code) in cases {
+        let status = if code == "malformed" {
+            BAD
+        } else {
+            UNAUTHORIZED
+        };
+        hub.send(get(header, &uri))
+            .await
+            .assert_refused(status, code);
+    }
+
+    // The edges of the clock skew are accepted.
+    for time in [T0 - 300, T0 + 300] {
+        hub.send(get(
+            signed(&account.device, account.id, &hub.audience, "", b"", time),
+            &path,
+        ))
+        .await
+        .assert_status(StatusCode::OK);
+    }
+
+    // A query is signed in canonical form: order and escapes may change.
+    let header = signed(
+        &account.device,
+        account.id,
+        &hub.audience,
+        "b=2&a=x+y",
+        b"",
+        T0,
+    );
+    hub.send(get(header, &format!("{path}?a=x%20y&b=2")))
+        .await
+        .assert_status(StatusCode::OK);
+
+    // The same request twice.
+    let header = signed(&account.device, account.id, &hub.audience, "", b"", T0);
+    hub.send(get(header.clone(), &path))
+        .await
+        .assert_status(StatusCode::OK);
+    hub.send(get(header, &path))
+        .await
+        .assert_refused(UNAUTHORIZED, "replayed");
+}
+
+#[sqlx::test(migrations = false)]
+async fn routes_that_need_no_signature_ignore_the_header(pool: PgPool) {
+    let hub = Hub::start(pool).await;
+    let root = root_key();
+    let request = Request::post("/identity/reservations")
+        .header("whitespace-signature", "garbage")
+        .body(Body::from(
+            json!({"root_key": b64(root.verifying_key().as_bytes())}).to_string(),
+        ))
+        .unwrap_or_else(|err| panic!("{err}"));
+    hub.send(request).await.assert_status(StatusCode::CREATED);
+}
+
+#[sqlx::test(migrations = false)]
+async fn every_recorded_device_appears_in_recording_order(pool: PgPool) {
+    let hub = Hub::start(pool).await;
+    let account = hub.create_account().await;
+    let mut expected = vec![key_id(&account.device)];
+    for _ in 0..3 {
+        hub.clock.advance(1);
+        let device = device_key();
+        hub.add_device(&account, &device).await;
+        expected.push(key_id(&device));
+    }
+    let keys = hub.read_keys(&account, &account.device).await;
+    let listed: Vec<String> = keys.assert_status(StatusCode::OK)["devices"]
+        .as_array()
+        .map(|devices| {
+            devices
+                .iter()
+                .map(|d| d["key_id"].as_str().unwrap_or_default().to_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    let expected: Vec<String> = expected.iter().map(|k: &KeyId| hex(k.as_bytes())).collect();
+    assert_eq!(listed, expected);
+}
