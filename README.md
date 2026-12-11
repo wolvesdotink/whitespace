@@ -25,6 +25,7 @@ crates/       Rust library crates
   ws-protocol Storage and identity protocol formats: manifests, grants, leases, device certificates, signed requests
   modules/    Feature modules, one crate each. No module depends on another
     identity  Accounts, device keys, revocations and the check of signed requests
+    profiles  The public face of an account: handle, display name and bio
 api/          OpenAPI document, generated from the code
 docs/         Product and architecture plan
   decisions/  Records of technical decisions and the evidence behind them
@@ -223,6 +224,20 @@ curl -X POST http://127.0.0.1:8080/identity/reservations \
 ```
 
 The other routes need certificates and signatures made with ML-DSA, which no command line tool makes yet. The tests in `crates/modules/identity/tests` walk through every route, with helpers that build each structure, and are the quickest way to see a full flow.
+
+## Profiles
+
+The profiles module in `crates/modules/profiles` keeps the public face of an account in the Postgres schema `profiles`: a unique handle, a display name and an optional bio. An account has at most one profile. The module knows an account only by the id a signed request hands it.
+
+| Route | Signed | Does |
+|---|---|---|
+| `PUT /profiles/me` | yes | Creates or replaces the caller's profile |
+| `GET /profiles/me` | yes | Returns the caller's profile, with its held handles and when the handle can change again |
+| `DELETE /profiles/me` | yes | Deletes the caller's profile and holds its handle |
+| `GET /profiles/{handle}` | no | Returns a profile by handle, in any case |
+| `GET /profiles/by-account/{account}` | no | Returns a profile by account id |
+
+A handle is ASCII: `a` to `z`, digits, `_` and `.`, 3 to 30 characters. When an account changes its handle or deletes its profile, the old handle stays held for that account for 30 days, and a handle changes at most once per 14 days. A public lookup of a held handle answers 404, exactly like a handle never used. A profile has no counts of any kind. Errors are problem details with a `code` member and, for a field, a `pointer` member such as `/handle`. The module docs (`cargo doc -p ws-profiles --open`) and `crates/modules/profiles/README.md` give the rules and the reasons for each choice.
 
 ## Licence
 

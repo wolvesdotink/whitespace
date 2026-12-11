@@ -46,6 +46,7 @@ pub fn registry() -> Result<ModuleRegistry, ws_core::Error> {
     // Registration order is the order in which migrations run, so append
     // new modules at the end and never reorder existing ones.
     registry.register(ws_identity::Identity::new())?;
+    registry.register(ws_profiles::Profiles::new())?;
 
     Ok(registry)
 }

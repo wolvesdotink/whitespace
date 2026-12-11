@@ -67,5 +67,6 @@ uuid = { version = "1.29.3", features = ["serde", "v7"] }
 ws-app = { path = "crates/ws-app" }
 ws-core = { path = "crates/ws-core" }
 ws-identity = { path = "crates/modules/identity" }
+ws-profiles = { path = "crates/modules/profiles" }
 ws-protocol = { path = "crates/ws-protocol" }
 zeroize = "1.9.2"

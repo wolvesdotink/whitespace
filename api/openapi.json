@@ -553,6 +553,350 @@
         }
       }
     },
+    "/profiles/by-account/{account}": {
+      "get": {
+        "tags": [
+          "profiles"
+        ],
+        "summary": "Read a profile by account.",
+        "description": "Public, no signature.",
+        "operationId": "by_account",
+        "parameters": [
+          {
+            "name": "account",
+            "in": "path",
+            "description": "The account id, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The profile.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`public, max-age=60`"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProfileView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the account id is not 32 lowercase hex digits.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`profile_not_found`: the account has no profile.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`public, max-age=60`"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/profiles/me": {
+      "get": {
+        "tags": [
+          "profiles"
+        ],
+        "summary": "Read your profile.",
+        "description": "The profile with what only its account sees: when it last changed,\nwhen the handle can change again, and the handles held for the account.",
+        "operationId": "get_own",
+        "responses": {
+          "200": {
+            "description": "The caller's profile.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnProfileView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`profile_not_found`: the caller's account has no profile.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "profiles"
+        ],
+        "summary": "Create or replace your profile.",
+        "description": "The account is the one that signed the request, never one named in the\nbody or the path. The first call creates the profile and answers 201,\nlater calls replace it and answer 200. A call that changes nothing\nanswers 200 and records nothing.\n\nA handle other than the current one is a handle change. The old handle\nis then held for this account for 30 days: nobody else can take it, and\nthis account can take it back. After a change, the next one is possible\nafter 14 days. The first handle of an account is not a change.",
+        "operationId": "put_own",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProfileInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The profile was replaced.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnProfileView"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The profile was created.",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The public path of the profile."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnProfileView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the body is not JSON with exactly the members of ProfileInput. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`handle_taken`: another profile uses the handle. `handle_held`: another account gave the handle up less than 30 days ago. `handle_change_too_soon`: the handle changed less than 14 days ago, and `Retry-After` says when it can change again. The `pointer` member is `/handle`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "With `handle_change_too_soon` only: the time the handle can change again, as an HTTP-date."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than 96 KiB.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A field breaks a rule. `code` says which rule: `too_short`, `too_long`, `invalid_characters`, `invalid_format`, `too_many_line_breaks`, `cluster_too_long` or `handle_reserved`. `pointer` names the field: `/handle`, `/display_name` or `/bio`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "profiles"
+        ],
+        "summary": "Delete your profile.",
+        "description": "The handle is then held for this account for 30 days, as after a\nhandle change. A new profile of this account may take it back. Creating\na profile again is a handle change, so the 14 days between changes\napply.",
+        "operationId": "delete_own",
+        "responses": {
+          "204": {
+            "description": "The profile was deleted."
+          },
+          "400": {
+            "description": "The signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`profile_not_found`: the caller's account has no profile.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ]
+      }
+    },
+    "/profiles/{handle}": {
+      "get": {
+        "tags": [
+          "profiles"
+        ],
+        "summary": "Read a profile by handle.",
+        "description": "Public, no signature. The handle is matched in any case. A handle that\nis held after a change or a deletion finds nothing, exactly like a\nhandle that was never used or could never be one: the same status, the\nsame body, the same headers. So nobody learns from this route that a\nhandle was used, or which handle an account had before.",
+        "operationId": "by_handle",
+        "parameters": [
+          {
+            "name": "handle",
+            "in": "path",
+            "description": "The handle, in any case.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The profile.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`public, max-age=60`"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProfileView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`profile_not_found`: no profile has this handle.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`public, max-age=60`"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/readyz": {
       "get": {
         "tags": [
@@ -705,6 +1049,26 @@
           }
         }
       },
+      "HeldHandleView": {
+        "type": "object",
+        "description": "A handle held for the caller's account.",
+        "required": [
+          "handle",
+          "held_until"
+        ],
+        "properties": {
+          "handle": {
+            "type": "string",
+            "description": "The handle."
+          },
+          "held_until": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the hold ends, in seconds since the Unix epoch. Until then\nonly this account can take the handle.",
+            "minimum": 0
+          }
+        }
+      },
       "NewAccount": {
         "type": "object",
         "description": "A reserved account id and the first device certificate for it.\n\nThe request is signed by the device key the certificate certifies, with\nthis account id in the signature.",
@@ -759,6 +1123,67 @@
           "sign_out": {
             "type": "string",
             "description": "The sign-out envelope, signed by the device key it revokes, in\nbase64url without padding."
+          }
+        }
+      },
+      "OwnProfileView": {
+        "type": "object",
+        "description": "A profile as its own account sees it: the public profile and what only\nthe account needs.",
+        "required": [
+          "account",
+          "handle",
+          "display_name",
+          "created_at",
+          "updated_at",
+          "held_handles"
+        ],
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "The account, 32 lowercase hex digits."
+          },
+          "bio": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The bio, in NFC with LF line breaks, or null."
+          },
+          "created_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the profile was created, in seconds since the Unix epoch.",
+            "minimum": 0
+          },
+          "display_name": {
+            "type": "string",
+            "description": "The display name, in NFC."
+          },
+          "handle": {
+            "type": "string",
+            "description": "The handle, in lowercase."
+          },
+          "held_handles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HeldHandleView"
+            },
+            "description": "The handles held for this account, which it can take back, by the\nend of their hold."
+          },
+          "next_handle_change_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the handle can change again, in seconds since the Unix epoch,\nor null if it can change now.",
+            "minimum": 0
+          },
+          "updated_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the profile last changed, in seconds since the Unix epoch.",
+            "minimum": 0
           }
         }
       },
@@ -824,6 +1249,73 @@
           "status": 503,
           "title": "Service Unavailable",
           "type": "about:blank"
+        }
+      },
+      "ProfileInput": {
+        "type": "object",
+        "description": "A profile, as the caller wants it to be.\n\n`PUT /profiles/me` replaces the whole profile, so a missing or null\n`bio` removes the bio. Members other than these three are refused.",
+        "required": [
+          "handle",
+          "display_name"
+        ],
+        "properties": {
+          "bio": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The bio: at most 300 characters as a reader counts them, after\ntrimming, with at most 5 line breaks. Empty or white space alone\nmeans no bio."
+          },
+          "display_name": {
+            "type": "string",
+            "description": "The display name: 1 to 60 characters as a reader counts them\n(grapheme clusters), after trimming. No control characters, no line\nbreaks and no bidirectional overrides or isolates.",
+            "example": "Quill Fern"
+          },
+          "handle": {
+            "type": "string",
+            "description": "The handle, in any case. ASCII letters, digits, `_` and `.`, 3 to 30\ncharacters, starting and ending with a letter or digit, and no two\nfull stops in a row. Stored in lowercase.",
+            "example": "quill.fern"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ProfileView": {
+        "type": "object",
+        "description": "A profile as anyone sees it.\n\nIt names no counts of any kind: counts are visible only to the account\nthey belong to, and no other module's data is part of a profile.\nThere is no avatar yet. It arrives with hosted storage, as a new member\nhere.",
+        "required": [
+          "account",
+          "handle",
+          "display_name",
+          "created_at"
+        ],
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "The account, 32 lowercase hex digits.",
+            "example": "8f14e45fceea167a5a36dedd4bea2543"
+          },
+          "bio": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The bio, in NFC with LF line breaks, or null."
+          },
+          "created_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the profile was created, in seconds since the Unix epoch.",
+            "minimum": 0
+          },
+          "display_name": {
+            "type": "string",
+            "description": "The display name, in NFC."
+          },
+          "handle": {
+            "type": "string",
+            "description": "The handle, in lowercase.",
+            "example": "quill.fern"
+          }
         }
       },
       "Reservation": {
@@ -936,6 +1428,10 @@
     {
       "name": "identity",
       "description": "Accounts, device keys and revocations. See docs/protocol/identity.md."
+    },
+    {
+      "name": "profiles",
+      "description": "The public face of an account: handle, display name and bio."
     }
   ]
 }

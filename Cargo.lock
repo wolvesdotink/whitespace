@@ -3783,6 +3783,7 @@ dependencies = [
  "ws-core",
  "ws-crypto",
  "ws-identity",
+ "ws-profiles",
  "ws-protocol",
 ]
 
@@ -3798,6 +3799,7 @@ dependencies = [
  "tracing-subscriber",
  "ws-core",
  "ws-identity",
+ "ws-profiles",
 ]
 
 [[package]]

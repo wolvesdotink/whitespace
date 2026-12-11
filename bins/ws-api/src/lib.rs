@@ -77,6 +77,10 @@ const POOL_CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
             name = "identity",
             description = "Accounts, device keys and revocations. See docs/protocol/identity.md.",
         ),
+        (
+            name = "profiles",
+            description = "The public face of an account: handle, display name and bio.",
+        ),
     ),
 )]
 struct ApiDoc;
