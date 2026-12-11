@@ -9,10 +9,19 @@ The full product and architecture plan is in [docs/PLAN.md](docs/PLAN.md).
 ## Repository layout
 
 ```
+apps/
+  mobile      Expo app for iOS, Android and web
+packages/
+  i18n        Translation layer: message files, locale helpers
+bins/         Rust binaries
+  ws-api      HTTP API
+  ws-worker   Background work: delivers outbox events
 crates/       Rust library crates
   ws-core     Module trait, migrations and event outbox
+  ws-app      Module list and process setup shared by the binaries
   ws-crypto   ML-KEM, ML-DSA, XChaCha20-Poly1305 and BLAKE3, the only code that touches algorithms
   ws-mls      Spike: MLS with the pure post-quantum suite through OpenMLS
+api/          OpenAPI document, generated from the code
 docs/         Product and architecture plan
   decisions/  Records of technical decisions and the evidence behind them
 assets/       Logo and other static files
@@ -21,7 +30,7 @@ package.json  pnpm workspace root
 compose.yaml  Postgres for local development
 ```
 
-The plan adds `bins/` for Rust binaries, `apps/` for the Expo app and `packages/` for shared JavaScript packages. None of them exist yet.
+The plan adds more shared packages under `packages/`.
 
 ## Build and test
 
@@ -57,9 +66,119 @@ JavaScript:
 ```sh
 pnpm install --frozen-lockfile
 pnpm lint
+pnpm typecheck
+pnpm test
+pnpm --filter @whitespace/mobile export:web
 ```
 
+`pnpm typecheck` and `pnpm test` run in every workspace package that has the script. The app's `typecheck` first generates the types for typed routes, so a link to a route that does not exist is a type error.
+
 CI runs these checks on every pull request. It also runs `cargo deny check` for advisories, licences and sources, a secret scan, and `cargo check` of `ws-crypto` and `ws-mls` for the iOS, Android and WebAssembly targets.
+
+## Run the app
+
+The app lives in `apps/mobile`. It uses Expo SDK 58, expo-router and the React Native New Architecture.
+
+On the web, no extra tools are needed:
+
+```sh
+pnpm --filter @whitespace/mobile web
+```
+
+On iOS and Android the app runs as an Expo development build, not in Expo Go, because it will load native Rust bindings. Build and start it from `apps/mobile`:
+
+```sh
+npx expo run:ios      # needs macOS and Xcode
+npx expo run:android  # needs the Android SDK
+```
+
+These commands generate `ios/` and `android/` in `apps/mobile`. Both folders are ignored by git, because `expo prebuild` recreates them from `app.json`.
+
+The app depends on `expo-dev-client`, so the build includes the development launcher, and `pnpm start`, `pnpm ios` and `pnpm android` in `apps/mobile` start Metro for the development build, not for Expo Go. Run `expo run:ios` or `expo run:android` again after you add a native module. The web bundle does not include the launcher.
+
+Run `npx expo-doctor` in `apps/mobile` after you change dependencies. Add Expo packages with `npx expo install`, so their versions match the SDK.
+
+The app follows the system's light or dark setting.
+
+## Translations
+
+Every string a user sees comes from the translation layer in `packages/i18n`. German and English ship at launch, and English is the fallback for any other device language.
+
+We use [FormatJS](https://formatjs.github.io/) through `react-intl`:
+
+- It implements the ICU message format in full, so translators write plural rules, numbers and dates per language.
+- It runs on React Native and the web on top of the standard `Intl` API. It needs no Node polyfills. On iOS and Android the app adds a plural rules polyfill only when Hermes lacks a complete `Intl.PluralRules`.
+- Message ids are typed. `packages/i18n` registers the keys of `messages/en.json` with react-intl, so a typo in an id fails `pnpm typecheck`.
+- It is actively maintained. It adds about 15 KB gzipped to the bundle, and the native plural rules polyfill about 10 KB more.
+
+Messages live in `packages/i18n/messages/<locale>.json`, one file per locale. Later packages, such as the design system, import `@whitespace/i18n` to share them.
+
+### Add a string
+
+1. Add the key and English text to `packages/i18n/messages/en.json`. Use dotted keys grouped by screen, such as `home.title`.
+2. Add the same key with its translation to every other file in `packages/i18n/messages/`.
+3. Read it in a component with `useIntl().formatMessage({ id: "home.title" })`. Pass values for placeholders as the second argument.
+
+Use ICU syntax for anything that changes with a number: `{count, plural, one {# post} other {# posts}}`. Never build sentences by joining strings in code.
+
+Format prices with `formatCurrency(intl, amount, currency)` from `@whitespace/i18n`. It always takes the currency, because a price on Whitespace always carries its own currency.
+
+The tests fail when the message files do not have the same keys, when a message is not valid ICU, when a translation uses other placeholders than the English text or uses one in another way, such as a date as plain text, or when a component in `apps/mobile/src` contains text outside the translation layer.
+
+### Add a language
+
+1. Add `packages/i18n/messages/<code>.json` with every key translated. Ship a language only when it is fully translated.
+2. Add the code to `SUPPORTED_LOCALES` and `MESSAGES` in `packages/i18n/src/index.ts`.
+3. Import its plural rules in `apps/mobile/src/i18n/intl-polyfills.native.ts`.
+4. Add the code to `supportedLocales` for iOS and Android in the `expo-localization` plugin in `apps/mobile/app.json`.
+
+For a right-to-left language such as Arabic or Hebrew, also:
+
+5. Check that its language code is in `RTL_LANGUAGES` in `packages/i18n/src/index.ts`. The app then lays out right to left whenever it shows that language.
+6. Set `supportsRTL` to `true` in the `expo-localization` plugin in `app.json`, so native views such as the navigation header also flip. It is `false` while we ship no right-to-left language.
+7. Use `start` and `end` instead of `left` and `right` in styles, and check every screen in the new language.
+
+`apps/mobile/src/__tests__/rtl.test.tsx` shows how layout direction follows the device locale, using the test-only pseudo-locale `ar-XB`.
+
+## Run the API and the worker
+
+The backend runs as two processes built from the same list of modules. `ws-api` serves HTTP. `ws-worker` delivers events from the outbox to module handlers. With Postgres running and `DATABASE_URL` set as above, start each in its own terminal:
+
+```sh
+cargo run -p ws-api
+cargo run -p ws-worker
+```
+
+Both migrate the database at startup, so either can start first. A lock in the database makes sure only one of them applies the migrations. Stop them with Ctrl-C or SIGTERM. A signal during startup, for example while one process waits for the other's migration lock, stops it at once.
+
+When the API gets the signal, it stops accepting connections and gives in-flight requests `WS_API_SHUTDOWN_TIMEOUT_SECS` to finish. Then it closes the database pool, which takes at most 5 seconds, and exits. So it exits at most `WS_API_SHUTDOWN_TIMEOUT_SECS` plus 5 seconds after the signal, 25 seconds with the defaults. Requests still running at the deadline may still finish and answer while the pool closes. The process drops the remaining connections without a response when it exits.
+
+When the worker gets the signal, it gives the batch of events it is handling 40 seconds to finish: the 30-second handler timeout plus 10 seconds for the database queries around the handlers. Then it stops the batch where it is, closes the pool within 5 seconds and exits. So it exits at most 45 seconds after the signal. Events from an unfinished batch are delivered again once their lease runs out. If your orchestrator kills processes sooner, as Kubernetes does after 30 seconds by default, raise its grace period above 45 seconds.
+
+The API listens on `127.0.0.1:8080`:
+
+```sh
+curl http://127.0.0.1:8080/healthz       # 200 while the process runs
+curl http://127.0.0.1:8080/readyz        # 200 while the database answers, 503 otherwise
+curl http://127.0.0.1:8080/openapi.json  # the API description
+```
+
+Every error response is an RFC 9457 problem details object (`application/problem+json`). An error that a module or the API builds as a problem keeps its `detail`. Any other error response, such as an unknown route or a body that does not parse, becomes a problem with only the status and its standard title. The API never sends the original error body. Every response carries an `x-request-id` header. The API keeps a valid incoming `x-request-id` and generates one otherwise.
+
+Both processes read their settings from environment variables:
+
+| Variable | Default | Used by | Meaning |
+|---|---|---|---|
+| `DATABASE_URL` | required | both | Postgres URL |
+| `WS_DATABASE_POOL_SIZE` | `10` | both | Maximum database connections, 1 to 1000 |
+| `WS_LOG_FORMAT` | `text` | both | `text`, or `json` for one JSON object per line |
+| `RUST_LOG` | `info` | both | Log filter, for example `info,ws_api=debug` |
+| `WS_API_ADDR` | `127.0.0.1:8080` | ws-api | Address to listen on. Use `0.0.0.0:8080` in a container |
+| `WS_API_BODY_LIMIT_BYTES` | `1048576` | ws-api | Largest request body. A larger `Content-Length` gets 413 at once. Without `Content-Length`, reading past the limit fails: handlers that buffer the body answer 413, and a handler that streams the body itself gets the error and chooses the response. A handler that never reads its body is not stopped, because the limit only bounds what the server buffers |
+| `WS_API_REQUEST_TIMEOUT_SECS` | `30` | ws-api | Time limit per request. Slower ones get 503 |
+| `WS_API_SHUTDOWN_TIMEOUT_SECS` | `20` | ws-api | Time in-flight requests get to finish on shutdown |
+
+An invalid value stops the process at startup with a message that names the variable. Messages and logs never show the database URL.
 
 ## Licence
 

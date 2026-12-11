@@ -1,0 +1,138 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Whitespace API",
+    "description": "The HTTP API of the Whitespace hub. Every error response is an RFC 9457 problem details object with the media type application/problem+json.",
+    "license": {
+      "name": "AGPL-3.0-only",
+      "identifier": "AGPL-3.0-only"
+    },
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/healthz": {
+      "get": {
+        "tags": [
+          "health"
+        ],
+        "summary": "Liveness: the process is up and serving HTTP.",
+        "description": "Checks nothing else, so a database outage does not get the process\nrestarted.",
+        "operationId": "healthz",
+        "responses": {
+          "200": {
+            "description": "The process is up.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/readyz": {
+      "get": {
+        "tags": [
+          "health"
+        ],
+        "summary": "Readiness: the process can serve requests because the database answers.",
+        "operationId": "readyz",
+        "responses": {
+          "200": {
+            "description": "The database answers.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database does not answer.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Health": {
+        "type": "object",
+        "description": "The body of a successful health check.",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Always `ok`.",
+            "example": "ok"
+          }
+        }
+      },
+      "Problem": {
+        "type": "object",
+        "description": "An error response as defined by RFC 9457. Every error response of the API has this shape and the media type application/problem+json.",
+        "required": [
+          "type",
+          "title",
+          "status"
+        ],
+        "properties": {
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "An explanation of this occurrence, meant for a human."
+          },
+          "instance": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A URI that identifies this occurrence."
+          },
+          "status": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The HTTP status code of the response.",
+            "maximum": 599,
+            "minimum": 100
+          },
+          "title": {
+            "type": "string",
+            "description": "A short summary of the problem type. It does not change from one\noccurrence to the next."
+          },
+          "type": {
+            "type": "string",
+            "description": "A URI that identifies the problem type. `about:blank` means the\nproblem is described by its status alone.",
+            "default": "about:blank"
+          }
+        },
+        "example": {
+          "detail": "The database is not reachable.",
+          "status": 503,
+          "title": "Service Unavailable",
+          "type": "about:blank"
+        }
+      }
+    }
+  },
+  "tags": [
+    {
+      "name": "health",
+      "description": "Liveness and readiness probes."
+    }
+  ]
+}

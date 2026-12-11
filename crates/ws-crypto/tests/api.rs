@@ -253,8 +253,14 @@ fn context_of_maximum_length_works() {
     );
 }
 
+// On targets that abort on panic, such as wasm32-wasip1, the test harness
+// cannot catch the panic and would skip this test without saying why.
 #[test]
 #[should_panic(expected = "at most 255 bytes")]
+#[cfg_attr(
+    panic = "abort",
+    ignore = "a test cannot catch a panic when the target aborts on panic"
+)]
 fn context_longer_than_255_bytes_panics() {
     static TOO_LONG: [u8; MAX_CONTEXT_LEN + 1] = [b'x'; MAX_CONTEXT_LEN + 1];
     let _ = SigningContext::new(&TOO_LONG);

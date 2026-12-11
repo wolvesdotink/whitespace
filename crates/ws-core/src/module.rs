@@ -2,8 +2,8 @@
 
 use std::collections::HashSet;
 
-use axum::Router;
 use sqlx::PgPool;
+use utoipa_axum::router::OpenApiRouter;
 
 use crate::dispatch::Subscription;
 use crate::migrate::{self, Migration};
@@ -51,10 +51,21 @@ pub trait Module: Send + Sync + 'static {
         Vec::new()
     }
 
-    /// The module's HTTP routes. The registry mounts them under
-    /// `/{name}`. Defaults to none.
-    fn routes(&self) -> Router<AppState> {
-        Router::new()
+    /// The module's HTTP routes and their OpenAPI description. The registry
+    /// mounts them under `/{name}`. Defaults to none.
+    ///
+    /// Add routes with [`OpenApiRouter::routes`] and the
+    /// [`utoipa_axum::routes!`] macro over handlers annotated with
+    /// `#[utoipa::path]`. That way a route and its documentation come from
+    /// the same place and cannot drift apart. [`OpenApiRouter::route`] also
+    /// exists, but it adds nothing to the API description, so do not use it
+    /// for API endpoints.
+    ///
+    /// Start from [`OpenApiRouter::default`]: the registry keeps only the
+    /// paths and components of the returned description, so its `info`
+    /// section is ignored.
+    fn routes(&self) -> OpenApiRouter<AppState> {
+        OpenApiRouter::default()
     }
 
     /// The events the module handles. Defaults to none.
@@ -81,7 +92,7 @@ impl ModuleSubscription {
 struct RegisteredModule {
     name: &'static str,
     migrations: Vec<Migration>,
-    routes: Router<AppState>,
+    routes: OpenApiRouter<AppState>,
 }
 
 /// Collects the modules of an app and checks them before anything runs.
@@ -169,12 +180,16 @@ impl ModuleRegistry {
         &self.subscriptions
     }
 
-    /// All module routes in one router. Each module's routes are nested
-    /// under `/{name}`, so two modules can never claim the same path.
-    pub fn router(&self) -> Router<AppState> {
-        self.modules.iter().fold(Router::new(), |router, m| {
-            router.nest(&format!("/{}", m.name), m.routes.clone())
-        })
+    /// All module routes in one router, together with their OpenAPI paths
+    /// and components. Each module's routes are nested under `/{name}`,
+    /// in the router and in the description alike, so two modules can never
+    /// claim the same path.
+    pub fn router(&self) -> OpenApiRouter<AppState> {
+        self.modules
+            .iter()
+            .fold(OpenApiRouter::default(), |router, m| {
+                router.nest(&format!("/{}", m.name), m.routes.clone())
+            })
     }
 
     /// Brings the database up to date for this set of modules.
@@ -200,9 +215,9 @@ impl ModuleRegistry {
 mod tests {
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use axum::routing::get;
     use serde::{Deserialize, Serialize};
     use tower::ServiceExt;
+    use utoipa_axum::routes;
 
     use super::*;
     use crate::{Delivery, Event};
@@ -236,8 +251,8 @@ mod tests {
         fn migrations(&self) -> Vec<Migration> {
             self.migrations.clone()
         }
-        fn routes(&self) -> Router<AppState> {
-            Router::new().route("/health", get(|| async { "ok" }))
+        fn routes(&self) -> OpenApiRouter<AppState> {
+            OpenApiRouter::default().routes(routes!(health))
         }
         fn subscriptions(&self) -> Vec<Subscription> {
             self.handlers
@@ -247,6 +262,12 @@ mod tests {
                 })
                 .collect()
         }
+    }
+
+    /// Answers with a fixed text.
+    #[utoipa::path(get, path = "/health", responses((status = 200, body = String)))]
+    async fn health() -> &'static str {
+        "ok"
     }
 
     #[test]
@@ -327,7 +348,11 @@ mod tests {
             .register(Fake::named("b"))?;
         let pool = sqlx::postgres::PgPoolOptions::new()
             .connect_lazy("postgres://unused@localhost/unused")?;
-        let app = registry.router().with_state(AppState::new(pool));
+        let (router, openapi) = registry.router().split_for_parts();
+        let app = router.with_state(AppState::new(pool));
+
+        let paths: Vec<&String> = openapi.paths.paths.keys().collect();
+        assert_eq!(paths, ["/a/health", "/b/health"]);
 
         for (path, status) in [
             ("/a/health", StatusCode::OK),

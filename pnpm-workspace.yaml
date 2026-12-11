@@ -1,3 +1,7 @@
 packages:
   - apps/*
   - packages/*
+# Install scripts run only for packages listed here with true.
+# @parcel/watcher ships prebuilt binaries, so it needs no build step.
+allowBuilds:
+  "@parcel/watcher": false
