@@ -1,6 +1,7 @@
 import type { ComponentType } from "react";
 import { StyleSheet, View } from "react-native";
 import type { SvgProps } from "react-native-svg";
+import { useSurface } from "../theme/surface";
 import { useTheme } from "../theme/ThemeProvider";
 import type { ColorName } from "../tokens/colors";
 import type { IconSize } from "../tokens/scale";
@@ -16,7 +17,10 @@ type IconBaseProps = {
   /** Shows the filled style, for the active state of a control. */
   active?: boolean;
   size?: IconSize;
-  /** A colour token. Defaults to the main text colour. */
+  /**
+   * A colour token, for a special case such as an icon on a scrim. Leave it
+   * out to use the foreground colour of the surface the icon sits on.
+   */
   color?: ColorName;
   testID?: string;
 };
@@ -40,15 +44,9 @@ export type IconProps = IconBaseProps &
       }
   );
 
-export function Icon({
-  name,
-  active = false,
-  size = "medium",
-  color = "text",
-  testID,
-  ...a11y
-}: IconProps) {
+export function Icon({ name, active = false, size = "medium", color, testID, ...a11y }: IconProps) {
   const theme = useTheme();
+  const surface = useSurface();
   const Glyph = glyphs[name][active ? "fill" : "line"];
   const points = theme.iconSize[size];
   const entry: IconSource = ICON_LIST[name];
@@ -69,7 +67,11 @@ export function Icon({
       {...accessibility}
       style={[{ width: points, height: points }, mirrored && styles.mirrored]}
     >
-      <Glyph width={points} height={points} color={theme.colors[color]} />
+      <Glyph
+        width={points}
+        height={points}
+        color={color === undefined ? surface.foreground : theme.colors[color]}
+      />
     </View>
   );
 }

@@ -1,5 +1,9 @@
-import { AA_TEXT, composite, contrastRatio, formatHex, parseColor } from "../color";
-import { type ColorName, palettes } from "../tokens/colors";
+import { AA_TEXT, composite, contrastRatio, formatHex, luminance, parseColor } from "../color";
+import { palettes, SURFACES, type Surface } from "../tokens/colors";
+
+const HAIRLINE_MIN = 1.25;
+const PRESSED_MIN = 1.15;
+
 import { iconSize, layout, radius, strokeWidth, touch } from "../tokens/scale";
 import { typeScale } from "../tokens/typography";
 
@@ -17,20 +21,44 @@ describe("contrast", () => {
     );
   });
 
-  const pairs: [ColorName, ColorName][] = [
-    ["text", "frame"],
-    ["text", "panel"],
-    ["textMuted", "frame"],
-    ["textMuted", "panel"],
-  ];
+  const surfaces = Object.keys(SURFACES) as Surface[];
+  const cases = schemes.flatMap((scheme) => surfaces.map((surface) => [scheme, surface] as const));
 
-  it.each(schemes.flatMap((scheme) => pairs.map(([fg, bg]) => [scheme, fg, bg] as const)))(
-    "%s: %s on %s meets AA",
-    (scheme, fg, bg) => {
-      const colors = palettes[scheme];
-      expect(contrastRatio(colors[fg], colors[bg])).toBeGreaterThanOrEqual(AA_TEXT);
-    },
-  );
+  it.each(cases)("%s: text and muted text on the %s meet AA", (scheme, surface) => {
+    const colors = palettes[scheme];
+    const roles = SURFACES[surface];
+    const background = colors[roles.background];
+    expect(contrastRatio(colors[roles.foreground], background)).toBeGreaterThanOrEqual(AA_TEXT);
+    expect(contrastRatio(colors[roles.muted], background)).toBeGreaterThanOrEqual(AA_TEXT);
+  });
+
+  // Hairlines and the pressed layer carry no text, so AA does not apply. They
+  // must still show: a hairline at 1.25:1 or more against its surface, and the
+  // pressed layer at 1.15:1 or more, so a press visibly changes the control.
+  it.each(cases)("%s: the hairline and the pressed layer show on the %s", (scheme, surface) => {
+    const colors = palettes[scheme];
+    const roles = SURFACES[surface];
+    const background = colors[roles.background];
+    expect(contrastRatio(colors[roles.hairline], background)).toBeGreaterThanOrEqual(HAIRLINE_MIN);
+    expect(contrastRatio(colors[roles.pressed], background)).toBeGreaterThanOrEqual(PRESSED_MIN);
+  });
+
+  it("gives every surface its own tokens", () => {
+    const tokens = surfaces.flatMap((surface) => Object.values(SURFACES[surface]));
+    expect(new Set(tokens).size).toBe(tokens.length);
+  });
+
+  // The signature look: a near-black frame in both themes, warm off-white
+  // panels in light and dark panels in dark.
+  it.each(schemes)("%s: frames the panels in near black", (scheme) => {
+    const colors = palettes[scheme];
+    expect(luminance(parseColor(colors.frame))).toBeLessThan(0.01);
+  });
+
+  it("uses off-white panels in light and dark panels in dark", () => {
+    expect(luminance(parseColor(palettes.light.panel))).toBeGreaterThan(0.85);
+    expect(luminance(parseColor(palettes.dark.panel))).toBeLessThan(0.02);
+  });
 
   // A scrim sits on a photo of any colour. Text on it must stay readable on the
   // worst photo: white under a dark scrim, black under a light one. Checking

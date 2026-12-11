@@ -43,9 +43,11 @@ describe("Logo", () => {
     expect(screen.queryByRole("img")).toBeNull();
   });
 
-  it("takes its colour from the theme", async () => {
-    await renderWithTheme(<Logo size={48} label="Whitespace" />, { scheme: "dark" });
+  it("takes a colour token that overrides the surface", async () => {
+    await renderWithTheme(<Logo size={48} label="Whitespace" color="onScrimLight" />, {
+      scheme: "dark",
+    });
     const svgView = screen.getByRole("img", { name: "Whitespace" }).children[0];
-    expect(svgView).toHaveProp("stroke", palettes.dark.text);
+    expect(svgView).toHaveProp("stroke", palettes.dark.onScrimLight);
   });
 });

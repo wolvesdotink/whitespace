@@ -1,7 +1,13 @@
 import { Text as NativeText, type TextProps as NativeTextProps } from "react-native";
+import { useSurface } from "../theme/surface";
 import { useTheme } from "../theme/ThemeProvider";
 import type { TextVariant } from "../tokens/typography";
 
+/**
+ * `default` and `muted` follow the surface the text sits on. The scrim tones
+ * are for text on a scrim, which is no surface of its own: only the caller
+ * knows that it lies there.
+ */
 export type TextTone = "default" | "muted" | "onScrimDark" | "onScrimLight";
 
 export type TextProps = Omit<
@@ -13,27 +19,24 @@ export type TextProps = Omit<
   align?: "auto" | "center";
 };
 
-const TONE_COLOR = {
-  default: "text",
-  muted: "textMuted",
-  onScrimDark: "onScrimDark",
-  onScrimLight: "onScrimLight",
-} as const;
-
 /**
- * Text in a style from the type scale. It always follows the system font
- * size: the props that would stop it from growing are not accepted.
+ * Text in a style from the type scale, in the foreground colour of the
+ * surface it sits on. It always follows the system font size: the props that
+ * would stop it from growing are not accepted.
  */
 export function Text({ variant = "body", tone = "default", align = "auto", ...props }: TextProps) {
   const theme = useTheme();
+  const surface = useSurface();
   const scale = theme.typeScale[variant];
+  const color =
+    tone === "default" ? surface.foreground : tone === "muted" ? surface.muted : theme.colors[tone];
   return (
     <NativeText
       {...props}
       style={{
         ...scale,
         fontFamily: theme.fontFamily,
-        color: theme.colors[TONE_COLOR[tone]],
+        color,
         textAlign: align,
       }}
     />

@@ -1,14 +1,10 @@
 import { ThemeProvider, useTheme } from "@whitespace/ui";
-import {
-  DarkTheme,
-  DefaultTheme,
-  ThemeProvider as NavigationThemeProvider,
-  Stack,
-} from "expo-router";
+import { ThemeProvider as NavigationThemeProvider, Stack } from "expo-router";
 import { useLocale } from "expo-router/react-navigation";
 import { StatusBar } from "expo-status-bar";
 import { useMemo } from "react";
 import { I18nProvider } from "../i18n/I18nProvider";
+import { navigationTheme, STATUS_BAR_STYLE } from "../theme/navigation";
 
 export default function RootLayout() {
   return (
@@ -31,27 +27,16 @@ function ThemedApp() {
   );
 }
 
-/** Gives the navigation header and screen backgrounds the colours of the design system. */
+/**
+ * Gives the navigation header and screen backgrounds the colours of the
+ * frame, and the status bar light content to match.
+ */
 function Navigation() {
-  const { scheme, colors, fontFamily, typeScale } = useTheme();
-  const navigationTheme = useMemo(() => {
-    const base = scheme === "dark" ? DarkTheme : DefaultTheme;
-    return {
-      ...base,
-      colors: {
-        ...base.colors,
-        primary: colors.text,
-        background: colors.frame,
-        card: colors.frame,
-        text: colors.text,
-        border: colors.hairline,
-        notification: colors.text,
-      },
-    };
-  }, [scheme, colors]);
+  const { colors, fontFamily, typeScale } = useTheme();
+  const theme = useMemo(() => navigationTheme(colors), [colors]);
   return (
-    <NavigationThemeProvider value={navigationTheme}>
-      <StatusBar style="auto" />
+    <NavigationThemeProvider value={theme}>
+      <StatusBar style={STATUS_BAR_STYLE} />
       <Stack
         screenOptions={{
           headerShadowVisible: false,

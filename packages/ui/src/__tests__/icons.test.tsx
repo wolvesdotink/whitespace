@@ -112,12 +112,12 @@ describe("Icon", () => {
     expect(fill).not.toEqual(line);
   });
 
-  it("takes its colour from a token", async () => {
-    await renderWithTheme(<Icon name="heart" color="textMuted" decorative testID="icon" />, {
+  it("takes a colour token that overrides the surface", async () => {
+    await renderWithTheme(<Icon name="heart" color="onScrimLight" decorative testID="icon" />, {
       scheme: "dark",
     });
     const svg = screen.getByTestId("icon", { includeHiddenElements: true }).children[0];
-    expect(svg).toHaveProp("color", palettes.dark.textMuted);
+    expect(svg).toHaveProp("color", palettes.dark.onScrimLight);
   });
 
   const mirrored = names.filter((name) => "mirrorInRtl" in ICON_LIST[name]);

@@ -1,5 +1,6 @@
 import { View } from "react-native";
 import Svg, { Circle, Path } from "react-native-svg";
+import { useSurface } from "./theme/surface";
 import { useTheme } from "./theme/ThemeProvider";
 import type { ColorName } from "./tokens/colors";
 
@@ -21,7 +22,10 @@ export const LOGO_SHAPES = {
 export type LogoProps = {
   /** Width and height in points. */
   size: number;
-  /** A colour token. Defaults to the main text colour. */
+  /**
+   * A colour token, for a special case such as the logo on a scrim. Leave it
+   * out to use the foreground colour of the surface the logo sits on.
+   */
   color?: ColorName;
   /**
    * The name of the app, already translated, when the logo stands for it.
@@ -34,8 +38,9 @@ export type LogoProps = {
  * The planet mark. Its strokes are 2 pt wide at every size, the same weight
  * as the icons.
  */
-export function Logo({ size, color = "text", label }: LogoProps) {
+export function Logo({ size, color, label }: LogoProps) {
   const theme = useTheme();
+  const surface = useSurface();
   // The mark is drawn on a 400 unit grid, so a 2 pt stroke at `size` points
   // is this many units wide.
   const stroke = (theme.strokeWidth * LOGO_VIEWBOX) / size;
@@ -54,7 +59,7 @@ export function Logo({ size, color = "text", label }: LogoProps) {
         height={size}
         viewBox={`0 0 ${LOGO_VIEWBOX} ${LOGO_VIEWBOX}`}
         fill="none"
-        stroke={theme.colors[color]}
+        stroke={color === undefined ? surface.foreground : theme.colors[color]}
         strokeWidth={stroke}
         strokeLinecap="round"
         strokeLinejoin="round"

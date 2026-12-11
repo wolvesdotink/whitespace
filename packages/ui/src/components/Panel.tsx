@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { View } from "react-native";
+import { SurfaceProvider } from "../theme/surface";
 import { useTheme } from "../theme/ThemeProvider";
 import type { SpaceName } from "../tokens/scale";
 
@@ -10,7 +11,10 @@ export type PanelProps = {
   testID?: string;
 };
 
-/** A rounded surface on the frame that holds a group of content. */
+/**
+ * A rounded surface on the frame that holds a group of content. Text, icons
+ * and the logo inside it take the panel's foreground colours.
+ */
 export function Panel({ children, gap = "md", testID }: PanelProps) {
   const theme = useTheme();
   return (
@@ -23,7 +27,7 @@ export function Panel({ children, gap = "md", testID }: PanelProps) {
         gap: theme.space[gap],
       }}
     >
-      {children}
+      <SurfaceProvider surface="panel">{children}</SurfaceProvider>
     </View>
   );
 }
