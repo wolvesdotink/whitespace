@@ -13,10 +13,15 @@ apps/
   mobile      Expo app for iOS, Android and web
 packages/
   i18n        Translation layer: message files, locale helpers
+bins/         Rust binaries
+  ws-api      HTTP API
+  ws-worker   Background work: delivers outbox events
 crates/       Rust library crates
   ws-core     Module trait, migrations and event outbox
+  ws-app      Module list and process setup shared by the binaries
   ws-crypto   ML-KEM, ML-DSA, XChaCha20-Poly1305 and BLAKE3, the only code that touches algorithms
   ws-protocol Storage protocol formats: manifests, derivations, upload grants, verification
+api/          OpenAPI document, generated from the code
 docs/         Product and architecture plan
   decisions/  Records of technical decisions and the evidence behind them
   protocol/   Protocol specifications for independent implementers
@@ -26,7 +31,7 @@ package.json  pnpm workspace root
 compose.yaml  Postgres for local development
 ```
 
-The plan adds `bins/` for Rust binaries and more shared packages under `packages/`.
+The plan adds more shared packages under `packages/`.
 
 ## Build and test
 
@@ -135,6 +140,46 @@ For a right-to-left language such as Arabic or Hebrew, also:
 7. Use `start` and `end` instead of `left` and `right` in styles, and check every screen in the new language.
 
 `apps/mobile/src/__tests__/rtl.test.tsx` shows how layout direction follows the device locale, using the test-only pseudo-locale `ar-XB`.
+
+## Run the API and the worker
+
+The backend runs as two processes built from the same list of modules. `ws-api` serves HTTP. `ws-worker` delivers events from the outbox to module handlers. With Postgres running and `DATABASE_URL` set as above, start each in its own terminal:
+
+```sh
+cargo run -p ws-api
+cargo run -p ws-worker
+```
+
+Both migrate the database at startup, so either can start first. A lock in the database makes sure only one of them applies the migrations. Stop them with Ctrl-C or SIGTERM. A signal during startup, for example while one process waits for the other's migration lock, stops it at once.
+
+When the API gets the signal, it stops accepting connections and gives in-flight requests `WS_API_SHUTDOWN_TIMEOUT_SECS` to finish. Then it closes the database pool, which takes at most 5 seconds, and exits. So it exits at most `WS_API_SHUTDOWN_TIMEOUT_SECS` plus 5 seconds after the signal, 25 seconds with the defaults. Requests still running at the deadline may still finish and answer while the pool closes. The process drops the remaining connections without a response when it exits.
+
+When the worker gets the signal, it gives the batch of events it is handling 40 seconds to finish: the 30-second handler timeout plus 10 seconds for the database queries around the handlers. Then it stops the batch where it is, closes the pool within 5 seconds and exits. So it exits at most 45 seconds after the signal. Events from an unfinished batch are delivered again once their lease runs out. If your orchestrator kills processes sooner, as Kubernetes does after 30 seconds by default, raise its grace period above 45 seconds.
+
+The API listens on `127.0.0.1:8080`:
+
+```sh
+curl http://127.0.0.1:8080/healthz       # 200 while the process runs
+curl http://127.0.0.1:8080/readyz        # 200 while the database answers, 503 otherwise
+curl http://127.0.0.1:8080/openapi.json  # the API description
+```
+
+Every error response is an RFC 9457 problem details object (`application/problem+json`). An error that a module or the API builds as a problem keeps its `detail`. Any other error response, such as an unknown route or a body that does not parse, becomes a problem with only the status and its standard title. The API never sends the original error body. Every response carries an `x-request-id` header. The API keeps a valid incoming `x-request-id` and generates one otherwise.
+
+Both processes read their settings from environment variables:
+
+| Variable | Default | Used by | Meaning |
+|---|---|---|---|
+| `DATABASE_URL` | required | both | Postgres URL |
+| `WS_DATABASE_POOL_SIZE` | `10` | both | Maximum database connections, 1 to 1000 |
+| `WS_LOG_FORMAT` | `text` | both | `text`, or `json` for one JSON object per line |
+| `RUST_LOG` | `info` | both | Log filter, for example `info,ws_api=debug` |
+| `WS_API_ADDR` | `127.0.0.1:8080` | ws-api | Address to listen on. Use `0.0.0.0:8080` in a container |
+| `WS_API_BODY_LIMIT_BYTES` | `1048576` | ws-api | Largest request body. A larger `Content-Length` gets 413 at once. Without `Content-Length`, reading past the limit fails: handlers that buffer the body answer 413, and a handler that streams the body itself gets the error and chooses the response. A handler that never reads its body is not stopped, because the limit only bounds what the server buffers |
+| `WS_API_REQUEST_TIMEOUT_SECS` | `30` | ws-api | Time limit per request. Slower ones get 503 |
+| `WS_API_SHUTDOWN_TIMEOUT_SECS` | `20` | ws-api | Time in-flight requests get to finish on shutdown |
+
+An invalid value stops the process at startup with a message that names the variable. Messages and logs never show the database URL.
 
 ## Licence
 

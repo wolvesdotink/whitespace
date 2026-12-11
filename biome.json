@@ -18,7 +18,8 @@
       "!**/Cargo.lock",
       "!**/generated",
       "!**/tests/vectors",
-      "!**/*.gen.ts"
+      "!**/*.gen.ts",
+      "!api/openapi.json"
     ]
   },
   "formatter": {

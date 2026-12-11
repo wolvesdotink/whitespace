@@ -39,6 +39,14 @@ Tests must be deterministic. Do not sleep for a fixed time and then assert. Wait
 
 Never commit secrets, keys or `.env` files.
 
+## API description
+
+The OpenAPI document in `api/openapi.json` is generated from the code, and a test fails when it is out of date. Describe every route with `#[utoipa::path]` and add it with `utoipa_axum::routes!`, so the route and its description stay together. Return errors as `ws_core::Problem`. After you change a route, regenerate the document from the repository root and commit it:
+
+```sh
+cargo run -p ws-api -- --print-openapi > api/openapi.json
+```
+
 ## Licence of contributions
 
 Whitespace is licensed under AGPL-3.0-only. By sending a contribution you agree that it is published under the same licence.

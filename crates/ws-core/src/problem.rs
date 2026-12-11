@@ -1,0 +1,173 @@
+//! The one error response shape of the HTTP API: RFC 9457 problem details.
+
+use axum::http::{HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
+
+/// The media type of a [`Problem`] body.
+pub const PROBLEM_JSON: &str = "application/problem+json";
+
+/// The `type` of a problem that adds nothing beyond its HTTP status.
+const ABOUT_BLANK: &str = "about:blank";
+
+/// An error response body as defined by RFC 9457.
+///
+/// Every error the API returns uses this shape, so clients need one error
+/// parser. As a response it carries its own status code and the
+/// `application/problem+json` content type.
+///
+/// [`Problem::new`] creates an `about:blank` problem whose title is the
+/// standard reason phrase of the status, as RFC 9457 asks for that type. A
+/// module that needs clients to tell problems apart by more than the status
+/// sets its own `type` URI with [`Problem::with_type`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[schema(
+    description = "An error response as defined by RFC 9457. Every error response of the API \
+                   has this shape and the media type application/problem+json.",
+    example = json!({
+        "type": "about:blank",
+        "title": "Service Unavailable",
+        "status": 503,
+        "detail": "The database is not reachable."
+    }),
+)]
+pub struct Problem {
+    /// A URI that identifies the problem type. `about:blank` means the
+    /// problem is described by its status alone.
+    #[serde(rename = "type")]
+    #[schema(rename = "type", default = "about:blank")]
+    problem_type: String,
+    /// A short summary of the problem type. It does not change from one
+    /// occurrence to the next.
+    title: String,
+    /// The HTTP status code of the response.
+    #[schema(minimum = 100, maximum = 599)]
+    status: u16,
+    /// An explanation of this occurrence, meant for a human.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    detail: Option<String>,
+    /// A URI that identifies this occurrence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    instance: Option<String>,
+}
+
+impl Problem {
+    /// An `about:blank` problem for `status`, titled with its reason phrase.
+    pub fn new(status: StatusCode) -> Self {
+        Self {
+            problem_type: ABOUT_BLANK.to_owned(),
+            title: status.canonical_reason().unwrap_or("Error").to_owned(),
+            status: status.as_u16(),
+            detail: None,
+            instance: None,
+        }
+    }
+
+    /// Sets the problem type URI and its title.
+    pub fn with_type(mut self, problem_type: impl Into<String>, title: impl Into<String>) -> Self {
+        self.problem_type = problem_type.into();
+        self.title = title.into();
+        self
+    }
+
+    /// Sets the human-readable explanation of this occurrence. It is sent to
+    /// the client, so it must not contain secrets or internal details.
+    pub fn with_detail(mut self, detail: impl Into<String>) -> Self {
+        self.detail = Some(detail.into());
+        self
+    }
+
+    /// Sets the URI that identifies this occurrence.
+    pub fn with_instance(mut self, instance: impl Into<String>) -> Self {
+        self.instance = Some(instance.into());
+        self
+    }
+
+    /// The problem type URI.
+    pub fn problem_type(&self) -> &str {
+        &self.problem_type
+    }
+
+    /// The title.
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    /// The HTTP status. A status that is not a valid code, which only a
+    /// deserialized problem can hold, reads as 500.
+    pub fn status(&self) -> StatusCode {
+        StatusCode::from_u16(self.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
+    }
+
+    /// The explanation of this occurrence, if any.
+    pub fn detail(&self) -> Option<&str> {
+        self.detail.as_deref()
+    }
+
+    /// The URI of this occurrence, if any.
+    pub fn instance(&self) -> Option<&str> {
+        self.instance.as_deref()
+    }
+}
+
+impl IntoResponse for Problem {
+    fn into_response(self) -> Response {
+        let status = self.status();
+        let mut response = (status, axum::Json(self)).into_response();
+        response
+            .headers_mut()
+            .insert(header::CONTENT_TYPE, HeaderValue::from_static(PROBLEM_JSON));
+        response
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::body::to_bytes;
+
+    use super::*;
+
+    #[test]
+    fn new_uses_about_blank_and_the_reason_phrase() {
+        let problem = Problem::new(StatusCode::NOT_FOUND);
+        assert_eq!(problem.problem_type(), "about:blank");
+        assert_eq!(problem.title(), "Not Found");
+        assert_eq!(problem.status(), StatusCode::NOT_FOUND);
+        assert_eq!(problem.detail(), None);
+    }
+
+    #[test]
+    fn serializes_the_rfc_9457_members() -> Result<(), serde_json::Error> {
+        let problem = Problem::new(StatusCode::CONFLICT)
+            .with_type("https://example.org/problems/taken", "Name taken")
+            .with_detail("The name is in use.")
+            .with_instance("/posts/1");
+        assert_eq!(
+            serde_json::to_value(&problem)?,
+            serde_json::json!({
+                "type": "https://example.org/problems/taken",
+                "title": "Name taken",
+                "status": 409,
+                "detail": "The name is in use.",
+                "instance": "/posts/1",
+            })
+        );
+        assert_eq!(
+            serde_json::to_value(Problem::new(StatusCode::BAD_REQUEST))?,
+            serde_json::json!({"type": "about:blank", "title": "Bad Request", "status": 400})
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn responds_with_its_status_and_media_type() -> Result<(), Box<dyn std::error::Error>> {
+        let response = Problem::new(StatusCode::SERVICE_UNAVAILABLE).into_response();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(response.headers()[header::CONTENT_TYPE], PROBLEM_JSON);
+        let body = to_bytes(response.into_body(), usize::MAX).await?;
+        let problem: Problem = serde_json::from_slice(&body)?;
+        assert_eq!(problem, Problem::new(StatusCode::SERVICE_UNAVAILABLE));
+        Ok(())
+    }
+}
