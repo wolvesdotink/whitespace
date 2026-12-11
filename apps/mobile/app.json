@@ -1,0 +1,37 @@
+{
+  "expo": {
+    "name": "Whitespace",
+    "slug": "whitespace",
+    "version": "0.1.0",
+    "scheme": "whitespace",
+    "platforms": ["ios", "android", "web"],
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "bundleIdentifier": "ink.wolves.whitespace",
+      "supportsTablet": true
+    },
+    "android": {
+      "package": "ink.wolves.whitespace"
+    },
+    "web": {
+      "output": "single"
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-localization",
+        {
+          "supportsRTL": false,
+          "supportedLocales": {
+            "ios": ["en", "de"],
+            "android": ["en", "de"]
+          }
+        }
+      ]
+    ],
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}

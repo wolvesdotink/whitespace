@@ -1,0 +1,10 @@
+{
+  "app.name": "Whitespace",
+  "home.title": "Welcome to Whitespace",
+  "home.body": "Share photos, videos and text. No ads, no ranking by engagement.",
+  "home.postCount": "{count, plural, =0 {No posts yet} one {# post} other {# posts}}",
+  "home.today": "Today is {today, date, long}.",
+  "notFound.title": "Page not found",
+  "notFound.body": "This page does not exist.",
+  "notFound.home": "Go to the home screen"
+}

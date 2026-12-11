@@ -24,9 +24,16 @@ JavaScript:
 ```sh
 pnpm install --frozen-lockfile
 pnpm lint
+pnpm typecheck
+pnpm test
+pnpm --filter @whitespace/mobile export:web
 ```
 
 Run `pnpm format` to fix formatting in JSON and JavaScript files, and `cargo fmt --all` for Rust. CI runs the same checks, plus `cargo deny check` and a secret scan. A pull request must pass all of them.
+
+User-facing text goes through the translation layer, in English and German, with no exceptions. The README explains how to add a string. A test fails when a component contains text written straight into it.
+
+Add Expo packages with `npx expo install` in `apps/mobile`, so their versions match the Expo SDK. Do not add analytics, tracking or crash reporting SDKs.
 
 Tests must be deterministic. Do not sleep for a fixed time and then assert. Wait for the state you expect with a timeout instead, as the tests in `crates/ws-core/tests` do.
 
