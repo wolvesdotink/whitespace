@@ -117,7 +117,7 @@ Use ICU syntax for anything that changes with a number: `{count, plural, one {# 
 
 Format prices with `formatCurrency(intl, amount, currency)` from `@whitespace/i18n`. It always takes the currency, because a price on Whitespace always carries its own currency.
 
-The tests fail when the message files do not have the same keys, when a message is not valid ICU, when a translation uses other placeholders than the English text, or when a component in `apps/mobile/src` contains text outside the translation layer.
+The tests fail when the message files do not have the same keys, when a message is not valid ICU, when a translation uses other placeholders than the English text or uses one in another way, such as a date as plain text, or when a component in `apps/mobile/src` contains text outside the translation layer.
 
 ### Add a language
 

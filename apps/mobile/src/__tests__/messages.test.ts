@@ -10,17 +10,49 @@ const files = readdirSync(dir).filter((f) => f.endsWith(".json"));
 const catalogs = Object.fromEntries(files.map((f) => [f.replace(/\.json$/, ""), read(f)]));
 const source = read("en.json");
 
-/** Collects the argument names a message uses, including nested ones. */
+const KIND: Record<number, string> = {
+  [TYPE.argument]: "argument",
+  [TYPE.number]: "number",
+  [TYPE.date]: "date",
+  [TYPE.time]: "time",
+  [TYPE.tag]: "tag",
+};
+
+/**
+ * Lists every argument a message uses, with its ICU kind, including arguments
+ * nested in plural, select and tag branches. The kind tells the caller what to
+ * pass: a number, a Date, a string, or a function for a tag.
+ *
+ * Number, date and time styles such as `long` or `::currency/EUR` are left
+ * out. They change how a value looks, not what the caller passes, so a
+ * translation may pick another one. Select keys are kept, because the caller
+ * passes one of them. Plural keys are left out, because each language has its
+ * own plural categories.
+ */
 function argumentsOf(elements: MessageFormatElement[], into = new Set<string>()): Set<string> {
   for (const el of elements) {
     if (el.type === TYPE.literal || el.type === TYPE.pound) continue;
-    into.add(el.value);
+    if (el.type === TYPE.plural) {
+      into.add(`${el.value}: ${el.pluralType === "ordinal" ? "selectordinal" : "plural"}`);
+    } else if (el.type === TYPE.select) {
+      into.add(`${el.value}: select [${Object.keys(el.options).sort().join("|")}]`);
+    } else {
+      into.add(`${el.value}: ${KIND[el.type]}`);
+    }
     if (el.type === TYPE.plural || el.type === TYPE.select) {
       for (const option of Object.values(el.options)) argumentsOf(option.value, into);
     }
     if (el.type === TYPE.tag) argumentsOf(el.children, into);
   }
   return into;
+}
+
+/** Returns the arguments of two messages, sorted, for comparison. */
+function compareArguments(source: string, translation: string) {
+  return {
+    source: [...argumentsOf(parse(source))].sort(),
+    translation: [...argumentsOf(parse(translation))].sort(),
+  };
 }
 
 describe("message files", () => {
@@ -36,13 +68,34 @@ describe("message files", () => {
     for (const [id, message] of Object.entries(catalogs[locale] ?? {})) {
       expect(() => parse(message, { requiresOtherClause: true })).not.toThrow();
       expect(message.trim()).not.toBe("");
-      // Same placeholders as English, so values passed in code reach every language.
-      const expected = argumentsOf(parse(source[id] ?? ""));
-      expect({ id, args: [...argumentsOf(parse(message))].sort() }).toEqual({
-        id,
-        args: [...expected].sort(),
-      });
+      // Same arguments of the same kinds as English, so the values passed in
+      // code fit every language.
+      const { source: expected, translation: actual } = compareArguments(source[id] ?? "", message);
+      expect({ id, args: actual }).toEqual({ id, args: expected });
     }
+  });
+
+  it("reports an argument that changes kind", () => {
+    const differ = (source: string, translation: string) => {
+      const { source: a, translation: b } = compareArguments(source, translation);
+      return JSON.stringify(a) !== JSON.stringify(b);
+    };
+    const date = "Today is {today, date, long}.";
+    expect(differ(date, "Heute ist <today>Montag</today>.")).toBe(true);
+    expect(differ(date, "Heute ist {today}.")).toBe(true);
+    expect(differ(date, "Heute ist {today, time, short}.")).toBe(true);
+    expect(differ(date, "Heute ist {today, number}.")).toBe(true);
+    expect(differ("{n, plural, other {#}}", "{n, selectordinal, other {#}}")).toBe(true);
+    expect(differ("{g, select, a {x} other {y}}", "{g, select, b {x} other {y}}")).toBe(true);
+    // An argument inside a branch counts too.
+    expect(
+      differ("{n, plural, other {# by {name}}}", "{n, plural, other {# von <name>x</name>}}"),
+    ).toBe(true);
+    // Styles and plural categories may differ between languages.
+    expect(differ(date, "Heute ist {today, date, ::yyyyMMMMd}.")).toBe(false);
+    expect(
+      differ("{n, plural, one {# post} other {# posts}}", "{n, plural, =0 {none} other {#}}"),
+    ).toBe(false);
   });
 
   it("fails on a broken ICU message", () => {
