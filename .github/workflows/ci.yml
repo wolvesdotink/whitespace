@@ -47,6 +47,13 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
+      # The run above takes libcrux's AVX2 path on these CPUs. This one
+      # compiles the AVX2 code out, so the ws-crypto tests cover the
+      # portable path on x86_64 too.
+      - name: Test ws-crypto with the portable libcrux path
+        run: cargo test -p ws-crypto --locked
+        env:
+          LIBCRUX_DISABLE_SIMD256: 1
 
   # ws-crypto and ws-protocol run in the iOS, Android and web apps. Checking
   # them for those targets proves they build there without a C cross-compiler.
@@ -68,6 +75,57 @@ jobs:
       - run: cargo check -p ws-protocol --locked --target aarch64-linux-android
       - run: cargo check -p ws-crypto --locked --target aarch64-apple-ios
       - run: cargo check -p ws-protocol --locked --target aarch64-apple-ios
+
+  # Phones run libcrux's NEON code on aarch64. The proofs do not cover it,
+  # so the known-answer and property tests run on a native arm64 runner,
+  # once with NEON and once with the portable path.
+  crypto-aarch64:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Test ws-crypto with the NEON libcrux path
+        run: cargo test -p ws-crypto --locked
+      - name: Test ws-crypto with the portable libcrux path
+        run: cargo test -p ws-crypto --locked
+        env:
+          LIBCRUX_DISABLE_SIMD128: 1
+
+  # The web app runs ws-crypto as wasm32-unknown-unknown. Tests there need a
+  # JavaScript host, so we run them on wasm32-wasip1 in wasmtime instead.
+  # Both targets compile the same portable libcrux code. See
+  # crates/ws-crypto/tests/vectors/README.md for what this does not cover.
+  crypto-wasm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      WASMTIME_VERSION: 48.0.11
+      WASMTIME_SHA256: 662d75719d9619feb70f4b365592c195dc9f62adf9707d4c7f10b0feac938192
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install toolchain from rust-toolchain.toml and wasm32-wasip1
+        run: |
+          rustup toolchain install
+          rustup target add wasm32-wasip1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Install wasmtime
+        run: |
+          name="wasmtime-v${WASMTIME_VERSION}-x86_64-linux"
+          cd "$RUNNER_TEMP"
+          curl --proto '=https' --tlsv1.2 -sSfLO \
+            "https://github.com/bytecodealliance/wasmtime/releases/download/v${WASMTIME_VERSION}/${name}.tar.xz"
+          echo "${WASMTIME_SHA256}  ${name}.tar.xz" | sha256sum --check --strict
+          tar -xJf "${name}.tar.xz"
+          echo "CARGO_TARGET_WASM32_WASIP1_RUNNER=$RUNNER_TEMP/${name}/wasmtime" >> "$GITHUB_ENV"
+      - name: Test ws-crypto on wasm32-wasip1
+        run: cargo test -p ws-crypto --locked --target wasm32-wasip1
 
   deny:
     runs-on: ubuntu-latest
