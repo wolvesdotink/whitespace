@@ -25,6 +25,13 @@
 //! The provider clock row is read after the locks, in every step. The
 //! clock row is the last row any transaction locks, and content id locks
 //! are taken in ascending order, so the locks cannot deadlock.
+//!
+//! A statement takes its snapshot before it waits for a row lock, and
+//! after the wait Postgres checks again only the row it locked. So every
+//! statement that can wait for a lock (`FOR UPDATE`, `FOR SHARE`,
+//! `UPDATE`, `DELETE`, `INSERT ... ON CONFLICT`) reads only the row it
+//! locks: no join, no subquery, no other row. Everything else a step
+//! needs, it reads in a later statement, once the lock is held.
 
 use sqlx::{PgPool, Postgres, Transaction};
 use ws_core::Migration;
@@ -182,6 +189,35 @@ async fn lock_object(
 }
 
 /// Reads the provider clock inside a transaction that already holds its
+/// locks, without storing the reading. Only a step that does not act on
+/// the reading may stop here, see [`StateStore`].
+async fn peek_clock(
+    tx: &mut Transaction<'static, Postgres>,
+    system: &dyn SystemClock,
+) -> Result<UnixTime, StorageError> {
+    let stored: i64 = sqlx::query_scalar("SELECT value FROM storage.provider_clock")
+        .fetch_one(&mut **tx)
+        .await?;
+    // The system time is read here, under the step's locks, never before.
+    Ok(decode_time(stored).max(system.now()))
+}
+
+/// Stores a provider clock reading in the transaction that acts on it.
+/// Returns the stored value, which is never earlier than `reading`.
+async fn store_clock(
+    tx: &mut Transaction<'static, Postgres>,
+    reading: UnixTime,
+) -> Result<UnixTime, StorageError> {
+    let value: i64 = sqlx::query_scalar(
+        "UPDATE storage.provider_clock SET value = GREATEST(value, $1) RETURNING value",
+    )
+    .bind(encode_time(reading))
+    .fetch_one(&mut **tx)
+    .await?;
+    Ok(decode_time(value))
+}
+
+/// Reads the provider clock inside a transaction that already holds its
 /// locks, and stores the reading in the same transaction.
 async fn read_clock(
     tx: &mut Transaction<'static, Postgres>,
@@ -197,13 +233,7 @@ async fn read_clock(
         // The reading equals the stored value, which is durable already.
         return Ok(stored);
     }
-    let value: i64 = sqlx::query_scalar(
-        "UPDATE storage.provider_clock SET value = GREATEST(value, $1) RETURNING value",
-    )
-    .bind(encode_time(system))
-    .fetch_one(&mut **tx)
-    .await?;
-    Ok(decode_time(value))
+    store_clock(tx, system).await
 }
 
 async fn delete_object_row(
@@ -573,14 +603,24 @@ impl StateStore for PgStateStore {
             tx.commit().await?;
             return Ok(None);
         };
-        let clock = read_clock(&mut tx, system).await?;
+        let Some(attached) = row.attached else {
+            tx.commit().await?;
+            return Ok(None);
+        };
+        // Serving a live object changes nothing, so the reading is not
+        // stored: every earlier reading serves it too. A refusal because
+        // the object ended acts on the reading and stores it, so that a
+        // system clock set back never serves the object again.
+        let clock = peek_clock(&mut tx, system).await?;
         let live = row
             .retain_until
             .is_some_and(|retain_until| rules::is_live(retain_until, clock));
-        let served = match row.attached {
-            Some(attached) if live && !delisted_in(&mut tx, content_id).await? => Some(attached),
-            _ => None,
-        };
+        if !live {
+            store_clock(&mut tx, clock).await?;
+            tx.commit().await?;
+            return Ok(None);
+        }
+        let served = (!delisted_in(&mut tx, content_id).await?).then_some(attached);
         tx.commit().await?;
         Ok(served)
     }

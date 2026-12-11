@@ -10,8 +10,15 @@
 //!    grant id lock and a content id lock together);
 //! 2. only then read the provider clock, which is the larger of the system
 //!    time, read from the [`SystemClock`] passed in at this moment, and the
-//!    largest value stored, and store the reading durably in the same step;
+//!    largest value stored, and store the reading durably in the same step
+//!    if the step acts on it;
 //! 3. make the whole step durable before it returns.
+//!
+//! A step acts on a reading when it changes stored state because of the
+//! reading, or refuses a request because of it. Serving an object that is
+//! live by the reading is not acting on it: every earlier reading serves
+//! the object too, so a clock that goes back later undoes nothing. A step
+//! may always store a reading it does not act on.
 //!
 //! [`PgStateStore`] is the implementation for Postgres.
 
@@ -271,7 +278,9 @@ pub trait StateStore: Send + Sync + 'static {
 
     /// Section 11: what the provider serves for `content_id` at the
     /// provider clock, if anything. Only an attached generation of a live
-    /// object that is not delisted is served.
+    /// object that is not delisted is served. Serving stores no clock
+    /// reading. A refusal because the object is no longer live stores the
+    /// reading, so the object is never served again.
     fn serving(
         &self,
         content_id: ContentId,

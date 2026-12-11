@@ -87,8 +87,42 @@ async fn a_download_stops_at_once_when_the_object_ends(pool: PgPool) {
     // The object stops being live between two chunks. No sweep ran.
     f.clock.set(t(T0 + 21_600 + 300));
     assert_eq!(code(download.next_chunk().await), "not_found");
+    // The refusal acted on the clock reading, so it is stored.
+    assert_eq!(f.stored_clock().await, T0 + 21_600 + 300);
     // And it stays stopped.
     assert_eq!(download.next_chunk().await.unwrap(), None);
+}
+
+#[sqlx::test(migrations = false)]
+async fn serving_a_live_object_stores_no_clock_reading(pool: PgPool) {
+    let f = Fixture::new(pool).await;
+    let bytes = object(7, 2 * CHUNK_LEN);
+    let id = f.put(&bytes).await;
+    assert_eq!(f.stored_clock().await, T0);
+    // Every chunk is checked at a reading of T0 + 1000. None is stored.
+    f.clock.set(t(T0 + 1000));
+    assert_eq!(f.read(id).await.unwrap(), bytes);
+    assert_eq!(f.stored_clock().await, T0);
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_object_refused_for_expiry_is_never_served_again(pool: PgPool) {
+    let mut f = Fixture::new(pool).await;
+    let id = f.put(&object(8, 100)).await;
+    let end = T0 + 21_600 + 300;
+    f.clock.set(t(end));
+    assert_eq!(code(f.read(id).await), "not_found");
+    assert_eq!(f.stored_clock().await, end);
+
+    // The system clock goes back. No sweep ran, the bytes are still on
+    // disk, and the object stays unserved.
+    f.clock.set(t(T0 + 100));
+    assert_eq!(f.files().objects.len(), 1);
+    assert_eq!(code(f.read(id).await), "not_found");
+    // Across a restart too.
+    f.restart_and_recover().await;
+    assert_eq!(code(f.read(id).await), "not_found");
+    assert!(f.files().objects.is_empty());
 }
 
 #[sqlx::test(migrations = false)]
