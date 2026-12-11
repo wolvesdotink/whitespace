@@ -6,11 +6,13 @@ use std::sync::atomic::Ordering;
 use ws_protocol::ObjectVerifier;
 
 use super::sweep::SweepReport;
-use super::{CHUNK_LEN, Provider};
+use super::{CHUNK_LEN, Failures, Provider};
 use crate::hooks::hook;
 use crate::rules;
 use crate::state::{ServableOutcome, StagedObject};
-use crate::{KeySource, ProviderError, StateStore, StorageBackend, StorageError, SystemClock};
+use crate::{
+    GenerationId, KeySource, ProviderError, StateStore, StorageBackend, StorageError, SystemClock,
+};
 
 /// What restart recovery did.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -80,16 +82,31 @@ where
     ///    atomic step of step 2, deadline check included. Otherwise, or if
     ///    the provider clock has reached the deadline, discards them.
     /// 3. Deletes the bytes of every generation on the list, and of every
-    ///    generation that nothing names (section 10.4 "Restart"). A
-    ///    generation on the list that cannot be deleted does not stop the
-    ///    others, but recovery then fails after the pass and can run again.
+    ///    generation that nothing names (section 10.4 "Restart").
     /// 4. Runs the deletion decision for every object whose retain until
-    ///    has passed.
+    ///    has passed, and deletes the bytes it detached.
+    ///
+    /// A failure stops no step. A generation on the list whose bytes
+    /// cannot be deleted, whichever step listed it, stays on the list, and
+    /// the step goes on with the others. Any other failure ends at most
+    /// the step it happens in, and a failure to handle one pending record
+    /// in step 2, or to check one file in step 3, ends only the work on
+    /// that record or file. Every later step still runs. Then the pass
+    /// fails with the first failure, the provider stays closed and the
+    /// next call runs a whole new pass.
+    ///
+    /// No failure makes it unsafe to go on, so none ends the pass at once.
+    /// Each step deletes only the bytes of a generation that is on the
+    /// list or that nothing names at that moment, checked under its
+    /// fence, and decides the rest with atomic steps of the state store.
+    /// A step that failed before only leaves work undone, such as a
+    /// reserved record that still names its generation and so keeps its
+    /// bytes until the next pass.
     ///
     /// # Errors
     ///
-    /// [`ProviderError::Storage`] if storage fails. The next call runs a
-    /// new pass.
+    /// [`ProviderError::Storage`] if storage fails, after the whole pass.
+    /// The next call runs a new pass.
     ///
     /// First it releases the reservations of dropped uploads, see
     /// [`Upload`](crate::Upload). Recovery runs in a task of its own,
@@ -120,41 +137,61 @@ where
     async fn recover_now(&self) -> Result<RecoveryReport, ProviderError> {
         hook!(self.inner.hooks, RecoveryStarted);
         let mut report = RecoveryReport::default();
+        let mut failures = Failures::default();
         let state = &self.inner.state;
         let backend = &self.inner.backend;
 
         // The step lists the staged generations; the cleanup below deletes
         // them.
-        report.reservations_dropped = state.take_reserved_records().await?.len();
+        if let Some(taken) = failures.keep(state.take_reserved_records().await)? {
+            report.reservations_dropped = taken.len();
+        }
 
-        for staged in state.pending_records().await? {
-            match self.handle_pending(&staged).await? {
-                Handled::Attached => report.records_attached += 1,
-                Handled::Discarded => report.records_discarded += 1,
+        let pending = failures.keep(state.pending_records().await)?;
+        for staged in pending.unwrap_or_default() {
+            let handled = self.handle_pending(&staged, &mut failures).await;
+            match failures.keep(handled)? {
+                Some(Handled::Attached) => report.records_attached += 1,
+                Some(Handled::Discarded) => report.records_discarded += 1,
+                None => {}
             }
         }
 
         let (deleted, cleaned) = self.cleanup().await;
         report.generations_deleted += deleted;
-        cleaned?;
-        for generation in backend.list().await? {
-            // The fence first, so that a staging step that still creates
-            // this generation finishes before the check. The check is a
-            // plain read that waits for no lock.
-            let fence = backend.fence(generation).await?;
-            if !state.generation_referenced(generation).await? {
-                backend.delete(generation, fence).await?;
+        failures.keep(cleaned)?;
+        let listed = failures.keep(backend.list().await)?;
+        for generation in listed.unwrap_or_default() {
+            let deleted = self.delete_if_unnamed(generation).await;
+            if failures.keep(deleted)? == Some(true) {
                 report.generations_deleted += 1;
             }
         }
 
         let mut sweep = SweepReport::default();
-        self.decide_all(&mut sweep).await?;
+        let decided = self.decide_all(&mut sweep, &mut failures).await;
+        failures.keep(decided)?;
         report.objects_deleted = sweep.objects_deleted;
         report.generations_deleted += sweep.generations_deleted;
 
+        failures.into_result()?;
         self.inner.recovered.store(true, Ordering::Release);
         Ok(report)
+    }
+
+    /// Deletes the bytes of `generation` if nothing names it (section
+    /// 10.4 "Restart"). Returns whether it deleted.
+    async fn delete_if_unnamed(&self, generation: GenerationId) -> Result<bool, StorageError> {
+        let backend = &self.inner.backend;
+        // The fence first, so that a staging step that still creates this
+        // generation finishes before the check. The check is a plain read
+        // that waits for no lock.
+        let fence = backend.fence(generation).await?;
+        if self.inner.state.generation_referenced(generation).await? {
+            return Ok(false);
+        }
+        backend.delete(generation, fence).await?;
+        Ok(true)
     }
 
     /// Handles a completed record whose staged generation is neither
@@ -169,9 +206,12 @@ where
     /// list of generations to delete, durably, before the record is
     /// marked, so a failed delete of its bytes stops nothing: the cleanup
     /// tries it again.
+    ///
+    /// A failed deletion of a discarded generation is noted in `failures`.
     pub(super) async fn handle_pending(
         &self,
         staged: &StagedObject,
+        failures: &mut Failures,
     ) -> Result<Handled, ProviderError> {
         let state = &self.inner.state;
         let clock = self.provider_clock().await?;
@@ -189,7 +229,7 @@ where
         ) {
             Ok(Handled::Attached)
         } else {
-            self.try_delete_listed(staged.generation).await;
+            self.delete_listed_noting(staged.generation, failures).await;
             Ok(Handled::Discarded)
         }
     }

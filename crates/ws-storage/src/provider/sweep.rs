@@ -2,7 +2,7 @@
 
 use ws_protocol::GrantId;
 
-use super::{BATCH, Provider};
+use super::{BATCH, Failures, Provider};
 use crate::hooks::hook;
 use crate::state::{Decision, RemovalOutcome, TryFencer};
 use crate::{GenerationId, KeySource, ProviderError, StateStore, StorageBackend, SystemClock};
@@ -57,7 +57,11 @@ where
 
     async fn sweep_now(&self) -> Result<SweepReport, ProviderError> {
         let mut report = SweepReport::default();
-        self.decide_all(&mut report).await?;
+        // A failed deletion of a detached generation is logged. The
+        // generation stays on the list, and the cleanup below tries it
+        // again and reports it.
+        self.decide_all(&mut report, &mut Failures::default())
+            .await?;
         let (deleted, cleaned) = self.cleanup().await;
         report.generations_deleted += deleted;
         self.remove_records(&mut report).await?;
@@ -65,8 +69,14 @@ where
         Ok(report)
     }
 
-    /// The deletion decision of section 10.4 for every candidate.
-    pub(super) async fn decide_all(&self, report: &mut SweepReport) -> Result<(), ProviderError> {
+    /// The deletion decision of section 10.4 for every candidate. A failed
+    /// deletion of a detached generation is noted in `failures`; the
+    /// generation stays on the list.
+    pub(super) async fn decide_all(
+        &self,
+        report: &mut SweepReport,
+        failures: &mut Failures,
+    ) -> Result<(), ProviderError> {
         let state = &self.inner.state;
         loop {
             let clock = self.provider_clock().await?;
@@ -83,7 +93,7 @@ where
                         progress += 1;
                         report.objects_deleted += 1;
                         hook!(self.inner.hooks, Decided);
-                        if self.try_delete_listed(generation).await {
+                        if self.delete_listed_noting(generation, failures).await {
                             report.generations_deleted += 1;
                         }
                     }
@@ -150,8 +160,11 @@ where
             .remove_record(grant_id, &self.inner.clock, try_fence)
             .await?;
         if let RemovalOutcome::Pending(staged) = outcome {
-            // First handled as on restart, then removed.
-            self.handle_pending(&staged).await?;
+            // First handled as on restart, then removed. A failed deletion
+            // of a discarded generation is logged; the generation stays on
+            // the list for the cleanup of the next sweep.
+            self.handle_pending(&staged, &mut Failures::default())
+                .await?;
             outcome = state
                 .remove_record(grant_id, &self.inner.clock, try_fence)
                 .await?;

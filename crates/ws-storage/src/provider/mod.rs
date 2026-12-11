@@ -473,6 +473,23 @@ where
         }
     }
 
+    /// Deletes a listed generation as [`delete_listed`](Self::delete_listed)
+    /// does. A failure is noted in `failures`, and the generation stays on
+    /// the list. Returns whether it deleted.
+    async fn delete_listed_noting(
+        &self,
+        generation: GenerationId,
+        failures: &mut Failures,
+    ) -> bool {
+        match self.delete_listed(generation).await {
+            Ok(deleted) => deleted,
+            Err(error) => {
+                failures.note(error);
+                false
+            }
+        }
+    }
+
     /// The cleanup of section 10.4: tries to delete every generation on
     /// the list. A generation that fails stays on the list and does not
     /// stop the others: the pass goes on through every batch, paging by
@@ -503,6 +520,45 @@ where
             }
         }
         (deleted, first_error.map_or(Ok(()), Err))
+    }
+}
+
+/// The failures of a pass that goes on after a failure and reports the
+/// first one at its end.
+#[derive(Debug, Default)]
+pub(crate) struct Failures(Option<ProviderError>);
+
+impl Failures {
+    /// Logs `error` and keeps it if it is the first.
+    fn note(&mut self, error: impl Into<ProviderError>) {
+        let error = error.into();
+        warn!(%error, "a step failed; the pass goes on");
+        self.0.get_or_insert(error);
+    }
+
+    /// The value of `result`, or `None` after noting its error. The error
+    /// of a simulated crash ends the pass at once, as a crash would.
+    fn keep<T, E: Into<ProviderError>>(
+        &mut self,
+        result: Result<T, E>,
+    ) -> Result<Option<T>, ProviderError> {
+        match result {
+            Ok(value) => Ok(Some(value)),
+            Err(error) => {
+                let error = error.into();
+                #[cfg(test)]
+                if matches!(error, ProviderError::Storage(StorageError::Crashed)) {
+                    return Err(error);
+                }
+                self.note(error);
+                Ok(None)
+            }
+        }
+    }
+
+    /// The first failure, if any.
+    fn into_result(self) -> Result<(), ProviderError> {
+        self.0.map_or(Ok(()), Err)
     }
 }
 

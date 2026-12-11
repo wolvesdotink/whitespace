@@ -9,8 +9,8 @@ use std::sync::{Arc, Mutex};
 use sqlx::PgPool;
 use ws_protocol::{ContentId, GrantId, MediaType};
 use ws_storage::{
-    FsBackend, GenerationId, HubKeys, PgStateStore, Provider, Refusal, ServableOutcome,
-    StagedObject, StateStore, StorageBackend, StorageError,
+    FsBackend, GenerationId, HubKeys, PgStateStore, Provider, ProviderError, Refusal,
+    ServableOutcome, StagedObject, StateStore, StorageBackend, StorageError,
 };
 
 use super::common::*;
@@ -709,4 +709,113 @@ async fn join_err<T: std::fmt::Debug>(
         .await
         .expect("task did not finish")
         .expect_err("task succeeded")
+}
+
+/// The generation attached to `id`.
+async fn attached(f: &Hooked, id: ContentId) -> GenerationId {
+    let bytes: Vec<u8> =
+        sqlx::query_scalar("SELECT generation FROM storage.objects WHERE content_id = $1")
+            .bind(id.to_bytes().to_vec())
+            .fetch_one(&f.pool)
+            .await
+            .unwrap();
+    GenerationId::from_slice(&bytes).unwrap()
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_detached_generation_that_cannot_be_deleted_fails_recovery_after_the_pass(pool: PgPool) {
+    let mut f = Hooked::new(pool).await;
+    // An object whose upload hold ends at T0 + 21600. It is no longer
+    // live from T0 + 21900.
+    let ended = f.put(&object(95, 3000)).await;
+    let ended_generation = attached(&f, ended).await;
+    // Another upload stops after step 1. Its deadline, T0 + 22200, has
+    // not passed when recovery runs.
+    f.clock.set(t(T0 + 21_000));
+    let good_bytes = object(96, 3000);
+    let good = ContentId::of(&good_bytes);
+    let good_grant = f.grant(&good_bytes);
+    crash_upload(&f, HookPoint::Completed, &good_grant, &good_bytes).await;
+
+    // The deletion decision of recovery is the first to list the ended
+    // object's generation, and its bytes cannot be deleted.
+    f.clock.set(t(T0 + 21_900));
+    let stuck = Arc::new(Mutex::new(HashSet::from([ended_generation])));
+    let p = stuck_provider(&mut f, &stuck).await;
+    assert!(matches!(p.recover().await, Err(ProviderError::Storage(_))));
+    // The whole pass ran: the other object is attached with its upload
+    // hold, and the ended one is detached and listed.
+    assert_eq!(pending(&f).await, 0);
+    assert_eq!(f.retain_until(good).await, Some(T0 + 21_900 + 21_600));
+    assert_eq!(f.retain_until(ended).await, None);
+    assert_eq!(
+        f.sql_count("SELECT count(*) FROM storage.generations_to_delete")
+            .await,
+        1
+    );
+    // The provider stays closed.
+    assert!(matches!(
+        p.open(good, None).await,
+        Err(ProviderError::NotRecovered)
+    ));
+
+    // Once the disk deletes again, the next call runs a pass and succeeds.
+    stuck.lock().unwrap().clear();
+    let report = p.recover().await.unwrap();
+    assert_eq!(report.generations_deleted, 1);
+    assert_eq!(read(&p, good, None).await.unwrap(), good_bytes);
+    assert_eq!(f.files().objects.len(), 1);
+    assert_eq!(
+        f.sql_count("SELECT count(*) FROM storage.generations_to_delete")
+            .await,
+        0
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_failure_of_the_first_cleanup_stops_no_later_step(pool: PgPool) {
+    let mut f = Hooked::new(pool).await;
+    // An object that is no longer live from T0 + 21900.
+    let ended = f.put(&object(97, 3000)).await;
+    // A generation on the list whose bytes cannot be deleted.
+    let listed = GenerationId::random().unwrap();
+    sqlx::query("INSERT INTO storage.generations_to_delete (generation) VALUES ($1)")
+        .bind(listed.as_bytes().to_vec())
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    // A file that nothing names.
+    let unnamed = GenerationId::random().unwrap();
+    std::fs::write(
+        f.dir.path().join("objects").join(unnamed.to_text()),
+        b"left over",
+    )
+    .unwrap();
+
+    f.clock.set(t(T0 + 21_900));
+    let stuck = Arc::new(Mutex::new(HashSet::from([listed])));
+    let p = stuck_provider(&mut f, &stuck).await;
+    // The cleanup fails, and the steps after it run all the same: the file
+    // nothing names is gone, and so is the object that ended, with its
+    // bytes.
+    assert!(matches!(p.recover().await, Err(ProviderError::Storage(_))));
+    assert_eq!(f.retain_until(ended).await, None);
+    assert!(f.files().objects.is_empty());
+    assert_eq!(
+        f.sql_count("SELECT count(*) FROM storage.generations_to_delete")
+            .await,
+        1
+    );
+    assert!(matches!(
+        p.open(ended, None).await,
+        Err(ProviderError::NotRecovered)
+    ));
+
+    stuck.lock().unwrap().clear();
+    p.recover().await.unwrap();
+    assert_eq!(
+        f.sql_count("SELECT count(*) FROM storage.generations_to_delete")
+            .await,
+        0
+    );
 }
