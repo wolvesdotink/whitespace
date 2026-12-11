@@ -102,7 +102,8 @@ async fn create_account_records_the_root_key_and_the_certificate(pool: PgPool) {
     hub.clock.advance(5);
     let certificate = certificate(&root, account, &device, hub.now());
 
-    let reply = hub.complete(account, &certificate, &device).await;
+    let (request, copy) = copies(hub.creation(account, &certificate, &device)).await;
+    let reply = hub.send(request).await;
     let body = reply.assert_status(StatusCode::CREATED).clone();
     assert_eq!(
         body,
@@ -113,6 +114,11 @@ async fn create_account_records_the_root_key_and_the_certificate(pool: PgPool) {
             "recorded_at": T0 + 5,
         })
     );
+
+    // A copy of the creation request, nonce and all, is a replay.
+    hub.send(copy)
+        .await
+        .assert_refused(UNAUTHORIZED, "replayed");
 
     // A retry, signed again, answers with the same acknowledgement.
     let again = hub.complete(account, &certificate, &device).await;
