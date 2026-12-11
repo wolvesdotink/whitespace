@@ -1,4 +1,5 @@
-import { Pressable, View } from "react-native";
+import { useRef } from "react";
+import { Platform, Pressable, type PressableProps, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Icon } from "../icons/Icon";
 import type { IconName } from "../icons/icon-list";
@@ -20,6 +21,13 @@ export type TabBarProps = {
   selectedKey: string;
   onSelect: (key: string) => void;
   /**
+   * The name VoiceOver reads for a tab on iOS, already translated, such as
+   * "Home, tab, 1 of 5". `position` counts from 1. React Native gives the tab
+   * role no meaning on iOS, so tabs are buttons there and this name says what
+   * the role would. Android and the web announce the role and use `label`.
+   */
+  positionLabel: (item: TabBarItem, position: number, count: number) => string;
+  /**
    * The bottom safe area inset in points. Leave it out to read it from the
    * safe area provider. A navigator that already knows it can pass it.
    */
@@ -35,11 +43,56 @@ export type TabBarProps = {
  * The bar shows icons only, so five destinations fit a 360 pt screen at any
  * text size and in any language. The names are on each tab for screen
  * readers.
+ *
+ * Screen readers: on Android and the web each item is a tab with its selected
+ * state. On iOS it is a button with its selected state, and `positionLabel`
+ * names it, as the tab bar of React Navigation does. On the web only the
+ * selected tab is in the tab order. The arrow keys move focus along the row,
+ * in the reading direction, Home and End move to the first and last tab, and
+ * Enter or Space opens the focused one.
  */
-export function TabBar({ items, selectedKey, onSelect, bottomInset, testID }: TabBarProps) {
+export function TabBar({
+  items,
+  selectedKey,
+  onSelect,
+  positionLabel,
+  bottomInset,
+  testID,
+}: TabBarProps) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const bottom = bottomInset ?? insets.bottom;
+  const refs = useRef(new Map<string, Focusable>());
+  const web = Platform.OS === "web";
+
+  // Moves focus by key, as the tabs pattern of WAI-ARIA describes. Focus
+  // moves without opening the tab, so a keyboard user can pass a tab
+  // without loading its screen.
+  const onKeyDown = (index: number) => (event: KeyEvent) => {
+    const { key } = event.nativeEvent;
+    const last = items.length - 1;
+    // In right to left the row is mirrored, so the right arrow goes back.
+    const forward = theme.direction === "rtl" ? "ArrowLeft" : "ArrowRight";
+    const back = theme.direction === "rtl" ? "ArrowRight" : "ArrowLeft";
+    let target: number | null = null;
+    if (key === forward) target = index === last ? 0 : index + 1;
+    else if (key === back) target = index === 0 ? last : index - 1;
+    else if (key === "Home") target = 0;
+    else if (key === "End") target = last;
+    else if (key === " " || key === "Spacebar") {
+      // react-native-web opens a pressable on Enter, but on Space only for
+      // buttons, and a tab is not one.
+      event.preventDefault();
+      const item = items[index];
+      if (item !== undefined) onSelect(item.key);
+      return;
+    }
+    if (target === null) return;
+    event.preventDefault();
+    const next = items[target];
+    if (next !== undefined) refs.current.get(next.key)?.focus();
+  };
+
   return (
     <SurfaceProvider surface="frame">
       <View
@@ -54,12 +107,20 @@ export function TabBar({ items, selectedKey, onSelect, bottomInset, testID }: Ta
           paddingHorizontal: theme.space.sm,
         }}
       >
-        {items.map((item) => (
+        {items.map((item, index) => (
           <Tab
             key={item.key}
             item={item}
             selected={item.key === selectedKey}
             onPress={() => onSelect(item.key)}
+            spokenLabel={
+              Platform.OS === "ios" ? positionLabel(item, index + 1, items.length) : item.label
+            }
+            setRef={(view) => {
+              if (view === null) refs.current.delete(item.key);
+              else refs.current.set(item.key, view);
+            }}
+            {...(web && { onKeyDown: onKeyDown(index) })}
           />
         ))}
       </View>
@@ -67,26 +128,46 @@ export function TabBar({ items, selectedKey, onSelect, bottomInset, testID }: Ta
   );
 }
 
+// React Native and react-native-web both put the key on the native event.
+type KeyEvent = Parameters<NonNullable<PressableProps["onKeyDown"]>>[0];
+type Focusable = { focus: () => void };
+
 function Tab({
   item,
   selected,
   onPress,
+  spokenLabel,
+  setRef,
+  onKeyDown,
 }: {
   item: TabBarItem;
   selected: boolean;
   onPress: () => void;
+  spokenLabel: string;
+  setRef: (view: Focusable | null) => void;
+  onKeyDown?: (event: KeyEvent) => void;
 }) {
   const theme = useTheme();
   const surface = useSurface();
   const primary = item.primary === true;
   return (
     <Pressable
+      ref={setRef}
       testID={`tab-${item.key}`}
-      role="tab"
-      aria-label={item.label}
+      // React Native gives the tab role no trait on iOS, so VoiceOver would
+      // not say that it can be pressed. React Navigation uses a button there
+      // for the same reason. The label then says that it is a tab.
+      role={Platform.OS === "ios" ? "button" : "tab"}
+      aria-label={spokenLabel}
       // The tab role allows aria-selected on the web, and Pressable turns it
       // into the selected state on iOS and Android, so one prop serves all.
       aria-selected={selected}
+      // On the web only the selected tab is in the tab order. The arrow keys
+      // reach the others.
+      {...(onKeyDown !== undefined && {
+        tabIndex: selected ? 0 : -1,
+        onKeyDown,
+      })}
       onPress={onPress}
       style={({ pressed }) => ({
         flex: 1,

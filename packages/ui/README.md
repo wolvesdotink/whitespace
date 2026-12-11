@@ -89,7 +89,7 @@ These take content from the server and lay it out. None of them takes or shows a
 - `StoryRow`: a sideways list of story previews, in the order given. It never sorts. "Your story" comes first, with an add badge.
 - `MediaCard`: a full-bleed photo at one of the ratios in `src/tokens/media.ts` (4:5, 1:1, 16:9, 9:16). Any other ratio clamps to the nearest one. The dominant colour fills the card while the image loads. A value that is not `#RRGGBB` shows `MEDIA_FALLBACK_COLOR`, and `dominantColorOf` is the one place that checks it. `top` and `bottom` take a function of the overlay the card chose, so pills on it stay readable. They are for short pills only: each edge is one row and at most half the card, and a pill's text truncates to `MEDIA_OVERLAY_LINES` while screen readers get the full text. `caption` takes content of any length below the photo, which is never truncated and makes the card taller.
 - `TextCard`: a text post on a panel. Up to 120 graphemes it is set in display type, up to 600 in body type, and beyond that, or with a title, it becomes an article with an excerpt. The thresholds are `TEXT_POST_LAYOUT` in `src/tokens/media.ts`.
-- `TabBar`: the bottom bar. It shows icons only, Line when idle and Fill when selected, with each destination's name for screen readers. It keeps clear of the home indicator, and an item marked `primary` is a larger round button.
+- `TabBar`: the bottom bar. It shows icons only, Line when idle and Fill when selected, with each destination's name for screen readers. It keeps clear of the home indicator, and an item marked `primary` is a larger round button. On Android and the web each item is a tab with its selected state. On iOS, where React Native gives the tab role no meaning, it is a selected button, and the caller's `positionLabel` names it with its place in the row, such as "Home, tab, 1 of 5". On the web only the selected tab is in the tab order: the arrow keys move focus in the reading direction, Home and End go to the first and last tab, and Enter or Space opens the focused one. The tabs do not point at their screens with `aria-controls`, because the navigator mounts a screen only when it is first opened, so the panels of unvisited tabs do not exist to point at.
 - `EmptyState`: an icon, a title, a sentence and an optional button, for a screen or list with nothing in it yet.
 
 ### Overlays on photos
@@ -98,7 +98,7 @@ These take content from the server and lay it out. None of them takes or shows a
 
 ## What the tests cannot show
 
-Jest does not lay out or draw, so the tests read props and styles. They check that nothing caps text size, limits lines or fixes the height of a box that holds text, with a 60-character name, in both themes and both directions. They cannot see text that overflows because of layout alone, wrong glyph shapes, or how a scrim looks over a real photo. Check new components on a device with the largest text size and in a right-to-left locale.
+Jest does not lay out or draw, so the tests read props and styles. Tests named `*.web.test.tsx` run with react-native-web in a DOM, for behaviour only the web build has, such as keyboard focus. They check that nothing caps text size, limits lines or fixes the height of a box that holds text, with a 60-character name, in both themes and both directions. They cannot see text that overflows because of layout alone, wrong glyph shapes, or how a scrim looks over a real photo. Check new components on a device with the largest text size and in a right-to-left locale.
 
 ## Licences
 

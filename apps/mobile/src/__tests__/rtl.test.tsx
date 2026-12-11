@@ -4,7 +4,7 @@ import type { Locale } from "expo-localization";
 import ExpoLocalization from "expo-localization/build/ExpoLocalization";
 import { useLocale } from "expo-router/react-navigation";
 import { act, renderRouter, screen } from "expo-router/testing-library";
-import { Text } from "react-native";
+import { Platform, Text } from "react-native";
 import HomeScreen from "../app/(tabs)/index";
 import { ROUTES } from "../testing/routes";
 
@@ -76,6 +76,9 @@ it("follows the device locale into and out of right to left", async () => {
 });
 
 it("keeps the tabs in reading order in right to left, so the row mirrors", async () => {
+  // On Android the tabs are named by their labels alone, which keeps the
+  // pseudo-locale's marks simple to read here.
+  const platform = jest.replaceProperty(Platform, "OS", "android");
   setDeviceLocale("ar-XB");
   await renderRouter(ROUTES, { initialUrl: "/" });
   const names = screen
@@ -85,4 +88,5 @@ it("keeps the tabs in reading order in right to left, so the row mirrors", async
   expect(screen.getByTestId("tab-bar")).toHaveStyle({ flexDirection: "row" });
   expect(screen.getByTestId("i18n-root")).toHaveStyle({ direction: "rtl" });
   setDeviceLocale("en-US");
+  platform.restore();
 });

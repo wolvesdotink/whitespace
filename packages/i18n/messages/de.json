@@ -5,6 +5,7 @@
   "tabs.create": "Erstellen",
   "tabs.messages": "Nachrichten",
   "tabs.profile": "Profil",
+  "tabs.position": "{label}, Tab, {position} von {count}",
   "stories.label": "Storys",
   "stories.yours": "Deine Story",
   "stories.add": "Zu deiner Story hinzufügen",

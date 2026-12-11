@@ -21,13 +21,87 @@ const selectedOf = (key: string) => {
   return props.accessibilityState?.selected ?? props["aria-selected"];
 };
 
+// The caller translates this. The tests use a format no locale has, so they
+// show that the bar passes it through unchanged.
+const positionLabel = (item: TabBarItem, position: number, count: number) =>
+  `${item.label} (tab ${position}/${count})`;
+
 const show = (selectedKey = "home", onSelect = jest.fn(), direction: "ltr" | "rtl" = "ltr") =>
   renderWithTheme(
-    <TabBar items={ITEMS} selectedKey={selectedKey} onSelect={onSelect} testID="bar" />,
+    <TabBar
+      items={ITEMS}
+      selectedKey={selectedKey}
+      onSelect={onSelect}
+      positionLabel={positionLabel}
+      testID="bar"
+    />,
     { direction },
   );
 
+const roleOf = (key: string) => (screen.getByTestId(`tab-${key}`).props as { role?: string }).role;
+const labelOf = (key: string) => {
+  // Pressable passes aria-label on as accessibilityLabel.
+  const props = screen.getByTestId(`tab-${key}`).props as {
+    accessibilityLabel?: string;
+    "aria-label"?: string;
+  };
+  return props.accessibilityLabel ?? props["aria-label"];
+};
+
+describe("TabBar roles on each platform", () => {
+  // React Native maps the tab role to no trait on iOS (RCTViewManager.m), so
+  // VoiceOver would not say the item can be pressed. Android describes it as a
+  // tab (ReactAccessibilityDelegate.kt). React Navigation's bar does the same.
+  it("is a selected button named with its position on iOS", async () => {
+    const platform = jest.replaceProperty(Platform, "OS", "ios");
+    try {
+      await show("explore");
+      expect(ITEMS.map((item) => roleOf(item.key))).toEqual(Array(5).fill("button"));
+      expect(ITEMS.map((item) => labelOf(item.key))).toEqual(
+        ITEMS.map((item, i) => positionLabel(item, i + 1, ITEMS.length)),
+      );
+      expect(screen.getByRole("button", { selected: true })).toBe(
+        screen.getByTestId("tab-explore"),
+      );
+      // The bar does not handle keys on iOS. The system moves focus.
+      expect(screen.getByTestId("tab-home")).not.toHaveProp("onKeyDown");
+    } finally {
+      platform.restore();
+    }
+  });
+
+  it.each(["android", "web"] as const)("is a selected tab named by its label on %s", async (os) => {
+    const platform = jest.replaceProperty(Platform, "OS", os);
+    try {
+      await show("explore");
+      expect(ITEMS.map((item) => roleOf(item.key))).toEqual(Array(5).fill("tab"));
+      expect(ITEMS.map((item) => labelOf(item.key))).toEqual(ITEMS.map((item) => item.label));
+      expect(screen.getByRole("tab", { selected: true })).toBe(screen.getByTestId("tab-explore"));
+    } finally {
+      platform.restore();
+    }
+  });
+
+  it("handles keys and roving focus only on the web", async () => {
+    const platform = jest.replaceProperty(Platform, "OS", "android");
+    try {
+      await show("explore");
+      expect(screen.getByTestId("tab-home")).not.toHaveProp("onKeyDown");
+      expect(screen.getByTestId("tab-home")).not.toHaveProp("tabIndex");
+    } finally {
+      platform.restore();
+    }
+  });
+});
+
+// The tests below read the tab role, which the bar sets on Android and the web.
 describe("TabBar", () => {
+  let platform: { restore: () => void } | undefined;
+  beforeEach(() => {
+    platform = jest.replaceProperty(Platform, "OS", "android");
+  });
+  afterEach(() => platform?.restore());
+
   it("is a tab list of tabs named by their labels", async () => {
     await show();
     // The list itself is not focusable, so screen readers reach each tab.
@@ -44,7 +118,7 @@ describe("TabBar", () => {
   });
 
   it.each(["ios", "android", "web"] as const)(
-    "marks exactly the selected tab as selected on %s",
+    "marks exactly the selected item as selected on %s",
     async (os) => {
       const platform = jest.replaceProperty(Platform, "OS", os);
       try {
@@ -56,7 +130,6 @@ describe("TabBar", () => {
           false,
           false,
         ]);
-        expect(screen.getByRole("tab", { selected: true })).toBe(screen.getByTestId("tab-explore"));
       } finally {
         platform.restore();
       }
@@ -86,7 +159,14 @@ describe("TabBar", () => {
 
   it("takes the inset from the navigator when it passes one", async () => {
     await renderWithTheme(
-      <TabBar items={ITEMS} selectedKey="home" onSelect={() => {}} bottomInset={0} testID="bar" />,
+      <TabBar
+        items={ITEMS}
+        selectedKey="home"
+        onSelect={() => {}}
+        positionLabel={positionLabel}
+        bottomInset={0}
+        testID="bar"
+      />,
     );
     expect(screen.getByTestId("bar")).toHaveStyle({ paddingBottom: space.sm });
   });

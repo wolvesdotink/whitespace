@@ -29,6 +29,9 @@ export function AppTabBar({ state, emitter, navigateToTab, insets }: BottomTabBa
       items={items}
       selectedKey={selected?.key ?? ""}
       bottomInset={insets.bottom}
+      positionLabel={(item, position, count) =>
+        intl.formatMessage({ id: "tabs.position" }, { label: item.label, position, count })
+      }
       onSelect={(key) => {
         const event = emitter.emit({ type: "tabPress", target: key, canPreventDefault: true });
         if (key !== selected?.key && !event.defaultPrevented) navigateToTab(key);

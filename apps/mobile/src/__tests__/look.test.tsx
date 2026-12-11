@@ -80,8 +80,9 @@ describe.each(["light", "dark"] as ColorScheme[])("in %s", (scheme) => {
   it("puts the tab bar on the frame, with Create as a round button in the panel colour", async () => {
     await renderRouter(routes, { initialUrl: "/" });
     expect(screen.getByTestId("tab-bar")).toHaveStyle({ backgroundColor: colors.frame });
-    const create = screen.getByRole("tab", { name: "Create" });
-    const tabs = screen.getAllByRole("tab");
+    // The tests run as iOS, where tabs are buttons named with their position.
+    const create = screen.getByRole("button", { name: "Create, tab, 3 of 5" });
+    const tabs = screen.getAllByRole("button", { name: /, tab, \d of 5$/ });
     expect(tabs.indexOf(create)).toBe(2);
     expect(within(create).getByTestId(/-primary$/, { includeHiddenElements: true })).toHaveStyle({
       backgroundColor: colors.panel,
