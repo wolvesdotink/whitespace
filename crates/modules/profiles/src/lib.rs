@@ -69,7 +69,12 @@
 //! cache may then serve a changed or deleted profile for up to a minute.
 //! The answer for a held handle is cached exactly like the answer for a
 //! handle never used. Every answer to a signed route, and a public read
-//! that failed for a reason that may pass, carries `no-store`.
+//! that failed for a reason that may pass, carries `no-store`. So does a
+//! public 400 or 404 that the module did not build itself.
+//!
+//! A path parameter that is not UTF-8 once its percent escapes are
+//! decoded gets the module's own answer: `profile_not_found` for a handle,
+//! exactly like a handle never used, and `malformed` for an account id.
 //!
 //! # Events
 //!
