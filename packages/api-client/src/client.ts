@@ -44,8 +44,8 @@ export interface ApiClientConfig {
    * cleartext HTTP a transport that uses a forward proxy sends the absolute
    * form, and the proxy sees the signature. By default, with a signer
    * configured and after request preparation succeeds, a signed operation
-   * over `http:` is refused before the signer is called. Turn it on only for development
-   * against a hub that no proxy stands in front of.
+   * over `http:` is refused before the signer is called. Turn it on only for
+   * development against a hub that no proxy stands in front of.
    */
   readonly allowCleartextSigning?: boolean;
 }

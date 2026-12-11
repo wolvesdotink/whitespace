@@ -181,7 +181,7 @@ describe("signed requests", () => {
 
     // A request that cannot be prepared fails for that reason first, with or
     // without a signer.
-    const cycle: Record<string, unknown> = {};
+    const cycle: { self?: unknown } = {};
     cycle.self = cycle;
     for (const config of [{}, { signer }]) {
       const unprepared = await createApiClient({ baseUrl: cleartext, fetch, ...config }).post(
