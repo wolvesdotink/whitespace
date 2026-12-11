@@ -19,11 +19,11 @@ export {
   type StoryRowProps,
 } from "./components/StoryRow";
 export {
-  COMPACT_HIT_SLOP,
   TAB_BAR_MIN_CLEARANCE,
   TabBar,
   type TabBarItem,
   type TabBarProps,
+  tabHitFlex,
 } from "./components/TabBar";
 export { Text, type TextProps, type TextTone } from "./components/Text";
 export {

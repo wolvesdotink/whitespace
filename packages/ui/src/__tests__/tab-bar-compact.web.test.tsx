@@ -1,10 +1,10 @@
 // Runs with react-native-web in a DOM: the compact form on the web, where a
 // CSS transition moves the bar and keyboard focus grows it.
 
-import { act, type ReactNode } from "react";
+import { act, type ReactNode, useState } from "react";
 import { AccessibilityInfo } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
-import { COMPACT_HIT_SLOP, TabBar, type TabBarItem } from "../components/TabBar";
+import { TabBar, type TabBarItem } from "../components/TabBar";
 import { PHONE_METRICS } from "../test-utils";
 import { ThemeProvider } from "../theme/ThemeProvider";
 import { tabBarMotion } from "../tokens/motion";
@@ -49,7 +49,31 @@ afterEach(async () => {
   jest.restoreAllMocks();
 });
 
+let setCompact: (compact: boolean) => void = () => {};
+/** The order of the calls the bar makes, such as "expand" then "select:home". */
+let calls: string[] = [];
+
+function Harness({ initial, onExpand }: { initial: boolean; onExpand: () => void }) {
+  const [compact, set] = useState(initial);
+  setCompact = set;
+  return (
+    <TabBar
+      items={ITEMS}
+      selectedKey="home"
+      onSelect={(key) => calls.push(`select:${key}`)}
+      onExpand={() => {
+        calls.push("expand");
+        onExpand();
+      }}
+      compact={compact}
+      positionLabel={(item) => item.label}
+      testID="bar"
+    />
+  );
+}
+
 async function show(compact: boolean, onExpand = jest.fn()) {
+  calls = [];
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -57,15 +81,7 @@ async function show(compact: boolean, onExpand = jest.fn()) {
     root?.render(
       <SafeAreaProvider initialMetrics={PHONE_METRICS}>
         <ThemeProvider>
-          <TabBar
-            items={ITEMS}
-            selectedKey="home"
-            onSelect={jest.fn()}
-            onExpand={onExpand}
-            compact={compact}
-            positionLabel={(item) => item.label}
-            testID="bar"
-          />
+          <Harness initial={compact} onExpand={onExpand} />
         </ThemeProvider>
       </SafeAreaProvider>,
     ),
@@ -73,17 +89,43 @@ async function show(compact: boolean, onExpand = jest.fn()) {
   return onExpand;
 }
 
+/** Makes `:focus-visible` false, as after a click, so focus reads as from a pointer. */
+function pointerFocus() {
+  const matches = Element.prototype.matches;
+  jest.spyOn(Element.prototype, "matches").mockImplementation(function (
+    this: Element,
+    selector: string,
+  ) {
+    return selector === ":focus-visible" ? false : matches.call(this, selector);
+  });
+}
+
+const key = (element: HTMLElement, type: "keydown" | "keyup", name: string) =>
+  act(async () => {
+    element.dispatchEvent(new KeyboardEvent(type, { key: name, bubbles: true, cancelable: true }));
+  });
+
+/** Lets a test change `prefers-reduced-motion` while the bar is on screen. */
+function liveReducedMotion() {
+  let handler: ((value: boolean) => void) | undefined;
+  jest.spyOn(AccessibilityInfo, "addEventListener").mockImplementation((event, listener) => {
+    if (event === "reduceMotionChanged") handler = listener as (value: boolean) => void;
+    return { remove: () => {} } as ReturnType<typeof AccessibilityInfo.addEventListener>;
+  });
+  return (value: boolean) => act(async () => handler?.(value));
+}
+
 const byTestId = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
 const motion = () => byTestId("bar-motion") as HTMLElement;
-const tab = (key: string) => byTestId(`tab-${key}`) as HTMLElement;
+const tab = (name: string) => byTestId(`tab-${name}`) as HTMLElement;
+const FULL = "translateY(0px) scale(1)";
+const COMPACT = `translateY(${tabBarCompact.lower}px) scale(${tabBarCompact.scale})`;
 
 describe("TabBar compact form on the web", () => {
   it("shrinks and lowers with a CSS transition on the transform", async () => {
     await show(true);
     const style = getComputedStyle(motion());
-    expect(style.transform).toBe(
-      `translateY(${tabBarCompact.lower}px) scale(${tabBarCompact.scale})`,
-    );
+    expect(style.transform).toBe(COMPACT);
     expect(style.transitionProperty).toBe("transform");
     expect(style.transitionDuration).toBe(`${tabBarMotion.durationMs}ms`);
     expect(style.opacity).toBe("");
@@ -91,27 +133,33 @@ describe("TabBar compact form on the web", () => {
 
   it("is full when not asked to shrink", async () => {
     await show(false);
-    expect(getComputedStyle(motion()).transform).toBe("translateY(0px) scale(1)");
-    expect(byTestId("tab-home-slop")).toBeNull();
+    expect(getComputedStyle(motion()).transform).toBe(FULL);
   });
 
-  it("widens each compact tab's target with a box inside it", async () => {
+  it("puts the tabs in an unscaled layer beside the capsule, which takes no pointer", async () => {
     await show(true);
+    const list = byTestId("bar-list") as HTMLElement;
     for (const item of ITEMS) {
-      const slop = byTestId(`tab-${item.key}-slop`) as HTMLElement;
-      expect(tab(item.key).contains(slop)).toBe(true);
-      expect(slop.getAttribute("aria-hidden")).toBe("true");
-      const style = getComputedStyle(slop);
-      expect(style.position).toBe("absolute");
-      expect(style.top).toBe(`${-COMPACT_HIT_SLOP}px`);
-      expect(style.bottom).toBe(`${-COMPACT_HIT_SLOP}px`);
+      expect(motion().contains(tab(item.key))).toBe(false);
+      expect(list.contains(tab(item.key))).toBe(true);
+      // The icons scale with the capsule.
+      expect(motion().contains(byTestId(`tab-${item.key}-slot`))).toBe(true);
     }
+    expect(list.parentElement).toBe(motion().parentElement);
+    const layer = getComputedStyle(list);
+    expect(layer.transform).toBe("");
+    expect(layer.position).toBe("absolute");
+    expect(layer.bottom).toBe(`${-tabBarCompact.lower}px`);
+    expect(getComputedStyle(motion()).pointerEvents).toBe("none");
+    expect(getComputedStyle(list).pointerEvents).toBe("box-none");
+    // The icons are drawn for sight only. The tabs carry the names.
+    expect(byTestId("bar-icons")?.getAttribute("aria-hidden")).toBe("true");
   });
 
   it("stays full when the browser prefers reduced motion", async () => {
     prefersReducedMotion(true);
     await show(true);
-    expect(getComputedStyle(motion()).transform).toBe("translateY(0px) scale(1)");
+    expect(getComputedStyle(motion()).transform).toBe(FULL);
   });
 
   it("keeps the tab roles, names and selected state", async () => {
@@ -131,7 +179,7 @@ describe("TabBar compact form on the web", () => {
     const onExpand = await show(true);
     await act(async () => tab("home").focus());
     expect(onExpand).toHaveBeenCalledTimes(1);
-    expect(getComputedStyle(motion()).transform).toBe("translateY(0px) scale(1)");
+    expect(getComputedStyle(motion()).transform).toBe(FULL);
   });
 
   it("stays full while focus moves between tabs, and may shrink once focus leaves", async () => {
@@ -140,25 +188,78 @@ describe("TabBar compact form on the web", () => {
     document.body.append(outside);
     await act(async () => tab("home").focus());
     await act(async () => tab("explore").focus());
-    expect(getComputedStyle(motion()).transform).toBe("translateY(0px) scale(1)");
+    expect(getComputedStyle(motion()).transform).toBe(FULL);
     await act(async () => outside.focus());
     // The caller still asks for the compact form in this test.
-    expect(getComputedStyle(motion()).transform).toBe(
-      `translateY(${tabBarCompact.lower}px) scale(${tabBarCompact.scale})`,
-    );
+    expect(getComputedStyle(motion()).transform).toBe(COMPACT);
     outside.remove();
   });
 
   it("leaves the form to the scroll when a click focuses a tab", async () => {
     const onExpand = await show(true);
-    const matches = Element.prototype.matches;
-    jest.spyOn(Element.prototype, "matches").mockImplementation(function (
-      this: Element,
-      selector: string,
-    ) {
-      return selector === ":focus-visible" ? false : matches.call(this, selector);
-    });
+    pointerFocus();
     await act(async () => tab("home").focus());
     expect(onExpand).not.toHaveBeenCalled();
+    expect(getComputedStyle(motion()).transform).toBe(COMPACT);
+  });
+
+  // A click on the selected tab leaves focus on it. The wheel then shrinks
+  // the bar, and the next key press must grow it before it acts.
+  it("grows first when Space opens a tab that a click focused", async () => {
+    await show(false);
+    pointerFocus();
+    await act(async () => tab("home").focus());
+    await act(async () => setCompact(true));
+    expect(getComputedStyle(motion()).transform).toBe(COMPACT);
+    await key(tab("home"), "keydown", " ");
+    expect(calls).toEqual(["expand", "select:home"]);
+    expect(getComputedStyle(motion()).transform).toBe(FULL);
+  });
+
+  it("grows first, once, when Enter opens a tab that a click focused", async () => {
+    await show(false);
+    pointerFocus();
+    await act(async () => tab("home").focus());
+    await act(async () => setCompact(true));
+    await key(tab("home"), "keydown", "Enter");
+    expect(getComputedStyle(motion()).transform).toBe(FULL);
+    await key(tab("home"), "keyup", "Enter");
+    expect(calls).toEqual(["expand", "select:home"]);
+  });
+
+  it("grows on an arrow key after a click, and stays full while focus is in the tabs", async () => {
+    await show(false);
+    pointerFocus();
+    await act(async () => tab("home").focus());
+    await act(async () => setCompact(true));
+    await key(tab("home"), "keydown", "ArrowRight");
+    expect(calls).toEqual(["expand"]);
+    expect(document.activeElement).toBe(tab("explore"));
+    expect(getComputedStyle(motion()).transform).toBe(FULL);
+  });
+
+  it("jumps to full, with no transition, when reduced motion turns on", async () => {
+    const change = liveReducedMotion();
+    const onExpand = await show(true);
+    expect(getComputedStyle(motion()).transform).toBe(COMPACT);
+    await change(true);
+    const style = getComputedStyle(motion());
+    expect(style.transform).toBe(FULL);
+    expect(style.transitionDuration).toBe("0ms");
+    expect(onExpand).toHaveBeenCalledTimes(1);
+  });
+
+  it("needs a new request to shrink after reduced motion turns off again", async () => {
+    const change = liveReducedMotion();
+    await show(true);
+    await change(true);
+    await change(false);
+    // The harness keeps asking, so the old request would come back.
+    expect(getComputedStyle(motion()).transform).toBe(FULL);
+    await act(async () => setCompact(false));
+    await act(async () => setCompact(true));
+    const style = getComputedStyle(motion());
+    expect(style.transform).toBe(COMPACT);
+    expect(style.transitionDuration).toBe(`${tabBarMotion.durationMs}ms`);
   });
 });

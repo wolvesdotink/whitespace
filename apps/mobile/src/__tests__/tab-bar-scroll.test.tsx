@@ -1,9 +1,9 @@
 // Runs the app's real tabs layout and tab bar, and scrolls the home feed, to
 // show that a screen's scrolling reaches the bar through useTabBarScroll.
 
-import { COMPACT_HIT_SLOP, tabBarMotion } from "@whitespace/ui";
+import { tabBarMotion } from "@whitespace/ui";
 import { act, fireEvent, renderRouter, screen } from "expo-router/testing-library";
-import { AccessibilityInfo, Platform } from "react-native";
+import { AccessibilityInfo, Animated, Platform, StyleSheet } from "react-native";
 import { ROUTES } from "../testing/routes";
 
 jest.mock("expo-localization", () => ({
@@ -22,6 +22,16 @@ const settings = ({ screenReader = false, reduceMotion = false } = {}) => {
 beforeEach(() => {
   platform = jest.replaceProperty(Platform, "OS", "android");
   settings();
+  // The native driver runs the spring outside JavaScript, and Jest has no
+  // native side, so the stand-in jumps to the end.
+  jest.spyOn(Animated, "spring").mockImplementation((value, config) => ({
+    start: (done?: (result: { finished: boolean }) => void) => {
+      (value as Animated.Value).setValue(config.toValue as number);
+      done?.({ finished: true });
+    },
+    stop: () => {},
+    reset: () => {},
+  }));
 });
 afterEach(() => {
   platform?.restore();
@@ -29,7 +39,12 @@ afterEach(() => {
 });
 
 const tab = (name: string) => screen.getByRole("tab", { name });
-const compact = () => (tab("Home").props as { hitSlop?: unknown }).hitSlop === COMPACT_HIT_SLOP;
+/** Whether the bar is in its compact form: its capsule is scaled down. */
+const compact = () => {
+  const { style } = screen.getByTestId("tab-bar-motion").props as { style?: object };
+  const { transform = [] } = StyleSheet.flatten(style) as { transform?: { scale?: number }[] };
+  return transform.some((part) => part.scale !== undefined && part.scale < 1);
+};
 
 /** Scrolls a list to `offset` in a 3,000 pt list on an 800 pt screen. */
 const scrollTo = (testID: string, offset: number, contentLength = 3000) =>

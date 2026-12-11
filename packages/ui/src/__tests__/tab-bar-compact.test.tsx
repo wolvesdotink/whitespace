@@ -1,10 +1,11 @@
-import { act, fireEvent, screen } from "@testing-library/react-native";
+import { act, fireEvent, screen, within } from "@testing-library/react-native";
+import { isLiquidGlassAvailable } from "expo-glass-effect";
 import { useState } from "react";
 import { AccessibilityInfo, Animated, Platform, StyleSheet } from "react-native";
-import { COMPACT_HIT_SLOP, TabBar, type TabBarItem } from "../components/TabBar";
+import { TabBar, type TabBarItem } from "../components/TabBar";
 import { renderWithTheme } from "../test-utils";
 import { tabBarMotion } from "../tokens/motion";
-import { tabBarCompact, touch } from "../tokens/scale";
+import { iconSize, layout, space, tabBarCompact, touch } from "../tokens/scale";
 
 const ITEMS: TabBarItem[] = [
   { key: "home", label: "Home", icon: "home" },
@@ -31,30 +32,63 @@ function settings({ reduceMotion, screenReader }: Settings) {
   jest
     .spyOn(AccessibilityInfo, "isScreenReaderEnabled")
     .mockImplementation(() => answer(screenReader));
+  jest.spyOn(AccessibilityInfo, "isReduceTransparencyEnabled").mockResolvedValue(false);
+}
+
+type SettingEvent = "reduceMotionChanged" | "screenReaderChanged";
+
+/**
+ * Lets a test change a setting while the bar is on screen, as the system
+ * does when the user flips it in Settings. Returns the function that sends
+ * the change.
+ */
+function liveSettings() {
+  const handlers = new Map<string, (value: boolean) => void>();
+  jest.spyOn(AccessibilityInfo, "addEventListener").mockImplementation((event, listener) => {
+    handlers.set(event, listener as (value: boolean) => void);
+    return { remove: () => {} } as ReturnType<typeof AccessibilityInfo.addEventListener>;
+  });
+  return (event: SettingEvent, value: boolean) => act(async () => handlers.get(event)?.(value));
 }
 
 // The native driver runs the spring outside JavaScript, and Jest has no
-// native side, so the stand-in jumps to the end and records the call.
+// native side, so the stand-in jumps to the end and records the call. With
+// `hold` set, it stops half way instead and stays running, as a spring that
+// is still moving, and `stopped` counts the springs stopped early.
 let spring: jest.SpyInstance;
+let hold = false;
+let stopped = 0;
 
 beforeEach(() => {
   platform = jest.replaceProperty(Platform, "OS", "android");
   settings({ reduceMotion: false, screenReader: false });
   spring = jest.spyOn(Animated, "spring").mockImplementation((value, config) => {
     const target = config.toValue as number;
+    let running = false;
     return {
       start: (done?: (result: { finished: boolean }) => void) => {
+        if (hold) {
+          running = true;
+          (value as Animated.Value).setValue(0.5);
+          return;
+        }
         (value as Animated.Value).setValue(target);
         done?.({ finished: true });
       },
-      stop: () => {},
+      stop: () => {
+        if (running) stopped += 1;
+        running = false;
+      },
       reset: () => {},
     };
   });
+  hold = false;
+  stopped = 0;
 });
 afterEach(() => {
   platform?.restore();
   jest.restoreAllMocks();
+  jest.mocked(isLiquidGlassAvailable).mockReturnValue(false);
 });
 
 let setCompact: (compact: boolean) => void = () => {};
@@ -99,10 +133,79 @@ const transformOf = () => {
   return { scale: parts.scale ?? 1, translateY: parts.translateY ?? 0 };
 };
 
-const hitSlopOf = (key: string) =>
-  (screen.getByTestId(`tab-${key}`).props as { hitSlop?: unknown }).hitSlop;
+const isCompact = () => transformOf().scale < 1;
 
-const isCompact = () => hitSlopOf("home") !== undefined;
+type Box = Partial<
+  Record<
+    | "flexBasis"
+    | "flexGrow"
+    | "minWidth"
+    | "minHeight"
+    | "padding"
+    | "borderWidth"
+    | "position"
+    | "top"
+    | "bottom"
+    | "pointerEvents"
+    | "backgroundColor",
+    number | string
+  >
+>;
+const styleOf = (id: string) =>
+  StyleSheet.flatten(
+    (screen.getByTestId(id, { includeHiddenElements: true }).props as { style?: object }).style,
+  ) as Box;
+const num = (value: number | string | undefined) => (typeof value === "number" ? value : 0);
+
+/**
+ * Lays out the tab layer as flexbox would, from the styles the bar rendered:
+ * each tab gets its basis plus its share of the rest by its grow factor.
+ * `width` is the width of the bar's frame. Returns each tab's start and end.
+ */
+function hitBoxes(width: number) {
+  const styles = ITEMS.map((item) => styleOf(`tab-${item.key}`));
+  const basis = styles.reduce((sum, style) => sum + num(style.flexBasis), 0);
+  const grow = styles.reduce((sum, style) => sum + num(style.flexGrow), 0);
+  let start = 0;
+  return styles.map((style) => {
+    const size = num(style.flexBasis) + (num(style.flexGrow) * (width - basis)) / grow;
+    const box = { start, end: start + size, minWidth: num(style.minWidth) };
+    start += size;
+    return box;
+  });
+}
+
+/**
+ * Where each icon's centre is when the capsule is at `scale`, measured from
+ * the frame's start. The icons share the capsule's inner width equally, and
+ * the capsule scales around its centre.
+ */
+function iconCentres(width: number, scale: number) {
+  const capsule = styleOf("bar-capsule");
+  const inner = num(capsule.padding) + num(capsule.borderWidth);
+  const slot = (width - 2 * inner) / ITEMS.length;
+  return ITEMS.map((_, index) => {
+    const full = inner + slot * (index + 0.5);
+    return width / 2 + (full - width / 2) * scale;
+  });
+}
+
+/** The capsule's height in its full form, from the styles it rendered. */
+function capsuleHeight() {
+  const capsule = styleOf("bar-capsule");
+  const slot = styleOf("tab-home-slot");
+  return num(slot.minHeight) + 2 * (num(capsule.padding) + num(capsule.borderWidth));
+}
+
+/** The bar's frame at a given window width: the window less the bar's side padding. */
+const frameWidth = (windowWidth: number) =>
+  Math.min(windowWidth - 2 * space.xl, layout.maxContentWidth);
+
+const switchOnGlass = () => {
+  platform?.restore();
+  platform = jest.replaceProperty(Platform, "OS", "ios");
+  jest.mocked(isLiquidGlassAvailable).mockReturnValue(true);
+};
 
 describe("TabBar compact form", () => {
   it("is full unless the caller asks for the compact form", async () => {
@@ -144,30 +247,106 @@ describe("TabBar compact form", () => {
     }
   });
 
-  it("keeps every tab's target at least 44 pt in the compact form", async () => {
+  it("puts the tabs in a layer beside the capsule, which the compact form does not scale", async () => {
     await show(true);
+    const motion = screen.getByTestId("bar-motion");
+    const list = screen.getByTestId("bar-list");
     for (const item of ITEMS) {
-      expect(hitSlopOf(item.key)).toBe(COMPACT_HIT_SLOP);
-      expect(screen.getByTestId(`tab-${item.key}`)).toHaveStyle({
-        minWidth: touch.min,
-        minHeight: touch.min,
-      });
+      expect(within(motion).queryByTestId(`tab-${item.key}`)).toBeNull();
+      expect(within(list).getByTestId(`tab-${item.key}`)).toBeOnTheScreen();
+      // The icon is in the capsule and scales with it.
+      expect(
+        within(motion).getByTestId(`tab-${item.key}-icon`, { includeHiddenElements: true }),
+      ).toBeOnTheScreen();
     }
-    // The transform scales the tab and its slop together.
-    expect((touch.min + 2 * COMPACT_HIT_SLOP) * tabBarCompact.scale).toBeGreaterThanOrEqual(
-      touch.min,
-    );
+    expect(within(motion).queryByTestId("bar-list")).toBeNull();
+    expect(list.parent).toBe(motion.parent);
+    expect(styleOf("bar-list")).not.toHaveProperty("transform");
+    // The capsule takes no touches, so only the tabs do.
+    expect(styleOf("bar-motion").pointerEvents).toBe("none");
+    expect(styleOf("bar-list").pointerEvents).toBe("box-none");
+    expect(styleOf("bar-frame").pointerEvents).toBe("box-none");
   });
 
-  it("keeps every tab's target at least 44 pt in the full form, with no slop", async () => {
-    await show(false);
+  it.each([
+    ["the fallback", false],
+    ["Liquid Glass", true],
+  ])("gives each tab at least 44 pt in both forms with %s", async (_, glass) => {
+    if (glass) switchOnGlass();
+    await show(true);
+    expect(styleOf("bar-capsule").borderWidth ?? 0).toBe(glass ? 0 : 1);
+    // The narrowest phone the app supports, and the widest frame.
+    for (const width of [frameWidth(320), frameWidth(390), layout.maxContentWidth]) {
+      for (const box of hitBoxes(width)) {
+        expect(box.end - box.start).toBeGreaterThanOrEqual(touch.min);
+      }
+    }
+    // The layer is the full capsule's height plus the lowering, unscaled.
+    const list = styleOf("bar-list");
+    expect(list).toMatchObject({ position: "absolute", top: 0, bottom: -tabBarCompact.lower });
+    const height = capsuleHeight() - num(list.top) - num(list.bottom);
+    expect(height).toBeGreaterThanOrEqual(touch.min);
     for (const item of ITEMS) {
-      expect(hitSlopOf(item.key)).toBeUndefined();
-      expect(screen.getByTestId(`tab-${item.key}`)).toHaveStyle({
+      expect(styleOf(`tab-${item.key}`)).toMatchObject({
         minWidth: touch.min,
         minHeight: touch.min,
       });
     }
+  });
+
+  it("keeps each icon inside its own tab, in both forms and between them", async () => {
+    await show(true);
+    const half = iconSize.medium / 2;
+    for (const width of [frameWidth(320), frameWidth(390), layout.maxContentWidth]) {
+      const boxes = hitBoxes(width);
+      for (const scale of [1, 0.95, 0.9, 0.85, tabBarCompact.scale]) {
+        iconCentres(width, scale).forEach((centre, index) => {
+          const box = boxes[index];
+          expect(centre - half * scale).toBeGreaterThanOrEqual(box?.start ?? Number.NaN);
+          expect(centre + half * scale).toBeLessThanOrEqual(box?.end ?? Number.NaN);
+        });
+      }
+    }
+  });
+
+  it("covers the capsule with the tab layer in both forms and between them", async () => {
+    await show(true);
+    const height = capsuleHeight();
+    const list = styleOf("bar-list");
+    for (const progress of [0, 0.25, 0.5, 0.75, 1]) {
+      const scale = 1 - (1 - tabBarCompact.scale) * progress;
+      const lower = tabBarCompact.lower * progress;
+      // The capsule scales around its bottom edge and then lowers.
+      const top = height - height * scale + lower;
+      const bottom = height + lower;
+      expect(top).toBeGreaterThanOrEqual(num(list.top));
+      expect(bottom).toBeLessThanOrEqual(height - num(list.bottom));
+    }
+  });
+
+  it("keeps the tab layer as it is while the capsule moves", async () => {
+    await show(false);
+    const before = ITEMS.map((item) => styleOf(`tab-${item.key}`));
+    const layer = styleOf("bar-list");
+    hold = true;
+    await act(async () => setCompact(true));
+    // Half way: the capsule is between its forms.
+    expect(transformOf().scale).toBeCloseTo(1 - (1 - tabBarCompact.scale) / 2, 2);
+    expect(ITEMS.map((item) => styleOf(`tab-${item.key}`))).toEqual(before);
+    expect(styleOf("bar-list")).toEqual(layer);
+    // And on the way back.
+    await act(async () => setCompact(false));
+    expect(ITEMS.map((item) => styleOf(`tab-${item.key}`))).toEqual(before);
+  });
+
+  it("shows the press behind the icon in the capsule", async () => {
+    await show(true);
+    expect(styleOf("tab-explore-slot").backgroundColor).toBeUndefined();
+    await fireEvent(screen.getByTestId("tab-explore"), "pressIn");
+    expect(styleOf("tab-explore-slot").backgroundColor).toBeDefined();
+    expect(styleOf("tab-home-slot").backgroundColor).toBeUndefined();
+    await fireEvent(screen.getByTestId("tab-explore"), "pressOut");
+    expect(styleOf("tab-explore-slot").backgroundColor).toBeUndefined();
   });
 
   it("keeps the roles, names and selected state of the full bar", async () => {
@@ -229,16 +408,55 @@ describe("TabBar compact form", () => {
     expect(isCompact()).toBe(false);
   });
 
-  it("shrinks when the screen reader stops", async () => {
-    let handler: ((value: boolean) => void) | undefined;
-    settings({ reduceMotion: false, screenReader: true });
-    jest.spyOn(AccessibilityInfo, "addEventListener").mockImplementation((event, listener) => {
-      if (event === "screenReaderChanged") handler = listener as (value: boolean) => void;
-      return { remove: () => {} } as ReturnType<typeof AccessibilityInfo.addEventListener>;
-    });
-    await show(true);
+  it("takes the full form at once, without motion, when Reduce Motion turns on", async () => {
+    const change = liveSettings();
+    const { onExpand } = await show(false);
+    hold = true;
+    await act(async () => setCompact(true));
+    expect(transformOf().scale).toBeLessThan(1);
+    const springs = spring.mock.calls.length;
+    await change("reduceMotionChanged", true);
+    expect(stopped).toBe(1);
+    expect(spring).toHaveBeenCalledTimes(springs);
+    expect(transformOf()).toEqual({ scale: 1, translateY: 0 });
+    // The request is dropped, so the caller stops asking.
+    expect(onExpand).toHaveBeenCalledTimes(1);
+  });
+
+  it("needs a new request to shrink after Reduce Motion turns off again", async () => {
+    const change = liveSettings();
+    const { onExpand } = await show(true);
+    expect(isCompact()).toBe(true);
+    await change("reduceMotionChanged", true);
+    await change("reduceMotionChanged", false);
+    // This caller ignores onExpand and keeps asking, so the old request
+    // would come back if the bar kept it.
     expect(isCompact()).toBe(false);
-    await act(async () => handler?.(false));
+    expect(onExpand).toHaveBeenCalled();
+    await act(async () => setCompact(false));
+    await act(async () => setCompact(true));
+    expect(isCompact()).toBe(true);
+  });
+
+  it("takes the full form at once when a screen reader starts", async () => {
+    const change = liveSettings();
+    await show(true);
+    const springs = spring.mock.calls.length;
+    await change("screenReaderChanged", true);
+    expect(spring).toHaveBeenCalledTimes(springs);
+    expect(transformOf()).toEqual({ scale: 1, translateY: 0 });
+  });
+
+  it("drops the request when the screen reader stops, and shrinks on the next one", async () => {
+    settings({ reduceMotion: false, screenReader: true });
+    const change = liveSettings();
+    const { onExpand } = await show(true);
+    expect(isCompact()).toBe(false);
+    await change("screenReaderChanged", false);
+    expect(isCompact()).toBe(false);
+    expect(onExpand).toHaveBeenCalledTimes(1);
+    await act(async () => setCompact(false));
+    await act(async () => setCompact(true));
     expect(isCompact()).toBe(true);
   });
 });
