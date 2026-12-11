@@ -284,9 +284,10 @@ async fn step_one_refuses_after_the_deadline(pool: PgPool) {
     // The bytes arrived slowly: the deadline passed before the end.
     f.clock.set(t(T0 + GRANT_LIFETIME + 300));
     assert_eq!(code(upload.finish().await), "expired");
-    // Step 1 changes no record: the reservation stays until it is removed
-    // for expiry, and the staged bytes are gone.
-    assert_eq!(f.record_state(&grant).await.as_deref(), Some("reserved"));
+    // Step 1 changes no record. The upload then failed, and its release
+    // deletes the reservation and the staged bytes in one step, as after
+    // any failed upload.
+    assert_eq!(f.record_state(&grant).await, None);
     assert_eq!(
         f.files(),
         Files {
@@ -294,7 +295,14 @@ async fn step_one_refuses_after_the_deadline(pool: PgPool) {
             staging: vec![]
         }
     );
+    assert_eq!(
+        f.sql_count("SELECT count(*) FROM storage.generations_to_delete")
+            .await,
+        0
+    );
     assert_eq!(code(f.read(ContentId::of(&bytes)).await), "not_found");
+    // The grant is expired, so it cannot reserve again.
+    assert_eq!(code(f.provider.start_upload(&grant, None).await), "expired");
 }
 
 #[sqlx::test(migrations = false)]

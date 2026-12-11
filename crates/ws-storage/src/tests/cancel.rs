@@ -1,17 +1,19 @@
-//! Dropped futures of an upload: a write dropped halfway, and
-//! `start_upload`, `abort` and `finish` dropped at each await point. The
-//! tests stop a future at a pause point and abort its task. They wait for
-//! the cleanup by watching the state it leaves, never by sleeping.
+//! Dropped futures of an upload: a write dropped halfway, `start_upload`,
+//! `abort` and `finish` dropped at each await point, and an upload dropped
+//! on a thread without a runtime. The tests stop a future at a pause
+//! point, abort the task that awaits it, and then let the work go on. They
+//! wait for the cleanup by watching the state it leaves, never by
+//! sleeping.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use sqlx::PgPool;
 use tokio::sync::Notify;
-use ws_protocol::ContentId;
+use ws_protocol::{ContentId, GrantId};
 use ws_storage::{
-    FsBackend, GenerationId, HubKeys, PgStateStore, Provider, ProviderError, Refusal, StagedWriter,
-    StorageBackend, StorageError,
+    FsBackend, GenerationId, HubKeys, PgStateStore, Provider, ProviderError, Refusal, Reservation,
+    ReserveOutcome, StagedWriter, StateStore, StorageBackend, StorageError, UploadId,
 };
 
 use super::common::*;
@@ -52,22 +54,120 @@ async fn cancel<T: std::fmt::Debug>(task: tokio::task::JoinHandle<T>) {
     assert!(result.unwrap_err().is_cancelled());
 }
 
-#[sqlx::test(migrations = false)]
-async fn a_start_dropped_between_reservation_and_creation_releases_the_grant(pool: PgPool) {
+/// Drops `start_upload` while it is held at `point`, lets its task go on,
+/// and checks that the task released the reservation it made: the grant
+/// can be used again and no file stays.
+async fn start_dropped_at(point: HookPoint, pool: PgPool) {
     let f = Hooked::new(pool).await;
     let bytes = object(60, 3000);
     let grant = f.grant(&bytes);
-    let reserved = Pause::install(&f.hooks, HookPoint::Reserved, 1);
+    let pause = Pause::install(&f.hooks, point, 1);
     let p = f.provider.clone();
     let g = grant.clone();
     let task = tokio::spawn(async move { p.start_upload(&g, None).await.map(drop) });
-    reserved.reached(1).await;
-    assert_eq!(f.record_state(&grant).await.as_deref(), Some("reserved"));
+    pause.reached(1).await;
 
     cancel(task).await;
+    pause.release(1);
     released(&f, &grant).await;
     f.upload(&grant, &bytes).await.unwrap();
     assert_eq!(f.read(ContentId::of(&bytes)).await.unwrap(), bytes);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_start_dropped_while_its_reservation_commits_releases_the_grant(pool: PgPool) {
+    // The caller is gone while step 4 holds the grant id lock and its
+    // result is still outstanding.
+    start_dropped_at(HookPoint::ReserveLocked, pool).await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_start_dropped_between_reservation_and_creation_releases_the_grant(pool: PgPool) {
+    start_dropped_at(HookPoint::Reserved, pool).await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_start_dropped_while_its_file_is_created_releases_the_grant(pool: PgPool) {
+    start_dropped_at(HookPoint::StagingLocked, pool).await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_release_waits_for_a_reservation_that_has_not_committed(pool: PgPool) {
+    // The grant id lock exists before the record does. A release of the
+    // grant id that comes while step 4 has not committed waits for it and
+    // then deletes the record. Without the lock, its statement would not
+    // see the insert, delete nothing, and the record would stay.
+    let f = Hooked::new(pool).await;
+    let store = PgStateStore::new(f.pool.clone()).with_hooks(f.hooks.clone());
+    let reservation = Reservation {
+        grant_id: GrantId::from_bytes([9; 16]),
+        upload_id: UploadId::random().unwrap(),
+        generation: GenerationId::random().unwrap(),
+        grant_expires_at: t(T0 + GRANT_LIFETIME),
+    };
+    let locked = Pause::install(&f.hooks, HookPoint::ReserveLocked, 1);
+    let (s, clock) = (store.clone(), f.clock.clone());
+    let reserve =
+        tokio::spawn(async move { s.reserve(&reservation, &|_| true, &clock).await.unwrap() });
+    locked.reached(1).await;
+    let s = store.clone();
+    let release = tokio::spawn(async move {
+        s.release_reservation(reservation.grant_id, reservation.upload_id)
+            .await
+            .unwrap()
+    });
+    lock_waiters(&f.pool, 1).await;
+    locked.release(1);
+    assert_eq!(join(reserve).await, ReserveOutcome::Reserved);
+    assert!(join(release).await, "the release missed the reservation");
+    assert_eq!(
+        f.sql_count("SELECT count(*) FROM storage.grant_records")
+            .await,
+        0
+    );
+    assert_eq!(
+        f.sql_count("SELECT count(*) FROM storage.generations_to_delete")
+            .await,
+        1
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_upload_dropped_outside_a_runtime_is_released_by_the_next_start(pool: PgPool) {
+    let f = Hooked::new(pool).await;
+    let bytes = object(67, 3000);
+    let grant = f.grant(&bytes);
+    let mut upload = f.provider.start_upload(&grant, None).await.unwrap();
+    upload.write(&bytes[..1000]).await.unwrap();
+    // A thread with no runtime drops the upload. Nothing can run the
+    // release there, so the reservation waits on the provider's queue.
+    std::thread::spawn(move || drop(upload)).join().unwrap();
+    assert_eq!(f.record_state(&grant).await.as_deref(), Some("reserved"));
+    assert_eq!(f.files().staging.len(), 1);
+
+    // The provider stays live. Its next upload drains the queue before it
+    // reserves, so the same grant can be used again.
+    f.upload(&grant, &bytes).await.unwrap();
+    assert_eq!(f.read(ContentId::of(&bytes)).await.unwrap(), bytes);
+    assert_eq!(f.files().objects.len(), 1);
+    assert!(f.files().staging.is_empty());
+    assert_eq!(
+        f.sql_count("SELECT count(*) FROM storage.generations_to_delete")
+            .await,
+        0
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_upload_dropped_outside_a_runtime_is_released_by_the_next_sweep(pool: PgPool) {
+    let f = Hooked::new(pool).await;
+    let bytes = object(68, 3000);
+    let grant = f.grant(&bytes);
+    let upload = f.provider.start_upload(&grant, None).await.unwrap();
+    std::thread::spawn(move || drop(upload)).join().unwrap();
+    assert_eq!(f.record_state(&grant).await.as_deref(), Some("reserved"));
+    f.provider.sweep().await.unwrap();
+    released(&f, &grant).await;
 }
 
 #[sqlx::test(migrations = false)]
@@ -78,19 +178,20 @@ async fn an_abort_dropped_halfway_still_releases_the_grant(pool: PgPool) {
     let mut upload = f.provider.start_upload(&grant, None).await.unwrap();
     upload.write(&bytes[..1000]).await.unwrap();
 
-    // The abort is dropped before its release ran. Only this first release
-    // is held; the one the drop starts passes.
+    // The abort is dropped while its release is held. The release goes on
+    // once the hold ends.
     let releasing = Pause::install(&f.hooks, HookPoint::Releasing, 1);
     let task = tokio::spawn(upload.abort());
     releasing.reached(1).await;
     cancel(task).await;
+    releasing.release(1);
 
     released(&f, &grant).await;
     f.upload(&grant, &bytes).await.unwrap();
 }
 
-/// Starts an upload of `bytes`, writes them all, and drops `finish` at
-/// `point`.
+/// Starts an upload of `bytes`, writes them all, drops `finish` while it
+/// is held at `point`, and lets its task go on.
 async fn drop_finish_at(f: &Hooked, point: HookPoint, grant: &[u8], bytes: &[u8]) {
     let mut upload = f.provider.start_upload(grant, None).await.unwrap();
     upload.write(bytes).await.unwrap();
@@ -98,84 +199,77 @@ async fn drop_finish_at(f: &Hooked, point: HookPoint, grant: &[u8], bytes: &[u8]
     let task = tokio::spawn(upload.finish());
     pause.reached(1).await;
     cancel(task).await;
-    f.hooks.clear(point);
+    pause.release(1);
 }
 
-/// Before step 1 completed the reservation, a dropped `finish` releases
-/// it: the grant can be used again and no file stays.
-async fn finish_dropped_before_step_one(point: HookPoint, pool: PgPool) {
+/// A `finish` dropped at any point after the bytes verified still runs
+/// its steps to the end: the object becomes servable, the record is
+/// completed and settled, and no file is left over.
+async fn finish_dropped_completes_anyway(point: HookPoint, pool: PgPool) {
     let f = Hooked::new(pool).await;
     let bytes = object(62, 3000);
-    let grant = f.grant(&bytes);
-    drop_finish_at(&f, point, &grant, &bytes).await;
-
-    released(&f, &grant).await;
-    f.upload(&grant, &bytes).await.unwrap();
-    assert_eq!(f.read(ContentId::of(&bytes)).await.unwrap(), bytes);
-    assert_eq!(f.files().objects.len(), 1);
-}
-
-#[sqlx::test(migrations = false)]
-async fn finish_dropped_after_the_bytes_verified(pool: PgPool) {
-    finish_dropped_before_step_one(HookPoint::BytesVerified, pool).await;
-}
-
-#[sqlx::test(migrations = false)]
-async fn finish_dropped_after_the_bytes_are_durable(pool: PgPool) {
-    finish_dropped_before_step_one(HookPoint::StagedDurable, pool).await;
-}
-
-#[sqlx::test(migrations = false)]
-async fn finish_dropped_inside_step_one(pool: PgPool) {
-    finish_dropped_before_step_one(HookPoint::CompleteLocked, pool).await;
-}
-
-/// After step 1 completed the reservation, the completed record owns the
-/// staged generation: the grant lets no second upload pass, nothing
-/// deletes the bytes, and restart recovery makes them servable.
-async fn finish_dropped_after_step_one(point: HookPoint, pool: PgPool) {
-    let mut f = Hooked::new(pool).await;
-    let bytes = object(63, 3000);
     let id = ContentId::of(&bytes);
     let grant = f.grant(&bytes);
     drop_finish_at(&f, point, &grant, &bytes).await;
 
-    assert_eq!(f.record_state(&grant).await.as_deref(), Some("completed"));
+    let done = async {
+        loop {
+            if f.record_state(&grant).await.as_deref() == Some("completed")
+                && f.sql_count("SELECT count(*) FROM storage.grant_records WHERE pending")
+                    .await
+                    == 0
+            {
+                return;
+            }
+            tokio::task::yield_now().await;
+        }
+    };
+    tokio::time::timeout(WAIT_LIMIT, done)
+        .await
+        .expect("the dropped finish did not run to its end");
+    assert_eq!(f.read(id).await.unwrap(), bytes);
+    assert_eq!(f.retain_until(id).await, Some(T0 + 21_600));
+    assert_eq!(f.files().objects.len(), 1);
+    assert!(f.files().staging.is_empty());
     assert_eq!(
         refusal(f.provider.start_upload(&grant, None).await),
         Refusal::GrantInUse
     );
-    assert_eq!(f.files().objects.len(), 1);
+}
 
-    f.restart_and_recover().await;
-    assert_eq!(f.read(id).await.unwrap(), bytes);
-    assert_eq!(f.files().objects.len(), 1);
-    assert!(f.files().staging.is_empty());
-    assert_eq!(
-        f.sql_count("SELECT count(*) FROM storage.grant_records WHERE pending")
-            .await,
-        0
-    );
+#[sqlx::test(migrations = false)]
+async fn finish_dropped_after_the_bytes_verified(pool: PgPool) {
+    finish_dropped_completes_anyway(HookPoint::BytesVerified, pool).await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn finish_dropped_after_the_bytes_are_durable(pool: PgPool) {
+    finish_dropped_completes_anyway(HookPoint::StagedDurable, pool).await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn finish_dropped_inside_step_one(pool: PgPool) {
+    finish_dropped_completes_anyway(HookPoint::CompleteLocked, pool).await;
 }
 
 #[sqlx::test(migrations = false)]
 async fn finish_dropped_after_step_one_completed(pool: PgPool) {
-    finish_dropped_after_step_one(HookPoint::Completed, pool).await;
+    finish_dropped_completes_anyway(HookPoint::Completed, pool).await;
 }
 
 #[sqlx::test(migrations = false)]
 async fn finish_dropped_inside_step_two(pool: PgPool) {
-    finish_dropped_after_step_one(HookPoint::ServableLocked, pool).await;
+    finish_dropped_completes_anyway(HookPoint::ServableLocked, pool).await;
 }
 
 #[sqlx::test(migrations = false)]
 async fn finish_dropped_after_step_two(pool: PgPool) {
-    finish_dropped_after_step_one(HookPoint::Servable, pool).await;
+    finish_dropped_completes_anyway(HookPoint::Servable, pool).await;
 }
 
 #[sqlx::test(migrations = false)]
 async fn finish_dropped_before_reporting_success(pool: PgPool) {
-    finish_dropped_after_step_one(HookPoint::Settled, pool).await;
+    finish_dropped_completes_anyway(HookPoint::Settled, pool).await;
 }
 
 /// A backend whose writer, once armed, writes the first half of the next

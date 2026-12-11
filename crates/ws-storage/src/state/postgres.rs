@@ -12,15 +12,30 @@
 //! step durable before it returns, as section 10.3 requires before the
 //! next step.
 //!
-//! The locks are row locks:
+//! The locks:
 //!
-//! - The grant id lock is the row of `grant_records`. Step 4 takes it by
-//!   inserting the row; a concurrent insert of the same grant id waits
-//!   for the first transaction to end.
+//! - The grant id lock is a transaction-scoped advisory lock keyed by the
+//!   grant id, see [`lock_grant`]. It exists before the record does, so a
+//!   reservation and a release of the same grant id are ordered even while
+//!   the reserving transaction has not committed its insert. Every step
+//!   that section 10.3 says takes the grant id lock takes it in its first
+//!   statement, before any statement that reads or writes the record. Each
+//!   of those steps then also locks the record's row, if it exists, by the
+//!   statement that reads or changes it.
+//! - Restart recovery deletes every reserved record in one statement. It
+//!   takes no advisory lock: it takes the row locks, and every other step
+//!   that touches an existing record holds that row's lock until it
+//!   commits, so the two are ordered by the row.
 //! - The content id lock is the row of `objects`. A step that may create
 //!   a retain until inserts the row if it is missing and then locks it
 //!   with `SELECT ... FOR UPDATE`. A step that only removes locks the
 //!   existing row.
+//!
+//! The order is: the grant id lock, then content id locks in ascending
+//! order, then the provider clock row. No step holds a grant id lock and
+//! a content id lock together, and a grant id lock is always the first
+//! lock of its transaction, so two grant ids whose advisory keys collide
+//! only wait for each other.
 //!
 //! The provider clock row is the third lock. Every step that acts on a
 //! clock reading locks it after its grant id or content id locks, with
@@ -39,6 +54,8 @@
 //! `UPDATE`, `DELETE`, `INSERT ... ON CONFLICT`) reads only the row it
 //! locks: no join, no subquery, no other row. Everything else a step
 //! needs, it reads in a later statement, once the lock is held.
+
+use std::future::Future;
 
 use sqlx::{PgPool, Postgres, Transaction};
 use ws_core::Migration;
@@ -120,6 +137,33 @@ impl PgStateStore {
         .await?;
         Ok(tx)
     }
+}
+
+/// The first key of every grant id lock. Postgres keeps advisory locks
+/// with two `int4` keys apart from those with one `bigint` key, such as
+/// the lock of the migration runner, and this first key keeps the grant
+/// id locks apart from any other two-key lock.
+const GRANT_LOCK_SPACE: i32 = 0x5753_4731;
+
+/// Takes the grant id lock of section 10.3: an advisory lock that Postgres
+/// releases when the transaction ends. It must be the first lock the
+/// transaction takes. The second key folds the 16 bytes of the grant id
+/// into 4. Two grant ids that fold to the same key only wait for each
+/// other.
+async fn lock_grant(
+    tx: &mut Transaction<'static, Postgres>,
+    grant_id: GrantId,
+) -> Result<(), StorageError> {
+    let mut folded = [0u8; 4];
+    for (i, byte) in grant_id.as_bytes().iter().enumerate() {
+        folded[i % 4] ^= byte;
+    }
+    sqlx::query("SELECT pg_advisory_xact_lock($1, $2)")
+        .bind(GRANT_LOCK_SPACE)
+        .bind(i32::from_be_bytes(folded))
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
 }
 
 /// The row of a content id, locked.
@@ -353,11 +397,10 @@ impl StateStore for PgStateStore {
         system: &dyn SystemClock,
     ) -> Result<ReserveOutcome, StorageError> {
         let mut tx = self.begin().await?;
+        lock_grant(&mut tx, reservation.grant_id).await?;
         let grant_id = reservation.grant_id.as_bytes().to_vec();
-        // Inserting the row takes the grant id lock. If another
-        // transaction holds it, this waits until that one ends. A record
-        // that exists refuses the grant before any clock reading, section
-        // 10.3 step 4.
+        // A record that exists refuses the grant before any clock reading,
+        // section 10.3 step 4.
         let inserted: Option<bool> = sqlx::query_scalar(
             "INSERT INTO storage.grant_records \
              (grant_id, state, grant_expires_at, upload_id, generation) \
@@ -402,6 +445,7 @@ impl StateStore for PgStateStore {
         upload_id: UploadId,
     ) -> Result<bool, StorageError> {
         let mut tx = self.begin().await?;
+        lock_grant(&mut tx, grant_id).await?;
         let generation: Option<Vec<u8>> = sqlx::query_scalar(
             "DELETE FROM storage.grant_records \
              WHERE grant_id = $1 AND state = 'reserved' AND upload_id = $2 RETURNING generation",
@@ -419,12 +463,21 @@ impl StateStore for PgStateStore {
         Ok(true)
     }
 
-    async fn holds_reservation(
+    async fn stage<T, F, Fut>(
         &self,
         grant_id: GrantId,
         upload_id: UploadId,
-    ) -> Result<bool, StorageError> {
+        create: F,
+    ) -> Result<Option<T>, StorageError>
+    where
+        T: Send,
+        F: FnOnce() -> Fut + Send,
+        Fut: Future<Output = Result<T, StorageError>> + Send,
+    {
         let mut tx = self.begin().await?;
+        lock_grant(&mut tx, grant_id).await?;
+        // The row lock orders this step against restart recovery, which
+        // deletes reserved records without the advisory lock.
         let held: Option<bool> = sqlx::query_scalar(
             "SELECT true FROM storage.grant_records \
              WHERE grant_id = $1 AND state = 'reserved' AND upload_id = $2 FOR SHARE",
@@ -433,8 +486,17 @@ impl StateStore for PgStateStore {
         .bind(upload_id.as_bytes().to_vec())
         .fetch_optional(&mut *tx)
         .await?;
+        if held.is_none() {
+            tx.commit().await?;
+            return Ok(None);
+        }
+        hook!(self.hooks, StagingLocked);
+        // The generation is created while this transaction holds the
+        // locks, and the locks are released only once it exists. If the
+        // creation fails, the transaction rolls back when it is dropped.
+        let created = create().await?;
         tx.commit().await?;
-        Ok(held.is_some())
+        Ok(Some(created))
     }
 
     async fn complete_reservation(
@@ -444,6 +506,7 @@ impl StateStore for PgStateStore {
         system: &dyn SystemClock,
     ) -> Result<CompleteOutcome, StorageError> {
         let mut tx = self.begin().await?;
+        lock_grant(&mut tx, staged.grant_id).await?;
         let grant_id = staged.grant_id.as_bytes().to_vec();
         let row: Option<(String, Vec<u8>, Vec<u8>)> = sqlx::query_as(
             "SELECT state, upload_id, generation FROM storage.grant_records \
@@ -577,6 +640,7 @@ impl StateStore for PgStateStore {
         generation: GenerationId,
     ) -> Result<(), StorageError> {
         let mut tx = self.begin().await?;
+        lock_grant(&mut tx, grant_id).await?;
         sqlx::query(
             "UPDATE storage.grant_records SET pending = false \
              WHERE grant_id = $1 AND generation = $2 AND state = 'completed'",
@@ -591,6 +655,8 @@ impl StateStore for PgStateStore {
 
     async fn take_reserved_records(&self) -> Result<Vec<GenerationId>, StorageError> {
         let mut tx = self.begin().await?;
+        // No grant id lock: the delete waits for the row lock of each
+        // record that another step holds, see the module documentation.
         let rows: Vec<Vec<u8>> = sqlx::query_scalar(
             "DELETE FROM storage.grant_records WHERE state = 'reserved' RETURNING generation",
         )
@@ -872,6 +938,7 @@ impl StateStore for PgStateStore {
         system: &dyn SystemClock,
     ) -> Result<RemovalOutcome, StorageError> {
         let mut tx = self.begin().await?;
+        lock_grant(&mut tx, grant_id).await?;
         let key = grant_id.as_bytes().to_vec();
         let row: Option<(String, bool, i64, Vec<u8>)> = sqlx::query_as(
             "SELECT state, pending, grant_expires_at, generation \

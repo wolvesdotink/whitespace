@@ -30,6 +30,54 @@
 //! decides and which carries an error code of section 18, or a
 //! [`StorageError`], which is the provider's own failure.
 //!
+//! # Cancellation and cleanup
+//!
+//! A transport drops a request future when its client goes away, at any
+//! await point. The provider is built so that this never leaves stored
+//! state or files half changed. It relies on these invariants:
+//!
+//! 1. No sequence of steps that changes stored state or files is ever
+//!    cancelled half way. Each operation runs that sequence in a Tokio
+//!    task of its own, see `Provider::detached`, and the caller only
+//!    awaits the task's result. A dropped caller leaves the task running
+//!    to its end. So no state store transaction is ever dropped while it
+//!    runs, and no cleanup starts while a step it depends on may still
+//!    commit. Only the end of the runtime stops such a task, which is a
+//!    crash, and restart recovery handles it as one.
+//! 2. A result that holds a reservation reaches its caller as an
+//!    [`Upload`]. If the caller is gone when the task of
+//!    [`Provider::start_upload`] ends, that task releases the reservation
+//!    itself.
+//! 3. A staged file exists only while a reserved or completed record
+//!    names its generation, or while its generation is attached or on the
+//!    list of generations to delete. The staging step creates the file
+//!    under the grant id lock, after it found the reserved record that
+//!    holds this upload, and every step that removes a reserved record
+//!    takes the same lock and lists the generation. The only other way a
+//!    file appears is the publish of [`StagedWriter::make_durable`], which
+//!    links the staged file to its final name, and a delete removes the
+//!    staged name before the final one, so a publish either fails or
+//!    comes before the delete. So no file of a generation appears after
+//!    the generation was listed, and a cleanup that deleted its files and
+//!    then forgot it never leaves a file behind. A generation may be
+//!    listed again after it was forgotten, for example by two processes
+//!    that handle the same completed record; that only deletes files that
+//!    no longer exist.
+//! 4. An [`Upload`] dropped without [`Upload::finish`] or
+//!    [`Upload::abort`] puts its reservation on the provider's cleanup
+//!    queue, a plain list behind a mutex, which needs no runtime. If the
+//!    drop runs inside a Tokio runtime, it also starts a task that drains
+//!    the queue. Otherwise the next [`Provider::start_upload`],
+//!    [`Provider::sweep`] or [`Provider::recover`] drains it before it
+//!    does anything else. A release that fails stays on the queue.
+//! 5. The grant id lock exists whether or not a record does: the state
+//!    store takes it before any statement that reads or writes the
+//!    record. So a release, a staging step or a removal that comes while a
+//!    reservation has not committed waits for it and then sees it. The
+//!    locks are taken in one order: the grant id lock, then content id
+//!    locks in ascending order, then the provider clock. No step holds a
+//!    grant id lock and a content id lock together.
+//!
 //! # What callers must still do
 //!
 //! - Run [`Provider::recover`] once at start, before anything else, and
@@ -38,7 +86,12 @@
 //!   record and its staged bytes, so it would end the uploads that another
 //!   process is running. Start or restart all processes together, or stop
 //!   the others' uploads first. See [`Provider::recover`].
-//! - Run [`Provider::sweep`] every few minutes.
+//! - Run [`Provider::sweep`] every few minutes. It also releases the
+//!   reservations of uploads that were dropped on a thread without a
+//!   Tokio runtime, see [`Upload`].
+//! - Call the provider inside a Tokio runtime. Every operation runs its
+//!   steps in a task of its own, so that a dropped request never stops a
+//!   step half way. See "Cancellation and cleanup" above.
 //! - Authenticate upload requests if the HTTP API document requires it.
 
 mod backend;

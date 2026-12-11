@@ -21,7 +21,8 @@ pub enum Refusal {
     #[error("grant already used")]
     GrantInUse,
     /// The reserved record of this upload no longer exists or holds
-    /// another upload id when the upload completes (section 10.3, step 1).
+    /// another upload id, when the provider sets up staging before the
+    /// first byte or when the upload completes (section 10.3, step 1).
     #[error("reservation lost")]
     ReservationLost,
     /// The content id is on the provider's delist list, at step 3 before

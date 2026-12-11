@@ -36,11 +36,23 @@ where
     ///   `wrong_signer` if the signing key may no longer sign leases at the
     ///   reading of step 2, and `expired` if check 3 or 4 fails at step 2.
     /// - [`ProviderError::Storage`] if the state store fails.
+    ///
+    /// The steps run in a task of their own, which finishes even if this
+    /// future is dropped.
     pub async fn accept_lease(
         &self,
         lease_envelope: &[u8],
     ) -> Result<LeaseAcknowledgement, ProviderError> {
         self.check_recovered()?;
+        let envelope = lease_envelope.to_vec();
+        self.detached(move |p| async move { p.accept_lease_now(&envelope).await })
+            .await?
+    }
+
+    async fn accept_lease_now(
+        &self,
+        lease_envelope: &[u8],
+    ) -> Result<LeaseAcknowledgement, ProviderError> {
         let signed = SignedLease::from_bytes(lease_envelope)?;
         let clock = self.provider_clock().await?;
         let signer = signed.signer_key_id();

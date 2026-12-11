@@ -22,10 +22,18 @@ where
     /// # Errors
     ///
     /// [`ProviderError::Storage`] if storage fails.
+    ///
+    /// The steps run in a task of their own, which finishes even if this
+    /// future is dropped.
     pub async fn delist(&self, content_id: ContentId) -> Result<(), ProviderError> {
-        if let Some(generation) = self.inner.state.delist(content_id).await? {
-            self.delete_listed(generation).await?;
-        }
-        Ok(())
+        self.detached(move |p| async move {
+            // The step lists the detached generation for deletion, so a
+            // failed delete below leaves it to the next cleanup.
+            if let Some(generation) = p.inner.state.delist(content_id).await? {
+                p.delete_listed(generation).await?;
+            }
+            Ok(())
+        })
+        .await?
     }
 }

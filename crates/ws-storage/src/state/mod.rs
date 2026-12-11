@@ -25,6 +25,10 @@
 //! value, so that its reading is never below the provider clock at the
 //! moment it sampled.
 //!
+//! The grant id lock MUST exist whether or not a record exists for the
+//! grant id, so that a reservation and a release or a staging step of
+//! the same grant id are ordered before the reservation committed.
+//!
 //! [`PgStateStore`] is the implementation for Postgres.
 
 mod postgres;
@@ -210,7 +214,7 @@ pub trait StateStore: Send + Sync + 'static {
         system: &dyn SystemClock,
     ) -> impl Future<Output = Result<ReserveOutcome, StorageError>> + Send;
 
-    /// Section 10.3, after a failed upload. Holding the grant id lock,
+    /// Section 10.3, after a failed upload. Taking the grant id lock,
     /// deletes the reserved record if it still holds `upload_id`, and in
     /// the same step lists its staged generation for deletion. Returns
     /// whether it deleted one. If it did not, the record is gone, held by
@@ -223,16 +227,27 @@ pub trait StateStore: Send + Sync + 'static {
         upload_id: UploadId,
     ) -> impl Future<Output = Result<bool, StorageError>> + Send;
 
-    /// Whether a reserved record for `grant_id` still holds `upload_id`.
-    /// Waits for a step that holds the grant id lock. An upload asks this
-    /// after it created its staged generation: if a removal took the
-    /// record before, its cleanup may have run before the generation
-    /// existed, so the upload deletes the generation itself.
-    fn holds_reservation(
+    /// Section 10.3 "While receiving": creates the staged generation of
+    /// an upload. Takes the grant id lock and checks that a reserved record
+    /// for `grant_id` still holds `upload_id`. If none does, returns `None`
+    /// and does not call `create`. Otherwise calls `create`, which creates
+    /// the generation the record names, and releases the lock only once
+    /// `create` returned.
+    ///
+    /// So a step that removes the record and lists its generation either
+    /// comes first, and no generation is created, or waits until the
+    /// generation exists, and its cleanup then finds the bytes. A staged
+    /// generation never appears after the step that listed it.
+    fn stage<T, F, Fut>(
         &self,
         grant_id: GrantId,
         upload_id: UploadId,
-    ) -> impl Future<Output = Result<bool, StorageError>> + Send;
+        create: F,
+    ) -> impl Future<Output = Result<Option<T>, StorageError>> + Send
+    where
+        T: Send,
+        F: FnOnce() -> Fut + Send,
+        Fut: Future<Output = Result<T, StorageError>> + Send;
 
     /// Section 10.3 step 1. Takes the grant id lock, checks that a
     /// reserved record holds `upload_id`, then reads the provider clock and
@@ -260,7 +275,7 @@ pub trait StateStore: Send + Sync + 'static {
         system: &dyn SystemClock,
     ) -> impl Future<Output = Result<ServableOutcome, StorageError>> + Send;
 
-    /// Holding the grant id lock, notes in a completed record that its
+    /// Taking the grant id lock, notes in a completed record that its
     /// staged generation is attached or discarded, so restart recovery
     /// leaves it alone.
     fn settle_record(
@@ -271,7 +286,8 @@ pub trait StateStore: Send + Sync + 'static {
 
     /// Restart recovery, section 10.3: deletes every reserved record and,
     /// in the same step, lists their staged generations for deletion.
-    /// Returns those generations.
+    /// Returns those generations. A step that holds the grant id lock of
+    /// one of these records and has seen it finishes first.
     fn take_reserved_records(
         &self,
     ) -> impl Future<Output = Result<Vec<GenerationId>, StorageError>> + Send;

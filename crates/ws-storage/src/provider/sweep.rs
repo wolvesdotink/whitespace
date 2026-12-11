@@ -41,7 +41,19 @@ where
     /// stays done. If only the deletion of some listed generations failed,
     /// the sweep still runs every step and returns the first such error at
     /// the end.
+    ///
+    /// First it releases the reservations of dropped uploads, see
+    /// [`Upload`](crate::Upload). The sweep runs in a task of its own,
+    /// which finishes even if this future is dropped.
     pub async fn sweep(&self) -> Result<SweepReport, ProviderError> {
+        self.detached(|p| async move {
+            p.drain().await;
+            p.sweep_now().await
+        })
+        .await?
+    }
+
+    async fn sweep_now(&self) -> Result<SweepReport, ProviderError> {
         let mut report = SweepReport::default();
         self.decide_all(&mut report).await?;
         let (deleted, cleaned) = self.cleanup().await;

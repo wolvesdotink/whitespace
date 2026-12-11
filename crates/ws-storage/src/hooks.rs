@@ -93,6 +93,13 @@ mod imp {
         Removed,
         /// Step 4 of section 10.3 holds the grant id lock.
         ReserveLocked,
+        /// The staging step holds the grant id lock, has found the reserved
+        /// record and has not yet created the staged generation.
+        StagingLocked,
+        /// The task of `start_upload` has handed its result to the caller,
+        /// or released the reservation because the caller was gone. Only
+        /// pauses.
+        SetupEnded,
         /// A download sampled the system time and has not yet read the
         /// stored provider clock.
         ClockSampled,

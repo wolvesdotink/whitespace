@@ -1,4 +1,7 @@
 //! The provider: the operations a transport calls.
+//!
+//! The invariants that make every operation safe to cancel are in the
+//! crate documentation, under "Cancellation and cleanup".
 
 mod delist;
 mod download;
@@ -7,11 +10,12 @@ mod recovery;
 mod sweep;
 mod upload;
 
-use std::sync::Arc;
+use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use tracing::warn;
-use ws_protocol::{KeyId, ProviderId, StructureType, UnixTime};
+use ws_protocol::{GrantId, KeyId, ProviderId, StructureType, UnixTime};
 
 pub use download::{ByteRange, Download};
 pub use recovery::RecoveryReport;
@@ -22,6 +26,7 @@ pub use upload::{Upload, UploadReceipt};
 use crate::hooks::Hooks;
 use crate::{
     GenerationId, KeySource, ProviderError, StateStore, StorageBackend, StorageError, SystemClock,
+    UploadId,
 };
 
 /// How many bytes a download reads per chunk, and restart recovery per
@@ -49,6 +54,15 @@ const BATCH: u32 = 256;
 ///   (section 16).
 ///
 /// Clones share everything.
+///
+/// # Cancellation
+///
+/// Every future of these operations may be dropped at any await point.
+/// The work it started runs to its end in a task of its own; only the
+/// result is lost. Dropping an [`Upload`] puts its reservation on a
+/// cleanup queue that works without a runtime. The next `start_upload`,
+/// `sweep` or `recover` drains the queue first, and a drop inside a Tokio
+/// runtime starts a drain at once. The operations need a Tokio runtime.
 pub struct Provider<B, S, K, C> {
     inner: Arc<Inner<B, S, K, C>>,
 }
@@ -60,8 +74,22 @@ struct Inner<B, S, K, C> {
     keys: K,
     clock: C,
     recovered: AtomicBool,
+    /// Reservations of dropped uploads, still to release.
+    abandoned: Mutex<Vec<Held>>,
+    /// Held while a drain runs, so that an operation that drains waits for
+    /// a drain that already took the queue.
+    draining: tokio::sync::Mutex<()>,
     #[cfg(test)]
     hooks: Hooks,
+}
+
+/// The reservation an upload holds until step 1 completes it or the
+/// upload releases it.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Held {
+    grant_id: GrantId,
+    upload_id: UploadId,
+    generation: GenerationId,
 }
 
 impl<B, S, K, C> Clone for Provider<B, S, K, C> {
@@ -90,6 +118,8 @@ where
                 keys,
                 clock,
                 recovered: AtomicBool::new(false),
+                abandoned: Mutex::new(Vec::new()),
+                draining: tokio::sync::Mutex::new(()),
                 #[cfg(test)]
                 hooks: Hooks::new(),
             }),
@@ -114,6 +144,8 @@ where
                 keys,
                 clock,
                 recovered: AtomicBool::new(false),
+                abandoned: Mutex::new(Vec::new()),
+                draining: tokio::sync::Mutex::new(()),
                 hooks,
             }),
         }
@@ -147,6 +179,22 @@ where
         }
     }
 
+    /// Runs `work` on a clone of this provider in a Tokio task of its own
+    /// and returns its result. The task runs to its end even if the
+    /// future of this call is dropped, see the module documentation.
+    async fn detached<T, F, Fut>(&self, work: F) -> Result<T, StorageError>
+    where
+        F: FnOnce(Self) -> Fut,
+        Fut: Future<Output = T> + Send + 'static,
+        T: Send + 'static,
+    {
+        let runtime = tokio::runtime::Handle::try_current().map_err(|_| StorageError::Task)?;
+        runtime
+            .spawn(work(self.clone()))
+            .await
+            .map_err(|_| StorageError::Task)
+    }
+
     /// Whether the key with id `signer` may sign `structure` at the
     /// provider clock reading `now`, by what the key source says at this
     /// moment (section 12). The atomic step that accepts a grant or a
@@ -154,6 +202,74 @@ where
     fn signer_eligible(&self, signer: &KeyId, structure: StructureType, now: UnixTime) -> bool {
         let key = self.inner.keys.hub_grant_key(signer, structure, now);
         KeyId::of(&key.key) == *signer && key.until.is_none_or(|until| now < until)
+    }
+
+    /// Puts a reservation on the cleanup queue. Needs no runtime.
+    fn enqueue(&self, held: Held) {
+        self.inner
+            .abandoned
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(held);
+    }
+
+    /// Releases the reservations on the cleanup queue. Runs inside a task
+    /// of [`detached`](Self::detached) or one of its own. A release that
+    /// fails goes back on the queue for the next drain.
+    async fn drain(&self) {
+        let _turn = self.inner.draining.lock().await;
+        let taken = std::mem::take(
+            &mut *self
+                .inner
+                .abandoned
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+        );
+        for held in taken {
+            if !self.release(held).await {
+                self.enqueue(held);
+            }
+        }
+    }
+
+    /// Deletes the reserved record if it still holds this upload and lists
+    /// its staged generation for deletion, in one step, then deletes the
+    /// generation (section 10.3, after a failed upload). Errors are
+    /// logged. A failed deletion leaves the generation on the list for the
+    /// next cleanup. Returns false if the release step itself failed, so
+    /// that the caller can try again; record removal and restart recovery
+    /// also list the generation if nobody does.
+    async fn release(&self, held: Held) -> bool {
+        #[cfg(test)]
+        self.inner
+            .hooks
+            .at(crate::hooks::HookPoint::Releasing)
+            .await;
+        match self
+            .inner
+            .state
+            .release_reservation(held.grant_id, held.upload_id)
+            .await
+        {
+            Ok(true) => {
+                self.try_delete_listed(held.generation).await;
+                true
+            }
+            // Whoever took the record listed the generation, or owns it
+            // as a completed record.
+            Ok(false) => true,
+            Err(error) => {
+                warn!(%error, "could not delete a reserved grant record; queued again");
+                false
+            }
+        }
+    }
+
+    /// Releases a reservation now, or queues it if the release fails.
+    async fn release_or_queue(&self, held: Held) {
+        if !self.release(held).await {
+            self.enqueue(held);
+        }
     }
 
     /// Deletes the bytes of a generation on the list of generations to

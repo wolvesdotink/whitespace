@@ -76,7 +76,19 @@ where
     /// # Errors
     ///
     /// [`ProviderError::Storage`] if storage fails. Recovery can run again.
+    ///
+    /// First it releases the reservations of dropped uploads, see
+    /// [`Upload`](crate::Upload). Recovery runs in a task of its own,
+    /// which finishes even if this future is dropped.
     pub async fn recover(&self) -> Result<RecoveryReport, ProviderError> {
+        self.detached(|p| async move {
+            p.drain().await;
+            p.recover_now().await
+        })
+        .await?
+    }
+
+    async fn recover_now(&self) -> Result<RecoveryReport, ProviderError> {
         let mut report = RecoveryReport::default();
         let state = &self.inner.state;
         let backend = &self.inner.backend;

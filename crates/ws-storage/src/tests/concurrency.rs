@@ -566,8 +566,8 @@ async fn a_removal_before_the_staged_file_exists_leaves_no_file(pool: PgPool) {
     assert_eq!(report.records_removed, 1);
     reserved.release(1);
 
-    // The upload creates its file, finds its record gone and deletes the
-    // file itself.
+    // The upload finds its record gone under the grant id lock and creates
+    // no file.
     assert_eq!(refusal(join(start).await), Refusal::ReservationLost);
     assert_eq!(
         f.files(),
@@ -581,4 +581,112 @@ async fn a_removal_before_the_staged_file_exists_leaves_no_file(pool: PgPool) {
             .await,
         0
     );
+}
+
+/// No files and nothing listed for deletion.
+async fn nothing_left(f: &Hooked) {
+    assert_eq!(
+        f.files(),
+        Files {
+            objects: vec![],
+            staging: vec![]
+        }
+    );
+    assert_eq!(
+        f.sql_count("SELECT count(*) FROM storage.generations_to_delete")
+            .await,
+        0
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_start_dropped_before_a_removal_leaves_no_file(pool: PgPool) {
+    let f = Hooked::new(pool).await;
+    let bytes = object(44, 300);
+    let grant = f.grant(&bytes);
+    let reserved = Pause::install(&f.hooks, HookPoint::Reserved, 1);
+    let ended = Pause::install(&f.hooks, HookPoint::SetupEnded, 1);
+    let p = f.provider.clone();
+    let g = grant.clone();
+    let start = tokio::spawn(async move { p.start_upload(&g, None).await.map(drop) });
+    reserved.reached(1).await;
+
+    // The caller goes away while the upload's task is held between the
+    // reservation and the creation of its file.
+    start.abort();
+    assert!(start.await.unwrap_err().is_cancelled());
+    // Record removal takes the record, lists its generation, deletes the
+    // absent file and forgets the generation.
+    f.clock.set(t(T0 + GRANT_LIFETIME + 300));
+    let report = f.provider.sweep().await.unwrap();
+    assert_eq!(report.records_removed, 1);
+    nothing_left(&f).await;
+
+    // The task goes on. It finds the record gone and creates nothing.
+    reserved.release(1);
+    ended.reached(1).await;
+    ended.release(1);
+    assert_eq!(f.record_state(&grant).await, None);
+    nothing_left(&f).await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn staging_that_waits_for_a_removal_creates_nothing(pool: PgPool) {
+    let f = Hooked::new(pool).await;
+    let bytes = object(45, 300);
+    let grant = f.grant(&bytes);
+    let reserved = Pause::install(&f.hooks, HookPoint::Reserved, 1);
+    let p = f.provider.clone();
+    let g = grant.clone();
+    let start = tokio::spawn(async move { p.start_upload(&g, None).await.map(drop) });
+    reserved.reached(1).await;
+
+    // Record removal holds the grant id lock.
+    f.clock.set(t(T0 + GRANT_LIFETIME + 300));
+    let removal = Pause::install(&f.hooks, HookPoint::RemovalLocked, 1);
+    let p = f.provider.clone();
+    let sweep = tokio::spawn(async move { p.sweep().await });
+    removal.reached(1).await;
+    // The staging step waits for that lock.
+    reserved.release(1);
+    lock_waiters(&f.pool, 1).await;
+    removal.release(1);
+
+    assert_eq!(join(sweep).await.unwrap().records_removed, 1);
+    // The reservation check fails, so no file is created.
+    assert_eq!(refusal(join(start).await), Refusal::ReservationLost);
+    assert_eq!(f.record_state(&grant).await, None);
+    nothing_left(&f).await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_removal_that_waits_for_staging_deletes_the_new_file(pool: PgPool) {
+    let f = Hooked::new(pool).await;
+    let bytes = object(46, 3000);
+    let grant = f.grant(&bytes);
+    // The staging step holds the grant id lock and found its record.
+    let staging = Pause::install(&f.hooks, HookPoint::StagingLocked, 1);
+    let p = f.provider.clone();
+    let g = grant.clone();
+    let start = tokio::spawn(async move { p.start_upload(&g, None).await });
+    staging.reached(1).await;
+
+    // Record removal waits for that lock.
+    f.clock.set(t(T0 + GRANT_LIFETIME + 300));
+    let p = f.provider.clone();
+    let sweep = tokio::spawn(async move { p.sweep().await });
+    lock_waiters(&f.pool, 1).await;
+    staging.release(1);
+
+    // The file exists before the removal goes on, so the removal lists a
+    // generation whose file it then deletes.
+    let mut upload = join(start).await.unwrap();
+    let report = join(sweep).await.unwrap();
+    assert_eq!(report.records_removed, 1);
+    assert_eq!(report.generations_deleted, 1);
+    nothing_left(&f).await;
+    // The upload's file is gone with its record.
+    upload.write(&bytes).await.unwrap();
+    assert_eq!(refusal(upload.finish().await), Refusal::ReservationLost);
+    nothing_left(&f).await;
 }

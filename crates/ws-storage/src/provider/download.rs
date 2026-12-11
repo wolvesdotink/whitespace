@@ -60,12 +60,7 @@ where
         range: Option<ByteRange>,
     ) -> Result<Download<B, S, K, C>, ProviderError> {
         self.check_recovered()?;
-        let served = self
-            .inner
-            .state
-            .serving(content_id, &self.inner.clock)
-            .await?
-            .ok_or(Refusal::NotFound)?;
+        let served = self.serving(content_id).await?.ok_or(Refusal::NotFound)?;
         let range = range.unwrap_or(ByteRange {
             start: 0,
             end: served.size,
@@ -80,6 +75,15 @@ where
             next: range.start,
             end: range.end,
         })
+    }
+
+    /// The serving step of section 11, in a task of its own: a refusal
+    /// stores a clock reading, and that step is never dropped half way.
+    async fn serving(&self, content_id: ContentId) -> Result<Option<Served>, StorageError> {
+        self.detached(
+            move |p| async move { p.inner.state.serving(content_id, &p.inner.clock).await },
+        )
+        .await?
     }
 }
 
@@ -135,10 +139,7 @@ where
             Err(error) => return Err(error.into()),
         };
         hook!(inner.hooks, ChunkRead);
-        let still = inner
-            .state
-            .serving(self.content_id, &self.provider.inner.clock)
-            .await?;
+        let still = self.provider.serving(self.content_id).await?;
         if still.map(|s| s.generation) != Some(self.served.generation) {
             self.next = self.end;
             return Err(Refusal::NotFound.into());
