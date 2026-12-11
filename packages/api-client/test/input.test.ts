@@ -155,8 +155,8 @@ describe("caller input", () => {
     [
       "a cycle",
       () => {
-        const body: Record<string, unknown> = {};
-        body["self"] = body;
+        const body: { self?: unknown } = {};
+        body.self = body;
         return body;
       },
     ],
