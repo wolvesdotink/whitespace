@@ -4,7 +4,7 @@ Status: draft, 2026-12-11. The reference implementation is `crates/ws-protocol`.
 
 This document defines the data formats of the Whitespace storage protocol and the rules for checking them. It is written so that anyone can build a storage provider, a viewer or a hub from this text alone, under any licence, without our code.
 
-It covers what is signed, how it is encoded and how it is verified. It does not cover the HTTP API that moves these bytes between the app, the hub and storage providers: endpoints, methods, status codes and authentication of requests. That API gets its own document, `docs/protocol/storage-http.md`, which is not written yet. The key directory also gets its own document, see "Keys and the directory". Which keys act for which account, through device certificates and revocations, is defined in the identity protocol, `docs/protocol/identity.md`.
+It covers what is signed, how it is encoded and how it is verified. It does not cover the HTTP API that moves these bytes between the app, the hub and storage providers: endpoints, methods, status codes and authentication of requests. That API is the HTTP binding, `docs/protocol/storage-http.md`. The key directory also gets its own document, see "Keys and the directory". Which keys act for which account, through device certificates and revocations, is defined in the identity protocol, `docs/protocol/identity.md`.
 
 ## Contents
 
@@ -169,6 +169,8 @@ It can:
 - race a legitimate upload with a stolen grant. The provider accepts one upload per grant id, and both uploads carry the same bytes, so the race changes nothing that is stored.
 - forge or change a lease acknowledgement, which is not signed (section 10.5). A false present makes the hub publish a post whose bytes a provider does not hold. That is a loss of availability, which the attacker can cause anyway by blocking the fetches. A false absent makes the app upload again.
 
+One exception to the rule above. Version 1 has no signed delisting notice (section 20), so the delist list that a provider fetches from the hub is authenticated by TLS alone. An attacker who breaks that TLS connection can make the provider delete objects for good, or keep serving delisted ones. Section 7.3 of the HTTP binding states this gap.
+
 ### Clocks
 
 The time bounds above hold by the clock of the party that checks. They match real time only under these assumptions:
@@ -189,6 +191,7 @@ The time bounds above hold by the clock of the party that checks. They match rea
 - Expiry by real time on a viewer whose clock is behind, until it has seen the story expire. See "Clocks" above.
 - Faithful derivation. Viewers trust the hub for derived objects.
 - Creator authenticity against a hub that controls the directory without the safeguards of section 12.
+- The authenticity of the delist list a provider fetches, without TLS. See section 7.3 of the HTTP binding.
 
 ## 5. Content addressing
 
@@ -666,8 +669,8 @@ The completion deadline. An upload MUST complete before the provider clock reach
 Before it accepts the first byte of an upload, a provider MUST, in this order:
 
 1. Verify the grant envelope by section 6.2, with the hub grant key from the directory, and the checks of section 10.2.
-2. If the transport states the length of the upload in advance, check that it equals the grant's size.
-3. If the provider holds the hub's delist list, check that the content id is not on it.
+2. If the transport states the length of the upload in advance, check that it equals the grant's size. The HTTP binding always states it (its section 5.2).
+3. If the provider holds the hub's delist list, check that the content id is not on it. A provider learns the list as section 7.1 of the HTTP binding says.
 4. Reserve the grant id. In one atomic step, the provider takes the lock of the grant id. If a record for the grant id already exists, reserved or completed, it refuses with `grant_in_use`. Otherwise, it reads the provider clock under the grant id lock. It refuses with `wrong_signer` if a retired hub grant key signed the grant and the reading has reached that key's cut-off for grants (section 12), and with `expired` if the deadline has passed, that is if the grant has expired by rule 3 of section 10.2. If neither refuses, it creates a reserved record with a new upload id and the generation id of a new storage generation (section 18 lists the codes). So only one upload at a time can hold a reservation for a grant id, a grant id with a completed record lets no further upload pass, and an upload that passed step 1 and then waited cannot reserve a grant id after its record was removed for expiry.
 
 Before the first byte, the provider creates the storage generation that the reserved record names (section 10.4), in one atomic step: it takes the lock of the grant id and checks that a reserved record for the grant id holds this upload's upload id. If none does, it creates nothing and refuses with `reservation_lost`. Otherwise it creates the generation, and releases the lock only once the generation exists. So a step that removes the record and records its generation on the list of generations to delete either comes first, and nothing is staged, or comes after the generation exists, and the cleanup of section 10.4 finds its bytes. A provider can lose a lock while a step still runs, for example when a database ends the connection that held it, and a removal can then take the grant id lock before the creation ran. So the provider also keeps a fence for each storage generation: a lock kept with the bytes, apart from the grant id lock and the records, that the creation and every deletion of that generation take. The staging step takes the fence after the grant id lock, confirms that it still holds the grant id lock, and creates the generation while it holds the fence. A step that removes a reserved record while its upload may still create the generation, after a failed upload or for expiry, takes the fence before its change is durable, and holds it until then. On restart no upload runs, so the restart removal needs no fence. The cleanup takes the fence before it deletes the bytes. A step that holds a fence waits for no other lock while it holds it, so the fence adds no deadlock. No new staged file may be created after the generation is listed, and cleanup MUST remove any final copy published from the existing staged file before it forgets the generation.
@@ -695,7 +698,7 @@ Removing a record. A provider MUST keep each record until its provider clock is 
 
 Media type. The signed object entry in a manifest or derivation is the only authority for an object's media type, see section 11. What a provider serves with an object is a hint for other software and never decides how a viewer decodes it. A provider stores one media type per content id: the media type of the grant whose upload first made the object servable. A provider MUST NOT change the stored media type of an object it holds. A later grant for the same content id with another media type is handled like any other grant: an upload that passes the checks of steps 1 and 2 succeeds, the record is completed, and the object and its stored media type stay unchanged. So every provider follows the same rule, and no grant holder can change what viewers of another manifest receive.
 
-The account and device key fields let a provider account for storage and audit uploads. The HTTP API document may require the upload request to be signed by that device key. The format does not depend on it: because the grant binds exact bytes, a grant that leaks lets nobody upload anything new.
+The account and device key fields let a provider account for storage and audit uploads. The HTTP binding does not require the upload request to be signed by that device key, for the reasons in its section 5.7. The format does not depend on it: because the grant binds exact bytes, a grant that leaks lets nobody upload anything new.
 
 ### 10.4 Leases and deletion
 
@@ -796,7 +799,7 @@ What the hub does:
 
 ### 10.5 Lease acknowledgements
 
-A provider answers each lease it accepts with a lease acknowledgement: for each content id the lease lists, whether it holds the object. The provider decides every state in the atomic step that applies the lease, and sends the acknowledgement only after that step is durable (section 10.4). The hub uses it in the publish gate of section 8 and before it serves a derivation (section 9.2). The HTTP API document will say how it travels. This section defines its bytes.
+A provider answers each lease it accepts with a lease acknowledgement: for each content id the lease lists, whether it holds the object. The provider decides every state in the atomic step that applies the lease, and sends the acknowledgement only after that step is durable (section 10.4). The hub uses it in the publish gate of section 8 and before it serves a derivation (section 9.2). It travels in the answer to a lease batch, section 6 of the HTTP binding. This section defines its bytes.
 
 Layout. The acknowledgement is not an envelope and has no signature. Its bytes are:
 
@@ -849,7 +852,7 @@ A viewer that wants to display an object:
 5. Fetches the object from one of its locations, or from a source the hub names, and verifies it by section 5.3. On failure it tries the next source.
 6. Uses the bytes only after verification succeeds, and decodes them as the media type of the signed entry. It MUST ignore any media type that a provider sends with the bytes, such as an HTTP `Content-Type`.
 
-A viewer MUST NOT display an object that the hub has marked as delisted, see section 16.
+A viewer MUST NOT display an object that the hub has marked as delisted, see section 16. Section 7.2 of the HTTP binding says how the hub marks it.
 
 A viewer that keeps a verified manifest, its derivations or cached objects MUST run check 2 of section 8 again before each display. Once the manifest has expired, the viewer MUST stop displaying its objects and the objects of its derivations, and MUST delete its cached copies of them, except copies that another manifest it holds and that has not expired lists. Because the current time comes from the time floor, a manifest that has expired once stays expired: the viewer refuses it and its derivations at every later check, also when the hub or a network attacker sends them again after the viewer's system clock went back.
 
@@ -861,7 +864,7 @@ The directory MUST answer these questions:
 
 1. Given a key id, which verifying key has it, and what is the key for: a device key of an account (and which account), the hub grant key, the hub media key, or a provider identity key (and which provider id).
 2. Since when the key is valid, and whether and since when it is revoked.
-3. Given a provider id, the provider's identity key and current addresses.
+3. Given a provider id, the provider's identity key and current addresses, which are the base URLs of section 3.1 of the HTTP binding.
 4. The current hub grant key and hub media key.
 
 The directory MUST meet these requirements:
@@ -971,9 +974,9 @@ The hub can delist any content id, for example after a scan or a legal request. 
 When the hub delists a content id:
 
 - The hub MUST NOT issue grants for it.
-- The hub MUST tell viewers that the object is delisted, through the HTTP API, wherever it serves a manifest or derivation that lists it. It MAY stop serving the whole post.
+- The hub MUST tell viewers that the object is delisted wherever it serves a manifest or derivation that lists it, as section 7.2 of the HTTP binding says. It MAY stop serving the whole post.
 - The hub's own hosted provider MUST stop serving the object and SHOULD delete it, whatever its leases.
-- The hub SHOULD tell every provider listed as a location. A provider run by Whitespace MUST then stop serving the object. A provider run by someone else SHOULD stop serving it. The hub cannot force that provider, but it can stop listing it as a location and refuse it future grants.
+- The hub SHOULD tell every provider listed as a location, through the delist list of section 7.1 of the HTTP binding. A provider run by Whitespace MUST then stop serving the object. A provider run by someone else SHOULD stop serving it. The hub cannot force that provider, but it can stop listing it as a location and refuse it future grants.
 
 A provider records a delisting in one atomic step under the lock of the content id: it puts the content id on its delist list and detaches the attached generation (section 10.4). Step 2 of an upload checks the delist list under the same lock (section 10.3), so a delisting and step 2 are ordered against each other, also for a completed record handled on restart.
 
@@ -981,7 +984,7 @@ A viewer's app MUST NOT display a delisted object, even if it holds a verified c
 
 What remains: anyone who knows the content id can still fetch the object from a provider that ignores the delisting. This protocol cannot prevent that.
 
-The format of a delisting notice that providers could act on automatically is an open question, see section 20.
+A provider acts on the delist list automatically, but the list is not signed: its authenticity rests on TLS (HTTP binding, section 7.3). A signed delisting notice is an open question, see section 20. Version 1 also has no relisting: a provider keeps each content id on its delist list for good, and never stores those bytes again.
 
 ## 17. Expiry
 
@@ -1097,7 +1100,7 @@ Implementations report failures with these codes. The test vectors use them. An 
 | `size_mismatch`              | object bytes of another size than declared                |
 | `hash_mismatch`              | object bytes with another hash than declared              |
 
-A provider also refuses requests for reasons outside format verification. It reports these codes, with the step that gives each. The test vectors do not cover them. The HTTP API document maps every code to a status code.
+A provider also refuses requests for reasons outside format verification. It reports these codes, with the step that gives each. The test vectors do not cover them. Section 9 of the HTTP binding maps every code of both tables to a status code, and adds the codes of HTTP.
 
 | Code                    | Given by                                                  |
 |-------------------------|-----------------------------------------------------------|
@@ -1105,7 +1108,7 @@ A provider also refuses requests for reasons outside format verification. It rep
 | `reservation_lost`      | while setting up staging before the first byte or in step 1 after the bytes verify (section 10.3): no reserved record holds this upload's upload id |
 | `delisted`              | step 3 before the first byte, or step 2 after the bytes verify (section 10.3): the content id is on the delist list |
 | `not_found`             | a download: no live object that is not delisted has a storage generation attached under the content id (sections 10.4, 11) |
-| `range_not_satisfiable` | a download: the requested byte range is empty or reaches past the end of the object |
+| `range_not_satisfiable` | a download: the requested byte range is empty or reaches past the end of the object. Over HTTP, a range that ends past the end is first shortened, so only one that starts at or after the end gives this code (HTTP binding, section 8.2) |
 
 ## 19. Test vectors
 
@@ -1141,9 +1144,9 @@ Regenerating is only for deliberate changes to the format. A change that alters 
 
 These are undecided. None of them blocks version 1 of the formats.
 
-1. The HTTP API between app, hub and providers: endpoints, status codes, how upload requests are authenticated, how a provider reports and fetches the delist list, and how a viewer learns delisting. Follow-up document: `docs/protocol/storage-http.md`.
+1. The HTTP API between app, hub and providers. Answered by the HTTP binding, `docs/protocol/storage-http.md`. Its own open questions are in its section 14.
 2. The key directory, section 12. Follow-up document: `docs/protocol/directory.md`. In particular: key transparency or pinning for root keys, and how the hub's receipt time of a manifest is published. Section 18 of the identity protocol lists the constraints it puts on the directory.
-3. A signed delisting notice from the hub, so that `ws-node` can act on delisting without trusting the transport. It would be a fourth structure type.
+3. A signed delisting notice from the hub, so that `ws-node` can act on delisting without trusting the transport. It would be a fifth structure type. Until it exists, the delist list of the HTTP binding is authenticated by TLS alone (its section 7.3).
 4. Deleting a post, removing a highlight, and turning the archive off. A manifest without an expiry time has no revocation, and a lease cannot be ended early. Ending a lease needs a hub-signed release that names the lease, which a provider acts on only if no other lease keeps the object. That changes the provider's state from one time per content id to one record per lease. The delivery window of section 10.4 already bounds how long a provider must remember a released lease to refuse a replay of it.
 5. Access control for retained stories. The archive and collaboration records do not meet the plan's access rules against former viewers, section 17.3. Encrypted retained copies, signed download authorisation or a phone-only archive close the gap.
 6. Signed creator consent for archive and collaboration leases. Today the hub's records of the archive setting and of a collaboration explain such a lease, and an auditor has to trust them. A creator-signed statement that names the story and the reason would make every lease traceable to the creator.
