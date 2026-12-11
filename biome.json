@@ -15,6 +15,7 @@
       "!**/pnpm-lock.yaml",
       "!**/Cargo.lock",
       "!**/generated",
+      "!**/tests/vectors",
       "!**/*.gen.ts"
     ]
   },
