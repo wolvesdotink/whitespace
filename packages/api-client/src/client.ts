@@ -42,7 +42,8 @@ export interface ApiClientConfig {
    * Lets signed requests go to an `http:` base URL. Off by default: a signed
    * request must reach the hub with a request target in origin form, and over
    * cleartext HTTP a transport that uses a forward proxy sends the absolute
-   * form, and the proxy sees the signature. Turn it on only for development
+   * form, and the proxy sees the signature. With a signer configured, a
+   * signed operation over `http:` is refused before the signer is called. Turn it on only for development
    * against a hub that no proxy stands in front of.
    */
   readonly allowCleartextSigning?: boolean;
@@ -360,9 +361,11 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
     if (signed) {
       if (signer === undefined) return failure(new ApiSignatureError("missing_signer"));
       // Section 10.3 of the identity protocol: a signed request has a request
-      // target in origin form. Over TLS a proxy can only tunnel, so the hub
-      // gets the target the client built. Over cleartext HTTP a transport
-      // behind a forward proxy sends the absolute form, signature included.
+      // target in origin form. A forward proxy that tunnels TLS to the hub
+      // cannot read the signature or rewrite the request target, while a
+      // TLS-terminating intermediary trusted by the transport can do both.
+      // Over cleartext HTTP a transport behind a forward proxy sends the
+      // absolute form, signature included, so that is refused here.
       if (base.cleartext && !allowCleartextSigning) {
         return failure(new ApiSignatureError("cleartext_refused"));
       }

@@ -168,6 +168,17 @@ describe("signed requests", () => {
     expect(signer).not.toHaveBeenCalled();
     expect(fetch).not.toHaveBeenCalled();
 
+    // Without a signer the reason is the missing signer, as with any base URL.
+    const unsignable = await createApiClient({ baseUrl: cleartext, fetch }).post(
+      "/identity/accounts",
+      { body: { account, certificate: "AAAA" } },
+    );
+    expect(!unsignable.ok && unsignable.error).toMatchObject({
+      kind: "signature",
+      reason: "missing_signer",
+    });
+    expect(fetch).not.toHaveBeenCalled();
+
     // An unsigned operation carries no signature, so it may use cleartext.
     const health = fakeFetch(() => json(200, { status: "ok" }));
     const unsigned = await createApiClient({
