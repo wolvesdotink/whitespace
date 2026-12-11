@@ -1,4 +1,4 @@
-import { Logo, Opening, ThemeProvider, useTheme } from "@whitespace/ui";
+import { Logo, logoSize, Opening, ThemeProvider, useTheme } from "@whitespace/ui";
 import { ThemeProvider as NavigationThemeProvider, Stack } from "expo-router";
 import { useLocale } from "expo-router/react-navigation";
 import * as SplashScreen from "expo-splash-screen";
@@ -9,7 +9,9 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import { I18nProvider } from "../i18n/I18nProvider";
 import { navigationTheme, STATUS_BAR_STYLE } from "../theme/navigation";
 
-void SplashScreen.preventAutoHideAsync();
+// If the native module refuses, the splash hides on its own and startup
+// goes on.
+SplashScreen.preventAutoHideAsync().catch(() => {});
 SplashScreen.setOptions({ duration: 0, fade: false });
 
 // The browser runs the deferred entry scripts after parsing the document.
@@ -24,10 +26,16 @@ const started =
     : timing.rnStartupTiming?.executeJavaScriptBundleEntryPointStart;
 const deadline = (started ?? performance.now()) + 850;
 
-// One launch per JS runtime, even if the router replaces the root.
+// True once this JS runtime has shown or abandoned its opening, so a root
+// the router mounts again never plays it twice. A root that skips the opening
+// hides the launch screen itself, so the flag cannot strand it.
 let launched = false;
+let launchScreenHidden = false;
 
+/** Removes the static launch screen. Safe to call any number of times. */
 function hideLaunchScreen() {
+  if (launchScreenHidden) return;
+  launchScreenHidden = true;
   if (Platform.OS === "web") document.getElementById("launch")?.remove();
   else SplashScreen.hide();
 }
@@ -52,6 +60,7 @@ function ThemedApp() {
   const [reduced, setReduced] = useState<boolean>();
   const [visible, setVisible] = useState(!opening);
   const reveal = useCallback(() => setVisible(true), []);
+  // Safe to call more than once and from any path.
   const finish = useCallback(() => {
     hideLaunchScreen();
     reveal();
@@ -59,8 +68,14 @@ function ThemedApp() {
   }, [reveal]);
 
   useEffect(() => {
-    if (!opening) return;
+    if (!opening) {
+      hideLaunchScreen();
+      return;
+    }
     launched = true;
+    // Uncover the app at the deadline even if the overlay never lays out or
+    // its animation never ends.
+    const timeout = setTimeout(finish, Math.max(0, deadline - performance.now()));
     // React Native Web maps this to prefers-reduced-motion. If the system
     // cannot answer promptly, use the stationary fade.
     const fallback = setTimeout(() => setReduced(true), 80);
@@ -76,6 +91,7 @@ function ThemedApp() {
     });
     if (Platform.OS === "web") document.addEventListener("pointerdown", finish, true);
     return () => {
+      clearTimeout(timeout);
       clearTimeout(fallback);
       subscription.remove();
       if (Platform.OS === "web") document.removeEventListener("pointerdown", finish, true);
@@ -107,7 +123,7 @@ function ThemedApp() {
             onReveal={reveal}
             onDone={finish}
           >
-            <Logo width={144} color="onFrame" />
+            <Logo width={logoSize.opening} color="onFrame" />
           </Opening>
         )}
       </View>
