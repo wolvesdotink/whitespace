@@ -4,7 +4,9 @@
 
 Please do not open a public issue for a security problem.
 
-Report it through GitHub private vulnerability reporting instead:
+The repository is private for now, and GitHub offers private vulnerability reporting only on public repositories. Until the repository is public, everyone with access is a collaborator. Report a problem to the maintainers directly through the channel you already share with them.
+
+Once the repository is public, report through GitHub private vulnerability reporting:
 
 1. Open the [Security tab](https://github.com/wolvesdotink/whitespace/security) of this repository.
 2. Choose "Report a vulnerability".
