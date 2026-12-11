@@ -85,7 +85,10 @@
 //! All randomness comes from the operating system through the `getrandom`
 //! crate: the `getrandom` system call on Linux and Android, and
 //! `CCRandomGenerateBytes` on iOS and macOS. Callers cannot pass their own generator. The only way to fix
-//! the output is the seed constructors above.
+//! the output is the seed constructors above, plus
+//! `SigningKey::sign_deterministic`. That method exists only with the
+//! `deterministic-signing` Cargo feature, which is meant for generating
+//! reproducible test vectors and stays off in production builds.
 //!
 //! ## Randomness on WebAssembly
 //!
