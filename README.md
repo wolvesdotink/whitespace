@@ -132,7 +132,7 @@ For a right-to-left language such as Arabic or Hebrew, also:
 6. Set `supportsRTL` to `true` in the `expo-localization` plugin in `app.json`, so native views such as the navigation header also flip. It is `false` while we ship no right-to-left language.
 7. Use `start` and `end` instead of `left` and `right` in styles, and check every screen in the new language.
 
-`apps/mobile/src/__tests__/rtl.test.tsx` shows how layout direction switches, using the test-only pseudo-locale `ar-XB`.
+`apps/mobile/src/__tests__/rtl.test.tsx` shows how layout direction follows the device locale, using the test-only pseudo-locale `ar-XB`.
 
 ## Licence
 
