@@ -1,5 +1,6 @@
 //! The HTTP routes of the profiles module, mounted under `/profiles`.
 
+use axum::extract::path::ErrorKind;
 use axum::extract::rejection::PathRejection;
 use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::{HeaderValue, StatusCode, header};
@@ -450,9 +451,7 @@ async fn by_handle(
     State(state): State<AppState>,
     handle: PathParam,
 ) -> Result<Json<ProfileView>, Failure> {
-    let Ok(Path(handle)) = handle else {
-        return Err(Failure::not_found());
-    };
+    let handle = path_text(handle, Failure::not_found)?;
     let Ok(handle) = Handle::parse(&handle) else {
         return Err(Failure::not_found());
     };
@@ -482,6 +481,7 @@ async fn by_handle(
             description = "`malformed`: the account id is not 32 lowercase hex digits.",
             body = Problem,
             content_type = "application/problem+json",
+            headers(("Cache-Control" = String, description = "`public, max-age=60`")),
         ),
         (
             status = 404,
@@ -497,9 +497,7 @@ async fn by_account(
     account: PathParam,
 ) -> Result<Json<ProfileView>, Failure> {
     let refused = || Failure::refuse(Code::Malformed, "An account id is 32 lowercase hex digits.");
-    let Ok(Path(account)) = account else {
-        return Err(refused());
-    };
+    let account = path_text(account, refused)?;
     let account = text::parse_account(&account).ok_or_else(refused)?;
     store::by_account(state.pool(), &account)
         .await?
@@ -507,9 +505,38 @@ async fn by_account(
         .ok_or_else(Failure::not_found)
 }
 
+/// The text of a path parameter. A parameter that is not UTF-8 is the
+/// client's input, so the route refuses it with `refuse`, as it refuses
+/// any other text it cannot use. Any other rejection means the route is
+/// mounted in a way the handler does not expect, which is a fault of the
+/// server and answers 500.
+fn path_text(param: PathParam, refuse: impl FnOnce() -> Failure) -> Result<String, Failure> {
+    match param {
+        Ok(Path(text)) => Ok(text),
+        Err(PathRejection::FailedToDeserializePathParams(err))
+            if matches!(err.kind(), ErrorKind::InvalidUtf8InPathParam { .. }) =>
+        {
+            Err(refuse())
+        }
+        Err(_) => Err(Failure::Internal("a path parameter could not be extracted")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_parameter_that_is_not_utf8_is_the_clients_fault() {
+        use axum::extract::rejection::MissingPathParams;
+
+        let refused = path_text(Ok(Path("quill".to_owned())), Failure::not_found);
+        assert_eq!(refused.ok().as_deref(), Some("quill"));
+        // A route mounted without its parameter is a fault of the server.
+        let missing = PathRejection::MissingPathParams(MissingPathParams::default());
+        let failure = path_text(Err(missing), Failure::not_found).err();
+        assert!(matches!(failure, Some(Failure::Internal(_))), "{failure:?}");
+    }
 
     async fn cache_of(response: Response) -> String {
         let response = public_cache(response).await;
