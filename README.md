@@ -22,11 +22,11 @@ crates/       Rust library crates
   ws-app      Module list and process setup shared by the binaries
   ws-crypto   ML-KEM, ML-DSA, XChaCha20-Poly1305 and BLAKE3, the only code that touches algorithms
   ws-mls      Spike: MLS with the pure post-quantum suite through OpenMLS
-  ws-protocol Storage protocol formats: manifests, derivations, upload grants, verification
+  ws-protocol Storage and identity protocol formats: manifests, grants, device certificates, signed requests
 api/          OpenAPI document, generated from the code
 docs/         Product and architecture plan
   decisions/  Records of technical decisions and the evidence behind them
-  protocol/   Protocol specifications for independent implementers
+  protocol/   Protocol specifications for independent implementers: storage.md, identity.md
 assets/       Logo and other static files
 Cargo.toml    Cargo workspace root
 package.json  pnpm workspace root

@@ -84,7 +84,9 @@
 //!
 //! All randomness comes from the operating system through the `getrandom`
 //! crate: the `getrandom` system call on Linux and Android, and
-//! `CCRandomGenerateBytes` on iOS and macOS. Callers cannot pass their own generator. The only way to fix
+//! `CCRandomGenerateBytes` on iOS and macOS. Callers cannot pass their own generator.
+//! [`random_bytes`] hands out bytes from the same source, for public values
+//! such as request nonces. The only way to fix
 //! the output is the seed constructors above, plus
 //! `SigningKey::sign_deterministic`. That method exists only with the
 //! `deterministic-signing` Cargo feature, which is meant for generating
@@ -128,6 +130,7 @@ pub use kem::{
     DecapsulationKey, EncapsulationKey, KEM_SEED_LEN, KemAlgorithm, KemCiphertext,
     SHARED_SECRET_LEN, SharedSecret,
 };
+pub use rng::random_bytes;
 pub use sign::{
     MAX_CONTEXT_LEN, SIGNING_SEED_LEN, Signature, SignatureAlgorithm, SigningContext, SigningKey,
     VerifyingKey,

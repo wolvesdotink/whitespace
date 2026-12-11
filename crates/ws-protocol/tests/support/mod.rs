@@ -200,3 +200,110 @@ impl<'a> EnvelopeSpec<'a> {
         out
     }
 }
+
+// Identity protocol helpers.
+
+/// Every key the identity tests and vectors use. Separate from [`KEYS`], so
+/// the storage vectors stay as they are.
+pub const IDENTITY_KEYS: [TestKey; 7] = [
+    TestKey {
+        name: "root",
+        algorithm: SignatureAlgorithm::MlDsa87,
+        seed: [0x41; 32],
+    },
+    TestKey {
+        name: "other-root",
+        algorithm: SignatureAlgorithm::MlDsa87,
+        seed: [0x42; 32],
+    },
+    TestKey {
+        name: "root-ml-dsa-65",
+        algorithm: SignatureAlgorithm::MlDsa65,
+        seed: [0x43; 32],
+    },
+    TestKey {
+        name: "device",
+        algorithm: SignatureAlgorithm::MlDsa65,
+        seed: [0x51; 32],
+    },
+    TestKey {
+        name: "other-device",
+        algorithm: SignatureAlgorithm::MlDsa65,
+        seed: [0x52; 32],
+    },
+    TestKey {
+        name: "device-ml-dsa-87",
+        algorithm: SignatureAlgorithm::MlDsa87,
+        seed: [0x53; 32],
+    },
+    TestKey {
+        name: "hub",
+        algorithm: SignatureAlgorithm::MlDsa87,
+        seed: [0x61; 32],
+    },
+];
+
+pub fn identity_key(name: &str) -> SigningKey {
+    let k = IDENTITY_KEYS
+        .iter()
+        .find(|k| k.name == name)
+        .expect("known identity key name");
+    SigningKey::from_random_seed(k.algorithm, &k.seed)
+}
+
+pub fn other_account() -> AccountId {
+    AccountId::from_bytes([0xbd; 16])
+}
+
+/// Base64url without padding, written independently of the crate's
+/// encoder: every 6 bits in turn, most significant first.
+pub fn base64url(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let bits = bytes.len() * 8;
+    (0..bits.div_ceil(6))
+        .map(|i| {
+            let mut v = 0usize;
+            for bit in i * 6..i * 6 + 6 {
+                let set = bit < bits && bytes[bit / 8] & (0x80 >> (bit % 8)) != 0;
+                v = (v << 1) | usize::from(set);
+            }
+            char::from(ALPHABET[v])
+        })
+        .collect()
+}
+
+/// The fields of a request signature header block, each of which a test
+/// may set to a wrong value. Built and signed without the crate's encoder.
+pub struct BlockSpec<'a> {
+    pub version: u8,
+    pub account: [u8; 16],
+    pub key_id: [u8; 32],
+    pub time: u64,
+    pub nonce: [u8; 16],
+    /// The bytes that are signed with the request context.
+    pub message: Vec<u8>,
+    pub signer: &'a SigningKey,
+    pub context: SigningContext,
+}
+
+impl BlockSpec<'_> {
+    /// The block, signed deterministically.
+    pub fn build(&self) -> Vec<u8> {
+        let mut out = vec![self.version];
+        out.extend_from_slice(&self.account);
+        out.extend_from_slice(&self.key_id);
+        out.extend_from_slice(&self.time.to_be_bytes());
+        out.extend_from_slice(&self.nonce);
+        let signature = self
+            .signer
+            .sign_deterministic(&self.context, &self.message)
+            .unwrap();
+        out.extend_from_slice(signature.as_bytes());
+        out
+    }
+
+    /// The header value of the block.
+    pub fn header(&self) -> String {
+        base64url(&self.build())
+    }
+}

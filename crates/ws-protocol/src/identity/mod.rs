@@ -1,0 +1,123 @@
+//! Formats of the Whitespace identity protocol: which keys act for which
+//! account, and how the app signs API requests.
+//!
+//! This module is the reference implementation of
+//! `docs/protocol/identity.md`. Each account has an ML-DSA-87 root key.
+//! Each device has its own ML-DSA-65 device key, which the root key
+//! certifies.
+//!
+//! - [`DeviceCertificate`]: the root key states that a device key acts for
+//!   the account.
+//! - [`DeviceRevocation`]: the root key revokes one device key of the
+//!   account.
+//! - [`SignOut`]: a device key revokes itself.
+//! - [`RequestSignature`]: a device key signs one API request.
+//!
+//! The first three travel in the signed envelope that the storage
+//! structures use, with their own structure types and signing contexts. As
+//! there, parsing gives a [`Signed`](crate::Signed) value whose contents
+//! cannot be read, and only `verify` gives a [`Verified`](crate::Verified)
+//! value. A request signature works the same way: [`RequestSignature`]
+//! exposes only the account and key id needed to look up the key, and only
+//! [`RequestSignature::verify`] gives a [`VerifiedRequest`].
+//!
+//! ```
+//! use ws_crypto::{SignatureAlgorithm, SigningKey};
+//! use ws_protocol::AccountId;
+//! use ws_protocol::UnixTime;
+//! use ws_protocol::identity::{
+//!     Audience, DeviceCertificate, HttpRequest, RequestSignature, SignedDeviceCertificate,
+//! };
+//!
+//! let root = SigningKey::generate(SignatureAlgorithm::MlDsa87)?;
+//! let device = SigningKey::generate(SignatureAlgorithm::MlDsa65)?;
+//! let hub = SigningKey::generate(SignatureAlgorithm::MlDsa87)?;
+//! let account = AccountId::from_bytes([1; 16]);
+//! let now = UnixTime::from_secs(1_800_000_000);
+//!
+//! // The root key certifies the device key.
+//! let certificate = DeviceCertificate::new(account, device.verifying_key(), now)?
+//!     .sign(&root)?
+//!     .as_bytes()
+//!     .to_vec();
+//!
+//! // The app signs a request with the device key.
+//! let audience = Audience::of(hub.verifying_key());
+//! let request = HttpRequest::new("POST", "/v1/posts", "draft=1", b"{}");
+//! let header = RequestSignature::sign(&device, account, &audience, &request, now)?
+//!     .to_header_value();
+//!
+//! // The hub checks the chain root key, certificate, device key, then the
+//! // request.
+//! let certificate =
+//!     SignedDeviceCertificate::from_bytes(&certificate)?.verify(root.verifying_key(), &account, now)?;
+//! let device_key = certificate.contents().device_key();
+//! let verified = RequestSignature::from_header(&header)?
+//!     .verify(device_key, &account, &audience, &request, now)?;
+//! assert_eq!(verified.key_id(), certificate.contents().device_key_id());
+//! // Next: the replay check, see VerifiedRequest.
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+//!
+//! # Unverified data stays unreadable
+//!
+//! The contents of an unverified certificate cannot be read:
+//!
+//! ```compile_fail,E0599
+//! use ws_protocol::identity::SignedDeviceCertificate;
+//!
+//! fn peek(signed: &SignedDeviceCertificate) {
+//!     let _ = signed.contents();
+//! }
+//! ```
+//!
+//! The time and nonce of an unverified request signature cannot be read:
+//!
+//! ```compile_fail,E0599
+//! use ws_protocol::identity::RequestSignature;
+//!
+//! fn peek(signature: &RequestSignature) {
+//!     let _ = signature.time();
+//! }
+//! ```
+//!
+//! A [`VerifiedRequest`] cannot be built outside this crate:
+//!
+//! ```compile_fail,E0451
+//! use ws_protocol::{AccountId, KeyId, UnixTime};
+//! use ws_protocol::identity::{RequestNonce, VerifiedRequest};
+//!
+//! let forged = VerifiedRequest {
+//!     account: AccountId::from_bytes([0; 16]),
+//!     key_id: KeyId::from_bytes([0; 32]),
+//!     time: UnixTime::from_secs(0),
+//!     nonce: RequestNonce::from_bytes([0; 16]),
+//! };
+//! ```
+//!
+//! # What callers must still do
+//!
+//! - Find the right keys. The account's root key must come from a source
+//!   the caller trusts for that account, and a device key from a verified
+//!   certificate that has not been revoked.
+//! - Keep state. Revocations, the hub's receipt times and the replay
+//!   records of requests need storage. [`VerifiedRequest`] lists the replay
+//!   check step by step.
+
+mod certificate;
+mod request;
+mod revocation;
+
+pub use certificate::{
+    DEVICE_CERTIFICATE_VERSION, DEVICE_KEY_ALGORITHM, DeviceCertificate, ROOT_KEY_ALGORITHM,
+    SignedDeviceCertificate, VerifiedDeviceCertificate,
+};
+pub use request::{
+    Audience, CanonicalQuery, HttpRequest, REQUEST_CONTEXT, REQUEST_MAGIC, REQUEST_VERSION,
+    RequestNonce, RequestSignature, SIGNATURE_BLOCK_HEADER_LEN, SIGNATURE_HEADER, VerifiedRequest,
+    canonical_request,
+};
+pub use revocation::{
+    DEVICE_REVOCATION_VERSION, DeviceRevocation, SIGN_OUT_VERSION, SignOut, SignedDeviceRevocation,
+    SignedSignOut, VerifiedDeviceRevocation, VerifiedSignOut,
+};

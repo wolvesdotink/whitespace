@@ -13,7 +13,9 @@
 //! | 42 + `P`  | rest   | signature in the `ws-crypto` encoding   |
 //!
 //! The signature covers bytes `0 .. 42 + P`, with the signing context of the
-//! structure type. Verifiers check the signature over the bytes they
+//! structure type. Storage structures (`docs/protocol/storage.md`) and
+//! identity structures (`docs/protocol/identity.md`) share this layout and
+//! differ in their type codes and contexts. Verifiers check the signature over the bytes they
 //! received and only then parse the payload, so no structure is ever
 //! re-encoded before verification.
 
@@ -36,8 +38,9 @@ pub const ENVELOPE_VERSION: u8 = 1;
 /// Length of the envelope header before the payload, in bytes.
 pub const ENVELOPE_HEADER_LEN: usize = 42;
 
-/// The only signature parameter set protocol version 1 allows, for every
-/// signer.
+/// The signature parameter set of every storage structure and of every
+/// identity structure a device key signs. Structures that an account root
+/// key signs use ML-DSA-87, see [`StructureType::signature_algorithm`].
 pub const SIGNATURE_ALGORITHM: SignatureAlgorithm = SignatureAlgorithm::MlDsa65;
 
 /// `ws-crypto` tag byte of an ML-DSA-65 signature.
@@ -49,7 +52,7 @@ const ML_DSA_87_SIGNATURE_TAG: u8 = 0x42;
 ///
 /// The type byte sits in the signed header, and each type also has its own
 /// signing context, so a signature made for one type never verifies as
-/// another.
+/// another. Each type also fixes the one parameter set its signer uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum StructureType {
@@ -59,6 +62,12 @@ pub enum StructureType {
     UploadGrant,
     /// A derivation, signed by the hub media key. Code 3.
     Derivation,
+    /// A device certificate, signed by an account root key. Code 16.
+    DeviceCertificate,
+    /// A device revocation, signed by an account root key. Code 17.
+    DeviceRevocation,
+    /// A sign-out, signed by the device key it revokes. Code 18.
+    SignOut,
 }
 
 impl StructureType {
@@ -68,6 +77,9 @@ impl StructureType {
             Self::MediaManifest => 1,
             Self::UploadGrant => 2,
             Self::Derivation => 3,
+            Self::DeviceCertificate => 16,
+            Self::DeviceRevocation => 17,
+            Self::SignOut => 18,
         }
     }
 
@@ -77,6 +89,27 @@ impl StructureType {
             Self::MediaManifest => SigningContext::new(b"whitespace/storage/v1/media-manifest"),
             Self::UploadGrant => SigningContext::new(b"whitespace/storage/v1/upload-grant"),
             Self::Derivation => SigningContext::new(b"whitespace/storage/v1/derivation"),
+            Self::DeviceCertificate => {
+                SigningContext::new(b"whitespace/identity/v1/device-certificate")
+            }
+            Self::DeviceRevocation => {
+                SigningContext::new(b"whitespace/identity/v1/device-revocation")
+            }
+            Self::SignOut => SigningContext::new(b"whitespace/identity/v1/sign-out"),
+        }
+    }
+
+    /// The only parameter set allowed for the signer of this structure
+    /// type, for the key and for the signature.
+    ///
+    /// ML-DSA-87 for the structures an account root key signs, ML-DSA-65
+    /// for all others.
+    pub const fn signature_algorithm(self) -> SignatureAlgorithm {
+        match self {
+            Self::DeviceCertificate | Self::DeviceRevocation => SignatureAlgorithm::MlDsa87,
+            Self::MediaManifest | Self::UploadGrant | Self::Derivation | Self::SignOut => {
+                SIGNATURE_ALGORITHM
+            }
         }
     }
 }
@@ -99,7 +132,9 @@ pub(crate) trait Codec: Sized {
 }
 
 /// A structure that travels in a signed envelope: [`Manifest`],
-/// [`UploadGrant`] or [`Derivation`]. Other crates cannot implement it.
+/// [`UploadGrant`], [`Derivation`], or one of the identity structures
+/// [`DeviceCertificate`], [`DeviceRevocation`] and [`SignOut`]. Other crates
+/// cannot implement it.
 ///
 /// The trait gives no access to the payload codec, so a generic function
 /// cannot read the contents of an envelope it has not verified:
@@ -115,6 +150,9 @@ pub(crate) trait Codec: Sized {
 /// [`Manifest`]: crate::Manifest
 /// [`UploadGrant`]: crate::UploadGrant
 /// [`Derivation`]: crate::Derivation
+/// [`DeviceCertificate`]: crate::identity::DeviceCertificate
+/// [`DeviceRevocation`]: crate::identity::DeviceRevocation
+/// [`SignOut`]: crate::identity::SignOut
 pub trait Structure: private::Sealed {
     /// The structure type in the envelope header.
     const STRUCTURE_TYPE: StructureType;
@@ -133,7 +171,7 @@ pub(crate) fn payload_bytes<T: Structure + Codec>(value: &T) -> Result<Vec<u8>, 
 
 /// Signs `value` with `key` and returns the envelope.
 pub(crate) fn sign<T: Structure + Codec>(value: &T, key: &SigningKey) -> Result<Signed<T>, Error> {
-    if key.algorithm() != SIGNATURE_ALGORITHM {
+    if key.algorithm() != T::STRUCTURE_TYPE.signature_algorithm() {
         return Err(Error::UnsupportedAlgorithm);
     }
     let payload = payload_bytes(value)?;
@@ -258,8 +296,8 @@ pub(crate) fn open<T: Structure + Codec>(
     if signed.structure_type_code() != T::STRUCTURE_TYPE.code() {
         return Err(Error::WrongStructureType);
     }
-    if key.algorithm() != SIGNATURE_ALGORITHM || signed.signature.algorithm() != SIGNATURE_ALGORITHM
-    {
+    let algorithm = T::STRUCTURE_TYPE.signature_algorithm();
+    if key.algorithm() != algorithm || signed.signature.algorithm() != algorithm {
         return Err(Error::UnsupportedAlgorithm);
     }
     if signed.signer_key_id() != KeyId::of(key) {
