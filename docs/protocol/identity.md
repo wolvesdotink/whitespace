@@ -1,6 +1,6 @@
 # Whitespace identity protocol, version 1
 
-Status: draft, 2026-12-11. The reference implementation is the `identity` module of `crates/ws-protocol`.
+Status: draft, 2026-12-11. The reference implementation is the `identity` module of `crates/ws-protocol`. The hub's records and checks are implemented in `crates/modules/identity`.
 
 This document defines which keys act for which account, how an account's root key certifies and revokes device keys, and how the app signs every API request with a device key. It is written so that anyone can build a hub, an app or a verifier from this text alone, under any licence, without our code.
 
@@ -132,7 +132,7 @@ A provider never needs to verify identity structures. If it accepts device-signe
 
 ### 5.1 Decision: the hub assigns account ids
 
-An account id is the 16-byte `AccountId` of the storage protocol (storage section 8). The hub assigns it when it creates the account. The hub MUST NOT assign an account id twice, also not after an account was deleted. The hub SHOULD draw account ids from a secure random source, so that an account id does not reveal when the account was made or how many accounts exist.
+An account id is the 16-byte `AccountId` of the storage protocol (storage section 8). The hub assigns it when it creates the account. The first device certificate is signed over the account id, so the hub hands the id out before it creates the account, and creates the account once that certificate arrives (section 8). An id the hub handed out counts as assigned, also if no account is ever created with it. The hub MUST NOT assign an account id twice, also not after an account was deleted. The hub SHOULD draw account ids from a secure random source, so that an account id does not reveal when the account was made or how many accounts exist.
 
 Account ids are scoped to one hub. Two hubs may assign the same account id to different accounts. Every structure in this document names its account, and a verifier gets the root key for that account from the hub it trusts for it, so a statement for an account on one hub does not verify for another account.
 
@@ -285,7 +285,7 @@ A device key revokes itself. Structure type 18, signed by the device key it revo
 
 The revoked key is the signer: the key whose key id is in the envelope header. The payload does not name it a second time.
 
-Verifying, with the device key that the envelope's signer key id names, looked up in the verifier's record of the account's device keys: storage section 6.2 as structure type 18 (the key and signature must be ML-DSA-65), then parsing, then `wrong_account`, then `not_yet_valid`, as in section 9.1.
+Verifying, with the device key that the envelope's signer key id names, looked up in the verifier's record of the account's device keys: storage section 6.2 as structure type 18 (the key and signature must be ML-DSA-65), then parsing, then `wrong_account`, then `not_yet_valid`, as in section 9.1. The lookup needs the signer key id before the envelope is verified. A verifier SHOULD first check the structure type in the header and refuse another type with `wrong_structure_type`, so the order of storage section 6.2 holds. If the signer key id names no device key that the verifier recorded for the account, the verifier refuses the sign-out with `wrong_signer`.
 
 A device that signs out SHOULD send the sign-out to the hub and then delete its device key.
 
@@ -307,6 +307,7 @@ A revocation or sign-out takes effect at the time the hub records it. Call that 
 - Requests. From R on, the hub MUST refuse every request signed by the revoked key, including requests signed before R that arrive after it. What decides is the request's acceptance point, the atomic step of section 11: a request is accepted only if that step happens before the hub records the revocation.
 - Manifests. Storage section 12 states that a manifest signed by a device key revoked at R stays valid only if the hub recorded receiving the manifest before R. R is the time defined here.
 - Certificates. Once it has recorded the revocation, the hub never certifies the key id again, for any account.
+- Later revocations. The first revocation or sign-out the hub records for a key decides R. A later one for the same key, of either kind, changes nothing: R stays, and the hub need not record it.
 
 Why the receipt time and not the signed time: the signed time comes from the signer's clock, and the signer can choose it. A thief who signs out a stolen device with a signed time far in the past would otherwise invalidate every manifest the owner posted from that device. The hub's receipt time cannot be moved back by the signer. The cost: an owner who learns of a theft late cannot use a revocation to invalidate what the thief posted in between. The owner deletes those posts through the hub instead.
 
@@ -436,7 +437,7 @@ The parser accepts both ML-DSA tags, like the envelope parser.
 
 ### 10.6 Verifying a request
 
-After parsing, the server looks up the device key by the account and the key id from the block. It uses only a key that a verified certificate of the account's current root key covers and that is not revoked (sections 8 and 9). If it finds none, it refuses the request with `wrong_signer`: the block names a key that does not act for the account. Then it MUST perform these checks in this order:
+After parsing, the server looks up the device key by the account and the key id from the block. It uses only a key that a verified certificate of the account's current root key covers and that is not revoked (sections 8 and 9). If it finds none, it refuses the request with `wrong_signer`: the block names a key that does not act for the account. A key of another account is not found by this lookup, so a server that looks up keys this way refuses such a request with `wrong_signer` and never reaches step 3. Then it MUST perform these checks in this order:
 
 1. The device key or the signature is not ML-DSA-65: `unsupported_algorithm`.
 2. The key id in the block is not the key id of the device key: `wrong_signer`.
@@ -487,7 +488,7 @@ One way to get this: a transaction first takes a lock on the device key, then re
 
 This step is the request's acceptance point. A server that records a revocation or sign-out (section 9.4) MUST order that recording against this step for the same key: every request of the key is either accepted before the revocation is recorded, or sees it in step 3 and is refused. The key lookup at the start of section 10.6 does not give this by itself, because a revocation can be recorded between that lookup and this step.
 
-A server MUST keep each record until its replay clock is after the record's expiry, and MAY delete it then, in a step that is atomic against the acceptance step for the same key, as above. From then on, every copy of the request fails step 2, because the replay clock never goes back. A record therefore lives at most about 600 seconds of replay clock time: a request may carry a time up to 300 seconds in the future, and stays acceptable until 300 seconds after that time.
+A server MUST keep each record until its replay clock is after the record's expiry, and MAY delete it then, in a step that is atomic against the acceptance step for the same key, as above. A server MAY also delete every record of a key once it has recorded a revocation or sign-out of that key, in the same step that records it: from then on step 3 refuses every request of the key, so the records protect nothing. From then on, every copy of the request fails step 2, because the replay clock never goes back. A record therefore lives at most about 600 seconds of replay clock time: a request may carry a time up to 300 seconds in the future, and stays acceptable until 300 seconds after that time.
 
 Why the key includes the key id: nonces are random, so they do not collide by chance. But a network attacker sees nonces in flight. If the key were the nonce alone, a malicious device of any account could send its own request with a nonce it saw, before the honest request arrives, and the honest request would be refused. With the key id in the record key, only the signer's own requests compete for its nonces.
 
@@ -501,7 +502,7 @@ The directory document will define signed answers. This section states what the 
 
 - For each account: its account id, its current root key, and when the hub recorded that root key.
 - For each device key: its certificate envelope, exactly as received, and when the hub recorded it.
-- For each revocation and sign-out: its envelope, exactly as received, and R, the time the hub recorded it.
+- For each revoked device key: the envelope of the revocation or sign-out that revoked it, exactly as received, and R, the time the hub recorded it. Later ones for the same key need not be kept (section 9.4).
 - The replay records and the replay clock of section 11.
 - The receipt time of each manifest, which storage section 12 requires.
 
