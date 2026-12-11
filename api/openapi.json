@@ -927,6 +927,515 @@
           }
         }
       }
+    },
+    "/social/followers": {
+      "get": {
+        "tags": [
+          "social"
+        ],
+        "summary": "The accounts that follow you.",
+        "description": "Only the caller's own list: nobody can read who follows another\naccount. The order: newest follow first. A follow that ends and begins\nagain counts as new. Nothing else decides the order: no ranking, no\nsuggestions.\n\nPages are read with `cursor`. A walk from the first page to the last\nshows each account at most once, and it shows every follow that existed\nwhen the walk began and still exists when the walk reaches its place.\nA follow that begins after the first page was read is not in the walk.",
+        "operationId": "list_followers",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next_cursor` of the page before. Without it, the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "How many accounts a page holds at most: 1 to 100, by default 50.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of the accounts that follow the caller, newest follow first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_cursor`: the cursor is not one this list gave out. `invalid_limit`: the limit is not a whole number from 1 to 100. `malformed`: the query has another parameter, or one twice. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body. No route of this module takes one.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ]
+      }
+    },
+    "/social/followers/{account}": {
+      "delete": {
+        "tags": [
+          "social"
+        ],
+        "summary": "Remove one of your followers.",
+        "description": "The account in the path stops following the caller. Idempotent: 204\nwhether or not it followed. It may follow again: removing a follower\ndoes not block it.",
+        "operationId": "delete_follower",
+        "parameters": [
+          {
+            "name": "account",
+            "in": "path",
+            "description": "The follower to remove, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The account does not follow the caller."
+          },
+          "400": {
+            "description": "`malformed`: the account id is not 32 lowercase hex digits, or the request has a query. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body. No route of this module takes one.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ]
+      }
+    },
+    "/social/following": {
+      "get": {
+        "tags": [
+          "social"
+        ],
+        "summary": "The accounts you follow.",
+        "description": "Only the caller's own list: nobody can read whom another account\nfollows. The order: newest follow first. A follow that ends and begins\nagain counts as new. Nothing else decides the order: no ranking, no\nsuggestions.\n\nPages are read with `cursor`. A walk from the first page to the last\nshows each account at most once, and it shows every follow that existed\nwhen the walk began and still exists when the walk reaches its place.\nA follow that begins after the first page was read is not in the walk.",
+        "operationId": "list_following",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next_cursor` of the page before. Without it, the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "How many accounts a page holds at most: 1 to 100, by default 50.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of the accounts the caller follows, newest follow first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_cursor`: the cursor is not one this list gave out. `invalid_limit`: the limit is not a whole number from 1 to 100. `malformed`: the query has another parameter, or one twice. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body. No route of this module takes one.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ]
+      }
+    },
+    "/social/following/{account}": {
+      "get": {
+        "tags": [
+          "social"
+        ],
+        "summary": "Whether you follow an account.",
+        "description": "The answer says only whether the caller follows the account, never\nwhether the account follows anyone, or whether an account has the id.",
+        "operationId": "get_following",
+        "parameters": [
+          {
+            "name": "account",
+            "in": "path",
+            "description": "The account, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Whether the caller follows the account.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FollowView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the account id is not 32 lowercase hex digits, or the request has a query. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body. No route of this module takes one.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "social"
+        ],
+        "summary": "Follow an account.",
+        "description": "The caller follows the account in the path. Idempotent: 201 when the\nfollow began, 200 when the caller already followed it. Any well-formed\naccount id can be followed, whether or not an account has it: this\nmodule cannot tell, and the answer is the same either way. A follow of\nan id that no account has does nothing until an account has it.\n\nAn account follows at most 5,000 accounts. Following an account the\ncaller already follows succeeds at the limit too.",
+        "operationId": "put_following",
+        "parameters": [
+          {
+            "name": "account",
+            "in": "path",
+            "description": "The account to follow, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The caller already followed the account.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FollowView"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The caller follows the account now.",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The path of this follow."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FollowView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the account id is not 32 lowercase hex digits, or the request has a query. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`following_limit_reached`: the caller already follows 5,000 accounts.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body. No route of this module takes one.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`cannot_follow_self`: the account is the caller's own.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "social"
+        ],
+        "summary": "Stop following an account.",
+        "description": "Idempotent: 204 whether or not the caller followed the account.",
+        "operationId": "delete_following",
+        "parameters": [
+          {
+            "name": "account",
+            "in": "path",
+            "description": "The account to stop following, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The caller does not follow the account."
+          },
+          "400": {
+            "description": "`malformed`: the account id is not 32 lowercase hex digits, or the request has a query. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body. No route of this module takes one.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ]
+      }
+    },
+    "/social/me": {
+      "get": {
+        "tags": [
+          "social"
+        ],
+        "summary": "Your counts.",
+        "description": "How many accounts the caller follows and how many follow it. Only the\naccount itself can read its counts. They are exact.",
+        "operationId": "get_me",
+        "responses": {
+          "200": {
+            "description": "The caller's counts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CountsView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the request has a query. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body. No route of this module takes one.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -958,6 +1467,20 @@
           "root_key_id": {
             "type": "string",
             "description": "The key id of the account's root key, 64 lowercase hex digits."
+          }
+        }
+      },
+      "AccountEntry": {
+        "type": "object",
+        "description": "One account in a list.",
+        "required": [
+          "account"
+        ],
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "The account, 32 lowercase hex digits.",
+            "example": "8f14e45fceea167a5a36dedd4bea2543"
           }
         }
       },
@@ -999,6 +1522,58 @@
           }
         }
       },
+      "AccountPage": {
+        "type": "object",
+        "description": "One page of a list of accounts.",
+        "required": [
+          "accounts"
+        ],
+        "properties": {
+          "accounts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AccountEntry"
+            },
+            "description": "The accounts of this page, newest follow first."
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor of the next page, or null on the last page. Pass it as\n`cursor` to read on. It is opaque, and it belongs to this list of\nthe caller: another list or another account refuses it or reads\nnothing useful with it."
+          }
+        }
+      },
+      "CountsView": {
+        "type": "object",
+        "description": "The caller's own counts. Nobody else can read them.",
+        "required": [
+          "following_count",
+          "follower_count",
+          "following_limit"
+        ],
+        "properties": {
+          "follower_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many accounts follow the caller.",
+            "minimum": 0
+          },
+          "following_count": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many accounts the caller follows.",
+            "minimum": 0
+          },
+          "following_limit": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many accounts the caller may follow at most: 5,000.",
+            "minimum": 0
+          }
+        }
+      },
       "DeviceView": {
         "type": "object",
         "description": "A device key of an account.",
@@ -1032,6 +1607,25 @@
                 "type": "null"
               }
             ]
+          }
+        }
+      },
+      "FollowView": {
+        "type": "object",
+        "description": "Whether the caller follows an account.",
+        "required": [
+          "account",
+          "following"
+        ],
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "The account, 32 lowercase hex digits.",
+            "example": "8f14e45fceea167a5a36dedd4bea2543"
+          },
+          "following": {
+            "type": "boolean",
+            "description": "Whether the caller follows it."
           }
         }
       },
@@ -1432,6 +2026,10 @@
     {
       "name": "profiles",
       "description": "The public face of an account: handle, display name and bio."
+    },
+    {
+      "name": "social",
+      "description": "The follow graph. Every route answers about the caller's own follows only, and lists are newest follow first."
     }
   ]
 }
