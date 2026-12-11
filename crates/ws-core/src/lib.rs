@@ -5,6 +5,9 @@
 //!   description and runs migrations.
 //! - [`Problem`]: the RFC 9457 problem details body that every HTTP error
 //!   response uses.
+//! - [`SignedRequest`] and [`RequestVerifier`]: a route requires a request
+//!   signed by a device key by taking a `SignedRequest`. The identity
+//!   module implements the verifier, so no module depends on it.
 //! - [`migrate`](crate::migrate()): each module owns the Postgres schema
 //!   named after it and migrates it independently of the others.
 //! - [`Event`], [`publish`] and [`Dispatcher`]: a transactional outbox.
@@ -47,6 +50,7 @@
 //! - **Retention.** Events and finished deliveries are kept. Cleanup is not
 //!   built yet.
 
+mod auth;
 mod dispatch;
 mod error;
 mod event;
@@ -55,6 +59,10 @@ mod module;
 mod name;
 mod problem;
 
+pub use auth::{
+    Caller, RequestVerifier, SIGNATURE_AUTH_SCHEME, SIGNATURE_SECURITY_SCHEME, SignedRequest,
+    UnverifiedRequest, VerifyFuture,
+};
 pub use dispatch::{Backoff, Delivery, Dispatcher, DispatcherConfig, HandlerError, Subscription};
 pub use error::Error;
 pub use event::{Event, EventEnvelope, publish};
