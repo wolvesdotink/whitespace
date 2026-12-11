@@ -239,10 +239,7 @@ async fn pause_revocation(
     gates: &super::Gates,
     account: &Account,
     device: ws_protocol::KeyId,
-) -> (
-    tokio::task::JoinHandle<Reply>,
-    std::sync::Arc<super::Gate>,
-) {
+) -> (tokio::task::JoinHandle<Reply>, std::sync::Arc<super::Gate>) {
     let recorded = gates.arm(Point::RevocationRecorded);
     let task = tokio::spawn({
         let hub = hub.clone();

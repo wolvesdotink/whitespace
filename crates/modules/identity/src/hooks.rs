@@ -12,6 +12,17 @@
 //! `tests/`, which link the crate as it is built for everyone else. Outside
 //! `cfg(test)` the `hook!` calls expand to nothing.
 
+/// Calls the hooks of an `Env` at a `Point`, or does nothing outside
+/// `cfg(test)`.
+macro_rules! hook {
+    ($env:expr, $point:ident) => {
+        #[cfg(test)]
+        $env.reached($crate::hooks::Point::$point).await;
+    };
+}
+
+pub(crate) use hook;
+
 #[cfg(test)]
 pub(crate) use points::{Hooks, Point};
 
@@ -42,14 +53,3 @@ mod points {
         fn reached(&self, point: Point) -> Pin<Box<dyn Future<Output = ()> + Send + '_>>;
     }
 }
-
-/// Calls the hooks of an `Env` at a `Point`, or does nothing outside
-/// `cfg(test)`.
-macro_rules! hook {
-    ($env:expr, $point:ident) => {
-        #[cfg(test)]
-        $env.reached($crate::hooks::Point::$point).await;
-    };
-}
-
-pub(crate) use hook;

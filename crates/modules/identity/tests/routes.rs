@@ -394,9 +394,13 @@ async fn a_refused_creation_leaves_no_rows_and_keeps_the_clock(pool: PgPool) {
     // The system time moves past the reservation's expiry. The request is
     // fresh, so only the hub clock reading in the creation refuses it.
     hub.clock.set(T0 + 601);
-    hub.complete(account, &certificate(&root, account, &device, T0 + 601), &device)
-        .await
-        .assert_refused(NOT_FOUND, "unknown_account");
+    hub.complete(
+        account,
+        &certificate(&root, account, &device, T0 + 601),
+        &device,
+    )
+    .await
+    .assert_refused(NOT_FOUND, "unknown_account");
 
     // Nothing of the request is left. The reading it acted on is stored.
     let rows: (i64, i64, i64) = sqlx::query_as(
