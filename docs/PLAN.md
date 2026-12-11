@@ -24,9 +24,11 @@ One monorepo with a Cargo workspace for Rust and a pnpm workspace for the app.
 
 ```
 crates/
-  ws-core         domain types, Module trait, event bus, outbox
+  ws-core         Module trait, migrations, outbox, problem details, signed request interface
+  ws-app          the list of modules and the process setup both binaries share
   ws-crypto       ML-KEM, ML-DSA, AEAD, hashing behind one interface
-  ws-protocol     storage protocol: manifests, grants, signatures
+  ws-protocol     storage and identity protocols: manifests, grants, device certificates, signed requests
+  ws-mls          spike: MLS with the pure post-quantum suite
   ws-media        image and video processing
   ws-storage      StorageBackend trait, filesystem and S3 backends
   ws-ffi          UniFFI bindings for the app
@@ -62,12 +64,17 @@ docs/
 The backend is a modular monolith. Each feature is a crate that implements `Module`:
 
 ```rust
-pub trait Module {
+pub trait Module: Send + Sync + 'static {
     fn name(&self) -> &'static str;
-    fn migrations(&self) -> Migrations;
-    fn routes(&self) -> Router<AppState>;
-    fn subscriptions(&self) -> Vec<EventHandler>;
-    fn jobs(&self) -> Vec<JobDefinition>;
+    fn migrations(&self) -> Vec<Migration> {
+        Vec::new()
+    }
+    fn routes(&self) -> OpenApiRouter<AppState> {
+        OpenApiRouter::default()
+    }
+    fn subscriptions(&self) -> Vec<Subscription> {
+        Vec::new()
+    }
 }
 ```
 
