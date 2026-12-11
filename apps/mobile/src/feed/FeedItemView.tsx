@@ -1,10 +1,31 @@
-import { Avatar, MediaCard, Pill, Text, TextCard, useTheme } from "@whitespace/ui";
+import {
+  Avatar,
+  excerptOf,
+  MediaCard,
+  Pill,
+  TEXT_POST_LAYOUT,
+  Text,
+  TextCard,
+  textPostLayout,
+  useTheme,
+} from "@whitespace/ui";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
 import type { FeedAuthor, FeedItem } from "./types";
 
-/** One item of the feed: a photo card or a text card. */
-export function FeedItemView({ item }: { item: FeedItem }) {
+export type FeedItemViewProps = {
+  item: FeedItem;
+  /** Whether a long text post shows its full text. The feed keeps this by item id. */
+  expanded?: boolean;
+  onToggleExpanded?: () => void;
+};
+
+/**
+ * One item of the feed: a photo card or a text card. A text post that is cut
+ * to an excerpt gets a button that shows the full text in place, until a
+ * post detail screen exists.
+ */
+export function FeedItemView({ item, expanded = false, onToggleExpanded }: FeedItemViewProps) {
   const intl = useIntl();
   if (item.kind === "photo") {
     const { photo, author } = item;
@@ -27,11 +48,22 @@ export function FeedItemView({ item }: { item: FeedItem }) {
       />
     );
   }
+  const truncated =
+    textPostLayout(item.body, item.title) === "article" &&
+    excerptOf(item.body, TEXT_POST_LAYOUT.excerptLength) !== item.body.trim();
   return (
     <TextCard
       text={item.body}
       {...(item.title !== undefined && { title: item.title })}
       header={<AuthorLine author={item.author} />}
+      {...(truncated &&
+        onToggleExpanded !== undefined && {
+          readMore: {
+            label: intl.formatMessage({ id: expanded ? "feed.showLess" : "feed.readMore" }),
+            onPress: onToggleExpanded,
+            expanded,
+          },
+        })}
     />
   );
 }

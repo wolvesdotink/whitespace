@@ -28,10 +28,13 @@ export type TextCardProps = {
   /** Content above the text, such as the author. */
   header?: ReactNode;
   /**
-   * The link under an article's excerpt that opens the full text. Both parts
-   * are needed for it to show. The label is already translated.
+   * The control under an article's excerpt. The label is already translated.
+   * Without `expanded` it is a link that opens the full text elsewhere. With
+   * `expanded` it is a button that shows the full text in place: the caller
+   * keeps the state, flips it in `onPress` and passes a label that fits it,
+   * such as "Read more" or "Show less".
    */
-  readMore?: { label: string; onPress: () => void };
+  readMore?: { label: string; onPress: () => void; expanded?: boolean };
   testID?: string;
 };
 
@@ -42,6 +45,7 @@ export type TextCardProps = {
  */
 export function TextCard({ text, title, header, readMore, testID }: TextCardProps) {
   const layout = textPostLayout(text, title);
+  const full = readMore?.expanded === true;
   return (
     <Panel gap="md" {...(testID !== undefined && { testID })}>
       {header}
@@ -55,7 +59,7 @@ export function TextCard({ text, title, header, readMore, testID }: TextCardProp
             </Text>
           )}
           <Text variant="body" tone={title === undefined ? "default" : "muted"}>
-            {excerptOf(text, TEXT_POST_LAYOUT.excerptLength)}
+            {full ? text.trim() : excerptOf(text, TEXT_POST_LAYOUT.excerptLength)}
           </Text>
           {readMore !== undefined && <ReadMore {...readMore} />}
         </>
@@ -64,15 +68,26 @@ export function TextCard({ text, title, header, readMore, testID }: TextCardProp
   );
 }
 
-function ReadMore({ label, onPress }: { label: string; onPress: () => void }) {
+function ReadMore({
+  label,
+  onPress,
+  expanded,
+}: {
+  label: string;
+  onPress: () => void;
+  expanded?: boolean;
+}) {
   const theme = useTheme();
   const surface = useSurface();
   return (
     <Pressable
-      role="link"
+      {...(expanded === undefined
+        ? { role: "link" as const }
+        : { role: "button" as const, "aria-expanded": expanded })}
       onPress={onPress}
       style={({ pressed }) => ({
         alignSelf: "flex-start",
+        minWidth: theme.touch.min,
         minHeight: theme.touch.min,
         justifyContent: "center",
         paddingHorizontal: theme.space.md,

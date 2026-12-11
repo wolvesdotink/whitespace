@@ -473,6 +473,29 @@ describe("TextCard", () => {
     expect(screen.getByRole("link", { name: "Read more" })).toHaveStyle({ minHeight: touch.min });
   });
 
+  it("shows the full text in place when the caller expands it", async () => {
+    const untitled = `${"word ".repeat(120)}end of the post`;
+    expect(textPostLayout(untitled)).toBe("article");
+    const onPress = jest.fn();
+    await renderWithTheme(
+      <TextCard text={untitled} readMore={{ label: "Read more", onPress, expanded: false }} />,
+    );
+    const button = screen.getByRole("button", { name: "Read more", expanded: false });
+    expect(button).toHaveStyle({ minHeight: touch.min, minWidth: touch.min });
+    expect(screen.queryByText(/end of the post/)).toBeNull();
+    await fireEvent.press(button);
+    expect(onPress).toHaveBeenCalledTimes(1);
+    // The card holds no state. The caller passes the new one.
+    expect(screen.queryByText(/end of the post/)).toBeNull();
+
+    await renderWithTheme(
+      <TextCard text={untitled} readMore={{ label: "Show less", onPress, expanded: true }} />,
+    );
+    expect(screen.getByText(untitled.trim())).toBeOnTheScreen();
+    expect(screen.getByRole("button", { name: "Show less", expanded: true })).toBeOnTheScreen();
+    expect(screen.queryByRole("link")).toBeNull();
+  });
+
   it("renders an empty post without failing", async () => {
     await renderWithTheme(<TextCard text="" testID="card" />);
     expect(screen.getByTestId("card")).toBeOnTheScreen();

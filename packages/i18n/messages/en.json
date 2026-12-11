@@ -16,6 +16,8 @@
   "feed.emptyBody": "Follow people to see their posts here, newest first.",
   "feed.emptyAction": "Find people in Explore",
   "feed.photoBy": "Photo by {name}",
+  "feed.readMore": "Read more",
+  "feed.showLess": "Show less",
   "explore.title": "Explore is not built yet",
   "explore.body": "Here you will find collections, topics, places and a random mix of recent posts. Everyone sees the same page.",
   "create.title": "Posting is not built yet",

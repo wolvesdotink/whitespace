@@ -1,11 +1,13 @@
-import { render, screen, within } from "@testing-library/react-native";
+import { fireEvent, render, screen, within } from "@testing-library/react-native";
 import { MESSAGES } from "@whitespace/i18n";
 import {
+  graphemes,
   MEDIA_ASPECT_RATIOS,
   MEDIA_OVERLAY_LINES,
   palettes,
   Text,
   ThemeProvider,
+  touch,
 } from "@whitespace/ui";
 import type { ReactElement } from "react";
 import { IntlProvider } from "react-intl";
@@ -58,14 +60,26 @@ const PHONE = {
   insets: { top: 47, right: 0, bottom: 34, left: 0 },
 };
 
-function renderFeed(ui: ReactElement, scheme: "light" | "dark" = "light") {
-  return render(
+function withProviders(
+  ui: ReactElement,
+  scheme: "light" | "dark" = "light",
+  locale: "en" | "de" = "en",
+) {
+  return (
     <SafeAreaProvider initialMetrics={PHONE}>
-      <IntlProvider locale="en" messages={MESSAGES.en}>
+      <IntlProvider locale={locale} messages={MESSAGES[locale]}>
         <ThemeProvider scheme={scheme}>{ui}</ThemeProvider>
       </IntlProvider>
-    </SafeAreaProvider>,
+    </SafeAreaProvider>
   );
+}
+
+function renderFeed(
+  ui: ReactElement,
+  scheme: "light" | "dark" = "light",
+  locale: "en" | "de" = "en",
+) {
+  return render(withProviders(ui, scheme, locale));
 }
 
 const EMPTY = <Text testID="empty">empty</Text>;
@@ -122,6 +136,82 @@ describe("Feed", () => {
     const media = screen.getByRole("img").parent;
     expect(media?.props).toHaveProperty("style.aspectRatio", MEDIA_ASPECT_RATIOS.landscape);
     expect(within(media as NonNullable<typeof media>).queryByText(caption)).toBeNull();
+  });
+
+  describe("long text posts", () => {
+    // 601 graphemes and no title: one more than body type takes, so the card
+    // shows an excerpt. The last words are past the excerpt.
+    const body = `${"word ".repeat(118)}at the end.`;
+    const post = (id: string, text = body): FeedItem => ({
+      kind: "text",
+      id,
+      author: { id: `author-${id}`, displayName: RTL_NAME },
+      createdAt: "2026-12-10T05:00:00Z",
+      body: text,
+    });
+
+    it("has a 601-grapheme fixture", () => {
+      expect(graphemes(body)).toHaveLength(601);
+    });
+
+    it("opens the full text in place and closes it again", async () => {
+      await renderFeed(<Feed items={[post("long")]} empty={EMPTY} label="Feed" />);
+      expect(screen.queryByText(body)).toBeNull();
+      const more = screen.getByRole("button", { name: "Read more", expanded: false });
+      expect(more).toHaveStyle({ minHeight: touch.min, minWidth: touch.min });
+
+      await fireEvent.press(more);
+      expect(screen.getByText(body)).toBeOnTheScreen();
+      const less = screen.getByRole("button", { name: "Show less", expanded: true });
+
+      await fireEvent.press(less);
+      expect(screen.queryByText(body)).toBeNull();
+      expect(screen.getByRole("button", { name: "Read more", expanded: false })).toBeTruthy();
+    });
+
+    it("labels the button in German", async () => {
+      await renderFeed(<Feed items={[post("long")]} empty={EMPTY} label="Feed" />, "light", "de");
+      await fireEvent.press(screen.getByRole("button", { name: "Weiterlesen" }));
+      expect(screen.getByRole("button", { name: "Weniger anzeigen", expanded: true })).toBeTruthy();
+    });
+
+    it("keeps the open state with the item when rows move or leave and return", async () => {
+      const one = `${body} one`;
+      const two = `${body} two`;
+      const first = post("first", one);
+      const second = post("second", two);
+      const feed = (items: FeedItem[]) =>
+        withProviders(<Feed items={items} empty={EMPTY} label="Feed" />);
+      const view = await renderFeed(<Feed items={[first, second]} empty={EMPTY} label="Feed" />);
+      const [openFirst] = screen.getAllByRole("button", { name: "Read more" });
+      if (openFirst === undefined) throw new Error("No button on the first post");
+      await fireEvent.press(openFirst);
+      expect(screen.getByText(one)).toBeOnTheScreen();
+
+      // The list reuses rows by position. The state follows the id.
+      await view.rerender(feed([second, first]));
+      expect(screen.getByText(one)).toBeOnTheScreen();
+      expect(screen.queryByText(two)).toBeNull();
+
+      // The row leaves the list and comes back.
+      await view.rerender(feed([second]));
+      expect(screen.queryByText(one)).toBeNull();
+      await view.rerender(feed([second, first]));
+      expect(screen.getByText(one)).toBeOnTheScreen();
+      expect(screen.queryByText(two)).toBeNull();
+    });
+
+    it("offers no button when the excerpt is the whole text", async () => {
+      await renderFeed(
+        <Feed
+          items={[{ ...post("short"), title: "A title", body: "Short." } as FeedItem]}
+          empty={EMPTY}
+          label="Feed"
+        />,
+      );
+      expect(screen.getByText("Short.")).toBeOnTheScreen();
+      expect(screen.queryByRole("button", { name: "Read more" })).toBeNull();
+    });
   });
 
   it("shows the empty state when there are no items", async () => {

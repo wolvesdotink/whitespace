@@ -1,5 +1,5 @@
 import { useTheme } from "@whitespace/ui";
-import type { ReactElement } from "react";
+import { type ReactElement, useCallback, useState } from "react";
 import { FlatList, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { FeedItemView } from "./FeedItemView";
@@ -23,9 +23,20 @@ export type FeedProps = {
  * and the empty state sit inside the gutter at a readable width.
  *
  * The bottom safe area belongs to the tab bar, so the list pads only the top.
+ *
+ * The list remembers which long posts are open by item id. It holds that
+ * state above the rows, so a row the list recycles shows the right state.
  */
 export function Feed({ items, header, empty, label, testID }: FeedProps) {
   const theme = useTheme();
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
+  const toggle = useCallback((id: string) => {
+    setExpanded((current) => {
+      const next = new Set(current);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  }, []);
   const insets = useSafeAreaInsets();
   const side = Math.max(insets.left, insets.right) + theme.layout.gutter;
   const inset = (child: ReactElement) => (
@@ -47,7 +58,17 @@ export function Feed({ items, header, empty, label, testID }: FeedProps) {
       style={{ flex: 1, backgroundColor: theme.colors.frame }}
       data={items}
       keyExtractor={(item) => item.id}
-      renderItem={({ item }) => inset(<FeedItemView item={item} />)}
+      // Rows render again when a post opens or closes.
+      extraData={expanded}
+      renderItem={({ item }) =>
+        inset(
+          <FeedItemView
+            item={item}
+            expanded={expanded.has(item.id)}
+            onToggleExpanded={() => toggle(item.id)}
+          />,
+        )
+      }
       ListHeaderComponent={header}
       ListEmptyComponent={inset(empty)}
       contentContainerStyle={{
