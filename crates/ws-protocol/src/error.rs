@@ -59,11 +59,13 @@ pub enum Error {
     #[error("not yet valid")]
     NotYetValid,
 
-    /// An upload grant has expired, after allowing for clock skew.
+    /// An upload grant or a manifest has expired, a lease can no longer
+    /// be accepted, or a story is too old for the hub to publish, each
+    /// after the allowance the specification gives.
     #[error("expired")]
     Expired,
 
-    /// An upload grant names another storage provider.
+    /// An upload grant or a lease names another storage provider.
     #[error("wrong provider")]
     WrongProvider,
 
@@ -75,6 +77,11 @@ pub enum Error {
     /// manifest.
     #[error("unknown source")]
     UnknownSource,
+
+    /// A lease acknowledgement names another lease, or has another number
+    /// of states than the lease has objects.
+    #[error("lease mismatch")]
+    LeaseMismatch,
 
     /// A downloaded or uploaded object has a different size than declared.
     #[error("size mismatch")]
@@ -126,6 +133,7 @@ impl Error {
             Self::WrongProvider => "wrong_provider",
             Self::ManifestMismatch => "manifest_mismatch",
             Self::UnknownSource => "unknown_source",
+            Self::LeaseMismatch => "lease_mismatch",
             Self::SizeMismatch => "size_mismatch",
             Self::HashMismatch => "hash_mismatch",
             Self::WrongAccount => "wrong_account",
@@ -157,6 +165,7 @@ mod tests {
             Error::WrongProvider,
             Error::ManifestMismatch,
             Error::UnknownSource,
+            Error::LeaseMismatch,
             Error::SizeMismatch,
             Error::HashMismatch,
             Error::WrongAccount,

@@ -62,6 +62,8 @@ pub enum StructureType {
     UploadGrant,
     /// A derivation, signed by the hub media key. Code 3.
     Derivation,
+    /// A lease, signed by the hub grant key. Code 4.
+    Lease,
     /// A device certificate, signed by an account root key. Code 16.
     DeviceCertificate,
     /// A device revocation, signed by an account root key. Code 17.
@@ -77,6 +79,7 @@ impl StructureType {
             Self::MediaManifest => 1,
             Self::UploadGrant => 2,
             Self::Derivation => 3,
+            Self::Lease => 4,
             Self::DeviceCertificate => 16,
             Self::DeviceRevocation => 17,
             Self::SignOut => 18,
@@ -89,6 +92,7 @@ impl StructureType {
             Self::MediaManifest => SigningContext::new(b"whitespace/storage/v1/media-manifest"),
             Self::UploadGrant => SigningContext::new(b"whitespace/storage/v1/upload-grant"),
             Self::Derivation => SigningContext::new(b"whitespace/storage/v1/derivation"),
+            Self::Lease => SigningContext::new(b"whitespace/storage/v1/lease"),
             Self::DeviceCertificate => {
                 SigningContext::new(b"whitespace/identity/v1/device-certificate")
             }
@@ -107,9 +111,11 @@ impl StructureType {
     pub const fn signature_algorithm(self) -> SignatureAlgorithm {
         match self {
             Self::DeviceCertificate | Self::DeviceRevocation => SignatureAlgorithm::MlDsa87,
-            Self::MediaManifest | Self::UploadGrant | Self::Derivation | Self::SignOut => {
-                SIGNATURE_ALGORITHM
-            }
+            Self::MediaManifest
+            | Self::UploadGrant
+            | Self::Derivation
+            | Self::Lease
+            | Self::SignOut => SIGNATURE_ALGORITHM,
         }
     }
 }
@@ -132,7 +138,7 @@ pub(crate) trait Codec: Sized {
 }
 
 /// A structure that travels in a signed envelope: [`Manifest`],
-/// [`UploadGrant`], [`Derivation`], or one of the identity structures
+/// [`UploadGrant`], [`Derivation`], [`Lease`], or one of the identity structures
 /// [`DeviceCertificate`], [`DeviceRevocation`] and [`SignOut`]. Other crates
 /// cannot implement it.
 ///
@@ -150,6 +156,7 @@ pub(crate) trait Codec: Sized {
 /// [`Manifest`]: crate::Manifest
 /// [`UploadGrant`]: crate::UploadGrant
 /// [`Derivation`]: crate::Derivation
+/// [`Lease`]: crate::Lease
 /// [`DeviceCertificate`]: crate::identity::DeviceCertificate
 /// [`DeviceRevocation`]: crate::identity::DeviceRevocation
 /// [`SignOut`]: crate::identity::SignOut
