@@ -121,9 +121,11 @@ describe("tab panels on the web", () => {
     expect(document.activeElement).toBe(panel);
 
     // The panel of the tab that was open before is out of the focus order.
+    // Only `inert` does that: `aria-hidden` would leave its tabindex in play.
     const before = document.getElementById(tab("Home").getAttribute("aria-controls") ?? "");
     expect(before).not.toBeNull();
-    expect(before !== null && hidden(before)).toBe(true);
+    expect(before?.closest("[inert]")).not.toBeNull();
+    expect(panel?.closest("[inert]")).toBeNull();
   });
 
   it("names no panel for a tab whose screen has not loaded", async () => {
