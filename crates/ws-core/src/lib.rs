@@ -1,4 +1,56 @@
-//! Core domain types for Whitespace.
+//! The base every Whitespace backend module builds on.
 //!
-//! This crate will hold the `Module` trait, the event bus and the outbox
-//! that every backend module builds on. It is empty for now.
+//! - [`Module`] and [`ModuleRegistry`]: a feature is a type that implements
+//!   `Module`. The registry checks names, mounts routes and runs migrations.
+//! - [`migrate`](crate::migrate()): each module owns the Postgres schema
+//!   named after it and migrates it independently of the others.
+//! - [`Event`], [`publish`] and [`Dispatcher`]: a transactional outbox.
+//!   Modules publish events in the same transaction as their domain change,
+//!   and the dispatcher delivers them to subscribed handlers.
+//!
+//! # Module boundaries
+//!
+//! A module never reads another module's tables. Each module's migrations
+//! run with `search_path` set to its own schema, so its tables live there.
+//! Modules share information only through events.
+//!
+//! # Outbox semantics
+//!
+//! Tables live in the `ws_core` schema: `events`, `subscriptions` and
+//! `deliveries`. [`ModuleRegistry::migrate`] records each subscription as a
+//! `(topic, handler)` row. [`publish`] stores the event and, in the same
+//! transaction, one delivery row for each subscription of its topic.
+//!
+//! - **At-least-once delivery.** Handlers must be idempotent. Use
+//!   [`Delivery::event_id`] to recognise a redelivery.
+//! - **No ordering.** Events can arrive in any order, even for one handler.
+//! - **Per-handler tracking.** Each `(event, handler)` pair retries and
+//!   fails on its own, and ends as `done` or `dead`.
+//! - **Late subscribers.** A handler receives only events published after
+//!   its subscription was recorded. There is no backfill, so adding a
+//!   handler never replays history by surprise.
+//! - **No subscriber.** An event whose topic has no subscriber is stored
+//!   and never delivered.
+//! - **Removed handlers.** Their subscription rows and pending deliveries
+//!   stay in the database and no dispatcher claims them. Removing them is a
+//!   manual step for now.
+//! - **Retention.** Events and finished deliveries are kept. Cleanup is not
+//!   built yet.
+
+mod dispatch;
+mod error;
+mod event;
+mod migrate;
+mod module;
+mod name;
+
+pub use dispatch::{Backoff, Delivery, Dispatcher, DispatcherConfig, HandlerError, Subscription};
+pub use error::Error;
+pub use event::{Event, EventEnvelope, publish};
+pub use migrate::{Migration, migrate};
+pub use module::{AppState, Module, ModuleRegistry};
+pub use name::{validate_handler_name, validate_module_name, validate_topic};
+
+/// Re-exported so modules can name the cancellation type that
+/// [`Dispatcher::run`] takes without adding the dependency themselves.
+pub use tokio_util::sync::CancellationToken;
