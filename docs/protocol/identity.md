@@ -432,7 +432,7 @@ The parser accepts both ML-DSA tags, like the envelope parser.
 
 ### 10.6 Verifying a request
 
-After parsing, the server looks up the device key by the account and the key id from the block. It uses only a key that a verified certificate of the account's current root key covers and that is not revoked (sections 8 and 9). If it finds none, it refuses the request. Then it MUST perform these checks in this order:
+After parsing, the server looks up the device key by the account and the key id from the block. It uses only a key that a verified certificate of the account's current root key covers and that is not revoked (sections 8 and 9). If it finds none, it refuses the request with `wrong_signer`: the block names a key that does not act for the account. Then it MUST perform these checks in this order:
 
 1. The device key or the signature is not ML-DSA-65: `unsupported_algorithm`.
 2. The key id in the block is not the key id of the device key: `wrong_signer`.
