@@ -112,6 +112,12 @@ pub(crate) struct Refusal {
     pub(crate) retry_at: Option<u64>,
 }
 
+/// A response extension on every refusal the module builds. The cache
+/// layer of the public routes reads it, so that only the module's own
+/// answers are marked as public. It never reaches the client.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Refused;
+
 /// Everything a route can fail with.
 #[derive(Debug)]
 pub(crate) enum Failure {
@@ -175,6 +181,7 @@ impl IntoResponse for Failure {
                     problem = problem.with_pointer(pointer);
                 }
                 let mut response = problem.into_response();
+                response.extensions_mut().insert(Refused);
                 if let Some(value) = refusal
                     .retry_at
                     .and_then(|at| HeaderValue::from_str(&http_date(at)).ok())
