@@ -23,8 +23,11 @@ use support::posts::*;
 use support::*;
 use ws_crypto::ContentHash;
 use ws_protocol::{
-    AccountId, Error, Extension, KeyId, SignedManifest, StructureType, UnixTime,
-    post::{Block, PublishCode, SignedPost},
+    AccountId, ContentId, Error, Extension, KeyId, SignedManifest, StructureType, UnixTime,
+    post::{
+        Block, DeviceKeyStanding, ManifestInput, Publication, PublishCode, Receipts, SignedPost,
+        SignedPublication,
+    },
 };
 
 const VECTOR_FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/vectors/posts-v1.json");
@@ -32,7 +35,25 @@ const REGENERATE: &str =
     "WS_PROTOCOL_WRITE_VECTORS=1 cargo test -p ws-protocol --test post_vectors";
 
 /// The keys of the storage vectors that this file uses.
-const KEY_NAMES: [&str; 3] = ["creator", "other-creator", "creator-ml-dsa-87"];
+const KEY_NAMES: [&str; 5] = [
+    "creator",
+    "other-creator",
+    "creator-ml-dsa-87",
+    "hub-media",
+    "hub-grant",
+];
+
+/// The manifests of the file: those of the shared support, and one whose
+/// signature is broken.
+const MANIFEST_NAMES: [&str; 7] = [
+    "photo",
+    "two-photos",
+    "story",
+    "other-account",
+    "video",
+    "future-image",
+    "bad-signature",
+];
 
 const CAPTION: &[u8] = b"Morning light on the lake.";
 const ALT: &[u8] = b"A lake at dawn";
@@ -42,6 +63,15 @@ fn account_named(name: &str) -> AccountId {
         "account" => account(),
         "other-account" => other_account(),
         other => panic!("unknown account {other}"),
+    }
+}
+
+/// The name of the account the device key `name` acts for.
+fn key_account_name(name: &str) -> &'static str {
+    if key_account(name) == other_account() {
+        "other-account"
+    } else {
+        "account"
     }
 }
 
@@ -73,9 +103,23 @@ fn block_json(block: &Block) -> Value {
     }
 }
 
-/// The manifest envelopes of the file, by name.
+/// The manifest envelopes of the file, by name. "bad-signature" is the
+/// manifest photo with the last byte of its signature changed.
 fn manifest_bytes(name: &str) -> Vec<u8> {
+    if name == "bad-signature" {
+        let mut bytes = manifest_bytes("photo");
+        *bytes.last_mut().unwrap() ^= 1;
+        return bytes;
+    }
     signed_manifest(name).as_bytes().to_vec()
+}
+
+/// The key that signed the manifest `name`.
+fn manifest_key(name: &str) -> &'static str {
+    match name {
+        "bad-signature" => "creator",
+        other => manifest_signer(other),
+    }
 }
 
 /// The manifest id of the manifest `name`, computed with BLAKE3 from
@@ -101,21 +145,58 @@ struct Outcome {
     publish: Option<Result<(), (PublishCode, Option<usize>)>>,
 }
 
-fn outcome(envelope: &[u8], key: &str, account: &str, manifest: Option<&str>, now: u64) -> Outcome {
-    let now = UnixTime::from_secs(now);
-    let creator = support::key("creator");
-    let manifest = manifest.map(|name| {
-        SignedManifest::from_bytes(&manifest_bytes(name))
-            .unwrap()
-            .verify(creator.verifying_key(), now)
-            .unwrap()
+/// What a case of `posts` gives the verifier beyond the envelope: the
+/// expected signer, the account the directory lists it for, the expected
+/// account, the manifest envelope, the receipt times and the current time.
+/// No key is revoked.
+struct PostInput<'a> {
+    key: &'a str,
+    key_account: &'a str,
+    account: &'a str,
+    manifest: Option<&'a str>,
+    received_manifest: Option<&'a str>,
+    now: u64,
+}
+
+impl PostInput<'_> {
+    /// The receipts: the post and the manifest `received_manifest` names
+    /// were both received at now.
+    fn receipts(&self) -> Receipts {
+        let now = UnixTime::from_secs(self.now);
+        Receipts::new(
+            now,
+            self.received_manifest
+                .map(|name| (ContentId::of(&manifest_bytes(name)), now)),
+        )
+    }
+}
+
+fn outcome(envelope: &[u8], input: &PostInput<'_>) -> Outcome {
+    let now = UnixTime::from_secs(input.now);
+    let key = support::key(input.key);
+    let signer =
+        DeviceKeyStanding::new(key.verifying_key(), account_named(input.key_account), None);
+    let manifest_envelope = input
+        .manifest
+        .map(|name| SignedManifest::from_bytes(&manifest_bytes(name)).unwrap());
+    let manifest_signer_key = support::key(input.manifest.map_or("creator", manifest_key));
+    let media = manifest_envelope.as_ref().map(|m| {
+        let name = manifest_key(input.manifest.unwrap());
+        ManifestInput::new(
+            m,
+            DeviceKeyStanding::new(
+                manifest_signer_key.verifying_key(),
+                account_named(key_account_name(name)),
+                None,
+            ),
+        )
     });
-    let key = support::key(key);
     let result = SignedPost::from_bytes(envelope).and_then(|s| {
         s.verify(
-            key.verifying_key(),
-            &account_named(account),
-            manifest.as_ref(),
+            &signer,
+            &account_named(input.account),
+            &input.receipts(),
+            media.as_ref(),
             now,
         )
     });
@@ -124,7 +205,7 @@ fn outcome(envelope: &[u8], key: &str, account: &str, manifest: Option<&str>, no
             verified: Err(e),
             publish: None,
         },
-        Ok(v) => {
+        Ok((v, manifest)) => {
             let p = v.contents();
             let publish = p
                 .check_publishable(manifest.as_ref().map(|m| m.contents()))
@@ -300,8 +381,10 @@ struct Case {
     description: &'static str,
     envelope: Vec<u8>,
     key: &'static str,
+    key_account: &'static str,
     account: &'static str,
     manifest: Option<&'static str>,
+    received_manifest: Option<&'static str>,
     now: u64,
     intended: Intended,
 }
@@ -319,8 +402,10 @@ impl Case {
             description,
             envelope,
             key: "creator",
+            key_account: "account",
             account: "account",
             manifest,
+            received_manifest: manifest,
             now: NOW,
             intended,
         }
@@ -328,12 +413,30 @@ impl Case {
 
     fn key(mut self, key: &'static str) -> Self {
         self.key = key;
+        self.key_account = key_account_name(key);
         self
     }
 
     fn account(mut self, account: &'static str) -> Self {
         self.account = account;
         self
+    }
+
+    /// The manifest the receipts name, when it is not the one given.
+    fn received(mut self, manifest: Option<&'static str>) -> Self {
+        self.received_manifest = manifest;
+        self
+    }
+
+    fn input(&self) -> PostInput<'static> {
+        PostInput {
+            key: self.key,
+            key_account: self.key_account,
+            account: self.account,
+            manifest: self.manifest,
+            received_manifest: self.received_manifest,
+            now: self.now,
+        }
     }
 }
 
@@ -599,13 +702,20 @@ fn post_cases() -> Vec<Case> {
             E(UnknownVersion),
         ),
         Case::new(
-            "post-wrong-account",
-            "A valid post, verified for other-account.",
+            "post-key-of-other-account",
+            "A valid post of account, expected from other-account: its key does not act for other-account.",
             t().sign("creator"),
             None,
-            E(WrongAccount),
+            E(WrongSigner),
         )
         .account("other-account"),
+        Case::new(
+            "post-wrong-account",
+            "A post that names other-account, signed by a device key of account.",
+            with(t(), &|p| p.account = *other_account().as_bytes()),
+            None,
+            E(WrongAccount),
+        ),
         Case::new(
             "post-in-future",
             "Created 301 seconds after now.",
@@ -871,20 +981,58 @@ fn post_cases() -> Vec<Case> {
             ph().sign("creator"),
             Some("two-photos"),
             E(ManifestMismatch),
-        ),
+        )
+        .received(Some("photo")),
         Case::new(
             "post-manifest-missing",
             "The post photo, checked without a manifest.",
             ph().sign("creator"),
             None,
             E(ManifestMismatch),
-        ),
+        )
+        .received(Some("photo")),
         Case::new(
             "post-manifest-not-named",
             "The post text, checked against the manifest photo.",
             t().sign("creator"),
             Some("photo"),
             E(ManifestMismatch),
+        )
+        .received(None),
+        Case::new(
+            "post-receipts-other-manifest",
+            "The post photo, with receipts that name the manifest two-photos.",
+            ph().sign("creator"),
+            Some("photo"),
+            E(PublicationMismatch),
+        )
+        .received(Some("two-photos")),
+        Case::new(
+            "post-receipts-no-manifest",
+            "The post photo, with receipts that name no manifest.",
+            ph().sign("creator"),
+            Some("photo"),
+            E(PublicationMismatch),
+        )
+        .received(None),
+        Case::new(
+            "post-bad-manifest-signature",
+            "A post that names the manifest bad-signature, whose signature does not verify.",
+            P::new(vec![image_block(&photo(), b"")])
+                .manifest("bad-signature")
+                .sign("creator"),
+            Some("bad-signature"),
+            E(BadSignature),
+        ),
+        Case::new(
+            "post-in-future-bad-manifest-signature",
+            "Created 301 seconds after now, and names the manifest bad-signature: the time of the post is checked first.",
+            with(
+                P::new(vec![image_block(&photo(), b"")]).manifest("bad-signature"),
+                &|p| p.created_at = NOW + 301,
+            ),
+            Some("bad-signature"),
+            E(NotYetValid),
         ),
         Case::new(
             "post-story-manifest",
@@ -1019,7 +1167,17 @@ fn text_cases() -> Vec<(&'static str, Vec<u8>)> {
 /// verified, then checked by the publish rules.
 fn text_outcome(text: &[u8]) -> (Value, Value) {
     let envelope = P::new(vec![text_block(text)]).sign("creator");
-    let o = outcome(&envelope, "creator", "account", None, NOW);
+    let o = outcome(
+        &envelope,
+        &PostInput {
+            key: "creator",
+            key_account: "account",
+            account: "account",
+            manifest: None,
+            received_manifest: None,
+            now: NOW,
+        },
+    );
     let format = match &o.verified {
         Ok(_) => json!({ "result": "ok" }),
         Err(e) => json!({ "result": "error", "code": e.code() }),
@@ -1033,26 +1191,23 @@ fn text_outcome(text: &[u8]) -> (Value, Value) {
 }
 
 fn generate() -> String {
-    let manifests: Vec<Value> = MANIFESTS
+    assert_eq!(MANIFEST_NAMES[..MANIFESTS.len()], MANIFESTS);
+    let manifests: Vec<Value> = MANIFEST_NAMES
         .iter()
         .map(|name| {
             json!({
                 "name": name,
                 "envelope": hex(&manifest_bytes(name)),
-                "key": "creator",
-                "id": ws_protocol::ContentId::of(&manifest_bytes(name)).to_text(),
+                "key": manifest_key(name),
+                "key_account": key_account_name(manifest_key(name)),
+                "id": ContentId::of(&manifest_bytes(name)).to_text(),
             })
         })
         .collect();
     let mut posts = Vec::new();
-    for case in post_cases() {
-        let o = outcome(
-            &case.envelope,
-            case.key,
-            case.account,
-            case.manifest,
-            case.now,
-        );
+    let cases = post_cases();
+    for case in &cases {
+        let o = outcome(&case.envelope, &case.input());
         match (case.intended, &o.verified, &o.publish) {
             (Intended::Err(e), Err(got), _) => {
                 assert_eq!(*got, e, "case {} gives another error", case.name)
@@ -1070,8 +1225,14 @@ fn generate() -> String {
             "description": case.description,
             "envelope": hex(&case.envelope),
             "key": case.key,
+            "key_account": case.key_account,
             "account": case.account,
             "manifest": case.manifest,
+            "receipts": {
+                "post_received_at": case.now,
+                "manifest": case.received_manifest,
+                "manifest_received_at": case.received_manifest.map(|_| case.now),
+            },
             "now": case.now,
             "expected": expected_json(&o.verified),
         });
@@ -1124,6 +1285,7 @@ fn generate() -> String {
         },
         "manifests": manifests,
         "posts": posts,
+        "publications": publications_json(&cases),
         "texts": texts,
     });
     let mut text = serde_json::to_string_pretty(&file).unwrap();
@@ -1146,6 +1308,522 @@ fn committed_vectors_match_the_generator() {
     );
 }
 
+// Publication records: the hand encoder, the cases and the runner.
+
+/// Every field of a publication record payload, each of which a case may
+/// set to a wrong value.
+#[derive(Clone)]
+struct Rec {
+    version: u8,
+    post: Vec<u8>,
+    account: [u8; 16],
+    received_at: u64,
+    published_at: u64,
+    /// The manifest flag, the manifest id bytes and the receipt time.
+    manifest: Option<(u8, Vec<u8>, u64)>,
+    extensions: Vec<u8>,
+    trailing: Vec<u8>,
+}
+
+impl Rec {
+    /// A record of the envelope `post`, for account, received a minute
+    /// before now and published half a minute before now.
+    fn new(post: &[u8]) -> Self {
+        Self {
+            version: 1,
+            post: cid(post).to_vec(),
+            account: *account().as_bytes(),
+            received_at: NOW - 60,
+            published_at: NOW - 30,
+            manifest: None,
+            extensions: vec![0],
+            trailing: Vec::new(),
+        }
+    }
+
+    /// Names the manifest `name`, received two minutes before now.
+    fn manifest(mut self, name: &str) -> Self {
+        self.manifest = Some((1, manifest_id(name).to_vec(), NOW - 120));
+        self
+    }
+
+    fn encode(&self) -> Vec<u8> {
+        let mut p = vec![self.version];
+        p.extend(&self.post);
+        p.extend(self.account);
+        p.extend(self.received_at.to_be_bytes());
+        p.extend(self.published_at.to_be_bytes());
+        match &self.manifest {
+            None => p.push(0),
+            Some((flag, id, at)) => {
+                p.push(*flag);
+                p.extend(id);
+                p.extend(at.to_be_bytes());
+            }
+        }
+        p.extend(&self.extensions);
+        p.extend(&self.trailing);
+        p
+    }
+
+    fn sign(&self, signer: &str) -> Vec<u8> {
+        EnvelopeSpec::new(
+            StructureType::Publication,
+            self.encode(),
+            &support::key(signer),
+        )
+        .build()
+    }
+}
+
+/// What a viewer has beyond the record: the post case it belongs to, the
+/// hub key it verifies the record with, the revocation times of the two
+/// signers, and what it asked the hub for.
+struct PubInput<'a> {
+    hub_key: &'a str,
+    post: &'a [u8],
+    key: &'a str,
+    key_account: &'a str,
+    manifest: Option<&'a str>,
+    revoked_at: Option<u64>,
+    manifest_revoked_at: Option<u64>,
+    requested_post: Option<ContentId>,
+    requested_account: Option<&'a str>,
+    now: u64,
+}
+
+/// Runs steps 1 to 11 of section 11 and returns the record's fields.
+fn publication_outcome(record: &[u8], input: &PubInput<'_>) -> Result<Value, Error> {
+    let now = UnixTime::from_secs(input.now);
+    let hub = support::key(input.hub_key);
+    let verified = SignedPublication::from_bytes(record)?.verify(hub.verifying_key(), now)?;
+    verified.check_requested(
+        input.requested_post.as_ref(),
+        input.requested_account.map(account_named).as_ref(),
+    )?;
+    let key = support::key(input.key);
+    let signer = DeviceKeyStanding::new(
+        key.verifying_key(),
+        account_named(input.key_account),
+        input.revoked_at.map(UnixTime::from_secs),
+    );
+    let envelope = input
+        .manifest
+        .map(|name| SignedManifest::from_bytes(&manifest_bytes(name)).unwrap());
+    let manifest_signer_name = input.manifest.map_or("creator", manifest_key);
+    let manifest_signer_key = support::key(manifest_signer_name);
+    let media = envelope.as_ref().map(|m| {
+        ManifestInput::new(
+            m,
+            DeviceKeyStanding::new(
+                manifest_signer_key.verifying_key(),
+                account_named(key_account_name(manifest_signer_name)),
+                input.manifest_revoked_at.map(UnixTime::from_secs),
+            ),
+        )
+    });
+    let shown = SignedPost::from_bytes(input.post)?.verify_published(
+        &verified,
+        &signer,
+        media.as_ref(),
+        now,
+    )?;
+    let r = shown.publication().contents();
+    Ok(json!({
+        "id": verified.content_id().to_text(),
+        "contents": {
+            "post": r.post().to_text(),
+            "account": hex(r.account().as_bytes()),
+            "received_at": r.received_at().as_secs(),
+            "published_at": r.published_at().as_secs(),
+            "manifest": r.manifest().map(|(id, _)| id.to_text()),
+            "manifest_received_at": r.manifest().map(|(_, at)| at.as_secs()),
+            "extensions": extensions_json(r.extensions()),
+        },
+    }))
+}
+
+struct PubCase {
+    name: &'static str,
+    description: &'static str,
+    record: Vec<u8>,
+    hub_key: &'static str,
+    /// The name of the case of `posts` whose envelope, key and manifest
+    /// the record goes with.
+    post: &'static str,
+    revoked_at: Option<u64>,
+    manifest_revoked_at: Option<u64>,
+    /// The name of the case of `posts` whose post id the viewer asked for.
+    requested_post: Option<&'static str>,
+    requested_account: Option<&'static str>,
+    intended: Result<(), Error>,
+}
+
+impl PubCase {
+    fn new(
+        name: &'static str,
+        description: &'static str,
+        record: Vec<u8>,
+        post: &'static str,
+        intended: Result<(), Error>,
+    ) -> Self {
+        Self {
+            name,
+            description,
+            record,
+            hub_key: "hub-media",
+            post,
+            revoked_at: None,
+            manifest_revoked_at: None,
+            requested_post: None,
+            requested_account: None,
+            intended,
+        }
+    }
+
+    fn input<'a>(&self, posts: &'a [Case]) -> PubInput<'a> {
+        let post = posts.iter().find(|c| c.name == self.post).unwrap();
+        PubInput {
+            hub_key: self.hub_key,
+            post: &post.envelope,
+            key: post.key,
+            key_account: post.key_account,
+            manifest: post.manifest,
+            revoked_at: self.revoked_at,
+            manifest_revoked_at: self.manifest_revoked_at,
+            requested_post: self.requested_post.map(|name| {
+                ContentId::of(&posts.iter().find(|c| c.name == name).unwrap().envelope)
+            }),
+            requested_account: self.requested_account,
+            now: NOW,
+        }
+    }
+}
+
+fn publication_cases(posts: &[Case]) -> Vec<PubCase> {
+    use Error::*;
+    let envelope = |name: &str| {
+        posts
+            .iter()
+            .find(|c| c.name == name)
+            .unwrap()
+            .envelope
+            .clone()
+    };
+    let text = envelope("post-text");
+    let photo = envelope("post-photo");
+    let rt = || Rec::new(&text);
+    let rp = || Rec::new(&photo).manifest("photo");
+    let with = |mut r: Rec, f: &dyn Fn(&mut Rec)| {
+        f(&mut r);
+        r.sign("hub-media")
+    };
+
+    // The encoder of the crate gives the hand-encoded bytes.
+    let from_encoder = Publication::new(
+        ContentId::of(&photo),
+        account(),
+        Receipts::new(
+            UnixTime::from_secs(NOW - 60),
+            Some((
+                ContentId::of(&manifest_bytes("photo")),
+                UnixTime::from_secs(NOW - 120),
+            )),
+        ),
+        UnixTime::from_secs(NOW - 30),
+    )
+    .unwrap()
+    .to_payload_bytes()
+    .unwrap();
+    assert_eq!(
+        rp().encode(),
+        from_encoder,
+        "the encoder disagrees with the hand-encoded record"
+    );
+
+    let mut cases = vec![
+        PubCase::new(
+            "publication-text",
+            "A record of post-text.",
+            rt().sign("hub-media"),
+            "post-text",
+            Ok(()),
+        ),
+        PubCase::new(
+            "publication-photo",
+            "A record of post-photo and its manifest photo.",
+            rp().sign("hub-media"),
+            "post-photo",
+            Ok(()),
+        ),
+        PubCase::new(
+            "publication-scheduled",
+            "Received a day before now and published at now, as a scheduled post is.",
+            with(rt(), &|r| {
+                r.received_at = NOW - DAY;
+                r.published_at = NOW;
+            }),
+            "post-text",
+            Ok(()),
+        ),
+        PubCase::new(
+            "publication-requested",
+            "A record of post-text, which the viewer asked for by post id and account.",
+            rt().sign("hub-media"),
+            "post-text",
+            Ok(()),
+        ),
+        PubCase::new(
+            "publication-published-at-skew",
+            "Published 300 seconds after now.",
+            with(rt(), &|r| r.published_at = NOW + 300),
+            "post-text",
+            Ok(()),
+        ),
+        // Binding to the post and to the request.
+        PubCase::new(
+            "publication-other-post",
+            "A record of post-photo, given with post-text.",
+            Rec::new(&photo).sign("hub-media"),
+            "post-text",
+            Err(PublicationMismatch),
+        ),
+        PubCase::new(
+            "publication-other-account",
+            "A record of post-text for other-account, whose device keys do not include the post's signer.",
+            with(rt(), &|r| r.account = *other_account().as_bytes()),
+            "post-text",
+            Err(WrongSigner),
+        ),
+        PubCase::new(
+            "publication-requested-other-post",
+            "A record of post-text, when the viewer asked for the post id of post-photo.",
+            rt().sign("hub-media"),
+            "post-text",
+            Err(PublicationMismatch),
+        ),
+        PubCase::new(
+            "publication-requested-other-account",
+            "A record of post-text, when the viewer asked for a post of other-account.",
+            rt().sign("hub-media"),
+            "post-text",
+            Err(WrongAccount),
+        ),
+        PubCase::new(
+            "publication-manifest-missing",
+            "A record without a manifest, for post-photo.",
+            Rec::new(&photo).sign("hub-media"),
+            "post-photo",
+            Err(PublicationMismatch),
+        ),
+        PubCase::new(
+            "publication-other-manifest",
+            "A record that names the manifest two-photos, for post-photo.",
+            Rec::new(&photo).manifest("two-photos").sign("hub-media"),
+            "post-photo",
+            Err(PublicationMismatch),
+        ),
+        // Revocation.
+        PubCase::new(
+            "publication-received-before-revocation",
+            "The post's signer was revoked one second after the record's receipt time.",
+            rt().sign("hub-media"),
+            "post-text",
+            Ok(()),
+        ),
+        PubCase::new(
+            "publication-received-at-revocation",
+            "The post's signer was revoked at the record's receipt time.",
+            rt().sign("hub-media"),
+            "post-text",
+            Err(WrongSigner),
+        ),
+        PubCase::new(
+            "publication-received-after-revocation",
+            "The post's signer was revoked one second before the record's receipt time.",
+            rt().sign("hub-media"),
+            "post-text",
+            Err(WrongSigner),
+        ),
+        PubCase::new(
+            "publication-backdated-post",
+            "A post created at 1, received a minute before now, from a key revoked at 1000: the receipt time decides.",
+            Rec::new(&envelope("post-created-long-ago")).sign("hub-media"),
+            "post-created-long-ago",
+            Err(WrongSigner),
+        ),
+        PubCase::new(
+            "publication-manifest-received-at-revocation",
+            "The manifest's signer was revoked at the record's receipt time of the manifest.",
+            rp().sign("hub-media"),
+            "post-photo",
+            Err(WrongSigner),
+        ),
+        PubCase::new(
+            "publication-manifest-received-before-revocation",
+            "The manifest's signer was revoked one second after the record's receipt time of the manifest, and before the post's.",
+            rp().sign("hub-media"),
+            "post-photo",
+            Ok(()),
+        ),
+        // Envelope.
+        PubCase::new(
+            "publication-bad-signature",
+            "A record whose last signature byte was changed.",
+            {
+                let mut bytes = rt().sign("hub-media");
+                *bytes.last_mut().unwrap() ^= 1;
+                bytes
+            },
+            "post-text",
+            Err(BadSignature),
+        ),
+        PubCase::new(
+            "publication-wrong-key",
+            "A record signed by the hub grant key, verified with the hub media key.",
+            rt().sign("hub-grant"),
+            "post-text",
+            Err(WrongSigner),
+        ),
+        PubCase::new(
+            "publication-post-as-record",
+            "The envelope of post-text, verified as a record.",
+            text.clone(),
+            "post-text",
+            Err(WrongStructureType),
+        ),
+        PubCase::new(
+            "publication-under-derivation-context",
+            "A record signed with the context of a derivation.",
+            {
+                let hub = support::key("hub-media");
+                let mut spec = EnvelopeSpec::new(StructureType::Publication, rt().encode(), &hub);
+                spec.context = StructureType::Derivation.context();
+                spec.build()
+            },
+            "post-text",
+            Err(BadSignature),
+        ),
+        // Payload.
+        PubCase::new(
+            "publication-version-2",
+            "Record payload version 2.",
+            with(rt(), &|r| r.version = 2),
+            "post-text",
+            Err(UnknownVersion),
+        ),
+        PubCase::new(
+            "publication-post-algorithm-2",
+            "A post id with hash algorithm 2.",
+            with(rt(), &|r| r.post[0] = 2),
+            "post-text",
+            Err(UnsupportedAlgorithm),
+        ),
+        PubCase::new(
+            "publication-published-before-received",
+            "Published one second before the receipt time.",
+            with(rt(), &|r| r.published_at = r.received_at - 1),
+            "post-text",
+            Err(Malformed),
+        ),
+        PubCase::new(
+            "publication-manifest-flag-2",
+            "Manifest flag 2.",
+            with(rt(), &|r| r.manifest = Some((2, Vec::new(), 0))),
+            "post-text",
+            Err(Malformed),
+        ),
+        PubCase::new(
+            "publication-manifest-algorithm-2",
+            "A manifest id with hash algorithm 2.",
+            with(rp(), &|r| r.manifest.as_mut().unwrap().1[0] = 2),
+            "post-photo",
+            Err(UnsupportedAlgorithm),
+        ),
+        PubCase::new(
+            "publication-manifest-received-after-published",
+            "The manifest received one second after the publication time.",
+            with(rp(), &|r| r.manifest.as_mut().unwrap().2 = NOW - 29),
+            "post-photo",
+            Err(Malformed),
+        ),
+        PubCase::new(
+            "publication-critical-extension",
+            "Critical extension 2 on the record.",
+            with(rt(), &|r| r.extensions = vec![1, 0, 2, 0, 0]),
+            "post-text",
+            Err(UnknownCriticalExtension),
+        ),
+        PubCase::new(
+            "publication-trailing-byte",
+            "One zero byte after the extension list.",
+            with(rt(), &|r| r.trailing = vec![0]),
+            "post-text",
+            Err(Malformed),
+        ),
+        PubCase::new(
+            "publication-in-future",
+            "Published 301 seconds after now.",
+            with(rt(), &|r| r.published_at = NOW + 301),
+            "post-text",
+            Err(NotYetValid),
+        ),
+    ];
+    for case in &mut cases {
+        match case.name {
+            "publication-requested" => {
+                case.requested_post = Some("post-text");
+                case.requested_account = Some("account");
+            }
+            "publication-requested-other-post" => case.requested_post = Some("post-photo"),
+            "publication-requested-other-account" => case.requested_account = Some("other-account"),
+            "publication-received-before-revocation" => case.revoked_at = Some(NOW - 59),
+            "publication-received-at-revocation" => case.revoked_at = Some(NOW - 60),
+            "publication-received-after-revocation" => case.revoked_at = Some(NOW - 61),
+            "publication-backdated-post" => case.revoked_at = Some(1000),
+            "publication-manifest-received-at-revocation" => {
+                case.manifest_revoked_at = Some(NOW - 120)
+            }
+            "publication-manifest-received-before-revocation" => {
+                case.manifest_revoked_at = Some(NOW - 119)
+            }
+            _ => {}
+        }
+    }
+    cases.sort_by_key(|c| c.name);
+    cases
+}
+
+fn publications_json(posts: &[Case]) -> Value {
+    publication_cases(posts)
+        .iter()
+        .map(|case| {
+            let result = publication_outcome(&case.record, &case.input(posts));
+            match (&case.intended, &result) {
+                (Ok(()), Ok(_)) => {}
+                (Err(e), Err(got)) => assert_eq!(got, e, "case {} gives another error", case.name),
+                _ => panic!(
+                    "case {} does not give the intended outcome: {result:?}",
+                    case.name
+                ),
+            }
+            json!({
+                "name": case.name,
+                "description": case.description,
+                "record": hex(&case.record),
+                "hub_key": case.hub_key,
+                "post": case.post,
+                "revoked_at": case.revoked_at,
+                "manifest_revoked_at": case.manifest_revoked_at,
+                "requested_post": case.requested_post,
+                "requested_account": case.requested_account,
+                "now": NOW,
+                "expected": expected_json(&result),
+            })
+        })
+        .collect()
+}
+
 /// Runs every committed case as an independent implementation would: from
 /// the JSON alone.
 #[test]
@@ -1157,67 +1835,75 @@ fn committed_vectors_pass() {
         let signing = support::key(name);
         assert_eq!(k["verifying_key"], hex(signing.verifying_key().as_bytes()));
     }
-    let manifests: std::collections::BTreeMap<String, Vec<u8>> = file["manifests"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|m| {
-            let bytes = unhex(m["envelope"].as_str().unwrap());
-            assert_eq!(
-                m["id"],
-                ws_protocol::ContentId::of(&bytes).to_text(),
-                "manifest {}",
-                m["name"]
-            );
-            (m["name"].as_str().unwrap().to_string(), bytes)
-        })
-        .collect();
+    let accounts = file["accounts"].as_object().unwrap();
+    for (name, bytes) in accounts {
+        assert_eq!(*bytes, hex(account_named(name).as_bytes()));
+    }
+    for m in file["manifests"].as_array().unwrap() {
+        let name = m["name"].as_str().unwrap();
+        let bytes = unhex(m["envelope"].as_str().unwrap());
+        assert_eq!(bytes, manifest_bytes(name), "manifest {name}");
+        assert_eq!(m["id"], ContentId::of(&bytes).to_text(), "manifest {name}");
+        assert_eq!(m["key"], manifest_key(name), "manifest {name}");
+        assert_eq!(m["key_account"], key_account_name(manifest_key(name)));
+    }
 
     let mut seen = std::collections::BTreeSet::new();
+    let mut posts = std::collections::BTreeMap::new();
     for case in file["posts"].as_array().unwrap() {
-        let now = UnixTime::from_secs(case["now"].as_u64().unwrap());
-        let creator = support::key("creator");
-        let manifest = case["manifest"].as_str().map(|name| {
-            SignedManifest::from_bytes(&manifests[name])
-                .unwrap()
-                .verify(creator.verifying_key(), now)
-                .unwrap()
-        });
-        let key = support::key(case["key"].as_str().unwrap());
-        let result =
-            SignedPost::from_bytes(&unhex(case["envelope"].as_str().unwrap())).and_then(|s| {
-                s.verify(
-                    key.verifying_key(),
-                    &account_named(case["account"].as_str().unwrap()),
-                    manifest.as_ref(),
-                    now,
-                )
-            });
-        match &result {
-            Ok(v) => {
-                assert_eq!(case["expected"]["result"], "ok", "case {}", case["name"]);
-                assert_eq!(
-                    case["expected"]["id"],
-                    v.id().to_text(),
-                    "case {}",
-                    case["name"]
-                );
-                let publish = v
-                    .contents()
-                    .check_publishable(manifest.as_ref().map(|m| m.contents()))
-                    .map_err(|e| (e.code(), e.block()));
-                assert_eq!(
-                    publish_json(&publish),
-                    case["publish"],
-                    "case {}",
-                    case["name"]
-                );
-            }
-            Err(e) => {
-                assert_eq!(case["expected"]["code"], e.code(), "case {}", case["name"]);
-                assert!(case.get("publish").is_none());
-            }
+        let name = case["name"].as_str().unwrap();
+        let envelope = unhex(case["envelope"].as_str().unwrap());
+        let receipts = &case["receipts"];
+        assert_eq!(receipts["post_received_at"], case["now"]);
+        assert_eq!(
+            receipts["manifest_received_at"],
+            receipts["manifest"]
+                .as_str()
+                .map_or(Value::Null, |_| case["now"].clone())
+        );
+        let input = PostInput {
+            key: case["key"].as_str().unwrap(),
+            key_account: case["key_account"].as_str().unwrap(),
+            account: case["account"].as_str().unwrap(),
+            manifest: case["manifest"].as_str(),
+            received_manifest: receipts["manifest"].as_str(),
+            now: case["now"].as_u64().unwrap(),
+        };
+        let o = outcome(&envelope, &input);
+        assert_eq!(expected_json(&o.verified), case["expected"], "case {name}");
+        match &o.publish {
+            Some(publish) => assert_eq!(publish_json(publish), case["publish"], "case {name}"),
+            None => assert!(case.get("publish").is_none(), "case {name}"),
         }
+        seen.insert(
+            case["expected"]["code"]
+                .as_str()
+                .unwrap_or("ok")
+                .to_string(),
+        );
+        posts.insert(name.to_string(), case.clone());
+    }
+
+    for case in file["publications"].as_array().unwrap() {
+        let name = case["name"].as_str().unwrap();
+        let post = &posts[case["post"].as_str().unwrap()];
+        let post_envelope = unhex(post["envelope"].as_str().unwrap());
+        let input = PubInput {
+            hub_key: case["hub_key"].as_str().unwrap(),
+            post: &post_envelope,
+            key: post["key"].as_str().unwrap(),
+            key_account: post["key_account"].as_str().unwrap(),
+            manifest: post["manifest"].as_str(),
+            revoked_at: case["revoked_at"].as_u64(),
+            manifest_revoked_at: case["manifest_revoked_at"].as_u64(),
+            requested_post: case["requested_post"]
+                .as_str()
+                .map(|n| ContentId::of(&unhex(posts[n]["envelope"].as_str().unwrap()))),
+            requested_account: case["requested_account"].as_str(),
+            now: case["now"].as_u64().unwrap(),
+        };
+        let result = publication_outcome(&unhex(case["record"].as_str().unwrap()), &input);
+        assert_eq!(expected_json(&result), case["expected"], "case {name}");
         seen.insert(
             case["expected"]["code"]
                 .as_str()
@@ -1248,6 +1934,7 @@ fn committed_vectors_pass() {
         Error::ExpiringManifest,
         Error::UnknownSource,
         Error::MediaMismatch,
+        Error::PublicationMismatch,
     ] {
         assert!(
             seen.contains(error.code()),
@@ -1263,9 +1950,16 @@ fn committed_vectors_pass() {
 fn hand_encoded_post_verifies_to_literal_fields() {
     let creator = support::key("creator");
     let envelope = hand_text_post().sign("creator");
-    let post = SignedPost::from_bytes(&envelope)
+    let signer = DeviceKeyStanding::new(creator.verifying_key(), account(), None);
+    let (post, _) = SignedPost::from_bytes(&envelope)
         .unwrap()
-        .verify(creator.verifying_key(), &account(), None, now())
+        .verify(
+            &signer,
+            &account(),
+            &Receipts::new(now(), None),
+            None,
+            now(),
+        )
         .unwrap();
     let p = post.contents();
     assert_eq!(p.account().as_bytes(), &[0xac; 16]);

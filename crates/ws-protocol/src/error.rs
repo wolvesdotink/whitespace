@@ -47,7 +47,9 @@ pub enum Error {
     #[error("wrong structure type")]
     WrongStructureType,
 
-    /// The envelope names a signer key other than the expected key.
+    /// The envelope names a signer key other than the expected key, or
+    /// the key does not act for the expected account, or the hub recorded
+    /// its revocation at or before it received the envelope.
     #[error("wrong signer")]
     WrongSigner,
 
@@ -91,6 +93,12 @@ pub enum Error {
     /// known type that is not an image.
     #[error("media mismatch")]
     MediaMismatch,
+
+    /// A publication record names another post than the one given or
+    /// requested, or another manifest than the post, or the post has no
+    /// record.
+    #[error("publication mismatch")]
+    PublicationMismatch,
 
     /// A lease acknowledgement names another lease, or has another number
     /// of states than the lease has objects.
@@ -150,6 +158,7 @@ impl Error {
             Self::UnknownSource => "unknown_source",
             Self::ExpiringManifest => "expiring_manifest",
             Self::MediaMismatch => "media_mismatch",
+            Self::PublicationMismatch => "publication_mismatch",
             Self::LeaseMismatch => "lease_mismatch",
             Self::SizeMismatch => "size_mismatch",
             Self::HashMismatch => "hash_mismatch",
@@ -184,6 +193,7 @@ mod tests {
             Error::UnknownSource,
             Error::ExpiringManifest,
             Error::MediaMismatch,
+            Error::PublicationMismatch,
             Error::LeaseMismatch,
             Error::SizeMismatch,
             Error::HashMismatch,

@@ -3,14 +3,14 @@
 use ws_crypto::{SigningKey, VerifyingKey};
 
 use crate::{
-    AccountId, ContentId, Error, MediaType, ObjectRole, UnixTime,
+    AccountId, ContentId, Error, MediaType, ObjectRole, SignedManifest, UnixTime,
     codec::{Reader, Writer, narrow},
     envelope::{self, Codec, Signed, Structure, StructureType, Verified, private::Sealed},
     ids::check_not_future,
     limits::{MAX_LANGUAGE_TAG_LEN, MAX_POST_BLOCKS},
     manifest::VerifiedManifest,
     object::{Extension, normalize_extensions, read_extensions, write_extensions},
-    post::{Block, ImageBlock},
+    post::{Block, ImageBlock, Receipts, VerifiedPublication},
 };
 
 /// The post payload version this crate reads and writes.
@@ -162,7 +162,7 @@ fn is_well_formed(tag: &str) -> bool {
 /// A post: an ordered list of typed blocks, signed by one device key of
 /// the creator.
 ///
-/// The signature says: the holder of this device key published exactly
+/// The signature says: the holder of this device key signed exactly
 /// these blocks, in this order, for this account, with the media of
 /// exactly this manifest, in this language, with or without the
 /// paid-partnership label. It says nothing about when the hub received
@@ -186,6 +186,114 @@ pub type SignedPost = Signed<Post>;
 /// A post whose signature, account, time and media binding have been
 /// verified.
 pub type VerifiedPost = Verified<Post>;
+
+/// What the key directory says about one device key, which the caller
+/// looked up by the signer key id of an envelope: the key, the account
+/// it acts for, and the time the hub recorded its revocation, if it did
+/// (identity protocol, section 9.4).
+///
+/// The caller is responsible for the directory answer being fresh
+/// enough: a viewer whose knowledge of revocations is older than the
+/// directory's freshness bound refuses the post before it calls this
+/// crate (section 11 of the specification).
+#[derive(Debug, Clone, Copy)]
+pub struct DeviceKeyStanding<'a> {
+    key: &'a VerifyingKey,
+    account: AccountId,
+    revoked_at: Option<UnixTime>,
+}
+
+impl<'a> DeviceKeyStanding<'a> {
+    /// The standing of `key`: a device key of `account`, revoked at
+    /// `revoked_at` or not revoked.
+    pub const fn new(
+        key: &'a VerifyingKey,
+        account: AccountId,
+        revoked_at: Option<UnixTime>,
+    ) -> Self {
+        Self {
+            key,
+            account,
+            revoked_at,
+        }
+    }
+
+    /// The verifying key.
+    pub const fn key(&self) -> &'a VerifyingKey {
+        self.key
+    }
+
+    /// The account the key acts for.
+    pub const fn account(&self) -> AccountId {
+        self.account
+    }
+
+    /// When the hub recorded the key's revocation, if it did.
+    pub const fn revoked_at(&self) -> Option<UnixTime> {
+        self.revoked_at
+    }
+
+    /// Checks that an envelope the hub first received at `received_at`
+    /// counts: the key was not revoked at that time.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::WrongSigner`] if the hub recorded the revocation at or
+    /// before `received_at`.
+    pub fn check_received(&self, received_at: UnixTime) -> Result<(), Error> {
+        match self.revoked_at {
+            Some(revoked_at) if revoked_at <= received_at => Err(Error::WrongSigner),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// The media manifest of a post as a verifier received it: the envelope,
+/// not yet verified, and the standing of the device key its signer key id
+/// names. [`SignedPost::verify`] verifies it at step 11 of section 11, so
+/// the first error is the one the specification gives.
+#[derive(Debug, Clone, Copy)]
+pub struct ManifestInput<'a> {
+    manifest: &'a SignedManifest,
+    signer: DeviceKeyStanding<'a>,
+}
+
+impl<'a> ManifestInput<'a> {
+    /// The manifest envelope `manifest`, signed by the key `signer`
+    /// describes.
+    pub const fn new(manifest: &'a SignedManifest, signer: DeviceKeyStanding<'a>) -> Self {
+        Self { manifest, signer }
+    }
+}
+
+/// A post a viewer may show as published: its verified publication
+/// record, the verified post, and its verified manifest, if it has media.
+/// [`SignedPost::verify_published`] returns it.
+#[derive(Debug, Clone)]
+pub struct PublishedPost {
+    publication: VerifiedPublication,
+    post: VerifiedPost,
+    manifest: Option<VerifiedManifest>,
+}
+
+impl PublishedPost {
+    /// The hub's publication record. Feeds order by its publication time.
+    pub fn publication(&self) -> &VerifiedPublication {
+        &self.publication
+    }
+
+    /// The post.
+    pub fn post(&self) -> &VerifiedPost {
+        &self.post
+    }
+
+    /// The post's manifest, verified at the time given, for the
+    /// derivations of its originals. A viewer that keeps it checks its
+    /// expiry again before each use, as for every manifest.
+    pub fn manifest(&self) -> Option<&VerifiedManifest> {
+        self.manifest.as_ref()
+    }
+}
 
 impl Post {
     /// Builds a post with no language, no paid-partnership label and no
@@ -309,15 +417,30 @@ impl Post {
         envelope::sign(self, key)
     }
 
-    /// Checks that `manifest` is the post's media manifest and that every
-    /// image block shows one of its originals. Section 10 of the
-    /// specification.
-    fn check_media(&self, manifest: Option<&VerifiedManifest>) -> Result<(), Error> {
-        let manifest = match (self.manifest, manifest) {
-            (None, None) => return Ok(()),
-            (Some(id), Some(manifest)) if id == manifest.id() => manifest.contents(),
+    /// Verifies `media` as the post's media manifest and checks that every
+    /// image block shows one of its originals. Section 10.3 of the
+    /// specification, in its order. `received_at` is the hub's receipt
+    /// time of the manifest.
+    fn check_media(
+        &self,
+        media: Option<&ManifestInput<'_>>,
+        received_at: Option<UnixTime>,
+        now: UnixTime,
+    ) -> Result<Option<VerifiedManifest>, Error> {
+        let media = match (self.manifest, media) {
+            (None, None) => return Ok(None),
+            (Some(id), Some(media)) if id == media.manifest.content_id() => media,
             _ => return Err(Error::ManifestMismatch),
         };
+        // The receipts name this manifest whenever the post does, which
+        // the caller checked before.
+        let received_at = received_at.ok_or(Error::PublicationMismatch)?;
+        media.signer.check_received(received_at)?;
+        let verified = media.manifest.verify(media.signer.key, now)?;
+        let manifest = verified.contents();
+        if manifest.account() != media.signer.account {
+            return Err(Error::WrongSigner);
+        }
         if manifest.expires_at().is_some() {
             return Err(Error::ExpiringManifest);
         }
@@ -333,7 +456,7 @@ impl Post {
                 return Err(Error::MediaMismatch);
             }
         }
-        Ok(())
+        Ok(Some(verified))
     }
 }
 
@@ -451,44 +574,119 @@ impl Structure for Post {
 }
 
 impl Signed<Post> {
-    /// Verifies the envelope against the creator device key `device_key`,
-    /// parses the post and checks it against `account` and `manifest`.
+    /// Verifies a post for a viewer that will show it as published: steps
+    /// 3 to 11 of section 11 of the specification.
     ///
-    /// The caller must have established, through the key directory, that
-    /// `device_key` is a device key of `account`, and must have verified
-    /// `manifest` by section 8 of the storage protocol, with a device key
-    /// of the same account. A post without media takes `None`.
+    /// The caller has verified `publication` with the hub media key and
+    /// checked it against the post id or account it asked the hub for
+    /// (steps 1 and 2, [`SignedPublication::verify`] and
+    /// [`VerifiedPublication::check_requested`]). It looked up the
+    /// signer key id of this envelope in the key directory to get
+    /// `signer`, and, for a post with media, the signer key id of the
+    /// manifest envelope to get the signer of `media`.
     ///
-    /// `now` comes from the caller's [`TimeFloor`](crate::TimeFloor).
+    /// The checks: [`Error::PublicationMismatch`] if `publication` names
+    /// another post id than this envelope's, then those of
+    /// [`verify`](Self::verify) with the account and receipt times of the
+    /// record.
+    ///
+    /// [`SignedPublication::verify`]: crate::post::SignedPublication::verify
     ///
     /// # Errors
     ///
-    /// In this order: the envelope errors ([`Error::WrongStructureType`],
-    /// [`Error::UnsupportedAlgorithm`], [`Error::WrongSigner`],
-    /// [`Error::BadSignature`]), the payload errors
-    /// ([`Error::UnknownVersion`], [`Error::Malformed`],
-    /// [`Error::OverLimit`], [`Error::UnsupportedAlgorithm`],
-    /// [`Error::UnknownCriticalExtension`]), then [`Error::WrongAccount`]
-    /// if the post names another account, [`Error::NotYetValid`] if
-    /// `created_at` is more than the allowed clock skew after `now`, then
-    /// the media checks: [`Error::ManifestMismatch`],
-    /// [`Error::ExpiringManifest`], [`Error::WrongAccount`] if the
-    /// manifest names another account, and, for each image block in
-    /// order, [`Error::UnknownSource`] and [`Error::MediaMismatch`].
+    /// The first check that fails, in the order above.
+    pub fn verify_published(
+        &self,
+        publication: &VerifiedPublication,
+        signer: &DeviceKeyStanding<'_>,
+        media: Option<&ManifestInput<'_>>,
+        now: UnixTime,
+    ) -> Result<PublishedPost, Error> {
+        let record = publication.contents();
+        if record.post() != self.content_id() {
+            return Err(Error::PublicationMismatch);
+        }
+        let (post, manifest) =
+            self.verify(signer, &record.account(), &record.receipts(), media, now)?;
+        Ok(PublishedPost {
+            publication: publication.clone(),
+            post,
+            manifest,
+        })
+    }
+
+    /// Verifies the post envelope, parses the post and verifies its media
+    /// manifest: steps 4 to 11 of section 11 of the specification.
+    ///
+    /// A viewer calls [`verify_published`](Self::verify_published), which
+    /// takes `account` and `receipts` from the hub's publication record.
+    /// The hub calls this method when it receives a post: `account` is
+    /// the account of the signed publication request, and `receipts` the
+    /// times the hub records for the post and its manifest (section 12.1).
+    ///
+    /// `signer` is what the key directory says about the key the
+    /// envelope's signer key id names. `media` is the manifest envelope the
+    /// post names, with the standing of its signer, or `None` for a post
+    /// without media. The manifest is verified here, at step 11, and not
+    /// before, so that the first error is the one the specification gives
+    /// and an implementation that follows the document reports the same
+    /// code. `now` comes from the caller's
+    /// [`TimeFloor`](crate::TimeFloor).
+    ///
+    /// # Errors
+    ///
+    /// In this order:
+    ///
+    /// 1. [`Error::WrongSigner`] if `signer` is not a device key of
+    ///    `account`, or was revoked at or before the post's receipt time.
+    /// 2. The envelope errors ([`Error::WrongStructureType`],
+    ///    [`Error::UnsupportedAlgorithm`], [`Error::WrongSigner`],
+    ///    [`Error::BadSignature`]) and the payload errors
+    ///    ([`Error::UnknownVersion`], [`Error::Malformed`],
+    ///    [`Error::OverLimit`], [`Error::UnsupportedAlgorithm`],
+    ///    [`Error::UnknownCriticalExtension`]).
+    /// 3. [`Error::WrongAccount`] if the post names another account than
+    ///    `account`.
+    /// 4. [`Error::PublicationMismatch`] if `receipts` name another
+    ///    manifest than the post, or name one for a post without media, or
+    ///    the reverse.
+    /// 5. [`Error::NotYetValid`] if `created_at` is more than the allowed
+    ///    clock skew after `now`.
+    /// 6. The media checks: [`Error::ManifestMismatch`] if the post names
+    ///    a manifest and `media` is not that envelope, or the post names
+    ///    none and `media` is given; [`Error::WrongSigner`] if the
+    ///    manifest's signer was revoked at or before the manifest's
+    ///    receipt time; the errors of
+    ///    [`SignedManifest::verify`](crate::SignedManifest::verify) with
+    ///    that signer's key; [`Error::WrongSigner`] if that key is not a
+    ///    device key of the account the manifest names;
+    ///    [`Error::ExpiringManifest`]; [`Error::WrongAccount`] if the
+    ///    manifest names another account than the post; and, for each
+    ///    image block in order, [`Error::UnknownSource`] and
+    ///    [`Error::MediaMismatch`].
     pub fn verify(
         &self,
-        device_key: &VerifyingKey,
+        signer: &DeviceKeyStanding<'_>,
         account: &AccountId,
-        manifest: Option<&VerifiedManifest>,
+        receipts: &Receipts,
+        media: Option<&ManifestInput<'_>>,
         now: UnixTime,
-    ) -> Result<VerifiedPost, Error> {
-        let post = envelope::open(self, device_key)?;
+    ) -> Result<(VerifiedPost, Option<VerifiedManifest>), Error> {
+        if signer.account != *account {
+            return Err(Error::WrongSigner);
+        }
+        signer.check_received(receipts.post())?;
+        let post = envelope::open(self, signer.key)?;
         if post.account != *account {
             return Err(Error::WrongAccount);
         }
+        let received_manifest = receipts.manifest();
+        if received_manifest.map(|(id, _)| id) != post.manifest {
+            return Err(Error::PublicationMismatch);
+        }
         check_not_future(post.created_at, now)?;
-        post.check_media(manifest)?;
-        Ok(Verified::new(self.clone(), post))
+        let manifest = post.check_media(media, received_manifest.map(|(_, at)| at), now)?;
+        Ok((Verified::new(self.clone(), post), manifest))
     }
 }
 

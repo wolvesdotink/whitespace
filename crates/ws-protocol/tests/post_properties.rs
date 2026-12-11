@@ -13,7 +13,8 @@ use ws_crypto::SigningKey;
 use ws_protocol::{
     AccountId, ContentId, Error, Extension, StructureType, UnixTime,
     post::{
-        AspectRatio, Block, ImageBlock, LanguageTag, Post, SignedPost, TextBlock, UnsupportedBlock,
+        AspectRatio, Block, DeviceKeyStanding, ImageBlock, LanguageTag, Post, Publication,
+        Receipts, SignedPost, SignedPublication, TextBlock, UnsupportedBlock, VerifiedPost,
         is_refused_code_point,
     },
 };
@@ -125,11 +126,22 @@ fn post() -> impl Strategy<Value = Post> {
         )
 }
 
+/// Verifies `bytes` as a post of `account` signed by "creator", not
+/// revoked, with receipts at `now` that name no manifest and no manifest
+/// given. Only a post without media can verify this way.
+fn check(bytes: &[u8], account: &AccountId, now: UnixTime) -> Result<VerifiedPost, Error> {
+    let signer = DeviceKeyStanding::new(creator().verifying_key(), *account, None);
+    SignedPost::from_bytes(bytes)?
+        .verify(&signer, account, &Receipts::new(now, None), None, now)
+        .map(|(post, _)| post)
+}
+
 /// Parses `bytes` as a post, without the media checks, which need a
-/// manifest. Errors before the media checks are those of the format.
+/// manifest. Errors before the binding to the receipts and the manifest
+/// are those of the format.
 fn open(bytes: &[u8], account: &AccountId) -> Result<(), Error> {
-    match SignedPost::from_bytes(bytes)?.verify(creator().verifying_key(), account, None, now()) {
-        Err(Error::ManifestMismatch) | Ok(_) => Ok(()),
+    match check(bytes, account, now()) {
+        Err(Error::PublicationMismatch | Error::ManifestMismatch) | Ok(_) => Ok(()),
         Err(e) => Err(e),
     }
 }
@@ -162,10 +174,7 @@ proptest! {
         ], 1..6),
     ) {
         let p = Post::new(account(), now(), None, blocks).unwrap();
-        let verified = SignedPost::from_bytes(&sign_post(&p, creator()))
-            .unwrap()
-            .verify(creator().verifying_key(), &account(), None, now())
-            .unwrap();
+        let verified = check(&sign_post(&p, creator()), &account(), now()).unwrap();
         prop_assert_eq!(verified.contents(), &p);
     }
 
@@ -184,9 +193,7 @@ proptest! {
         let bytes = EnvelopeSpec::new(StructureType::Post, payload.clone(), creator()).build();
         let account = AccountId::from_bytes(payload.get(1..17).and_then(|a| a.try_into().ok()).unwrap_or([0; 16]));
         // Whatever verifies encodes back to the same payload.
-        if let Ok(v) = SignedPost::from_bytes(&bytes)
-            .and_then(|s| s.verify(creator().verifying_key(), &account, None, UnixTime::from_secs(u64::MAX)))
-        {
+        if let Ok(v) = check(&bytes, &account, UnixTime::from_secs(u64::MAX)) {
             prop_assert_eq!(v.contents().to_payload_bytes().unwrap(), payload);
         }
     }
@@ -199,15 +206,103 @@ proptest! {
         let i = index.index(payload.len());
         payload[i] = byte;
         let bytes = EnvelopeSpec::new(StructureType::Post, payload.clone(), creator()).build();
-        if let Ok(v) = SignedPost::from_bytes(&bytes).and_then(|s| {
-            s.verify(creator().verifying_key(), &p.account(), None, UnixTime::from_secs(u64::MAX))
-        }) {
+        if let Ok(v) = check(&bytes, &p.account(), UnixTime::from_secs(u64::MAX)) {
             prop_assert_eq!(v.contents().to_payload_bytes().unwrap(), payload);
         }
     }
 }
 
+fn hub_media() -> &'static SigningKey {
+    static KEY: OnceLock<SigningKey> = OnceLock::new();
+    KEY.get_or_init(|| key("hub-media"))
+}
+
+/// A publication record with times in order: received at `received`,
+/// published `delay` seconds later, and a manifest received at most that
+/// late, if any.
+fn publication() -> impl Strategy<Value = Publication> {
+    (
+        any::<[u8; 8]>(),
+        any::<[u8; 16]>(),
+        0..=NOW,
+        0..=300u64,
+        prop::option::of((any::<[u8; 8]>(), 0..=NOW + 300)),
+        extensions(),
+    )
+        .prop_map(|(post, account, received, delay, manifest, ext)| {
+            let published = received + delay;
+            let manifest = manifest
+                .map(|(seed, at)| (ContentId::of(&seed), UnixTime::from_secs(at.min(published))));
+            Publication::new(
+                ContentId::of(&post),
+                AccountId::from_bytes(account),
+                Receipts::new(UnixTime::from_secs(received), manifest),
+                UnixTime::from_secs(published),
+            )
+            .unwrap()
+            .with_extensions(ext)
+            .unwrap()
+        })
+}
+
+fn open_record(bytes: &[u8]) -> Result<Publication, Error> {
+    SignedPublication::from_bytes(bytes)?
+        .verify(hub_media().verifying_key(), UnixTime::from_secs(u64::MAX))
+        .map(|v| v.contents().clone())
+}
+
 proptest! {
+    #![proptest_config(ProptestConfig::with_cases(SIGNING_CASES))]
+
+    #[test]
+    fn records_round_trip_and_resist_bit_flips(
+        r in publication(), index in any::<Index>(), bit in 0u8..8,
+    ) {
+        let signed = r.sign(hub_media()).unwrap();
+        prop_assert_eq!(open_record(signed.as_bytes()), Ok(r));
+        let mut flipped = signed.as_bytes().to_vec();
+        let i = index.index(flipped.len());
+        flipped[i] ^= 1 << bit;
+        prop_assert!(open_record(&flipped).is_err());
+    }
+
+    #[test]
+    fn truncated_records_are_malformed(r in publication(), cut in any::<Index>()) {
+        let payload = r.to_payload_bytes().unwrap();
+        let len = cut.index(payload.len()).max(1);
+        let bytes = EnvelopeSpec::new(StructureType::Publication, payload[..len].to_vec(), hub_media()).build();
+        prop_assert_eq!(open_record(&bytes), Err(Error::Malformed));
+    }
+
+    #[test]
+    fn mutated_records_never_panic_and_reencode(
+        r in publication(), index in any::<Index>(), byte in any::<u8>(),
+    ) {
+        let mut payload = r.to_payload_bytes().unwrap();
+        let i = index.index(payload.len());
+        payload[i] = byte;
+        let bytes = EnvelopeSpec::new(StructureType::Publication, payload.clone(), hub_media()).build();
+        if let Ok(parsed) = open_record(&bytes) {
+            prop_assert_eq!(parsed.to_payload_bytes().unwrap(), payload);
+            prop_assert!(parsed.published_at() >= parsed.received_at());
+            if let Some((_, at)) = parsed.manifest() {
+                prop_assert!(at <= parsed.published_at());
+            }
+        }
+    }
+}
+
+proptest! {
+    #[test]
+    fn a_key_counts_exactly_for_receipts_before_its_revocation(
+        received in any::<u64>(), revoked in prop::option::of(any::<u64>()),
+    ) {
+        let key = creator();
+        let standing = DeviceKeyStanding::new(key.verifying_key(), account(), revoked.map(UnixTime::from_secs));
+        let counts = standing.check_received(UnixTime::from_secs(received)).is_ok();
+        prop_assert_eq!(counts, revoked.is_none_or(|r| received < r));
+    }
+
     #[test]
     fn the_format_rule_refuses_exactly_the_listed_code_points(s in "\\PC{0,20}", c in any::<char>()) {
         let text = format!("x{s}{c}");

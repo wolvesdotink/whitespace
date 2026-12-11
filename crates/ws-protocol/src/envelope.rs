@@ -40,8 +40,9 @@ pub const ENVELOPE_VERSION: u8 = 1;
 pub const ENVELOPE_HEADER_LEN: usize = 42;
 
 /// The signature parameter set of every storage structure, of every
-/// identity structure a device key signs, and of posts. Structures that an account root
-/// key signs use ML-DSA-87, see [`StructureType::signature_algorithm`].
+/// identity structure a device key signs, and of posts and their
+/// publication records. Structures that an account root key signs use
+/// ML-DSA-87, see [`StructureType::signature_algorithm`].
 pub const SIGNATURE_ALGORITHM: SignatureAlgorithm = SignatureAlgorithm::MlDsa65;
 
 /// `ws-crypto` tag byte of an ML-DSA-65 signature.
@@ -73,6 +74,9 @@ pub enum StructureType {
     SignOut,
     /// A post, signed by a creator device key. Code 32.
     Post,
+    /// A publication record of a post, signed by the hub media key. Code
+    /// 33.
+    Publication,
 }
 
 impl StructureType {
@@ -87,6 +91,7 @@ impl StructureType {
             Self::DeviceRevocation => 17,
             Self::SignOut => 18,
             Self::Post => 32,
+            Self::Publication => 33,
         }
     }
 
@@ -105,6 +110,7 @@ impl StructureType {
             }
             Self::SignOut => SigningContext::new(b"whitespace/identity/v1/sign-out"),
             Self::Post => SigningContext::new(b"whitespace/posts/v1/post"),
+            Self::Publication => SigningContext::new(b"whitespace/posts/v1/publication"),
         }
     }
 
@@ -121,7 +127,8 @@ impl StructureType {
             | Self::Derivation
             | Self::Lease
             | Self::SignOut
-            | Self::Post => SIGNATURE_ALGORITHM,
+            | Self::Post
+            | Self::Publication => SIGNATURE_ALGORITHM,
         }
     }
 }
@@ -145,8 +152,8 @@ pub(crate) trait Codec: Sized {
 
 /// A structure that travels in a signed envelope: [`Manifest`],
 /// [`UploadGrant`], [`Derivation`], [`Lease`], one of the identity structures
-/// [`DeviceCertificate`], [`DeviceRevocation`] and [`SignOut`], or a
-/// [`Post`]. Other crates cannot implement it.
+/// [`DeviceCertificate`], [`DeviceRevocation`] and [`SignOut`], a
+/// [`Post`] or a [`Publication`]. Other crates cannot implement it.
 ///
 /// The trait gives no access to the payload codec, so a generic function
 /// cannot read the contents of an envelope it has not verified:
@@ -167,6 +174,7 @@ pub(crate) trait Codec: Sized {
 /// [`DeviceRevocation`]: crate::identity::DeviceRevocation
 /// [`SignOut`]: crate::identity::SignOut
 /// [`Post`]: crate::post::Post
+/// [`Publication`]: crate::post::Publication
 pub trait Structure: private::Sealed {
     /// The structure type in the envelope header.
     const STRUCTURE_TYPE: StructureType;

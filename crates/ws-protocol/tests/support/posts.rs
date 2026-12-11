@@ -84,13 +84,32 @@ pub const MANIFESTS: [&str; 6] = [
     "future-image",
 ];
 
-/// The manifest `name`, signed deterministically by the key "creator".
+/// The key that signs the manifest `name`: a device key of the account
+/// the manifest names, "other-creator" for "other-account" and "creator"
+/// for every other one.
+pub fn manifest_signer(name: &str) -> &'static str {
+    match name {
+        "other-account" => "other-creator",
+        _ => "creator",
+    }
+}
+
+/// The account the key `name` acts for: "other-creator" for
+/// "other-account", every other device key for "account".
+pub fn key_account(name: &str) -> AccountId {
+    match name {
+        "other-creator" => other_account(),
+        _ => account(),
+    }
+}
+
+/// The manifest `name`, signed deterministically by its signer.
 pub fn signed_manifest(name: &str) -> SignedManifest {
     let payload = manifest_named(name).to_payload_bytes().unwrap();
     let bytes = super::EnvelopeSpec::new(
         ws_protocol::StructureType::MediaManifest,
         payload,
-        &key("creator"),
+        &key(manifest_signer(name)),
     )
     .build();
     SignedManifest::from_bytes(&bytes).unwrap()
@@ -99,7 +118,7 @@ pub fn signed_manifest(name: &str) -> SignedManifest {
 /// The manifest `name`, verified at now.
 pub fn verified_manifest(name: &str) -> VerifiedManifest {
     signed_manifest(name)
-        .verify(key("creator").verifying_key(), now())
+        .verify(key(manifest_signer(name)).verifying_key(), now())
         .unwrap()
 }
 

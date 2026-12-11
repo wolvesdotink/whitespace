@@ -15,18 +15,30 @@
 //!
 //! A post with media names its [`Manifest`](crate::Manifest) by manifest
 //! id. The manifest stays the storage protocol's structure, unchanged.
-//! [`SignedPost::verify`] checks the post and its binding to the manifest
-//! in one step, so no image reaches a viewer without both signatures.
+//! [`SignedPost::verify`] checks the post, verifies the manifest and
+//! checks the binding between them in one step, in the order of the
+//! specification, so no image reaches a viewer without both signatures.
+//!
+//! A post is published when the hub says so in a [`Publication`] record,
+//! signed by the hub media key. It names the post id and states when the
+//! hub first received the post and its manifest, which decides whether a
+//! post signed by a revoked key counts, and when it published the post.
+//! A viewer shows a post only with a verified record, through
+//! [`SignedPost::verify_published`].
 //!
 //! ```
 //! use ws_crypto::{SignatureAlgorithm, SigningKey};
-//! use ws_protocol::post::{AspectRatio, Block, ImageBlock, Post, SignedPost, TextBlock};
+//! use ws_protocol::post::{
+//!     AspectRatio, Block, DeviceKeyStanding, ImageBlock, ManifestInput, Post, Publication,
+//!     Receipts, SignedPost, SignedPublication, TextBlock,
+//! };
 //! use ws_protocol::{
 //!     AccountId, ContentId, Manifest, MediaType, ObjectEntry, ObjectRole, SignedManifest,
 //!     UnixTime,
 //! };
 //!
 //! let device_key = SigningKey::generate(SignatureAlgorithm::MlDsa65)?;
+//! let hub_media_key = SigningKey::generate(SignatureAlgorithm::MlDsa65)?;
 //! let account = AccountId::from_bytes([1; 16]);
 //! let now = UnixTime::from_secs(1_800_000_000);
 //! let photo = b"pretend these are image bytes";
@@ -46,14 +58,25 @@
 //! ];
 //! let post = Post::new(account, now, Some(manifest.content_id()), blocks)?.sign(&device_key)?;
 //!
-//! // A viewer verifies the manifest, then the post against it.
-//! let key = device_key.verifying_key();
-//! let manifest = SignedManifest::from_bytes(manifest.as_bytes())?.verify(key, now)?;
-//! let post = SignedPost::from_bytes(post.as_bytes())?.verify(key, &account, Some(&manifest), now)?;
-//! assert_eq!(post.contents().blocks().len(), 2);
+//! // The hub verifies both when it receives them, checks its publish
+//! // rules, publishes, and signs the publication record.
+//! let standing = DeviceKeyStanding::new(device_key.verifying_key(), account, None);
+//! let receipts = Receipts::new(now, Some((manifest.content_id(), now)));
+//! let media = ManifestInput::new(&manifest, standing);
+//! let (verified, verified_manifest) = post.verify(&standing, &account, &receipts, Some(&media), now)?;
+//! verified.contents().check_publishable(verified_manifest.as_ref().map(|m| m.contents()))?;
+//! let record = Publication::new(verified.id(), account, receipts, now)?.sign(&hub_media_key)?;
 //!
-//! // The hub also checks its publish rules.
-//! post.contents().check_publishable(Some(manifest.contents()))?;
+//! // A viewer verifies the record, then the post and its manifest.
+//! let record = SignedPublication::from_bytes(record.as_bytes())?
+//!     .verify(hub_media_key.verifying_key(), now)?;
+//! record.check_requested(None, Some(&account))?;
+//! let manifest = SignedManifest::from_bytes(manifest.as_bytes())?;
+//! let media = ManifestInput::new(&manifest, standing);
+//! let shown = SignedPost::from_bytes(post.as_bytes())?
+//!     .verify_published(&record, &standing, Some(&media), now)?;
+//! assert_eq!(shown.post().contents().blocks().len(), 2);
+//! assert_eq!(shown.publication().contents().published_at(), now);
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 //!
@@ -67,18 +90,44 @@
 //! }
 //! ```
 //!
-//! # What callers must still do
+//! # What this module verifies and what the caller supplies
 //!
-//! - Find the right key: a device key of the post's account, through the
-//!   key directory, and check the hub's receipt time against revocations.
-//! - Verify the manifest by the storage protocol before the post, and
-//!   show only the originals that image blocks name.
-//! - On the hub, run [`Post::check_publishable`], and check that each
-//!   image's pixel size has its block's aspect ratio with
-//!   [`AspectRatio::matches`].
+//! The caller supplies what needs the key directory, the network or
+//! state:
+//!
+//! - the hub media key, current or earlier and not revoked, for the
+//!   publication record;
+//! - a [`DeviceKeyStanding`] for the signer key id of the post envelope
+//!   and one for the manifest envelope: the key, the account it acts for
+//!   and when the hub recorded its revocation, from a directory answer
+//!   that is within the directory's freshness bound;
+//! - the manifest envelope the post names, fetched from the hub;
+//! - the post id or account it asked the hub for;
+//! - a current time from its [`TimeFloor`](crate::TimeFloor).
+//!
+//! This module checks everything else, in the order of section 11 of
+//! the specification: the record's signature and times, its binding to
+//! the post id, the requested post and account, the post signer's
+//! account and revocation against the record's receipt time, the post's
+//! signature and fields, the manifest's signature, signer, revocation and
+//! binding, and each image block's original.
+//!
+//! What callers must still do:
+//!
+//! - Refuse a post when they have no record for it, or when their
+//!   knowledge of revocations is older than the directory's freshness
+//!   bound.
+//! - Show only the originals that image blocks name, apply the display
+//!   and delisting rules of the storage protocol, and verify each
+//!   derivation against [`PublishedPost::manifest`].
+//! - On the hub, run [`Post::check_publishable`], check that each image's
+//!   pixel size has its block's aspect ratio with
+//!   [`AspectRatio::matches`], and sign a [`Publication`] only for a post
+//!   its account asked to publish in a signed request.
 
 mod block;
 mod payload;
+mod publication;
 mod publish;
 mod text;
 
@@ -86,6 +135,12 @@ pub use block::{
     AspectRatio, Block, IMAGE_BLOCK, ImageBlock, TEXT_BLOCK, TextBlock, UnsupportedBlock,
     VIDEO_BLOCK,
 };
-pub use payload::{LanguageTag, POST_VERSION, Post, SignedPost, VerifiedPost};
+pub use payload::{
+    DeviceKeyStanding, LanguageTag, ManifestInput, POST_VERSION, Post, PublishedPost, SignedPost,
+    VerifiedPost,
+};
+pub use publication::{
+    PUBLICATION_VERSION, Publication, Receipts, SignedPublication, VerifiedPublication,
+};
 pub use publish::{PublishCode, PublishError};
 pub use text::is_refused_code_point;
