@@ -249,3 +249,28 @@ async fn record_removal_handles_a_pending_record_first(pool: PgPool) {
     assert!(f.files().objects.is_empty());
     assert_eq!(code(f.read(ContentId::of(&bytes)).await), "not_found");
 }
+
+#[sqlx::test(migrations = false)]
+async fn a_completed_record_of_a_delisted_content_id_is_discarded_on_restart(pool: PgPool) {
+    let mut f = Hooked::new(pool).await;
+    let bytes = object(16, 3000);
+    let id = ContentId::of(&bytes);
+    let grant = f.grant(&bytes);
+    crash_upload(&f, HookPoint::Completed, &grant, &bytes).await;
+    // Delisted while the provider was down, before step 2 ran.
+    f.provider.delist(id).await.unwrap();
+
+    let report = f.restart_and_recover().await;
+    assert_eq!(report.records_discarded, 1);
+    assert_eq!(report.records_attached, 0);
+    assert_eq!(f.record_state(&grant).await.as_deref(), Some("completed"));
+    assert_eq!(f.retain_until(id).await, None);
+    assert_eq!(code(f.read(id).await), "not_found");
+    assert_eq!(
+        f.files(),
+        Files {
+            objects: vec![],
+            staging: vec![]
+        }
+    );
+}

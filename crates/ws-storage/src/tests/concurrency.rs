@@ -296,3 +296,70 @@ async fn a_read_that_opened_before_a_deletion_stops(pool: PgPool) {
     f.provider.sweep().await.unwrap();
     assert_eq!(code(download.next_chunk().await), "not_found");
 }
+
+#[sqlx::test(migrations = false)]
+async fn step_two_that_waits_for_a_delisting_attaches_nothing(pool: PgPool) {
+    let f = Hooked::new(pool).await;
+    let bytes = object(30, 3000);
+    let id = ContentId::of(&bytes);
+    let grant = f.grant(&bytes);
+    // The upload passed the delist check before the first byte and step 1.
+    let completed = Pause::install(&f.hooks, HookPoint::Completed, 1);
+    let p = f.provider.clone();
+    let up = tokio::spawn(async move { upload(&p, &grant, &bytes).await });
+    completed.reached(1).await;
+
+    // A delisting takes the content id lock.
+    let locked = Pause::install(&f.hooks, HookPoint::DelistLocked, 1);
+    let p = f.provider.clone();
+    let delist = tokio::spawn(async move { p.delist(id).await });
+    locked.reached(1).await;
+    // Step 2 waits for that lock.
+    completed.release(1);
+    lock_waiters(&f.pool, 1).await;
+    locked.release(1);
+    join(delist).await.unwrap();
+
+    assert_eq!(refusal(join(up).await), Refusal::Delisted);
+    assert_eq!(code(f.read(id).await), "not_found");
+    assert_eq!(f.retain_until(id).await, None);
+    assert_eq!(
+        f.sql_count(
+            "SELECT count(*) FROM storage.grant_records WHERE state = 'completed' AND NOT pending"
+        )
+        .await,
+        1
+    );
+    f.provider.sweep().await.unwrap();
+    assert_eq!(
+        f.files(),
+        Files {
+            objects: vec![],
+            staging: vec![]
+        }
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_delisting_that_waits_for_step_two_detaches_what_it_attached(pool: PgPool) {
+    let f = Hooked::new(pool).await;
+    let bytes = object(31, 3000);
+    let id = ContentId::of(&bytes);
+    let grant = f.grant(&bytes);
+    let locked = Pause::install(&f.hooks, HookPoint::ServableLocked, 1);
+    let p = f.provider.clone();
+    let up = tokio::spawn(async move { upload(&p, &grant, &bytes).await });
+    locked.reached(1).await;
+
+    let p = f.provider.clone();
+    let delist = tokio::spawn(async move { p.delist(id).await });
+    lock_waiters(&f.pool, 1).await;
+    locked.release(1);
+    // Step 2 came first and succeeds. The delisting then detaches it.
+    assert!(join(up).await.unwrap().attached);
+    join(delist).await.unwrap();
+
+    assert_eq!(code(f.read(id).await), "not_found");
+    assert_eq!(f.retain_until(id).await, None);
+    assert!(f.files().objects.is_empty());
+}
