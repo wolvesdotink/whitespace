@@ -85,7 +85,8 @@ pub fn signed_handler_saw(body: &[u8]) -> bool {
         .any(|seen| seen == body)
 }
 
-/// Echoes the verified caller and the body the signature covers.
+/// Echoes the verified caller, the body the signature covers and the query
+/// pairs it covers, each name and value in hex.
 #[utoipa::path(
     post,
     path = "/signed",
@@ -98,10 +99,17 @@ async fn signed(signed: SignedRequest) -> Json<serde_json::Value> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .push(signed.body().to_vec());
     let caller = signed.caller();
+    let hex = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let query: Vec<[String; 2]> = signed
+        .query_pairs()
+        .iter()
+        .map(|(name, value)| [hex(name), hex(value)])
+        .collect();
     Json(serde_json::json!({
         "account": format!("{:?}", caller.account()),
         "key_id": format!("{:?}", caller.key_id()),
         "body": String::from_utf8_lossy(signed.body()),
+        "query": query,
     }))
 }
 

@@ -87,17 +87,24 @@ async fn setup(pool: PgPool, limits: Limits) -> Setup {
     let certificate = DeviceCertificate::new(account, device.verifying_key(), now())
         .and_then(|c| c.sign(&root))
         .unwrap_or_else(|err| panic!("{err}"));
+    // The new device signs its own enrolment.
+    let body = json!({
+        "account": text,
+        "certificate": URL_SAFE_NO_PAD.encode(certificate.as_bytes()),
+    })
+    .to_string();
+    let signature = RequestSignature::sign(
+        &device,
+        account,
+        &audience,
+        &HttpRequest::new("POST", "/identity/accounts", "", body.as_bytes()),
+        now(),
+    )
+    .unwrap_or_else(|err| panic!("{err}"))
+    .to_header_value();
     let reply = send(
         &setup_app,
-        post(
-            "/identity/accounts",
-            json!({
-                "account": text,
-                "certificate": URL_SAFE_NO_PAD.encode(certificate.as_bytes()),
-            })
-            .to_string(),
-            None,
-        ),
+        post("/identity/accounts", body, Some(&signature)),
     )
     .await;
     assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
@@ -144,8 +151,132 @@ async fn a_signed_request_reaches_the_handler_with_the_verified_body(pool: PgPoo
             "account": format!("{:?}", setup.account),
             "key_id": format!("{:?}", KeyId::of(setup.device.verifying_key())),
             "body": r#"{"text": "hello"}"#,
+            "query": [["61", "31"], ["62", "32"]],
         })
     );
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_handler_gets_the_query_pairs_that_were_signed(pool: PgPool) {
+    let setup = setup(pool, Limits::default()).await;
+    // Two names that are not UTF-8. A lossy decoder would read both as
+    // U+FFFD and merge them, so the order of the pairs would matter to the
+    // handler, although the signature ignores it.
+    let signature = setup.sign("/probe/signed", "b=2&%FF=x&a=1&%FE=y&a=0", b"");
+    let reply = send(
+        &setup.app,
+        post(
+            "/probe/signed?a=1&b=2&a=0&%fe=y&%ff=x",
+            Body::empty(),
+            Some(&signature),
+        ),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.body);
+    assert_eq!(
+        reply.json()["query"],
+        json!([
+            ["61", "31"],
+            ["61", "30"],
+            ["62", "32"],
+            ["fe", "79"],
+            ["ff", "78"]
+        ])
+    );
+}
+
+/// Serves `app` on a local port and returns the port.
+async fn serve(app: axum::Router) -> u16 {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let port = listener
+        .local_addr()
+        .unwrap_or_else(|err| panic!("{err}"))
+        .port();
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    port
+}
+
+/// Sends a POST with `target` as the raw request target and returns the
+/// status code and the body of the response.
+async fn raw_post(port: u16, target: &str, signature: &str, body: &[u8]) -> (u16, String) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let head = format!(
+        "POST {target} HTTP/1.1\r\nhost: 127.0.0.1:{port}\r\nwhitespace-signature: {signature}\r\n\
+         content-length: {}\r\nconnection: close\r\n\r\n",
+        body.len()
+    );
+    stream
+        .write_all(head.as_bytes())
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    stream
+        .write_all(body)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let mut response = Vec::new();
+    stream
+        .read_to_end(&mut response)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let response = String::from_utf8_lossy(&response).into_owned();
+    let status = response
+        .get(9..12)
+        .and_then(|code| code.parse().ok())
+        .unwrap_or_else(|| panic!("no status line: {response}"));
+    let body = response
+        .split_once("\r\n\r\n")
+        .map(|(_, body)| body.to_owned())
+        .unwrap_or_default();
+    (status, body)
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_absolute_form_request_target_is_refused(pool: PgPool) {
+    let setup = setup(pool, Limits::default()).await;
+    let port = serve(setup.app.clone()).await;
+    let body = br#"{"form": "absolute"}"#;
+
+    // Signed over the path alone, sent with a scheme and an authority in
+    // front of it. The server routes it by its path, but section 10.3 says
+    // the path is the request target as sent, and this one does not start
+    // with a slash.
+    let signature = setup.sign("/probe/signed", "", body);
+    let target = format!("http://127.0.0.1:{port}/probe/signed");
+    let (status, problem) = raw_post(port, &target, &signature, body).await;
+    assert_eq!(status, 400, "{problem}");
+    assert!(problem.contains(r#""code":"malformed""#), "{problem}");
+    assert!(!signed_handler_saw(body));
+
+    // The same request in origin form goes through.
+    let signature = setup.sign("/probe/signed", "", body);
+    let (status, reply) = raw_post(port, "/probe/signed", &signature, body).await;
+    assert_eq!(status, 200, "{reply}");
+    assert!(signed_handler_saw(body));
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_fragment_never_reaches_the_verifier_or_the_handler(pool: PgPool) {
+    let setup = setup(pool, Limits::default()).await;
+    let port = serve(setup.app.clone()).await;
+
+    // The HTTP parser drops the fragment. What remains is what the server
+    // verifies and what the handler reads, so a fragment cannot add a pair.
+    let signature = setup.sign("/probe/signed", "a=1", b"");
+    let (status, reply) = raw_post(port, "/probe/signed?a=1#&b=2", &signature, b"").await;
+    assert_eq!(status, 200, "{reply}");
+    assert!(reply.contains(r#""query":[["61","31"]]"#), "{reply}");
+
+    // A signature over the query with the fragment's pair does not verify,
+    // because the server never sees that pair.
+    let signature = setup.sign("/probe/signed", "a=1&b=2", b"");
+    let (status, problem) = raw_post(port, "/probe/signed?a=1#&b=2", &signature, b"").await;
+    assert_eq!(status, 401, "{problem}");
+    assert!(problem.contains(r#""code":"bad_signature""#), "{problem}");
 }
 
 #[sqlx::test(migrations = false)]
