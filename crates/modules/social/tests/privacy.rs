@@ -167,20 +167,27 @@ async fn script(
                 .unwrap_or_else(|| panic!("the privacy script does not call {method} {template}"));
             for path in paths {
                 let reply = site.call(&method.to_uppercase(), &path, caller).await;
-                if let Some(cursor) = reply.next_cursor() {
-                    let next = format!(
+                let next = reply.next_cursor().map(|cursor| {
+                    format!(
                         "{}?limit=1&cursor={cursor}",
                         path.split('?').next().unwrap_or_default()
-                    );
+                    )
+                });
+                let mut answered = vec![(path, reply)];
+                // Only a list read with `GET` gives a cursor.
+                if let Some(next) = next {
                     let reply = site.call("GET", &next, caller).await;
-                    out.push((format!("GET {next}"), reply));
+                    answered.push((next, reply));
                 }
-                out.push((format!("{method} {path}"), reply));
-                if method == "get" {
-                    // The same handler answers, and axum keeps the status
-                    // and the headers, the length of the body included.
-                    let reply = site.call("HEAD", &path, caller).await;
-                    out.push((format!("head {path}"), reply));
+                for (path, reply) in answered {
+                    out.push((format!("{method} {path}"), reply));
+                    if method == "get" {
+                        // The same handler answers, and axum keeps the
+                        // status and the headers, the length of the body
+                        // included.
+                        let reply = site.call("HEAD", &path, caller).await;
+                        out.push((format!("head {path}"), reply));
+                    }
                 }
             }
         }
@@ -365,7 +372,14 @@ async fn no_answer_tells_moss_or_a_stranger_anything_about_quills_graph(pool: Pg
         );
         heads += 1;
     }
-    assert!(heads >= 2 * (7 + 6 + 6 + 1), "{heads}");
+    // Every path of the script, and the page that a cursor leads to.
+    assert!(heads > 2 * (7 + 6 + 6 + 1), "{heads}");
+    assert!(
+        one.0
+            .iter()
+            .any(|(request, _)| request.starts_with("head /social/followers?limit=1&cursor=")),
+        "no HEAD of a page that a cursor leads to"
+    );
     // Moss's writes went through in both worlds, quill's follow limit
     // aside: moss followed quill, and removed quill as a follower.
     let follow = one
