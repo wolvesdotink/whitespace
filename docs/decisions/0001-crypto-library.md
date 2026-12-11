@@ -1,0 +1,63 @@
+# 0001: Library for ML-KEM and ML-DSA
+
+Status: accepted, 2026-12-11. Applies to `crates/ws-crypto`.
+
+## Decision
+
+We use libcrux (`libcrux-ml-kem` and `libcrux-ml-dsa`, both 0.0.13) for ML-KEM and ML-DSA. It is the only candidate that met every hard criterion without changes. It is also pre-release and unaudited, and its ML-DSA code does not wipe secrets. `ws-crypto` hides it behind its own types, so a swap touches one crate.
+
+XChaCha20-Poly1305 comes from RustCrypto `chacha20poly1305` 0.11.0 and BLAKE3 from `blake3` 1.8.9 with its `pure` feature. Neither was part of this comparison.
+
+## Criteria
+
+1. Builds on a machine without cmake or clang.
+2. `cargo check --target` passes for `wasm32-unknown-unknown`, `aarch64-linux-android` and `aarch64-apple-ios` with no C cross-compiler.
+3. Implements final FIPS 203 and FIPS 204 and passes the NIST ACVP vectors.
+4. Key generation from a seed, ML-DSA signing with a context string, hedged signing, ML-KEM-768 and -1024, ML-DSA-65 and -87.
+5. Assurance: audits, formal verification, constant-time claims, release maturity, maintenance.
+6. Licence compatible with AGPL-3.0 and already allowed in `deny.toml`.
+
+## Comparison
+
+| | libcrux 0.0.13 | RustCrypto `ml-kem` 0.3.7, `ml-dsa` 0.1.3 | `aws-lc-rs` 1.19.0 |
+|---|---|---|---|
+| 1. Native build, no cmake or clang | yes (M) | yes (M) | yes, `aws-lc-sys` builds with gcc (M) |
+| 2. wasm32 / Android / iOS check | 3 of 3 (M) | 3 of 3 with default features off. The default `getrandom` feature fails on wasm32 (M) | 0 of 3. The build script needs `clang`, `aarch64-linux-android-clang` or `xcrun` (M) |
+| 3. FIPS 203/204 final, ACVP | yes. Passes our vendored ACVP subset on x86_64, with AVX2 and with the portable path forced (M) | FIPS 203/204 per README, ACVP not run here (R) | FIPS 203/204 per docs, ACVP not run here (R) |
+| 4. API | all items (M, from source) | all items (M, from source) | no ML-DSA context parameter, no ML-KEM seed constructor (M, from source) |
+| 5. Assurance | hax/F* proofs for portable and AVX2 arithmetic, NTT and serialization. NEON not covered. No audit. Constant time is "best effort". No wiping in ML-DSA. Pre-0.1, releases every few weeks (R) | README: "never been independently audited". Stable 0.x releases (R) | Wraps AWS-LC, a C library with FIPS-validated builds. Stable 1.x (R) |
+| 6. Licence | Apache-2.0 | Apache-2.0 OR MIT | ISC AND (Apache-2.0 OR ISC) |
+
+M: measured in this repository on 2026-12-11. R: read in upstream docs, source or advisories, not checked here.
+
+## What we measured
+
+- Spike crates depending on each candidate, built natively and checked for the three targets with the pinned toolchain 1.100.1.
+- The libcrux and RustCrypto public APIs in the crate sources of the versions above. For aws-lc-rs: `PqdsaKeyPair::sign(msg, sig)` takes no context, and `kem::DecapsulationKey::new` takes the expanded key.
+- `ws-crypto` passes the ACVP keyGen, encapDecap, sigGen and sigVer subsets for every parameter set it exposes, including invalid ciphertexts and failing signatures. We ran them once with libcrux's runtime choice of AVX2 and once with `LIBCRUX_DISABLE_SIMD256=1`.
+- `grep` finds no zeroize call in `libcrux-ml-dsa` 0.0.13. `ws-crypto` wipes the expanded signing key it holds, but not the intermediate values inside libcrux.
+
+## What we read
+
+- Advisories against libcrux this year. GHSA-2cgv-28vr-rv6j: wrong results on some aarch64 CPUs from `libcrux-intrinsics`, fixed. GHSA-fhvh-vw7h-9xf3: the AVX2 ML-DSA verifier mishandled a hint edge case, fixed. RUSTSEC-2026-0126: an informational AVX2 reduction issue. The paper "Verification Theatre" (eprint 2026/192) reports bugs that the proofs did not catch, two of them in ML-DSA.
+- Against RustCrypto `ml-dsa`: RUSTSEC-2025-0144, a timing side channel in signing, and CVE-2026-24850, accepted repeated hint indices. Both are fixed in current releases.
+- `cargo deny check` reports no open advisory for any version we use.
+
+## Why libcrux
+
+aws-lc-rs fails criteria 2 and 4. RustCrypto passes everything except the audit part of criterion 5, which libcrux also misses. Between the two, libcrux carries machine-checked proofs for most of its arithmetic, ships SIMD code for both server and phone CPUs, and releases often: 0.0.11, 0.0.12 and 0.0.13 came out between October and December. RustCrypto has a shorter list of advisories this year and a stable version number. This was a close call. RustCrypto is the fallback.
+
+## Gaps we accept
+
+- No independent audit. Pre-0.1 version numbers. Any release may change the API.
+- ML-DSA does not wipe secret intermediate values.
+- The proofs do not cover the NEON code that phones run, and the ACVP tests have not yet run on aarch64 or wasm. `docs/PLAN.md` asks for vectors on every target. That needs an emulator or device runner in CI.
+- Constant-time behaviour is not verified on compiled code.
+
+## Revisit when
+
+- An advisory hits libcrux ML-KEM or ML-DSA that a patch release does not fix, or a fix comes without an advisory.
+- The ACVP vectors fail on an iOS, Android or wasm build.
+- RustCrypto `ml-kem` and `ml-dsa` get an independent audit.
+- aws-lc-rs adds an ML-DSA context parameter and ML-KEM seed keys, and our CI can cross-compile C.
+- libcrux reaches 0.1 or changes the API we use.
