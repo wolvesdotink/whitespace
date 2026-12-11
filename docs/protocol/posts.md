@@ -1,0 +1,782 @@
+# Whitespace posts protocol, version 1
+
+Status: draft, 2026-12-12. The reference implementation is the `post` module of `crates/ws-protocol`.
+
+This document defines what a post is on the wire: what the creator signs, how it is encoded, how a viewer verifies it together with its media, and what the hub checks before it publishes it. It is written so that anyone can build a composer, a viewer or a hub from this text alone, under any licence, without our code.
+
+It does not cover the HTTP API that moves posts between the app and the hub, feeds, comments, likes or stories. Stories get their own document, see section 14. The storage protocol, `docs/protocol/storage.md`, defines the media manifest that a post names, and the identity protocol, `docs/protocol/identity.md`, defines which device keys act for an account. This document reuses their conventions, envelope and error codes, and refers to their sections as "storage section N" and "identity section N".
+
+## Contents
+
+1. Conventions
+2. Overview
+3. Roles and trust
+4. Threats
+5. Identity of a post
+6. Encoding and signatures
+7. Post
+8. Blocks
+9. Text
+10. Media
+11. Verifying a post
+12. Publishing
+13. The paid-partnership label
+14. Stories
+15. Revocation and time
+16. Limits
+17. Versioning and extension
+18. Error codes
+19. Test vectors
+20. Open questions
+
+## 1. Conventions
+
+The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY have the meanings of storage section 1, and so do the other conventions there: unsigned big-endian integers, `bytes[n]`, lowercase hex, BLAKE3 with 256-bit output, and ML-DSA in pure mode with a context string. ASCII means the bytes of the given characters, with no terminator, as in identity section 1.
+
+Also:
+
+- UTF-8 is the encoding of RFC 3629. Valid UTF-8 has no overlong forms, no encoded surrogates and no code point above U+10FFFF.
+- A grapheme cluster is an extended grapheme cluster of Unicode Standard Annex 29.
+- NFC is Normalization Form C of Unicode Standard Annex 15.
+- The viewer is the app that shows a post. The composer is the part of the creator's app that makes and signs one.
+
+## 2. Overview
+
+A post is an ordered list of typed blocks. Version 1 has two block types: text and image. The creator's device key signs the whole list in one envelope, together with the account, a creation time, the language of the text, the paid-partnership label, and the id of the media manifest when the post has images.
+
+A post with images is made in these steps.
+
+1. The composer crops each photo to one of the fixed aspect ratios, uploads it, and the hub checks and scans it, as storage section 2 describes.
+2. The composer signs a media manifest that lists the photos as originals (storage section 8).
+3. The composer signs the post. Each image block names one original of the manifest by content id. The post names the manifest by its manifest id.
+4. The app sends both to the hub. The hub verifies both, runs the publish gate of storage section 8 for the manifest, checks the rules of section 12, and publishes the post.
+5. A viewer gets the post, the manifest and the derivations from the hub. It verifies the manifest by storage section 8, then the post against it by section 11, and shows each image only through its block.
+
+A post with text only has no manifest. The composer signs it, the hub checks and publishes it, and a viewer verifies it by section 11.
+
+The signature binds the post and its media in one direction: the post names the manifest, and the manifest stays as the storage protocol defines it. Neither the hub nor a storage provider can change a block, reorder blocks, swap an image or attach another manifest without breaking a signature.
+
+## 3. Roles and trust
+
+The roles are those of storage section 3 and identity section 3. What each is trusted for, as far as posts go:
+
+### Creator
+
+The account that publishes the post, through one of its device keys. A creator is trusted for one thing: the choice of the post's blocks, their order, its language, its label and its media. A post signed by a device key of an account means that the holder of that key chose exactly that post for that account.
+
+### Hub
+
+The central server. It stores posts, checks them before it publishes them, orders feeds, and can delist or delete any post. It is trusted for:
+
+- availability: which posts it serves and to whom;
+- the order of feeds, by the published rules of the plan;
+- its receipt and publication times, which decide revocation (section 15) and the order of feeds;
+- derived media and display hints, as storage section 9 and section 10.4 say;
+- recording deletions and delistings, and acting on them.
+
+The hub is not trusted to change what a creator signed, to attribute a post to another account, or to add media to a post.
+
+### Storage provider
+
+Holds and serves the media. It never sees a post. It is untrusted for integrity, as storage section 3 says.
+
+### Viewer
+
+Trusts its own app and the key directory, and checks everything else.
+
+## 4. Threats
+
+This section states what each kind of attacker can and cannot do when every party follows this document. Where the protection rests on the key directory, it says so.
+
+### A malicious hub
+
+It cannot:
+
+- change a block, the order of blocks, the language, the label, the account or the creation time of a post. The device key signs all of them.
+- show a post as another account's. The account is signed, and a viewer checks that the signing key is a device key of that account (section 11), through the directory.
+- attach other media to a post. The post names its manifest by manifest id, the content id of the exact manifest envelope (section 10).
+- reuse a creator's manifest under another post. Only a post signed by a device key of the same account can name it, and a post of another account that names it fails with `wrong_account`.
+- splice blocks from one post into another. Each post is one signature over all its blocks.
+- hide the paid-partnership label from a viewer that follows this document. The viewer reads the label from the signed post (section 13).
+- show an original of the manifest that no block names, to a viewer that follows this document (section 10.3).
+
+It can:
+
+- withhold, delay, delist or delete any post, and order feeds against the published rules. Viewers cannot check the order of a feed.
+- serve a post the creator deleted, or one it delisted, again. This protocol has no signed deletion (section 5.3). A viewer cannot tell a deleted post from one that exists.
+- claim a later or earlier receipt or publication time than the true one. The publication time decides the place of a post in feeds. The receipt time decides whether a post signed by a revoked key still counts (section 15).
+- publish a post the creator signed but did not ask to publish, for example a draft sent for a brand's approval. The signature shows what the creator signed, not when or whether they wanted it public.
+- show misleading display hints, such as a wrong blurhash or dominant colour, until the viewer has the verified image (section 10.4). It can sign derivations that do not show the original faithfully, as storage section 4 says.
+- show a brand name next to the label that the creator did not intend, because the brand name is hub data (section 13).
+- impersonate a creator if it can add a device key to that creator's account in the directory. Storage section 12 lists what the directory must do to prevent this.
+
+### A malicious storage provider
+
+It holds media only. Everything storage section 4 says holds. It cannot change a post, which never passes through it, and every image a viewer shows is checked against the content id its block names.
+
+### A compromised device key
+
+Whoever holds a stolen device key can sign posts for the account until the hub records a revocation of the key (identity section 9). They cannot:
+
+- make their posts count after the revocation. The hub refuses a post it receives at or after the revocation time R, and posts count only if the hub received them before R (section 15).
+- make a post count by dating it back. The creation time is the signer's claim. What decides is the hub's receipt time.
+- change or delete posts the owner signed with another key. Version 1 has no edits and no signed deletion.
+
+They can delete posts through the hub's API with the stolen key, until the revocation, if the hub's API lets any device of the account delete posts. That is a matter for the HTTP API document.
+
+### A network attacker
+
+It cannot change a post or its manifest without detection, and cannot forge either. It can block, delay or replay them, as for any signed structure. A replayed post is the post the creator signed.
+
+### What this design does not protect
+
+- Freshness. A replayed or re-served post verifies forever. Deletion and delisting are enforced by the hub, not by cryptography.
+- The order of feeds, and the times the hub reports.
+- Faithful derived media and honest display hints.
+- Creator authenticity against a hub that controls the directory without the safeguards of storage section 12.
+- Confidentiality. Posts are public in this version.
+
+## 5. Identity of a post
+
+### 5.1 Decision: the post id is the content id of the envelope
+
+The post id is the content id (storage section 5.1) of the whole post envelope, signature included. Comments, likes, collaboration records and links name a post by this id.
+
+Why:
+
+- The id names exact bytes. Whoever holds a post and an id can check that they belong together, without the hub.
+- It matches the manifest id of storage section 8, and the same code computes both.
+- The hub cannot mint a second id for a post. Signing the same post twice gives two envelopes with two ids, because hedged signatures differ, but only the holder of the device key can sign. ML-DSA is designed to be strongly unforgeable, so nobody else can turn one valid signature into another for the same message.
+
+Cost: a post id is 33 bytes, 66 characters in text form. The hub MAY give a post a shorter alias for links, as long as it resolves to one post id and never to another one later.
+
+Rejected alternatives:
+
+- An id the hub assigns. The hub could point an id at another post, and every reference to a post would rest on the hub's records. Making the id safe would mean signing it, so the creator would need the id before signing, and the hub would have to hand ids out first, as it does for accounts (identity section 5).
+- The hash of the signed part without the signature. It would give one id for every signature of the same post. Then the id would not name one byte string, and the hub could store one envelope and serve another under the same id. The storage protocol names manifests by the whole envelope, and posts follow it.
+
+### 5.2 Decision: version 1 has no edits
+
+A post never changes. "The same post" means the same post id, so the same bytes. To change a post, the creator deletes it and publishes a new one, which gets a new id.
+
+Why:
+
+- Comments, likes and a brand's approval refer to what a post said. With edits, a comment could end up under text it never answered, and a brand could see its approved post change after payment.
+- An edit needs rules this version does not have yet: which key may sign it, what happens to a post edited by a key that is later revoked, and how a viewer learns of the latest version without trusting the hub to serve it.
+
+How a later version adds edits: a post of the same account that names the post id it replaces, in a new field, with a critical extension or a new payload version so that an older viewer never shows the new post as unrelated to the old one. A viewer can then check the chain of versions. The hub decides which version it serves, as it decides availability now.
+
+Rejected alternative: edits that the hub applies to its own copy, outside the signature. Then the signature would no longer say what the post says.
+
+### 5.3 Decision: deletion is a signed request to the hub, not a signed statement
+
+The hub deletes a post when a device of the account asks for it in a signed request (identity section 10) that names the post id. The request proves to the hub who asked. It is not a statement other parties can check, and the hub does not pass it on. Version 1 defines no deletion structure.
+
+A deletion statement that viewers and caches could verify would need:
+
+- a structure type and context of its own. Type code 33 and the context `whitespace/posts/v1/post-deletion` are reserved for it (section 6.2);
+- the account, the post id and a signed-at time, signed by a device key of the account;
+- the receipt time rule of section 15, so that a thief cannot date a deletion back;
+- a rule for who may delete: any device key of the account, or only the root key. A stolen device key that may delete could wipe the account's posts, and a deletion cannot be undone the way a revocation is followed by a new certificate.
+
+That last question has no good answer yet, see section 20. The media of a deleted post is a matter of storage section 20, question 4: its manifest has no expiry time, and version 1 of the storage protocol cannot end its leases early.
+
+## 6. Encoding and signatures
+
+### 6.1 Decision: a post is its own envelope structure, signed by a device key
+
+A post travels in the envelope of storage section 6.2, as structure type 32, signed by a device key of the creator's account. A device key, not the root key, because the root key signs only certificates and revocations (identity section 6), and a post is made on the device the creator holds.
+
+Why its own type and not part of the manifest:
+
+- A post without media has no manifest.
+- The manifest is a storage structure that the hub, providers and leases already handle, and storage protocol version 1 is fixed. A post field inside the manifest would change what every storage verifier reads.
+- A viewer that asks for a post refuses every other type with `wrong_structure_type`, so a manifest never passes as a post, and the reverse.
+
+Rejected alternatives: the hub signs the post on the creator's behalf, which would let the hub write posts; a JSON body without a signature, which the plan rules out ("Creators sign their posts and media manifests").
+
+### 6.2 Structure types and context strings
+
+| Type code | Structure | Signer | Parameter set | Context string (ASCII) |
+|---|---|---|---|---|
+| 32 | post | device key | ML-DSA-65 | `whitespace/posts/v1/post` |
+| 33 | reserved: post deletion | device key | ML-DSA-65 | `whitespace/posts/v1/post-deletion` |
+| 34 | reserved: story | device key | ML-DSA-65 | `whitespace/posts/v1/story` |
+
+Codes 32 to 47 are for this document. Version 1 defines code 32 and reserves 33 and 34. No other protocol may use a context string that starts with `whitespace/posts/`. Storage section 6.5 and identity section 7.3 list the other codes.
+
+The signed message, the parsing of the envelope and the order of its checks are those of storage section 6.2. The verifier knows that it expects type 32 from what it does, never from the message. Signers SHOULD sign in the hedged mode of FIPS 204, and verifiers MUST accept both modes (storage section 6.3).
+
+A device key now signs five kinds of message: manifests, posts, sign-outs, requests, and later messaging key certificates. Each has its own context, and each envelope type its own type code, so no signature of one kind verifies as another.
+
+### 6.3 Payload rules
+
+Payloads follow the rules of storage section 6.6: fields in the order of the tables, `malformed` for running out of bytes, an extension list at the end, and `malformed` for bytes after it. The extension list of the post itself is the strict one of storage section 6.6: an unknown critical extension refuses the post. Blocks use a variant, section 8.2.
+
+## 7. Post
+
+Structure type 32, signed by a device key of the account.
+
+| Field | Type | Rule |
+|---|---|---|
+| version | `u8` | 1 |
+| account | `bytes[16]` | the creator's account id |
+| created at | `u64` | seconds since the Unix epoch, creator's clock |
+| language length | `u8` | 0 to 35; 0 means no language |
+| language | `bytes[language length]` | a language tag, section 9.4 |
+| paid partnership | `u8` | 0 without the label, 1 with it, section 13 |
+| manifest flag | `u8` | 0 for a post without media, 1 with |
+| manifest | `bytes[33]`, only if the flag is 1 | the manifest id of the post's media manifest, a content id |
+| block count | `u8` | 1 to 32 |
+| blocks | see section 8 | `block count` blocks, in order |
+| extensions | extension list | storage section 6.6 |
+
+Parsing, in this order:
+
+1. Version other than 1: `unknown_version`.
+2. Language length above 35: `over_limit`.
+3. A language that breaks the rule of section 9.4: `malformed`.
+4. Paid partnership other than 0 or 1: `malformed`.
+5. Manifest flag other than 0 or 1: `malformed`.
+6. A manifest id with an algorithm byte other than `0x01`: `unsupported_algorithm`.
+7. Block count 0: `malformed`.
+8. Block count above 32: `over_limit`.
+9. Each block by section 8. After each block, if it is an image block this version shows (section 8.4): `malformed` if the manifest flag is 0, and `malformed` if an earlier image block names the same original.
+10. The extension list, then no trailing bytes.
+
+A post with a manifest and no image block is valid here, because a block this version does not know may show the manifest's media. The hub refuses such a post if no block uses the media (section 12).
+
+The whole payload, blocks included, fits the envelope's limit of 524288 bytes (storage section 14). That is the limit of bytes per post.
+
+What a viewer may conclude from a valid post: the holder of that device key published exactly these blocks in this order, for this account, with the media of exactly this manifest, in this language, with or without the label, and claims to have done so at the creation time by its clock. Nothing about when the hub received it, how it ranks, or whether it still exists.
+
+A post carries no counts, no reference to likes, comments, views or followers, and nothing about engagement. It carries no styling either: no font, size, colour or layout. The viewer lays out each block from its type and content alone, for example a short text in display type and a long one as an article card. A later version MUST NOT add a field that holds engagement or styling.
+
+## 8. Blocks
+
+### 8.1 Decision: every block carries its type and length
+
+Each block starts with a type code and the length of its body. A reader that does not know the type skips the body and keeps it. The signature covers the block like every other byte, so an older viewer still verifies a post it cannot fully show.
+
+Layout of a block:
+
+| Field | Type | Rule |
+|---|---|---|
+| type | `u16` | not 0 |
+| length | `u32` | the length of the body in bytes |
+| body | `bytes[length]` | by type |
+
+Parsing, in this order:
+
+1. Type 0: `malformed`.
+2. Fewer than `length` bytes left in the payload: `malformed`.
+3. The body by its type: section 8.3 for text, 8.4 for image. A body of any other type is not read. The block is unsupported.
+
+Block types:
+
+| Code | Block | Defined in |
+|---|---|---|
+| 0 | invalid | |
+| 1 | text | section 8.3 |
+| 2 | image | section 8.4 |
+| 3 | reserved: video | a later revision, section 8.6 |
+
+Other codes are unassigned.
+
+Rejected alternatives:
+
+- A post version that names every block type it uses. An older viewer would refuse the whole post for one new block, which the plan rules out: "an unknown block type renders a neutral fallback card, so old app versions survive new content types".
+- Blocks without a length, one layout per type. A reader could not skip a type it does not know.
+
+### 8.2 Unknown values and the fallback card
+
+A block is unsupported when this version cannot show it:
+
+- its type is not 1 or 2;
+- it is a text or image block whose extension list holds an even, critical, type that this version does not know. Version 1 defines no block extension types, so that is every even type;
+- it is an image block with an aspect ratio code this version does not know.
+
+The body of a text or image block is still read by its layout, also when the block turns out to be unsupported. A body that breaks the layout makes the whole post `malformed`. The layout of a block type never changes. New values only take codes that were unknown before, and new fields only come as extensions, so a well-formed body stays well-formed for every later version.
+
+The extension list of a block is the one of storage section 6.6, with one difference: a critical type that the reader does not know does not refuse the post. It makes the block unsupported. Optional, odd, types are kept and ignored. The other rules hold: count at most 8, `over_limit`; types strictly ascending, `malformed`; length at most 1024, `over_limit`; enough bytes, `malformed`. So a later revision can add a field to a block that older viewers must not ignore, and they show the fallback card for that block instead of refusing the post.
+
+An unsupported block is not interpreted any further. Its content is not checked against the manifest, and the rules of section 7 for image blocks do not apply to it.
+
+What a viewer does with each block, in order:
+
+1. A supported block: show it, by section 8.3 or 8.4.
+2. An unsupported block: show a neutral fallback card in its place. The card shows nothing of the body. It says that this part of the post needs a newer version of the app. A viewer MAY show one card for several unsupported blocks in a row. It MUST keep the order of the blocks around them.
+
+The author, the label and the supported blocks of a post with unsupported blocks are shown as usual. The viewer MUST show the paid-partnership label of such a post, also when every block is unsupported (section 13).
+
+### 8.3 Text block
+
+Type 1. Plain text.
+
+| Field | Type | Rule |
+|---|---|---|
+| text length | `u16` | 1 to 65535 |
+| text | `bytes[text length]` | section 9 |
+| extensions | extension list | section 8.2 |
+
+Parsing, in this order:
+
+1. Text length 0: `malformed`.
+2. A text that breaks the format rule of section 9.1: `malformed`.
+3. The extension list by section 8.2.
+4. Bytes left in the body after the extension list: `malformed`.
+
+A viewer shows the text as it is: no markup, no mentions and no links. It MUST NOT make any part of the text tappable. In particular, `@` followed by a handle is plain text: a handle can change owner (the profiles module holds a released handle for 30 days and then frees it), so a mention found by handle at display time could point at someone the creator never meant. A viewer SHOULD NOT turn web addresses into links either. Section 9.3 says what comes later.
+
+A viewer that shows the text inside other text isolates it, as the profiles rules ask for bios: in plain text, U+2068 FIRST STRONG ISOLATE before each LF-delimited line and U+2069 POP DIRECTIONAL ISOLATE after it. The text never holds these characters (section 9.1), so adding them needs no check.
+
+### 8.4 Image block
+
+Type 2. One image, which is an original of the post's media manifest.
+
+| Field | Type | Rule |
+|---|---|---|
+| original | `bytes[33]` | content id of an entry with role original in the manifest |
+| aspect ratio | `u8` | a code from the table below, not 0 |
+| alt text length | `u16` | 0 to 65535; 0 means no alt text |
+| alt text | `bytes[alt text length]` | section 9 |
+| extensions | extension list | section 8.2 |
+
+Parsing, in this order:
+
+1. An original with an algorithm byte other than `0x01`: `unsupported_algorithm`.
+2. Aspect ratio 0: `malformed`. An aspect ratio this version does not know makes the block unsupported.
+3. An alt text that breaks the format rule of section 9.1: `malformed`.
+4. The extension list by section 8.2.
+5. Bytes left in the body after the extension list: `malformed`.
+
+Aspect ratios, width to height:
+
+| Code | Ratio | |
+|---|---|---|
+| 1 | 1:1 | square |
+| 2 | 4:5 | portrait |
+| 3 | 3:4 | portrait |
+| 4 | 9:16 | portrait, full screen |
+| 5 | 4:3 | landscape |
+| 6 | 16:9 | landscape |
+
+The composer crops every photo to one of these before it uploads it (section 10.5). The viewer reserves a box of the block's aspect ratio before the image arrives, so the layout does not move, and fits the verified image into it, cropping if the image does not match exactly.
+
+The alt text describes the image for people who cannot see it. A viewer MUST pass it to the platform's screen reader as the description of the image, and MAY show it on request.
+
+Section 10 says how a viewer checks an image block against the manifest and when it shows the image.
+
+### 8.5 Order and layout
+
+The blocks are shown in their order. How the viewer arranges them on screen, for example several image blocks in a row as a set the reader swipes through, is the viewer's choice and is the same for every post. It is not part of the post.
+
+### 8.6 Later block types
+
+A new block type needs a code and a body layout in a revision of this document. Nothing else changes: the post version stays 1, older viewers show the fallback card, and the hub refuses the type until it knows it (section 12).
+
+The video block will take code 3. Storage protocol version 1 already carries video: the manifest lists the creator's video as an original with a video media type, and the hub's derivation lists the HLS playlists and segments (storage sections 7.1 and 9.3). A video block will name the original as an image block does, and add what a video needs, such as the aspect ratio and a poster frame. Until then, an image block that names a video original fails verification with `media_mismatch`.
+
+## 9. Text
+
+The text of a text block and the alt text of an image block follow two rules: the format rule, which every reader checks, and the publish rule, which the hub and the composer check.
+
+### 9.1 Decision: a fixed format rule for readers, a full publish rule for the hub
+
+The format rule:
+
+- The text is valid UTF-8.
+- It holds none of these code points: U+0000 to U+0009, U+000B to U+001F, U+007F to U+009F, U+061C, U+200E, U+200F, U+202A to U+202E and U+2066 to U+2069.
+
+So the only control character is LF (U+000A), which breaks a line. CR is refused: a line break is LF alone, and the composer turns CR LF and CR into LF before it signs. The bidirectional controls are refused because they can make text show as something other than what it holds, or reorder the text around it. A text that breaks the format rule makes the post `malformed`.
+
+The publish rule, in this order:
+
+1. Characters: the rule of section 9.2. Otherwise `invalid_characters`.
+2. Normalisation: the text is in NFC. Otherwise `not_normalized`. The hub cannot normalise a signed text, so the composer normalises before it signs.
+3. Form: no U+0020 SPACE or LF at the start or the end, and at most 2 LF in a row, so at most one empty line between paragraphs. Otherwise `invalid_format`.
+4. Clusters: no grapheme cluster holds more than 16 code points, so one character cannot stack hundreds of marks over the lines around it. Otherwise `cluster_too_long`.
+
+The hub checks the publish rule before it publishes (section 12). A viewer MUST NOT refuse a post, or a block, because its text breaks the publish rule.
+
+Why two rules:
+
+- The format rule uses a fixed list of code points, so it never changes. The controls (general category `Cc`) are fixed by the Unicode stability policy, and the twelve bidirectional controls are listed by value. A viewer built today accepts every text a hub accepts years from now.
+- The publish rule depends on the Unicode version: the character properties, NFC and grapheme clusters grow with each version. If viewers applied it, a post with a character assigned in a later version would fail on an older viewer, and the signature would not help, because the post would be refused before it is shown. The hub applies it with its current Unicode data, once, and the post then stays valid.
+- The hub needs the full rule anyway, for the same reasons as display names and bios: no invisible characters that hide or spoof text, no stacked marks, one normal form.
+
+Rejected alternatives:
+
+- One strict rule for every reader, the publish rule included. It ties every viewer to one Unicode version, see above.
+- No rule in the format. A post could carry a right-to-left override that makes a viewer show text other than what the creator's words were, and the signature would vouch for it.
+
+### 9.2 Characters
+
+The character rule of the publish rule is the rule for bios of profiles, with LF always allowed. Its goals are those of that rule: nothing sets the direction of text by hand, nothing hides, and checking is cheap. Telling two texts apart that look alike is not a goal.
+
+| Character | In a post's text |
+|---|---|
+| `Bidi_Control`: U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069 | refused, by the format rule already |
+| Controls (`Cc`) | refused, except LF |
+| `White_Space` other than U+0020 and LF, such as tab, no-break space, ideographic space, U+2028 | refused |
+| Blanks: U+00AD, U+115F, U+1160, U+3164, U+FFA0, U+2800, U+1D159 | refused |
+| Variation selectors (`Variation_Selector`): U+180B to U+180D, U+180F, U+FE00 to U+FE0F, U+E0100 to U+E01EF | one directly after a base. A base is an allowed character that is not a space, line break, selector, joiner, tag character, or nonspacing or enclosing mark (`Mn`, `Me`). A spacing mark is a base |
+| U+200D zero width joiner | after a virama (canonical combining class 9), or between two emoji elements: one `Extended_Pictographic` character, at most one emoji modifier if it is an `Emoji_Modifier_Base`, and at most one U+FE0F before it, and an `Extended_Pictographic` character after it |
+| U+200C zero width non-joiner | after a virama, or between joining letters (RFC 5892, appendix A.1): a letter of `Joining_Type` L or D before it and one of R or D after it, with at most 4 transparent marks between each letter and the non-joiner |
+| Tag characters U+E0001, U+E0020 to U+E007F | only in a subdivision flag: U+1F3F4, 1 to 6 tag digits or tag small letters (U+E0030 to U+E0039, U+E0061 to U+E007A), U+E007F |
+| Any other `Default_Ignorable_Code_Point` or format character (`Cf`), such as U+200B, U+2060, U+FEFF | refused |
+| Prepended concatenation marks, such as U+0600 | allowed: they are format characters that are shown |
+| Everything else | allowed |
+
+Every check is one pass over the text with a fixed amount of work per character, and looks at most 7 characters ahead: the tags of a subdivision flag and the cancel tag. The format rule bounds each text to 65535 bytes before the pass starts.
+
+Texts in right-to-left scripts are valid, and the rule does not isolate them. Section 8.3 says how a viewer shows such a text inside other text.
+
+### 9.3 Decision: plain text only in version 1
+
+A text block holds plain text. Version 1 has no markup, no mentions and no links. The UI is monochrome and users choose nothing about fonts or colours, so there is nothing for markup to set.
+
+Mentions and links need data that the text alone cannot carry safely:
+
+- A mention must name an account by account id, which never changes, not by handle, which can (section 8.3).
+- A link must say what it points to, so that the viewer shows the real target and not text that only looks like an address.
+
+A later revision adds both as an optional extension of the text block: a list of byte ranges of the text, each with an account id or a target address. An older viewer ignores the extension and shows plain text, which is still correct. The creator signs the extension like the rest of the block, so the hub cannot point a mention at another account.
+
+Rejected alternatives:
+
+- Markup inside the text, such as `@[name](account)`. An older viewer would show the raw markup, and every reader would need a parser whose rules can differ.
+- Mentions by handle, resolved at display time. The hub's handle table would decide whom a post mentions, and a freed handle could make an old post mention a stranger.
+
+### 9.4 Decision: one language tag per post
+
+A post may carry one language tag for all its text, alt texts included. The composer sets it from the creator's choice or the device's detection. A screen reader uses it to pronounce the text, and Explore MAY use it for browsing by language, which needs nothing personal.
+
+The rule is syntax only: 2 to 35 bytes, subtags of 1 to 8 ASCII lowercase letters or digits separated by single hyphens, and a first subtag of 2 or 3 letters, as in `en`, `de`, `pt-br`, `zh-hant-tw` or `es-419`. Language tags of BCP 47 are not case-sensitive, so the lowercase form gives each tag one encoding. A viewer MAY change the case for display. Whether the tag is registered is not checked.
+
+Rejected alternatives:
+
+- A tag per block. The composer cannot tell the language of each block reliably, and a wrong tag per block is worse than one tag for the post.
+- No tag. Screen readers would guess, and read a German caption with English rules.
+
+### 9.5 Lengths
+
+Lengths of the publish rule count grapheme clusters, as the profiles rules do, so an emoji sequence or a letter with its marks counts as one, the way a reader counts:
+
+- All text blocks of a post together: at most 5000 grapheme clusters. A short post renders in display type and a long one as an article card with an excerpt, by the design system's rules. Otherwise `too_long`.
+- Each alt text: at most 1500 grapheme clusters. Otherwise `too_long`.
+
+The format rule counts bytes, because grapheme clusters depend on the Unicode version: each text and each alt text has at most 65535 bytes of UTF-8. A text within the cluster limit but above the byte limit, which takes clusters of 13 bytes or more on average, cannot be signed. The composer refuses it before it signs.
+
+## 10. Media
+
+### 10.1 Decision: the post names its manifest by manifest id
+
+A post with images holds the manifest id of its media manifest (storage section 8): the content id of the exact manifest envelope. Each image block names one original of that manifest by content id. The manifest itself does not change and does not name the post.
+
+What this gives:
+
+- Storage protocol version 1 stays as it is. The hub, providers, leases and derivations handle the manifest exactly as before, and leases still name the manifest as their reference.
+- A viewer verifies the post and its media together: the post's signature covers the manifest id, the manifest id covers the manifest's bytes and signature, and the manifest covers each original's content id and size.
+- The hub cannot attach other media. Another manifest has another manifest id, and a viewer refuses the pair with `manifest_mismatch`.
+- The hub cannot reuse a manifest under another post. A post of another account that names the manifest fails with `wrong_account`. A post of the same account that names it is the creator's own choice, signed by the creator.
+
+What remains possible: a manifest is still a valid storage structure on its own, and the hub can serve it without a post, as it always could. A viewer that follows this document shows an original only as an image block of a post that names the manifest (section 10.3), so such a manifest shows nothing. The creator can name one manifest in several posts; each is a post the creator signed.
+
+Rejected alternatives:
+
+- The post embeds the manifest envelope. It puts a second signature of more than 3 KB inside every post, and the hub would still need the manifest on its own for the publish gate and leases, so two copies would have to agree.
+- The manifest names the post. The manifest would need a new field, which changes storage protocol version 1, and the post id could not exist before the manifest, which the post must name to bind its media. One of the two must come first, and the post is the one that knows what it shows.
+- One combined structure for post and media. It would duplicate the manifest's object entries and checks, and storage structures would no longer stand on their own.
+
+### 10.2 What the manifest of a post must be
+
+- It names the same account as the post. A device key of that account signed it. It need not be the same key that signed the post.
+- It has no expiry time. A post's media must not end before the post, and a manifest with an expiry time is a story's (storage section 8.1). A post that names one fails with `expiring_manifest`. Stories get their own structure, section 14.
+- Every image block names an entry with role original in it, whose media type is an image type: `image/jpeg`, `image/png`, `image/webp`, `image/avif` or `image/heic` (storage section 7.1). An original of a known type that is not an image fails with `media_mismatch`. An original of a media type the viewer does not know passes: the viewer skips the object (storage section 11) and shows the fallback card for that block.
+
+The manifest MAY list objects with other roles, such as a preview the creator made. An image block that names one of them fails with `unknown_source`.
+
+### 10.3 Checks
+
+Before it checks a post with media, the verifier verifies the manifest by storage section 8, with the device key that signed it, looked up through the directory as a device key of the account. Then it performs these checks, in this order, after the checks of section 11:
+
+1. The post has a manifest id and the verifier has no manifest, or the post has none and the verifier has one, or the manifest id differs from the manifest's id: `manifest_mismatch`.
+2. The manifest has an expiry time: `expiring_manifest`.
+3. The manifest names another account than the post: `wrong_account`.
+4. For each image block this version shows, in order: its original is not the content id of an entry with role original in the manifest, `unknown_source`; that entry's media type is known and not an image type, `media_mismatch`.
+
+A viewer shows an image only through an image block that passed these checks: it fetches the object of the entry the block names, verifies it by storage section 5.3, and decodes it as the entry's media type. It MAY use renditions from a derivation whose source is that original (storage section 9). It MUST NOT show an original of the manifest that no image block names, and MUST NOT show an object of the manifest outside the post. This narrows storage section 11 for posts: there, any object of a published manifest may be shown.
+
+### 10.4 Decision: the creator signs the aspect ratio and the alt text, the hub supplies display hints
+
+| Item | Who supplies it | Signed by the creator |
+|---|---|---|
+| which original, in which block | creator | yes |
+| aspect ratio | creator | yes |
+| alt text | creator | yes |
+| pixel width and height | hub, from the image | no |
+| blurhash | hub | no |
+| dominant colour and luminance | hub | no |
+| preview | hub, or the creator as a manifest entry with role preview | only if in the manifest |
+| renditions and HLS | hub, in a derivation (storage section 9) | no, signed by the hub media key |
+
+The aspect ratio and the alt text are signed because they say what the creator shows: the frame of the image and its meaning for people who cannot see it. The hub could otherwise crop a photo differently or describe it wrongly to screen reader users.
+
+The display hints are hub data, outside the signature. A viewer uses them only to draw a placeholder until the verified image is there, and to choose a scrim and text colour over the image. It MUST replace the placeholder with the verified image, and MUST NOT treat any hint as a statement about the image's content. The plan has the server extract dominant colour and luminance, which keeps that work and its fixes on the hub.
+
+Rejected alternatives:
+
+- The creator signs the hints too. A signed blurhash is still only a hint: no viewer can check that it matches the image without decoding the image, which makes the hint pointless. The hub could not fix a bad extraction without the creator signing again. And the hub already shows derived media on its own signature, a stronger position than any hint.
+- Nothing about the image signed but the content id. The hub could then change the frame and the alt text, which the creator chose.
+
+### 10.5 Decision: the composer uploads the cropped image
+
+The composer crops each photo to the chosen aspect ratio and uploads the cropped image as the original. The block states the aspect ratio. The hub checks that the original's pixel size matches it before it publishes (section 12).
+
+A pixel size `w` by `h` matches the ratio `a:b` when `2 × |w × b − h × a|` is at most the larger of `a` and `b`. That allows one side to be rounded to whole pixels, and nothing more.
+
+Rejected alternative: the composer uploads the full photo and signs a crop rectangle. Every viewer would download pixels it never shows, every rendition would need the crop applied the same way, and the part the creator cut away would still be public.
+
+## 11. Verifying a post
+
+A viewer, or the hub, that verifies a post:
+
+1. Looks up the signer key id of the envelope in the directory, and checks that the key is a device key of the account it expects the post to be from. For a post it fetched from the hub, that is the account the hub says. If the key acts for no account, or for another, it refuses the post with `wrong_signer`.
+2. Checks that the hub's receipt time of the post is before any revocation of the key (section 15).
+3. Verifies the envelope by storage section 6.2 as structure type 32, with that key: `wrong_structure_type`, `unsupported_algorithm` for a key or signature that is not ML-DSA-65, `wrong_signer`, `bad_signature`.
+4. Parses the payload by sections 7 and 8.
+5. The account of the post differs from the account of the key: `wrong_account`.
+6. Created at more than 300 seconds after the verifier's current time: `not_yet_valid`.
+7. For a post with media, verifies the manifest by storage section 8, then performs the checks of section 10.3.
+
+Only then does it show the post. The current time of a viewer is the time from its time floor (storage section 13).
+
+What the viewer may conclude is in section 7. A post never expires: it has no expiry time, and a verified post verifies at every later time.
+
+## 12. Publishing
+
+### 12.1 What the hub checks
+
+Before it publishes a post, the hub MUST, in this order:
+
+1. Verify the post as section 11 says, with its own clock as the current time and the key's standing at the moment it received the post.
+2. For a post with media, have published the manifest through the publish gate of storage section 8, or publish it in the same step as the post.
+3. Check, for each block in order: a block this version cannot show, or an image whose original has a media type the hub does not know, `unsupported_block`; for a text block and the alt text of an image block, the publish rule of section 9.1; an alt text of more than 1500 grapheme clusters, `too_long`.
+4. All text blocks together of more than 5000 grapheme clusters: `too_long`.
+5. A manifest that lists an original no image block names: `unused_media`.
+6. For each image block, decode the original and check that its pixel size matches the block's aspect ratio (section 10.5): `aspect_mismatch`.
+7. For a post that a collaboration names as its deliverable, the paid-partnership label: `missing_partnership_label` (section 13).
+
+The hub refuses unsupported blocks because it cannot check what it does not know: it scans media and text before publication, and it would publish content it never looked at. Once a revision defines a block type, the hub accepts it.
+
+The hub MAY keep optional extensions it does not know, at the post or block level, and publish the post with them. They are signed, and viewers ignore them.
+
+A refusal is a problem details object (RFC 9457) with the code of section 18 in its `code` member. When one block is at fault, the problem carries its index, counted from 0, in a `block` member. The HTTP API document maps each code to a status code.
+
+### 12.2 What the hub records and adds
+
+For each post it publishes, the hub records outside the signature:
+
+- the receipt time: when it first received the post envelope, by a clock that never goes back (identity section 12). It decides revocation (section 15);
+- the publication time: when it published the post, at or after the receipt time, by the same clock. Feeds order by it, see section 12.3;
+- the exact envelope it published, and the manifest envelope;
+- its delisting state, and whether the post was deleted;
+- the derivations and display hints of section 10.4;
+- for a collaboration deliverable, the record that names the post id (section 13).
+
+The hub MAY serve each of these with the post. A viewer MUST NOT read any of them as part of what the creator signed. It may rely on the hub for the order of feeds, for the times, and for delisting, because nothing else can provide them. It MUST NOT rely on hub data for what the post says or shows.
+
+### 12.3 Decision: feeds order by the hub's publication time
+
+The following feed is newest first by the hub's publication time. The creator's created at is the device's claim and does not decide the order.
+
+Why: a creator could date a post ahead, within the clock skew, to keep it at the top, or far back. A draft that a brand approves can be signed days before it runs (section 13), and should appear when it runs. The publication time is a public attribute of the post, so ordering by it fits the plan's rule that ordering uses only public post attributes, the follow graph and a random seed.
+
+Nothing in a post can carry engagement (section 7), and ordering MUST NOT use the paid-partnership label either: a sponsored post reaches people the way any other post does (plan, principle 1).
+
+Rejected alternative: order by created at. It would be signed, but signed by the party that gains from moving it.
+
+## 13. The paid-partnership label
+
+### 13.1 Decision: the label is a signed flag that the creator sets
+
+The paid-partnership field of the post is 1 when the post is sponsored. The creator sets it in the composer, and the device key signs it with the rest of the post. A viewer shows the label whenever the signed field is 1, whatever the hub serves alongside.
+
+Who may set it: only the creator, by signing. The creator SHOULD set it for any sponsored post, also for a deal made outside the platform, where the law requires the label too. The hub cannot add or remove it in the signed post.
+
+What the hub does:
+
+- For a post that a collaboration names as its deliverable, the hub refuses to publish without the label, with `missing_partnership_label`.
+- The brand's name next to the label comes from the hub's collaboration record. It is hub data. Without a record, the viewer shows the label without a brand.
+- The hub MAY mark a post that it finds to be an undisclosed advertisement, for example after a moderation decision. That mark is hub data, and the viewer shows it as the platform's, not as the creator's label.
+- The app localises the label's text per country (plan, "Advertising labels"). The post carries only the flag.
+
+A brand approves a deliverable by its post id, which covers the label with everything else. The hub then publishes exactly the envelope the brand approved, and the approved post and the published post have the same id. The collaboration record stores the post id.
+
+Rejected alternatives:
+
+- The brand's account id in the signed post. The creator alone would claim that a brand paid, and the brand would have no say. Naming the brand in the signed part needs the brand's signature too, which a later revision can add.
+- A label only in the hub's records. The hub could hide it, and a viewer could not tell a sponsored post from another one.
+
+## 14. Stories
+
+Version 1 of this document leaves stories to a later document, and keeps the way open for it:
+
+- A story will be its own envelope structure, type code 34, context `whitespace/posts/v1/story`, signed by a device key. Its payload will hold the fields of section 7 and an expiry time, and its blocks will use the block layout of section 8 unchanged. The composer's and the viewer's registry of block types serves both, with a full-screen renderer for stories.
+- Its media manifest will have the same expiry time, so the storage protocol's expiry, leases and time floor apply to the story's media as they are (storage section 17).
+- A post (type 32) never accepts a manifest that expires (section 10.2), and a viewer that asks for a post refuses a story with `wrong_structure_type`. So a story never shows in a feed as a post, and a post's media never expires under it.
+- A highlight is a post: a new manifest without an expiry time for the same originals (storage section 17.3), and a new post that names it.
+
+Why a separate type and not an expiry field in the post: a story differs in where it appears and how long, and a separate type keeps a verifier that expects a post from accepting a story by mistake.
+
+The text, the mention and the label of a story are hub data until that document exists, as storage section 17.4 says.
+
+## 15. Revocation and time
+
+Revocation follows identity section 9.4 and storage section 12, applied to posts:
+
+- A post signed by a device key that was revoked at time R stays valid only if the hub recorded receiving the post before R. R is the time the hub recorded the revocation.
+- The hub MUST NOT publish a post it received at or after R. It MUST stop serving a post signed by a revoked key that it received at or after R. A post it received before R stays valid, also if the thief signed it: the owner deletes such posts through the hub.
+- The created at field cannot decide this, because whoever holds the key can set it to any time.
+- The directory or the hub MUST provide the receipt time of each published post, as for manifests. Until the directory exists, a viewer asks the hub, and trusts it for this, as section 4 states.
+
+The manifest of a post follows the same rule on its own (storage section 12). A post whose manifest no longer counts fails to verify, because the viewer cannot verify the manifest.
+
+Times are those of storage section 13: `u64` seconds since the Unix epoch, a clock skew of 300 seconds, and sums that saturate at the largest `u64`.
+
+- A post whose created at is more than 300 seconds after the verifier's current time fails with `not_yet_valid`.
+- A post does not expire. Created at has no lower bound: a post signed long ago, such as an approved draft, verifies.
+- The hub records the receipt and publication times by a clock that never goes back (identity section 12).
+- A viewer uses the time floor of storage section 13 for its current time, as for every check.
+
+Effects of a wrong clock: a creator whose clock is more than 300 seconds ahead of the hub's cannot post, because the hub refuses the post as `not_yet_valid`. A creator whose clock is behind can post, and the post shows at its publication time. A viewer whose clock is more than 300 seconds behind refuses new posts until real time catches up, and the app SHOULD warn the user, as storage section 13 says.
+
+## 16. Limits
+
+A parser MUST check each limit as soon as it has read the value the limit applies to, as in storage section 14.
+
+| Item | Limit |
+|---|---|
+| bytes per post | the envelope's payload limit, 524288 bytes (storage section 14) |
+| blocks per post | 1 to 32 |
+| text of a text block | 1 to 65535 bytes |
+| alt text of an image block | 0 to 65535 bytes |
+| language tag | 0 to 35 bytes |
+| extensions per list, extension value | as in storage section 14 |
+| text of all text blocks of a post | 5000 grapheme clusters |
+| alt text of an image block | 1500 grapheme clusters |
+| code points in one grapheme cluster | 16 |
+| line breaks in a row | 2 |
+| clock skew | 300 seconds |
+
+The limits in grapheme clusters, code points per cluster and line breaks belong to the publish rule. The hub checks them (section 12), and parsers do not. Everything else in the formats has a fixed length.
+
+## 17. Versioning and extension
+
+Posts follow storage section 15: the envelope version covers the envelope, the list of structure types, the context strings and the allowed parameter sets, and the post payload has its own version byte. An implementation MUST refuse a payload version it does not know with `unknown_version`.
+
+Unknown values inside version 1:
+
+- Unknown block types: keep the block, show the fallback card (section 8.2). The post stays valid.
+- Unknown aspect ratios, and unknown critical extensions of a block: the block is unsupported, same as above.
+- Unknown optional extensions, of the post or a block: keep them, ignore them.
+- Unknown critical extensions of the post: refuse the post with `unknown_critical_extension`. A later revision uses one only for a change that an older viewer must not miss, such as an edit that replaces another post (section 5.2). Every other addition comes as a block type, a block extension or an optional extension, so older viewers keep showing posts.
+- Unknown media types of an original: the viewer skips the object and shows the fallback card for the block (section 10.2).
+- Unknown structure types: a verifier asks only for the type it expects, so a story or any later structure fails as a post with `wrong_structure_type`.
+
+What each kind of change needs:
+
+| Change | How |
+|---|---|
+| a new block type, such as video | a code and a body layout in a revision of this document |
+| a new aspect ratio | a code in the table of section 8.4 |
+| mentions and links | an optional extension of the text block (section 9.3) |
+| a field that older viewers must not ignore in one block | a critical extension of that block |
+| edits | a critical extension of the post, or a new payload version (section 5.2) |
+| stories | structure type 34 (section 14) |
+| a newer Unicode version | nothing in the format. The hub updates its data for the publish rule. Posts it published before stay valid |
+
+A change to the layout of an existing block type is not allowed. It takes a new type code.
+
+## 18. Error codes
+
+### 18.1 Verification
+
+Verification uses the codes of storage section 18 and identity section 16. An implementation MUST agree with the vectors on whether each case is accepted, and SHOULD report the same code, which it does if it performs the checks in the order this document gives.
+
+| Code | Meaning for posts |
+|---|---|
+| `malformed` | the bytes break the format: truncated, trailing bytes, a forbidden zero, a value the rules forbid, a text that breaks the format rule, a bad language tag, an image block without a manifest, the same original in two image blocks |
+| `over_limit` | a count or length above its limit: blocks, language tag, extensions |
+| `unknown_version` | an envelope or payload version the implementation does not know |
+| `unknown_critical_extension` | a critical extension of the post of unknown type |
+| `unsupported_algorithm` | a key or signature that is not ML-DSA-65, an unknown signature tag, or a content id with an unknown hash algorithm |
+| `wrong_structure_type` | the envelope holds another structure type than a post |
+| `wrong_signer` | the envelope names another key than the expected one |
+| `bad_signature` | the signature does not verify |
+| `not_yet_valid` | created at lies more than the allowed skew in the future |
+| `wrong_account` | the post names another account than expected, or its manifest names another account than the post |
+| `manifest_mismatch` | the post names another manifest than the one given, or names one and none is given, or the reverse |
+| `unknown_source` | an image block names an object that is not an original of the manifest |
+| `expiring_manifest` | the post names a manifest that has an expiry time. New in this document |
+| `media_mismatch` | an image block names an original of a known media type that is not an image. New in this document |
+
+### 18.2 Publishing
+
+The hub refuses a post that verified with these codes, in the `code` member of a problem details object (section 12.1). They are not verification errors: a viewer never reports them and never refuses a post for them.
+
+| Code | Given by |
+|---|---|
+| `unsupported_block` | a block the hub cannot show, or an image of an unknown media type |
+| `invalid_characters` | a text or alt text with a character the publish rule refuses (section 9.2) |
+| `not_normalized` | a text or alt text not in NFC |
+| `invalid_format` | a text or alt text with a space or line break at an end, or more than 2 line breaks in a row |
+| `cluster_too_long` | a grapheme cluster of more than 16 code points |
+| `too_long` | the text blocks together above 5000 grapheme clusters, or an alt text above 1500 |
+| `unused_media` | an original of the manifest that no image block names |
+| `aspect_mismatch` | an image whose pixel size does not match its block's aspect ratio |
+| `missing_partnership_label` | a collaboration deliverable without the label |
+
+The hub also refuses a post with the verification codes of section 18.1, and with `wrong_signer` for a key revoked before it received the post.
+
+## 19. Test vectors
+
+The file `crates/ws-protocol/tests/vectors/posts-v1.json` holds machine-readable test vectors. As for the storage and identity vectors, the vectors decide when this document and the reference implementation disagree, and the reference tests check every vector and regenerate the file on each change.
+
+The file is JSON with these members:
+
+- `keys`: the signing keys by name, as in the storage vectors: `algorithm`, `seed`, `verifying_key` and `key_id`. They are keys of the storage vectors.
+- `accounts`: account ids by name, in hex.
+- `manifests`: media manifests by `name`, each with its `envelope` (hex), the `key` that signed it and its manifest `id` in text form. Each is valid at the time of every case that uses it, and verifies by storage section 8.
+- `posts`: the main cases. Each has `envelope` (hex), `key` (the expected signer), `account` (the expected account, by name), `manifest` (the name of the manifest to check against, or `null`), `now`, and `expected`: either `{"result": "error", "code": ...}`, or `{"result": "ok", "id": ..., "contents": ...}` with the post id and every parsed field. A block in `contents` has its `type` and its fields; an unsupported block has `"unsupported": true` and its `body` in hex. A case that verifies also has `publish`: the outcome of the checks of section 12.1 that need no decoded image and no collaboration, steps 3 to 5, as `{"result": "ok"}` or `{"result": "error", "code": ..., "block": ...}`.
+- `texts`: texts for the two rules of section 9, as `text` (the bytes in hex, which need not be UTF-8), `format` (the outcome of a post with one text block of these bytes) and `publish` (the outcome of the publish rule for it, or `null` when the format rule refused it).
+
+To test an implementation, verify each manifest it needs at the case's `now`, then the post, and compare with `expected` and `publish`. The signatures were made in the deterministic mode of FIPS 204, so an implementation can reproduce every envelope byte for byte from the seeds.
+
+The publish outcomes depend on the Unicode data of the publish rule. The texts of the vectors use characters whose properties have not changed in the Unicode versions in use, so any current implementation gets the same outcomes.
+
+The command that regenerates the file is in its `regenerate` member:
+
+```sh
+WS_PROTOCOL_WRITE_VECTORS=1 cargo test -p ws-protocol --test post_vectors
+```
+
+Regenerating is only for deliberate changes to the format. A change that alters the vectors is a change to the protocol, and this document changes with it.
+
+## 20. Open questions
+
+These are undecided. None of them blocks version 1 of the format.
+
+1. The stories document. Section 14 fixes the type code, the context, the reuse of blocks and the rule that a post never takes an expiring manifest. Open: the story's own fields, how its expiry relates to its manifest's, and how a brand approves a story by its id. The hub refuses a story manifest 300 seconds after its created at (storage section 8.1), so the creator signs a story when it runs, after the brand approved the draft, and the signed story differs from any draft the brand saw. The brand can approve the blocks, and the hub compares them, as storage section 17.4 does for originals.
+2. The video block, code 3 (section 8.6): its fields, such as a poster frame, and whether a short video loops.
+3. Mentions and links as an optional extension of the text block (section 9.3): the byte ranges, how the hub checks that a mentioned account exists, and whether a mentioned account can remove itself from a post it did not sign.
+4. Edits (section 5.2). Constraints: an edit names the post id it replaces, comes from the same account, and older viewers must not show it as an unrelated post.
+5. A signed deletion (section 5.3). The open part is who may sign one: any device key, which lets a thief delete posts that cannot come back, or the root key only, which is often offline. A hub-side delay with a way to restore may answer it.
+6. How viewers learn the hub's receipt time of a post, which revocation needs (section 15). The same open question as for manifests, storage section 20 question 2.
+7. The brand's name in the signed part of a sponsored post, signed by the brand as well (section 13).
+8. One implementation of the character rule for posts and for profiles. The rule of section 9.2 is the bio rule of the profiles module, and the reference implementation now has it twice. The profiles module should use the one in the protocol crate, so the two never drift.
+9. Which Unicode version the hub's publish rule uses, and how it upgrades. A post published under an older version stays valid, and the hub never re-checks published posts against newer data.
+10. Whether the hub checks language tags against the registry of BCP 47.
+11. A cargo-fuzz target for the post parser, which this version covers with property tests.
+12. The concrete limits of section 16 and the aspect ratios of section 8.4 are a first choice and need checking against real posts before version 1 is frozen: 32 blocks, 5000 grapheme clusters of text, 1500 of alt text, and the six ratios.
