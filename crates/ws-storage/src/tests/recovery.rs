@@ -7,13 +7,14 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
 use sqlx::PgPool;
-use ws_protocol::{ContentId, GrantId};
+use ws_protocol::{ContentId, GrantId, MediaType};
 use ws_storage::{
-    FsBackend, GenerationId, HubKeys, PgStateStore, Provider, Refusal, StorageBackend, StorageError,
+    FsBackend, GenerationId, HubKeys, PgStateStore, Provider, Refusal, ServableOutcome,
+    StagedObject, StateStore, StorageBackend, StorageError,
 };
 
 use super::common::*;
-use super::{Hooked, crash_at, is_crash};
+use super::{Hooked, Pause, crash_at, is_crash};
 use crate::hooks::HookPoint;
 
 /// Uploads `bytes` under `grant` and expects the crash hook to stop it.
@@ -175,14 +176,15 @@ async fn crash_after_step_two(pool: PgPool) {
     let bytes = object(8, 3000);
     let grant = f.grant(&bytes);
     crash_upload(&f, HookPoint::Servable, &grant, &bytes).await;
-    // Servable already; the record is still marked for recovery.
+    // Servable already, and step 2 noted that in the record in the same
+    // transaction, so recovery has nothing left to handle.
     assert_eq!(
         f.sql_count("SELECT count(*) FROM storage.grant_records WHERE pending")
             .await,
-        1
+        0
     );
     let report = f.restart_and_recover().await;
-    assert_eq!(report.records_attached, 1);
+    assert_eq!(report, ws_storage::RecoveryReport::default());
     assert_eq!(
         f.sql_count("SELECT count(*) FROM storage.grant_records WHERE pending")
             .await,
@@ -526,5 +528,111 @@ async fn a_pending_generation_that_cannot_be_deleted_stops_no_recovery(pool: PgP
     assert_eq!(
         code(p.open(ContentId::of(&bad_bytes), None).await),
         "not_found"
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_stale_handler_of_a_pending_record_attaches_nothing(pool: PgPool) {
+    let f = Hooked::new(pool).await;
+    let bytes = object(90, 3000);
+    let id = ContentId::of(&bytes);
+    // A first upload attached the object at T0. Its upload hold ends at
+    // T0 + 21600.
+    f.put(&bytes).await;
+    // A later upload of the same bytes stops after step 1. Its deadline,
+    // T0 + 22200, comes after the end of the attached object.
+    f.clock.set(t(T0 + 21_000));
+    let grant = f.grant(&bytes);
+    crash_upload(&f, HookPoint::Completed, &grant, &bytes).await;
+    let generation = generation_of(&f, &grant).await;
+    assert_eq!(pending(&f).await, 1);
+
+    // Two processes handle the pending record. The first verifies the
+    // staged bytes and is held there.
+    let verified = Pause::install(&f.hooks, HookPoint::PendingVerified, 1);
+    let first = f.process(&f.clock).await;
+    let stale = tokio::spawn(async move { first.recover().await });
+    verified.reached(1).await;
+    // The disk then changes the staged bytes. The second process finds
+    // that they fail verification, discards them, deletes them and
+    // forgets the generation. A discard starts no upload hold.
+    let path = f.dir.path().join("objects").join(generation.to_text());
+    let mut stored = std::fs::read(&path).unwrap();
+    stored[100] ^= 1;
+    std::fs::write(&path, stored).unwrap();
+    let report = f.process(&f.clock).await.recover().await.unwrap();
+    assert_eq!(report.records_discarded, 1);
+    assert_eq!(pending(&f).await, 0);
+    assert_eq!(f.files().objects.len(), 1);
+    assert_eq!(
+        f.sql_count("SELECT count(*) FROM storage.generations_to_delete")
+            .await,
+        0
+    );
+
+    // The attached object ends. The pending record's deadline has not
+    // passed. The first process goes on.
+    f.clock.set(t(T0 + 21_600 + 300));
+    verified.release(1);
+    let report = join(stale).await.unwrap();
+    assert_eq!(report.records_attached, 0);
+    assert_eq!(report.records_discarded, 1);
+    // It attached nothing: the generation whose bytes are gone is not
+    // served, and the object that ended is gone with its bytes.
+    let attached: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM storage.objects WHERE generation = $1")
+            .bind(generation.as_bytes().to_vec())
+            .fetch_one(&f.pool)
+            .await
+            .unwrap();
+    assert_eq!(attached, 0);
+    assert_eq!(code(f.read(id).await), "not_found");
+    assert_eq!(
+        f.files(),
+        Files {
+            objects: vec![],
+            staging: vec![]
+        }
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn step_two_for_a_removed_record_attaches_nothing(pool: PgPool) {
+    let f = Hooked::new(pool).await;
+    let bytes = object(91, 3000);
+    let id = ContentId::of(&bytes);
+    let grant = f.grant(&bytes);
+    let mut upload = f.provider.start_upload(&grant, None).await.unwrap();
+    upload.write(&bytes).await.unwrap();
+    let generation = generation_of(&f, &grant).await;
+    // The release removes the record and deletes the staged bytes.
+    upload.abort().await;
+    assert_eq!(f.record_state(&grant).await, None);
+
+    // A step 2 for that record, well before its deadline, finds no
+    // pending record and changes nothing.
+    let staged = StagedObject {
+        grant_id: grant_id_of(&grant),
+        generation,
+        content_id: id,
+        size: bytes.len() as u64,
+        media_type: MediaType::Jpeg,
+        grant_expires_at: t(T0 + GRANT_LIFETIME),
+    };
+    let store = PgStateStore::new(f.pool.clone());
+    assert_eq!(
+        store.make_servable(&staged, &f.clock).await.unwrap(),
+        ServableOutcome::Discarded
+    );
+    assert_eq!(
+        store.discard_generation(&staged).await.unwrap(),
+        ServableOutcome::Discarded
+    );
+    assert_eq!(f.retain_until(id).await, None);
+    assert_eq!(code(f.read(id).await), "not_found");
+    assert_eq!(
+        f.sql_count("SELECT count(*) FROM storage.generations_to_delete")
+            .await,
+        0
     );
 }

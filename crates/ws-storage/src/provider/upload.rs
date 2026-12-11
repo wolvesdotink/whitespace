@@ -351,13 +351,14 @@ where
             }
             ServableOutcome::Delisted => Err(Refusal::Delisted),
         };
+        // Step 2 noted the outcome in the record. A refused or discarded
+        // generation is on the list, or was deleted by whoever listed it.
         if !matches!(
             outcome,
             ServableOutcome::Attached | ServableOutcome::AttachedBefore
         ) {
             self.try_delete_listed(generation).await;
         }
-        state.settle_record(grant.id, generation).await?;
         hook!(self.inner.hooks, Settled);
 
         // Step 3.

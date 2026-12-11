@@ -30,23 +30,37 @@
 //!   a retain until inserts the row if it is missing and then locks it
 //!   with `SELECT ... FOR UPDATE`. A step that only removes locks the
 //!   existing row.
+//! - The grant record row. Besides the steps that hold the grant id lock,
+//!   step 2 ([`StateStore::make_servable`]) and the discard of a staged
+//!   generation ([`StateStore::discard_generation`]) lock the row of the
+//!   completed record, after the content id lock, with a statement that
+//!   reads only that row. Its `pending` flag is the durable disposition
+//!   of the staged generation: both steps change it in the same
+//!   transaction as the attach or the listing, and change nothing once
+//!   it is false. So two sequences that handle the same pending record
+//!   decide its generation once.
 //!
 //! The order is: the grant id lock, then content id locks in ascending
-//! order, then the provider clock row. No step holds a grant id lock and
-//! a content id lock together, and a grant id lock is always the first
-//! lock of its transaction, so two grant ids whose advisory keys collide
-//! only wait for each other.
+//! order, then the grant record row, then the provider clock row. No step
+//! holds a grant id lock and a content id lock together, and a grant id
+//! lock is always the first lock of its transaction, so two grant ids
+//! whose advisory keys collide only wait for each other. No step that
+//! holds a grant record row waits for a content id lock: the steps that
+//! hold the grant id lock take no content id lock at all. And no step
+//! waits for a grant record row while it holds the clock row: each step
+//! that locks a record row locks it before the clock row, and after the
+//! clock read it changes only that row.
 //!
-//! The provider clock row is the third lock. Every step that acts on a
-//! clock reading locks it after its grant id or content id locks, with
-//! `SELECT ... FOR UPDATE`, and samples the system time only once it holds
-//! it. So no step acts on a system time sampled before a lock wait. The
-//! clock row is the last row any transaction locks, content id locks are
-//! taken in ascending order, and no step that holds the clock row waits
-//! for a row another step may hold while it waits for the clock row, so
-//! the locks cannot deadlock. The cost: steps that act on a reading run
-//! one at a time while they hold the clock row, from the clock read to
-//! their commit.
+//! The provider clock row is the last lock. Every step that acts on a
+//! clock reading locks it after its other locks, with `SELECT ... FOR
+//! UPDATE`, and samples the system time only once it holds it. So no step
+//! acts on a system time sampled before a lock wait. The clock row is the
+//! last row any transaction locks, content id locks are taken in
+//! ascending order, and no step that holds the clock row waits for a row
+//! another step may hold while it waits for the clock row, so the locks
+//! cannot deadlock. The cost: steps that act on a reading run one at a
+//! time while they hold the clock row, from the clock read to their
+//! commit.
 //!
 //! A statement takes its snapshot before it waits for a row lock, and
 //! after the wait Postgres checks again only the row it locked. So every
@@ -402,6 +416,40 @@ async fn list_for_deletion(
     Ok(())
 }
 
+/// Locks the row of the grant record of `staged` and says whether the
+/// record still holds its staged generation as pending: completed, naming
+/// `staged.generation`, neither attached nor discarded. Called after the
+/// content id lock and before the clock row. The statement reads only the
+/// row it locks.
+async fn lock_pending(
+    tx: &mut Transaction<'static, Postgres>,
+    staged: &StagedObject,
+) -> Result<bool, StorageError> {
+    let row: Option<(String, Vec<u8>, bool)> = sqlx::query_as(
+        "SELECT state, generation, pending FROM storage.grant_records \
+         WHERE grant_id = $1 FOR UPDATE",
+    )
+    .bind(staged.grant_id.as_bytes().to_vec())
+    .fetch_optional(&mut **tx)
+    .await?;
+    Ok(row.is_some_and(|(state, generation, pending)| {
+        state == "completed" && generation == staged.generation.as_bytes() && pending
+    }))
+}
+
+/// Notes in the record that `lock_pending` locked that its staged
+/// generation is attached or discarded.
+async fn settle(
+    tx: &mut Transaction<'static, Postgres>,
+    staged: &StagedObject,
+) -> Result<(), StorageError> {
+    sqlx::query("UPDATE storage.grant_records SET pending = false WHERE grant_id = $1")
+        .bind(staged.grant_id.as_bytes().to_vec())
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
+
 async fn delisted_in(
     tx: &mut Transaction<'static, Postgres>,
     content_id: ContentId,
@@ -616,6 +664,22 @@ impl StateStore for PgStateStore {
             return Err(StorageError::Corrupt("content id lock not taken"));
         };
         hook!(self.hooks, ServableLocked);
+        let ours = row
+            .attached
+            .is_some_and(|a| a.generation == staged.generation);
+        if !lock_pending(&mut tx, staged).await? {
+            // Another step decided the staged generation, or the record is
+            // gone. Its bytes may be deleted already: change nothing.
+            if inserted {
+                delete_object_row(&mut tx, staged.content_id).await?;
+            }
+            tx.commit().await?;
+            return Ok(if ours {
+                ServableOutcome::AttachedBefore
+            } else {
+                ServableOutcome::Discarded
+            });
+        }
         let clock = read_clock(&mut tx, system).await?;
 
         let listed: bool = sqlx::query_scalar(
@@ -641,6 +705,7 @@ impl StateStore for PgStateStore {
             if outcome != ServableOutcome::Discarded {
                 list_for_deletion(&mut tx, staged.generation).await?;
             }
+            settle(&mut tx, staged).await?;
             tx.commit().await?;
             return Ok(outcome);
         }
@@ -649,10 +714,7 @@ impl StateStore for PgStateStore {
         // an earlier run of this step, at a clock before the deadline, so
         // its upload hold still runs. Any other object that ended is
         // deleted first and never brought back.
-        let row = if row
-            .attached
-            .is_some_and(|a| a.generation == staged.generation)
-        {
+        let row = if ours {
             row
         } else {
             end_if_not_live(&mut tx, staged.content_id, row, clock).await?
@@ -689,27 +751,9 @@ impl StateStore for PgStateStore {
                 }
             }
         };
+        settle(&mut tx, staged).await?;
         tx.commit().await?;
         Ok(outcome)
-    }
-
-    async fn settle_record(
-        &self,
-        grant_id: GrantId,
-        generation: GenerationId,
-    ) -> Result<(), StorageError> {
-        let mut tx = self.begin().await?;
-        lock_grant(&mut tx, grant_id).await?;
-        sqlx::query(
-            "UPDATE storage.grant_records SET pending = false \
-             WHERE grant_id = $1 AND generation = $2 AND state = 'completed'",
-        )
-        .bind(grant_id.as_bytes().to_vec())
-        .bind(generation.as_bytes().to_vec())
-        .execute(&mut *tx)
-        .await?;
-        tx.commit().await?;
-        Ok(())
     }
 
     async fn take_reserved_records(&self) -> Result<Vec<GenerationId>, StorageError> {
@@ -744,23 +788,31 @@ impl StateStore for PgStateStore {
 
     async fn discard_generation(
         &self,
-        content_id: ContentId,
-        generation: GenerationId,
-    ) -> Result<bool, StorageError> {
+        staged: &StagedObject,
+    ) -> Result<ServableOutcome, StorageError> {
         let mut tx = self.begin().await?;
-        let Some((row, inserted)) = lock_object(&mut tx, content_id, true).await? else {
+        let Some((row, inserted)) = lock_object(&mut tx, staged.content_id, true).await? else {
             return Err(StorageError::Corrupt("content id lock not taken"));
         };
-        if row.attached.is_some_and(|a| a.generation == generation) {
-            tx.commit().await?;
-            return Ok(false);
-        }
         if inserted {
-            delete_object_row(&mut tx, content_id).await?;
+            delete_object_row(&mut tx, staged.content_id).await?;
         }
-        list_for_deletion(&mut tx, generation).await?;
+        let ours = row
+            .attached
+            .is_some_and(|a| a.generation == staged.generation);
+        let pending = lock_pending(&mut tx, staged).await?;
+        if pending {
+            if !ours {
+                list_for_deletion(&mut tx, staged.generation).await?;
+            }
+            settle(&mut tx, staged).await?;
+        }
         tx.commit().await?;
-        Ok(true)
+        Ok(if ours {
+            ServableOutcome::AttachedBefore
+        } else {
+            ServableOutcome::Discarded
+        })
     }
 
     async fn generation_referenced(&self, generation: GenerationId) -> Result<bool, StorageError> {

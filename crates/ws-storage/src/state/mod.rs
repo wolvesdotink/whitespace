@@ -125,7 +125,9 @@ pub enum ServableOutcome {
     /// changed, and the staged generation is on the list of generations to
     /// delete.
     Delisted,
-    /// The staged generation was discarded before. Nothing changed.
+    /// Another step decided the staged generation before, and it is not
+    /// attached, or the record is gone. Nothing changed. Its bytes may be
+    /// deleted already.
     Discarded,
 }
 
@@ -270,28 +272,28 @@ pub trait StateStore: Send + Sync + 'static {
     ) -> impl Future<Output = Result<CompleteOutcome, StorageError>> + Send;
 
     /// Section 10.3 step 2, also used by restart recovery. Takes the
-    /// content id lock, then reads the provider clock and checks the
-    /// completion deadline again and the delist list. If the deadline
-    /// passed or the content id is delisted, attaches nothing and lists the
-    /// staged generation for deletion. Otherwise, if the object is no longer
+    /// content id lock, then locks the grant record of `staged.grant_id`
+    /// and checks that it is completed, names `staged.generation` and is
+    /// still pending. If not, another step decided the generation or the
+    /// record is gone, and this step changes nothing: it reports
+    /// [`ServableOutcome::AttachedBefore`] if the generation is attached,
+    /// [`ServableOutcome::Discarded`] otherwise.
+    ///
+    /// Otherwise it reads the provider clock and checks the completion
+    /// deadline again and the delist list. If the deadline passed or the
+    /// content id is delisted, attaches nothing and lists the staged
+    /// generation for deletion. Otherwise, if the object is no longer
     /// live, first deletes it as the deletion decision does. Then attaches
     /// the staged generation with its media type if none is attached, or
     /// lists it for deletion if one is, and in both cases raises the retain
-    /// until to the clock plus the upload hold.
+    /// until to the clock plus the upload hold. In every one of these
+    /// cases it notes in the record, in the same step, that the generation
+    /// is no longer pending.
     fn make_servable(
         &self,
         staged: &StagedObject,
         system: &dyn SystemClock,
     ) -> impl Future<Output = Result<ServableOutcome, StorageError>> + Send;
-
-    /// Taking the grant id lock, notes in a completed record that its
-    /// staged generation is attached or discarded, so restart recovery
-    /// leaves it alone.
-    fn settle_record(
-        &self,
-        grant_id: GrantId,
-        generation: GenerationId,
-    ) -> impl Future<Output = Result<(), StorageError>> + Send;
 
     /// Restart recovery, section 10.3: deletes every reserved record and,
     /// in the same step, lists their staged generations for deletion.
@@ -302,18 +304,26 @@ pub trait StateStore: Send + Sync + 'static {
     ) -> impl Future<Output = Result<Vec<GenerationId>, StorageError>> + Send;
 
     /// Restart recovery, section 10.3: every completed record whose staged
-    /// generation is neither attached nor discarded.
+    /// generation is neither attached nor discarded, that is still pending.
+    /// A hint: [`make_servable`](Self::make_servable) and
+    /// [`discard_generation`](Self::discard_generation) check again under
+    /// the lock of the record's row.
     fn pending_records(
         &self,
     ) -> impl Future<Output = Result<Vec<StagedObject>, StorageError>> + Send;
 
-    /// Holding the content id lock, lists a staged generation for deletion
-    /// unless it is attached. Returns whether it is listed now.
+    /// Section 10.3, restart: discards the staged generation of a pending
+    /// completed record. Takes the content id lock, then locks the record
+    /// as [`make_servable`](Self::make_servable) does. If the record is
+    /// still pending and the generation is not attached, lists it for
+    /// deletion; if it is still pending, notes in the same step that it is
+    /// no longer. Changes nothing if the record is not pending. Reports
+    /// [`ServableOutcome::AttachedBefore`] if the generation is attached,
+    /// [`ServableOutcome::Discarded`] otherwise.
     fn discard_generation(
         &self,
-        content_id: ContentId,
-        generation: GenerationId,
-    ) -> impl Future<Output = Result<bool, StorageError>> + Send;
+        staged: &StagedObject,
+    ) -> impl Future<Output = Result<ServableOutcome, StorageError>> + Send;
 
     /// Whether any record, attachment or deletion list names the
     /// generation. Restart recovery deletes generations that nothing

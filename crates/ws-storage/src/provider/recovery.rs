@@ -7,6 +7,7 @@ use ws_protocol::ObjectVerifier;
 
 use super::sweep::SweepReport;
 use super::{CHUNK_LEN, Provider};
+use crate::hooks::hook;
 use crate::rules;
 use crate::state::{ServableOutcome, StagedObject};
 use crate::{KeySource, ProviderError, StateStore, StorageBackend, StorageError, SystemClock};
@@ -128,51 +129,40 @@ where
     }
 
     /// Handles a completed record whose staged generation is neither
-    /// attached nor discarded, as on restart (section 10.3), and marks the
-    /// record as handled.
+    /// attached nor discarded, as on restart (section 10.3).
     ///
-    /// A discarded generation is on the list of generations to delete,
-    /// durably, before the record is marked. The record is marked whether
-    /// or not deleting the bytes then works: a failed delete leaves the
-    /// generation on the list, and the cleanup tries it again. So a
-    /// generation that cannot be deleted never stops the handling of
-    /// other records, record removal or recovery.
+    /// The step that attaches or discards the generation notes in the
+    /// record, in the same transaction, that it is no longer pending, and
+    /// changes nothing if another sequence decided it first. So two
+    /// sequences that handle the same record decide it once, and a
+    /// sequence that verified the bytes before another one discarded and
+    /// deleted them never attaches them. A discarded generation is on the
+    /// list of generations to delete, durably, before the record is
+    /// marked, so a failed delete of its bytes stops nothing: the cleanup
+    /// tries it again.
     pub(super) async fn handle_pending(
         &self,
         staged: &StagedObject,
     ) -> Result<Handled, ProviderError> {
         let state = &self.inner.state;
-        let handled = if state.generation_attached(staged.generation).await? {
-            Handled::Attached
+        let clock = self.provider_clock().await?;
+        let verified = rules::before_deadline(staged.grant_expires_at, clock)
+            && self.verify_staged(staged).await?;
+        hook!(self.inner.hooks, PendingVerified);
+        let outcome = if verified {
+            state.make_servable(staged, &self.inner.clock).await?
         } else {
-            let clock = self.provider_clock().await?;
-            let verified = rules::before_deadline(staged.grant_expires_at, clock)
-                && self.verify_staged(staged).await?;
-            if verified {
-                let outcome = state.make_servable(staged, &self.inner.clock).await?;
-                if matches!(
-                    outcome,
-                    ServableOutcome::Attached | ServableOutcome::AttachedBefore
-                ) {
-                    Handled::Attached
-                } else {
-                    self.try_delete_listed(staged.generation).await;
-                    Handled::Discarded
-                }
-            } else {
-                if state
-                    .discard_generation(staged.content_id, staged.generation)
-                    .await?
-                {
-                    self.try_delete_listed(staged.generation).await;
-                }
-                Handled::Discarded
-            }
+            state.discard_generation(staged).await?
         };
-        state
-            .settle_record(staged.grant_id, staged.generation)
-            .await?;
-        Ok(handled)
+        if matches!(
+            outcome,
+            ServableOutcome::Attached | ServableOutcome::AttachedBefore
+        ) {
+            Ok(Handled::Attached)
+        } else {
+            self.try_delete_listed(staged.generation).await;
+            Ok(Handled::Discarded)
+        }
     }
 
     /// Reads the staged bytes back and verifies them by section 5.3.

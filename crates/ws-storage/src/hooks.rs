@@ -76,11 +76,15 @@ mod imp {
         StagedDurable,
         /// After step 1 of section 10.3, before step 2.
         Completed,
-        /// After step 2, before the grant record is marked as handled.
+        /// After step 2, which noted its outcome in the grant record.
         Servable,
-        /// After the grant record is marked as handled, before success is
-        /// reported.
+        /// After step 2 and the deletion of a staged generation it did not
+        /// attach, before success is reported.
         Settled,
+        /// Restart recovery or record removal has verified the staged bytes
+        /// of a pending record, or found them past the deadline, and has
+        /// not yet attached or discarded them.
+        PendingVerified,
         /// After the lease envelope verified, before the atomic step.
         LeaseVerified,
         /// After a download read a chunk, before it checks that the object is
