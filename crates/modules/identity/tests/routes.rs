@@ -384,6 +384,48 @@ async fn create_account_refuses_taken_and_revoked_device_keys(pool: PgPool) {
         .assert_status(StatusCode::CREATED);
 }
 
+#[sqlx::test(migrations = false)]
+async fn a_refused_creation_leaves_no_rows_and_keeps_the_clock(pool: PgPool) {
+    let hub = Hub::start(pool.clone()).await;
+    let root = root_key();
+    let device = device_key();
+    let account = hub.reserve(&root).await;
+
+    // The system time moves past the reservation's expiry. The request is
+    // fresh, so only the hub clock reading in the creation refuses it.
+    hub.clock.set(T0 + 601);
+    hub.complete(account, &certificate(&root, account, &device, T0 + 601), &device)
+        .await
+        .assert_refused(NOT_FOUND, "unknown_account");
+
+    // Nothing of the request is left. The reading it acted on is stored.
+    let rows: (i64, i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM identity.accounts),
+                (SELECT count(*) FROM identity.device_keys),
+                (SELECT count(*) FROM identity.replay_records)",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(rows, (0, 0, 0));
+    assert_eq!(stored_clock(&pool).await, T0 + 601);
+
+    // A new hub on the same database, whose system time is back at T0,
+    // still starts from that reading.
+    let restarted = Hub::start(pool.clone()).await;
+    assert_eq!(restarted.now(), T0);
+    let reply = restarted
+        .post(
+            "/identity/reservations",
+            json!({"root_key": b64(root_key().verifying_key().as_bytes())}),
+        )
+        .await;
+    assert_eq!(
+        reply.assert_status(StatusCode::CREATED)["expires_at"],
+        T0 + 601 + 600
+    );
+}
+
 // POST /identity/accounts/{account}/certificates
 
 #[sqlx::test(migrations = false)]

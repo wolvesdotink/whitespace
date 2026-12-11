@@ -325,6 +325,88 @@ async fn a_creation_retry_that_waited_for_a_revocation_is_refused(pool: PgPool) 
     assert_eq!(replay_records_of(&pool, key_id(&account.device)).await, 0);
 }
 
+/// The rows of the identity tables, in the order accounts, device keys,
+/// reservations and replay records.
+async fn row_counts(pool: &PgPool) -> (i64, i64, i64, i64) {
+    sqlx::query_as(
+        "SELECT (SELECT count(*) FROM identity.accounts),
+                (SELECT count(*) FROM identity.device_keys),
+                (SELECT count(*) FROM identity.reservations),
+                (SELECT count(*) FROM identity.replay_records)",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap_or_else(|err| panic!("{err}"))
+}
+
+/// Sends `request`, stops it once it passed the signature check, sets the
+/// system time to `later` and lets it go on to its atomic step.
+async fn send_then_set_clock(
+    hub: &Hub,
+    gates: &super::Gates,
+    request: Request<Body>,
+    later: u64,
+) -> Reply {
+    let verified = gates.arm(Point::RequestVerified);
+    let task = tokio::spawn({
+        let hub = hub.clone();
+        async move { hub.send(request).await }
+    });
+    verified.reached().await;
+    hub.clock.set(later);
+    verified.release();
+    task.await.unwrap_or_else(|err| panic!("{err}"))
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_refused_enrolment_leaves_no_rows_and_keeps_the_clock(pool: PgPool) {
+    let (hub, gates) = gated_hub(pool.clone()).await;
+    let account = hub.create_account().await;
+    let root = root_key();
+    let reserved = hub.reserve(&root).await;
+    let before = row_counts(&pool).await;
+    assert_eq!(before, (1, 1, 1, 1));
+
+    // Each request passes the signature check and stops before its atomic
+    // step. Meanwhile the system time moves past the request's expiry, so
+    // the hub clock reading in the atomic step refuses it. Nothing of the
+    // request is left, the reservation stays open, and the reading the
+    // refusal acted on is stored.
+    let phone = device_key();
+    let creation = hub.creation(reserved, &certificate(&root, reserved, &phone, T0), &phone);
+    send_then_set_clock(&hub, &gates, creation, T0 + 301)
+        .await
+        .assert_refused(StatusCode::UNAUTHORIZED, "expired");
+    assert_eq!(row_counts(&pool).await, before);
+    assert_eq!(stored_clock(&pool).await, T0 + 301);
+
+    let laptop = device_key();
+    let enrolment = hub.signed_post(
+        &format!("/identity/accounts/{}/certificates", account.hex()),
+        &serde_json::json!({
+            "certificate": b64(&certificate(&account.root, account.id, &laptop, T0 + 301)),
+        }),
+        &laptop,
+        account.id,
+    );
+    send_then_set_clock(&hub, &gates, enrolment, T0 + 602)
+        .await
+        .assert_refused(StatusCode::UNAUTHORIZED, "expired");
+    assert_eq!(row_counts(&pool).await, before);
+    assert_eq!(stored_clock(&pool).await, T0 + 602);
+
+    // A new hub on the same database, whose system time is back at T0,
+    // still starts from the stored reading: a request signed at T0 + 300,
+    // within the skew of the system time, is past its expiry.
+    let restarted = Hub::start(pool.clone()).await;
+    assert_eq!(restarted.now(), T0);
+    assert_eq!(stored_clock(&pool).await, T0 + 602);
+    restarted
+        .send(restarted.signed_keys_request(account.id, &account.device, account.id, T0 + 300))
+        .await
+        .assert_refused(StatusCode::UNAUTHORIZED, "expired");
+}
+
 #[sqlx::test(migrations = false)]
 async fn a_creation_that_waited_for_its_reservation_reads_the_clock_after(pool: PgPool) {
     let hub = Hub::start(pool.clone()).await;

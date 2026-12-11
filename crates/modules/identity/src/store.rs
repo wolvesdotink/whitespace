@@ -414,9 +414,10 @@ pub(crate) enum Creation {
 
 /// Creates `account` with `root_key` and its first device key, closes the
 /// reservation and accepts `request`, the enrolment request of section
-/// 10.8 signed by that device key, all in one transaction. Nothing is
-/// recorded if the device key is taken or revoked, or if the request is
-/// refused.
+/// 10.8 signed by that device key, all in one transaction. A refusal
+/// leaves no account, device key or replay record of the request. A
+/// refusal after the hub clock reading commits that reading, as section
+/// 11 asks.
 ///
 /// Locks the reservation, then inserts the account and the device key,
 /// then reads the hub clock and checks the reservation's expiry and the
@@ -429,6 +430,7 @@ pub(crate) async fn create_account(
     request: &VerifiedRequest,
     env: &Env,
 ) -> Result<Creation, Failure> {
+    hook!(env, RequestVerified);
     let mut tx = begin(pool).await?;
     let reservation: Option<i64> = sqlx::query_scalar(
         "SELECT expires_at FROM identity.reservations
@@ -542,6 +544,7 @@ pub(crate) async fn add_device(
     request: &VerifiedRequest,
     env: &Env,
 ) -> Result<(Device, bool), Failure> {
+    hook!(env, RequestVerified);
     let mut tx = begin(pool).await?;
     let created = match insert_device(&mut tx, account, device).await? {
         Ok(()) => true,

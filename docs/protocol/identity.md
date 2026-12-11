@@ -488,7 +488,7 @@ The hub checks an enrolment request in this order:
 
 The atomic step depends on whether the hub has a record of the device key:
 
-- No record. In one atomic step, the hub records the device key and its certificate, reads the replay clock, refuses the request with `expired` if the replay clock is after the request's time plus 300 seconds, and creates the request's replay record. If it refuses, it records nothing. So a key has no replay records before the hub records it, and the request that enrols a key is the first request of that key the hub accepts.
+- No record. In one atomic step, the hub records the device key and its certificate, reads the replay clock, refuses the request with `expired` if the replay clock is after the request's time plus 300 seconds, and creates the request's replay record. If it refuses the request, for this or any other reason, the request leaves nothing behind: no account, no certificate, no record of the device key and no replay record. The replay clock reading it used stays stored, as section 11 requires for every reading the server acts on. So a key has no replay records before the hub records it, and the request that enrols a key is the first request of that key the hub accepts.
 - A record for another account, or a recorded revocation: the hub refuses the request (section 6).
 - A record for this account and no revocation: the request is a retry. The hub performs the atomic step of section 11 for the key, which checks the replay clock and records the nonce, and keeps the certificate it recorded first.
 
