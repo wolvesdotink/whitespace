@@ -197,18 +197,31 @@ async fn lock_object(
 
 /// Reads the provider clock inside a transaction that already holds its
 /// locks, without storing the reading and without the clock row lock.
-/// Only a step that does not act on the reading may stop here, see
-/// [`StateStore`]. The plain read never waits for a lock, so the system
-/// time it samples is not stale.
+/// Only a step that serves an object that is live by the reading may stop
+/// here, see [`StateStore`].
+///
+/// The caller samples the system time first, under the step's locks, and
+/// this reads the stored value after it. The stored value never goes down, so
+/// the value read is at least the one stored when the system time was
+/// sampled, and the reading is at least the provider clock at that
+/// moment. If a step stored a later reading before this read, the read
+/// sees it. If a step stores one after this read, this step comes first.
+/// So a reading that finds the object live never undoes a refusal that
+/// was durable before it, also when the system time went back in
+/// between. The other order is not safe: a plain read can see an old
+/// stored value, another step can then store a later reading, and the
+/// system time can go back before it is sampled.
+///
+/// `now` is the system time the caller sampled, under its locks, right
+/// before this call.
 async fn peek_clock(
     tx: &mut Transaction<'static, Postgres>,
-    system: &dyn SystemClock,
+    now: UnixTime,
 ) -> Result<UnixTime, StorageError> {
     let stored: i64 = sqlx::query_scalar("SELECT value FROM storage.provider_clock")
         .fetch_one(&mut **tx)
         .await?;
-    // The system time is read here, under the step's locks, never before.
-    Ok(decode_time(stored).max(system.now()))
+    Ok(decode_time(stored).max(now))
 }
 
 /// Stores a provider clock reading in the transaction that acts on it.
@@ -735,8 +748,9 @@ impl StateStore for PgStateStore {
             row.retain_until
                 .is_some_and(|retain_until| rules::is_live(retain_until, clock))
         };
-        if !live_at(peek_clock(&mut tx, system).await?)
-            && !live_at(read_clock(&mut tx, system).await?)
+        let now = system.now();
+        hook!(self.hooks, ClockSampled);
+        if !live_at(peek_clock(&mut tx, now).await?) && !live_at(read_clock(&mut tx, system).await?)
         {
             tx.commit().await?;
             return Ok(None);

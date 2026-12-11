@@ -20,7 +20,10 @@
 //! reading, or refuses a request because of it. Serving an object that is
 //! live by the reading is not acting on it: every earlier reading serves
 //! the object too, so a clock that goes back later undoes nothing. A step
-//! may always store a reading it does not act on.
+//! may always store a reading it does not act on. A step that serves
+//! without storing samples the system time before it reads the stored
+//! value, so that its reading is never below the provider clock at the
+//! moment it sampled.
 //!
 //! [`PgStateStore`] is the implementation for Postgres.
 

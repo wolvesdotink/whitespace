@@ -93,6 +93,9 @@ mod imp {
         Removed,
         /// Step 4 of section 10.3 holds the grant id lock.
         ReserveLocked,
+        /// A download sampled the system time and has not yet read the
+        /// stored provider clock.
+        ClockSampled,
         /// Step 1 of section 10.3 holds the grant id lock.
         CompleteLocked,
         /// Step 2 of section 10.3 holds the content id lock.
