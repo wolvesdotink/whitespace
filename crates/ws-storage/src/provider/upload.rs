@@ -3,7 +3,7 @@
 use tokio::task::JoinHandle;
 use tracing::warn;
 use ws_protocol::{
-    ContentId, GrantId, ObjectVerifier, SignedGrant, StructureType, UploadGrantFields,
+    ContentId, GrantId, ObjectVerifier, SignedGrant, StructureType, UnixTime, UploadGrantFields,
 };
 
 use super::Provider;
@@ -176,8 +176,9 @@ where
     /// 3. Checks that the content id is not on the delist list.
     /// 4. Reserves the grant id. Under the grant id lock it refuses a
     ///    grant id that has a record, then reads the provider clock and
-    ///    checks the cut-off of a retired signing key (section 12) and the
-    ///    completion deadline at that reading.
+    ///    checks, at that reading, that the key source still lets the key
+    ///    that signed the grant sign grants (section 12), and the
+    ///    completion deadline.
     ///
     /// Dropping the returned future releases whatever it reserved, see
     /// [`Upload`].
@@ -187,9 +188,9 @@ where
     /// - [`ProviderError::NotRecovered`] before [`recover`](Self::recover).
     /// - [`Refusal::Protocol`] with the code of the failed check of
     ///   sections 6.2 and 10.2, `size_mismatch` for a declared length
-    ///   other than the grant's size, `wrong_signer` if the grant's
-    ///   retired signing key reached its cut-off by the provider clock read
-    ///   when reserving, and `expired` if the grant expired by that
+    ///   other than the grant's size, `wrong_signer` if the key that
+    ///   signed the grant may no longer sign grants at the provider clock
+    ///   read when reserving, and `expired` if the grant expired by that
     ///   reading.
     /// - [`Refusal::Delisted`] and [`Refusal::GrantInUse`].
     /// - [`Refusal::ReservationLost`] if record removal took the record
@@ -203,11 +204,11 @@ where
         self.check_recovered()?;
         let signed = SignedGrant::from_bytes(grant_envelope)?;
         let clock = self.provider_clock().await?;
-        let key = self.inner.keys.hub_grant_key(
-            &signed.signer_key_id(),
-            StructureType::UploadGrant,
-            clock,
-        );
+        let signer = signed.signer_key_id();
+        let key = self
+            .inner
+            .keys
+            .hub_grant_key(&signer, StructureType::UploadGrant, clock);
         let verified = signed.verify(&key.key, &self.inner.id, clock)?;
         let grant = *verified.contents().fields();
         if declared_len.is_some_and(|len| len != grant.size) {
@@ -235,12 +236,13 @@ where
             upload_id,
             generation,
             grant_expires_at: grant.expires_at,
-            key_until: key.until,
         };
+        let eligible =
+            |now: UnixTime| self.signer_eligible(&signer, StructureType::UploadGrant, now);
         let refusal = match self
             .inner
             .state
-            .reserve(&reservation, &self.inner.clock)
+            .reserve(&reservation, &eligible, &self.inner.clock)
             .await
         {
             Ok(ReserveOutcome::Reserved) => None,

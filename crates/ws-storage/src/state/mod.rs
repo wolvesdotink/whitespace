@@ -52,9 +52,6 @@ pub struct Reservation {
     pub generation: GenerationId,
     /// The grant's expires at.
     pub grant_expires_at: UnixTime,
-    /// The cut-off of the retired hub grant key that signed the grant, or
-    /// `None` for the current key, section 12.
-    pub key_until: Option<UnixTime>,
 }
 
 /// The result of [`StateStore::reserve`].
@@ -65,8 +62,8 @@ pub enum ReserveOutcome {
     /// The provider clock, read under the grant id lock, is at or after
     /// the completion deadline. Nothing was created.
     Expired,
-    /// The provider clock, read under the grant id lock, is at or after
-    /// the cut-off of the retired key that signed the grant. Nothing was
+    /// The key that signed the grant may no longer sign grants at the
+    /// provider clock read under the grant id lock, section 12. Nothing was
     /// created.
     KeyRetired,
     /// A record for the grant id exists, reserved or completed. Nothing
@@ -137,9 +134,8 @@ pub enum LeaseOutcome {
     /// Check 3 or 4 of section 10.4 failed at the provider clock read
     /// under the locks. Nothing changed.
     Expired,
-    /// The provider clock read under the locks is at or after the cut-off
-    /// of the retired key that signed the lease, section 12. Nothing
-    /// changed.
+    /// The key that signed the lease may no longer sign leases at the
+    /// provider clock read under the locks, section 12. Nothing changed.
     KeyRetired,
 }
 
@@ -204,11 +200,13 @@ pub trait StateStore: Send + Sync + 'static {
 
     /// Section 10.3 step 4. Takes the grant id lock. If a record exists,
     /// refuses without reading the clock. Otherwise reads the provider
-    /// clock, checks the cut-off of the signing key and then the
+    /// clock, asks `signer_eligible` whether the key that signed the grant
+    /// may still sign grants at that reading (section 12), then checks the
     /// completion deadline, and creates a reserved record.
     fn reserve(
         &self,
         reservation: &Reservation,
+        signer_eligible: &(dyn Fn(UnixTime) -> bool + Sync),
         system: &dyn SystemClock,
     ) -> impl Future<Output = Result<ReserveOutcome, StorageError>> + Send;
 
@@ -301,9 +299,10 @@ pub trait StateStore: Send + Sync + 'static {
     ) -> impl Future<Output = Result<bool, StorageError>> + Send;
 
     /// Section 10.4 "Accepting a lease", step 2. Takes the locks of all
-    /// `objects` in ascending order, then reads the provider clock, checks
-    /// the cut-off `key_until` of the signing key (section 12) and the
-    /// lease again by checks 3 and 4, raises each retain until to
+    /// `objects` in ascending order, then reads the provider clock, asks
+    /// `signer_eligible` whether the key that signed the lease may still
+    /// sign leases at that reading (section 12), checks the lease again by
+    /// checks 3 and 4, raises each retain until to
     /// `retain_until`, and decides each state after the raise. An object
     /// that is no longer live at the reading is first deleted as the
     /// deletion decision does, so the lease never brings it back and it is
@@ -314,7 +313,7 @@ pub trait StateStore: Send + Sync + 'static {
         objects: &[ContentId],
         issued_at: UnixTime,
         retain_until: UnixTime,
-        key_until: Option<UnixTime>,
+        signer_eligible: &(dyn Fn(UnixTime) -> bool + Sync),
         system: &dyn SystemClock,
     ) -> impl Future<Output = Result<LeaseOutcome, StorageError>> + Send;
 

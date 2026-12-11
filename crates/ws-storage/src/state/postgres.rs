@@ -349,6 +349,7 @@ impl StateStore for PgStateStore {
     async fn reserve(
         &self,
         reservation: &Reservation,
+        signer_eligible: &(dyn Fn(UnixTime) -> bool + Sync),
         system: &dyn SystemClock,
     ) -> Result<ReserveOutcome, StorageError> {
         let mut tx = self.begin().await?;
@@ -375,7 +376,7 @@ impl StateStore for PgStateStore {
         }
         hook!(self.hooks, ReserveLocked);
         let clock = read_clock(&mut tx, system).await?;
-        let refusal = if reservation.key_until.is_some_and(|until| clock >= until) {
+        let refusal = if !signer_eligible(clock) {
             Some(ReserveOutcome::KeyRetired)
         } else if !rules::before_deadline(reservation.grant_expires_at, clock) {
             Some(ReserveOutcome::Expired)
@@ -654,7 +655,7 @@ impl StateStore for PgStateStore {
         objects: &[ContentId],
         issued_at: UnixTime,
         retain_until: UnixTime,
-        key_until: Option<UnixTime>,
+        signer_eligible: &(dyn Fn(UnixTime) -> bool + Sync),
         system: &dyn SystemClock,
     ) -> Result<LeaseOutcome, StorageError> {
         let mut order: Vec<usize> = (0..objects.len()).collect();
@@ -667,7 +668,7 @@ impl StateStore for PgStateStore {
         hook!(self.hooks, LeaseLocked);
         let clock = read_clock(&mut tx, system).await?;
         let delivery_end = issued_at.saturating_add(MAX_LEASE_DELIVERY_SECS + MAX_CLOCK_SKEW_SECS);
-        let refusal = if key_until.is_some_and(|until| clock >= until) {
+        let refusal = if !signer_eligible(clock) {
             Some(LeaseOutcome::KeyRetired)
         } else if clock >= delivery_end || !rules::is_live(retain_until, clock) {
             Some(LeaseOutcome::Expired)

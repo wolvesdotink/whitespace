@@ -12,11 +12,13 @@ pub struct HubGrantKey {
     /// For a retired key, the provider clock value from which it no longer
     /// signs this structure, section 12. `None` for the current key.
     ///
-    /// The provider checks the cut-off twice: when it verifies the
-    /// envelope, through [`KeySource::hub_grant_key`], and again in the
-    /// atomic step that accepts, under that step's locks and at that
-    /// step's clock reading. A grant or lease that reaches that step at or
-    /// after the cut-off is refused with `wrong_signer`.
+    /// The provider asks [`KeySource::hub_grant_key`] twice: when it
+    /// verifies the envelope, and again in the atomic step that accepts,
+    /// under that step's locks and with that step's clock reading. The
+    /// second answer decides: if it no longer gives the signing key, or
+    /// gives it with a cut-off at or before that reading, the grant or
+    /// lease is refused with `wrong_signer`. So a key source that learns
+    /// of a rotation while a request waits for its locks is heard.
     pub until: Option<UnixTime>,
 }
 
@@ -37,6 +39,10 @@ pub trait KeySource: Send + Sync + 'static {
     /// under the rotation rules of section 12. Otherwise return the current
     /// hub grant key without a cut-off: the verifier then refuses the
     /// envelope with `wrong_signer`.
+    ///
+    /// The provider calls this inside an atomic step of the state store,
+    /// while it holds that step's locks, so it should answer from what the
+    /// source already knows and not wait for the network.
     fn hub_grant_key(&self, signer: &KeyId, structure: StructureType, now: UnixTime)
     -> HubGrantKey;
 }
@@ -47,8 +53,8 @@ pub trait KeySource: Send + Sync + 'static {
 /// says how long a retired key still counts: for grants until the last
 /// grant it signed has expired, for leases until 3900 seconds after the
 /// rotation. Each cut-off is a provider clock value: the key no longer
-/// counts once the provider clock reaches it. A provider cannot see when the last grant expires, so the
-/// operator gives both cut-offs, as section 12 says, until the directory
+/// counts once the provider clock reaches it. A provider cannot see when
+/// the last grant expires, so the operator gives both cut-offs, as section 12 says, until the directory
 /// entry of the old key gives them.
 #[derive(Debug, Clone)]
 pub struct HubKeys {

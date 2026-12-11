@@ -20,10 +20,11 @@ where
     /// 1. Verifies the lease envelope by section 6.2 with the hub grant
     ///    key, and checks 1 to 4 of section 10.4, at the provider clock.
     /// 2. In one atomic step: takes the locks of every listed content id in
-    ///    ascending order, reads the provider clock, checks the cut-off of
-    ///    a retired signing key (section 12) and the lease again by checks
-    ///    3 and 4, raises each retain until to the lease's, and
-    ///    decides each state. The step is durable when it returns.
+    ///    ascending order, reads the provider clock, checks at that reading
+    ///    that the key source still lets the signing key sign leases
+    ///    (section 12), checks the lease again by checks 3 and 4, raises
+    ///    each retain until to the lease's, and decides each state. The
+    ///    step is durable when it returns.
     /// 3. Returns the acknowledgement of section 10.5 with those states.
     ///    Encode it with [`LeaseAcknowledgement::to_bytes`].
     ///
@@ -32,8 +33,8 @@ where
     /// - [`ProviderError::NotRecovered`] before [`recover`](Self::recover).
     /// - [`Refusal::Protocol`](crate::Refusal::Protocol) with the code of
     ///   the failed check of sections 6.2 and 10.4, including
-    ///   `wrong_signer` if the signing key reached its cut-off and
-    ///   `expired` if check 3 or 4 fails at step 2.
+    ///   `wrong_signer` if the signing key may no longer sign leases at the
+    ///   reading of step 2, and `expired` if check 3 or 4 fails at step 2.
     /// - [`ProviderError::Storage`] if the state store fails.
     pub async fn accept_lease(
         &self,
@@ -42,15 +43,17 @@ where
         self.check_recovered()?;
         let signed = SignedLease::from_bytes(lease_envelope)?;
         let clock = self.provider_clock().await?;
-        let key =
-            self.inner
-                .keys
-                .hub_grant_key(&signed.signer_key_id(), StructureType::Lease, clock);
+        let signer = signed.signer_key_id();
+        let key = self
+            .inner
+            .keys
+            .hub_grant_key(&signer, StructureType::Lease, clock);
         let lease = signed.verify(&key.key, &self.inner.id, clock)?;
         hook!(self.inner.hooks, LeaseVerified);
 
         let contents = lease.contents();
         let retain_until = contents.retain_until().unwrap_or(UnixTime::NEVER);
+        let eligible = |now: UnixTime| self.signer_eligible(&signer, StructureType::Lease, now);
         let outcome = self
             .inner
             .state
@@ -58,7 +61,7 @@ where
                 contents.objects(),
                 contents.issued_at(),
                 retain_until,
-                key.until,
+                &eligible,
                 &self.inner.clock,
             )
             .await?;

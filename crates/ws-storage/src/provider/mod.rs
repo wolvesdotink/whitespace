@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use tracing::warn;
-use ws_protocol::{ProviderId, UnixTime};
+use ws_protocol::{KeyId, ProviderId, StructureType, UnixTime};
 
 pub use download::{ByteRange, Download};
 pub use recovery::RecoveryReport;
@@ -145,6 +145,15 @@ where
         } else {
             Err(ProviderError::NotRecovered)
         }
+    }
+
+    /// Whether the key with id `signer` may sign `structure` at the
+    /// provider clock reading `now`, by what the key source says at this
+    /// moment (section 12). The atomic step that accepts a grant or a
+    /// lease asks this at the reading it takes under its locks.
+    fn signer_eligible(&self, signer: &KeyId, structure: StructureType, now: UnixTime) -> bool {
+        let key = self.inner.keys.hub_grant_key(signer, structure, now);
+        KeyId::of(&key.key) == *signer && key.until.is_none_or(|until| now < until)
     }
 
     /// Deletes the bytes of a generation on the list of generations to
