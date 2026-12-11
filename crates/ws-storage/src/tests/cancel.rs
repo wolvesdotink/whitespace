@@ -588,7 +588,10 @@ async fn a_completion_stopped_with_its_runtime_queues_its_reservation(pool: PgPo
             .build()
             .unwrap();
         let p = first.block_on(async {
+            // The pool keeps no idle connection: one opened on this
+            // runtime cannot serve the second one after this one ended.
             let pool = sqlx::postgres::PgPoolOptions::new()
+                .after_release(|_, _| Box::pin(async { Ok(false) }))
                 .connect_with((*options).clone())
                 .await
                 .unwrap();
