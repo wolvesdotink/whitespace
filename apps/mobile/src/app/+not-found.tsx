@@ -1,24 +1,39 @@
-import { Link, Stack, useTheme } from "expo-router";
+import { Icon, Panel, Screen, Text, useTheme } from "@whitespace/ui";
+import { Link, Stack } from "expo-router";
 import { useIntl } from "react-intl";
-import { StyleSheet, Text, View } from "react-native";
+import { Pressable } from "react-native";
+
+// The navigation header covers the top edge.
+const EDGES = ["right", "bottom", "left"] as const;
 
 export default function NotFoundScreen() {
   const intl = useIntl();
-  const { colors } = useTheme();
+  const theme = useTheme();
   return (
-    <View style={styles.container}>
+    <Screen edges={EDGES}>
       <Stack.Screen options={{ title: intl.formatMessage({ id: "notFound.title" }) }} />
-      <Text style={[styles.body, { color: colors.text }]}>
-        {intl.formatMessage({ id: "notFound.body" })}
-      </Text>
-      <Link href="/" style={[styles.body, { color: colors.primary }]}>
-        {intl.formatMessage({ id: "notFound.home" })}
-      </Link>
-    </View>
+      <Panel gap="lg">
+        <Text variant="title" role="heading">
+          {intl.formatMessage({ id: "notFound.body" })}
+        </Text>
+        {/* Link merges its own style into the child and drops a style
+            function, so the style below is a plain object. */}
+        <Link href="/" asChild>
+          <Pressable
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              alignSelf: "flex-start",
+              gap: theme.space.xs,
+              minHeight: theme.touch.min,
+            }}
+          >
+            <Text variant="label">{intl.formatMessage({ id: "notFound.home" })}</Text>
+            {/* The text says where the link goes, so the arrow is decoration. */}
+            <Icon name="forward" decorative />
+          </Pressable>
+        </Link>
+      </Panel>
+    </Screen>
   );
 }
-
-const styles = StyleSheet.create({
-  container: { padding: 24, gap: 12 },
-  body: { fontSize: 17 },
-});
