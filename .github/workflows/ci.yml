@@ -62,7 +62,10 @@ jobs:
 
   js:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
+    env:
+      # Expo CLI sends anonymous usage data unless this is set.
+      EXPO_NO_TELEMETRY: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -74,6 +77,10 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+      - name: Export the web bundle
+        run: pnpm --filter @whitespace/mobile export:web
 
   secrets:
     runs-on: ubuntu-latest
