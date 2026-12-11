@@ -213,9 +213,13 @@ describe("Glass", () => {
       await renderWithTheme(<Host />);
       expect(isGlass()).toBe(true);
 
+      const ended = listener;
       liquid.mockReturnValue(false);
       await act(async () => rerender());
       expect(isGlass()).toBe(false);
+      // An event already on its way to the listener that just ended must
+      // not put an answer back.
+      await act(async () => ended?.(false));
 
       // The setting may have changed while nothing listened. Glass comes
       // back only after a new answer, and not at all without one.

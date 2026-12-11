@@ -16,9 +16,9 @@ export const TabBarHeightContext = createContext<number | undefined>(undefined);
  * area included. Screens in the tabs pad their end by this much, so their
  * last item can scroll clear of the bar. Outside the tabs it is 0.
  *
- * Until the bar reports its measured height, the space is the bar's least
- * height, `TAB_BAR_MIN_CLEARANCE`, plus the bottom inset. The measured
- * height takes over when it is larger.
+ * Screens reserve the height of the fallback bar, `TAB_BAR_MIN_CLEARANCE`,
+ * plus the bottom inset from the first render. A larger measured height
+ * takes over.
  */
 export function useTabBarSpace(): number {
   const reported = useContext(TabBarHeightContext);

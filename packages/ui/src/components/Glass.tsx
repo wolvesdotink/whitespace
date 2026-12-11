@@ -112,6 +112,9 @@ function useReducedTransparency(enabled: boolean): boolean | null {
     const subscription = AccessibilityInfo.addEventListener(
       "reduceTransparencyChanged",
       (value: boolean) => {
+        // An event that was already on its way when the subscription ended
+        // must not undo the reset in the cleanup below.
+        if (!live) return;
         changed = true;
         setReduced(value);
       },
