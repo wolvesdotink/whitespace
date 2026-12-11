@@ -1,0 +1,31 @@
+[package]
+name = "ws-storage"
+description = "The storage provider side of the Whitespace storage protocol: uploads, leases, downloads and deletion."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+sqlx.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["fs", "io-util", "rt", "sync"] }
+tracing.workspace = true
+ws-core.workspace = true
+ws-crypto.workspace = true
+ws-protocol.workspace = true
+
+# The filesystem backend works on Unix only.
+[target.'cfg(unix)'.dependencies]
+rustix.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+# sqlx::test needs "migrate" even with `migrations = false`. Tests only.
+sqlx = { workspace = true, features = ["macros", "migrate"] }
+tokio = { workspace = true, features = ["fs", "io-util", "macros", "rt-multi-thread", "sync", "time"] }
+
+[lints]
+workspace = true

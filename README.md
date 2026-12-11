@@ -23,6 +23,7 @@ crates/       Rust library crates
   ws-crypto   ML-KEM, ML-DSA, XChaCha20-Poly1305 and BLAKE3, the only code that touches algorithms
   ws-mls      Spike: MLS with the pure post-quantum suite through OpenMLS
   ws-protocol Storage and identity protocol formats: manifests, grants, leases, device certificates, signed requests
+  ws-storage  Storage provider side of the storage protocol: uploads under grants, leases, expiry and restart recovery
   modules/    Feature modules, one crate each. No module depends on another
     identity  Accounts, device keys, revocations and the check of signed requests
     profiles  The public face of an account: handle, display name and bio
@@ -255,6 +256,12 @@ The social module in `crates/modules/social` keeps the follow graph in the Postg
 | `GET /social/me` | The caller's following and follower counts |
 
 Counts and lists are visible to their own account and to nobody else. An account follows at most 5,000 accounts and cannot follow itself. Pages take an opaque `cursor` and a `limit` of 1 to 100, 50 by default. The module cannot check that a followed account exists, so a follow of an id that no account has is inert. Removing a follower does not stop it from following again. `crates/modules/social/README.md` lists each decision and why.
+
+## Storage provider
+
+The crate `crates/ws-storage` is the provider side of the storage protocol in `docs/protocol/storage.md`. It takes uploads under grants the hub signed, keeps each object as long as its leases and the upload hold say, serves the bytes by content id, and deletes them afterwards. It keeps its state in the Postgres schema `storage` and the bytes in a directory. It has no HTTP yet: the hosted hub and the self-hostable `ws-node` will wrap it.
+
+One directory belongs to one provider process, and opening a directory that another process holds fails. A provider runs restart recovery once at start and refuses uploads, leases and downloads until it succeeded. The crate docs (`cargo doc -p ws-storage --open`) list the operations, the locks and the invariants the code keeps when a request is dropped half way.
 
 ## Licence
 
