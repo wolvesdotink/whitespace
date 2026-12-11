@@ -17,10 +17,12 @@ export function FeedItemView({ item }: { item: FeedItem }) {
         label={
           photo.alt ?? intl.formatMessage({ id: "feed.photoBy" }, { name: author.displayName })
         }
+        // The overlay holds only the short name pill. The caption can be any
+        // length, so it goes below the photo, where it is never truncated.
         top={(overlay) => <Pill scrim={overlay.scrim}>{author.displayName}</Pill>}
         {...(item.caption !== undefined &&
           item.caption !== "" && {
-            bottom: (overlay) => <Pill scrim={overlay.scrim}>{item.caption ?? ""}</Pill>,
+            caption: <Text variant="body">{item.caption}</Text>,
           })}
       />
     );

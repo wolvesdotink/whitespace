@@ -17,6 +17,15 @@ export const MEDIA_ASPECT_RATIOS = {
  */
 export const MEDIA_FALLBACK_COLOR = "#767676";
 
+/**
+ * How many lines a pill on a photo may take before it truncates. The two
+ * overlay edges of a card share its height, so pills must stay short: with
+ * one line, a pill at the top and one at the bottom fit a 16:9 card on a
+ * 360 pt screen up to a font scale of about 3.4. The full text stays
+ * available to screen readers.
+ */
+export const MEDIA_OVERLAY_LINES = 1;
+
 export type MediaAspect = keyof typeof MEDIA_ASPECT_RATIOS;
 
 /**

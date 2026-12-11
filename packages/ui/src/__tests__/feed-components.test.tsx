@@ -7,6 +7,7 @@ import { Pill } from "../components/Pill";
 import { Screen } from "../components/Screen";
 import { StoryRing } from "../components/StoryRing";
 import { StoryRow, type StoryRowItem } from "../components/StoryRow";
+import { Text } from "../components/Text";
 import { TextCard, textPostLayout } from "../components/TextCard";
 import {
   EMOJI_NAME,
@@ -21,8 +22,14 @@ import {
 import { overlayFor } from "../overlay";
 import { findClippingRisks, renderWithTheme, SETUPS } from "../test-utils";
 import { palettes } from "../tokens/colors";
-import { MEDIA_ASPECT_RATIOS, MEDIA_FALLBACK_COLOR, TEXT_POST_LAYOUT } from "../tokens/media";
-import { avatarSize, storyRing, touch } from "../tokens/scale";
+import {
+  MEDIA_ASPECT_RATIOS,
+  MEDIA_FALLBACK_COLOR,
+  MEDIA_OVERLAY_LINES,
+  TEXT_POST_LAYOUT,
+} from "../tokens/media";
+import { avatarSize, layout, space, storyRing, touch } from "../tokens/scale";
+import { typeScale } from "../tokens/typography";
 
 const IMAGE = "https://example.invalid/photo.jpg";
 
@@ -246,7 +253,7 @@ describe("MediaCard", () => {
         testID="card"
       />,
     );
-    expect(screen.getByTestId("card")).toHaveStyle({ aspectRatio: expected });
+    expect(screen.getByTestId("card-media")).toHaveStyle({ aspectRatio: expected });
   });
 
   it("fills with the dominant colour while the image loads, and without one", async () => {
@@ -304,17 +311,109 @@ describe("MediaCard", () => {
     expect(screen.getByTestId("bottom")).toHaveTextContent(expected.tone);
   });
 
-  it("keeps overlay text out of the box that clips the photo", async () => {
-    await renderWithTheme(
-      <MediaCard
-        aspectRatio={SCREENSHOT}
-        dominantColor={VERY_LIGHT}
-        label="A photo"
-        top={(o) => <Pill scrim={o.scrim}>{LONG_NAME}</Pill>}
-        bottom={(o) => <Pill scrim={o.scrim}>{LONG_NAME}</Pill>}
-      />,
-    );
-    expect(findClippingRisks(screen.toJSON())).toEqual([]);
+  describe("overlays on a 16:9 card on a 360 pt screen", () => {
+    // The worst case: a landscape card is the shortest, and a 60-character
+    // name in both overlays at twice the default text size.
+    const FONT_SCALE = 2;
+    const cardHeight = (layout.baseWidth - 2 * layout.gutter) / MEDIA_ASPECT_RATIOS.landscape;
+
+    const showWorstCase = async (caption?: string) => {
+      const rn = jest.requireActual("react-native") as typeof import("react-native");
+      jest
+        .spyOn(rn, "useWindowDimensions")
+        .mockReturnValue({ width: 360, height: 780, scale: 3, fontScale: FONT_SCALE });
+      jest.spyOn(rn.PixelRatio, "getFontScale").mockReturnValue(FONT_SCALE);
+      try {
+        await renderWithTheme(
+          <MediaCard
+            aspectRatio={16 / 9}
+            dominantColor={VERY_LIGHT}
+            label="A photo"
+            top={(o) => (
+              <Pill scrim={o.scrim} testID="top-pill">
+                {LONG_NAME}
+              </Pill>
+            )}
+            bottom={(o) => (
+              <Pill scrim={o.scrim} icon="lock" testID="bottom-pill">
+                {LONG_RTL_NAME}
+              </Pill>
+            )}
+            {...(caption !== undefined && { caption: <Text testID="caption">{caption}</Text> })}
+            testID="card"
+          />,
+        );
+      } finally {
+        jest.restoreAllMocks();
+      }
+    };
+
+    it("fits a one-line pill at each edge in the card, at twice the text size", () => {
+      // Jest does not lay out, so this adds up the heights from the tokens.
+      // A pill is its text lines plus its padding, and an edge adds its own.
+      const pill = typeScale.label.lineHeight * FONT_SCALE * MEDIA_OVERLAY_LINES + 2 * space.xs;
+      const edge = pill + 2 * space.md;
+      expect(cardHeight).toBeCloseTo(175.5, 1);
+      expect(edge).toBeLessThanOrEqual(cardHeight / 2);
+      expect(MEDIA_OVERLAY_LINES).toBeGreaterThanOrEqual(1);
+      expect(MEDIA_OVERLAY_LINES).toBeLessThanOrEqual(2);
+    });
+
+    it("gives each edge one row and at most half the card", async () => {
+      await showWorstCase();
+      for (const id of ["card-top", "card-bottom"]) {
+        expect(screen.getByTestId(id)).toHaveStyle({
+          position: "absolute",
+          maxHeight: "50%",
+          overflow: "hidden",
+          flexDirection: "row",
+          flexWrap: "nowrap",
+        });
+      }
+      expect(screen.getByTestId("card-top")).toHaveStyle({ top: 0 });
+      expect(screen.getByTestId("card-bottom")).toHaveStyle({ bottom: 0 });
+    });
+
+    it("truncates pill text and keeps the full text for screen readers", async () => {
+      await showWorstCase();
+      for (const name of [LONG_NAME, LONG_RTL_NAME]) {
+        const text = screen.getByText(name);
+        expect(text).toHaveProp("numberOfLines", MEDIA_OVERLAY_LINES);
+        expect(text).toHaveProp("aria-label", name);
+        expect(screen.getByLabelText(name)).toBe(text);
+      }
+      // The pills may shrink to the width of the edge, so the text truncates
+      // instead of pushing the second pill out of the card.
+      expect(screen.getByTestId("top-pill")).toHaveStyle({ flexShrink: 1, maxWidth: "100%" });
+    });
+
+    it("limits only the overlay, never the caption below the photo", async () => {
+      const long = `${LONG_NAME} `.repeat(10).trim();
+      await showWorstCase(long);
+      const caption = screen.getByTestId("caption");
+      expect(caption).not.toHaveProp("numberOfLines");
+      expect(caption).toHaveTextContent(long);
+      const risks = findClippingRisks(screen.toJSON());
+      // The only limits are the two overlay edges and their pills. Nothing
+      // under the caption limits its text.
+      const edge = ["/View/View/View: maxHeight=50%", "/View/View/View: overflow=hidden"];
+      const pill = "/View/View/View/View/View/Text: numberOfLines";
+      expect(risks).toEqual([...edge, pill, ...edge, pill]);
+    });
+
+    it("puts the caption after the photo, outside the box with the fixed ratio", async () => {
+      await showWorstCase("A caption");
+      const media = screen.getByTestId("card-media");
+      const caption = screen.getByTestId("card-caption");
+      expect(within(media).queryByTestId("caption")).toBeNull();
+      expect(caption.parent).toBe(screen.getByTestId("card"));
+      expect(screen.getByTestId("card")).not.toHaveStyle({ aspectRatio: expect.anything() });
+    });
+  });
+
+  it("does not truncate a pill outside a card", async () => {
+    await renderWithTheme(<Pill scrim="dark">{LONG_NAME}</Pill>);
+    expect(screen.getByText(LONG_NAME)).not.toHaveProp("numberOfLines");
   });
 
   it("uses the card radius", async () => {

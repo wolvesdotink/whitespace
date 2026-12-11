@@ -4,7 +4,8 @@ import { StyleSheet, View } from "react-native";
 import { dominantColorOf, type OverlayChoice, overlayFor } from "../overlay";
 import { partID } from "../test-id";
 import { useTheme } from "../theme/ThemeProvider";
-import { MEDIA_ASPECT_RATIOS, nearestAspect } from "../tokens/media";
+import { MEDIA_ASPECT_RATIOS, MEDIA_OVERLAY_LINES, nearestAspect } from "../tokens/media";
+import { OverlayLines } from "./overlay-lines";
 
 export type MediaCardProps = {
   /** The image address. Leave it out to show only the placeholder. */
@@ -24,18 +25,26 @@ export type MediaCardProps = {
   /** Describes the photo for screen readers, already translated. */
   label: string;
   /**
-   * Content for the top and bottom edges, usually pills. Each is a function
-   * of the overlay the card chose for this photo, so pills and text use a
-   * scrim and a text colour that stay readable on it.
+   * Short pills for the top and bottom edges of the photo. Each is a function
+   * of the overlay the card chose for this photo, so pills use a scrim and a
+   * text colour that stay readable on it. Each edge takes at most half the
+   * card and one row, and a pill's text truncates to `MEDIA_OVERLAY_LINES`.
+   * Put text of any length in `caption`.
    */
   top?: (overlay: OverlayChoice) => ReactNode;
   bottom?: (overlay: OverlayChoice) => ReactNode;
+  /**
+   * Content below the photo, such as a caption. It is never truncated: it
+   * wraps and makes the card taller.
+   */
+  caption?: ReactNode;
   testID?: string;
 };
 
 /**
- * A full-bleed photo with rounded corners and room for pills on top. It holds
- * no counts and no buttons that ask for a reaction.
+ * A full-bleed photo with rounded corners, room for pills on top and an
+ * optional caption below. It holds no counts and no buttons that ask for a
+ * reaction.
  */
 export function MediaCard({
   uri,
@@ -45,6 +54,7 @@ export function MediaCard({
   label,
   top,
   bottom,
+  caption,
   testID,
 }: MediaCardProps) {
   const theme = useTheme();
@@ -53,53 +63,68 @@ export function MediaCard({
     ...(luminance !== undefined && { luminance }),
   });
   const aspect = nearestAspect(aspectRatio);
+  // The card's height is fixed by its ratio, and grows with nothing inside.
+  // Each edge takes one row and at most half the card, so the two edges never
+  // overlap and never leave the card. Pills truncate to MEDIA_OVERLAY_LINES
+  // and keep their full text for screen readers, so the clip only guards
+  // against text sizes beyond the largest system setting.
   const edge = {
     position: "absolute",
     start: 0,
     end: 0,
+    maxHeight: "50%",
+    overflow: "hidden",
     padding: theme.space.md,
     flexDirection: "row",
-    flexWrap: "wrap",
+    flexWrap: "nowrap",
     gap: theme.space.xs,
   } as const;
   return (
-    <View testID={testID} style={{ width: "100%", aspectRatio: MEDIA_ASPECT_RATIOS[aspect] }}>
-      {/* The photo layer clips to the radius. The overlays are its siblings,
-          so text never sits in a box that clips. */}
+    <View testID={testID} style={{ width: "100%", gap: theme.space.sm }}>
       <View
-        {...partID(testID, "photo")}
-        accessible
-        role="img"
-        aria-label={label}
-        style={[
-          StyleSheet.absoluteFill,
-          {
-            borderRadius: theme.radius.card,
-            overflow: "hidden",
-            backgroundColor: dominantColorOf(dominantColor),
-          },
-        ]}
+        {...partID(testID, "media")}
+        style={{ width: "100%", aspectRatio: MEDIA_ASPECT_RATIOS[aspect] }}
       >
-        {uri !== undefined && uri !== "" && (
-          <Image
-            source={{ uri }}
-            accessible={false}
-            contentFit="cover"
-            transition={null}
-            style={StyleSheet.absoluteFill}
-          />
-        )}
+        {/* The photo layer clips to the radius. The overlays are its siblings,
+            so pills do not clip at the rounded corners. */}
+        <View
+          {...partID(testID, "photo")}
+          accessible
+          role="img"
+          aria-label={label}
+          style={[
+            StyleSheet.absoluteFill,
+            {
+              borderRadius: theme.radius.card,
+              overflow: "hidden",
+              backgroundColor: dominantColorOf(dominantColor),
+            },
+          ]}
+        >
+          {uri !== undefined && uri !== "" && (
+            <Image
+              source={{ uri }}
+              accessible={false}
+              contentFit="cover"
+              transition={null}
+              style={StyleSheet.absoluteFill}
+            />
+          )}
+        </View>
+        <OverlayLines.Provider value={MEDIA_OVERLAY_LINES}>
+          {top !== undefined && (
+            <View {...partID(testID, "top")} style={{ ...edge, top: 0 }}>
+              {top(overlay)}
+            </View>
+          )}
+          {bottom !== undefined && (
+            <View {...partID(testID, "bottom")} style={{ ...edge, bottom: 0 }}>
+              {bottom(overlay)}
+            </View>
+          )}
+        </OverlayLines.Provider>
       </View>
-      {top !== undefined && (
-        <View {...partID(testID, "top")} style={{ ...edge, top: 0 }}>
-          {top(overlay)}
-        </View>
-      )}
-      {bottom !== undefined && (
-        <View {...partID(testID, "bottom")} style={{ ...edge, bottom: 0 }}>
-          {bottom(overlay)}
-        </View>
-      )}
+      {caption !== undefined && <View {...partID(testID, "caption")}>{caption}</View>}
     </View>
   );
 }

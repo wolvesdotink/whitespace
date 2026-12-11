@@ -1,6 +1,12 @@
-import { render, screen } from "@testing-library/react-native";
+import { render, screen, within } from "@testing-library/react-native";
 import { MESSAGES } from "@whitespace/i18n";
-import { MEDIA_ASPECT_RATIOS, palettes, Text, ThemeProvider } from "@whitespace/ui";
+import {
+  MEDIA_ASPECT_RATIOS,
+  MEDIA_OVERLAY_LINES,
+  palettes,
+  Text,
+  ThemeProvider,
+} from "@whitespace/ui";
 import type { ReactElement } from "react";
 import { IntlProvider } from "react-intl";
 import { SafeAreaProvider } from "react-native-safe-area-context";
@@ -92,7 +98,30 @@ describe("Feed", () => {
     await renderFeed(<Feed items={ITEMS} empty={EMPTY} label="Feed" />, scheme);
     // A light photo gets a dark pill and a dark photo a light one.
     expect(screen.getByText(LONG_NAME)).toHaveStyle({ color: palettes[scheme].onScrimDark });
-    expect(screen.getByText("Night mode")).toHaveStyle({ color: palettes[scheme].onScrimLight });
+    expect(screen.getByText("🌿")).toHaveStyle({ color: palettes[scheme].onScrimLight });
+  });
+
+  it("puts the name in the overlay and the caption below the photo, untruncated", async () => {
+    const caption = `${LONG_NAME} `.repeat(8).trim();
+    const item: FeedItem = {
+      kind: "photo",
+      id: "p3",
+      author: { id: "a4", displayName: LONG_NAME },
+      createdAt: "2026-12-10T06:00:00Z",
+      photo: { url: "", width: 1600, height: 900, dominantColor: "#FBFAF7" },
+      caption,
+    };
+    await renderFeed(<Feed items={[item]} empty={EMPTY} label="Feed" />);
+    const name = screen.getByText(LONG_NAME);
+    expect(name).toHaveProp("numberOfLines", MEDIA_OVERLAY_LINES);
+    expect(screen.getByLabelText(LONG_NAME)).toBe(name);
+    const text = screen.getByText(caption);
+    expect(text).not.toHaveProp("numberOfLines");
+    expect(text).toHaveStyle({ color: palettes.light.onFrame });
+    // The caption is outside the box with the fixed ratio, so it grows the item.
+    const media = screen.getByRole("img").parent;
+    expect(media?.props).toHaveProperty("style.aspectRatio", MEDIA_ASPECT_RATIOS.landscape);
+    expect(within(media as NonNullable<typeof media>).queryByText(caption)).toBeNull();
   });
 
   it("shows the empty state when there are no items", async () => {

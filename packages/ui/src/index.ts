@@ -53,6 +53,7 @@ export {
 export {
   MEDIA_ASPECT_RATIOS,
   MEDIA_FALLBACK_COLOR,
+  MEDIA_OVERLAY_LINES,
   type MediaAspect,
   nearestAspect,
   TEXT_POST_LAYOUT,
