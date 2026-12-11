@@ -1,0 +1,93 @@
+//! The events the module publishes through the outbox of `ws-core`.
+//!
+//! Each change of the graph publishes exactly one event, in the same
+//! transaction as the change, so the event exists if and only if the
+//! change does. A request that changes nothing publishes nothing, and so
+//! does a refused or failed one.
+//!
+//! Every payload names the two accounts of the follow and nothing else,
+//! each as 32 lowercase hex digits. The topic says what happened and who
+//! did it:
+//!
+//! | Topic | Who acted | Payload |
+//! |---|---|---|
+//! | `social.followed` | the follower | `follower`, `followee` |
+//! | `social.unfollowed` | the follower | `follower`, `followee` |
+//! | `social.follower_removed` | the followee | `follower`, `followee` |
+//!
+//! No payload carries a count, a position or a time. A subscriber that
+//! needs a count keeps its own, and the outbox records when the event
+//! happened.
+
+use serde::{Deserialize, Serialize};
+use ws_core::Event;
+
+/// `social.followed`: `follower` began to follow `followee`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Followed {
+    /// The account that follows now.
+    pub follower: String,
+    /// The account it follows.
+    pub followee: String,
+}
+
+impl Event for Followed {
+    const TOPIC: &'static str = "social.followed";
+}
+
+/// `social.unfollowed`: `follower` stopped following `followee`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Unfollowed {
+    /// The account that stopped following.
+    pub follower: String,
+    /// The account it followed.
+    pub followee: String,
+}
+
+impl Event for Unfollowed {
+    const TOPIC: &'static str = "social.unfollowed";
+}
+
+/// `social.follower_removed`: `followee` removed `follower` from its
+/// followers. The follower may follow again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FollowerRemoved {
+    /// The account that was removed.
+    pub follower: String,
+    /// The account that removed it.
+    pub followee: String,
+}
+
+impl Event for FollowerRemoved {
+    const TOPIC: &'static str = "social.follower_removed";
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn topics_are_valid_and_payloads_name_the_two_accounts_only() {
+        for topic in [Followed::TOPIC, Unfollowed::TOPIC, FollowerRemoved::TOPIC] {
+            assert!(ws_core::validate_topic(topic).is_ok(), "{topic}");
+        }
+        let (a, b) = ("ab".repeat(16), "cd".repeat(16));
+        let expected = serde_json::json!({"follower": a, "followee": b});
+        let json = |value: serde_json::Result<serde_json::Value>| value.unwrap_or_default();
+        let (follower, followee) = (a.clone(), b.clone());
+        assert_eq!(
+            json(serde_json::to_value(Followed { follower, followee })),
+            expected
+        );
+        let (follower, followee) = (a.clone(), b.clone());
+        assert_eq!(
+            json(serde_json::to_value(Unfollowed { follower, followee })),
+            expected
+        );
+        let (follower, followee) = (a, b);
+        assert_eq!(
+            json(serde_json::to_value(FollowerRemoved { follower, followee })),
+            expected
+        );
+    }
+}
