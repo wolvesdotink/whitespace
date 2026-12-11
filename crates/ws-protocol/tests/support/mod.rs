@@ -332,3 +332,7 @@ impl BlockSpec<'_> {
         base64url(&self.build())
     }
 }
+
+// Posts protocol helpers.
+
+pub mod posts;

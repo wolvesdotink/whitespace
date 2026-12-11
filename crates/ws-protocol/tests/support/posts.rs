@@ -1,0 +1,151 @@
+//! Media manifests and posts that the posts tests and vectors share.
+
+use ws_crypto::SigningKey;
+use ws_protocol::{
+    AccountId, ContentId, Manifest, MediaType, ObjectEntry, ObjectRole, SignedManifest, UnixTime,
+    VerifiedManifest,
+    post::{AspectRatio, Block, ImageBlock, Post, TextBlock},
+};
+
+use super::{account, key, now, other_account, pattern, photo, photo_preview, provider_id};
+
+/// A second photo, for posts with two images.
+pub fn second_photo() -> Vec<u8> {
+    pattern(2000)
+}
+
+/// A video original, which an image block must not show.
+pub fn video() -> Vec<u8> {
+    pattern(3000)
+}
+
+/// An original of a media type version 1 does not know.
+pub fn future_image() -> Vec<u8> {
+    pattern(4000)
+}
+
+pub fn original(data: &[u8], media_type: MediaType) -> ObjectEntry {
+    ObjectEntry::new(
+        ContentId::of(data),
+        data.len() as u64,
+        media_type,
+        ObjectRole::Original,
+        vec![provider_id("provider")],
+    )
+    .unwrap()
+}
+
+pub fn preview_entry() -> ObjectEntry {
+    let preview = photo_preview();
+    ObjectEntry::new(
+        ContentId::of(&preview),
+        preview.len() as u64,
+        MediaType::Webp,
+        ObjectRole::Preview,
+        vec![],
+    )
+    .unwrap()
+}
+
+/// Every manifest the posts tests use, by name, unsigned.
+pub fn manifest_named(name: &str) -> Manifest {
+    let at = now();
+    let one = |account: AccountId, entry: ObjectEntry| Manifest::new(account, at, vec![entry]);
+    match name {
+        "photo" => one(account(), original(&photo(), MediaType::Jpeg)),
+        "two-photos" => Manifest::new(
+            account(),
+            at,
+            vec![
+                original(&photo(), MediaType::Jpeg),
+                original(&second_photo(), MediaType::Webp),
+                preview_entry(),
+            ],
+        ),
+        "story" => Ok(super::story_manifest(at)),
+        "other-account" => one(other_account(), original(&photo(), MediaType::Jpeg)),
+        "video" => one(account(), original(&video(), MediaType::Mp4)),
+        "future-image" => one(
+            account(),
+            original(&future_image(), MediaType::Unknown(200)),
+        ),
+        other => panic!("unknown manifest {other}"),
+    }
+    .unwrap()
+}
+
+/// The names of [`manifest_named`], in the order of the vector file.
+pub const MANIFESTS: [&str; 6] = [
+    "photo",
+    "two-photos",
+    "story",
+    "other-account",
+    "video",
+    "future-image",
+];
+
+/// The manifest `name`, signed deterministically by the key "creator".
+pub fn signed_manifest(name: &str) -> SignedManifest {
+    let payload = manifest_named(name).to_payload_bytes().unwrap();
+    let bytes = super::EnvelopeSpec::new(
+        ws_protocol::StructureType::MediaManifest,
+        payload,
+        &key("creator"),
+    )
+    .build();
+    SignedManifest::from_bytes(&bytes).unwrap()
+}
+
+/// The manifest `name`, verified at now.
+pub fn verified_manifest(name: &str) -> VerifiedManifest {
+    signed_manifest(name)
+        .verify(key("creator").verifying_key(), now())
+        .unwrap()
+}
+
+pub fn text(text: &str) -> Block {
+    Block::Text(TextBlock::new(text).unwrap())
+}
+
+pub fn image(data: &[u8], alt: &str) -> Block {
+    Block::Image(ImageBlock::new(ContentId::of(data), AspectRatio::Portrait4x5, alt).unwrap())
+}
+
+/// A post of one text block.
+pub fn text_post() -> Post {
+    Post::new(
+        account(),
+        now(),
+        None,
+        vec![text("Morning light on the lake.")],
+    )
+    .unwrap()
+}
+
+/// A post of the photo of the manifest "photo" and a caption.
+pub fn photo_post() -> Post {
+    Post::new(
+        account(),
+        now(),
+        Some(signed_manifest("photo").content_id()),
+        vec![
+            image(&photo(), "A lake at dawn"),
+            text("Morning light on the lake."),
+        ],
+    )
+    .unwrap()
+}
+
+/// Signs `post` deterministically with `signer`.
+pub fn sign_post(post: &Post, signer: &SigningKey) -> Vec<u8> {
+    super::EnvelopeSpec::new(
+        ws_protocol::StructureType::Post,
+        post.to_payload_bytes().unwrap(),
+        signer,
+    )
+    .build()
+}
+
+pub fn at(secs: u64) -> UnixTime {
+    UnixTime::from_secs(secs)
+}
