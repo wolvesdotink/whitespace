@@ -6,10 +6,12 @@
 //! id. So a backend never deletes or serves bytes by content id, and a
 //! later backend, such as S3, needs only these few operations.
 
+#[cfg(unix)]
 mod fs;
 
 use std::future::Future;
 
+#[cfg(unix)]
 pub use fs::FsBackend;
 
 use crate::{GenerationId, StorageError};
@@ -18,14 +20,25 @@ use crate::{GenerationId, StorageError};
 ///
 /// Contract:
 ///
-/// - Bytes of a staged generation are never readable through
-///   [`read_range`](Self::read_range) before
-///   [`StagedWriter::make_durable`] returned. A crash before that leaves
-///   at most a temporary copy, which [`list`](Self::list) reports and
-///   [`delete`](Self::delete) removes.
-/// - After `make_durable` returned, the bytes survive a crash.
+/// - A staged generation is never readable through
+///   [`read_range`](Self::read_range) while it is incomplete.
+///   [`StagedWriter::make_durable`] publishes it, complete, under its
+///   final name, and from that moment it may be readable, before
+///   `make_durable` returned. A crash before the publish leaves at most a
+///   temporary copy, which [`list`](Self::list) reports and
+///   [`delete`](Self::delete) removes. A crash after the publish and
+///   before `make_durable` returned may leave the complete generation
+///   readable after the restart, or leave none.
+/// - After `make_durable` returned successfully, the bytes survive a
+///   crash. So the provider awaits a successful `make_durable` before it
+///   completes the reservation (section 10.3 step 1). Until a step
+///   attaches the generation, the provider serves none of its bytes,
+///   whatever the backend would read.
+/// - A publish never replaces a generation published before under the
+///   same id: `make_durable` fails instead.
 /// - [`delete`](Self::delete) removes both the temporary and the durable
-///   copy, and succeeds if neither exists.
+///   copy, and succeeds if neither exists. A publish that runs at the
+///   same time either fails or publishes before the delete removes it.
 pub trait StorageBackend: Send + Sync + 'static {
     /// The writer of one staged generation.
     type Writer: StagedWriter;
@@ -68,9 +81,12 @@ pub trait StagedWriter: Send + 'static {
     /// Appends bytes.
     fn append(&mut self, bytes: &[u8]) -> impl Future<Output = Result<(), StorageError>> + Send;
 
-    /// Makes the bytes durable and readable under the generation id.
+    /// Publishes the bytes under the generation id and makes them durable.
+    /// They may be readable from the publish on, before this returns.
     ///
     /// Fails with [`StorageError::MissingGeneration`] if the staged
-    /// generation was deleted while it was written.
+    /// generation was deleted while it was written, and with
+    /// [`StorageError::Io`] if a generation with this id was published
+    /// before. It never replaces one.
     fn make_durable(self) -> impl Future<Output = Result<(), StorageError>> + Send;
 }

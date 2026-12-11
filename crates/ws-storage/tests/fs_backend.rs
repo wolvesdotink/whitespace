@@ -1,6 +1,9 @@
 //! The filesystem backend on its own: crash safety, path safety and range
 //! reads.
 
+// Every test here uses the filesystem backend, which is Unix only.
+#![cfg(unix)]
+
 mod common;
 
 use common::TempDir;
@@ -179,4 +182,91 @@ fn generation_ids_are_the_only_path_input() {
             .bytes()
             .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
     );
+}
+
+#[tokio::test]
+async fn the_root_must_exist() {
+    let dir = TempDir::new();
+    let missing = dir.path().join("missing");
+    assert!(FsBackend::open(&missing).await.is_err());
+    assert!(!missing.exists());
+    // In an existing root, the backend makes its two directories.
+    FsBackend::open(dir.path()).await.unwrap();
+    assert!(dir.path().join("staging").is_dir());
+    assert!(dir.path().join("objects").is_dir());
+}
+
+#[tokio::test]
+async fn a_directory_swapped_for_a_link_after_open_is_never_followed() {
+    let (dir, backend) = backend().await;
+    let generation = store(&backend, b"stored bytes").await;
+    // Someone with write access to the root moves `objects` away and puts
+    // a link to a directory of their own in its place.
+    let planted = TempDir::new();
+    std::fs::write(planted.path().join(generation.to_text()), b"planted").unwrap();
+    std::fs::rename(dir.path().join("objects"), dir.path().join("moved")).unwrap();
+    std::os::unix::fs::symlink(planted.path(), dir.path().join("objects")).unwrap();
+
+    // The backend still reads from the directory it opened.
+    assert_eq!(
+        backend.read_range(generation, 0, 12).await.unwrap(),
+        b"stored bytes"
+    );
+    let other = store(&backend, b"new bytes").await;
+    assert!(dir.path().join("moved").join(other.to_text()).exists());
+    assert!(!planted.path().join(other.to_text()).exists());
+    assert_eq!(backend.list().await.unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn a_file_swapped_after_open_for_something_else_is_refused() {
+    let (dir, backend) = backend().await;
+    let outside = dir.path().join("outside");
+    std::fs::write(&outside, b"not an object").unwrap();
+    let objects = dir.path().join("objects");
+
+    // A link in place of a stored file.
+    let linked = store(&backend, b"stored").await;
+    std::fs::remove_file(objects.join(linked.to_text())).unwrap();
+    std::os::unix::fs::symlink(&outside, objects.join(linked.to_text())).unwrap();
+    assert!(matches!(
+        backend.read_range(linked, 0, 3).await,
+        Err(StorageError::MissingGeneration(_))
+    ));
+
+    // A directory in place of a stored file.
+    let replaced = store(&backend, b"stored").await;
+    std::fs::remove_file(objects.join(replaced.to_text())).unwrap();
+    std::fs::create_dir(objects.join(replaced.to_text())).unwrap();
+    assert!(matches!(
+        backend.read_range(replaced, 0, 3).await,
+        Err(StorageError::MissingGeneration(_))
+    ));
+}
+
+#[tokio::test]
+async fn a_publish_never_replaces_a_published_generation() {
+    let (dir, backend) = backend().await;
+    let generation = GenerationId::random().unwrap();
+    let staging = dir.path().join("staging");
+    let staged = staging.join(format!("{generation}.part"));
+
+    // Two creates of one id both pass: the first staged file is out of
+    // the way while the second create checks.
+    let mut first = backend.create(generation).await.unwrap();
+    first.append(b"first").await.unwrap();
+    std::fs::rename(&staged, staging.join("aside")).unwrap();
+    let mut second = backend.create(generation).await.unwrap();
+    second.append(b"second").await.unwrap();
+    second.make_durable().await.unwrap();
+
+    // The first publish finds the final name taken and fails.
+    std::fs::rename(staging.join("aside"), &staged).unwrap();
+    assert!(first.make_durable().await.is_err());
+    assert_eq!(
+        backend.read_range(generation, 0, 6).await.unwrap(),
+        b"second"
+    );
+    backend.delete(generation).await.unwrap();
+    assert!(backend.list().await.unwrap().is_empty());
 }

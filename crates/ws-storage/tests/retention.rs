@@ -1,5 +1,8 @@
 //! Expiry, deletion and record removal, sections 10.3, 10.4 and 17.
 
+// Every test here uses the filesystem backend, which is Unix only.
+#![cfg(unix)]
+
 mod common;
 
 use common::*;

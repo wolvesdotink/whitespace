@@ -17,6 +17,10 @@ ws-core.workspace = true
 ws-crypto.workspace = true
 ws-protocol.workspace = true
 
+# The filesystem backend works on Unix only.
+[target.'cfg(unix)'.dependencies]
+rustix.workspace = true
+
 [dev-dependencies]
 proptest.workspace = true
 # sqlx::test needs "migrate" even with `migrations = false`. Tests only.

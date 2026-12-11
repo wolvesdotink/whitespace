@@ -12,7 +12,9 @@
 //! - [`Provider`]: the operations a transport calls. See its documentation
 //!   for the list.
 //! - [`StorageBackend`]: where the bytes live, by [`GenerationId`].
-//!   [`FsBackend`] stores them in a local directory.
+//!   [`FsBackend`] stores them in a local directory. It exists on Unix
+//!   only: it needs directory-relative file operations and hard links to
+//!   be safe against links planted in its directories.
 //! - [`StateStore`]: grant records, retain untils, attached generations,
 //!   the list of generations to delete, the delist list and the provider
 //!   clock. Each method is one atomic step of the specification.
@@ -49,7 +51,9 @@ mod provider;
 pub mod rules;
 mod state;
 
-pub use backend::{FsBackend, StagedWriter, StorageBackend};
+#[cfg(unix)]
+pub use backend::FsBackend;
+pub use backend::{StagedWriter, StorageBackend};
 pub use clock::{ManualClock, OsClock, SystemClock};
 pub use error::{ProviderError, Refusal, StorageError};
 pub use ids::{GenerationId, UploadId};
@@ -57,7 +61,7 @@ pub use keys::{HubGrantKey, HubKeys, KeySource};
 pub use provider::{
     ByteRange, CHUNK_LEN, Download, Provider, RecoveryReport, SweepReport, Upload, UploadReceipt,
 };
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests;
 
 // The tests in `src/tests` share their helpers with the integration tests,

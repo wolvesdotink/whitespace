@@ -1,6 +1,9 @@
 //! The provider clock, sections 10.3 and 13: durable, shared by every
 //! process of a provider, and never going back.
 
+// Every test here uses the filesystem backend, which is Unix only.
+#![cfg(unix)]
+
 mod common;
 
 use common::*;

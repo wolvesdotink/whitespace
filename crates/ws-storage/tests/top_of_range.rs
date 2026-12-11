@@ -3,6 +3,9 @@
 //! no end only for a lease, and a grant that expires at the largest value
 //! ends there.
 
+// Every test here uses the filesystem backend, which is Unix only.
+#![cfg(unix)]
+
 mod common;
 
 use std::collections::BTreeSet;

@@ -1,5 +1,8 @@
 //! Leases and acknowledgements, sections 10.4 and 10.5.
 
+// Every test here uses the filesystem backend, which is Unix only.
+#![cfg(unix)]
+
 mod common;
 
 use common::*;

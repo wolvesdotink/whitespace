@@ -1,6 +1,9 @@
 //! Retired hub grant keys, section 12: a retired key signs grants and
 //! leases until its cut-offs by the provider clock, and no longer.
 
+// Every test here uses the filesystem backend, which is Unix only.
+#![cfg(unix)]
+
 mod common;
 
 use common::*;

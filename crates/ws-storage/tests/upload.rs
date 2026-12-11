@@ -1,5 +1,8 @@
 //! Uploads, sections 5.3, 6.2, 10.2 and 10.3.
 
+// Every test here uses the filesystem backend, which is Unix only.
+#![cfg(unix)]
+
 mod common;
 
 use common::*;

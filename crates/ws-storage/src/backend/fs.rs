@@ -1,10 +1,15 @@
-//! A backend on a local filesystem.
+//! A backend on a local filesystem. Unix only.
 
-use std::io::{ErrorKind, SeekFrom};
-use std::path::{Path, PathBuf};
+use std::io::ErrorKind;
+use std::os::fd::OwnedFd;
+use std::os::unix::fs::FileExt;
+use std::path::Path;
+use std::sync::Arc;
 
-use tokio::fs::{self, File, OpenOptions};
-use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
+use rustix::fs::{AtFlags, CWD, Dir, FileType, Mode, OFlags};
+use rustix::io::Errno;
+use tokio::fs::File;
+use tokio::io::AsyncWriteExt;
 
 use super::{StagedWriter, StorageBackend};
 use crate::{GenerationId, StorageError};
@@ -20,56 +25,97 @@ const STAGING_SUFFIX: &str = ".part";
 /// the 32-digit hex form of a [`GenerationId`] the provider picked, so no
 /// path is ever built from request input.
 ///
-/// Crash safety: a staged file is created with `O_CREAT | O_EXCL`, which
-/// never follows a symbolic link. Making it durable fsyncs the file, renames
-/// it into `objects/` and fsyncs both directories, so a crash leaves
-/// either the temporary file or the complete final file, never a partial
-/// file under the final name. Reads open only regular files under
-/// `objects/` and refuse a symbolic link.
+/// # Directory handles
+///
+/// [`open`](Self::open) opens `staging` and `objects` once and keeps the
+/// two directory handles. Every later operation names a file relative to
+/// one of them, so a directory that is renamed or replaced by a link after
+/// `open` is never followed. Files are opened with `O_NOFOLLOW`, and a
+/// read checks on the opened descriptor that it is a regular file, so a
+/// link or a special file in place of a generation reads as a missing
+/// generation. Nothing checks a path and then opens it again.
+///
+/// # Crash safety
+///
+/// A staged file is created with `O_CREAT | O_EXCL`. Making it durable
+/// syncs the file, publishes it under its final name with a hard link,
+/// which fails if that name exists, and syncs `objects`; then it unlinks
+/// the staged name and syncs `staging`. So a crash leaves the staged file,
+/// the complete final file, or both names of the same complete file,
+/// never a partial file under the final name, and a publish never replaces
+/// a file another publish made. The filesystem must support hard links.
+///
+/// The root must exist when the backend opens, and making its own entry
+/// in its parent durable is the operator's job. The backend creates
+/// `staging` and `objects` in it if they are missing, and syncs the root
+/// before it reports ready.
+///
+/// Blocking file operations run on Tokio's blocking pool.
 #[derive(Debug, Clone)]
 pub struct FsBackend {
-    staging: PathBuf,
-    objects: PathBuf,
+    dirs: Arc<Dirs>,
+}
+
+#[derive(Debug)]
+struct Dirs {
+    staging: OwnedFd,
+    objects: OwnedFd,
 }
 
 impl FsBackend {
-    /// Opens or creates a backend under `root`.
+    /// Opens a backend under `root`, which must be an existing directory.
+    /// Creates `staging` and `objects` in it if they are missing.
     ///
     /// # Errors
     ///
-    /// [`StorageError::Io`] if a directory cannot be created, or if
-    /// `staging` or `objects` under `root` exists and is not a directory,
-    /// for example a symbolic link.
+    /// [`StorageError::Io`] if `root` does not exist or is not a
+    /// directory, if a directory cannot be created, or if `staging` or
+    /// `objects` exists and is not a directory, for example a symbolic
+    /// link.
     pub async fn open(root: impl AsRef<Path>) -> Result<Self, StorageError> {
-        let root = root.as_ref();
-        let staging = root.join(STAGING_DIR);
-        let objects = root.join(OBJECTS_DIR);
-        for dir in [&staging, &objects] {
-            fs::create_dir_all(dir)
-                .await
-                .map_err(StorageError::io("create backend directory"))?;
-            let meta = fs::symlink_metadata(dir)
-                .await
-                .map_err(StorageError::io("inspect backend directory"))?;
-            if !meta.is_dir() {
-                return Err(StorageError::Io {
-                    what: "backend directory is not a directory",
-                    source: ErrorKind::InvalidInput.into(),
-                });
-            }
+        let root = root.as_ref().to_path_buf();
+        let dirs = blocking(move || open_dirs(&root)).await?;
+        Ok(Self {
+            dirs: Arc::new(dirs),
+        })
+    }
+}
+
+fn open_dirs(root: &Path) -> Result<Dirs, StorageError> {
+    let root = rustix::fs::openat(
+        CWD,
+        root,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .map_err(io("open backend root"))?;
+    let open_child = |name: &str| -> Result<OwnedFd, StorageError> {
+        match rustix::fs::mkdirat(&root, name, Mode::RWXU) {
+            Ok(()) | Err(Errno::EXIST) => {}
+            Err(e) => return Err(io("create backend directory")(e)),
         }
-        sync_dir(root).await?;
-        Ok(Self { staging, objects })
-    }
-
-    fn staging_path(&self, generation: GenerationId) -> PathBuf {
-        self.staging
-            .join(format!("{}{STAGING_SUFFIX}", generation.to_text()))
-    }
-
-    fn object_path(&self, generation: GenerationId) -> PathBuf {
-        self.objects.join(generation.to_text())
-    }
+        rustix::fs::openat(
+            &root,
+            name,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(|e| match e {
+            // A link, or anything else that is not a directory.
+            Errno::LOOP | Errno::NOTDIR | Errno::MLINK => StorageError::Io {
+                what: "backend directory is not a directory",
+                source: ErrorKind::InvalidInput.into(),
+            },
+            e => io("open backend directory")(e),
+        })
+    };
+    let dirs = Dirs {
+        staging: open_child(STAGING_DIR)?,
+        objects: open_child(OBJECTS_DIR)?,
+    };
+    // Makes the entries of `staging` and `objects` durable.
+    rustix::fs::fsync(&root).map_err(io("sync backend root"))?;
+    Ok(dirs)
 }
 
 /// Writes one staged generation of an [`FsBackend`].
@@ -77,37 +123,43 @@ impl FsBackend {
 pub struct FsWriter {
     generation: GenerationId,
     file: File,
-    staging_path: PathBuf,
-    object_path: PathBuf,
-    staging_dir: PathBuf,
-    objects_dir: PathBuf,
+    dirs: Arc<Dirs>,
 }
 
 impl StorageBackend for FsBackend {
     type Writer = FsWriter;
 
     async fn create(&self, generation: GenerationId) -> Result<FsWriter, StorageError> {
-        let object_path = self.object_path(generation);
-        if fs::symlink_metadata(&object_path).await.is_ok() {
-            return Err(StorageError::Io {
-                what: "generation exists",
-                source: ErrorKind::AlreadyExists.into(),
-            });
-        }
-        let staging_path = self.staging_path(generation);
-        let file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&staging_path)
-            .await
-            .map_err(StorageError::io("create staged generation"))?;
+        let dirs = Arc::clone(&self.dirs);
+        let file = blocking(move || {
+            match rustix::fs::statat(
+                &dirs.objects,
+                object_name(generation),
+                AtFlags::SYMLINK_NOFOLLOW,
+            ) {
+                Ok(_) => {
+                    return Err(StorageError::Io {
+                        what: "generation exists",
+                        source: ErrorKind::AlreadyExists.into(),
+                    });
+                }
+                Err(Errno::NOENT) => {}
+                Err(e) => return Err(io("inspect generation")(e)),
+            }
+            let fd = rustix::fs::openat(
+                &dirs.staging,
+                staging_name(generation),
+                OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                Mode::RUSR | Mode::WUSR,
+            )
+            .map_err(io("create staged generation"))?;
+            Ok(std::fs::File::from(fd))
+        })
+        .await?;
         Ok(FsWriter {
             generation,
-            file,
-            staging_path,
-            object_path,
-            staging_dir: self.staging.clone(),
-            objects_dir: self.objects.clone(),
+            file: File::from_std(file),
+            dirs: Arc::clone(&self.dirs),
         })
     }
 
@@ -117,63 +169,56 @@ impl StorageBackend for FsBackend {
         offset: u64,
         len: usize,
     ) -> Result<Vec<u8>, StorageError> {
-        let path = self.object_path(generation);
-        match fs::symlink_metadata(&path).await {
-            Ok(meta) if meta.is_file() => {}
-            Ok(_) => return Err(StorageError::MissingGeneration(generation)),
-            Err(e) if e.kind() == ErrorKind::NotFound => {
-                return Err(StorageError::MissingGeneration(generation));
-            }
-            Err(e) => return Err(StorageError::io("inspect generation")(e)),
-        }
-        let mut file = match File::open(&path).await {
-            Ok(file) => file,
-            Err(e) if e.kind() == ErrorKind::NotFound => {
-                return Err(StorageError::MissingGeneration(generation));
-            }
-            Err(e) => return Err(StorageError::io("open generation")(e)),
-        };
-        file.seek(SeekFrom::Start(offset))
-            .await
-            .map_err(StorageError::io("seek generation"))?;
-        let mut out = vec![0u8; len];
-        file.read_exact(&mut out)
-            .await
-            .map_err(StorageError::io("read generation"))?;
-        Ok(out)
+        let dirs = Arc::clone(&self.dirs);
+        blocking(move || {
+            let file = open_object(&dirs, generation)?;
+            let mut out = vec![0u8; len];
+            file.read_exact_at(&mut out, offset)
+                .map_err(StorageError::io("read generation"))?;
+            Ok(out)
+        })
+        .await
     }
 
     async fn delete(&self, generation: GenerationId) -> Result<(), StorageError> {
-        remove_if_present(&self.object_path(generation)).await?;
-        remove_if_present(&self.staging_path(generation)).await?;
-        sync_dir(&self.objects).await?;
-        sync_dir(&self.staging).await
+        let dirs = Arc::clone(&self.dirs);
+        blocking(move || {
+            // The staged name goes first. A publish that still runs links
+            // the staged name to the final one: once the staged name is
+            // gone it fails, and a final name it made before is removed
+            // next.
+            unlink_if_present(&dirs.staging, staging_name(generation))?;
+            unlink_if_present(&dirs.objects, object_name(generation))?;
+            rustix::fs::fsync(&dirs.staging).map_err(io("sync directory"))?;
+            rustix::fs::fsync(&dirs.objects).map_err(io("sync directory"))
+        })
+        .await
     }
 
     async fn list(&self) -> Result<Vec<GenerationId>, StorageError> {
-        let mut out = Vec::new();
-        for (dir, suffix) in [(&self.objects, ""), (&self.staging, STAGING_SUFFIX)] {
-            let mut entries = fs::read_dir(dir)
-                .await
-                .map_err(StorageError::io("list generations"))?;
-            while let Some(entry) = entries
-                .next_entry()
-                .await
-                .map_err(StorageError::io("list generations"))?
-            {
-                let name = entry.file_name();
-                let Some(name) = name.to_str() else { continue };
-                let Some(stem) = name.strip_suffix(suffix) else {
-                    continue;
-                };
-                if let Some(generation) = GenerationId::from_text(stem) {
-                    out.push(generation);
+        let dirs = Arc::clone(&self.dirs);
+        blocking(move || {
+            let mut out = Vec::new();
+            for (dir, suffix) in [(&dirs.objects, ""), (&dirs.staging, STAGING_SUFFIX)] {
+                let entries = Dir::read_from(dir).map_err(io("list generations"))?;
+                for entry in entries {
+                    let entry = entry.map_err(io("list generations"))?;
+                    let Ok(name) = entry.file_name().to_str() else {
+                        continue;
+                    };
+                    let Some(stem) = name.strip_suffix(suffix) else {
+                        continue;
+                    };
+                    if let Some(generation) = GenerationId::from_text(stem) {
+                        out.push(generation);
+                    }
                 }
             }
-        }
-        out.sort_unstable();
-        out.dedup();
-        Ok(out)
+            out.sort_unstable();
+            out.dedup();
+            Ok(out)
+        })
+        .await
     }
 }
 
@@ -195,34 +240,85 @@ impl StagedWriter for FsWriter {
             .await
             .map_err(StorageError::io("sync staged generation"))?;
         drop(self.file);
-        match fs::rename(&self.staging_path, &self.object_path).await {
-            Ok(()) => {}
-            // Record removal or restart recovery deleted the staged file
-            // while this upload still wrote to it.
-            Err(e) if e.kind() == ErrorKind::NotFound => {
-                return Err(StorageError::MissingGeneration(self.generation));
+        let (generation, dirs) = (self.generation, self.dirs);
+        blocking(move || {
+            match rustix::fs::linkat(
+                &dirs.staging,
+                staging_name(generation),
+                &dirs.objects,
+                object_name(generation),
+                AtFlags::empty(),
+            ) {
+                Ok(()) => {}
+                // Record removal or restart recovery deleted the staged
+                // file while this upload still wrote to it.
+                Err(Errno::NOENT) => return Err(StorageError::MissingGeneration(generation)),
+                // Never replace a final file another publish made.
+                Err(e) => return Err(io("publish staged generation")(e)),
             }
-            Err(e) => return Err(StorageError::io("rename staged generation")(e)),
+            rustix::fs::fsync(&dirs.objects).map_err(io("sync directory"))?;
+            unlink_if_present(&dirs.staging, staging_name(generation))?;
+            rustix::fs::fsync(&dirs.staging).map_err(io("sync directory"))
+        })
+        .await
+    }
+}
+
+fn staging_name(generation: GenerationId) -> String {
+    format!("{}{STAGING_SUFFIX}", generation.to_text())
+}
+
+fn object_name(generation: GenerationId) -> String {
+    generation.to_text()
+}
+
+/// Opens the final file of a generation for reading, without following a
+/// link, and checks on the descriptor that it is a regular file.
+fn open_object(dirs: &Dirs, generation: GenerationId) -> Result<std::fs::File, StorageError> {
+    // O_NONBLOCK keeps a FIFO planted at the name from blocking the open.
+    // It changes nothing for a regular file.
+    let fd = match rustix::fs::openat(
+        &dirs.objects,
+        object_name(generation),
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+    ) {
+        Ok(fd) => fd,
+        // Missing, or a symbolic link (ELOOP on Linux, EMLINK on some
+        // BSDs).
+        Err(Errno::NOENT | Errno::LOOP | Errno::MLINK) => {
+            return Err(StorageError::MissingGeneration(generation));
         }
-        sync_dir(&self.objects_dir).await?;
-        sync_dir(&self.staging_dir).await
+        Err(e) => return Err(io("open generation")(e)),
+    };
+    let stat = rustix::fs::fstat(&fd).map_err(io("inspect generation"))?;
+    if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile {
+        return Err(StorageError::MissingGeneration(generation));
+    }
+    Ok(std::fs::File::from(fd))
+}
+
+fn unlink_if_present(dir: &OwnedFd, name: String) -> Result<(), StorageError> {
+    match rustix::fs::unlinkat(dir, name, AtFlags::empty()) {
+        Ok(()) | Err(Errno::NOENT) => Ok(()),
+        Err(e) => Err(io("delete generation")(e)),
     }
 }
 
-async fn remove_if_present(path: &Path) -> Result<(), StorageError> {
-    match fs::remove_file(path).await {
-        Ok(()) => Ok(()),
-        Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(StorageError::io("delete generation")(e)),
+fn io(what: &'static str) -> impl FnOnce(Errno) -> StorageError {
+    move |errno| StorageError::Io {
+        what,
+        source: errno.into(),
     }
 }
 
-/// Makes the directory entries of `dir` durable.
-async fn sync_dir(dir: &Path) -> Result<(), StorageError> {
-    File::open(dir)
+/// Runs blocking file operations on Tokio's blocking pool.
+async fn blocking<T, F>(f: F) -> Result<T, StorageError>
+where
+    F: FnOnce() -> Result<T, StorageError> + Send + 'static,
+    T: Send + 'static,
+{
+    tokio::task::spawn_blocking(f)
         .await
-        .map_err(StorageError::io("open directory"))?
-        .sync_all()
-        .await
-        .map_err(StorageError::io("sync directory"))
+        .map_err(|_| StorageError::Task)?
 }

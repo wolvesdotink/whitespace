@@ -5,6 +5,9 @@
 //!   id they are served under, or a range that differs from those bytes.
 //! - No lease and no upload moves a retain until earlier.
 
+// Every test here uses the filesystem backend, which is Unix only.
+#![cfg(unix)]
+
 mod common;
 
 use std::sync::atomic::{AtomicU8, Ordering};

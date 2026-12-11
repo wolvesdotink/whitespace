@@ -1,6 +1,9 @@
 //! Restart recovery without crashes. The crash tests, which need test
 //! hooks, are in `src/tests/recovery.rs`.
 
+// Every test here uses the filesystem backend, which is Unix only.
+#![cfg(unix)]
+
 mod common;
 
 use common::*;
