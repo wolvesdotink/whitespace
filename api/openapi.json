@@ -593,6 +593,14 @@
           },
           "400": {
             "description": "`malformed`: the account id is not 32 lowercase hex digits.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`public, max-age=60`"
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {

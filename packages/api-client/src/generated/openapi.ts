@@ -1319,6 +1319,8 @@ export interface operations {
             /** @description `malformed`: the account id is not 32 lowercase hex digits. */
             400: {
                 headers: {
+                    /** @description `public, max-age=60` */
+                    "Cache-Control"?: string;
                     [name: string]: unknown;
                 };
                 content: {

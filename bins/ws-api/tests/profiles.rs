@@ -198,6 +198,9 @@ async fn public_reads_keep_their_cache_policy(pool: PgPool) {
         "/profiles/nobody.here".to_owned(),
         format!("/profiles/by-account/{}", hex(quill.account.as_bytes())),
         "/profiles/by-account/not-hex".to_owned(),
+        // Not UTF-8 once decoded: the module answers, not the extractor.
+        "/profiles/%FF".to_owned(),
+        "/profiles/by-account/%FF".to_owned(),
     ] {
         let reply = setup.send(common::get(&path)).await;
         assert_eq!(
