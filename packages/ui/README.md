@@ -102,4 +102,4 @@ Jest does not lay out or draw, so the tests read props and styles. Tests named `
 
 ## Licences
 
-The package is part of Whitespace and licensed under AGPL-3.0-only. `Avatar` and `MediaCard` use `expo-image`, which is MIT licensed. coolicons is MIT licensed, and its licence notice is in `src/icons/generated/LICENSE`. Hanken Grotesk is under the SIL Open Font Licence 1.1, and its licence ships in `@expo-google-fonts/hanken-grotesk`.
+The package is part of Whitespace and licensed under AGPL-3.0-only. `Avatar` and `MediaCard` use `expo-image`, which is MIT licensed. The text helpers split text into graphemes with `unicode-segmenter`, which is MIT licensed, has no dependencies and follows the rules of Unicode 17 (UAX #29). It runs on every engine, so iOS, Android and the web split text the same way, with or without `Intl.Segmenter`. coolicons is MIT licensed, and its licence notice is in `src/icons/generated/LICENSE`. Hanken Grotesk is under the SIL Open Font Licence 1.1, and its licence ships in `@expo-google-fonts/hanken-grotesk`.

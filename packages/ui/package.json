@@ -42,5 +42,8 @@
     "react-native-svg": "15.16.0",
     "react-native-web": "~0.21.4",
     "typescript": "~6.0.3"
+  },
+  "dependencies": {
+    "unicode-segmenter": "0.17.3"
   }
 }
