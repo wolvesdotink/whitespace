@@ -96,14 +96,17 @@ function parseBaseUrl(baseUrl: string): { origin: string; path: string } {
   return { origin: url.origin, path: url.pathname.replace(/\/+$/, "") };
 }
 
-/** Fills the `{name}` segments of a spec path, or returns undefined if a value is unusable. */
+/**
+ * Fills the `{name}` segments of a spec path, or returns undefined if a value
+ * is unusable. It reads each value once.
+ */
 function fillPath(
   template: string,
   values: Record<string, unknown> | undefined,
 ): string | undefined {
   let ok = true;
   const filled = template.replace(/\{([^}]+)\}/g, (_, name: string) => {
-    const value = values?.[name];
+    const value = values === undefined ? undefined : values[name];
     const text =
       typeof value === "string" || (typeof value === "number" && Number.isFinite(value))
         ? String(value)
@@ -125,6 +128,7 @@ function fillPath(
   return ok ? filled : undefined;
 }
 
+/** Builds the query string. It reads each member and each value once. */
 function buildQuery(query: Record<string, unknown> | undefined): string {
   const params = new URLSearchParams();
   for (const [name, value] of Object.entries(query ?? {})) {
@@ -139,8 +143,64 @@ function mediaType(headers: Headers): string {
   return (headers.get("content-type") ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
 }
 
+/** Whether the call was aborted. The signal is caller input, so reading it is guarded. */
 function isAbort(error: unknown, signal: AbortSignal | undefined): boolean {
-  return signal?.aborted === true || (error instanceof Error && error.name === "AbortError");
+  try {
+    return signal?.aborted === true || (error instanceof Error && error.name === "AbortError");
+  } catch {
+    return false;
+  }
+}
+
+/** A request ready to sign and send. */
+interface Prepared {
+  readonly url: URL;
+  readonly body: Uint8Array<ArrayBuffer> | undefined;
+  readonly signal: AbortSignal | undefined;
+}
+
+/**
+ * Reads the caller's options once and builds the request from what it read.
+ * It may throw where caller input throws, for example in a getter; the
+ * caller turns that into a failure.
+ */
+function prepare(
+  base: { origin: string; path: string },
+  template: string,
+  options: UntypedOptions | undefined,
+): Prepared | ApiError {
+  const input = options ?? {};
+  const pathValues = input.path;
+  const queryValues = input.query;
+  const bodyValue = input.body;
+  const signal = input.signal;
+
+  const filled = fillPath(template, pathValues);
+  if (filled === undefined) return new ApiRequestError("invalid_path_parameter");
+  const path = base.path + filled;
+  const query = buildQuery(queryValues);
+  const url = new URL(query === "" ? path : `${path}?${query}`, base.origin);
+  // The signer signs what the URL parser made of the target, and fetch sends
+  // exactly that. If the parser changed the path, the request would not go
+  // where the caller asked, so it is not sent at all.
+  if (url.pathname !== path || url.search.slice(1) !== query) {
+    return new ApiRequestError("path_changed");
+  }
+
+  // The body is serialised once. These bytes are what the signer gets a copy
+  // of and what fetch sends.
+  let body: Uint8Array<ArrayBuffer> | undefined;
+  if (bodyValue !== undefined) {
+    let json: string | undefined;
+    try {
+      json = JSON.stringify(bodyValue);
+    } catch {
+      json = undefined;
+    }
+    if (json === undefined) return new ApiRequestError("invalid_body");
+    body = encoder.encode(json);
+  }
+  return { url, body, signal };
 }
 
 export function createApiClient(config: ApiClientConfig): ApiClient {
@@ -151,37 +211,26 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
   async function call(
     method: HttpMethod,
     template: string,
-    options: UntypedOptions = {},
+    options: UntypedOptions | undefined,
   ): Promise<{ ok: true; status: number; data: unknown; headers: Headers } | ApiFailure> {
-    const entry = Object.hasOwn(operations, template) ? operations[template]?.[method] : undefined;
+    const entry =
+      typeof template === "string" && Object.hasOwn(operations, template)
+        ? operations[template]?.[method]
+        : undefined;
     if (entry === undefined) return failure(new ApiRequestError("unknown_operation"));
     const { signed, success } = entry;
 
-    const filled = fillPath(template, options.path);
-    if (filled === undefined) return failure(new ApiRequestError("invalid_path_parameter"));
-    const path = base.path + filled;
-    const query = buildQuery(options.query);
-    const url = new URL(query === "" ? path : `${path}?${query}`, base.origin);
-    // The signer signs what the URL parser made of the target, and fetch sends
-    // exactly that. If the parser changed the path, the request would not go
-    // where the caller asked, so it is not sent at all.
-    if (url.pathname !== path || url.search.slice(1) !== query) {
-      return failure(new ApiRequestError("path_changed"));
+    // Everything from the first read of caller input up to the call of fetch
+    // is guarded: a throwing getter or toString ends the call with a failure,
+    // before anything is signed or sent.
+    let prepared: Prepared | ApiError;
+    try {
+      prepared = prepare(base, template, options);
+    } catch {
+      return failure(new ApiRequestError("invalid_options"));
     }
-
-    // The body is serialised once. These bytes are what the signer gets a
-    // copy of and what fetch sends.
-    let body: Uint8Array<ArrayBuffer> | undefined;
-    if (options.body !== undefined) {
-      let json: string | undefined;
-      try {
-        json = JSON.stringify(options.body);
-      } catch {
-        json = undefined;
-      }
-      if (json === undefined) return failure(new ApiRequestError("invalid_body"));
-      body = encoder.encode(json);
-    }
+    if (prepared instanceof Error) return failure(prepared);
+    const { url, body, signal } = prepared;
 
     const headers: Record<string, string> = {
       Accept: "application/json, application/problem+json",
@@ -225,13 +274,13 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
       // query after signing.
     };
     if (body !== undefined) init.body = body;
-    if (options.signal !== undefined) init.signal = options.signal;
+    if (signal !== undefined) init.signal = signal;
 
     let response: Response;
     try {
       response = await fetchFunction(url.href, init);
     } catch (error) {
-      return failure(new ApiNetworkError(isAbort(error, options.signal)));
+      return failure(new ApiNetworkError(isAbort(error, signal)));
     }
 
     const status = response.status;
@@ -245,7 +294,7 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
         text = await response.text();
         return undefined;
       } catch (error) {
-        return new ApiNetworkError(isAbort(error, options.signal));
+        return new ApiNetworkError(isAbort(error, signal));
       }
     };
 
