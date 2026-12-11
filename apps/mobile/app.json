@@ -28,7 +28,8 @@
             "android": ["en", "de"]
           }
         }
-      ]
+      ],
+      "expo-font"
     ],
     "experiments": {
       "typedRoutes": true
