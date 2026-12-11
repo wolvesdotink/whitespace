@@ -25,16 +25,28 @@ export type FeedProps = {
  * The bottom safe area belongs to the tab bar, so the list pads only the top.
  *
  * The list remembers which long posts are open by item id. It holds that
- * state above the rows, so a row the list recycles shows the right state.
+ * state above the rows, so a row the list recycles shows the right state,
+ * and a post stays open while its row is outside the viewport. A post that
+ * leaves `items` is forgotten, and comes back closed.
  */
 export function Feed({ items, header, empty, label, testID }: FeedProps) {
   const theme = useTheme();
-  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
+  // The open ids, with the items they were last checked against.
+  const [expansion, setExpansion] = useState<Expansion>(() => ({ items, ids: new Set() }));
+  let expanded = expansion.ids;
+  if (expansion.items !== items) {
+    // New items: forget the posts that left the data, so the set stays as
+    // small as the data and a post that comes back starts closed. Setting
+    // state while rendering makes React render again at once, before
+    // anything below renders, and with no effect.
+    expanded = withinItems(expanded, items);
+    setExpansion({ items, ids: expanded });
+  }
   const toggle = useCallback((id: string) => {
-    setExpanded((current) => {
-      const next = new Set(current);
-      if (!next.delete(id)) next.add(id);
-      return next;
+    setExpansion((current) => {
+      const ids = new Set(current.ids);
+      if (!ids.delete(id)) ids.add(id);
+      return { items: current.items, ids };
     });
   }, []);
   const insets = useSafeAreaInsets();
@@ -79,4 +91,14 @@ export function Feed({ items, header, empty, label, testID }: FeedProps) {
       }}
     />
   );
+}
+
+type Expansion = { items: readonly FeedItem[]; ids: ReadonlySet<string> };
+
+/** The ids that are still in `items`. Returns `ids` itself when all are. */
+function withinItems(ids: ReadonlySet<string>, items: readonly FeedItem[]): ReadonlySet<string> {
+  if (ids.size === 0) return ids;
+  const present = new Set(items.map((item) => item.id));
+  const kept = [...ids].filter((id) => present.has(id));
+  return kept.length === ids.size ? ids : new Set(kept);
 }

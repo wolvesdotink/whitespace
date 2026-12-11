@@ -175,7 +175,7 @@ describe("Feed", () => {
       expect(screen.getByRole("button", { name: "Weniger anzeigen", expanded: true })).toBeTruthy();
     });
 
-    it("keeps the open state with the item when rows move or leave and return", async () => {
+    it("keeps the open state with the item when rows move", async () => {
       const one = `${body} one`;
       const two = `${body} two`;
       const first = post("first", one);
@@ -192,13 +192,82 @@ describe("Feed", () => {
       await view.rerender(feed([second, first]));
       expect(screen.getByText(one)).toBeOnTheScreen();
       expect(screen.queryByText(two)).toBeNull();
+    });
 
-      // The row leaves the list and comes back.
-      await view.rerender(feed([second]));
-      expect(screen.queryByText(one)).toBeNull();
-      await view.rerender(feed([second, first]));
+    /** The open ids the list passes to its rows, read from the scroll view. */
+    const openIds = () =>
+      [
+        ...(screen.getByTestId("feed").props as { extraData: ReadonlySet<string> }).extraData,
+      ].sort();
+
+    it("closes a post that leaves the data and comes back", async () => {
+      const one = `${body} one`;
+      const first = post("first", one);
+      const second = post("second");
+      const feed = (items: FeedItem[]) =>
+        withProviders(<Feed items={items} empty={EMPTY} label="Feed" testID="feed" />);
+      const view = await renderFeed(
+        <Feed items={[first, second]} empty={EMPTY} label="Feed" testID="feed" />,
+      );
+      const [openFirst] = screen.getAllByRole("button", { name: "Read more" });
+      if (openFirst === undefined) throw new Error("No button on the first post");
+      await fireEvent.press(openFirst);
       expect(screen.getByText(one)).toBeOnTheScreen();
-      expect(screen.queryByText(two)).toBeNull();
+      expect(openIds()).toEqual(["first"]);
+
+      await view.rerender(feed([second]));
+      expect(openIds()).toEqual([]);
+      await view.rerender(feed([second, first]));
+      expect(screen.queryByText(one)).toBeNull();
+      expect(openIds()).toEqual([]);
+      expect(screen.getAllByRole("button", { name: "Read more", expanded: false })).toHaveLength(2);
+    });
+
+    it("keeps a post open when new data still has it", async () => {
+      const one = `${body} one`;
+      const feed = (items: FeedItem[]) =>
+        withProviders(<Feed items={items} empty={EMPTY} label="Feed" testID="feed" />);
+      const view = await renderFeed(
+        <Feed
+          items={[post("first", one), post("second")]}
+          empty={EMPTY}
+          label="Feed"
+          testID="feed"
+        />,
+      );
+      const [openFirst] = screen.getAllByRole("button", { name: "Read more" });
+      if (openFirst === undefined) throw new Error("No button on the first post");
+      await fireEvent.press(openFirst);
+
+      // New objects with the same id, as a refetch returns them, and a new
+      // post above.
+      await view.rerender(feed([post("third"), post("first", one), post("fourth")]));
+      expect(screen.getByText(one)).toBeOnTheScreen();
+      expect(screen.getByRole("button", { name: "Show less", expanded: true })).toBeTruthy();
+      expect(openIds()).toEqual(["first"]);
+    });
+
+    it("holds no id that is not in the data", async () => {
+      const ids = ["a", "b", "c", "d", "e"];
+      const feed = (items: FeedItem[]) =>
+        withProviders(<Feed items={items} empty={EMPTY} label="Feed" testID="feed" />);
+      const view = await renderFeed(
+        <Feed items={ids.map((id) => post(id))} empty={EMPTY} label="Feed" testID="feed" />,
+      );
+      for (const button of screen.getAllByRole("button", { name: "Read more" })) {
+        await fireEvent.press(button);
+      }
+      expect(openIds()).toEqual(ids);
+
+      // Each data set replaces the last, as paging through new feeds would.
+      for (const shown of [["b", "c", "x"], ["c", "y"], ["z"], [], ["a", "c"]]) {
+        await view.rerender(feed(shown.map((id) => post(id))));
+        expect({ shown, open: openIds() }).toEqual({
+          shown,
+          open: openIds().filter((id) => shown.includes(id)),
+        });
+      }
+      expect(openIds()).toEqual([]);
     });
 
     it("offers no button when the excerpt is the whole text", async () => {
