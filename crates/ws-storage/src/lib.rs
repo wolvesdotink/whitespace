@@ -107,8 +107,9 @@
 //!   processes can share the state store, if they share a backend whose
 //!   fences reach across processes. [`FsBackend`] does not: it allows one
 //!   backend object per root, so a provider on it runs as one process.
-//!   Every provider claims its backend until its last clone is gone, so
-//!   a process runs one provider per backend. To restart a provider
+//!   Every provider claims its backend until its last clone is gone and
+//!   every backend job it started ended, so a process runs one provider
+//!   per backend. To restart a provider
 //!   inside a process, [`Provider::close`] it, wait, and build a new one.
 //!   Recovery deletes every reserved record and its staged bytes, so it
 //!   would end the uploads that another process is running. Start or
@@ -132,9 +133,9 @@ mod provider;
 pub mod rules;
 mod state;
 
+pub use backend::{ClaimReleased, ClaimSignal, StagedWriter, StorageBackend};
 #[cfg(unix)]
 pub use backend::{FsBackend, FsClaim, FsFence};
-pub use backend::{StagedWriter, StorageBackend};
 pub use clock::{ManualClock, OsClock, SystemClock};
 pub use error::{ProviderError, Refusal, StorageError};
 pub use ids::{GenerationId, UploadId};

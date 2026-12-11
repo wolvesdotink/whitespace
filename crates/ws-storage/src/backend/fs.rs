@@ -4,15 +4,14 @@ use std::io::ErrorKind;
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::FileExt;
 use std::path::Path;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use rustix::fs::{AtFlags, CWD, Dir, FileType, Mode, OFlags};
 use rustix::io::Errno;
 use tokio::fs::File;
 use tokio::io::AsyncWriteExt;
 
-use super::{StagedWriter, StorageBackend};
+use super::{ClaimReleased, ClaimSignal, StagedWriter, StorageBackend};
 use crate::{GenerationId, StorageError};
 
 const STAGING_DIR: &str = "staging";
@@ -82,9 +81,14 @@ const STAGING_SUFFIX: &str = ".part";
 ///
 /// # The provider claim
 ///
-/// The flag of [`claim`](StorageBackend::claim) lives with the directory
+/// The state of [`claim`](StorageBackend::claim) lives with the directory
 /// handles, which every clone shares. So a provider that claimed the
 /// backend keeps every other provider off it, also one built on a clone.
+/// The claim and every blocking job that starts while it is held share
+/// one hold of it, and the claim is released when the last of them drops
+/// the hold. A blocking job keeps running after the future that awaits it
+/// is dropped, even after its runtime shut down, and holds the directory
+/// handles and maybe a fence, so it keeps the claim until it returns.
 ///
 /// The root must exist when the backend opens, and making its own entry
 /// in its parent durable is the operator's job. The backend creates
@@ -108,8 +112,43 @@ struct Dirs {
     staging: OwnedFd,
     objects: OwnedFd,
     fences: Box<[Arc<tokio::sync::Mutex<()>>]>,
-    /// Whether a provider holds the claim, see [`FsClaim`].
-    claimed: AtomicBool,
+    /// The hold of the current claim, see [`FsClaim`]. The claim is held
+    /// while this upgrades.
+    claim: Mutex<Weak<ClaimHold>>,
+    /// Runs at the start of every blocking job of a creation. Tests only.
+    #[cfg(test)]
+    create_gate: Mutex<Option<CreateGate>>,
+}
+
+impl Dirs {
+    /// A share of the hold of the current claim, if one is held, for a
+    /// blocking job to keep until it returns.
+    fn hold(&self) -> Option<Arc<ClaimHold>> {
+        self.claim
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .upgrade()
+    }
+}
+
+/// What keeps a claim held: the claim and every blocking job that started
+/// while it was held own a share. Dropping the last share drops the
+/// signal, which ends the wait of [`ClaimReleased`].
+#[derive(Debug)]
+struct ClaimHold {
+    _signal: ClaimSignal,
+}
+
+/// A test hook run at the start of every blocking job of a creation.
+#[cfg(test)]
+#[derive(Clone)]
+struct CreateGate(Arc<dyn Fn() + Send + Sync>);
+
+#[cfg(test)]
+impl std::fmt::Debug for CreateGate {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("CreateGate")
+    }
 }
 
 /// The fence of one generation of an [`FsBackend`], see the
@@ -150,16 +189,11 @@ impl FsFence {
 }
 
 /// The claim of one provider on an [`FsBackend`] and its clones, see
-/// [`StorageBackend::claim`]. Dropping it releases the claim.
+/// [`StorageBackend::claim`]. Dropping it releases the claim once every
+/// blocking job that started while it was held returned.
 #[derive(Debug)]
 pub struct FsClaim {
-    dirs: Arc<Dirs>,
-}
-
-impl Drop for FsClaim {
-    fn drop(&mut self) {
-        self.dirs.claimed.store(false, Ordering::Release);
-    }
+    _hold: Arc<ClaimHold>,
 }
 
 /// Which fence mutex `generation` uses.
@@ -183,10 +217,21 @@ impl FsBackend {
     /// symbolic link.
     pub async fn open(root: impl AsRef<Path>) -> Result<Self, StorageError> {
         let root = root.as_ref().to_path_buf();
-        let dirs = blocking(move || open_dirs(&root)).await?;
+        let dirs = blocking(None, move || open_dirs(&root)).await?;
         Ok(Self {
             dirs: Arc::new(dirs),
         })
+    }
+
+    /// Runs `gate` at the start of every blocking job of a creation, with
+    /// the fence held and before the file exists. Tests only.
+    #[cfg(test)]
+    pub(crate) fn gate_creates(&self, gate: impl Fn() + Send + Sync + 'static) {
+        *self
+            .dirs
+            .create_gate
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(CreateGate(Arc::new(gate)));
     }
 }
 
@@ -239,7 +284,9 @@ fn open_dirs(root: &Path) -> Result<Dirs, StorageError> {
         fences: (0..FENCES)
             .map(|_| Arc::new(tokio::sync::Mutex::new(())))
             .collect(),
-        claimed: AtomicBool::new(false),
+        claim: Mutex::new(Weak::new()),
+        #[cfg(test)]
+        create_gate: Mutex::new(None),
     })
 }
 
@@ -256,14 +303,20 @@ impl StorageBackend for FsBackend {
     type Fence = FsFence;
     type Claim = FsClaim;
 
-    fn claim(&self) -> Result<FsClaim, StorageError> {
-        self.dirs
-            .claimed
-            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
-            .map_err(|_| StorageError::BackendClaimed)?;
-        Ok(FsClaim {
-            dirs: Arc::clone(&self.dirs),
-        })
+    fn claim(&self) -> Result<(FsClaim, ClaimReleased), StorageError> {
+        let mut claim = self
+            .dirs
+            .claim
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if claim.upgrade().is_some() {
+            return Err(StorageError::BackendClaimed);
+        }
+        let signal = ClaimSignal::new();
+        let released = signal.released();
+        let hold = Arc::new(ClaimHold { _signal: signal });
+        *claim = Arc::downgrade(&hold);
+        Ok((FsClaim { _hold: hold }, released))
     }
 
     async fn fence(&self, generation: GenerationId) -> Result<FsFence, StorageError> {
@@ -286,10 +339,21 @@ impl StorageBackend for FsBackend {
     ) -> Result<FsWriter, StorageError> {
         fence.check(&self.dirs, generation)?;
         let dirs = Arc::clone(&self.dirs);
-        let file = blocking(move || {
+        #[cfg(test)]
+        let gate = self
+            .dirs
+            .create_gate
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let file = blocking(self.dirs.hold(), move || {
             // Held until the file exists or the creation failed, even if
             // nobody awaits this job any more.
             let _fence = fence;
+            #[cfg(test)]
+            if let Some(gate) = gate {
+                (gate.0)();
+            }
             match rustix::fs::statat(
                 &dirs.objects,
                 object_name(generation),
@@ -328,7 +392,7 @@ impl StorageBackend for FsBackend {
         len: usize,
     ) -> Result<Vec<u8>, StorageError> {
         let dirs = Arc::clone(&self.dirs);
-        blocking(move || {
+        blocking(dirs.hold(), move || {
             let file = open_object(&dirs, generation)?;
             let mut out = vec![0u8; len];
             file.read_exact_at(&mut out, offset)
@@ -340,7 +404,7 @@ impl StorageBackend for FsBackend {
 
     async fn size(&self, generation: GenerationId) -> Result<u64, StorageError> {
         let dirs = Arc::clone(&self.dirs);
-        blocking(move || {
+        blocking(dirs.hold(), move || {
             let file = open_object(&dirs, generation)?;
             let meta = file
                 .metadata()
@@ -353,7 +417,7 @@ impl StorageBackend for FsBackend {
     async fn delete(&self, generation: GenerationId, fence: FsFence) -> Result<(), StorageError> {
         fence.check(&self.dirs, generation)?;
         let dirs = Arc::clone(&self.dirs);
-        blocking(move || {
+        blocking(dirs.hold(), move || {
             // Held until the unlinks ended, even if nobody awaits this job
             // any more.
             let _fence = fence;
@@ -371,7 +435,7 @@ impl StorageBackend for FsBackend {
 
     async fn list(&self) -> Result<Vec<GenerationId>, StorageError> {
         let dirs = Arc::clone(&self.dirs);
-        blocking(move || {
+        blocking(dirs.hold(), move || {
             let mut out = Vec::new();
             for (dir, suffix) in [(&dirs.objects, ""), (&dirs.staging, STAGING_SUFFIX)] {
                 let entries = Dir::read_from(dir).map_err(io("list generations"))?;
@@ -417,7 +481,7 @@ impl StagedWriter for FsWriter {
         // published file can be checked to be the one this writer synced.
         let file = self.file.into_std().await;
         let (generation, dirs) = (self.generation, self.dirs);
-        blocking(move || {
+        blocking(dirs.hold(), move || {
             match rustix::fs::linkat(
                 &dirs.staging,
                 staging_name(generation),
@@ -524,13 +588,19 @@ fn io(what: &'static str) -> impl FnOnce(Errno) -> StorageError {
     }
 }
 
-/// Runs blocking file operations on Tokio's blocking pool.
-async fn blocking<T, F>(f: F) -> Result<T, StorageError>
+/// Runs blocking file operations on Tokio's blocking pool. The job keeps
+/// `hold`, a share of the hold of the claim, until it returns, also when
+/// nobody awaits it any more.
+async fn blocking<T, F>(hold: Option<Arc<ClaimHold>>, f: F) -> Result<T, StorageError>
 where
     F: FnOnce() -> Result<T, StorageError> + Send + 'static,
     T: Send + 'static,
 {
-    tokio::task::spawn_blocking(f)
-        .await
-        .map_err(|_| StorageError::Task)?
+    tokio::task::spawn_blocking(move || {
+        // Dropped after `f` and everything it owns, such as a fence.
+        let _hold = hold;
+        f()
+    })
+    .await
+    .map_err(|_| StorageError::Task)?
 }

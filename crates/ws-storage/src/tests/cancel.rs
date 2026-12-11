@@ -300,7 +300,7 @@ impl StorageBackend for TornBackend {
     type Fence = <FsBackend as StorageBackend>::Fence;
     type Claim = <FsBackend as StorageBackend>::Claim;
 
-    fn claim(&self) -> Result<Self::Claim, StorageError> {
+    fn claim(&self) -> Result<(Self::Claim, ws_storage::ClaimReleased), StorageError> {
         self.inner.claim()
     }
 

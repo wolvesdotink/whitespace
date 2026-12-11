@@ -27,8 +27,8 @@ pub use upload::{Upload, UploadReceipt};
 use crate::hooks::Hooks;
 use crate::state::{Fencer, HeldFence, TryFencer};
 use crate::{
-    GenerationId, KeySource, ProviderError, StateStore, StorageBackend, StorageError, SystemClock,
-    UploadId,
+    ClaimReleased, GenerationId, KeySource, ProviderError, StateStore, StorageBackend,
+    StorageError, SystemClock, UploadId,
 };
 
 /// How many bytes a download reads per chunk, and restart recovery per
@@ -61,7 +61,8 @@ const BATCH: u32 = 256;
 ///
 /// A provider claims its backend in [`new`](Self::new) and keeps the claim
 /// until its last clone is gone, including the clones that tasks of its
-/// operations hold after their callers went away, see
+/// operations hold after their callers went away, and the backend keeps
+/// it through every backend job that still runs, see
 /// [`StorageBackend::claim`]. Meanwhile a second provider on the same
 /// backend, or on a clone of it, fails to start: its restart recovery
 /// would delete the reservations and staged files of uploads the first
@@ -104,22 +105,22 @@ struct Inner<B, S, K, C> {
     claim: Claim,
 }
 
-/// The claim of a provider on its backend, released with the last clone
-/// of the provider.
+/// The claim of a provider on its backend. The guard is dropped with the
+/// last clone of the provider. The backend releases the claim once the
+/// guard is gone and every backend job that started under it ended.
 struct Claim {
-    /// The backend's guard of the claim. Fields drop in the order they are
-    /// declared, so this one is released before `released` drops.
+    /// The backend's guard of the claim.
     _guard: Box<dyn std::any::Any + Send + Sync>,
-    /// Never sends. Its drop, after the guard's, ends the wait of every
-    /// [`Provider::close`].
-    released: tokio::sync::watch::Sender<()>,
+    /// Ends once the backend released the claim. Every
+    /// [`Provider::close`] waits on a clone.
+    released: ClaimReleased,
 }
 
 impl Claim {
-    fn new<G: Send + Sync + 'static>(guard: G) -> Self {
+    fn new<G: Send + Sync + 'static>((guard, released): (G, ClaimReleased)) -> Self {
         Self {
             _guard: Box::new(guard),
-            released: tokio::sync::watch::Sender::new(()),
+            released,
         }
     }
 }
@@ -198,7 +199,9 @@ impl<B, S, K, C> Provider<B, S, K, C> {
 
     /// Drops this handle and waits until the provider is gone: until every
     /// clone of it is dropped, also the clones that tasks of its operations
-    /// hold, and its claim on the backend is released. Then
+    /// hold, and its claim on the backend is released, which waits also
+    /// for backend jobs that outlived their task, such as a blocking file
+    /// operation of a runtime that shut down. Then
     /// [`Provider::new`] on the same backend succeeds, unless another
     /// provider claimed it first.
     ///
@@ -208,13 +211,9 @@ impl<B, S, K, C> Provider<B, S, K, C> {
     /// holds. The returned future needs no runtime of its own and may be
     /// dropped; the provider is then still gone once the clones are.
     pub fn close(self) -> impl Future<Output = ()> + Send + 'static {
-        let mut released = self.inner.claim.released.subscribe();
+        let released = self.inner.claim.released.clone();
         drop(self);
-        async move {
-            // Nothing is ever sent, so this ends when the sender is
-            // dropped, after the claim.
-            while released.changed().await.is_ok() {}
-        }
+        released.wait()
     }
 
     /// How many reservations wait on the cleanup queue. Tests only.
@@ -248,8 +247,9 @@ where
     ///
     /// # Errors
     ///
-    /// [`StorageError::BackendClaimed`] while another provider, or a task
-    /// of its operations, still holds the backend or a clone of it.
+    /// [`StorageError::BackendClaimed`] while another provider, a task of
+    /// its operations or a backend job it started still holds the backend
+    /// or a clone of it.
     pub fn new(
         id: ProviderId,
         backend: B,

@@ -1,8 +1,12 @@
 //! One provider per backend: a provider claims its backend until its
 //! last clone is gone, including the clones that tasks of its operations
-//! hold after their callers went away.
+//! hold after their callers went away, and the backend keeps it through
+//! every backend job that still runs.
+
+use std::sync::{Arc, Mutex};
 
 use sqlx::PgPool;
+use tokio::sync::Semaphore;
 use ws_protocol::ContentId;
 use ws_storage::{HubKeys, PgStateStore, Provider, StorageBackend, StorageError};
 
@@ -86,6 +90,83 @@ async fn a_task_of_a_dropped_provider_keeps_the_backend_until_it_ends(pool: PgPo
         .expect("the provider stayed after its task ended");
     let p = second(&f).unwrap();
     assert_eq!(p.recover().await.unwrap().reservations_dropped, 0);
+    assert_eq!(f.record_state(&grant).await, None);
+    assert_eq!(
+        f.files(),
+        Files {
+            objects: vec![],
+            staging: vec![]
+        }
+    );
+    upload(&p, &grant, &bytes).await.unwrap();
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_blocking_job_that_outlived_its_runtime_keeps_the_backend(pool: PgPool) {
+    let mut f = Hooked::new(pool).await;
+    let bytes = object(35, 3000);
+    let grant = f.grant(&bytes);
+    // The blocking job of the creation holds the fence and has not created
+    // the staged file. It says so and waits until the test lets it go on.
+    let reached = Arc::new(Semaphore::new(0));
+    let (release, gate) = std::sync::mpsc::channel::<()>();
+    let gate = Mutex::new(gate);
+    let r = Arc::clone(&reached);
+    f.backend.gate_creates(move || {
+        r.add_permits(1);
+        let _ = gate.lock().unwrap().recv();
+    });
+
+    // A runtime of its own runs the upload until the blocking job waits,
+    // then shuts down. That drops every task of the runtime, and with them
+    // the clones of the provider they hold, but not the blocking job.
+    let p = f.take_provider();
+    let (p2, g) = (p.clone(), grant.clone());
+    let runtime = std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.spawn(async move { p2.start_upload(&g, None).await.map(drop) });
+        runtime.block_on(async {
+            tokio::time::timeout(WAIT_LIMIT, reached.acquire())
+                .await
+                .expect("the creation did not start")
+                .unwrap()
+                .forget();
+        });
+        runtime.shutdown_background();
+    });
+    tokio::task::spawn_blocking(move || runtime.join().unwrap())
+        .await
+        .unwrap();
+
+    // The test drops its last handle. The provider is not gone, and no
+    // second provider starts, while the job still holds the fence and the
+    // directory handles.
+    let mut closed = Box::pin(p.close());
+    assert!(
+        tokio::time::timeout(std::time::Duration::ZERO, &mut closed)
+            .await
+            .is_err(),
+        "the provider was gone while a blocking job of it ran"
+    );
+    assert!(matches!(second(&f), Err(StorageError::BackendClaimed)));
+    assert!(matches!(
+        f.backend.claim(),
+        Err(StorageError::BackendClaimed)
+    ));
+
+    // The job creates the staged file and returns. Then the claim is
+    // released, and a new provider starts and recovers.
+    // Dropping the sender lets every later creation pass the gate.
+    release.send(()).unwrap();
+    drop(release);
+    tokio::time::timeout(WAIT_LIMIT, closed)
+        .await
+        .expect("the provider stayed after its blocking job ended");
+    let p = second(&f).unwrap();
+    assert_eq!(p.recover().await.unwrap().reservations_dropped, 1);
     assert_eq!(f.record_state(&grant).await, None);
     assert_eq!(
         f.files(),

@@ -62,11 +62,15 @@ use crate::{GenerationId, StorageError};
 ///   its lock, without waiting.
 /// - One provider at a time uses a backend. [`claim`](Self::claim) gives
 ///   the claim to the first caller and refuses every other caller until
-///   that claim is dropped, also callers that use a clone of the backend
-///   object. A [`Provider`](crate::Provider) holds the claim for as long
-///   as any clone of it lives, so a second provider, whose restart
+///   that claim is released, also callers that use a clone of the backend
+///   object. A claim is released once its guard is dropped and every
+///   backend job that started while it was held ended, also a job whose
+///   future was dropped and that still runs, such as a blocking job of a
+///   runtime that shut down. Then the backend drops the [`ClaimSignal`]
+///   of the claim. A [`Provider`](crate::Provider) holds the claim for as
+///   long as any clone of it lives, so a second provider, whose restart
 ///   recovery would delete the reservations and staged files of the
-///   first, cannot start next to it.
+///   first, cannot start next to it or next to a job of it.
 ///
 /// # Why the fence
 ///
@@ -95,9 +99,11 @@ pub trait StorageBackend: Send + Sync + 'static {
 
     /// Claims the backend for one provider. Fails with
     /// [`StorageError::BackendClaimed`] while a claim on this backend
-    /// object or on any clone of it is held. Dropping the claim releases
-    /// it.
-    fn claim(&self) -> Result<Self::Claim, StorageError>;
+    /// object or on any clone of it is held. Returns the guard of the
+    /// claim and a [`ClaimReleased`] that ends once the claim is
+    /// released: once the guard is dropped and every backend job that
+    /// started while the claim was held ended.
+    fn claim(&self) -> Result<(Self::Claim, ClaimReleased), StorageError>;
 
     /// Waits for the fence of `generation` and takes it.
     fn fence(
@@ -151,6 +157,44 @@ pub trait StorageBackend: Send + Sync + 'static {
     /// Every generation the backend holds in any form, for restart
     /// recovery.
     fn list(&self) -> impl Future<Output = Result<Vec<GenerationId>, StorageError>> + Send;
+}
+
+/// Ends the wait of every [`ClaimReleased`] made from it when it is
+/// dropped. A backend keeps the signal of a claim until the claim is
+/// released, see [`StorageBackend::claim`].
+#[derive(Debug)]
+pub struct ClaimSignal(tokio::sync::watch::Sender<()>);
+
+impl Default for ClaimSignal {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ClaimSignal {
+    /// A signal that has not ended yet.
+    pub fn new() -> Self {
+        Self(tokio::sync::watch::Sender::new(()))
+    }
+
+    /// A wait that ends when this signal is dropped.
+    pub fn released(&self) -> ClaimReleased {
+        ClaimReleased(self.0.subscribe())
+    }
+}
+
+/// Waits until a backend claim is released, see
+/// [`StorageBackend::claim`]. Clones wait for the same claim.
+#[derive(Debug, Clone)]
+pub struct ClaimReleased(tokio::sync::watch::Receiver<()>);
+
+impl ClaimReleased {
+    /// Ends once the [`ClaimSignal`] this was made from is dropped. Needs
+    /// no runtime of its own.
+    pub async fn wait(mut self) {
+        // Nothing is ever sent, so this ends when the sender is dropped.
+        while self.0.changed().await.is_ok() {}
+    }
 }
 
 /// Writes the bytes of one staged generation.
