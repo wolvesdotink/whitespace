@@ -48,6 +48,24 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
 
+  # ws-crypto runs in the iOS, Android and web apps. Checking it for their
+  # targets proves it builds there without a C cross-compiler.
+  crypto-targets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install toolchain from rust-toolchain.toml and the app targets
+        run: |
+          rustup toolchain install
+          rustup target add wasm32-unknown-unknown aarch64-linux-android aarch64-apple-ios
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo check -p ws-crypto --locked --target wasm32-unknown-unknown
+      - run: cargo check -p ws-crypto --locked --target aarch64-linux-android
+      - run: cargo check -p ws-crypto --locked --target aarch64-apple-ios
+
   deny:
     runs-on: ubuntu-latest
     timeout-minutes: 10

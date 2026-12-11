@@ -9,8 +9,11 @@ The full product and architecture plan is in [docs/PLAN.md](docs/PLAN.md).
 ## Repository layout
 
 ```
-crates/       Rust library crates (ws-core so far)
+crates/       Rust library crates
+  ws-core     Module trait, migrations and event outbox
+  ws-crypto   ML-KEM, ML-DSA, XChaCha20-Poly1305 and BLAKE3, the only code that touches algorithms
 docs/         Product and architecture plan
+  decisions/  Records of technical decisions and the evidence behind them
 assets/       Logo and other static files
 Cargo.toml    Cargo workspace root
 package.json  pnpm workspace root
@@ -55,7 +58,7 @@ pnpm install --frozen-lockfile
 pnpm lint
 ```
 
-CI runs these checks on every pull request. It also runs `cargo deny check` for advisories, licences and sources, and a secret scan.
+CI runs these checks on every pull request. It also runs `cargo deny check` for advisories, licences and sources, a secret scan, and `cargo check -p ws-crypto` for the iOS, Android and WebAssembly targets.
 
 ## Licence
 
