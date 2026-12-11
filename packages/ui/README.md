@@ -89,6 +89,15 @@ The script accepts only SVG files of the shape coolicons uses now: a 24 by 24 gr
 
 `Logo` takes a width in points and derives its height from the view box of the mark, which is 796 by 198. Use `logoSize.header` (44 pt) at the top of the home screen: the mark is a quiet signature there, about as heavy as a line of label text. It fills the open ring with the surface foreground unless you pass a `color` token. Pass a translated `label` for a standalone mark. Without one it stays decorative. The component, `assets/logo.svg` and `assets/icon.svg` share one path. The app icon draws the ring at 60 % of its width, so it sits in the icon's mask with room around it. Expo uses a 1024 px export of the icon in `apps/mobile/icon.png`.
 
+To make `apps/mobile/icon.png` again after a change to `assets/icon.svg`, render the SVG with headless Google Chrome. Chrome is not a dependency of the repository; Chrome 157 gives the committed file pixel for pixel. Run this from the repository root:
+
+```sh
+google-chrome --headless --hide-scrollbars --force-device-scale-factor=1 \
+  --window-size=1024,1024 --screenshot=apps/mobile/icon.png "file://$PWD/assets/icon.svg"
+```
+
+The SVG is 1024 by 1024 and fills its whole box, so the window size sets the export size and no margin or transparency appears. Chrome compresses the PNG its own way, so the bytes can differ between versions while the pixels stay the same. Compare the pixels, not the file hash.
+
 ## Primitives
 
 - `Screen`: the frame of a screen. It fills the background with the near-black frame, keeps content inside the safe area and centres it at a readable width. The side padding is equal on both sides and comes from the larger of the left and right insets, so a notch on one side stays clear in right-to-left layouts too. Its content sits on the frame surface.
