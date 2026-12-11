@@ -26,7 +26,7 @@ export {
 export { Icon, type IconProps } from "./icons/Icon";
 export { ICON_LIST, type IconName } from "./icons/icon-list";
 export { Logo, type LogoProps } from "./Logo";
-export { type OverlayChoice, overlayFor, type PhotoTone } from "./overlay";
+export { dominantColorOf, type OverlayChoice, overlayFor, type PhotoTone } from "./overlay";
 export { excerptOf, graphemes, initialsOf } from "./text";
 export {
   type SurfaceColors,
@@ -52,6 +52,7 @@ export {
 } from "./tokens/colors";
 export {
   MEDIA_ASPECT_RATIOS,
+  MEDIA_FALLBACK_COLOR,
   type MediaAspect,
   nearestAspect,
   TEXT_POST_LAYOUT,

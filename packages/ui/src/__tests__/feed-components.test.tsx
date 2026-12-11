@@ -21,7 +21,7 @@ import {
 import { overlayFor } from "../overlay";
 import { findClippingRisks, renderWithTheme, SETUPS } from "../test-utils";
 import { palettes } from "../tokens/colors";
-import { MEDIA_ASPECT_RATIOS, TEXT_POST_LAYOUT } from "../tokens/media";
+import { MEDIA_ASPECT_RATIOS, MEDIA_FALLBACK_COLOR, TEXT_POST_LAYOUT } from "../tokens/media";
 import { avatarSize, storyRing, touch } from "../tokens/scale";
 
 const IMAGE = "https://example.invalid/photo.jpg";
@@ -257,6 +257,24 @@ describe("MediaCard", () => {
       backgroundColor: "#7A4E2D",
     });
   });
+
+  it.each(["rgba(9999, 0, 0, 1)", "red", "#FFF", ""])(
+    "renders a malformed dominant colour %j as the fallback colour",
+    async (bad) => {
+      await renderWithTheme(
+        <MediaCard
+          aspectRatio={1}
+          dominantColor={bad}
+          label="A photo"
+          top={(overlay) => <Pill scrim={overlay.scrim}>{LONG_NAME}</Pill>}
+          testID="card"
+        />,
+      );
+      expect(screen.getByRole("img", { name: "A photo" })).toHaveStyle({
+        backgroundColor: MEDIA_FALLBACK_COLOR,
+      });
+    },
+  );
 
   it.each([
     ["a very light photo", VERY_LIGHT, "dark"],

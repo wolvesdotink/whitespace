@@ -1,7 +1,7 @@
 import { AA_TEXT, composite, contrastRatio, formatHex, parseColor } from "../color";
 import { PANORAMA, SCREENSHOT, VERY_DARK, VERY_LIGHT } from "../fixtures";
-import { overlayFor } from "../overlay";
-import { MEDIA_ASPECT_RATIOS, nearestAspect } from "../tokens/media";
+import { dominantColorOf, overlayFor } from "../overlay";
+import { MEDIA_ASPECT_RATIOS, MEDIA_FALLBACK_COLOR, nearestAspect } from "../tokens/media";
 
 /** Every 17th step of each channel: 4,096 colours from black to white. */
 const GRID = (() => {
@@ -69,13 +69,93 @@ describe("overlayFor", () => {
     expect(scrims.slice(firstDark).every((s) => s === "dark")).toBe(true);
     expect(scrims.slice(0, firstDark).every((s) => s === "light")).toBe(true);
   });
+});
 
-  it.each(["", "red", "#12345", "rgba(0, 0, 0, 0.5)"])(
-    "stays readable for a bad colour %j",
-    (bad) => {
-      expect(overlayFor({ dominantColor: bad }).worstContrast).toBeGreaterThanOrEqual(AA_TEXT);
-    },
-  );
+// Strings the server must not send but might. Each one used to parse, or
+// throw, somewhere between the parser and the contrast check.
+const MALFORMED = [
+  "",
+  " ",
+  "\t\n",
+  " #FFFFFF",
+  "#FFFFFF ",
+  "red",
+  "transparent",
+  "#12345",
+  "#1234567",
+  "#FFF",
+  "#FFFFFFFF",
+  "#00000080",
+  "#GGGGGG",
+  "FFFFFF",
+  "##FFFFF",
+  "rgb(0, 0, 0)",
+  "rgba(0, 0, 0, 0.5)",
+  "rgba(0, 0, 0, 1)",
+  "rgba(9999, 0, 0, 1)",
+  "rgba(-1, 0, 0, 1)",
+  "rgba(256, 256, 256, 1)",
+  "rgba(0, 0, 0, 2)",
+  "rgba(0, 0, 0, 1.0.0)",
+  "hsl(0, 0%, 50%)",
+  "#FFFFFF\n#000000",
+  "#".repeat(10_000),
+  `#${"F".repeat(100_000)}`,
+  `rgba(${"9".repeat(400)}, 0, 0, 1)`,
+];
+
+describe("dominantColorOf", () => {
+  it.each(["#000000", "#ffffff", "#7a4E2d", VERY_DARK])("accepts %j", (color) => {
+    expect(dominantColorOf(color)).toBe(color.toUpperCase());
+  });
+
+  it.each(MALFORMED)("gives the fallback colour for %j", (bad) => {
+    expect(dominantColorOf(bad)).toBe(MEDIA_FALLBACK_COLOR);
+  });
+
+  it("gives the fallback colour for values that are not strings", () => {
+    for (const bad of [undefined, null, 0, 0xffffff, {}, []]) {
+      expect(dominantColorOf(bad)).toBe(MEDIA_FALLBACK_COLOR);
+    }
+  });
+
+  it("has a fallback that is itself valid", () => {
+    expect(dominantColorOf(MEDIA_FALLBACK_COLOR)).toBe(MEDIA_FALLBACK_COLOR);
+  });
+});
+
+describe("overlayFor with a malformed colour", () => {
+  it.each(MALFORMED)("does not throw and stays readable for %j", (bad) => {
+    const choice = overlayFor({ dominantColor: bad });
+    expect(choice).toEqual(overlayFor({ dominantColor: MEDIA_FALLBACK_COLOR }));
+    expect(choice.worstContrast).toBeGreaterThanOrEqual(AA_TEXT);
+  });
+
+  it("never throws for random strings", () => {
+    // A fixed seed, so a failure can be repeated.
+    let seed = 0x5eed;
+    const next = () => {
+      seed = (seed * 1_103_515_245 + 12_345) % 2 ** 31;
+      return seed / 2 ** 31;
+    };
+    const alphabet = "#0123456789abcdefABCDEFGgrba(), .-%\u00a0 \u{1F3FD}";
+    const chars = Array.from(alphabet);
+    for (let i = 0; i < 5_000; i += 1) {
+      const length = Math.floor(next() * 24);
+      const value = Array.from(
+        { length },
+        () => chars[Math.floor(next() * chars.length)] as string,
+      ).join("");
+      const choice = overlayFor({ dominantColor: value });
+      expect({ value, ok: choice.worstContrast >= AA_TEXT }).toEqual({ value, ok: true });
+    }
+  });
+
+  it("ignores a luminance that is not a finite number", () => {
+    for (const luminance of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      expect(() => overlayFor({ dominantColor: "rgba(9999, 0, 0, 1)", luminance })).not.toThrow();
+    }
+  });
 });
 
 describe("nearestAspect", () => {

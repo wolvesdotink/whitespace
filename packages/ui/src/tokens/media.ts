@@ -10,6 +10,13 @@ export const MEDIA_ASPECT_RATIOS = {
   story: 9 / 16,
 } as const;
 
+/**
+ * Fills a photo card, and stands in for the photo when the overlay is
+ * chosen, when the server's dominant colour is not `#RRGGBB`. A mid grey,
+ * with a relative luminance of about 0.18.
+ */
+export const MEDIA_FALLBACK_COLOR = "#767676";
+
 export type MediaAspect = keyof typeof MEDIA_ASPECT_RATIOS;
 
 /**

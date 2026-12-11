@@ -1,5 +1,6 @@
 import { AA_TEXT, composite, contrastRatio, formatHex, parseColor, type Rgba } from "./color";
 import { palettes } from "./tokens/colors";
+import { MEDIA_FALLBACK_COLOR } from "./tokens/media";
 
 /**
  * Picks the scrim and text colour for pills over a photo.
@@ -56,22 +57,30 @@ function contrastOver(text: string, scrim: string, photo: Rgba): number {
 const WHITE: Rgba = { r: 255, g: 255, b: 255, a: 1 };
 const BLACK: Rgba = { r: 0, g: 0, b: 0, a: 1 };
 
+const DOMINANT_COLOR = /^#[0-9A-Fa-f]{6}$/;
+
 /**
- * Chooses the overlay for a photo. A colour it cannot read counts as mid
- * grey, so a bad value from the server still gives a readable overlay.
+ * The dominant colour of a photo as the card may use it. The server sends
+ * `#RRGGBB`. Anything else, such as another colour format, a channel out of
+ * range or a value that is not a string, gives `MEDIA_FALLBACK_COLOR`. This
+ * is the only place that checks the value, and it never throws.
+ */
+export function dominantColorOf(value: unknown): string {
+  return typeof value === "string" && DOMINANT_COLOR.test(value)
+    ? value.toUpperCase()
+    : MEDIA_FALLBACK_COLOR;
+}
+
+/**
+ * Chooses the overlay for a photo. A colour that is not `#RRGGBB` counts as
+ * `MEDIA_FALLBACK_COLOR`, the mid grey that `MediaCard` also shows, so a bad
+ * value from the server still gives a readable overlay.
  */
 export function overlayFor({ dominantColor, luminance }: PhotoTone): OverlayChoice {
-  let photo: Rgba;
-  if (luminance !== undefined && Number.isFinite(luminance)) {
-    photo = greyOf(luminance);
-  } else {
-    try {
-      photo = parseColor(dominantColor);
-      if (photo.a !== 1) photo = composite(photo, BLACK);
-    } catch {
-      photo = greyOf(0.18);
-    }
-  }
+  const photo =
+    luminance !== undefined && Number.isFinite(luminance)
+      ? greyOf(luminance)
+      : parseColor(dominantColorOf(dominantColor));
   const scored = OPTIONS.map((option) => {
     const under = composite(parseColor(option.scrimColor), photo);
     return {

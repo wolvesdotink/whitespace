@@ -1,7 +1,7 @@
 import { Image } from "expo-image";
 import type { ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
-import { type OverlayChoice, overlayFor } from "../overlay";
+import { dominantColorOf, type OverlayChoice, overlayFor } from "../overlay";
 import { partID } from "../test-id";
 import { useTheme } from "../theme/ThemeProvider";
 import { MEDIA_ASPECT_RATIOS, nearestAspect } from "../tokens/media";
@@ -14,7 +14,10 @@ export type MediaCardProps = {
    * nearest ratio in `MEDIA_ASPECT_RATIOS`, and the image fills the card.
    */
   aspectRatio: number;
-  /** The image's dominant colour as `#RRGGBB`, from the server. It fills the card while the image loads. */
+  /**
+   * The image's dominant colour as `#RRGGBB`, from the server. It fills the
+   * card while the image loads. Any other value shows `MEDIA_FALLBACK_COLOR`.
+   */
   dominantColor: string;
   /** The image's relative luminance from 0 to 1, from the server, if known. */
   luminance?: number;
@@ -73,7 +76,7 @@ export function MediaCard({
           {
             borderRadius: theme.radius.card,
             overflow: "hidden",
-            backgroundColor: dominantColor,
+            backgroundColor: dominantColorOf(dominantColor),
           },
         ]}
       >
