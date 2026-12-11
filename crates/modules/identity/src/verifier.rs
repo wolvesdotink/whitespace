@@ -1,15 +1,20 @@
 //! Verifying signed requests: sections 10.6 and 11 of
 //! `docs/protocol/identity.md`.
 
+use std::any::Any;
 use std::sync::Arc;
 
 use axum::http::HeaderValue;
 use sqlx::PgPool;
-use ws_core::{Caller, Problem, RequestVerifier, UnverifiedRequest, VerifyFuture};
+use ws_core::{AppState, Caller, Problem, RequestVerifier, UnverifiedRequest, VerifyFuture};
 use ws_crypto::VerifyingKey;
-use ws_protocol::identity::{Audience, HttpRequest, RequestSignature, SIGNATURE_HEADER};
+use ws_protocol::AccountId;
+use ws_protocol::identity::{
+    Audience, HttpRequest, RequestSignature, SIGNATURE_HEADER, VerifiedRequest,
+};
 
 use crate::clock::{Clock, SystemClock};
+use crate::env::Env;
 use crate::error::{Code, Failure, Place};
 use crate::store;
 
@@ -36,7 +41,7 @@ use crate::store;
 /// [`Place::Signature`](crate::Place::Signature).
 pub struct IdentityVerifier {
     audience: Audience,
-    clock: Arc<dyn Clock>,
+    env: Env,
 }
 
 impl IdentityVerifier {
@@ -48,7 +53,34 @@ impl IdentityVerifier {
 
     /// A verifier that reads the system time from `clock`. For tests.
     pub fn with_clock(audience: Audience, clock: Arc<dyn Clock>) -> Self {
-        Self { audience, clock }
+        Self {
+            audience,
+            env: Env::new(clock),
+        }
+    }
+
+    /// The same verifier, pausing at the points `hooks` asks for. Only with
+    /// the `test-hooks` feature, for tests.
+    #[cfg(feature = "test-hooks")]
+    pub fn with_hooks(mut self, hooks: Arc<dyn crate::hooks::Hooks>) -> Self {
+        self.env = self.env.with_hooks(hooks);
+        self
+    }
+
+    /// The identity verifier in `state`. The enrolment routes need it for
+    /// the audience. A missing verifier or one of another type is a wiring
+    /// mistake, and the route fails closed.
+    pub(crate) fn of(state: &AppState) -> Result<&Self, Failure> {
+        let verifier: &dyn Any = state
+            .request_verifier()
+            .ok_or(Failure::Internal("the app has no request verifier"))?;
+        verifier.downcast_ref::<Self>().ok_or(Failure::Internal(
+            "the request verifier is not the identity verifier",
+        ))
+    }
+
+    pub(crate) fn env(&self) -> &Env {
+        &self.env
     }
 
     /// The audience requests must be signed for.
@@ -61,13 +93,7 @@ impl IdentityVerifier {
         pool: &PgPool,
         request: UnverifiedRequest<'_>,
     ) -> Result<Caller, Failure> {
-        let values = request
-            .headers
-            .get_all(SIGNATURE_HEADER)
-            .iter()
-            .map(HeaderValue::as_bytes);
-        let signature = RequestSignature::from_header_values(values)
-            .map_err(|err| Failure::protocol(err, Place::Signature, "Whitespace-Signature"))?;
+        let signature = parse_signature(&request)?;
         let account = signature.claimed_account();
         let key_id = signature.signer_key_id();
 
@@ -83,20 +109,43 @@ impl IdentityVerifier {
             }
         };
 
-        let http = HttpRequest::new(request.method, request.path, request.query, request.body);
-        let verified = signature
-            .verify(
-                &device_key,
-                &account,
-                &self.audience,
-                &http,
-                self.clock.now(),
-            )
-            .map_err(|err| Failure::protocol(err, Place::Signature, "request signature"))?;
-
-        store::accept_request(pool, &verified, &*self.clock).await?;
+        let verified = self.verify_with_key(&signature, &device_key, &account, &request)?;
+        store::accept_request(pool, &verified, &self.env).await?;
         Ok(Caller::new(verified.account(), verified.key_id()))
     }
+
+    /// Steps 1 to 7 of section 10.6 with `device_key` as the signer's key,
+    /// for `account`, against this verifier's audience and system time.
+    ///
+    /// The caller found `device_key` either in the hub's records or, for an
+    /// enrolment request (section 10.8), in the certificate the request
+    /// carries. In both cases the acceptance step of section 11 must follow
+    /// before the hub acts on the request.
+    pub(crate) fn verify_with_key(
+        &self,
+        signature: &RequestSignature,
+        device_key: &VerifyingKey,
+        account: &AccountId,
+        request: &UnverifiedRequest<'_>,
+    ) -> Result<VerifiedRequest, Failure> {
+        let http = HttpRequest::new(request.method, request.path, request.query, request.body);
+        signature
+            .verify(device_key, account, &self.audience, &http, self.env.now())
+            .map_err(|err| Failure::protocol(err, Place::Signature, "request signature"))
+    }
+}
+
+/// Parses the `Whitespace-Signature` header of `request` (section 10.5).
+pub(crate) fn parse_signature(
+    request: &UnverifiedRequest<'_>,
+) -> Result<RequestSignature, Failure> {
+    let values = request
+        .headers
+        .get_all(SIGNATURE_HEADER)
+        .iter()
+        .map(HeaderValue::as_bytes);
+    RequestSignature::from_header_values(values)
+        .map_err(|err| Failure::protocol(err, Place::Signature, "Whitespace-Signature"))
 }
 
 impl RequestVerifier for IdentityVerifier {

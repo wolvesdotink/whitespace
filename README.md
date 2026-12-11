@@ -202,17 +202,17 @@ The identity module in `crates/modules/identity` is the hub's half of [docs/prot
 | Route | Signed by | Does |
 |---|---|---|
 | `POST /identity/reservations` | nobody | Hands out a new account id for a root key, open for 10 minutes |
-| `POST /identity/accounts` | nobody, the body holds a certificate signed by the root key | Creates the account with its first device key |
-| `POST /identity/accounts/{account}/certificates` | nobody, the body holds a certificate signed by the root key | Adds a device key |
+| `POST /identity/accounts` | the new device key, and the body holds a certificate for it signed by the root key | Creates the account with its first device key |
+| `POST /identity/accounts/{account}/certificates` | the new device key, and the body holds a certificate for it signed by the root key | Adds a device key |
 | `POST /identity/accounts/{account}/revocations` | nobody, the body holds a revocation signed by the root key | Revokes a device key |
 | `POST /identity/accounts/{account}/sign-outs` | nobody, the body holds a sign-out signed by the device key | Revokes the signing device key |
 | `GET /identity/accounts/{account}/keys` | a device key | Returns the root key and the stored certificates and revocations |
 
-The hub assigns account ids, so an account is created in two steps: reserve an id, then send a certificate signed over that id. There is no email verification yet. The module docs (`cargo doc -p ws-identity --open`) give the reasons for each choice of signer, and `api/openapi.json` describes every request and response.
+The hub assigns account ids, so an account is created in two steps: reserve an id, then send a certificate signed over that id. A new device key signs the request that brings its own certificate, so no one can claim a device key they saw in flight for another account. The answers to the unsigned routes name only what the request carried. The keys of an account come only from the signed `GET`. There is no email verification yet. The module docs (`cargo doc -p ws-identity --open`) give the reasons for each choice of signer, and `api/openapi.json` describes every request and response.
 
 Errors are problem details with a `code` member, the error code of section 16 of the protocol or one of the API codes `key_in_use`, `revoked`, `unknown_account` and `account_exists`. Format errors get 400. A refused request signature gets 401 with `WWW-Authenticate: Whitespace-Signature`. A wrong signer, account or signature in the body gets 403, a certificate that is not valid yet 422, an unknown account 404, and a conflict with recorded keys 409.
 
-A route of any module requires a signed request by taking a `ws_core::SignedRequest` as its body. The identity module checks the `Whitespace-Signature` header against the exact body bytes, records the nonce in the same transaction that checks the key is still valid, and hands the handler the caller and those same bytes. Unsigned or badly signed requests never reach the handler. No module depends on the identity module for this: `ws-api` connects the two.
+A route of any module requires a signed request by taking a `ws_core::SignedRequest` as its body. The identity module checks the `Whitespace-Signature` header against the exact body bytes, records the nonce in the same transaction that checks the key is still valid, and hands the handler the caller, those same bytes and the canonical query pairs the signature covers. A signed handler reads the body and the query only from there. Unsigned or badly signed requests never reach the handler. No module depends on the identity module for this: `ws-api` connects the two.
 
 To try the routes, start the API as above. A reservation takes the root key: its encoded ML-DSA-87 verifying key with the tag byte `0x41` in front, in base64url without padding:
 

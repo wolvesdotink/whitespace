@@ -1,21 +1,38 @@
 //! The hub's records: accounts, device keys, revocations, replay records
 //! and the hub clock. Every query of the module lives here.
 //!
+//! # Isolation
+//!
+//! Every transaction that writes runs at `READ COMMITTED`, set explicitly
+//! by [`begin`], whatever the database's default is. The locking below
+//! relies on it: after a statement waited for a row lock, the next
+//! statement must see what the lock holder committed. At `REPEATABLE READ`
+//! a transaction keeps the snapshot it took before it waited, so it could
+//! miss a revocation recorded while it waited for the key's lock.
+//!
 //! # Locking
 //!
 //! Section 11 of `docs/protocol/identity.md` asks for one atomic step per
 //! request, ordered against the recording of a revocation and the deletion
 //! of replay records of the same key. Here the lock on a key is a row lock
 //! on its `device_keys` row, taken with `SELECT ... FOR NO KEY UPDATE` as
-//! the first statement of the transaction. The hub clock is read only after
-//! that lock is held. [`accept_request`] and [`record_revocation`] follow
-//! this order, and replay records are deleted only inside them.
+//! the first statement of the transaction, or held because the transaction
+//! inserted the row.
+//!
+//! Every transaction takes the row locks it needs first and reads the hub
+//! clock after it holds them, because a reading taken before a wait is
+//! stale once the wait ends. It then decides, with that reading, whether to
+//! create, change or delete rows. Locks are taken in one order:
+//! reservation rows, then device key rows, then the clock row, which
+//! [`hub_clock`] locks when it moves the clock forward. So no two
+//! transactions of this module wait for each other in a cycle.
 
-use sqlx::{PgConnection, PgPool};
+use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_protocol::{AccountId, KeyId, UnixTime, identity::VerifiedRequest};
 
-use crate::clock::Clock;
+use crate::env::Env;
 use crate::error::{Code, Failure, Place};
+use crate::hooks::hook;
 
 /// How long a reserved account id waits for its first device certificate.
 pub const RESERVATION_LIFETIME_SECS: u64 = 600;
@@ -95,22 +112,30 @@ fn key_id(bytes: &[u8]) -> Result<KeyId, Failure> {
         .map_err(|_| Failure::Internal("key id of the wrong length in the database"))
 }
 
-/// Reads the hub clock: the larger of the system time from `system` and
-/// the largest value stored so far. The system time is read here, so a
-/// caller that holds a lock reads it after taking the lock. The reading is stored in the same transaction, so it is durable
-/// as soon as anything that acted on it is.
+/// Begins a transaction at `READ COMMITTED`, see the module docs.
+async fn begin(pool: &PgPool) -> Result<Transaction<'static, Postgres>, Failure> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+        .execute(&mut *tx)
+        .await?;
+    Ok(tx)
+}
+
+/// Reads the hub clock: the larger of the system time from `env` and the
+/// largest value stored so far. The system time is read here, so a caller
+/// that holds a lock reads it after taking the lock. The reading is stored
+/// in the same transaction, so it is durable as soon as anything that acted
+/// on it is.
 ///
 /// The update only writes when the system time is ahead, so most readings
 /// within one second do not contend for the row. A transaction that does
 /// write holds the row until it commits. Another transaction whose update
-/// would also match waits for it and then sees the new value, and the
-/// second statement reads the latest committed value. So a reading is
-/// never below a value that was committed before it was taken.
-pub(crate) async fn hub_clock(
-    conn: &mut PgConnection,
-    system: &dyn Clock,
-) -> Result<UnixTime, Failure> {
-    let system = to_db(system.now().as_secs())?;
+/// would also match waits for it and then, at `READ COMMITTED`, sees the
+/// new value, and the second statement reads the latest committed value.
+/// So a reading is never below a value that was committed before it was
+/// taken.
+pub(crate) async fn hub_clock(conn: &mut PgConnection, env: &Env) -> Result<UnixTime, Failure> {
+    let system = to_db(env.now().as_secs())?;
     sqlx::query("UPDATE identity.clock SET value = $1 WHERE value < $1")
         .bind(system)
         .execute(&mut *conn)
@@ -127,23 +152,34 @@ pub(crate) async fn hub_clock(
 pub(crate) async fn reserve(
     pool: &PgPool,
     root_key: &[u8],
-    system: &dyn Clock,
+    env: &Env,
 ) -> Result<(AccountId, UnixTime), Failure> {
-    let mut tx = pool.begin().await?;
-    let clock = hub_clock(&mut tx, system).await?;
-    sqlx::query(
-        "DELETE FROM identity.reservations WHERE account IN (
-            SELECT account FROM identity.reservations WHERE expires_at < $1 LIMIT $2
-        )",
+    let mut tx = begin(pool).await?;
+    // Cleanup takes its locks first, like account creation, which locks a
+    // reservation and then reads the clock. It locks only reservations that
+    // expired before the stored clock value, which no later reading is
+    // below, and skips any that a creation holds.
+    let expired: Vec<Vec<u8>> = sqlx::query_scalar(
+        "SELECT account FROM identity.reservations
+         WHERE expires_at < (SELECT value FROM identity.clock)
+         ORDER BY expires_at LIMIT $1
+         FOR UPDATE SKIP LOCKED",
     )
-    .bind(to_db(clock.as_secs())?)
     .bind(RESERVATION_CLEANUP_BATCH)
-    .execute(&mut *tx)
+    .fetch_all(&mut *tx)
     .await?;
+    let clock = hub_clock(&mut tx, env).await?;
+    sqlx::query("DELETE FROM identity.reservations WHERE account = ANY($1)")
+        .bind(&expired)
+        .execute(&mut *tx)
+        .await?;
 
     let expires_at = clock.saturating_add(RESERVATION_LIFETIME_SECS);
     // 128 random bits do not collide in practice. The loop makes the
     // uniqueness of section 5.1 a property of the records, not of luck.
+    // The new rows are the only rows this part locks, and no other
+    // transaction knows their ids, so it waits for no lock after the clock
+    // reading.
     for _ in 0..4 {
         let bytes: [u8; 16] =
             ws_crypto::random_bytes().map_err(|_| Failure::Internal("the random source failed"))?;
@@ -209,7 +245,9 @@ enum Conflict {
     Revoked,
 }
 
-/// Inserts a device key, or says why it exists already.
+/// Inserts a device key with a placeholder time, or says why it exists
+/// already. An inserted row is the key's lock for the rest of the
+/// transaction. A key that exists is locked before its standing is read.
 ///
 /// `ON CONFLICT DO NOTHING` waits for a concurrent insert of the same key
 /// id to finish, so of two racing inserts exactly one wins and the other
@@ -218,18 +256,16 @@ async fn insert_device(
     conn: &mut PgConnection,
     account: &AccountId,
     device: &NewDevice<'_>,
-    clock: UnixTime,
 ) -> Result<Result<(), Conflict>, Failure> {
     let inserted = sqlx::query(
         "INSERT INTO identity.device_keys (key_id, account, device_key, certificate, recorded_at)
-         VALUES ($1, $2, $3, $4, $5)
+         VALUES ($1, $2, $3, $4, 0)
          ON CONFLICT (key_id) DO NOTHING",
     )
     .bind(&device.key_id.as_bytes()[..])
     .bind(&account.as_bytes()[..])
     .bind(device.device_key)
     .bind(device.certificate)
-    .bind(to_db(clock.as_secs())?)
     .execute(&mut *conn)
     .await?
     .rows_affected();
@@ -239,7 +275,8 @@ async fn insert_device(
     let (owner, revoked): (Vec<u8>, bool) = sqlx::query_as(
         "SELECT d.account, r.key_id IS NOT NULL
          FROM identity.device_keys d LEFT JOIN identity.revocations r ON r.key_id = d.key_id
-         WHERE d.key_id = $1",
+         WHERE d.key_id = $1
+         FOR NO KEY UPDATE OF d",
     )
     .bind(&device.key_id.as_bytes()[..])
     .fetch_one(&mut *conn)
@@ -268,6 +305,80 @@ fn conflict_refusal(conflict: &Conflict) -> Failure {
     }
 }
 
+/// Sets the recorded time of a device key this transaction inserted.
+async fn stamp_device(
+    conn: &mut PgConnection,
+    key: &KeyId,
+    clock: UnixTime,
+) -> Result<(), Failure> {
+    sqlx::query("UPDATE identity.device_keys SET recorded_at = $2 WHERE key_id = $1")
+        .bind(&key.as_bytes()[..])
+        .bind(to_db(clock.as_secs())?)
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
+}
+
+/// Deletes a device key this transaction inserted, because the request
+/// that brought it was refused after the clock reading. The transaction
+/// then commits, so the reading it acted on is stored.
+async fn unstage_device(conn: &mut PgConnection, key: &KeyId) -> Result<(), Failure> {
+    sqlx::query("DELETE FROM identity.device_keys WHERE key_id = $1")
+        .bind(&key.as_bytes()[..])
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
+}
+
+fn expired() -> Failure {
+    Failure::refuse(
+        Code::Expired,
+        Place::Signature,
+        "The request is older than the allowed clock skew.",
+    )
+}
+
+/// Step 2 of the atomic step of section 11: `expired` if the hub clock is
+/// after the request's expiry.
+fn check_fresh(request: &VerifiedRequest, clock: UnixTime) -> Result<(), Failure> {
+    request.check_not_expired(clock).map_err(|_| expired())
+}
+
+/// Step 4 of the atomic step of section 11, with the key's lock held and
+/// `clock` read after it was taken: deletes the key's expired replay
+/// records and records the request's nonce, or refuses with `replayed`.
+async fn record_nonce(
+    conn: &mut PgConnection,
+    request: &VerifiedRequest,
+    clock: UnixTime,
+) -> Result<Result<(), Failure>, Failure> {
+    let key = request.key_id();
+    let key_id = &key.as_bytes()[..];
+    sqlx::query("DELETE FROM identity.replay_records WHERE key_id = $1 AND expires_at < $2")
+        .bind(key_id)
+        .bind(to_db(clock.as_secs())?)
+        .execute(&mut *conn)
+        .await?;
+    let inserted = sqlx::query(
+        "INSERT INTO identity.replay_records (key_id, nonce, expires_at) VALUES ($1, $2, $3)
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(key_id)
+    .bind(&request.nonce().as_bytes()[..])
+    .bind(to_db(request.replay_record_expires_at().as_secs())?)
+    .execute(&mut *conn)
+    .await?
+    .rows_affected();
+    if inserted == 0 {
+        return Ok(Err(Failure::refuse(
+            Code::Replayed,
+            Place::Signature,
+            "The hub has already accepted a request with this nonce.",
+        )));
+    }
+    Ok(Ok(()))
+}
+
 /// The result of [`create_account`].
 pub(crate) enum Creation {
     /// The account and its first device key were recorded.
@@ -276,64 +387,160 @@ pub(crate) enum Creation {
     NoReservation,
 }
 
-/// Creates `account` with `root_key` and its first device key, and closes
-/// the reservation, in one transaction. Nothing is recorded if the device
-/// key is taken or revoked.
+/// Creates `account` with `root_key` and its first device key, closes the
+/// reservation and accepts `request`, the enrolment request of section
+/// 10.8 signed by that device key, all in one transaction. Nothing is
+/// recorded if the device key is taken or revoked, or if the request is
+/// refused.
+///
+/// Locks the reservation, then inserts the account and the device key,
+/// then reads the hub clock and checks the reservation's expiry and the
+/// request's freshness against it.
 pub(crate) async fn create_account(
     pool: &PgPool,
     account: &AccountId,
     root_key: &[u8],
     device: &NewDevice<'_>,
-    system: &dyn Clock,
+    request: &VerifiedRequest,
+    env: &Env,
 ) -> Result<Creation, Failure> {
-    let mut tx = pool.begin().await?;
-    let clock = hub_clock(&mut tx, system).await?;
-    let closed = sqlx::query(
-        "DELETE FROM identity.reservations
-         WHERE account = $1 AND root_key = $2 AND expires_at >= $3",
+    let mut tx = begin(pool).await?;
+    let reservation: Option<i64> = sqlx::query_scalar(
+        "SELECT expires_at FROM identity.reservations
+         WHERE account = $1 AND root_key = $2
+         FOR UPDATE",
     )
     .bind(&account.as_bytes()[..])
     .bind(root_key)
-    .bind(to_db(clock.as_secs())?)
-    .execute(&mut *tx)
-    .await?
-    .rows_affected();
-    if closed == 0 {
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(expires_at) = reservation else {
         return Ok(Creation::NoReservation);
-    }
+    };
+    let expires_at = UnixTime::from_secs(from_db(expires_at)?);
+
     sqlx::query(
-        "INSERT INTO identity.accounts (account, root_key, recorded_at) VALUES ($1, $2, $3)",
+        "INSERT INTO identity.accounts (account, root_key, recorded_at, creation_key_id)
+         VALUES ($1, $2, 0, $3)",
     )
     .bind(&account.as_bytes()[..])
     .bind(root_key)
-    .bind(to_db(clock.as_secs())?)
+    .bind(&device.key_id.as_bytes()[..])
     .execute(&mut *tx)
     .await?;
-    if let Err(conflict) = insert_device(&mut tx, account, device, clock).await? {
+    if let Err(conflict) = insert_device(&mut tx, account, device).await? {
         // Dropping the transaction rolls it back: no account, and the
         // reservation stays open for another device key.
         return Err(conflict_refusal(&conflict));
     }
+
+    let clock = hub_clock(&mut tx, env).await?;
+    let refusal = if clock > expires_at {
+        Some(Ok(Creation::NoReservation))
+    } else {
+        check_fresh(request, clock).err().map(Err)
+    };
+    if let Some(answer) = refusal {
+        unstage_device(&mut tx, &device.key_id).await?;
+        sqlx::query("DELETE FROM identity.accounts WHERE account = $1")
+            .bind(&account.as_bytes()[..])
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        return answer;
+    }
+
+    sqlx::query("UPDATE identity.accounts SET recorded_at = $2 WHERE account = $1")
+        .bind(&account.as_bytes()[..])
+        .bind(to_db(clock.as_secs())?)
+        .execute(&mut *tx)
+        .await?;
+    stamp_device(&mut tx, &device.key_id, clock).await?;
+    sqlx::query("DELETE FROM identity.reservations WHERE account = $1")
+        .bind(&account.as_bytes()[..])
+        .execute(&mut *tx)
+        .await?;
+    // The key is new, so its first nonce cannot be a replay.
+    record_nonce(&mut tx, request, clock).await??;
     tx.commit().await?;
     Ok(Creation::Created)
 }
 
-/// Records a device key for an existing account. Returns the recorded
-/// device and whether this call recorded it. A key that already acts for
-/// this account keeps the certificate recorded first.
+/// The account's creation: its root key, the certificate that created it,
+/// the key id that certificate certifies, and when the hub recorded it.
+pub(crate) struct AccountCreation {
+    pub(crate) root_key: Vec<u8>,
+    pub(crate) certificate: Vec<u8>,
+    pub(crate) key_id: KeyId,
+    pub(crate) recorded_at: u64,
+}
+
+/// A row of [`account_creation`]: root key, certificate, key id and time.
+type CreationRow = (Vec<u8>, Vec<u8>, Vec<u8>, i64);
+
+/// How `account` was created, if it exists.
+pub(crate) async fn account_creation(
+    pool: &PgPool,
+    account: &AccountId,
+) -> Result<Option<AccountCreation>, Failure> {
+    let row: Option<CreationRow> = sqlx::query_as(
+        "SELECT a.root_key, d.certificate, d.key_id, a.recorded_at
+         FROM identity.accounts a JOIN identity.device_keys d ON d.key_id = a.creation_key_id
+         WHERE a.account = $1",
+    )
+    .bind(&account.as_bytes()[..])
+    .fetch_optional(pool)
+    .await?;
+    row.map(|(root_key, certificate, id, recorded_at)| {
+        Ok(AccountCreation {
+            root_key,
+            certificate,
+            key_id: key_id(&id)?,
+            recorded_at: from_db(recorded_at)?,
+        })
+    })
+    .transpose()
+}
+
+/// Records a device key for an existing account and accepts `request`, the
+/// enrolment request of section 10.8 signed by that key. Returns the
+/// recorded device and whether this call recorded it.
+///
+/// A key that already acts for this account keeps the certificate recorded
+/// first. Then `request` is a retry, and it is accepted like any signed
+/// request of the key: under the key's lock, against the hub clock and the
+/// key's replay records.
 pub(crate) async fn add_device(
     pool: &PgPool,
     account: &AccountId,
     device: &NewDevice<'_>,
-    system: &dyn Clock,
+    request: &VerifiedRequest,
+    env: &Env,
 ) -> Result<(Device, bool), Failure> {
-    let mut tx = pool.begin().await?;
-    let clock = hub_clock(&mut tx, system).await?;
-    let created = match insert_device(&mut tx, account, device, clock).await? {
+    let mut tx = begin(pool).await?;
+    let created = match insert_device(&mut tx, account, device).await? {
         Ok(()) => true,
         Err(Conflict::SameAccount) => false,
         Err(conflict) => return Err(conflict_refusal(&conflict)),
     };
+    // The key's lock is held either way: by the insert, or by the lookup
+    // of the conflicting row.
+    let clock = hub_clock(&mut tx, env).await?;
+    if let Err(refusal) = check_fresh(request, clock) {
+        if created {
+            unstage_device(&mut tx, &device.key_id).await?;
+        }
+        tx.commit().await?;
+        return Err(refusal);
+    }
+    if created {
+        stamp_device(&mut tx, &device.key_id, clock).await?;
+    }
+    if let Err(refusal) = record_nonce(&mut tx, request, clock).await? {
+        // Only a retry can get here: a new key has no records.
+        tx.commit().await?;
+        return Err(refusal);
+    }
     let recorded = load_device(&mut tx, &device.key_id).await?;
     tx.commit().await?;
     Ok((recorded, created))
@@ -371,9 +578,9 @@ pub(crate) async fn record_revocation(
     key_id: &KeyId,
     kind: RevocationKind,
     envelope: &[u8],
-    system: &dyn Clock,
+    env: &Env,
 ) -> Result<(Device, bool), Failure> {
-    let mut tx = pool.begin().await?;
+    let mut tx = begin(pool).await?;
     let owner: Option<Vec<u8>> = sqlx::query_scalar(
         "SELECT account FROM identity.device_keys WHERE key_id = $1 FOR NO KEY UPDATE",
     )
@@ -388,7 +595,7 @@ pub(crate) async fn record_revocation(
             "The revoked key id is not a device key of this account.",
         ));
     }
-    let clock = hub_clock(&mut tx, system).await?;
+    let clock = hub_clock(&mut tx, env).await?;
     let inserted = sqlx::query(
         "INSERT INTO identity.revocations (key_id, kind, envelope, recorded_at)
          VALUES ($1, $2, $3, $4)
@@ -410,6 +617,7 @@ pub(crate) async fn record_revocation(
             .await?;
     }
     let device = load_device(&mut tx, key_id).await?;
+    hook!(env, RevocationRecorded);
     tx.commit().await?;
     Ok((device, inserted == 1))
 }
@@ -426,57 +634,34 @@ pub(crate) async fn record_revocation(
 pub(crate) async fn accept_request(
     pool: &PgPool,
     request: &VerifiedRequest,
-    system: &dyn Clock,
+    env: &Env,
 ) -> Result<(), Failure> {
-    let key = request.key_id();
-    let key_id = &key.as_bytes()[..];
-    let mut tx = pool.begin().await?;
+    hook!(env, RequestVerified);
+    let mut tx = begin(pool).await?;
     let owner: Option<Vec<u8>> = sqlx::query_scalar(
         "SELECT account FROM identity.device_keys WHERE key_id = $1 FOR NO KEY UPDATE",
     )
-    .bind(key_id)
+    .bind(&request.key_id().as_bytes()[..])
     .fetch_optional(&mut *tx)
     .await?;
-    let clock = hub_clock(&mut tx, system).await?;
+    let clock = hub_clock(&mut tx, env).await?;
 
-    let refusal = if request.check_not_expired(clock).is_err() {
-        Some(Failure::refuse(
-            Code::Expired,
-            Place::Signature,
-            "The request is older than the allowed clock skew.",
-        ))
+    let outcome = if let Err(refusal) = check_fresh(request, clock) {
+        Err(refusal)
     } else if !still_acts(&mut tx, owner.as_deref(), request).await? {
-        Some(Failure::refuse(
+        Err(Failure::refuse(
             Code::WrongSigner,
             Place::Signature,
             "The signing key no longer acts for the account.",
         ))
     } else {
-        sqlx::query("DELETE FROM identity.replay_records WHERE key_id = $1 AND expires_at < $2")
-            .bind(key_id)
-            .bind(to_db(clock.as_secs())?)
-            .execute(&mut *tx)
-            .await?;
-        let inserted = sqlx::query(
-            "INSERT INTO identity.replay_records (key_id, nonce, expires_at) VALUES ($1, $2, $3)
-             ON CONFLICT DO NOTHING",
-        )
-        .bind(key_id)
-        .bind(&request.nonce().as_bytes()[..])
-        .bind(to_db(request.replay_record_expires_at().as_secs())?)
-        .execute(&mut *tx)
-        .await?
-        .rows_affected();
-        (inserted == 0).then(|| {
-            Failure::refuse(
-                Code::Replayed,
-                Place::Signature,
-                "The hub has already accepted a request with this nonce.",
-            )
-        })
+        record_nonce(&mut tx, request, clock).await?
     };
+    if outcome.is_ok() {
+        hook!(env, RequestAccepted);
+    }
     tx.commit().await?;
-    refusal.map_or(Ok(()), Err)
+    outcome
 }
 
 /// Whether the key of `request`, whose `device_keys` row names `owner`,

@@ -1,37 +1,38 @@
 //! The HTTP routes of the identity module, mounted under `/identity`.
 
-use std::sync::Arc;
-
 use axum::Json;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
+use axum::response::Response;
 use axum::{Extension, response::IntoResponse};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
-use ws_core::{AppState, Problem, SignedRequest};
+use ws_core::{AppState, Problem, SignableRequest, SignedRequest, signature_rejection};
 use ws_crypto::VerifyingKey;
 use ws_protocol::identity::{
     ROOT_KEY_ALGORITHM, SignedDeviceCertificate, SignedDeviceRevocation, SignedSignOut,
+    VerifiedDeviceCertificate, VerifiedRequest,
 };
 use ws_protocol::{AccountId, KeyId, StructureType};
 
-use crate::clock::Clock;
+use crate::env::Env;
 use crate::error::{Code, Failure, Place};
 use crate::store::{self, AccountKeys, Creation, Device, NewDevice, Revocation, RevocationKind};
 use crate::text;
+use crate::verifier::{IdentityVerifier, parse_signature};
 
 /// What every handler needs besides the app state.
 #[derive(Clone)]
 struct Shared {
-    clock: Arc<dyn Clock>,
+    env: Env,
 }
 
 /// The routes, with the clock the handlers read.
-pub(crate) fn router(clock: Arc<dyn Clock>) -> OpenApiRouter<AppState> {
+pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
     OpenApiRouter::default()
         .routes(routes!(reserve))
         .routes(routes!(create_account))
@@ -39,7 +40,7 @@ pub(crate) fn router(clock: Arc<dyn Clock>) -> OpenApiRouter<AppState> {
         .routes(routes!(add_certificate))
         .routes(routes!(revoke))
         .routes(routes!(sign_out))
-        .layer(Extension(Shared { clock }))
+        .layer(Extension(Shared { env }))
 }
 
 // Request and response bodies.
@@ -65,6 +66,9 @@ pub struct Reservation {
 }
 
 /// A reserved account id and the first device certificate for it.
+///
+/// The request is signed by the device key the certificate certifies, with
+/// this account id in the signature.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct NewAccount {
     /// The reserved account id, 32 lowercase hex digits.
@@ -75,6 +79,9 @@ pub struct NewAccount {
 }
 
 /// A device certificate for an existing account.
+///
+/// The request is signed by the device key the certificate certifies, with
+/// this account id in the signature.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct NewCertificate {
     /// The device certificate envelope, signed by the account's root key,
@@ -96,6 +103,41 @@ pub struct NewSignOut {
     /// The sign-out envelope, signed by the device key it revokes, in
     /// base64url without padding.
     pub sign_out: String,
+}
+
+/// The answer to an account creation: which account was created, with
+/// which root key and which first device key.
+///
+/// It names only what the request itself carried. The account's keys are
+/// served by `GET /identity/accounts/{account}/keys`, which is signed.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AccountCreated {
+    /// The account id, 32 lowercase hex digits.
+    pub account: String,
+    /// The key id of the account's root key, 64 lowercase hex digits.
+    pub root_key_id: String,
+    /// The key id of the device key the creation certificate certifies, 64
+    /// lowercase hex digits.
+    pub device_key_id: String,
+    /// When the hub recorded the account, by the hub clock, in seconds
+    /// since the Unix epoch.
+    pub recorded_at: u64,
+}
+
+/// The answer to a revocation or a sign-out: which key is revoked, by which
+/// kind of statement, and since when.
+///
+/// If the key was revoked before, these are the kind and R of the first
+/// revocation the hub recorded, which stands.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct RevocationReceipt {
+    /// The key id of the revoked device key, 64 lowercase hex digits.
+    pub key_id: String,
+    /// Which statement revoked it.
+    pub kind: RevocationKindView,
+    /// R: when the hub recorded the revocation, by the hub clock, in
+    /// seconds since the Unix epoch.
+    pub recorded_at: u64,
 }
 
 /// Which statement revoked a device key.
@@ -172,6 +214,18 @@ fn revocation_view(revocation: &Revocation) -> RevocationView {
     }
 }
 
+fn receipt(device: &Device) -> Result<RevocationReceipt, Failure> {
+    let revocation = device
+        .revocation
+        .as_ref()
+        .ok_or(Failure::Internal("a revoked device has no revocation"))?;
+    Ok(RevocationReceipt {
+        key_id: text::hex(device.key_id.as_bytes()),
+        kind: revocation_view(revocation).kind,
+        recorded_at: revocation.recorded_at,
+    })
+}
+
 fn device_view(device: &Device) -> DeviceView {
     DeviceView {
         key_id: text::hex(device.key_id.as_bytes()),
@@ -235,6 +289,43 @@ async fn root_key_of(state: &AppState, account: &AccountId) -> Result<VerifyingK
     }
 }
 
+/// The response to a refused request: the problem, with a
+/// `WWW-Authenticate` header if the request signature was refused.
+fn refused(failure: Failure) -> Response {
+    signature_rejection(failure.into())
+}
+
+/// Parses a device certificate and verifies it for `account` with
+/// `root_key` (section 8).
+fn verify_certificate(
+    certificate: &[u8],
+    root_key: &VerifyingKey,
+    account: &AccountId,
+    env: &Env,
+) -> Result<VerifiedDeviceCertificate, Failure> {
+    SignedDeviceCertificate::from_bytes(certificate)
+        .and_then(|signed| signed.verify(root_key, account, env.now()))
+        .map_err(|err| Failure::protocol(err, Place::Content, "certificate"))
+}
+
+/// Steps 1 to 7 of section 10.6 for an enrolment request (section 10.8):
+/// the signer's key is the device key that `certificate` certifies, not a
+/// key the hub has recorded, and the request must act for `account`.
+fn verify_enrolment(
+    verifier: &IdentityVerifier,
+    signable: &SignableRequest,
+    signature: &ws_protocol::identity::RequestSignature,
+    certificate: &VerifiedDeviceCertificate,
+    account: &AccountId,
+) -> Result<VerifiedRequest, Failure> {
+    verifier.verify_with_key(
+        signature,
+        certificate.contents().device_key(),
+        account,
+        &signable.unverified(),
+    )
+}
+
 /// 201 if this request recorded something, 200 if it was recorded before.
 fn created_or_ok(created: bool) -> StatusCode {
     if created {
@@ -294,7 +385,7 @@ async fn reserve(
         )
         .into());
     }
-    let (account, expires_at) = store::reserve(state.pool(), &bytes, &*shared.clock).await?;
+    let (account, expires_at) = store::reserve(state.pool(), &bytes, &shared.env).await?;
     Ok((
         StatusCode::CREATED,
         Json(Reservation {
@@ -312,24 +403,47 @@ async fn reserve(
 /// account or revoked. Then it records the account, its root key and the
 /// certificate in one transaction, and closes the reservation.
 ///
-/// Not signed: the certificate, signed by the root key over the reserved
-/// id, is the proof that the caller holds the root key.
+/// Signed by the device key that the certificate certifies, with the
+/// reserved account id in the signature, as section 10.8 of the identity
+/// protocol says. The certificate proves that the caller holds the root
+/// key, and the request signature that it holds the device key. So no one
+/// can certify a device key they saw in flight for their own account.
 ///
-/// Sending the same request again after it succeeded answers 200 with the
-/// account's keys.
+/// A retry signs again with a new nonce and sends the same certificate. If
+/// the account was created with exactly that certificate, the hub accepts
+/// the request like any other request of the device key and answers 200.
+/// Both answers acknowledge the creation and name nothing the request did
+/// not carry. The account's keys come from
+/// `GET /identity/accounts/{account}/keys`.
 #[utoipa::path(
     post,
     path = "/accounts",
     tag = "identity",
     request_body = NewAccount,
+    security(("whitespace_signature" = [])),
     responses(
-        (status = 201, description = "The account was created.", body = AccountKeysView),
-        (status = 200, description = "The account was created before with this certificate.", body = AccountKeysView),
+        (status = 201, description = "The account was created.", body = AccountCreated),
+        (
+            status = 200,
+            description = "The account was created before with this certificate. This request \
+                           was accepted as a retry.",
+            body = AccountCreated,
+        ),
         (
             status = 400,
-            description = "The body or the certificate does not parse: `malformed`, `over_limit`, \
-                           `unknown_version`, `unknown_critical_extension`, \
-                           `unsupported_algorithm`, `wrong_structure_type`.",
+            description = "The body, the certificate or the signature header does not parse: \
+                           `malformed`, `over_limit`, `unknown_version`, \
+                           `unknown_critical_extension`, `unsupported_algorithm`, \
+                           `wrong_structure_type`.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 401,
+            description = "The request signature was refused: `missing_signature`, \
+                           `wrong_signer` (not signed by the certified device key), \
+                           `wrong_account`, `bad_signature`, `not_yet_valid`, `expired` or \
+                           `replayed`.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -365,63 +479,102 @@ async fn reserve(
 async fn create_account(
     State(state): State<AppState>,
     Extension(shared): Extension<Shared>,
-    body: Bytes,
-) -> Result<(StatusCode, Json<AccountKeysView>), Problem> {
-    let request: NewAccount = json(&body)?;
+    signable: SignableRequest,
+) -> Result<(StatusCode, Json<AccountCreated>), Response> {
+    create(&state, &shared, &signable).await.map_err(refused)
+}
+
+async fn create(
+    state: &AppState,
+    shared: &Shared,
+    signable: &SignableRequest,
+) -> Result<(StatusCode, Json<AccountCreated>), Failure> {
+    let verifier = IdentityVerifier::of(state)?;
+    let signature = parse_signature(&signable.unverified())?;
+    let request: NewAccount = json(signable.body())?;
     let account = account_id(&request.account)?;
     let certificate = envelope(&request.certificate, "certificate")?;
-    let signed = SignedDeviceCertificate::from_bytes(&certificate)
+    SignedDeviceCertificate::from_bytes(&certificate)
         .map_err(|err| Failure::protocol(err, Place::Content, "certificate"))?;
 
-    if let Some(root_bytes) = store::reservation_root_key(state.pool(), &account).await? {
-        let root_key = stored_key(&root_bytes)?;
-        let verified = signed
-            .verify(&root_key, &account, shared.clock.now())
-            .map_err(|err| Failure::protocol(err, Place::Content, "certificate"))?;
-        let device = NewDevice {
-            key_id: verified.contents().device_key_id(),
-            device_key: verified.contents().device_key().as_bytes(),
-            certificate: &certificate,
-        };
-        let creation =
-            store::create_account(state.pool(), &account, &root_bytes, &device, &*shared.clock)
-                .await?;
+    // An open reservation, or, for a retry, the account it became.
+    let reserved = store::reservation_root_key(state.pool(), &account).await?;
+    let root_bytes = match &reserved {
+        Some(root) => root.clone(),
+        None => store::root_key(state.pool(), &account)
+            .await?
+            .ok_or_else(no_reservation)?,
+    };
+    let verified = verify_certificate(
+        &certificate,
+        &stored_key(&root_bytes)?,
+        &account,
+        &shared.env,
+    )?;
+    let enrolment = verify_enrolment(verifier, signable, &signature, &verified, &account)?;
+    let device = NewDevice {
+        key_id: verified.contents().device_key_id(),
+        device_key: verified.contents().device_key().as_bytes(),
+        certificate: &certificate,
+    };
+
+    if reserved.is_some() {
+        let creation = store::create_account(
+            state.pool(),
+            &account,
+            &root_bytes,
+            &device,
+            &enrolment,
+            verifier.env(),
+        )
+        .await?;
         if let Creation::Created = creation {
-            return answer_keys(&state, &account, StatusCode::CREATED).await;
+            return acknowledge(state, &account, StatusCode::CREATED).await;
         }
     }
 
-    // No open reservation. A retry of a creation that succeeded finds its
-    // certificate recorded for the account.
-    match store::account_keys(state.pool(), &account).await? {
-        Some(keys) if keys.devices.iter().any(|d| d.certificate == certificate) => {
-            Ok((StatusCode::OK, Json(keys_view(&account, &keys)?)))
-        }
-        Some(_) => Err(Failure::refuse(
+    // No open reservation. A retry of a creation that succeeded carries the
+    // certificate that created the account, and nothing else will do.
+    match store::account_creation(state.pool(), &account).await? {
+        None => Err(no_reservation()),
+        Some(creation) if creation.certificate != certificate => Err(Failure::refuse(
             Code::AccountExists,
             Place::Content,
             "The account was already created with another certificate.",
-        )
-        .into()),
-        None => Err(Failure::refuse(
-            Code::UnknownAccount,
-            Place::Content,
-            "No open reservation and no account has this id. Reservations expire after 600 \
-             seconds.",
-        )
-        .into()),
+        )),
+        Some(_) => {
+            store::add_device(state.pool(), &account, &device, &enrolment, verifier.env()).await?;
+            acknowledge(state, &account, StatusCode::OK).await
+        }
     }
 }
 
-async fn answer_keys(
+fn no_reservation() -> Failure {
+    Failure::refuse(
+        Code::UnknownAccount,
+        Place::Content,
+        "No open reservation and no account has this id. Reservations expire after 600 seconds.",
+    )
+}
+
+async fn acknowledge(
     state: &AppState,
     account: &AccountId,
     status: StatusCode,
-) -> Result<(StatusCode, Json<AccountKeysView>), Problem> {
-    let keys = store::account_keys(state.pool(), account)
+) -> Result<(StatusCode, Json<AccountCreated>), Failure> {
+    let creation = store::account_creation(state.pool(), account)
         .await?
         .ok_or(Failure::Internal("a created account is missing"))?;
-    Ok((status, Json(keys_view(account, &keys)?)))
+    let root_key = stored_key(&creation.root_key)?;
+    Ok((
+        status,
+        Json(AccountCreated {
+            account: text::hex(account.as_bytes()),
+            root_key_id: text::hex(KeyId::of(&root_key).as_bytes()),
+            device_key_id: text::hex(creation.key_id.as_bytes()),
+            recorded_at: creation.recorded_at,
+        }),
+    ))
 }
 
 /// Read which keys act for an account.
@@ -483,25 +636,42 @@ async fn account_keys(
 /// section 8 of the identity protocol says, and refuses it if the device
 /// key is certified for another account or revoked.
 ///
-/// Not signed: the new device has no key the hub knows yet, and the
-/// certificate, signed by the root key, is the authority to add it. If the
-/// key already acts for this account, the hub keeps the certificate it has
-/// and answers 200 with it.
+/// Signed by the device key that the certificate certifies, with this
+/// account in the signature, as section 10.8 of the identity protocol
+/// says: the new device signs its own enrolment. The root key never signs
+/// requests. If the key already acts for this account, the request is a
+/// retry: the hub accepts it like any other request of the key, keeps the
+/// certificate it has, and answers 200 with it.
 #[utoipa::path(
     post,
     path = "/accounts/{account}/certificates",
     tag = "identity",
     params(("account" = String, Path, description = "The account id, 32 lowercase hex digits.")),
     request_body = NewCertificate,
+    security(("whitespace_signature" = [])),
     responses(
         (status = 201, description = "The device key was recorded.", body = DeviceView),
-        (status = 200, description = "The device key already acts for this account.", body = DeviceView),
+        (
+            status = 200,
+            description = "The device key already acts for this account. This request was \
+                           accepted as a retry.",
+            body = DeviceView,
+        ),
         (
             status = 400,
-            description = "The account id, the body or the certificate does not parse: \
-                           `malformed`, `over_limit`, `unknown_version`, \
+            description = "The account id, the body, the certificate or the signature header \
+                           does not parse: `malformed`, `over_limit`, `unknown_version`, \
                            `unknown_critical_extension`, `unsupported_algorithm`, \
                            `wrong_structure_type`.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 401,
+            description = "The request signature was refused: `missing_signature`, \
+                           `wrong_signer` (not signed by the certified device key), \
+                           `wrong_account`, `bad_signature`, `not_yet_valid`, `expired` or \
+                           `replayed`.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -538,22 +708,34 @@ async fn add_certificate(
     State(state): State<AppState>,
     Extension(shared): Extension<Shared>,
     Path(account): Path<String>,
-    body: Bytes,
-) -> Result<(StatusCode, Json<DeviceView>), Problem> {
-    let account = account_id(&account)?;
-    let root_key = root_key_of(&state, &account).await?;
-    let request: NewCertificate = json(&body)?;
+    signable: SignableRequest,
+) -> Result<(StatusCode, Json<DeviceView>), Response> {
+    enrol(&state, &shared, &account, &signable)
+        .await
+        .map_err(refused)
+}
+
+async fn enrol(
+    state: &AppState,
+    shared: &Shared,
+    account: &str,
+    signable: &SignableRequest,
+) -> Result<(StatusCode, Json<DeviceView>), Failure> {
+    let verifier = IdentityVerifier::of(state)?;
+    let account = account_id(account)?;
+    let signature = parse_signature(&signable.unverified())?;
+    let root_key = root_key_of(state, &account).await?;
+    let request: NewCertificate = json(signable.body())?;
     let certificate = envelope(&request.certificate, "certificate")?;
-    let verified = SignedDeviceCertificate::from_bytes(&certificate)
-        .and_then(|signed| signed.verify(&root_key, &account, shared.clock.now()))
-        .map_err(|err| Failure::protocol(err, Place::Content, "certificate"))?;
+    let verified = verify_certificate(&certificate, &root_key, &account, &shared.env)?;
+    let enrolment = verify_enrolment(verifier, signable, &signature, &verified, &account)?;
     let device = NewDevice {
         key_id: verified.contents().device_key_id(),
         device_key: verified.contents().device_key().as_bytes(),
         certificate: &certificate,
     };
     let (recorded, created) =
-        store::add_device(state.pool(), &account, &device, &*shared.clock).await?;
+        store::add_device(state.pool(), &account, &device, &enrolment, verifier.env()).await?;
     Ok((created_or_ok(created), Json(device_view(&recorded))))
 }
 
@@ -568,7 +750,9 @@ async fn add_certificate(
 /// Not signed: the revocation, signed by the root key, is the authority.
 /// A user who lost every device still holds the root key and can revoke.
 /// If the key was revoked before, the first revocation stands and the hub
-/// answers 200 with it.
+/// answers 200 with its kind and R. The answer names nothing else: the
+/// certificate and the envelopes come from the signed route
+/// `GET /identity/accounts/{account}/keys`.
 #[utoipa::path(
     post,
     path = "/accounts/{account}/revocations",
@@ -576,8 +760,8 @@ async fn add_certificate(
     params(("account" = String, Path, description = "The account id, 32 lowercase hex digits.")),
     request_body = NewRevocation,
     responses(
-        (status = 201, description = "The revocation was recorded.", body = DeviceView),
-        (status = 200, description = "The key was revoked before.", body = DeviceView),
+        (status = 201, description = "The revocation was recorded.", body = RevocationReceipt),
+        (status = 200, description = "The key was revoked before.", body = RevocationReceipt),
         (
             status = 400,
             description = "The account id, the body or the revocation does not parse: \
@@ -614,13 +798,13 @@ async fn revoke(
     Extension(shared): Extension<Shared>,
     Path(account): Path<String>,
     body: Bytes,
-) -> Result<(StatusCode, Json<DeviceView>), Problem> {
+) -> Result<(StatusCode, Json<RevocationReceipt>), Problem> {
     let account = account_id(&account)?;
     let root_key = root_key_of(&state, &account).await?;
     let request: NewRevocation = json(&body)?;
     let bytes = envelope(&request.revocation, "revocation")?;
     let verified = SignedDeviceRevocation::from_bytes(&bytes)
-        .and_then(|signed| signed.verify(&root_key, &account, shared.clock.now()))
+        .and_then(|signed| signed.verify(&root_key, &account, shared.env.now()))
         .map_err(|err| Failure::protocol(err, Place::Content, "revocation"))?;
     let (device, created) = store::record_revocation(
         state.pool(),
@@ -628,10 +812,10 @@ async fn revoke(
         &verified.contents().device_key(),
         RevocationKind::DeviceRevocation,
         &bytes,
-        &*shared.clock,
+        &shared.env,
     )
     .await?;
-    Ok((created_or_ok(created), Json(device_view(&device))))
+    Ok((created_or_ok(created), Json(receipt(&device)?)))
 }
 
 /// Sign a device out with its own key.
@@ -643,7 +827,7 @@ async fn revoke(
 /// Not signed: the sign-out is signed by the same device key a request
 /// signature would use, so a request signature would add nothing. If the
 /// key was revoked before, the first revocation stands and the hub answers
-/// 200 with it.
+/// 200 with its kind and R, as for a revocation.
 #[utoipa::path(
     post,
     path = "/accounts/{account}/sign-outs",
@@ -651,8 +835,8 @@ async fn revoke(
     params(("account" = String, Path, description = "The account id, 32 lowercase hex digits.")),
     request_body = NewSignOut,
     responses(
-        (status = 201, description = "The sign-out was recorded.", body = DeviceView),
-        (status = 200, description = "The key was revoked before.", body = DeviceView),
+        (status = 201, description = "The sign-out was recorded.", body = RevocationReceipt),
+        (status = 200, description = "The key was revoked before.", body = RevocationReceipt),
         (
             status = 400,
             description = "The account id, the body or the sign-out does not parse: \
@@ -689,7 +873,7 @@ async fn sign_out(
     Extension(shared): Extension<Shared>,
     Path(account): Path<String>,
     body: Bytes,
-) -> Result<(StatusCode, Json<DeviceView>), Problem> {
+) -> Result<(StatusCode, Json<RevocationReceipt>), Problem> {
     let account = account_id(&account)?;
     root_key_of(&state, &account).await?;
     let request: NewSignOut = json(&body)?;
@@ -717,7 +901,7 @@ async fn sign_out(
         .into());
     };
     signed
-        .verify(&stored_key(&key_bytes)?, &account, shared.clock.now())
+        .verify(&stored_key(&key_bytes)?, &account, shared.env.now())
         .map_err(|err| Failure::protocol(err, Place::Content, "sign-out"))?;
     let (device, created) = store::record_revocation(
         state.pool(),
@@ -725,8 +909,8 @@ async fn sign_out(
         &signer,
         RevocationKind::SignOut,
         &bytes,
-        &*shared.clock,
+        &shared.env,
     )
     .await?;
-    Ok((created_or_ok(created), Json(device_view(&device))))
+    Ok((created_or_ok(created), Json(receipt(&device)?)))
 }

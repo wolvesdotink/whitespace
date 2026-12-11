@@ -11,9 +11,9 @@
 //!
 //! | Route | Signed by | Why |
 //! |---|---|---|
-//! | `POST /identity/reservations` | nobody | There is no account or device key yet. |
-//! | `POST /identity/accounts` | nobody, the certificate in the body is signed by the root key | The new device key is not known to the hub before this request. |
-//! | `POST /identity/accounts/{account}/certificates` | nobody, the certificate in the body is signed by the root key | The new device key is not known to the hub yet. The root key never signs requests. |
+//! | `POST /identity/reservations` | nobody | There is no account yet, and a reservation binds nothing to anyone. |
+//! | `POST /identity/accounts` | the device key that the certificate in the body certifies, for the reserved account | The certificate proves the caller holds the root key, the signature that it holds the device key (section 10.8). |
+//! | `POST /identity/accounts/{account}/certificates` | the device key that the certificate in the body certifies, for this account | As above. The root key never signs requests. |
 //! | `POST /identity/accounts/{account}/revocations` | nobody, the revocation in the body is signed by the root key | A user who lost every device still holds the root key. |
 //! | `POST /identity/accounts/{account}/sign-outs` | nobody, the sign-out in the body is signed by the device key | A request signature would come from the same key and add nothing. |
 //! | `GET /identity/accounts/{account}/keys` | any device key that acts for any account | The app signs every request to the hub. |
@@ -25,15 +25,23 @@
 //!    random account id, records it as issued forever, and keeps it open
 //!    for that root key for [`RESERVATION_LIFETIME_SECS`].
 //! 2. `POST /identity/accounts` with the id and a device certificate signed
-//!    by that root key over it. The hub verifies the certificate with the
-//!    reserved root key and records the account, the root key and the
-//!    certificate in one transaction.
+//!    by that root key over it, signed by the device key the certificate
+//!    certifies. The hub verifies the certificate with the reserved root
+//!    key and the request with the certified device key, and records the
+//!    account, the root key and the certificate in one transaction.
 //!
 //! No one can squat an id: ids are random and never reused, and a
 //! reservation is useful only to the holder of its root key. No one can
 //! bind a key to an account without the root key: the account exists only
-//! once a certificate signed by its root key is recorded. Email
+//! once a certificate signed by its root key is recorded. No one can bind a
+//! device key they do not hold to their own account either: a certificate
+//! is recorded only from a request the certified key signed, so a device
+//! key seen in flight cannot be claimed by another account first. Email
 //! verification does not exist yet. It will be part of the reservation.
+//!
+//! The answers to the unsigned routes and to a retried creation name only
+//! what the request carried, plus the hub's time. The keys of an account
+//! come only from the signed `GET /identity/accounts/{account}/keys`.
 //!
 //! # Error codes and statuses
 //!
@@ -62,6 +70,19 @@
 //! the app state, configured with the audience of the hub. No module
 //! depends on this crate for that.
 //!
+//! # Concurrency
+//!
+//! Every writing transaction runs at `READ COMMITTED`, whatever the
+//! database default is, takes its row locks first and reads the hub clock
+//! after. The store's module docs give the reasons and the lock order.
+//!
+//! # Tests
+//!
+//! The `test-hooks` feature adds [`hooks`]: named points at which a test
+//! can hold an operation, so that tests of races fix the order of events
+//! instead of relying on the order of Postgres lock waiters. Only this
+//! crate's tests turn it on, and a release build refuses it.
+//!
 //! # Time
 //!
 //! Every time the hub records, and the replay clock, come from the hub
@@ -70,7 +91,9 @@
 //! [`Clock`], which tests replace with a [`ManualClock`].
 
 mod clock;
+mod env;
 mod error;
+pub mod hooks;
 mod routes;
 mod store;
 mod text;
@@ -81,11 +104,14 @@ use std::sync::Arc;
 use utoipa_axum::router::OpenApiRouter;
 use ws_core::{AppState, Migration, Module};
 
+use crate::env::Env;
+
 pub use clock::{Clock, ManualClock, SystemClock};
 pub use error::{Code, Place, Refusal, status};
 pub use routes::{
-    AccountKeysView, DeviceView, NewAccount, NewCertificate, NewRevocation, NewSignOut,
-    Reservation, ReservationRequest, RevocationKindView, RevocationView,
+    AccountCreated, AccountKeysView, DeviceView, NewAccount, NewCertificate, NewRevocation,
+    NewSignOut, Reservation, ReservationRequest, RevocationKindView, RevocationReceipt,
+    RevocationView,
 };
 pub use store::RESERVATION_LIFETIME_SECS;
 pub use text::parse_key_id;
@@ -93,7 +119,7 @@ pub use verifier::IdentityVerifier;
 
 /// The identity module.
 pub struct Identity {
-    clock: Arc<dyn Clock>,
+    env: Env,
 }
 
 impl Identity {
@@ -104,7 +130,17 @@ impl Identity {
 
     /// The module, reading the system time from `clock`. For tests.
     pub fn with_clock(clock: Arc<dyn Clock>) -> Self {
-        Self { clock }
+        Self {
+            env: Env::new(clock),
+        }
+    }
+
+    /// The same module, pausing at the points `hooks` asks for. Only with
+    /// the `test-hooks` feature, for tests.
+    #[cfg(feature = "test-hooks")]
+    pub fn with_hooks(mut self, hooks: Arc<dyn hooks::Hooks>) -> Self {
+        self.env = self.env.with_hooks(hooks);
+        self
     }
 }
 
@@ -128,6 +164,6 @@ impl Module for Identity {
     }
 
     fn routes(&self) -> OpenApiRouter<AppState> {
-        routes::router(Arc::clone(&self.clock))
+        routes::router(self.env.clone())
     }
 }

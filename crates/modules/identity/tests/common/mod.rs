@@ -4,7 +4,10 @@
 
 #![allow(dead_code)]
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use axum::Router;
@@ -12,9 +15,11 @@ use axum::body::{Body, to_bytes};
 use axum::http::{HeaderMap, Request, StatusCode};
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use tokio::sync::Notify;
 use tower::ServiceExt;
 use ws_core::{AppState, ModuleRegistry};
 use ws_crypto::{SignatureAlgorithm, SigningKey};
+use ws_identity::hooks::{Hooks, Point};
 use ws_identity::{Identity, IdentityVerifier, ManualClock};
 use ws_protocol::identity::{
     Audience, DeviceCertificate, DeviceRevocation, HttpRequest, RequestNonce, RequestSignature,
@@ -153,6 +158,64 @@ impl Account {
     }
 }
 
+/// One armed point: the first operation to reach it waits there until the
+/// test releases it.
+pub struct Gate {
+    reached: Notify,
+    release: Notify,
+}
+
+impl Gate {
+    /// Waits until an operation reached the point and waits there.
+    pub async fn reached(&self) {
+        tokio::time::timeout(WAIT_LIMIT, self.reached.notified())
+            .await
+            .unwrap_or_else(|_| panic!("no operation reached the gate"));
+    }
+
+    /// Lets the waiting operation go on.
+    pub fn release(&self) {
+        self.release.notify_one();
+    }
+}
+
+/// The test hooks of a hub: the points a test armed.
+#[derive(Default)]
+pub struct Gates {
+    armed: Mutex<HashMap<Point, Arc<Gate>>>,
+}
+
+impl Gates {
+    /// Arms `point`. The next operation that reaches it waits there.
+    pub fn arm(&self, point: Point) -> Arc<Gate> {
+        let gate = Arc::new(Gate {
+            reached: Notify::new(),
+            release: Notify::new(),
+        });
+        self.armed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(point, Arc::clone(&gate));
+        gate
+    }
+}
+
+impl Hooks for Gates {
+    fn reached(&self, point: Point) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
+        let gate = self
+            .armed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&point);
+        Box::pin(async move {
+            if let Some(gate) = gate {
+                gate.reached.notify_one();
+                gate.release.notified().await;
+            }
+        })
+    }
+}
+
 /// A hub on a test database, with a manual clock.
 #[derive(Clone)]
 pub struct Hub {
@@ -160,28 +223,32 @@ pub struct Hub {
     pub pool: PgPool,
     pub clock: Arc<ManualClock>,
     pub audience: Audience,
+    pub gates: Arc<Gates>,
 }
 
 impl Hub {
     pub async fn start(pool: PgPool) -> Self {
         let clock = Arc::new(ManualClock::new(T0));
+        let gates = Arc::new(Gates::default());
         let mut registry = ModuleRegistry::new();
         registry
-            .register(Identity::with_clock(clock.clone()))
+            .register(Identity::with_clock(clock.clone()).with_hooks(gates.clone()))
             .unwrap_or_else(|err| panic!("{err}"));
         registry
             .migrate(&pool)
             .await
             .unwrap_or_else(|err| panic!("{err}"));
         let audience = Audience::of(root_key().verifying_key());
-        let state = AppState::new(pool.clone())
-            .with_request_verifier(IdentityVerifier::with_clock(audience, clock.clone()));
+        let verifier =
+            IdentityVerifier::with_clock(audience, clock.clone()).with_hooks(gates.clone());
+        let state = AppState::new(pool.clone()).with_request_verifier(verifier);
         let (router, _) = registry.router().split_for_parts();
         Self {
             router: router.with_state(state),
             pool,
             clock,
             audience,
+            gates,
         }
     }
 
@@ -218,6 +285,33 @@ impl Hub {
         self.send(post_request(path, &body.to_string())).await
     }
 
+    /// A POST signed by `signer` for `account`, at the current time.
+    pub fn signed_post(
+        &self,
+        path: &str,
+        body: &Value,
+        signer: &SigningKey,
+        account: AccountId,
+    ) -> Request<Body> {
+        let body = body.to_string();
+        let header = sign(
+            signer,
+            account,
+            &self.audience,
+            "POST",
+            path,
+            "",
+            body.as_bytes(),
+            self.now(),
+            None,
+        );
+        Request::post(path)
+            .header("content-type", "application/json")
+            .header("whitespace-signature", header)
+            .body(Body::from(body))
+            .unwrap_or_else(|err| panic!("{err}"))
+    }
+
     pub async fn reserve(&self, root: &SigningKey) -> AccountId {
         let reply = self
             .post(
@@ -233,12 +327,30 @@ impl Hub {
         AccountId::from_bytes(bytes.try_into().unwrap_or_else(|_| panic!("{text}")))
     }
 
-    pub async fn complete(&self, account: AccountId, certificate: &[u8]) -> Reply {
-        self.post(
+    /// The request that creates `account` with `certificate`, signed by
+    /// `signer`, which should be the device key the certificate certifies.
+    pub fn creation(
+        &self,
+        account: AccountId,
+        certificate: &[u8],
+        signer: &SigningKey,
+    ) -> Request<Body> {
+        self.signed_post(
             "/identity/accounts",
-            json!({"account": hex(account.as_bytes()), "certificate": b64(certificate)}),
+            &json!({"account": hex(account.as_bytes()), "certificate": b64(certificate)}),
+            signer,
+            account,
         )
-        .await
+    }
+
+    /// Creates `account` with `certificate`, signed by `signer`.
+    pub async fn complete(
+        &self,
+        account: AccountId,
+        certificate: &[u8],
+        signer: &SigningKey,
+    ) -> Reply {
+        self.send(self.creation(account, certificate, signer)).await
     }
 
     /// Creates an account with one device through the routes.
@@ -247,24 +359,33 @@ impl Hub {
         let device = device_key();
         let id = self.reserve(&root).await;
         let reply = self
-            .complete(id, &certificate(&root, id, &device, self.now()))
+            .complete(id, &certificate(&root, id, &device, self.now()), &device)
             .await;
         reply.assert_status(StatusCode::CREATED);
         Account { id, root, device }
     }
 
-    pub async fn add_certificate(&self, account: &Account, certificate: &[u8]) -> Reply {
-        self.post(
+    /// Adds `certificate` to `account`, in a request signed by `signer`,
+    /// which should be the device key the certificate certifies.
+    pub async fn add_certificate(
+        &self,
+        account: &Account,
+        certificate: &[u8],
+        signer: &SigningKey,
+    ) -> Reply {
+        let request = self.signed_post(
             &format!("/identity/accounts/{}/certificates", account.hex()),
-            json!({"certificate": b64(certificate)}),
-        )
-        .await
+            &json!({"certificate": b64(certificate)}),
+            signer,
+            account.id,
+        );
+        self.send(request).await
     }
 
     /// Certifies `device` for `account` through the routes.
     pub async fn add_device(&self, account: &Account, device: &SigningKey) {
         let certificate = certificate(&account.root, account.id, device, self.now());
-        self.add_certificate(account, &certificate)
+        self.add_certificate(account, &certificate, device)
             .await
             .assert_status(StatusCode::CREATED);
     }

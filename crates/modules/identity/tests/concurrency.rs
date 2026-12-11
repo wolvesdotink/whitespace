@@ -1,12 +1,16 @@
-//! The atomic steps of sections 9.4 and 11 under real concurrency, and the
-//! hub clock.
+//! The atomic steps of sections 9.4 and 11 under real concurrency, the
+//! isolation level and lock order of the store, and the hub clock.
 //!
-//! Each test makes requests overlap deterministically: it holds a lock in
-//! its own transaction, starts the requests on their own connections,
-//! waits until Postgres reports them waiting for that lock, and then lets
-//! them go. Postgres grants a row lock to its waiters in the order they
-//! queued, so when two requests wait for the same row, the one that queued
-//! first goes first. No test relies on a sleep for ordering.
+//! Two kinds of control make operations overlap without sleeps:
+//!
+//! - Where a test needs one operation to happen before another, it fixes
+//!   that order with a test hook (`ws_identity::hooks`): it arms a named
+//!   point, waits until an operation reached it and stops there, starts the
+//!   other operation, and then releases the first. No test relies on the
+//!   order in which Postgres grants a lock to its waiters.
+//! - Where a test only needs operations to overlap, it holds a lock in its
+//!   own transaction and waits until Postgres reports the operations
+//!   waiting for it. The count proves that they wait, not who goes first.
 
 mod common;
 
@@ -14,6 +18,8 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use common::*;
 use sqlx::PgPool;
+use sqlx::postgres::PgPoolOptions;
+use ws_identity::hooks::Point;
 use ws_protocol::AccountId;
 
 /// Opens a transaction that holds the lock on the device key `key`: the
@@ -103,13 +109,17 @@ async fn a_request_accepted_before_a_revocation_stands(pool: PgPool) {
     hub.add_device(&account, &other).await;
     let device = key_id(&account.device);
 
-    let lock = hold_key_lock(&pool, device).await;
+    // The request records its nonce and stops before it commits, holding
+    // the key's lock.
+    let accepted = hub.gates.arm(Point::RequestAccepted);
     let request = tokio::spawn({
         let hub = hub.clone();
         let request = hub.signed_keys_request(account.id, &account.device, account.id, T0);
         async move { hub.send(request).await }
     });
-    hub.wait_for_lock_waiters(1).await;
+    accepted.reached().await;
+
+    // The revocation waits for that lock.
     let revocation = tokio::spawn({
         let hub = hub.clone();
         let envelope = revocation(&account.root, account.id, device, T0);
@@ -119,8 +129,8 @@ async fn a_request_accepted_before_a_revocation_stands(pool: PgPool) {
                 .await
         }
     });
-    hub.wait_for_lock_waiters(2).await;
-    lock.commit().await.unwrap_or_else(|err| panic!("{err}"));
+    hub.wait_for_lock_waiters(1).await;
+    accepted.release();
 
     let request = request.await.unwrap_or_else(|err| panic!("{err}"));
     let revocation = revocation.await.unwrap_or_else(|err| panic!("{err}"));
@@ -139,10 +149,57 @@ async fn a_revocation_recorded_while_a_request_is_in_flight_refuses_it(pool: PgP
     let account = hub.create_account().await;
     let device = key_id(&account.device);
 
-    // The revocation queues for the key's lock first. The request has
-    // already looked up the key, which was not revoked then, and verified
-    // its signature, when it queues behind.
-    let lock = hold_key_lock(&pool, device).await;
+    // The request has looked up the key, which was not revoked then, and
+    // verified its signature. It stops before the acceptance step.
+    let verified = hub.gates.arm(Point::RequestVerified);
+    let request = tokio::spawn({
+        let hub = hub.clone();
+        let request = hub.signed_keys_request(account.id, &account.device, account.id, T0);
+        async move { hub.send(request).await }
+    });
+    verified.reached().await;
+
+    hub.revoke(&account, &revocation(&account.root, account.id, device, T0))
+        .await
+        .assert_status(StatusCode::CREATED);
+    verified.release();
+
+    let request = request.await.unwrap_or_else(|err| panic!("{err}"));
+    request.assert_refused(StatusCode::UNAUTHORIZED, "wrong_signer");
+}
+
+/// A pool on the same database whose transactions default to `REPEATABLE
+/// READ`, as a server's database might be configured.
+async fn repeatable_read_pool(pool: &PgPool) -> PgPool {
+    let options = (*pool.connect_options())
+        .clone()
+        .options([("default_transaction_isolation", "repeatable read")]);
+    let pool = PgPoolOptions::new()
+        .max_connections(4)
+        .connect_with(options)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let level: String = sqlx::query_scalar("SHOW default_transaction_isolation")
+        .fetch_one(&pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(level, "repeatable read");
+    pool
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_revocation_committed_while_a_request_waits_for_the_lock_refuses_it(pool: PgPool) {
+    // The hub's connections default to REPEATABLE READ. A transaction that
+    // kept the snapshot it took before it waited for the key's lock would
+    // not see the revocation.
+    let hub = Hub::start(repeatable_read_pool(&pool).await).await;
+    let account = hub.create_account().await;
+    let device = key_id(&account.device);
+
+    // The revocation is recorded and holds the key's lock. Revoking leaves
+    // the key's row as it is, and the hub clock does not move, so the
+    // request's own statements change nothing it would conflict with.
+    let recorded = hub.gates.arm(Point::RevocationRecorded);
     let revocation = tokio::spawn({
         let hub = hub.clone();
         let envelope = revocation(&account.root, account.id, device, T0);
@@ -152,19 +209,72 @@ async fn a_revocation_recorded_while_a_request_is_in_flight_refuses_it(pool: PgP
                 .await
         }
     });
-    hub.wait_for_lock_waiters(1).await;
+    recorded.reached().await;
+
+    // The request looked up the key before the revocation committed, and
+    // now waits for the key's lock.
     let request = tokio::spawn({
         let hub = hub.clone();
         let request = hub.signed_keys_request(account.id, &account.device, account.id, T0);
         async move { hub.send(request).await }
     });
-    hub.wait_for_lock_waiters(2).await;
-    lock.commit().await.unwrap_or_else(|err| panic!("{err}"));
+    hub.wait_for_lock_waiters(1).await;
+    recorded.release();
 
     let revocation = revocation.await.unwrap_or_else(|err| panic!("{err}"));
     let request = request.await.unwrap_or_else(|err| panic!("{err}"));
     revocation.assert_status(StatusCode::CREATED);
     request.assert_refused(StatusCode::UNAUTHORIZED, "wrong_signer");
+    let accepted: i64 = sqlx::query_scalar("SELECT count(*) FROM identity.replay_records")
+        .fetch_one(&pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(accepted, 0);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_creation_that_waited_for_its_reservation_reads_the_clock_after(pool: PgPool) {
+    let hub = Hub::start(pool.clone()).await;
+    let root = root_key();
+    let device = device_key();
+    let account = hub.reserve(&root).await;
+    hub.clock.set(T0 + 599);
+
+    // Another transaction, standing in for a competing creation, holds the
+    // reservation, while the creation waits for it.
+    let mut holder = pool.begin().await.unwrap_or_else(|err| panic!("{err}"));
+    sqlx::query("SELECT 1 FROM identity.reservations WHERE account = $1 FOR UPDATE")
+        .bind(&account.as_bytes()[..])
+        .fetch_one(&mut *holder)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let request = hub.creation(
+        account,
+        &certificate(&root, account, &device, T0 + 599),
+        &device,
+    );
+    let creation = tokio::spawn({
+        let hub = hub.clone();
+        async move { hub.send(request).await }
+    });
+    hub.wait_for_lock_waiters(1).await;
+
+    // It holds the reservation past its expiry, then rolls back.
+    hub.clock.set(T0 + 601);
+    holder
+        .rollback()
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+
+    // The creation reads the clock once it holds the reservation, so it
+    // finds the reservation expired.
+    let creation = creation.await.unwrap_or_else(|err| panic!("{err}"));
+    creation.assert_refused(StatusCode::NOT_FOUND, "unknown_account");
+    let accounts: i64 = sqlx::query_scalar("SELECT count(*) FROM identity.accounts")
+        .fetch_one(&pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(accounts, 0);
 }
 
 #[sqlx::test(migrations = false)]
@@ -279,8 +389,8 @@ async fn two_creations_racing_for_one_key_id_record_it_once(pool: PgPool) {
         .zip(&accounts)
         .map(|(root, &account)| {
             let hub = hub.clone();
-            let certificate = certificate(root, account, &device, T0);
-            tokio::spawn(async move { hub.complete(account, &certificate).await })
+            let request = hub.creation(account, &certificate(root, account, &device, T0), &device);
+            tokio::spawn(async move { hub.send(request).await })
         })
         .collect();
     hub.wait_for_lock_waiters(2).await;
@@ -331,11 +441,30 @@ async fn the_hub_clock_does_not_go_back_with_the_system_time(pool: PgPool) {
         .await
         .assert_refused(StatusCode::UNAUTHORIZED, "expired");
 
-    // Recorded times do not go back either.
+    // So is an enrolment, which is a signed request too, and nothing is
+    // recorded for it.
     let laptop = device_key();
     let certificate = certificate(&account.root, account.id, &laptop, T0 - 1000);
-    let reply = hub.add_certificate(&account, &certificate).await;
-    assert_eq!(reply.assert_status(StatusCode::CREATED)["recorded_at"], T0);
+    hub.add_certificate(&account, &certificate, &laptop)
+        .await
+        .assert_refused(StatusCode::UNAUTHORIZED, "expired");
+
+    // Recorded times do not go back either.
+    let revoked = hub
+        .revoke(
+            &account,
+            &revocation(
+                &account.root,
+                account.id,
+                key_id(&account.device),
+                T0 - 1000,
+            ),
+        )
+        .await;
+    assert_eq!(
+        revoked.assert_status(StatusCode::CREATED)["recorded_at"],
+        T0
+    );
     let reservation = hub
         .post(
             "/identity/reservations",
@@ -355,9 +484,8 @@ async fn the_hub_clock_does_not_go_back_with_the_system_time(pool: PgPool) {
 
     // Once the system time passes the stored value, the clock follows it.
     hub.clock.set(T0 + 50);
-    let second = device_key();
-    let certificate = certificate_at(&account, &second, T0 + 50);
-    let reply = hub.add_certificate(&account, &certificate).await;
+    let certificate = certificate_at(&account, &laptop, T0 + 50);
+    let reply = hub.add_certificate(&account, &certificate, &laptop).await;
     assert_eq!(
         reply.assert_status(StatusCode::CREATED)["recorded_at"],
         T0 + 50

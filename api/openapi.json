@@ -38,7 +38,7 @@
           "identity"
         ],
         "summary": "Create an account with its first device certificate.",
-        "description": "The second step after `POST /identity/reservations`. The hub verifies\nthe certificate with the reserved root key, as section 8 of the identity\nprotocol says, and refuses it if the device key is certified for another\naccount or revoked. Then it records the account, its root key and the\ncertificate in one transaction, and closes the reservation.\n\nNot signed: the certificate, signed by the root key over the reserved\nid, is the proof that the caller holds the root key.\n\nSending the same request again after it succeeded answers 200 with the\naccount's keys.",
+        "description": "The second step after `POST /identity/reservations`. The hub verifies\nthe certificate with the reserved root key, as section 8 of the identity\nprotocol says, and refuses it if the device key is certified for another\naccount or revoked. Then it records the account, its root key and the\ncertificate in one transaction, and closes the reservation.\n\nSigned by the device key that the certificate certifies, with the\nreserved account id in the signature, as section 10.8 of the identity\nprotocol says. The certificate proves that the caller holds the root\nkey, and the request signature that it holds the device key. So no one\ncan certify a device key they saw in flight for their own account.\n\nA retry signs again with a new nonce and sends the same certificate. If\nthe account was created with exactly that certificate, the hub accepts\nthe request like any other request of the device key and answers 200.\nBoth answers acknowledge the creation and name nothing the request did\nnot carry. The account's keys come from\n`GET /identity/accounts/{account}/keys`.",
         "operationId": "create_account",
         "requestBody": {
           "content": {
@@ -52,11 +52,11 @@
         },
         "responses": {
           "200": {
-            "description": "The account was created before with this certificate.",
+            "description": "The account was created before with this certificate. This request was accepted as a retry.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AccountKeysView"
+                  "$ref": "#/components/schemas/AccountCreated"
                 }
               }
             }
@@ -66,13 +66,23 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AccountKeysView"
+                  "$ref": "#/components/schemas/AccountCreated"
                 }
               }
             }
           },
           "400": {
-            "description": "The body or the certificate does not parse: `malformed`, `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`.",
+            "description": "The body, the certificate or the signature header does not parse: `malformed`, `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request signature was refused: `missing_signature`, `wrong_signer` (not signed by the certified device key), `wrong_account`, `bad_signature`, `not_yet_valid`, `expired` or `replayed`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -121,7 +131,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ]
       }
     },
     "/identity/accounts/{account}/certificates": {
@@ -130,7 +145,7 @@
           "identity"
         ],
         "summary": "Add a device key to an account.",
-        "description": "The hub verifies the certificate with the account's root key, as\nsection 8 of the identity protocol says, and refuses it if the device\nkey is certified for another account or revoked.\n\nNot signed: the new device has no key the hub knows yet, and the\ncertificate, signed by the root key, is the authority to add it. If the\nkey already acts for this account, the hub keeps the certificate it has\nand answers 200 with it.",
+        "description": "The hub verifies the certificate with the account's root key, as\nsection 8 of the identity protocol says, and refuses it if the device\nkey is certified for another account or revoked.\n\nSigned by the device key that the certificate certifies, with this\naccount in the signature, as section 10.8 of the identity protocol\nsays: the new device signs its own enrolment. The root key never signs\nrequests. If the key already acts for this account, the request is a\nretry: the hub accepts it like any other request of the key, keeps the\ncertificate it has, and answers 200 with it.",
         "operationId": "add_certificate",
         "parameters": [
           {
@@ -155,7 +170,7 @@
         },
         "responses": {
           "200": {
-            "description": "The device key already acts for this account.",
+            "description": "The device key already acts for this account. This request was accepted as a retry.",
             "content": {
               "application/json": {
                 "schema": {
@@ -175,7 +190,17 @@
             }
           },
           "400": {
-            "description": "The account id, the body or the certificate does not parse: `malformed`, `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`.",
+            "description": "The account id, the body, the certificate or the signature header does not parse: `malformed`, `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request signature was refused: `missing_signature`, `wrong_signer` (not signed by the certified device key), `wrong_account`, `bad_signature`, `not_yet_valid`, `expired` or `replayed`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -224,7 +249,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ]
       }
     },
     "/identity/accounts/{account}/keys": {
@@ -301,7 +331,7 @@
           "identity"
         ],
         "summary": "Revoke a device key with the root key.",
-        "description": "The hub verifies the revocation with the account's root key, as section\n9.1 of the identity protocol says, and records it only if the revoked\nkey id is a device key of this account. It takes effect at R, the time\nthe hub records it. From then on the hub refuses every request signed\nby the key, and never certifies the key again.\n\nNot signed: the revocation, signed by the root key, is the authority.\nA user who lost every device still holds the root key and can revoke.\nIf the key was revoked before, the first revocation stands and the hub\nanswers 200 with it.",
+        "description": "The hub verifies the revocation with the account's root key, as section\n9.1 of the identity protocol says, and records it only if the revoked\nkey id is a device key of this account. It takes effect at R, the time\nthe hub records it. From then on the hub refuses every request signed\nby the key, and never certifies the key again.\n\nNot signed: the revocation, signed by the root key, is the authority.\nA user who lost every device still holds the root key and can revoke.\nIf the key was revoked before, the first revocation stands and the hub\nanswers 200 with its kind and R. The answer names nothing else: the\ncertificate and the envelopes come from the signed route\n`GET /identity/accounts/{account}/keys`.",
         "operationId": "revoke",
         "parameters": [
           {
@@ -330,7 +360,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DeviceView"
+                  "$ref": "#/components/schemas/RevocationReceipt"
                 }
               }
             }
@@ -340,7 +370,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DeviceView"
+                  "$ref": "#/components/schemas/RevocationReceipt"
                 }
               }
             }
@@ -394,7 +424,7 @@
           "identity"
         ],
         "summary": "Sign a device out with its own key.",
-        "description": "The hub looks up the signing key among the account's device keys and\nverifies the sign-out with it, as section 9.2 of the identity protocol\nsays. It takes effect at R, the time the hub records it.\n\nNot signed: the sign-out is signed by the same device key a request\nsignature would use, so a request signature would add nothing. If the\nkey was revoked before, the first revocation stands and the hub answers\n200 with it.",
+        "description": "The hub looks up the signing key among the account's device keys and\nverifies the sign-out with it, as section 9.2 of the identity protocol\nsays. It takes effect at R, the time the hub records it.\n\nNot signed: the sign-out is signed by the same device key a request\nsignature would use, so a request signature would add nothing. If the\nkey was revoked before, the first revocation stands and the hub answers\n200 with its kind and R, as for a revocation.",
         "operationId": "sign_out",
         "parameters": [
           {
@@ -423,7 +453,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DeviceView"
+                  "$ref": "#/components/schemas/RevocationReceipt"
                 }
               }
             }
@@ -433,7 +463,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DeviceView"
+                  "$ref": "#/components/schemas/RevocationReceipt"
                 }
               }
             }
@@ -557,6 +587,36 @@
   },
   "components": {
     "schemas": {
+      "AccountCreated": {
+        "type": "object",
+        "description": "The answer to an account creation: which account was created, with\nwhich root key and which first device key.\n\nIt names only what the request itself carried. The account's keys are\nserved by `GET /identity/accounts/{account}/keys`, which is signed.",
+        "required": [
+          "account",
+          "root_key_id",
+          "device_key_id",
+          "recorded_at"
+        ],
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "The account id, 32 lowercase hex digits."
+          },
+          "device_key_id": {
+            "type": "string",
+            "description": "The key id of the device key the creation certificate certifies, 64\nlowercase hex digits."
+          },
+          "recorded_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the hub recorded the account, by the hub clock, in seconds\nsince the Unix epoch.",
+            "minimum": 0
+          },
+          "root_key_id": {
+            "type": "string",
+            "description": "The key id of the account's root key, 64 lowercase hex digits."
+          }
+        }
+      },
       "AccountKeysView": {
         "type": "object",
         "description": "Every key that acts or acted for an account, as the hub recorded it.\n\nA client verifies it chain by chain: it checks each certificate and each\ndevice revocation against the root key, and each sign-out against the\ndevice key its certificate holds. It should trust the root key only from\na source it trusts for the account. Until the key directory exists, that\nsource is this hub (section 4 of the identity protocol).",
@@ -647,7 +707,7 @@
       },
       "NewAccount": {
         "type": "object",
-        "description": "A reserved account id and the first device certificate for it.",
+        "description": "A reserved account id and the first device certificate for it.\n\nThe request is signed by the device key the certificate certifies, with\nthis account id in the signature.",
         "required": [
           "account",
           "certificate"
@@ -665,7 +725,7 @@
       },
       "NewCertificate": {
         "type": "object",
-        "description": "A device certificate for an existing account.",
+        "description": "A device certificate for an existing account.\n\nThe request is signed by the device key the certificate certifies, with\nthis account id in the signature.",
         "required": [
           "certificate"
         ],
@@ -799,6 +859,31 @@
           "device_revocation",
           "sign_out"
         ]
+      },
+      "RevocationReceipt": {
+        "type": "object",
+        "description": "The answer to a revocation or a sign-out: which key is revoked, by which\nkind of statement, and since when.\n\nIf the key was revoked before, these are the kind and R of the first\nrevocation the hub recorded, which stands.",
+        "required": [
+          "key_id",
+          "kind",
+          "recorded_at"
+        ],
+        "properties": {
+          "key_id": {
+            "type": "string",
+            "description": "The key id of the revoked device key, 64 lowercase hex digits."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/RevocationKindView",
+            "description": "Which statement revoked it."
+          },
+          "recorded_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "R: when the hub recorded the revocation, by the hub clock, in\nseconds since the Unix epoch.",
+            "minimum": 0
+          }
+        }
       },
       "RevocationView": {
         "type": "object",

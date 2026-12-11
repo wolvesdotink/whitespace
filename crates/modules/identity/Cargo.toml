@@ -8,6 +8,12 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[features]
+# Named points in the code at which a test can pause a request, see
+# src/hooks.rs. Only this crate's own tests turn it on, through the
+# dev-dependency below. A release build refuses to compile with it.
+test-hooks = []
+
 [dependencies]
 axum = { workspace = true, features = ["json"] }
 base64.workspace = true
@@ -24,8 +30,9 @@ ws-protocol.workspace = true
 [dev-dependencies]
 # sqlx::test needs "migrate" even with `migrations = false`. Tests only.
 sqlx = { workspace = true, features = ["macros", "migrate"] }
-tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }
 tower = { workspace = true, features = ["util"] }
+ws-identity = { path = ".", features = ["test-hooks"] }
 
 [lints]
 workspace = true
