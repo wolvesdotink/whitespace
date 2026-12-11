@@ -8,10 +8,12 @@
 //! identifier in the crate's source outside its tests.
 //!
 //! The SQL in the source's string literals is checked too: no count
-//! aggregate and no column alias named like a count. A count that only
-//! decides something inside the module, and never leaves it, is allowed
-//! where a comment says so, see [`INTERNAL_COUNT_MARKER`]. The module has
-//! no such count today, so [`ALLOWED_INTERNAL_COUNTS`] is empty.
+//! aggregate and no name in the SQL that looks like a count. See
+//! [`sql_counts`] for what that scan sees and what it does not. A count
+//! that only decides something inside the module, and never leaves it, is
+//! allowed where a comment says so, see [`INTERNAL_COUNT_MARKER`]. The
+//! module has no such count today, so [`ALLOWED_INTERNAL_COUNTS`] is
+//! empty.
 
 mod common;
 
@@ -279,43 +281,107 @@ const INTERNAL_COUNT_MARKER: &str = "internal count:";
 /// module counts nothing today.
 const ALLOWED_INTERNAL_COUNTS: &[(&str, &str)] = &[];
 
-/// The count aggregates and count-like column aliases in one piece of SQL:
-/// `count` as a word followed by `(`, in any case and with any space
-/// between, and `AS name` where the name looks like a count.
-fn sql_counts(sql: &str) -> Vec<String> {
-    let lower = sql.to_lowercase();
-    let chars: Vec<char> = lower.chars().collect();
+/// A token of SQL that [`sql_counts`] reads.
+#[derive(Debug, PartialEq, Eq)]
+enum SqlToken {
+    /// A word: a keyword, a function or an unquoted name, in lowercase.
+    Word(String),
+    /// A quoted name, `"..."`, as written.
+    Quoted(String),
+    /// `(`.
+    Open,
+}
+
+/// The tokens of `sql` that matter for counts. It skips comments, `--` to
+/// the end of the line and `/* */`, nested too, and string constants,
+/// `'...'`. Every other character that is not part of a word, a quoted
+/// name or `(` is skipped.
+fn sql_tokens(sql: &str) -> Vec<SqlToken> {
+    let chars: Vec<char> = sql.chars().collect();
+    let at = |i: usize| chars.get(i).copied().unwrap_or('\0');
     let word_char = |c: char| c.is_alphanumeric() || c == '_';
-    let mut found = Vec::new();
+    let mut tokens = Vec::new();
     let mut i = 0;
     while i < chars.len() {
-        if !word_char(chars[i]) || (i > 0 && word_char(chars[i - 1])) {
-            i += 1;
-            continue;
-        }
-        let start = i;
-        while i < chars.len() && word_char(chars[i]) {
-            i += 1;
-        }
-        let word: String = chars[start..i].iter().collect();
-        let mut next = i;
-        while next < chars.len() && chars[next].is_whitespace() {
-            next += 1;
-        }
-        if word == "count" && chars.get(next) == Some(&'(') {
-            found.push("count(".to_owned());
-        }
-        if word == "as" {
-            let quoted = chars.get(next) == Some(&'"');
-            let name_start = next + usize::from(quoted);
-            let mut end = name_start;
-            while end < chars.len() && word_char(chars[end]) {
-                end += 1;
+        let c = chars[i];
+        if c == '-' && at(i + 1) == '-' {
+            while i < chars.len() && chars[i] != '\n' {
+                i += 1;
             }
-            let alias: String = chars[name_start..end].iter().collect();
-            if !alias.is_empty() && is_count_name(&alias) {
-                found.push(format!("as {alias}"));
+        } else if c == '/' && at(i + 1) == '*' {
+            let mut depth = 0usize;
+            while i < chars.len() {
+                if chars[i] == '/' && at(i + 1) == '*' {
+                    depth += 1;
+                    i += 2;
+                } else if chars[i] == '*' && at(i + 1) == '/' {
+                    depth -= 1;
+                    i += 2;
+                    if depth == 0 {
+                        break;
+                    }
+                } else {
+                    i += 1;
+                }
             }
+        } else if c == '\'' || c == '"' {
+            // A doubled quote inside is read as the end and the start of
+            // two pieces, which is the same for this purpose.
+            let start = i + 1;
+            i = start;
+            while i < chars.len() && chars[i] != c {
+                i += 1;
+            }
+            if c == '"' {
+                tokens.push(SqlToken::Quoted(chars[start..i].iter().collect()));
+            }
+            i += 1;
+        } else if c == '(' {
+            tokens.push(SqlToken::Open);
+            i += 1;
+        } else if word_char(c) {
+            let start = i;
+            while i < chars.len() && word_char(chars[i]) {
+                i += 1;
+            }
+            let word: String = chars[start..i].iter().collect();
+            tokens.push(SqlToken::Word(word.to_lowercase()));
+        } else {
+            i += 1;
+        }
+    }
+    tokens
+}
+
+/// The count aggregates and count-like names in one piece of SQL.
+///
+/// - `count(`: the word `count` in any case, then `(`, with any space or
+///   comments between, as in `COUNT /* rows */ (*)`.
+/// - `name x`: any other word or quoted name `x` that looks like a count,
+///   see [`is_count_name`]. That covers a column or table named like a
+///   count, and an alias with `AS` or without, as in
+///   `SELECT 1 follower_count`.
+///
+/// It reads tokens and does not parse SQL. So it does not see a count that
+/// has no count-like name, such as `sum(1)` or
+/// `array_length(array_agg(x), 1)` under a neutral alias. It skips string
+/// constants in single quotes, but not dollar-quoted strings. It reads
+/// only SQL in string literals of the source, not SQL assembled from other
+/// values at run time.
+fn sql_counts(sql: &str) -> Vec<String> {
+    let tokens = sql_tokens(sql);
+    let mut found = Vec::new();
+    for (i, token) in tokens.iter().enumerate() {
+        match token {
+            SqlToken::Word(word)
+                if word == "count" && tokens.get(i + 1) == Some(&SqlToken::Open) =>
+            {
+                found.push("count(".to_owned());
+            }
+            SqlToken::Word(name) | SqlToken::Quoted(name) if is_count_name(name) => {
+                found.push(format!("name {name}"));
+            }
+            _ => {}
         }
     }
     found
@@ -375,8 +441,18 @@ fn the_sql_scan_finds_count_aggregates_and_aliases() {
         let c = "SELECT handle AS follower_total FROM profiles.handles";
         let d = r#"SELECT handle AS "likes" FROM profiles.handles"#;
         let e = "SELECT account FROM profiles.accounts";
-        let f = "SELECT discount(handle), counter_part FROM x";
+        let f = "SELECT discount(handle), encounter FROM x";
         let g = "SELECT handle AS held FROM profiles.handles";
+        let h = "SELECT COUNT /* rows */ (*) FROM t";
+        let i = "SELECT count -- rows
+                 (*) FROM t";
+        let j = "SELECT 1 follower_count FROM t";
+        let k = "SELECT handle tally, counter_part FROM t";
+        let l = r#"SELECT "Follower Count" FROM t"#;
+        let m = "SELECT 'likes', 'count(*)' AS label FROM t";
+        let n = "SELECT x FROM t -- follower_count, count(*)";
+        let o = "SELECT x /* views /* nested */ count(*) */ FROM t";
+        let p = "SELECT x FROM t WHERE c = 'it''s' AND d = 'views'";
         // counts in comments are not SQL: count(*)
     "##;
     let found: Vec<(usize, String)> = count_findings(source)
@@ -391,8 +467,14 @@ fn the_sql_scan_finds_count_aggregates_and_aliases() {
         [
             (2, "count(".to_owned()),
             (3, "count(".to_owned()),
-            (4, "as follower_total".to_owned()),
-            (5, "as likes".to_owned()),
+            (4, "name follower_total".to_owned()),
+            (5, "name likes".to_owned()),
+            (9, "count(".to_owned()),
+            (10, "count(".to_owned()),
+            (12, "name follower_count".to_owned()),
+            (13, "name tally".to_owned()),
+            (13, "name counter_part".to_owned()),
+            (14, "name Follower Count".to_owned()),
         ]
     );
 }
