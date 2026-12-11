@@ -1,15 +1,36 @@
 //! Pause points and simulated crashes, for tests only.
 //!
-//! The integration tests order concurrent operations by pausing them at
-//! named points, and simulate a crash by stopping an operation at a point
-//! with nothing after it run. The module exists only with the
-//! `test-hooks` feature, and the crate does not build with that feature
-//! in a release profile, so no release binary can contain it.
+//! The tests order concurrent operations by pausing them at named points,
+//! and simulate a crash by stopping an operation at a point with nothing
+//! after it run.
+//!
+//! Every item here exists only under `cfg(test)`, that is in this crate's
+//! own unit test build. No other build has them, in any profile, not even
+//! the integration tests in `tests/`, which link the crate as it is built
+//! for everyone else. Outside `cfg(test)` the `hook!` calls expand to
+//! nothing. The tests that need hooks live in `src/tests`.
 
-#[cfg(all(feature = "test-hooks", not(debug_assertions)))]
-compile_error!("the test-hooks feature of ws-storage is for debug builds of tests only");
+/// Runs the hook of a point and returns `StorageError::Crashed` from the
+/// enclosing function if the hook asks for a crash. Expands to nothing
+/// outside `cfg(test)`.
+macro_rules! hook {
+    ($hooks:expr, $point:ident) => {
+        #[cfg(test)]
+        {
+            if $hooks.at($crate::hooks::HookPoint::$point).await == $crate::hooks::HookAction::Crash
+            {
+                return Err($crate::hooks::crashed());
+            }
+        }
+    };
+}
 
-#[cfg(feature = "test-hooks")]
+pub(crate) use hook;
+
+#[cfg(test)]
+pub(crate) use imp::{HookAction, HookPoint, Hooks, crashed};
+
+#[cfg(test)]
 mod imp {
     use std::collections::HashMap;
     use std::future::Future;
@@ -22,8 +43,7 @@ mod imp {
     /// after the lock of section 10.3 "Locks and the clock" is held and before
     /// the provider clock is read.
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-    #[non_exhaustive]
-    pub enum HookPoint {
+    pub(crate) enum HookPoint {
         /// After the grant envelope verified, before the grant id is reserved.
         GrantVerified,
         /// After the grant id is reserved, before the staged generation exists.
@@ -59,11 +79,14 @@ mod imp {
         DecisionLocked,
         /// Record removal holds the grant id lock.
         RemovalLocked,
+        /// A delisting holds the content id lock and has not yet put the
+        /// content id on the delist list.
+        DelistLocked,
     }
 
     /// What an operation does after a hook returns.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    pub enum HookAction {
+    pub(crate) enum HookAction {
         /// Go on as normal.
         Continue,
         /// Stop here as if the process crashed: return
@@ -77,7 +100,7 @@ mod imp {
 
     /// A shared table of hook handlers. Clones share the table.
     #[derive(Clone, Default)]
-    pub struct Hooks(Arc<Mutex<HashMap<HookPoint, Handler>>>);
+    pub(crate) struct Hooks(Arc<Mutex<HashMap<HookPoint, Handler>>>);
 
     impl std::fmt::Debug for Hooks {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -87,12 +110,12 @@ mod imp {
 
     impl Hooks {
         /// An empty table: every point continues.
-        pub fn new() -> Self {
+        pub(crate) fn new() -> Self {
             Self::default()
         }
 
         /// Runs `handler` each time an operation reaches `point`.
-        pub fn set<F, Fut>(&self, point: HookPoint, handler: F)
+        pub(crate) fn set<F, Fut>(&self, point: HookPoint, handler: F)
         where
             F: Fn() -> Fut + Send + Sync + 'static,
             Fut: Future<Output = HookAction> + Send + 'static,
@@ -105,11 +128,19 @@ mod imp {
         }
 
         /// Removes the handler of `point`.
-        pub fn clear(&self, point: HookPoint) {
+        pub(crate) fn clear(&self, point: HookPoint) {
             self.0
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .remove(&point);
+        }
+
+        /// Removes every handler.
+        pub(crate) fn clear_all(&self) {
+            self.0
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clear();
         }
 
         /// Runs the handler of `point`, if any.
@@ -126,30 +157,9 @@ mod imp {
             }
         }
     }
-}
 
-#[cfg(feature = "test-hooks")]
-pub use imp::{HookAction, HookPoint, Hooks};
-
-/// Runs the hook of a point and returns `StorageError::Crashed` from the
-/// enclosing function if the hook asks for a crash. Expands to nothing
-/// without the `test-hooks` feature.
-macro_rules! hook {
-    ($hooks:expr, $point:ident) => {
-        #[cfg(feature = "test-hooks")]
-        {
-            if $hooks.at($crate::hooks::HookPoint::$point).await == $crate::hooks::HookAction::Crash
-            {
-                return Err($crate::hooks::crashed());
-            }
-        }
-    };
-}
-
-pub(crate) use hook;
-
-/// The error a simulated crash returns, in the caller's error type.
-#[cfg(feature = "test-hooks")]
-pub(crate) fn crashed<E: From<crate::StorageError>>() -> E {
-    E::from(crate::StorageError::Crashed)
+    /// The error a simulated crash returns, in the caller's error type.
+    pub(crate) fn crashed<E: From<crate::StorageError>>() -> E {
+        E::from(crate::StorageError::Crashed)
+    }
 }

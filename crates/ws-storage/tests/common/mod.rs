@@ -1,21 +1,24 @@
-//! Helpers shared by the integration tests. Each test gets its own
-//! database from `sqlx::test` and its own directory for bytes.
+//! Helpers shared by the tests. Each test gets its own database from
+//! `sqlx::test` and its own directory for bytes.
+//!
+//! The integration tests in `tests/` and the unit tests in `src/tests`
+//! both include this file. In the second case it is part of the crate,
+//! which names itself `ws_storage` for that reason. Nothing here names
+//! the test hooks, which exist only in the unit test build; `src/tests`
+//! adds them through [`Setup`].
 
 #![allow(dead_code)]
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use sqlx::PgPool;
-use tokio::sync::Semaphore;
 use ws_crypto::{SignatureAlgorithm, SigningKey};
 use ws_protocol::{
     AccountId, ContentId, GrantId, KeyId, Lease, LeaseAcknowledgement, MediaType, ObjectState,
     ProviderId, UnixTime, UploadGrant, UploadGrantFields,
 };
-use ws_storage::hooks::{HookAction, HookPoint, Hooks};
 use ws_storage::{
     ByteRange, FsBackend, HubKeys, ManualClock, PgStateStore, Provider, ProviderError, Refusal,
     UploadReceipt,
@@ -31,6 +34,23 @@ pub const T0: u64 = 1_800_000_000;
 pub const GRANT_LIFETIME: u64 = 900;
 
 pub type TestProvider = Provider<FsBackend, PgStateStore, HubKeys, ManualClock>;
+
+/// What a provider is built from.
+pub struct Parts {
+    pub id: ProviderId,
+    pub backend: FsBackend,
+    pub store: PgStateStore,
+    pub keys: HubKeys,
+    pub clock: ManualClock,
+}
+
+/// Builds a provider from its parts. The unit tests use it to add hooks.
+pub type Setup = Arc<dyn Fn(Parts) -> TestProvider + Send + Sync>;
+
+/// A provider without hooks.
+pub fn plain() -> Setup {
+    Arc::new(|p: Parts| Provider::new(p.id, p.backend, p.store, p.keys, p.clock))
+}
 
 pub fn t(secs: u64) -> UnixTime {
     UnixTime::from_secs(secs)
@@ -66,21 +86,25 @@ pub struct Fixture {
     pub hub: SigningKey,
     pub provider_id: ProviderId,
     pub clock: ManualClock,
-    pub hooks: Hooks,
+    pub setup: Setup,
     pub provider: TestProvider,
 }
 
 impl Fixture {
-    /// Migrates the database, builds a provider and runs recovery.
+    /// Migrates the database, builds a provider without hooks and runs
+    /// recovery.
     pub async fn new(pool: PgPool) -> Self {
+        Self::with_setup(pool, plain()).await
+    }
+
+    /// Like [`new`](Self::new), with providers built by `setup`.
+    pub async fn with_setup(pool: PgPool, setup: Setup) -> Self {
         let dir = TempDir::new();
         let hub = SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap();
         let provider_id = ProviderId::from_bytes([7; 32]);
         let clock = ManualClock::new(t(T0));
-        let hooks = Hooks::new();
-        let store = PgStateStore::new(pool.clone());
-        store.migrate().await.unwrap();
-        let provider = build(&pool, dir.path(), &hub, provider_id, &clock, &hooks).await;
+        PgStateStore::new(pool.clone()).migrate().await.unwrap();
+        let provider = build(&setup, &pool, dir.path(), &hub, provider_id, &clock).await;
         provider.recover().await.unwrap();
         Self {
             pool,
@@ -88,39 +112,38 @@ impl Fixture {
             hub,
             provider_id,
             clock,
-            hooks,
+            setup,
             provider,
         }
+    }
+
+    /// Another process of the same provider, on the same database and
+    /// directory, with its own system clock. Recovery has not run on it.
+    pub async fn process(&self, clock: &ManualClock) -> TestProvider {
+        build(
+            &self.setup,
+            &self.pool,
+            self.dir.path(),
+            &self.hub,
+            self.provider_id,
+            clock,
+        )
+        .await
     }
 
     /// A new provider on the same database and directory, as after a
     /// restart. Recovery has not run on it.
     pub async fn restart(&self) -> TestProvider {
-        build(
-            &self.pool,
-            self.dir.path(),
-            &self.hub,
-            self.provider_id,
-            &self.clock,
-            &self.hooks,
-        )
-        .await
+        self.process(&self.clock).await
     }
 
     /// A restarted provider that has run recovery, replacing the current
     /// one.
     pub async fn restart_and_recover(&mut self) -> ws_storage::RecoveryReport {
-        self.hooks_clear_all();
         let provider = self.restart().await;
         let report = provider.recover().await.unwrap();
         self.provider = provider;
         report
-    }
-
-    pub fn hooks_clear_all(&self) {
-        for point in ALL_POINTS {
-            self.hooks.clear(point);
-        }
     }
 
     pub fn now(&self) -> UnixTime {
@@ -236,23 +259,20 @@ impl Fixture {
 }
 
 pub async fn build(
+    setup: &Setup,
     pool: &PgPool,
     dir: &Path,
     hub: &SigningKey,
-    provider_id: ProviderId,
+    id: ProviderId,
     clock: &ManualClock,
-    hooks: &Hooks,
 ) -> TestProvider {
-    let backend = FsBackend::open(dir).await.unwrap();
-    let store = PgStateStore::new(pool.clone()).with_hooks(hooks.clone());
-    Provider::with_hooks(
-        provider_id,
-        backend,
-        store,
-        HubKeys::new(hub.verifying_key().clone()),
-        clock.clone(),
-        hooks.clone(),
-    )
+    setup(Parts {
+        id,
+        backend: FsBackend::open(dir).await.unwrap(),
+        store: PgStateStore::new(pool.clone()),
+        keys: HubKeys::new(hub.verifying_key().clone()),
+        clock: clock.clone(),
+    })
 }
 
 /// The fields of a grant, with defaults a test changes as it needs.
@@ -354,105 +374,8 @@ pub fn code(result: Result<impl std::fmt::Debug, ProviderError>) -> &'static str
     refusal(result).code()
 }
 
-pub fn is_crash<T: std::fmt::Debug>(result: &Result<T, ProviderError>) -> bool {
-    matches!(
-        result,
-        Err(ProviderError::Storage(ws_storage::StorageError::Crashed))
-    )
-}
-
 pub fn states(ack: &LeaseAcknowledgement) -> Vec<ObjectState> {
     ack.states().to_vec()
-}
-
-pub const ALL_POINTS: [HookPoint; 16] = [
-    HookPoint::GrantVerified,
-    HookPoint::Reserved,
-    HookPoint::BytesVerified,
-    HookPoint::StagedDurable,
-    HookPoint::Completed,
-    HookPoint::Servable,
-    HookPoint::Settled,
-    HookPoint::LeaseVerified,
-    HookPoint::ChunkRead,
-    HookPoint::Decided,
-    HookPoint::ReserveLocked,
-    HookPoint::CompleteLocked,
-    HookPoint::ServableLocked,
-    HookPoint::LeaseLocked,
-    HookPoint::DecisionLocked,
-    HookPoint::RemovalLocked,
-];
-
-/// Makes every arrival at `point` stop as a crash would.
-pub fn crash_at(hooks: &Hooks, point: HookPoint) {
-    hooks.set(point, || async { HookAction::Crash });
-}
-
-/// Runs `action` the first time an operation reaches `point`.
-pub fn on_first<F>(hooks: &Hooks, point: HookPoint, action: F)
-where
-    F: Fn() + Send + Sync + 'static,
-{
-    let calls = Arc::new(AtomicUsize::new(0));
-    let action = Arc::new(action);
-    hooks.set(point, move || {
-        let first = calls.fetch_add(1, Ordering::SeqCst) == 0;
-        let action = Arc::clone(&action);
-        async move {
-            if first {
-                action();
-            }
-            HookAction::Continue
-        }
-    });
-}
-
-/// Holds the first `count` operations that reach a point until the test
-/// releases them. Later arrivals pass.
-#[derive(Clone)]
-pub struct Pause {
-    reached: Arc<Semaphore>,
-    release: Arc<Semaphore>,
-    arrivals: Arc<AtomicUsize>,
-    count: usize,
-}
-
-impl Pause {
-    pub fn install(hooks: &Hooks, point: HookPoint, count: usize) -> Self {
-        let pause = Self {
-            reached: Arc::new(Semaphore::new(0)),
-            release: Arc::new(Semaphore::new(0)),
-            arrivals: Arc::new(AtomicUsize::new(0)),
-            count,
-        };
-        let p = pause.clone();
-        hooks.set(point, move || {
-            let p = p.clone();
-            async move {
-                if p.arrivals.fetch_add(1, Ordering::SeqCst) < p.count {
-                    p.reached.add_permits(1);
-                    p.release.acquire().await.unwrap().forget();
-                }
-                HookAction::Continue
-            }
-        });
-        pause
-    }
-
-    /// Waits until `n` more operations are held.
-    pub async fn reached(&self, n: u32) {
-        tokio::time::timeout(WAIT_LIMIT, self.reached.acquire_many(n))
-            .await
-            .expect("no operation reached the pause point")
-            .unwrap()
-            .forget();
-    }
-
-    /// Lets `n` held operations go on.
-    pub fn release(&self, n: usize) {
-        self.release.add_permits(n);
-    }
 }
 
 /// Waits until `n` sessions of this test's database wait for a lock.

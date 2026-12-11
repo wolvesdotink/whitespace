@@ -3861,7 +3861,6 @@ dependencies = [
  "ws-core",
  "ws-crypto",
  "ws-protocol",
- "ws-storage",
 ]
 
 [[package]]

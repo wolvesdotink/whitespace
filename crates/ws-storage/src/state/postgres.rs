@@ -31,7 +31,7 @@ use ws_core::Migration;
 use ws_protocol::limits::{MAX_CLOCK_SKEW_SECS, MAX_LEASE_DELIVERY_SECS};
 use ws_protocol::{ContentId, GrantId, MediaType, ObjectState, UnixTime};
 
-#[cfg(feature = "test-hooks")]
+#[cfg(test)]
 use crate::hooks::Hooks;
 use crate::hooks::hook;
 use crate::rules;
@@ -58,7 +58,7 @@ pub const MIGRATIONS: &[Migration] = &[Migration::new(
 #[derive(Debug, Clone)]
 pub struct PgStateStore {
     pool: PgPool,
-    #[cfg(feature = "test-hooks")]
+    #[cfg(test)]
     hooks: Hooks,
 }
 
@@ -68,15 +68,15 @@ impl PgStateStore {
     pub fn new(pool: PgPool) -> Self {
         Self {
             pool,
-            #[cfg(feature = "test-hooks")]
+            #[cfg(test)]
             hooks: Hooks::new(),
         }
     }
 
     /// Uses `hooks` to pause or stop steps inside their transactions.
-    #[cfg(feature = "test-hooks")]
+    #[cfg(test)]
     #[must_use]
-    pub fn with_hooks(mut self, hooks: Hooks) -> Self {
+    pub(crate) fn with_hooks(mut self, hooks: Hooks) -> Self {
         self.hooks = hooks;
         self
     }
@@ -736,6 +736,7 @@ impl StateStore for PgStateStore {
         let Some((row, _)) = lock_object(&mut tx, content_id, true).await? else {
             return Err(StorageError::Corrupt("content id lock not taken"));
         };
+        hook!(self.hooks, DelistLocked);
         sqlx::query(
             "INSERT INTO storage.delisted (content_id) VALUES ($1) ON CONFLICT (content_id) DO NOTHING",
         )

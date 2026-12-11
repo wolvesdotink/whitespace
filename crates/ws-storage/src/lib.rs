@@ -38,7 +38,7 @@
 mod backend;
 mod clock;
 mod error;
-pub mod hooks;
+mod hooks;
 mod ids;
 mod keys;
 mod provider;
@@ -53,6 +53,15 @@ pub use keys::{HubKeys, KeySource};
 pub use provider::{
     ByteRange, CHUNK_LEN, Download, Provider, RecoveryReport, SweepReport, Upload, UploadReceipt,
 };
+#[cfg(test)]
+mod tests;
+
+// The tests in `src/tests` share their helpers with the integration tests,
+// which name this crate `ws_storage`. This lets the same helper file name
+// it the same way inside the crate.
+#[cfg(test)]
+extern crate self as ws_storage;
+
 pub use state::{
     CompleteOutcome, Decision, LeaseOutcome, MIGRATIONS, PgStateStore, RemovalOutcome, Reservation,
     ReserveOutcome, SCHEMA, ServableOutcome, Served, StagedObject, StateStore,

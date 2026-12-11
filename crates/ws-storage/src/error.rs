@@ -94,7 +94,7 @@ pub enum StorageError {
     #[error("background task failed")]
     Task,
     /// A test hook stopped the operation here, as a crash would.
-    #[cfg(feature = "test-hooks")]
+    #[cfg(test)]
     #[error("simulated crash")]
     Crashed,
 }

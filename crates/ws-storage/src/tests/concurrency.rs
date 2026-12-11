@@ -1,17 +1,16 @@
 //! Races between steps, ordered by pause points and by waiting until a
 //! session blocks on a database lock. No test sleeps.
 
-mod common;
-
-use common::*;
+use super::common::*;
+use super::{Hooked, Pause, on_first};
+use crate::hooks::HookPoint;
 use sqlx::PgPool;
 use ws_protocol::{ContentId, ObjectState, UnixTime};
-use ws_storage::hooks::HookPoint;
 use ws_storage::{CHUNK_LEN, Refusal};
 
 #[sqlx::test(migrations = false)]
 async fn two_uploads_of_the_same_bytes_finish_together(pool: PgPool) {
-    let f = Fixture::new(pool).await;
+    let f = Hooked::new(pool).await;
     let bytes = object(1, 3000);
     let id = ContentId::of(&bytes);
     let (grant_a, grant_b) = (f.grant(&bytes), f.grant(&bytes));
@@ -40,7 +39,7 @@ async fn two_uploads_of_the_same_bytes_finish_together(pool: PgPool) {
 
 #[sqlx::test(migrations = false)]
 async fn two_uploads_race_for_one_grant_id(pool: PgPool) {
-    let f = Fixture::new(pool).await;
+    let f = Hooked::new(pool).await;
     let bytes = object(2, 3000);
     let grant = f.grant(&bytes);
 
@@ -63,7 +62,7 @@ async fn two_uploads_race_for_one_grant_id(pool: PgPool) {
 
 #[sqlx::test(migrations = false)]
 async fn step_two_at_the_deadline_fails(pool: PgPool) {
-    let f = Fixture::new(pool).await;
+    let f = Hooked::new(pool).await;
     let bytes = object(3, 3000);
     let id = ContentId::of(&bytes);
     let grant = f.grant(&bytes);
@@ -83,7 +82,7 @@ async fn step_two_at_the_deadline_fails(pool: PgPool) {
 
 #[sqlx::test(migrations = false)]
 async fn step_two_that_waited_for_the_lock_past_the_deadline_fails(pool: PgPool) {
-    let f = Fixture::new(pool).await;
+    let f = Hooked::new(pool).await;
     let bytes = object(4, 3000);
     let id = ContentId::of(&bytes);
     let grant = f.grant(&bytes);
@@ -116,7 +115,7 @@ async fn step_two_that_waited_for_the_lock_past_the_deadline_fails(pool: PgPool)
 
 #[sqlx::test(migrations = false)]
 async fn a_late_upload_fails_although_another_attached_the_bytes(pool: PgPool) {
-    let f = Fixture::new(pool).await;
+    let f = Hooked::new(pool).await;
     let bytes = object(5, 3000);
     let id = ContentId::of(&bytes);
     let mut spec = GrantSpec::new(&f, &bytes);
@@ -136,7 +135,7 @@ async fn a_late_upload_fails_although_another_attached_the_bytes(pool: PgPool) {
 
 #[sqlx::test(migrations = false)]
 async fn a_lease_that_waits_for_a_deletion_decision_finds_nothing(pool: PgPool) {
-    let f = Fixture::new(pool).await;
+    let f = Hooked::new(pool).await;
     let bytes = object(6, 3000);
     let id = f.put(&bytes).await;
     f.clock.set(t(T0 + 21_600 + 300));
@@ -167,7 +166,7 @@ async fn a_lease_that_waits_for_a_deletion_decision_finds_nothing(pool: PgPool) 
 
 #[sqlx::test(migrations = false)]
 async fn a_deletion_decision_that_waits_for_a_lease_keeps_the_object(pool: PgPool) {
-    let f = Fixture::new(pool).await;
+    let f = Hooked::new(pool).await;
     let bytes = object(7, 3000);
     let id = f.put(&bytes).await;
     f.clock.set(t(T0 + 21_600 + 300));
@@ -190,7 +189,7 @@ async fn a_deletion_decision_that_waits_for_a_lease_keeps_the_object(pool: PgPoo
 
 #[sqlx::test(migrations = false)]
 async fn an_upload_that_waits_for_a_deletion_decision_attaches_new_bytes(pool: PgPool) {
-    let f = Fixture::new(pool).await;
+    let f = Hooked::new(pool).await;
     let bytes = object(8, 3000);
     let id = f.put(&bytes).await;
     let old = f.files().objects;
@@ -221,7 +220,7 @@ async fn an_upload_that_waits_for_a_deletion_decision_attaches_new_bytes(pool: P
 
 #[sqlx::test(migrations = false)]
 async fn a_deletion_decision_that_waits_for_an_upload_keeps_the_object(pool: PgPool) {
-    let f = Fixture::new(pool).await;
+    let f = Hooked::new(pool).await;
     let bytes = object(9, 3000);
     let id = f.put(&bytes).await;
     let old = f.files().objects;
@@ -249,7 +248,7 @@ async fn a_deletion_decision_that_waits_for_an_upload_keeps_the_object(pool: PgP
 
 #[sqlx::test(migrations = false)]
 async fn a_read_racing_a_deletion_returns_no_byte_after_it(pool: PgPool) {
-    let f = Fixture::new(pool).await;
+    let f = Hooked::new(pool).await;
     let bytes = object(10, 2 * CHUNK_LEN);
     let id = f.put(&bytes).await;
 
@@ -274,7 +273,7 @@ async fn a_read_racing_a_deletion_returns_no_byte_after_it(pool: PgPool) {
 
 #[sqlx::test(migrations = false)]
 async fn a_read_that_opened_before_a_deletion_stops(pool: PgPool) {
-    let f = Fixture::new(pool).await;
+    let f = Hooked::new(pool).await;
     let bytes = object(11, 3 * CHUNK_LEN);
     let id = f.put(&bytes).await;
     let mut download = f.provider.open(id, None).await.unwrap();

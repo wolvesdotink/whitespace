@@ -18,7 +18,7 @@ pub use recovery::RecoveryReport;
 pub use sweep::SweepReport;
 pub use upload::{Upload, UploadReceipt};
 
-#[cfg(feature = "test-hooks")]
+#[cfg(test)]
 use crate::hooks::Hooks;
 use crate::{
     GenerationId, KeySource, ProviderError, StateStore, StorageBackend, StorageError, SystemClock,
@@ -60,7 +60,7 @@ struct Inner<B, S, K, C> {
     keys: K,
     clock: C,
     recovered: AtomicBool,
-    #[cfg(feature = "test-hooks")]
+    #[cfg(test)]
     hooks: Hooks,
 }
 
@@ -90,15 +90,15 @@ where
                 keys,
                 clock,
                 recovered: AtomicBool::new(false),
-                #[cfg(feature = "test-hooks")]
+                #[cfg(test)]
                 hooks: Hooks::new(),
             }),
         }
     }
 
-    /// Like [`new`](Self::new), with test hooks.
-    #[cfg(feature = "test-hooks")]
-    pub fn with_hooks(
+    /// Like [`new`](Self::new), with test hooks. Tests only.
+    #[cfg(test)]
+    pub(crate) fn with_hooks(
         id: ProviderId,
         backend: B,
         state: S,

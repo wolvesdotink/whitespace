@@ -57,15 +57,7 @@ async fn processes_of_one_provider_share_the_clock(pool: PgPool) {
     let id = f.put(&object(5, 100)).await;
     // A second process whose system clock is behind.
     let behind = ManualClock::new(t(T0));
-    let other = build(
-        &f.pool,
-        f.dir.path(),
-        &f.hub,
-        f.provider_id,
-        &behind,
-        &f.hooks,
-    )
-    .await;
+    let other = f.process(&behind).await;
     other.recover().await.unwrap();
     read(&other, id, None).await.unwrap();
 
