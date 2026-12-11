@@ -127,6 +127,57 @@ describe("caller input", () => {
     },
   );
 
+  // The body is read when it is serialised, after the options. So a getter on
+  // the options that returns the body gives `invalid_options` (above), while
+  // anything that throws inside the body gives `invalid_body`.
+  test.each<[string, () => unknown]>([
+    [
+      "a member whose getter throws",
+      () => ({
+        get certificate() {
+          return throwing();
+        },
+      }),
+    ],
+    ["a toJSON that throws", () => ({ toJSON: throwing })],
+    [
+      "a nested member whose getter throws",
+      () => ({
+        a: [
+          {
+            get b() {
+              return throwing();
+            },
+          },
+        ],
+      }),
+    ],
+    [
+      "a cycle",
+      () => {
+        const body: Record<string, unknown> = {};
+        body["self"] = body;
+        return body;
+      },
+    ],
+    ["a BigInt", () => ({ count: BigInt(1) })],
+    ["a function, which serialises to nothing", () => () => undefined],
+  ])(
+    "a body with %s ends the call with invalid_body before signing or sending",
+    async (_, body) => {
+      const { client, fetch, signer } = setup();
+
+      const result = await (client.get as unknown as Untyped)(keys, {
+        path: { account },
+        body: body(),
+      });
+
+      expect(!result.ok && result.error).toMatchObject({ kind: "request", reason: "invalid_body" });
+      expect(signer).not.toHaveBeenCalled();
+      expect(fetch).not.toHaveBeenCalled();
+    },
+  );
+
   test("a path that is not a string is not an operation", async () => {
     const { client, fetch } = setup();
     const path = { toString: throwing };

@@ -30,7 +30,11 @@ There is one method per HTTP method: `get`, `put`, `post`, `delete` and `patch`.
 
 A call never throws and never retries. It returns `{ ok: true, status, data, headers }` for a success the spec lists, or `{ ok: false, error }`. The client does not check `data` against the schema: it trusts the hub to send what the spec says.
 
-The client reads each piece of caller input once: the options, each path parameter, the query and each of its values, the body and the signal. So a getter that returns a new value on each read cannot make it sign one value and send another. If reading the input throws, for example in a getter or a `toString`, the call fails with `kind: "request"`, `reason: "invalid_options"`, and nothing is signed or sent.
+The client reads each piece of caller input once: the options, each path parameter, the query and each of its names and values, the body and the signal. So a getter that returns a new value on each read cannot make it sign one value and send another. When reading the input fails, the call returns a request error and nothing is signed or sent. The `reason` depends on where it fails:
+
+- `invalid_options`: reading the options or the query throws, for example a getter for `path`, `query`, `body` or `signal` on the options object, a getter on a path parameter or a query member, or a `toString` of a query value.
+- `invalid_body`: serialising the body fails. The client reads the members of the body only when it calls `JSON.stringify`, so a getter or a `toJSON` that throws inside the body, a cycle or a `BigInt` gives this reason, as does a body that serialises to nothing, such as a function.
+- `invalid_path_parameter` and `invalid_query_parameter`: a value is missing or cannot be encoded, see the wire-safe form below.
 
 ## Signed requests
 
