@@ -1,0 +1,165 @@
+//! A minimal MLS client for the tests: one device, one provider, one group.
+//!
+//! There is no delivery service. The tests pass serialized messages from one
+//! client to the others by hand, which also lets them measure sizes.
+
+#![allow(dead_code)]
+
+use openmls::prelude::{
+    tls_codec::{Deserialize as _, Serialize as _},
+    *,
+};
+use ws_crypto::{SignatureAlgorithm, SigningKey};
+use ws_mls::{CIPHERSUITE, DeviceSigner, Provider, capabilities};
+
+/// One device: its keys, its storage and its view of the group.
+pub struct Client {
+    pub identity: Vec<u8>,
+    pub provider: Provider,
+    pub signer: DeviceSigner,
+    pub group: Option<MlsGroup>,
+}
+
+impl Client {
+    /// A new device with a fresh ML-DSA-87 key. `identity` names the user and
+    /// the device, such as `b"bob/phone"`.
+    pub fn new(identity: &[u8]) -> Self {
+        let key = SigningKey::generate(SignatureAlgorithm::MlDsa87).expect("random source");
+        Self {
+            identity: identity.to_vec(),
+            provider: ws_mls::provider().expect("provider"),
+            signer: DeviceSigner::new(key).expect("ML-DSA-87 key"),
+            group: None,
+        }
+    }
+
+    pub fn credential(&self) -> CredentialWithKey {
+        self.signer.credential(self.identity.clone())
+    }
+
+    /// Publishes a key package, as a client does before anyone can add it.
+    pub fn key_package(&self) -> KeyPackage {
+        KeyPackage::builder()
+            .leaf_node_capabilities(capabilities())
+            .build(CIPHERSUITE, &self.provider, &self.signer, self.credential())
+            .expect("key package")
+            .key_package()
+            .clone()
+    }
+
+    /// Creates a new group with this client as its only member.
+    pub fn create_group(&mut self) {
+        let config = MlsGroupCreateConfig::builder()
+            .ciphersuite(CIPHERSUITE)
+            .capabilities(capabilities())
+            .use_ratchet_tree_extension(true)
+            .build();
+        let group = MlsGroup::new(&self.provider, &self.signer, &config, self.credential())
+            .expect("create group");
+        self.group = Some(group);
+    }
+
+    pub fn group(&self) -> &MlsGroup {
+        self.group.as_ref().expect("in a group")
+    }
+
+    /// Adds members and merges the commit. Returns the serialized commit
+    /// and welcome.
+    pub fn add(&mut self, key_packages: &[KeyPackage]) -> (Vec<u8>, Vec<u8>) {
+        let provider = &self.provider;
+        let signer = &self.signer;
+        let group = self.group.as_mut().expect("in a group");
+        let (commit, welcome, _group_info) = group
+            .add_members(provider, signer, key_packages)
+            .expect("add members");
+        group.merge_pending_commit(provider).expect("merge add");
+        (serialize(&commit), serialize(&welcome))
+    }
+
+    /// Removes the members at `leaves` and merges the commit. Returns the
+    /// serialized commit.
+    pub fn remove(&mut self, leaves: &[LeafNodeIndex]) -> Vec<u8> {
+        let provider = &self.provider;
+        let signer = &self.signer;
+        let group = self.group.as_mut().expect("in a group");
+        let (commit, welcome, _group_info) = group
+            .remove_members(provider, signer, leaves)
+            .expect("remove members");
+        assert!(welcome.is_none());
+        group.merge_pending_commit(provider).expect("merge remove");
+        serialize(&commit)
+    }
+
+    /// Joins a group from a serialized welcome.
+    pub fn join(&mut self, welcome: &[u8]) {
+        let message = MlsMessageIn::tls_deserialize_exact(welcome).expect("welcome encoding");
+        let MlsMessageBodyIn::Welcome(welcome) = message.extract() else {
+            panic!("not a welcome");
+        };
+        let config = MlsGroupJoinConfig::builder()
+            .use_ratchet_tree_extension(true)
+            .build();
+        let group = StagedWelcome::new_from_welcome(&self.provider, &config, welcome, None)
+            .expect("stage welcome")
+            .into_group(&self.provider)
+            .expect("join group");
+        self.group = Some(group);
+    }
+
+    /// Encrypts an application message.
+    pub fn send(&mut self, plaintext: &[u8]) -> Vec<u8> {
+        let provider = &self.provider;
+        let signer = &self.signer;
+        let message = self
+            .group
+            .as_mut()
+            .expect("in a group")
+            .create_message(provider, signer, plaintext)
+            .expect("create message");
+        serialize(&message)
+    }
+
+    /// Processes a serialized message. Returns the plaintext of an
+    /// application message, or `None` after merging a commit.
+    pub fn receive(&mut self, bytes: &[u8]) -> Result<Option<Vec<u8>>, String> {
+        let message = MlsMessageIn::tls_deserialize_exact(bytes).map_err(|e| e.to_string())?;
+        let protocol = message
+            .try_into_protocol_message()
+            .map_err(|e| e.to_string())?;
+        let provider = &self.provider;
+        let group = self.group.as_mut().ok_or("not in a group")?;
+        let processed = group
+            .process_message(provider, protocol)
+            .map_err(|e| e.to_string())?;
+        match processed.into_content() {
+            ProcessedMessageContent::ApplicationMessage(message) => Ok(Some(message.into_bytes())),
+            ProcessedMessageContent::StagedCommitMessage(commit) => {
+                group
+                    .merge_staged_commit(provider, *commit)
+                    .map_err(|e| e.to_string())?;
+                Ok(None)
+            }
+            _ => Err("unexpected message type".into()),
+        }
+    }
+
+    pub fn leaf_index(&self) -> LeafNodeIndex {
+        self.group().own_leaf_index()
+    }
+
+    pub fn epoch(&self) -> u64 {
+        self.group().epoch().as_u64()
+    }
+
+    pub fn is_active(&self) -> bool {
+        self.group().is_active()
+    }
+}
+
+pub fn serialize(message: &MlsMessageOut) -> Vec<u8> {
+    message.tls_serialize_detached().expect("serialize")
+}
+
+pub fn serialize_key_package(key_package: &KeyPackage) -> Vec<u8> {
+    key_package.tls_serialize_detached().expect("serialize")
+}

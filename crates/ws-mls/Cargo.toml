@@ -1,0 +1,28 @@
+[package]
+name = "ws-mls"
+description = "Spike: MLS with the pure post-quantum cipher suite through OpenMLS."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+openmls.workspace = true
+openmls_libcrux_crypto.workspace = true
+openmls_traits.workspace = true
+thiserror.workspace = true
+ws-crypto = { path = "../ws-crypto" }
+
+# OpenMLS reads the clock and the random source through getrandom. On
+# wasm32-unknown-unknown both come from the JavaScript host, as in ws-crypto.
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+openmls = { workspace = true, features = ["js"] }
+
+[dev-dependencies]
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

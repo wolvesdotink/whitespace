@@ -55,8 +55,9 @@ jobs:
         env:
           LIBCRUX_DISABLE_SIMD256: 1
 
-  # ws-crypto and ws-protocol run in the iOS, Android and web apps. Checking
-  # them for those targets proves they build there without a C cross-compiler.
+  # ws-crypto, ws-protocol and ws-mls run in the iOS, Android and web apps.
+  # Checking them for those targets proves they build there without a C
+  # cross-compiler.
   crypto-targets:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -75,6 +76,9 @@ jobs:
       - run: cargo check -p ws-protocol --locked --target aarch64-linux-android
       - run: cargo check -p ws-crypto --locked --target aarch64-apple-ios
       - run: cargo check -p ws-protocol --locked --target aarch64-apple-ios
+      - run: cargo check -p ws-mls --locked --target wasm32-unknown-unknown
+      - run: cargo check -p ws-mls --locked --target aarch64-linux-android
+      - run: cargo check -p ws-mls --locked --target aarch64-apple-ios
 
   # Phones run libcrux's NEON code on aarch64. The proofs do not cover it,
   # so the known-answer and property tests run on a native arm64 runner,
