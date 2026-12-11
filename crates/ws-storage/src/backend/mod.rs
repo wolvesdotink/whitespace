@@ -88,7 +88,8 @@ pub trait StorageBackend: Send + Sync + 'static {
 
     /// Creates a new staged generation with no bytes, holding `fence`
     /// until the creation ended. Fails if the generation already exists
-    /// in any form, or if `fence` is not the fence of `generation`.
+    /// in any form, or if `fence` is not the fence of `generation` that
+    /// this backend, or a clone of it, issued.
     fn create(
         &self,
         generation: GenerationId,
@@ -116,7 +117,7 @@ pub trait StorageBackend: Send + Sync + 'static {
 
     /// Deletes every copy of a generation, durable or temporary, holding
     /// `fence` until the deletion ended. Fails if `fence` is not the fence
-    /// of `generation`.
+    /// of `generation` that this backend, or a clone of it, issued.
     fn delete(
         &self,
         generation: GenerationId,

@@ -401,3 +401,29 @@ fn a_fence_stays_held_until_a_dropped_creation_ran() {
         assert!(!staged.exists());
     });
 }
+
+#[tokio::test]
+async fn a_fence_works_only_on_the_backend_that_issued_it() {
+    let (dir_a, a) = backend().await;
+    let (dir_b, b) = backend().await;
+    let generation = GenerationId::random().unwrap();
+    // The same generation id in both roots: a staged file in A, a
+    // published one in B.
+    drop(create(&a, generation).await.unwrap());
+    let in_b = store(&b, b"bytes of root b").await;
+
+    // A fence of A is refused by B, for a creation and for a deletion,
+    // and changes nothing there.
+    let fence = a.fence(generation).await.unwrap();
+    assert!(b.create(generation, fence).await.is_err());
+    let fence = a.fence(in_b).await.unwrap();
+    assert!(b.delete(in_b, fence).await.is_err());
+    assert_eq!(b.read_range(in_b, 0, 4).await.unwrap(), b"byte");
+    assert_eq!(b.list().await.unwrap(), vec![in_b]);
+    // A clone of A takes the fences of A.
+    let fence = a.fence(generation).await.unwrap();
+    a.clone().delete(generation, fence).await.unwrap();
+    assert!(a.list().await.unwrap().is_empty());
+    assert!(common::files(dir_a.path()).staging.is_empty());
+    assert!(dir_b.path().join("objects").join(in_b.to_text()).exists());
+}

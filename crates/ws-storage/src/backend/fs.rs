@@ -73,6 +73,9 @@ const STAGING_SUFFIX: &str = ".part";
 /// [`delete`](StorageBackend::delete) move it into the blocking job that
 /// creates or unlinks, so it stays held until that job ended, even if the
 /// future that awaits the job is dropped.
+/// A fence names the mutex it guards, so `create` and `delete`
+/// refuse a fence that another backend object issued, or that belongs to
+/// another generation.
 ///
 /// The root must exist when the backend opens, and making its own entry
 /// in its parent durable is the operator's job. The backend creates
@@ -107,15 +110,30 @@ pub struct FsFence {
 }
 
 impl FsFence {
-    /// Fails unless this is the fence of `generation`.
-    fn check(&self, generation: GenerationId) -> Result<(), StorageError> {
-        if self.generation == generation {
-            Ok(())
-        } else {
+    fn new(generation: GenerationId, guard: tokio::sync::OwnedMutexGuard<()>) -> Self {
+        Self {
+            generation,
+            _guard: guard,
+        }
+    }
+
+    /// Fails unless this is the fence of `generation` that the backend of
+    /// `dirs`, or a clone of it, issued: it guards that backend's mutex of
+    /// the generation.
+    fn check(&self, dirs: &Dirs, generation: GenerationId) -> Result<(), StorageError> {
+        let mutex = tokio::sync::OwnedMutexGuard::mutex(&self._guard);
+        if self.generation != generation {
             Err(StorageError::Io {
                 what: "the fence belongs to another generation",
                 source: ErrorKind::InvalidInput.into(),
             })
+        } else if !Arc::ptr_eq(mutex, &dirs.fences[fence_slot(generation)]) {
+            Err(StorageError::Io {
+                what: "the fence belongs to another backend",
+                source: ErrorKind::InvalidInput.into(),
+            })
+        } else {
+            Ok(())
         }
     }
 }
@@ -214,10 +232,7 @@ impl StorageBackend for FsBackend {
 
     async fn fence(&self, generation: GenerationId) -> Result<FsFence, StorageError> {
         let mutex = Arc::clone(&self.dirs.fences[fence_slot(generation)]);
-        Ok(FsFence {
-            generation,
-            _guard: mutex.lock_owned().await,
-        })
+        Ok(FsFence::new(generation, mutex.lock_owned().await))
     }
 
     async fn create(
@@ -225,7 +240,7 @@ impl StorageBackend for FsBackend {
         generation: GenerationId,
         fence: FsFence,
     ) -> Result<FsWriter, StorageError> {
-        fence.check(generation)?;
+        fence.check(&self.dirs, generation)?;
         let dirs = Arc::clone(&self.dirs);
         let file = blocking(move || {
             // Held until the file exists or the creation failed, even if
@@ -292,7 +307,7 @@ impl StorageBackend for FsBackend {
     }
 
     async fn delete(&self, generation: GenerationId, fence: FsFence) -> Result<(), StorageError> {
-        fence.check(generation)?;
+        fence.check(&self.dirs, generation)?;
         let dirs = Arc::clone(&self.dirs);
         blocking(move || {
             // Held until the unlinks ended, even if nobody awaits this job
