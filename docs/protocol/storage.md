@@ -756,7 +756,7 @@ The delivery window limits how long a captured lease is of use. It lets provider
 
 The reference is for tracing, not for the provider. A provider does not check it. With the manifests, anyone who holds the leases can see which manifest each one serves, and whether a story's lease outlives the story (section 17.5).
 
-What a provider keeps. For each content id it has accepted a lease for or completed an upload of, one retain until time, and at most one attached storage generation. The object with that content id is live while the provider clock is before its retain until plus 300 seconds. A retain until of the largest `u64` never passes.
+What a provider keeps. For each content id it has accepted a lease for or completed an upload of, one retain until time, and at most one attached storage generation. The object with that content id is live while the provider clock is before its retain until plus 300 seconds. A retain until of the largest `u64`, which only a lease without end sets (section 13), never passes.
 
 Storage generations. A provider stores the bytes of each object as a storage generation: one stored copy, named by a generation id that the provider never uses again, such as a random 128-bit value or a sequence number. The provider stores the bytes under a key made from the generation id, never under a key made from the content id alone. An upload stages its bytes in a new generation (section 10.3). A content id has at most one attached generation, and the provider serves an object only from the generation attached to its content id. Attaching and detaching happen only under the lock of the content id. Once detached, a generation is never attached again, and every later step deletes it only by its generation id. So bytes of the same content id that arrive later, in a new generation, are never deleted by a cleanup that was meant for older bytes.
 
@@ -898,7 +898,7 @@ What the floor costs. A viewer whose clock jumped ahead keeps the later time aft
 
 What the floor does not do. It does not correct a clock that is behind. A viewer whose clock is behind shows a story longer until it has observed the expiry once (section 4, "Clocks"). A viewer that loses its stored floor, for example after a reinstall, starts again from its system time.
 
-The largest `u64` as an expires at or a retain until means never. Such a time never passes, also when the current time is the largest `u64`, where the saturated sum alone would let it pass. Implementations MUST test for it before they compare.
+The largest `u64` means no end only for a manifest's expires at and a lease's retain until. Grant expiry and delivery deadlines use the saturated bounds above. A time that means no end never passes, also when the current time is the largest `u64`, where the saturated sum alone would let it pass. Implementations MUST test for it before they compare. So a grant whose expires at is the largest `u64` expires when the current time reaches the largest `u64`. A provider's upload hold always ends: its end, the provider clock plus 21600 seconds, saturates at the largest `u64` minus 1, so a hold never takes the no-end value of a lease.
 
 Clocks SHOULD be kept in sync, for example with NTP. Effects of a wrong clock:
 

@@ -47,16 +47,34 @@ pub fn raise(current: Option<UnixTime>, to: UnixTime) -> UnixTime {
     }
 }
 
-/// The end of the upload hold that starts at `clock`, section 10.4.
+/// The latest end an upload hold can have: one second before
+/// [`UnixTime::NEVER`]. A hold is always finite, section 13, so a hold
+/// that would reach past this value stops here and never turns into the
+/// no-end value of a lease.
+pub const LATEST_HOLD_END: UnixTime = UnixTime::from_secs(u64::MAX - 1);
+
+/// The end of the upload hold that starts at `clock`, section 10.4. The
+/// sum saturates at [`LATEST_HOLD_END`], section 13.
 pub fn upload_hold_end(clock: UnixTime) -> UnixTime {
-    clock.saturating_add(UPLOAD_HOLD_SECS)
+    clock.saturating_add(UPLOAD_HOLD_SECS).min(LATEST_HOLD_END)
 }
 
-/// The latest value of the provider clock for which every object whose
-/// retain until is at most this value is no longer live, or `None` if no
-/// such value exists yet. The state store uses it to find candidates for
-/// the deletion decision. The decision itself checks [`is_live`] again.
-pub fn expired_bound(clock: UnixTime) -> Option<UnixTime> {
+/// The latest time `end` for which the clock reading `clock` is at or
+/// after `end` plus the clock skew, saturated, or `None` if no such time
+/// exists yet. So a time `end` has passed with the skew at `clock` exactly
+/// when `end` is at most this bound.
+///
+/// The state store uses it to find candidates. A grant record may be
+/// removed exactly when its grant's expires at is at most the bound, see
+/// [`record_removable`]. An object is not live exactly when its retain
+/// until is at most the bound and is not [`UnixTime::NEVER`], see
+/// [`is_live`]. At the largest clock value every time is at most the
+/// bound, because every sum saturates there. The decisions check again
+/// under their locks.
+pub fn passed_bound(clock: UnixTime) -> Option<UnixTime> {
+    if clock == UnixTime::NEVER {
+        return Some(clock);
+    }
     clock
         .as_secs()
         .checked_sub(MAX_CLOCK_SKEW_SECS)
@@ -70,6 +88,19 @@ mod tests {
 
     fn t(secs: u64) -> UnixTime {
         UnixTime::from_secs(secs)
+    }
+
+    /// Any time, with the edges of the range, where sums saturate, as
+    /// likely as the rest.
+    fn edge_time() -> impl Strategy<Value = u64> {
+        prop_oneof![
+            any::<u64>(),
+            0u64..1000,
+            (u64::MAX - 1000)..=u64::MAX,
+            Just(u64::MAX),
+            Just(u64::MAX - 1),
+            Just(u64::MAX - MAX_CLOCK_SKEW_SECS),
+        ]
     }
 
     #[test]
@@ -104,7 +135,27 @@ mod tests {
     #[test]
     fn upload_hold_is_six_hours() {
         assert_eq!(upload_hold_end(t(100)), t(100 + 21_600));
-        assert_eq!(upload_hold_end(t(u64::MAX - 5)), UnixTime::NEVER);
+        // Near the top of the range the hold stays finite.
+        assert_eq!(upload_hold_end(t(u64::MAX - 21_600)), LATEST_HOLD_END);
+        assert_eq!(upload_hold_end(t(u64::MAX - 5)), LATEST_HOLD_END);
+        assert_eq!(upload_hold_end(UnixTime::NEVER), LATEST_HOLD_END);
+        assert!(upload_hold_end(t(u64::MAX - 5)) != UnixTime::NEVER);
+    }
+
+    #[test]
+    fn the_bound_at_the_top_of_the_range() {
+        let max = UnixTime::NEVER;
+        // At the largest clock value every finite time has passed.
+        assert_eq!(passed_bound(max), Some(max));
+        assert!(!is_live(t(u64::MAX - 1), max));
+        assert!(record_removable(t(u64::MAX - 1), max));
+        assert!(record_removable(max, max));
+        // One second earlier, times within the skew of the top are live.
+        assert_eq!(passed_bound(t(u64::MAX - 1)), Some(t(u64::MAX - 301)));
+        assert!(is_live(t(u64::MAX - 300), t(u64::MAX - 1)));
+        assert!(!is_live(t(u64::MAX - 301), t(u64::MAX - 1)));
+        assert_eq!(passed_bound(t(299)), None);
+        assert_eq!(passed_bound(t(300)), Some(t(0)));
     }
 
     proptest! {
@@ -149,15 +200,21 @@ mod tests {
             prop_assert_ne!(before_deadline(t(expires), t(clock)), record_removable(t(expires), t(clock)));
         }
 
-        /// The candidate bound never selects a live object.
+        /// The candidate bound selects exactly the objects that are not
+        /// live: no live object, and every object that is not live,
+        /// including those near the largest value.
         #[test]
-        fn expired_bound_selects_only_dead_objects(retain in any::<u64>(), clock in any::<u64>()) {
-            if let Some(bound) = expired_bound(t(clock))
-                && t(retain) <= bound
-                && t(retain) != UnixTime::NEVER
-            {
-                prop_assert!(!is_live(t(retain), t(clock)));
-            }
+        fn the_bound_selects_exactly_the_ended_objects(retain in edge_time(), clock in edge_time()) {
+            let selected = passed_bound(t(clock)).is_some_and(|bound| t(retain) <= bound)
+                && t(retain) != UnixTime::NEVER;
+            prop_assert_eq!(selected, !is_live(t(retain), t(clock)));
+        }
+
+        /// The candidate bound selects exactly the removable records.
+        #[test]
+        fn the_bound_selects_exactly_the_removable_records(expires in edge_time(), clock in edge_time()) {
+            let selected = passed_bound(t(clock)).is_some_and(|bound| t(expires) <= bound);
+            prop_assert_eq!(selected, record_removable(t(expires), t(clock)));
         }
 
         /// An upload hold started before the deadline keeps the object live

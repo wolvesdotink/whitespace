@@ -704,7 +704,7 @@ impl StateStore for PgStateStore {
         clock: UnixTime,
         limit: u32,
     ) -> Result<Vec<ContentId>, StorageError> {
-        let Some(bound) = rules::expired_bound(clock) else {
+        let Some(bound) = rules::passed_bound(clock) else {
             return Ok(Vec::new());
         };
         let rows: Vec<Vec<u8>> = sqlx::query_scalar(
@@ -781,7 +781,7 @@ impl StateStore for PgStateStore {
         clock: UnixTime,
         limit: u32,
     ) -> Result<Vec<GrantId>, StorageError> {
-        let Some(bound) = rules::expired_bound(clock) else {
+        let Some(bound) = rules::passed_bound(clock) else {
             return Ok(Vec::new());
         };
         let rows: Vec<Vec<u8>> = sqlx::query_scalar(
