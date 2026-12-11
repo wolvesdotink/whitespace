@@ -555,6 +555,132 @@ async fn accounts_cycling_one_handle_never_get_a_server_error(pool: PgPool) {
     site.assert_consistent().await;
 }
 
+fn spawn_delete(site: &Site, account: AccountId) -> JoinHandle<Reply> {
+    let site = site.clone();
+    tokio::spawn(async move { site.delete(account).await })
+}
+
+/// The rows of the handles table as (handle, held until), for one account.
+async fn rows_of(site: &Site, account: AccountId) -> Vec<(String, Option<i64>)> {
+    let id = hex(account.as_bytes());
+    site.handle_rows()
+        .await
+        .into_iter()
+        .filter(|(_, owner, _)| *owner == id)
+        .map(|(handle, _, until)| (handle, until))
+        .collect()
+}
+
+/// Asserts that no public route shows a profile of `account`.
+async fn assert_no_public_profile(site: &Site, account: AccountId, handles: &[&str]) {
+    let path = format!("/profiles/by-account/{}", hex(account.as_bytes()));
+    site.get(&path)
+        .await
+        .assert_refused(StatusCode::NOT_FOUND, "profile_not_found", None);
+    for handle in handles {
+        site.get(&format!("/profiles/{handle}"))
+            .await
+            .assert_refused(StatusCode::NOT_FOUND, "profile_not_found", None);
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_delete_that_waits_for_a_rename_deletes_the_renamed_profile(pool: PgPool) {
+    let (site, gates) = gated_site(pool).await;
+    let quill = account(1);
+    site.put_handle(quill, "first.fern")
+        .await
+        .assert_status(StatusCode::CREATED);
+    site.clock.set(T0 + 10);
+
+    let gate = gates.arm(Point::ChangeRecorded);
+    let rename = spawn_put(&site, quill, "second.fern");
+    gate.reached().await;
+    // The rename holds the account's lock. The delete waits for it.
+    let delete = spawn_delete(&site, quill);
+    site.wait_for_lock_waiters(1).await;
+    gate.release();
+    join(rename).await.assert_status(StatusCode::OK);
+    join(delete).await.assert_status(StatusCode::NO_CONTENT);
+
+    // The delete saw the rename: it held the new handle, and the hold on
+    // the old one stays.
+    let until = i64::try_from(T0 + 10 + HOLD_SECS).unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(
+        rows_of(&site, quill).await,
+        [
+            ("first.fern".to_owned(), Some(until)),
+            ("second.fern".to_owned(), Some(until)),
+        ]
+    );
+    assert_no_public_profile(&site, quill, &["first.fern", "second.fern"]).await;
+    site.own(quill)
+        .await
+        .assert_refused(StatusCode::NOT_FOUND, "profile_not_found", None);
+    assert_eq!(site.events("profiles.profile_updated").await, 1);
+    assert_eq!(site.events("profiles.profile_deleted").await, 1);
+    // Neither handle is free for another account.
+    for handle in ["first.fern", "second.fern"] {
+        site.put_handle(account(2), handle).await.assert_refused(
+            StatusCode::CONFLICT,
+            "handle_held",
+            Some("/handle"),
+        );
+    }
+    site.assert_consistent().await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_rename_that_waits_for_a_delete_creates_the_profile_again(pool: PgPool) {
+    let (site, gates) = gated_site(pool).await;
+    let quill = account(1);
+    site.put_handle(quill, "first.fern")
+        .await
+        .assert_status(StatusCode::CREATED);
+    site.clock.set(T0 + 10);
+
+    let gate = gates.arm(Point::ChangeRecorded);
+    let delete = spawn_delete(&site, quill);
+    gate.reached().await;
+    // The delete holds the account's lock. The rename waits for it.
+    let rename = spawn_put(&site, quill, "second.fern");
+    site.wait_for_lock_waiters(1).await;
+    gate.release();
+    join(delete).await.assert_status(StatusCode::NO_CONTENT);
+
+    // The rename finds no profile, so it creates one. Creating a profile
+    // again is a handle change. The first handle was not one, so the 14
+    // days do not stop it, but they start now.
+    let reply = join(rename).await;
+    let own = reply.assert_status(StatusCode::CREATED);
+    assert_eq!(own["handle"], "second.fern");
+    assert_eq!(
+        own["next_handle_change_at"],
+        T0 + 10 + HANDLE_CHANGE_INTERVAL_SECS
+    );
+    assert_eq!(
+        own["held_handles"],
+        serde_json::json!([{"handle": "first.fern", "held_until": T0 + 10 + HOLD_SECS}])
+    );
+    site.get("/profiles/second.fern")
+        .await
+        .assert_status(StatusCode::OK);
+    site.get("/profiles/first.fern").await.assert_refused(
+        StatusCode::NOT_FOUND,
+        "profile_not_found",
+        None,
+    );
+    assert_eq!(site.events("profiles.profile_deleted").await, 1);
+    assert_eq!(site.events("profiles.profile_created").await, 2);
+    assert_eq!(site.events("profiles.profile_updated").await, 0);
+    site.put_handle(quill, "third.fern").await.assert_refused(
+        StatusCode::CONFLICT,
+        "handle_change_too_soon",
+        Some("/handle"),
+    );
+    site.assert_consistent().await;
+}
+
 #[sqlx::test(migrations = false)]
 async fn a_change_and_its_event_commit_together(pool: PgPool) {
     let (site, gates) = gated_site(pool).await;
