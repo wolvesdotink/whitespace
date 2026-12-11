@@ -1,0 +1,600 @@
+# Whitespace identity protocol, version 1
+
+Status: draft, 2026-12-11. The reference implementation is the `identity` module of `crates/ws-protocol`.
+
+This document defines which keys act for which account, how an account's root key certifies and revokes device keys, and how the app signs every API request with a device key. It is written so that anyone can build a hub, an app or a verifier from this text alone, under any licence, without our code.
+
+It covers what is signed, how it is encoded and how it is verified. It does not cover the HTTP API: endpoints, status codes and how a client fetches certificates. It does not define the key directory either. Section 12 states what the hub must record so that a directory can be built on it, and section 18 lists what stays open.
+
+The storage protocol, `docs/protocol/storage.md`, is the companion document. This document reuses its conventions, its envelope and its error codes, and refers to its sections as "storage section N".
+
+## Contents
+
+1. Conventions
+2. Overview
+3. Roles and trust
+4. Threats
+5. Account ids
+6. Keys
+7. Encoding and signatures
+8. Device certificate
+9. Revocation
+10. Signed requests
+11. Replay protection
+12. What the hub records
+13. Time
+14. Limits
+15. Versioning and extension
+16. Error codes
+17. Test vectors
+18. Open questions
+
+## 1. Conventions
+
+The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY have the meanings of storage section 1, and so do the other conventions there: unsigned big-endian integers, `bytes[n]`, lowercase hex, BLAKE3 with 256-bit output, and ML-DSA in pure mode with a context string.
+
+Also:
+
+- ASCII means the bytes of the given characters, with no terminator.
+- Base64url means the URL-safe alphabet of RFC 4648 section 5, without padding.
+- A key id is the key id of storage section 6.4: BLAKE3 over the encoded verifying key, tag byte included.
+
+## 2. Overview
+
+Every account has one root key and one or more device keys.
+
+1. When a user creates an account, the app generates a root key and a device key. The root key signs a device certificate, which says that the device key acts for the account. The app sends the root key's verifying key and the certificate to the hub. The hub assigns the account id before the certificate is signed, see section 5.
+2. The app signs every API request with its device key. The hub looks up the device key by the key id the request names, checks that a valid certificate of the account's root key covers it and that it is not revoked, and verifies the request.
+3. A second device gets its own device key. The root key signs a certificate for it. How the root key reaches the second device is open, see section 18.
+4. A device that signs out signs a sign-out with its own key. The root key can revoke any device key of the account with a device revocation, for example after a phone was lost.
+5. Anyone who knows an account's root key can check every device certificate and revocation of that account without trusting the hub.
+
+## 3. Roles and trust
+
+### Account holder
+
+A person with an account. They hold the root key, through a recovery phrase or a device that stores it (section 18), and one device key per signed-in device. The account holder is trusted for one thing: the choice of which device keys act for the account.
+
+### Device
+
+One installation of the app, signed in to one account. It holds its own device key and never shares it. A device is trusted to act for the account while its key is certified and not revoked. It is not trusted to change which other devices act for the account.
+
+### Hub
+
+The central server. It assigns account ids, stores each account's root key, certificates and revocations, records when it received each of them, and verifies every API request. It is trusted for:
+
+- assigning account ids that are unique;
+- availability: it can refuse any request, account or certificate;
+- recording honestly when it received a revocation (section 9.4);
+- passing on certificates and revocations, within the limits that the directory document will set.
+
+The hub is not trusted to make a key act for an account. It cannot sign a device certificate, because it does not hold the root key. Whether it can replace the root key itself depends on the directory, see section 4.
+
+### Verifier
+
+Any party that checks a certificate, a revocation or a request: the hub, a viewer's app, a storage provider. A verifier trusts its own copy of the root key or the key directory for the root key, and checks everything else.
+
+## 4. Threats
+
+This section states what each kind of attacker can and cannot do when every party follows this document.
+
+### A network attacker
+
+The protocol makes no security property depend on TLS. An attacker who can read and change all traffic cannot:
+
+- make a request that the hub accepts, or change any signed part of one: method, path, query, body, time, nonce, account, key id or audience (section 10);
+- replay a request the hub has already accepted (section 11), or replay a request for one hub to another hub or to a storage provider;
+- forge a certificate, revocation or sign-out.
+
+It can:
+
+- block, delay or drop requests. A request delayed by more than the allowed clock skew is refused as expired, so the attacker can make the app's requests fail.
+- hold a request back and deliver it later within the clock skew, before the app's own copy arrives. The hub then accepts the attacker's copy and refuses the app's copy as a replay. The request runs once, as the app signed it, so this only reorders requests and makes the app see an error.
+- see every request and its headers unless the transport hides them. A signed request reveals its account and device key id.
+- change anything the signature does not cover: the response, and request headers other than the signature header. Section 10.6 says what a server must ignore for that reason.
+
+### A stolen device
+
+An attacker who holds a device and its key can act for the account until the key is revoked. They cannot:
+
+- certify a new device key, because that needs the root key;
+- revoke another device key of the account (section 9.3);
+- make their own sign-out take effect earlier than when the hub receives it (section 9.4), so they cannot use it to invalidate what the device did before.
+
+### A malicious hub
+
+It cannot:
+
+- make a device key act for an account in the eyes of a verifier that knows the account's real root key. That needs a certificate signed by the root key.
+- forge a request of a device, or make a request for another account count for this one.
+- forge a revocation or a sign-out.
+
+It can:
+
+- refuse, delay or drop any request, certificate or revocation, and delete accounts.
+- hide a revocation from other verifiers, or claim it received one later than it did. Verifiers rely on the hub for revocation, see section 9.4.
+- replace an account's root key in what it tells verifiers, and then certify device keys with a root key it made. A verifier that has not pinned the root key and does not use key transparency cannot detect this. This is the gap that storage section 12 already names, and section 18 keeps it open.
+- see every request.
+
+### A malicious storage provider
+
+A provider never needs to verify identity structures. If it accepts device-signed requests in a later version, the audience (section 10.2) keeps requests for the hub from being replayed to it and the reverse.
+
+### What this design does not protect
+
+- Root key authenticity against a hub that controls the directory, until the directory meets the requirements of storage section 12.
+- Revocation freshness. A verifier knows of a revocation only when the hub tells it.
+- Responses. The hub does not sign its responses in this version, see section 18.
+- Confidentiality of requests. A signed request is not encrypted. TLS hides it from the network, and this document makes no claim about that.
+- Unlinkability. Every request names the account and the device key.
+
+## 5. Account ids
+
+### 5.1 Decision: the hub assigns account ids
+
+An account id is the 16-byte `AccountId` of the storage protocol (storage section 8). The hub assigns it when it creates the account. The hub MUST NOT assign an account id twice, also not after an account was deleted. The hub SHOULD draw account ids from a secure random source, so that an account id does not reveal when the account was made or how many accounts exist.
+
+Account ids are scoped to one hub. Two hubs may assign the same account id to different accounts. Every structure in this document names its account, and a verifier gets the root key for that account from the hub it trusts for it, so a statement for an account on one hub does not verify for another account.
+
+Why the hub assigns the id, and the id is not derived from the root key:
+
+- An account keeps its id when its root key changes. A root key changes after a compromise, after a recovery, or in a planned rotation (section 18). Follows, posts, manifests and grants name the account id, so they keep working. An id derived from the root key would change with every root key. An id derived from the first root key only would name a key that, after a compromise, the attacker holds.
+- A derived id would need to be longer. At 16 bytes, a truncated hash gives about 2^64 collision resistance, so someone could make two root keys with the same id and show each to different verifiers. Second-preimage resistance would be 2^128 work, or about 2^64 with Grover's algorithm. Both are below NIST category 3, the level the plan sets for signatures. A safe derived id needs 32 bytes, and every storage structure that names an account would change. A hub-assigned id needs no hash property at all: its uniqueness comes from the hub's records.
+- A derived id does not protect against the hub as much as it seems to. Storage section 12 requires that the hub cannot silently replace an account's root key. A derived id makes the first root key self-certifying. But recovery after a compromise needs some party to vouch for a new root key, and in this design that party is the hub. So the protection against a silent replacement must come from making every root key change visible to the account's devices and to verifiers, through key transparency or pinning. A derived id does not remove that need. It only covers accounts that never change their root key.
+
+What this costs: a verifier cannot tell the right root key of an account from the account id alone. It needs the directory or its own pinned copy. Until the directory meets the requirements of storage section 12, the hub can replace an account's root key, as section 4 states.
+
+### 5.2 Changes to the storage protocol
+
+None to the formats. `AccountId` stays 16 bytes. Storage section 12 now refers to this section for how account ids are assigned, and `AccountId` in `crates/ws-protocol` documents the same rule.
+
+## 6. Keys
+
+| Key | Parameter set | Held by | Signs |
+|---|---|---|---|
+| root key | ML-DSA-87 | the account holder | device certificates, device revocations |
+| device key | ML-DSA-65 | one device | sign-outs, API requests, media manifests (storage section 8) |
+
+Rules:
+
+- An account has exactly one root key at a time. The hub records it when it creates the account.
+- A root key MUST NOT sign anything but the identity structures in its row. It never signs a storage structure or a request. The envelope enforces this: each structure type allows one parameter set (section 7.3).
+- A device MUST generate its own device key and MUST NOT export it. A device MUST use a separate device key for each account it is signed in to.
+- The hub MUST refuse a certificate for a device key whose key id it has already certified for another account, and a certificate for any key id it has seen revoked. So a key id names at most one account, and a revoked key never acts again.
+- The key id of a key is computed by storage section 6.4. Because the tag byte is part of the hash, a root key and a device key never share a key id.
+
+Room for more key kinds. Messaging will need a separate ML-DSA-87 key per device, certified by that device's key. It will get its own certificate structure with its own type code and context, defined in a later revision. Type code 19 and the context `whitespace/identity/v1/messaging-key-certificate` are reserved for it. This version defines nothing else about it.
+
+## 7. Encoding and signatures
+
+### 7.1 Decision: identity structures use the storage envelope
+
+Device certificates, device revocations and sign-outs travel in the envelope of storage section 6.2, with their own type codes and context strings. Signed requests do not use the envelope, see section 7.2.
+
+Why the envelope:
+
+- The rules are the ones we want. The signature covers the exact bytes as sent, the payload has one encoding, the type code sits in the signed header, the key id names the signer, and every limit is checked while parsing. Storage section 6.1 gives the reasons, and they hold here unchanged.
+- One parser and one set of checks for the app and the hub, which handle both protocols. The type code space is shared, so a type code never means two things, and a verifier that expects one type refuses every other type, storage structures included, with `wrong_structure_type`.
+- The envelope already accepts both ML-DSA signature tags, so root keys fit without a layout change.
+
+What changes: each structure type now fixes the one parameter set its signer uses (section 7.3). Step 2 of envelope verification in storage section 6.2 compares the key and the signature with that parameter set, where it used to name ML-DSA-65 for every type. For the three storage types the result is the same, so no storage envelope verifies differently.
+
+Rejected alternative: a separate envelope with its own magic. It would duplicate the parser, the limits and the tests for the same rules. The separation it would add, a different magic, comes from the type code and the context string already.
+
+### 7.2 Decision: requests use their own canonical form
+
+A signed request never travels as one byte string. The client and the server each build the canonical form from the HTTP request, and only the fields the server cannot know travel, in one header (section 10). An envelope would add 42 header bytes and a payload length to bytes that the server must rebuild anyway.
+
+The canonical form starts with its own magic, ASCII `wsrq`. An envelope starts with `wssp`, so the bytes a device key signs for a request can never be the signed part of an envelope, and the reverse. The context string separates them a second time at the ML-DSA level.
+
+### 7.3 Structure types and context strings
+
+| Type code | Structure | Signer | Parameter set | Context string (ASCII) |
+|---|---|---|---|---|
+| 1 | media manifest | device key | ML-DSA-65 | `whitespace/storage/v1/media-manifest` |
+| 2 | upload grant | hub grant key | ML-DSA-65 | `whitespace/storage/v1/upload-grant` |
+| 3 | derivation | hub media key | ML-DSA-65 | `whitespace/storage/v1/derivation` |
+| 16 | device certificate | root key | ML-DSA-87 | `whitespace/identity/v1/device-certificate` |
+| 17 | device revocation | root key | ML-DSA-87 | `whitespace/identity/v1/device-revocation` |
+| 18 | sign-out | device key | ML-DSA-65 | `whitespace/identity/v1/sign-out` |
+| none | signed request | device key | ML-DSA-65 | `whitespace/identity/v1/api-request` |
+
+Codes 1 to 3 are defined in the storage protocol. Codes 16 to 31 are for identity structures, and 19 is reserved as section 6 says. No other protocol may use a context string that starts with `whitespace/identity/`.
+
+A device key signs four kinds of message: manifests, sign-outs, requests, and later messaging key certificates. Each has its own context, and each envelope type its own type code, so no signature of one kind verifies as another.
+
+### 7.4 Shared payload rules
+
+Payloads follow the rules of storage section 6.6: fields in the order of the tables, `malformed` for running out of bytes, the extension list at the end, and `malformed` for bytes after it. The extension list is the one of storage section 6.6, and version 1 defines no extension types for identity structures either.
+
+### 7.5 Encoded verifying keys
+
+A device certificate carries the whole device key: the tag byte `0x31` followed by the 1952-byte FIPS 204 public key, 1953 bytes. This is the encoding of storage section 6.2.
+
+## 8. Device certificate
+
+The root key states that a device key acts for the account. Structure type 16, signed by the account's root key. The payload is 1978 bytes plus the extension list.
+
+| Field | Type | Rule |
+|---|---|---|
+| version | `u8` | 1 |
+| account | `bytes[16]` | the account id |
+| device key | `bytes[1953]` | encoded ML-DSA-65 verifying key, first byte `0x31` |
+| issued at | `u64` | seconds since the Unix epoch, signer's clock |
+| extensions | extension list | storage section 6.6 |
+
+Parsing, in this order:
+
+1. Version other than 1: `unknown_version`.
+2. Fewer than 1953 bytes left for the device key: `malformed`.
+3. First byte of the device key other than `0x31`: `unsupported_algorithm`.
+4. The issued at field, then the extension list, then no trailing bytes.
+
+Every 1952-byte string is a valid FIPS 204 public key encoding, so the device key needs no further check.
+
+Verifying a certificate. The verifier knows the account it expects and has that account's root key from a source it trusts for that account: its own pinned copy, or the key directory. It MUST:
+
+1. Verify the envelope by storage section 6.2 as structure type 16, with the root key. A root key or signature that is not ML-DSA-87 gives `unsupported_algorithm`, another signer `wrong_signer`, a failed signature `bad_signature`.
+2. Parse the payload as above.
+3. Account differs from the expected account: `wrong_account`.
+4. Issued at more than 300 seconds after the verifier's current time: `not_yet_valid`.
+5. Check that the device key is not revoked (section 9). This needs the verifier's record of revocations and has no error code of its own here.
+
+The chain root key, certificate, device key is then complete: a verifier that trusts the root key for the account can trust the device key for it, until a revocation.
+
+A certificate does not expire. Expiry would force the root key to sign again on a schedule, and the root key may be offline, see section 18. A certificate stops counting only through a revocation.
+
+The hub MUST verify a certificate this way before it records it, and MUST also refuse it if the device key's key id is certified for another account or was ever revoked (section 6). The hub creates an account only together with its first device certificate, which proves that whoever creates the account holds the root key.
+
+What a verifier may conclude from a valid certificate: the holder of the root key of this account stated, at the time given by their own clock, that this device key acts for the account. Nothing about whether the device still exists.
+
+## 9. Revocation
+
+### 9.1 Device revocation
+
+The root key revokes one device key of its account. Structure type 17, signed by the account's root key. The payload is 57 bytes plus the extension list.
+
+| Field | Type | Rule |
+|---|---|---|
+| version | `u8` | 1 |
+| account | `bytes[16]` | the account id |
+| device key | `bytes[32]` | key id of the revoked device key |
+| signed at | `u64` | seconds since the Unix epoch, signer's clock |
+| extensions | extension list | storage section 6.6 |
+
+Parsing: version other than 1 gives `unknown_version`, then the fields, the extension list and no trailing bytes.
+
+Verifying, with the account's root key: storage section 6.2 as structure type 17, then parsing, then `wrong_account` if the account differs from the expected one, then `not_yet_valid` if signed at is more than 300 seconds after the current time. Same order as section 8.
+
+The revocation names the device key by key id. A revocation of a key id that the account never had changes nothing, so the verifier need not check that the key belonged to the account. One revocation revokes one key. To revoke several, the root key signs several.
+
+### 9.2 Sign-out
+
+A device key revokes itself. Structure type 18, signed by the device key it revokes. The payload is 25 bytes plus the extension list.
+
+| Field | Type | Rule |
+|---|---|---|
+| version | `u8` | 1 |
+| account | `bytes[16]` | the account id |
+| signed at | `u64` | seconds since the Unix epoch, device clock |
+| extensions | extension list | storage section 6.6 |
+
+The revoked key is the signer: the key whose key id is in the envelope header. The payload does not name it a second time.
+
+Verifying, with the device key that the envelope's signer key id names, looked up in the verifier's record of the account's device keys: storage section 6.2 as structure type 18 (the key and signature must be ML-DSA-65), then parsing, then `wrong_account`, then `not_yet_valid`, as in section 9.1.
+
+A device that signs out SHOULD send the sign-out to the hub and then delete its device key.
+
+### 9.3 Who may revoke what
+
+| Statement | Signed by | Revokes |
+|---|---|---|
+| device revocation | the account's root key | any one device key of the account |
+| sign-out | a device key | that device key only |
+
+The hub cannot revoke a device key in the sense of this section. It can refuse requests from any key, which is availability and is in its hands anyway.
+
+Why a device key must not revoke other device keys: the person who steals a device gets its key. If a device key could revoke others, the thief could sign out every other device of the owner. The owner would need the root key to certify a new device, so stealing one device would lock the owner out of the account. In a recovery through a second signed-in device (section 18), the thief could also race the owner and revoke the device the owner recovers with. The power to change which devices act for an account stays with the root key, which a stolen device does not hold if the root key is kept off devices, see section 18.
+
+### 9.4 When a revocation takes effect
+
+A revocation or sign-out takes effect at the time the hub records receiving it. Call that time R. The signed at field does not decide it.
+
+- Requests. From R on, the hub MUST refuse every request signed by the revoked key, including requests signed before R that arrive after it.
+- Manifests. Storage section 12 states that a manifest signed by a device key revoked at R stays valid only if the hub recorded receiving the manifest before R. R is the time defined here.
+- Certificates. The hub never certifies the key id again, for any account.
+
+Why the receipt time and not the signed time: the signed time comes from the signer's clock, and the signer can choose it. A thief who signs out a stolen device with a signed time far in the past would otherwise invalidate every manifest the owner posted from that device. The hub's receipt time cannot be moved back by the signer. The cost: an owner who learns of a theft late cannot use a revocation to invalidate what the thief posted in between. The owner deletes those posts through the hub instead.
+
+Revocation is permanent. To use a device again after its key was revoked, the device generates a new device key, and the root key certifies it.
+
+A verifier other than the hub learns of a revocation, and of R, from the directory. Until the directory exists, it asks the hub. A hub that hides a revocation, or reports a later R than the true one, is not detected by this protocol, see section 4.
+
+## 10. Signed requests
+
+### 10.1 What the signature covers
+
+The app signs every API request to the hub with its device key. The server checks the signature before it does anything the request asks for. The signature covers:
+
+- the audience: which service the request is for;
+- the account and the signer's key id;
+- the time and a random nonce, for replay protection;
+- the method and the path, exactly as sent;
+- the query, in canonical form;
+- the BLAKE3 hash of the body.
+
+Nothing else. Other headers, including `Content-Type`, are not signed, and section 10.6 says what the server must do about them.
+
+### 10.2 Audience
+
+The audience is the key id of the identity key of the service the request is for:
+
+- For the hub, the key id of the hub root key, the key that ships with the app and certifies the hub's other keys (storage section 12).
+- For a storage provider, if a later version lets it verify requests, the key id of its identity key, which is its provider id (storage section 3).
+
+The audience never travels. The client puts the audience of the service it calls into the canonical form, and the server puts its own. A request for another service therefore fails with `bad_signature`. A key id needs no canonical form, unlike a host name with its case, port and encodings.
+
+### 10.3 Canonical form
+
+The canonical form of a request is these bytes:
+
+| Field | Type | Rule |
+|---|---|---|
+| magic | `bytes[4]` | ASCII `wsrq` |
+| version | `u8` | 1 |
+| audience | `bytes[32]` | section 10.2 |
+| account | `bytes[16]` | the account the request acts for |
+| key id | `bytes[32]` | key id of the signing device key |
+| time | `u64` | seconds since the Unix epoch, device clock |
+| nonce | `bytes[16]` | from a secure random source, new for each request |
+| body hash | `bytes[32]` | BLAKE3 of the body |
+| method length | `u8` | 1 to 16 |
+| method | bytes | the method |
+| path length | `u16` | 1 to 2048 |
+| path | bytes | the path |
+| pair count | `u16` | 0 to 128 |
+| pairs | see below | the canonical query |
+
+Each query pair:
+
+| Field | Type |
+|---|---|
+| name length | `u16` |
+| name | bytes, decoded |
+| value length | `u16` |
+| value | bytes, decoded |
+
+The signature is ML-DSA-65 over the canonical form, with the context `whitespace/identity/v1/api-request`.
+
+Method. The method token from the request line, as sent. It MUST be 1 to 16 bytes, each an ASCII capital letter `A` to `Z`. HTTP methods are case-sensitive, and the standard ones are upper case. Other methods are refused.
+
+Path. The request target from the start up to the first `?`, or to its end if there is no `?`, exactly as sent: not decoded, not normalised, with no dot segments removed. It MUST start with `/` and be at most 2048 bytes, and every byte MUST be in the range `!` to `~` (0x21 to 0x7e) and not `?` or `#`. A proxy that rewrites the path breaks the signature. That fails safe: the request is refused, never misread.
+
+Body. An empty body and a request without a body both hash as BLAKE3 of zero bytes.
+
+### 10.4 Canonical query
+
+The raw query is the request target after the first `?`, without the `?`, exactly as sent. It is empty if there is no `?`. The canonical query is built in these steps:
+
+1. Raw query longer than 4096 bytes: `over_limit`.
+2. Any byte outside `!` to `~`, or a `#`: `malformed`.
+3. Split the raw query at every `&`. Drop empty pieces, so `a=1&&b=2&` has two pieces.
+4. For each piece in order: if this would be pair number 129, `over_limit`. Split the piece at its first `=` into name and value. A piece without `=` has an empty value, so `a` and `a=` are the same pair. Decode the name and the value: `+` becomes a space (0x20), `%` followed by two hex digits in either case becomes the byte they name, and every other byte stays. A `%` not followed by two hex digits: `malformed`.
+5. Sort the pairs by name, comparing the decoded bytes as unsigned numbers. The sort is stable: pairs with the same name keep the order in which they were sent.
+
+Why the query is canonical and the path is not: HTTP libraries and intermediaries change query strings more often than paths. A client library may encode the same parameters in another order or with other escapes than the app signed, for example a space as `+` or as `%20`. The canonical form makes those changes harmless.
+
+Why exactly this form. The danger of a canonical form is two requests with the same canonical form that the server reads differently: an attacker could then turn one into the other. This form maps two queries to the same bytes only if a server that follows section 10.6 reads them the same way:
+
+- Decoding uses the rules of `application/x-www-form-urlencoded`, the way the hub reads queries. A form that kept `+` as a plus sign would map `q=a+b` and `q=a%2Bb` to the same bytes, while the server reads the first as `a b` and the second as `a+b`.
+- Pairs are ordered by name, but repeated names keep their order. A server may read `tag=a&tag=b` as an ordered list, so `tag=b&tag=a` must not verify for it.
+- The pairs are written with explicit lengths, not re-encoded as text, so no escaping question arises.
+- Invalid escapes are refused instead of passed through, so two different raw forms cannot decode to the same bytes by a lenient decoder.
+
+### 10.5 The signature header
+
+The client sends the fields the server cannot rebuild in one header, `Whitespace-Signature`. Its value is the base64url encoding, without padding, of this block:
+
+| Field | Type | Rule |
+|---|---|---|
+| version | `u8` | 1 |
+| account | `bytes[16]` | as in the canonical form |
+| key id | `bytes[32]` | as in the canonical form |
+| time | `u64` | as in the canonical form |
+| nonce | `bytes[16]` | as in the canonical form |
+| signature | rest of the block | tag byte `0x32`, then the 3309-byte ML-DSA-65 signature |
+
+The block is 3383 bytes, so the header value is 4511 characters.
+
+Decoding is strict: only the 64 characters of the alphabet, no padding, no whitespace, no length that leaves one character over, and the bits of the last character that carry no data MUST be zero. So each block has exactly one header value.
+
+Why one header. The signature alone is 3310 bytes. Common servers and proxies limit a single header line to about 8 KiB and all headers of a request to 16 KiB or more. A 4511-character header fits under both and leaves room for the rest. The fields travel in the same header as the signature, so the server parses one value and no field can arrive twice in different forms. Rejected alternatives:
+
+- The signature in the body: a `GET` has no body, and an upload streams its body.
+- An HTTP trailer: many clients, servers and proxies drop trailers.
+- HTTP Message Signatures (RFC 9421): it builds a text signature base from components that the signer chooses. We need a fixed set of components, a binary form and the query rule of section 10.4. A later version can carry this signature in RFC 9421 fields if that helps interoperability.
+
+Cost: every request carries about 4.5 KB more. Header compression in HTTP/2 and HTTP/3 does not help, because every signature differs.
+
+Parsing the header. A server MUST perform these checks in this order:
+
+1. No `Whitespace-Signature` header: `missing_signature`.
+2. More than one: `malformed`.
+3. Value longer than 8192 bytes: `over_limit`.
+4. Value not strict base64url: `malformed`.
+5. Block shorter than 73 bytes: `malformed`.
+6. Version not 1: `unknown_version`.
+7. No bytes after the nonce: `malformed`.
+8. Signature tag `0x32` or `0x42` with the wrong length: `malformed`.
+9. Any other signature tag: `unsupported_algorithm`.
+
+The parser accepts both ML-DSA tags, like the envelope parser.
+
+### 10.6 Verifying a request
+
+After parsing, the server looks up the device key by the account and the key id from the block. It uses only a key that a verified certificate of the account's current root key covers and that is not revoked (sections 8 and 9). If it finds none, it refuses the request. Then it MUST perform these checks in this order:
+
+1. The device key or the signature is not ML-DSA-65: `unsupported_algorithm`.
+2. The key id in the block is not the key id of the device key: `wrong_signer`.
+3. The account in the block is not the account of the device key: `wrong_account`.
+4. Build the canonical form from its own audience, the block's account, key id, time and nonce, the method, path and query of the request as received, and the BLAKE3 hash of the body as received. The method, path and query rules of sections 10.3 and 10.4 give `malformed` or `over_limit`.
+5. ML-DSA-65 verification of the canonical form with the device key and the request context fails: `bad_signature`.
+6. Time more than 300 seconds after the server's current time: `not_yet_valid`.
+7. Server's current time more than 300 seconds after the time: `expired`.
+8. The replay check of section 11: `expired` or `replayed`.
+
+A changed method, path, query, body, time, nonce, account or audience fails at step 5, a changed key id at step 2 or 5.
+
+The server MUST read the whole body and compute its hash before step 5, and MUST NOT act on the body before step 8 succeeds.
+
+What the server must do so that unsigned parts cannot change the meaning of a request:
+
+- Read the query only as decoded `application/x-www-form-urlencoded` pairs, and never let the order of pairs with different names matter. A server that reads the raw query string, or reads `+` as a plus sign, breaks the argument of section 10.4.
+- Read the body as the one media type the endpoint accepts. A server MAY refuse a request whose `Content-Type` names another type, but MUST NOT parse the same bytes differently because of it.
+- Let no other header decide what the request does. Headers such as `Accept-Language` may shape the response, which is unsigned anyway.
+- Route by the path as received, the same bytes that were verified.
+
+What the server may conclude from a request that passed every step: the holder of this device key of this account asked this service, at about this time, to perform exactly this method on this path with this query and this body, and has not asked for it before under this nonce.
+
+### 10.7 What the client does
+
+- Build the request, then sign it with the time from its clock and a new nonce from a secure random source. Never reuse a nonce.
+- Sign the path and query bytes it will actually send. A client library that re-encodes the query after signing is harmless as long as the decoded pairs stay the same.
+- After any failure, sign again with a new nonce before it retries. A retried request with the same nonce is refused as a replay if the first copy reached the server.
+
+## 11. Replay protection
+
+The signature alone does not stop a recorded request from being sent again within the clock skew. The server keeps state for that. This is the scheme of storage section 10.3 for grants, applied to requests.
+
+A server keeps a replay record for each request it accepted, keyed by the pair of key id and nonce. A record holds the request's time plus 300 seconds, its expiry.
+
+A server also keeps a replay clock. The replay clock is the larger of the system time and the largest replay clock value the server has stored durably. Before the server acts on a replay clock reading, it stores that reading durably. So the replay clock never goes back, whatever the system time does, also across restarts. A server that runs as several processes shares one replay clock and one set of records, for example in the database.
+
+After step 7 of section 10.6 and before it acts on the request in any way, the server MUST, in one atomic step:
+
+1. Read the replay clock.
+2. If the replay clock is after the request's time plus 300 seconds, refuse the request with `expired`.
+3. Create a replay record for the key id and nonce if none exists. If one exists, refuse the request with `replayed`.
+
+The check of the clock, the check for a record and the creation MUST be one atomic decision, such as an insert under a unique key on key id and nonce in a transaction that also reads the replay clock. So two copies of one request can never both pass, and a copy that passed the signature check and then waited cannot pass after its record was removed.
+
+A server MUST keep each record until its replay clock is after the record's expiry, and MAY delete it then. From then on, every copy of the request fails step 2, because the replay clock never goes back. A record therefore lives at most about 600 seconds of replay clock time: a request may carry a time up to 300 seconds in the future, and stays acceptable until 300 seconds after that time.
+
+Why the key includes the key id: nonces are random, so they do not collide by chance. But a network attacker sees nonces in flight. If the key were the nonce alone, a malicious device of any account could send its own request with a nonce it saw, before the honest request arrives, and the honest request would be refused. With the key id in the record key, only the signer's own requests compete for its nonces.
+
+A request that passed the replay step and then failed, for example because the handler refused it, keeps its record. The client signs again with a new nonce to retry. Whether a retried operation runs twice is a question for the API, such as idempotency keys, not for this protocol.
+
+A reference implementation of the per-request part is `VerifiedRequest::check_not_expired` in `crates/ws-protocol`. The state is the server's.
+
+## 12. What the hub records
+
+The directory document will define signed answers. This section states what the hub must keep so that those answers can be built and so that sections 8 to 11 work:
+
+- For each account: its account id, its current root key, and when the hub recorded that root key.
+- For each device key: its certificate envelope, exactly as received, and when the hub recorded it.
+- For each revocation and sign-out: its envelope, exactly as received, and R, the time the hub recorded it.
+- The replay records and the replay clock of section 11.
+- The receipt time of each manifest, which storage section 12 requires.
+
+The hub MUST record each of these times by a clock that does not go back, such as the replay clock.
+
+## 13. Time
+
+Times are those of storage section 13: `u64` seconds since the Unix epoch, without leap seconds, compared with a clock skew of 300 seconds and computed without overflow, so a sum that would exceed the largest `u64` stays at the largest value.
+
+- A certificate, revocation or sign-out whose time is more than 300 seconds after the verifier's current time fails with `not_yet_valid`. None of them expires.
+- A request is valid while `time - 300 <= now <= time + 300`. Before that window it fails with `not_yet_valid`, after it with `expired`. Each bound is inclusive, so the window is 601 seconds long.
+
+Effects of a wrong clock:
+
+- A device whose clock is off by more than 300 seconds has every request refused. The app SHOULD compare its clock with the `Date` header of hub responses and warn the user, and MAY sign with a corrected time. The `Date` header is not signed, so a network attacker who changes it can make requests fail, which it can do anyway by dropping them.
+- A server whose clock is behind accepts requests that are up to the skew older than intended. It still accepts each only once, because records live until the replay clock passes their expiry.
+- A server whose clock is ahead refuses requests until it is fixed.
+
+## 14. Limits
+
+A parser MUST check each limit as soon as it has read the value the limit applies to, as in storage section 14.
+
+| Item | Limit |
+|---|---|
+| envelope length, payload length, extensions | as in storage section 14 |
+| signature header value | 8192 bytes |
+| method | 1 to 16 bytes |
+| path | 1 to 2048 bytes |
+| raw query | 0 to 4096 bytes |
+| query pairs | 0 to 128 |
+| clock skew | 300 seconds |
+| replay record lifetime | until the replay clock passes the request time plus 300 seconds |
+
+Everything else in the formats has a fixed length.
+
+## 15. Versioning and extension
+
+Identity structures follow storage section 15: the envelope version covers the envelope, the list of structure types, the context strings and the allowed parameter sets, and each payload has its own version byte.
+
+The canonical request and the signature header block share one version byte, version 1. A server MUST refuse a block of another version with `unknown_version`. A new version gets a new context string, `whitespace/identity/v2/api-request`, so that a signature for one version can never verify under another.
+
+New certificate kinds, such as the messaging key certificate of section 6, get new structure types in the identity range. A verifier asks only for the type it expects, so an older verifier refuses a new kind with `wrong_structure_type` and never mistakes it for a device certificate.
+
+A new signature parameter set for device or root keys gets a new payload version for the device certificate, because the device key field has a fixed length.
+
+## 16. Error codes
+
+This document uses the codes of storage section 17 and adds three. An implementation MUST agree with the vectors on whether each case is accepted, and SHOULD report the same code, which it does if it performs the checks in the order this document gives.
+
+| Code | Meaning |
+|---|---|
+| `malformed` | the bytes break the format, as in the storage protocol; also a bad method, path, query or header value |
+| `over_limit` | a length or count above its limit |
+| `unknown_version` | an envelope, payload or signature block version the implementation does not know |
+| `unknown_critical_extension` | a critical extension of unknown type |
+| `unsupported_algorithm` | a key or signature of a parameter set the structure does not allow, or an unknown signature tag |
+| `wrong_structure_type` | the envelope holds another structure type than expected |
+| `wrong_signer` | the envelope or block names another key than the expected one |
+| `bad_signature` | the signature does not verify, including because a request part or the audience differs |
+| `not_yet_valid` | a time lies more than the allowed skew in the future |
+| `expired` | a request's time lies more than the allowed skew in the past |
+| `wrong_account` | a structure or request names another account than expected |
+| `missing_signature` | a request without a `Whitespace-Signature` header |
+| `replayed` | a request whose key id and nonce the server has already recorded |
+
+`replayed` needs the server's replay records. The reference implementation never returns it and offers the code for servers to use.
+
+## 17. Test vectors
+
+The file `crates/ws-protocol/tests/vectors/identity-v1.json` holds machine-readable test vectors. As for the storage vectors, the vectors decide when this document and the reference implementation disagree, and the reference tests check every vector and regenerate the file on each change.
+
+The file is JSON with these members:
+
+- `keys`: the signing keys by name, as in the storage vectors: `algorithm`, `seed`, `verifying_key` and `key_id`. The key `hub` stands for the hub root key, whose key id is the audience.
+- `accounts`: account ids by name, in hex.
+- `envelopes`: certificate, revocation and sign-out cases. Each has `envelope` (hex), `verify_as` (`device-certificate`, `device-revocation` or `sign-out`), `key` (the expected signer), `account` (the expected account, by name), `now`, and `expected`: either `{"result": "error", "code": ...}`, or `{"result": "ok", "id": ..., "contents": ...}` with the content id of the envelope and every parsed field.
+- `queries`: raw query strings with either their canonical pairs, each a list of the name and the value in hex, or the error.
+- `requests`: signed request cases. Each has `headers` (every value of the `Whitespace-Signature` header the request carries, so none or two are possible), `method`, `path`, `query` (raw, without the `?`), `body` (hex), `audience_key` (the name of the key whose key id is the server's audience), `key` (the name of the device key the server looked up), `account` (by name), `now`, and `expected`: either `{"result": "error", "code": ...}`, or `{"result": "ok", ...}` with the account, key id, time, nonce and the canonical form in hex.
+
+The signatures were made in the deterministic mode of FIPS 204, so an implementation can reproduce every envelope and header byte for byte from the seeds.
+
+The command that regenerates the file is in its `regenerate` member:
+
+```sh
+WS_PROTOCOL_WRITE_VECTORS=1 cargo test -p ws-protocol --test identity_vectors
+```
+
+Regenerating is only for deliberate changes to the format. A change that alters the vectors is a change to the protocol, and this document changes with it.
+
+## 18. Open questions
+
+These are undecided. None of them blocks version 1 of the formats. Each lists the constraints this document already puts on the answer.
+
+1. Signed directory answers and key transparency. Follow-up document: `docs/protocol/directory.md`. Constraints: it MUST make every change of an account's root key visible to the account's devices and to verifiers that ask, so that the hub cannot replace a root key silently (storage section 12, section 5.1). It MUST carry certificates and revocations as the exact envelopes of sections 8 and 9, together with the hub's receipt time R. Its answers carry a time and a hub signature with a context under `whitespace/directory/`.
+2. Root key rotation and recovery after a compromise. The account id stays the same (section 5.1). A planned rotation could be a statement signed by both the old and the new root key. A recovery after the root key is lost or stolen needs the hub to vouch for the new key, and MUST then be visible under question 1, with a delay and a notice to every signed-in device, so the real owner can object. Device certificates signed by the old root key stop counting when the new root key takes over, unless the new root key signs them again. Type code 20 is a candidate.
+3. The recovery phrase and how the root key reaches a second device. Constraints: the root key is ML-DSA-87 and derives from a 32-byte seed, so a phrase that encodes the seed recovers it. The hub MUST never receive the root key or its seed. A transfer between devices MUST be authenticated by the signed-in device and encrypted with ML-KEM, never relying on TLS. Where the root key lives decides how much a stolen device can do: if every device holds it, a stolen device can certify new keys and revoke others, which section 9.3 tries to prevent. The plan states recovery by phrase or by a second signed-in device; the design must say which device may hold the root key and for how long.
+4. Email verification. Login is email plus a device key. Email is not a key and signs nothing: a confirmed email address MUST NOT by itself let anyone make a device key act for an account, since only the root key signs certificates. What email does then is for the HTTP API document: account lookup, notices, and the delay of question 2.
+5. Response signing. The hub does not sign responses in this version, so a network attacker who breaks TLS can change response data. Certificates and revocations inside responses are signed already. If responses get signatures, they get their own context, `whitespace/identity/v1/api-response`, with the hub's key, and bind the request's nonce, so a response cannot be replayed for another request.
+6. Hardware key storage. On iOS the device key is to live in the Secure Enclave, on Android in Keystore where it supports ML-DSA (plan, section Cryptography). Constraints: the platform MUST sign in pure ML-DSA-65 with a context string, and the key cannot be exported, which this document already requires. `canonical_request` in the reference implementation returns the bytes such a signer needs. Where Android falls back to a software key wrapped by a Keystore key, the device key exists in memory while signing.
+7. Device suspension by another device. A user who loses a phone and has another device signed in, but no access to the root key, cannot revoke the lost device under section 9.3. The hub MAY offer to refuse requests from a device key at the request of another device of the account. That is a hub decision, not a revocation, and other verifiers do not see it. Whether to offer it, and how it relates to question 3, is open.
+8. Certificate expiry. Certificates do not expire (section 8). If the root key ends up online on devices, an expiry with automatic renewal limits how long a forgotten key acts. It would come as a critical extension or a new payload version.
+9. Signing more of a request. `Content-Type` and other headers are not signed, and section 10.6 makes servers ignore them for meaning. If an endpoint ever needs a header to decide what to do, the canonical form must grow a field for it.
+10. Storage providers that verify requests. The audience already allows it (section 10.2). The storage HTTP document decides whether upload requests are signed.
+11. A cargo-fuzz target for the identity parsers and the query canonicalisation, which this version covers with property tests.
+12. The concrete limits in section 14 need checking against real API usage before version 1 is frozen.
