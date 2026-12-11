@@ -10,7 +10,7 @@
 //! The hooks exist only under `cfg(test)`, that is in this crate's own unit
 //! test build. No other build has them, not even the integration tests in
 //! `tests/`, which link the crate as it is built for everyone else. Outside
-//! `cfg(test)` the `hook!` calls expand to nothing.
+//! `cfg(test)` the `hook!` calls only borrow the `Env`, so they do nothing.
 
 /// Calls the hooks of an `Env` at a `Point`, or does nothing outside
 /// `cfg(test)`.
@@ -18,6 +18,8 @@ macro_rules! hook {
     ($env:expr, $point:ident) => {
         #[cfg(test)]
         $env.reached($crate::hooks::Point::$point).await;
+        #[cfg(not(test))]
+        let _ = &$env;
     };
 }
 
@@ -37,6 +39,9 @@ mod points {
         /// A write holds the lock on the account's row and has read
         /// nothing else yet.
         AccountLocked,
+        /// A `PUT` found that the handle it claims has a row, and has not
+        /// locked that row yet. It holds the handle's advisory lock.
+        ClaimConflicted,
         /// A `PUT` read the module clock and has decided nothing yet.
         ClockRead,
         /// A write recorded its change and its event and is about to

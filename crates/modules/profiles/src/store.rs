@@ -24,15 +24,21 @@
 //!
 //! 1. The account's row in `accounts`, inserted first if it is missing.
 //!    So the writes of one account happen one after the other.
-//! 2. The rows in `handles` it will change, in the sorted order of their
+//! 2. The handle locks: a transaction-scoped advisory lock for each handle
+//!    whose row it may create, release or delete, in the order of their
+//!    keys, see [`lock_handles`]. So one handle has one writer at a time.
+//!    A row that a writer saw stays as it was until that writer ends, and
+//!    no other writer inserts a row for the handle meanwhile. Two handles
+//!    whose keys collide only wait for each other.
+//! 3. The rows in `handles` it will change, in the sorted order of their
 //!    handles: the profile's current handle, and the handle it takes. A
 //!    handle that has no row yet is inserted, and the inserted row is the
-//!    lock. `INSERT ... ON CONFLICT DO NOTHING` waits for a concurrent
-//!    insert of the same handle, so of two accounts that take a new handle
-//!    at once, exactly one inserts it and the other then finds its row.
-//! 3. Rows of ended holds, for cleanup, with `SKIP LOCKED`, so the cleanup
-//!    never waits.
-//! 4. The clock row, which [`module_clock`] locks before it samples the
+//!    lock. Under the handle lock the insert either inserts or finds a row
+//!    that stays, so claiming a handle needs no retry.
+//! 4. Rows of ended holds, for cleanup. The cleanup only tries their handle
+//!    locks and skips a handle another writer holds, and it locks their
+//!    rows with `SKIP LOCKED`, so it never waits.
+//! 5. The clock row, which [`module_clock`] locks before it samples the
 //!    system time.
 //!
 //! So no two transactions of this module wait for each other in a cycle.
@@ -75,10 +81,10 @@ pub const HANDLE_CHANGE_INTERVAL_SECS: u64 = 14 * 86_400;
 /// How many rows of ended holds one write deletes at most.
 const CLEANUP_BATCH: i64 = 100;
 
-/// How often a write looks for a handle row that vanished between the
-/// insert and the lock. A row vanishes only when the cleanup of another
-/// write deletes it, which happens at most once per row.
-const CLAIM_ATTEMPTS: usize = 3;
+/// The first key of every advisory lock of this module. The second key is
+/// [`handle_key`] of a handle. Other code that uses two-key advisory locks
+/// picks another first key. Locks with one 64-bit key never meet these.
+const HANDLE_LOCK_CLASS: i32 = 0x7072_6f66;
 
 /// A stored profile.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -345,6 +351,35 @@ async fn lock_account(
     Ok(row.map(|changed_at| (inserted, changed_at)))
 }
 
+/// The second key of the advisory lock of `handle`: its 32-bit FNV-1a hash.
+/// The key only has to be the same for the same handle. When two handles
+/// share a key, their writers wait for each other, which is safe.
+fn handle_key(handle: &str) -> i32 {
+    let hash = handle.bytes().fold(0x811c_9dc5_u32, |hash, byte| {
+        (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193)
+    });
+    i32::from_ne_bytes(hash.to_ne_bytes())
+}
+
+/// Takes the advisory locks of `handles` for the rest of the transaction,
+/// in the order of their keys, so two writers that need the same two
+/// handles never wait for each other in a cycle. Every path that creates,
+/// releases or deletes a handle row takes the lock of that handle first,
+/// except the cleanup, which only tries it, see [`clean_up`].
+async fn lock_handles(conn: &mut PgConnection, handles: &[&str]) -> Result<(), Failure> {
+    let mut keys: Vec<i32> = handles.iter().map(|handle| handle_key(handle)).collect();
+    keys.sort_unstable();
+    keys.dedup();
+    for key in keys {
+        sqlx::query("SELECT pg_advisory_xact_lock($1, $2)")
+            .bind(HANDLE_LOCK_CLASS)
+            .bind(key)
+            .execute(&mut *conn)
+            .await?;
+    }
+    Ok(())
+}
+
 /// Locks the row of a handle that the account holds or uses.
 async fn lock_handle(conn: &mut PgConnection, handle: &str) -> Result<(), Failure> {
     let locked: Option<i32> =
@@ -371,55 +406,81 @@ enum Claim {
 }
 
 /// Inserts the row of `handle` for `account`, or locks the row that
-/// exists. The lock statement reads only the row it locks.
+/// exists. The caller holds the handle's advisory lock, see
+/// [`lock_handles`], so no other write inserts or deletes the row between
+/// the two statements. The lock statement reads only the row it locks.
 async fn claim_handle(
     conn: &mut PgConnection,
     handle: &str,
     account: &AccountId,
+    env: &Env,
 ) -> Result<Claim, Failure> {
-    for _ in 0..CLAIM_ATTEMPTS {
-        let inserted = sqlx::query(
-            "INSERT INTO profiles.handles (handle, account, held_until) VALUES ($1, $2, NULL)
-             ON CONFLICT (handle) DO NOTHING",
-        )
-        .bind(handle)
-        .bind(&account.as_bytes()[..])
-        .execute(&mut *conn)
-        .await?
-        .rows_affected();
-        if inserted == 1 {
-            return Ok(Claim::Inserted);
-        }
-        let row: Option<(Vec<u8>, Option<i64>)> = sqlx::query_as(
-            "SELECT account, held_until FROM profiles.handles WHERE handle = $1 FOR UPDATE",
-        )
-        .bind(handle)
-        .fetch_optional(&mut *conn)
-        .await?;
-        if let Some((owner, held_until)) = row {
-            return Ok(Claim::Existing { owner, held_until });
-        }
-        // The cleanup of another write deleted the row after the insert
-        // saw it. Try again.
+    let inserted = sqlx::query(
+        "INSERT INTO profiles.handles (handle, account, held_until) VALUES ($1, $2, NULL)
+         ON CONFLICT (handle) DO NOTHING",
+    )
+    .bind(handle)
+    .bind(&account.as_bytes()[..])
+    .execute(&mut *conn)
+    .await?
+    .rows_affected();
+    if inserted == 1 {
+        return Ok(Claim::Inserted);
     }
-    Err(Failure::Internal("a handle row vanished more than once"))
+    hook!(env, ClaimConflicted);
+    let row: Option<(Vec<u8>, Option<i64>)> = sqlx::query_as(
+        "SELECT account, held_until FROM profiles.handles WHERE handle = $1 FOR UPDATE",
+    )
+    .bind(handle)
+    .fetch_optional(&mut *conn)
+    .await?;
+    row.map(|(owner, held_until)| Claim::Existing { owner, held_until })
+        .ok_or(Failure::Internal("a handle row vanished under its lock"))
 }
 
 /// Deletes up to [`CLEANUP_BATCH`] rows of holds that ended by the stored
 /// clock value, except the rows of `keep`, which this transaction locked.
-/// Skips rows another transaction holds, so it never waits. An ended hold
-/// still links an old handle to its account, so it does not stay longer
-/// than it has to.
+/// An ended hold still links an old handle to its account, so it does not
+/// stay longer than it has to.
+///
+/// It never waits. It tries the advisory lock of each handle and skips a
+/// handle whose lock another write holds: that write may have seen the
+/// row and count on it. Then it locks the rows with `SKIP LOCKED`, and
+/// checks again that their hold ended, since a write that held the lock
+/// before may have taken the handle over.
 async fn clean_up(conn: &mut PgConnection, keep: &[&str]) -> Result<(), Failure> {
     let keep: Vec<String> = keep.iter().map(|&handle| handle.to_owned()).collect();
-    let ended: Vec<String> = sqlx::query_scalar(
+    let candidates: Vec<String> = sqlx::query_scalar(
         "SELECT handle FROM profiles.handles
          WHERE held_until <= (SELECT value FROM profiles.clock) AND NOT (handle = ANY($1))
-         ORDER BY held_until LIMIT $2
-         FOR UPDATE SKIP LOCKED",
+         ORDER BY held_until LIMIT $2",
     )
     .bind(&keep)
     .bind(CLEANUP_BATCH)
+    .fetch_all(&mut *conn)
+    .await?;
+    if candidates.is_empty() {
+        return Ok(());
+    }
+    let keys: Vec<i32> = candidates.iter().map(|handle| handle_key(handle)).collect();
+    let free: Vec<String> = sqlx::query_scalar(
+        "SELECT c.handle FROM unnest($1::text[], $2::int4[]) AS c (handle, key)
+         WHERE pg_try_advisory_xact_lock($3, c.key)",
+    )
+    .bind(&candidates)
+    .bind(&keys)
+    .bind(HANDLE_LOCK_CLASS)
+    .fetch_all(&mut *conn)
+    .await?;
+    if free.is_empty() {
+        return Ok(());
+    }
+    let ended: Vec<String> = sqlx::query_scalar(
+        "SELECT handle FROM profiles.handles
+         WHERE handle = ANY($1) AND held_until <= (SELECT value FROM profiles.clock)
+         FOR UPDATE SKIP LOCKED",
+    )
+    .bind(&free)
     .fetch_all(&mut *conn)
     .await?;
     if !ended.is_empty() {
@@ -482,16 +543,18 @@ pub(crate) async fn put(
         .at(Field::Handle.pointer()));
     }
 
-    // Lock the handle rows in sorted order, see the module docs.
+    // Lock the handles by key, then their rows in sorted order, see the
+    // module docs.
     let mut rows: Vec<&str> = [Some(target), current_handle.filter(|&h| h != target)]
         .into_iter()
         .flatten()
         .collect();
+    lock_handles(&mut tx, &rows).await?;
     rows.sort_unstable();
     let mut claim = None;
     for &handle in &rows {
         if handle == target {
-            claim = Some(claim_handle(&mut tx, handle, account).await?);
+            claim = Some(claim_handle(&mut tx, handle, account, env).await?);
         } else {
             lock_handle(&mut tx, handle).await?;
         }
@@ -669,6 +732,7 @@ pub(crate) async fn delete(pool: &PgPool, account: &AccountId, env: &Env) -> Res
     let Some(profile) = load_profile(&mut tx, account).await? else {
         return Ok(false);
     };
+    lock_handles(&mut tx, &[profile.handle.as_str()]).await?;
     lock_handle(&mut tx, &profile.handle).await?;
     clean_up(&mut tx, &[profile.handle.as_str()]).await?;
     let now = module_clock(&mut tx, env).await?;

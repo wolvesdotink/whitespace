@@ -463,6 +463,99 @@ async fn a_put_answers_with_the_reading_it_decided_with(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
+async fn a_cleanup_skips_the_row_of_a_handle_a_claim_found(pool: PgPool) {
+    let (site, gates) = gated_site(pool.clone()).await;
+    hold_ends_now(&site).await;
+    // The stored clock passes the end of the hold on edge.fern, and no
+    // write has cleaned up since.
+    sqlx::query("UPDATE profiles.clock SET value = $1")
+        .bind(i64::try_from(T0 + HOLD_SECS).unwrap_or_else(|err| panic!("{err}")))
+        .execute(&pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+
+    // Quill's insert finds the ended hold's row, and quill stops before it
+    // locks the row.
+    let gate = gates.arm(Point::ClaimConflicted);
+    let claim = spawn_put(&site, account(1), "edge.fern");
+    gate.reached().await;
+    // Moss's write cleans up now. Quill holds the handle's lock, so the
+    // cleanup skips the row, and moss does not wait for quill.
+    site.put_handle(account(2), "moss.fern")
+        .await
+        .assert_status(StatusCode::CREATED);
+    assert!(
+        site.handle_rows()
+            .await
+            .iter()
+            .any(|(handle, _, _)| handle == "edge.fern"),
+        "the cleanup deleted a row a claim had found"
+    );
+    gate.release();
+    join(claim).await.assert_status(StatusCode::CREATED);
+    assert_eq!(
+        owner_of(&site, "edge.fern").await,
+        Some(hex(account(1).as_bytes()))
+    );
+    site.assert_consistent().await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn accounts_cycling_one_handle_never_get_a_server_error(pool: PgPool) {
+    let site = Site::start(pool).await;
+    // Four accounts take `cycled` in turn. The one that gets it deletes its
+    // profile, which holds the handle, and moves the clock past the hold,
+    // so the hold has ended for everyone's next try.
+    let cyclers = (1..=4u8).map(|seed| {
+        let site = site.clone();
+        tokio::spawn(async move {
+            let me = account(seed);
+            let mut statuses = Vec::new();
+            for _ in 0..15 {
+                let reply = site.put_handle(me, "cycled").await;
+                statuses.push(reply.status);
+                if reply.status.is_success() {
+                    statuses.push(site.delete(me).await.status);
+                    site.clock.advance(HOLD_SECS);
+                }
+            }
+            statuses
+        })
+    });
+    // Two more accounts keep writing other handles, and each of their
+    // writes cleans up ended holds, `cycled` among them.
+    let cleaners = (5..=6u8).map(|seed| {
+        let site = site.clone();
+        tokio::spawn(async move {
+            let me = account(seed);
+            let mut statuses = Vec::new();
+            for round in 0..30 {
+                let body = serde_json::json!({
+                    "handle": format!("cleaner.{seed}"),
+                    "display_name": format!("Cleaner {round}"),
+                });
+                statuses.push(site.put(me, &body).await.status);
+            }
+            statuses
+        })
+    });
+    let tasks: Vec<JoinHandle<Vec<StatusCode>>> = cyclers.chain(cleaners).collect();
+    let mut taken = 0;
+    for task in tasks {
+        let statuses = task.await.unwrap_or_else(|err| panic!("{err}"));
+        for status in statuses {
+            assert!(
+                status.is_success() || status == StatusCode::CONFLICT,
+                "{status}"
+            );
+            taken += usize::from(status == StatusCode::CREATED);
+        }
+    }
+    assert!(taken > 2, "only {taken} creations");
+    site.assert_consistent().await;
+}
+
+#[sqlx::test(migrations = false)]
 async fn a_change_and_its_event_commit_together(pool: PgPool) {
     let (site, gates) = gated_site(pool).await;
     let quill = account(1);
