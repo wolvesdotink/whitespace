@@ -389,11 +389,8 @@ impl StateStore for PgStateStore {
         .fetch_optional(&mut *tx)
         .await?;
         hook!(self.hooks, CompleteLocked);
-        let clock = read_clock(&mut tx, system).await?;
-        if !rules::before_deadline(staged.grant_expires_at, clock) {
-            tx.commit().await?;
-            return Ok(CompleteOutcome::DeadlinePassed);
-        }
+        // The record is checked first: a record removed for expiry, or by
+        // restart recovery, reports `reservation_lost`, whatever the clock.
         let holds_ours = row.is_some_and(|(state, held, generation)| {
             state == "reserved"
                 && held == upload_id.as_bytes()
@@ -402,6 +399,11 @@ impl StateStore for PgStateStore {
         if !holds_ours {
             tx.commit().await?;
             return Ok(CompleteOutcome::NoReservation);
+        }
+        let clock = read_clock(&mut tx, system).await?;
+        if !rules::before_deadline(staged.grant_expires_at, clock) {
+            tx.commit().await?;
+            return Ok(CompleteOutcome::DeadlinePassed);
         }
         sqlx::query(
             "UPDATE storage.grant_records \

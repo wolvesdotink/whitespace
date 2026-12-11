@@ -31,7 +31,12 @@
 //!
 //! # What callers must still do
 //!
-//! - Run [`Provider::recover`] once at start, before anything else.
+//! - Run [`Provider::recover`] once at start, before anything else, and
+//!   only while no process of the provider runs an upload. Several
+//!   processes can share the stores, but recovery deletes every reserved
+//!   record and its staged bytes, so it would end the uploads that another
+//!   process is running. Start or restart all processes together, or stop
+//!   the others' uploads first. See [`Provider::recover`].
 //! - Run [`Provider::sweep`] every few minutes.
 //! - Authenticate upload requests if the HTTP API document requires it.
 

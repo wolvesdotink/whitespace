@@ -45,6 +45,18 @@ where
     /// Restart recovery. Run it once at start; uploads, leases and
     /// downloads are refused until it succeeded.
     ///
+    /// Run it only while no process of this provider runs an upload.
+    /// Step 1 below deletes every reserved record in the state store, also
+    /// the record of an upload another process is staging right now, and
+    /// discards its staged generation; step 3 then deletes every file
+    /// nothing names. Such an upload fails with
+    /// [`Refusal::ReservationLost`](crate::Refusal::ReservationLost) and
+    /// leaks no file, but it fails. Outside step 1, the sweep for files
+    /// nothing names never deletes a generation that is being staged: an
+    /// upload reserves its grant id, with the generation id in the record,
+    /// before it creates the generation, and generation ids are never used
+    /// again.
+    ///
     /// In this order:
     ///
     /// 1. Deletes every reserved record and discards its staged generation

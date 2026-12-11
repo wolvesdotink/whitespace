@@ -69,5 +69,8 @@ pub trait StagedWriter: Send + 'static {
     fn append(&mut self, bytes: &[u8]) -> impl Future<Output = Result<(), StorageError>> + Send;
 
     /// Makes the bytes durable and readable under the generation id.
+    ///
+    /// Fails with [`StorageError::MissingGeneration`] if the staged
+    /// generation was deleted while it was written.
     fn make_durable(self) -> impl Future<Output = Result<(), StorageError>> + Send;
 }

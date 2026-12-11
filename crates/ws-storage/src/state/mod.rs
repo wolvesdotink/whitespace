@@ -86,10 +86,10 @@ pub struct StagedObject {
 pub enum CompleteOutcome {
     /// The record is completed and notes the staged generation.
     Completed,
-    /// The completion deadline has passed. No record changed.
-    DeadlinePassed,
     /// No reserved record holds this upload's id. No record changed.
     NoReservation,
+    /// The completion deadline has passed. No record changed.
+    DeadlinePassed,
 }
 
 /// The result of [`StateStore::make_servable`].
@@ -202,9 +202,9 @@ pub trait StateStore: Send + Sync + 'static {
         upload_id: UploadId,
     ) -> impl Future<Output = Result<bool, StorageError>> + Send;
 
-    /// Section 10.3 step 1. Takes the grant id lock, then reads the
-    /// provider clock, checks the completion deadline and that a reserved
-    /// record holds `upload_id`, and if both pass marks the record
+    /// Section 10.3 step 1. Takes the grant id lock, checks that a
+    /// reserved record holds `upload_id`, then reads the provider clock and
+    /// checks the completion deadline. If both pass, marks the record
     /// completed with the staged object noted in it.
     fn complete_reservation(
         &self,

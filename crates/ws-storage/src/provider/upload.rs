@@ -8,7 +8,7 @@ use crate::hooks::hook;
 use crate::state::{CompleteOutcome, Reservation, ReserveOutcome, ServableOutcome, StagedObject};
 use crate::{
     GenerationId, KeySource, ProviderError, Refusal, StagedWriter, StateStore, StorageBackend,
-    SystemClock, UploadId,
+    StorageError, SystemClock, UploadId,
 };
 
 /// What a successful upload reports.
@@ -224,9 +224,11 @@ where
     ///
     /// - `size_mismatch` or `hash_mismatch` if the bytes do not verify.
     ///   The upload is discarded and the grant stays usable.
-    /// - `expired` if the completion deadline passed at step 1 or step 2.
     /// - [`Refusal::ReservationLost`] if the reserved record no longer
-    ///   holds this upload at step 1.
+    ///   holds this upload at step 1, or its staged generation was deleted
+    ///   with the record before step 1. Record removal and restart
+    ///   recovery do both.
+    /// - `expired` if the completion deadline passed at step 1 or step 2.
     /// - [`Refusal::Delisted`] if the content id was delisted meanwhile.
     /// - [`ProviderError::Storage`] if storage fails.
     pub async fn finish(mut self) -> Result<UploadReceipt, ProviderError> {
@@ -243,9 +245,19 @@ where
         let Some(writer) = writer else {
             return Err(Refusal::ReservationLost.into());
         };
-        if let Err(error) = writer.make_durable().await {
-            self.release().await;
-            return Err(error.into());
+        match writer.make_durable().await {
+            Ok(()) => {}
+            // Only record removal and restart recovery delete the staged
+            // generation of a running upload, and both delete its reserved
+            // record first.
+            Err(StorageError::MissingGeneration(_)) => {
+                self.release().await;
+                return Err(Refusal::ReservationLost.into());
+            }
+            Err(error) => {
+                self.release().await;
+                return Err(error.into());
+            }
         }
         hook!(self.provider.inner.hooks, StagedDurable);
 

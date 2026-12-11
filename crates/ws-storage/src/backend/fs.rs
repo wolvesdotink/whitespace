@@ -75,6 +75,7 @@ impl FsBackend {
 /// Writes one staged generation of an [`FsBackend`].
 #[derive(Debug)]
 pub struct FsWriter {
+    generation: GenerationId,
     file: File,
     staging_path: PathBuf,
     object_path: PathBuf,
@@ -101,6 +102,7 @@ impl StorageBackend for FsBackend {
             .await
             .map_err(StorageError::io("create staged generation"))?;
         Ok(FsWriter {
+            generation,
             file,
             staging_path,
             object_path,
@@ -193,9 +195,15 @@ impl StagedWriter for FsWriter {
             .await
             .map_err(StorageError::io("sync staged generation"))?;
         drop(self.file);
-        fs::rename(&self.staging_path, &self.object_path)
-            .await
-            .map_err(StorageError::io("rename staged generation"))?;
+        match fs::rename(&self.staging_path, &self.object_path).await {
+            Ok(()) => {}
+            // Record removal or restart recovery deleted the staged file
+            // while this upload still wrote to it.
+            Err(e) if e.kind() == ErrorKind::NotFound => {
+                return Err(StorageError::MissingGeneration(self.generation));
+            }
+            Err(e) => return Err(StorageError::io("rename staged generation")(e)),
+        }
         sync_dir(&self.objects_dir).await?;
         sync_dir(&self.staging_dir).await
     }
