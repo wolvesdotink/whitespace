@@ -87,3 +87,9 @@ export const avatarInitialsRatio = 0.4;
 export const borderWidth = {
   thin: 1,
 } as const;
+
+/** Sizes of the logo mark. */
+export const logoSize = {
+  /** At the top of a screen, next to its content. */
+  header: 40,
+} as const;
