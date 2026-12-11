@@ -524,6 +524,11 @@ fn names_of_invisible_characters_alone_are_too_short() {
     }
 }
 
+/// An ideograph with a variation selector, as some Japanese names use.
+const IDEOGRAPH_VARIANT: &str = "\u{845B}\u{E0100}\u{98FE}";
+/// A Mongolian word with a free variation selector.
+const MONGOLIAN_VARIANT: &str = "\u{1820}\u{182D}\u{180B}\u{1820}";
+
 #[test]
 fn scripts_and_emoji_that_need_invisible_characters_pass() {
     for input in [
@@ -541,6 +546,8 @@ fn scripts_and_emoji_that_need_invisible_characters_pass() {
         DEVANAGARI_ZWNJ,
         ARABIC,
         HEBREW,
+        IDEOGRAPH_VARIANT,
+        MONGOLIAN_VARIANT,
     ] {
         assert_eq!(name(input), Ok(input.to_owned()), "{input:?}");
         assert_eq!(bio(input), Ok(Some(input.to_owned())), "{input:?}");
@@ -562,6 +569,14 @@ fn scripts_and_emoji_that_need_invisible_characters_pass() {
         "Quill\u{E0067}\u{E007F}",
         "\u{E007F}",
         "\u{0645}\u{200C}",
+        // An ideographic selector after a Latin letter, alone, and doubled.
+        "Quill\u{E0100}",
+        "\u{E0100}",
+        "\u{845B}\u{E0100}\u{E0101}",
+        // A Mongolian selector after a Latin letter, alone, and doubled.
+        "Quill\u{180B}",
+        "\u{180B}",
+        "\u{182D}\u{180B}\u{180C}",
     ] {
         assert_eq!(
             name_refused(input),

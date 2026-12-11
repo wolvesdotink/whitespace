@@ -68,7 +68,8 @@
 
 use icu_properties::props::{
     BidiControl, DefaultIgnorableCodePoint, Emoji, EmojiModifier, ExtendedPictographic,
-    GeneralCategory, GeneralCategoryGroup, JoiningType, PrependedConcatenationMark, WhiteSpace,
+    GeneralCategory, GeneralCategoryGroup, JoiningType, PrependedConcatenationMark, Script,
+    UnifiedIdeograph, WhiteSpace,
 };
 use icu_properties::{CodePointMapData, CodePointSetData};
 use unicode_normalization::UnicodeNormalization;
@@ -348,6 +349,11 @@ const VS15: char = '\u{FE0E}';
 const VS16: char = '\u{FE0F}';
 const TAG_SPECS: std::ops::RangeInclusive<char> = '\u{E0020}'..='\u{E007E}';
 const CANCEL_TAG: char = '\u{E007F}';
+/// VARIATION SELECTOR-17 to -256, the selectors of ideographic variation
+/// sequences.
+const IDEOGRAPHIC_SELECTORS: std::ops::RangeInclusive<char> = '\u{E0100}'..='\u{E01EF}';
+/// The Mongolian free variation selectors one to four.
+const MONGOLIAN_SELECTORS: [char; 4] = ['\u{180B}', '\u{180C}', '\u{180D}', '\u{180F}'];
 /// The canonical combining class of a virama.
 const VIRAMA: u8 = 9;
 
@@ -374,6 +380,15 @@ const VIRAMA: u8 = 9;
 ///   U+E007F after such a run: an emoji tag sequence (Unicode Technical
 ///   Standard 51, definition ED-14a), as in the flags of England, Scotland
 ///   and Wales.
+/// - U+E0100 to U+E01EF directly after a `Unified_Ideograph`: an
+///   ideographic variation sequence (Unicode Technical Standard 37). Some
+///   Japanese names are written with one.
+/// - The Mongolian free variation selectors U+180B, U+180C, U+180D and
+///   U+180F directly after a character of the Mongolian script, which is
+///   where traditional Mongolian spelling puts them.
+///
+/// A selector picks one glyph of a character that is visible already, so it
+/// cannot hide text or make an empty name.
 ///
 /// Every other default-ignorable or format character is refused wherever
 /// it stands, as is one of these anywhere else.
@@ -425,6 +440,13 @@ fn ignorable_in_context(chars: &[char], i: usize) -> bool {
             base.is_some_and(|&c| emoji(c)) && end == Some(&CANCEL_TAG)
         }
         CANCEL_TAG => before.is_some_and(|c| TAG_SPECS.contains(&c)),
+        c if IDEOGRAPHIC_SELECTORS.contains(&c) => {
+            before.is_some_and(|b| CodePointSetData::new::<UnifiedIdeograph>().contains(b))
+        }
+        c if MONGOLIAN_SELECTORS.contains(&c) => before.is_some_and(|b| {
+            !MONGOLIAN_SELECTORS.contains(&b)
+                && CodePointMapData::<Script>::new().get(b) == Script::Mongolian
+        }),
         _ => false,
     }
 }

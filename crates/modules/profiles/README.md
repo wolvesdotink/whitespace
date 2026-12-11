@@ -32,6 +32,8 @@ The account of a signed route is the one that signed it. No body or path names i
   | U+200C zero width non-joiner | only after a virama, or between joining letters (RFC 5892, A.1), as Persian needs | same |
   | U+FE0E, U+FE0F variation selectors | only directly after an emoji character | same |
   | Tag characters U+E0020 to U+E007F | only in an emoji tag sequence, such as the flag of Wales | same |
+  | U+E0100 to U+E01EF ideographic variation selectors | only directly after a unified ideograph, as some Japanese names need | same |
+  | U+180B, U+180C, U+180D, U+180F Mongolian free variation selectors | only directly after a Mongolian letter | same |
   | Any other `Default_Ignorable_Code_Point` or format character (`Cf`), such as U+200B, U+2060, U+FEFF | refused | refused |
   | Prepended concatenation marks, such as U+0600 | allowed | allowed |
   | Blanks: U+00AD, U+115F, U+1160, U+3164, U+FFA0, U+2800 | refused | refused |
