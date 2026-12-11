@@ -1,6 +1,7 @@
 import type { MessageId } from "@whitespace/i18n";
 import { EmptyState, type IconName, Panel, Screen } from "@whitespace/ui";
 import { useIntl } from "react-intl";
+import { useTabBarScroll } from "../navigation/useTabBarScroll";
 import { useTabBarSpace } from "../navigation/useTabBarSpace";
 
 export type NotBuiltScreenProps = {
@@ -16,9 +17,12 @@ export type NotBuiltScreenProps = {
 export function NotBuiltScreen({ icon, titleId, bodyId }: NotBuiltScreenProps) {
   const intl = useIntl();
   const tabBar = useTabBarSpace();
+  const scroll = useTabBarScroll();
   return (
-    // The tab bar floats over the bottom edge and covers its safe area.
-    <Screen edges={["top", "left", "right"]} endSpace={tabBar}>
+    // The tab bar floats over the bottom edge and covers its safe area. The
+    // screen is short, so its scrolling leaves the bar full, but a long
+    // translation or a large text size can make it long enough to shrink it.
+    <Screen edges={["top", "left", "right"]} endSpace={tabBar} scroll={scroll} testID="not-built">
       <Panel>
         <EmptyState
           icon={icon}

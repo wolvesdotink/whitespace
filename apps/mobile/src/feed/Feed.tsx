@@ -2,6 +2,7 @@ import { useTheme } from "@whitespace/ui";
 import { type ReactElement, useCallback, useState } from "react";
 import { FlatList, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useTabBarScroll } from "../navigation/useTabBarScroll";
 import { useTabBarSpace } from "../navigation/useTabBarSpace";
 import { FeedItemView } from "./FeedItemView";
 import type { FeedItem } from "./types";
@@ -24,7 +25,8 @@ export type FeedProps = {
  * and the empty state sit inside the gutter at a readable width.
  *
  * The tab bar floats over the bottom of the list and covers the bottom safe
- * area, so the list pads its end by the bar's height.
+ * area, so the list pads its end by the bar's height. The list tells the bar
+ * when it scrolls, so the bar shrinks while the user reads down the feed.
  *
  * The list remembers which long posts are open by item id. It holds that
  * state above the rows, so a row the list recycles shows the right state,
@@ -53,6 +55,7 @@ export function Feed({ items, header, empty, label, testID }: FeedProps) {
   }, []);
   const insets = useSafeAreaInsets();
   const tabBar = useTabBarSpace();
+  const scroll = useTabBarScroll();
   const side = Math.max(insets.left, insets.right) + theme.layout.gutter;
   const inset = (child: ReactElement) => (
     <View
@@ -68,6 +71,7 @@ export function Feed({ items, header, empty, label, testID }: FeedProps) {
   );
   return (
     <FlatList
+      {...scroll}
       testID={testID}
       aria-label={label}
       style={{ flex: 1, backgroundColor: theme.colors.frame }}
