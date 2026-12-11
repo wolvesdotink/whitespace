@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { ScrollView, View } from "react-native";
+import { ScrollView, type ScrollViewProps, View } from "react-native";
 import { type Edge, useSafeAreaInsets } from "react-native-safe-area-context";
 import { SurfaceProvider } from "../theme/surface";
 import { useTheme } from "../theme/ThemeProvider";
@@ -17,6 +17,11 @@ export type ScreenProps = {
    * such as the tab bar, so the last item can scroll clear of it.
    */
   endSpace?: number;
+  /**
+   * Scroll handling for the screen's scroll view, such as the props that let
+   * the tab bar shrink while the screen scrolls down.
+   */
+  scroll?: Pick<ScrollViewProps, "onScroll" | "scrollEventThrottle">;
   testID?: string;
 };
 
@@ -27,7 +32,7 @@ const ALL_EDGES: readonly Edge[] = ["top", "right", "bottom", "left"];
  * content that scrolls inside the safe area at a readable width. Text, icons
  * and the logo inside it take the frame's foreground colours.
  */
-export function Screen({ children, edges = ALL_EDGES, endSpace = 0, testID }: ScreenProps) {
+export function Screen({ children, edges = ALL_EDGES, endSpace = 0, scroll, testID }: ScreenProps) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const inset = (edge: Edge) => (edges.includes(edge) ? insets[edge] : 0);
@@ -41,6 +46,8 @@ export function Screen({ children, edges = ALL_EDGES, endSpace = 0, testID }: Sc
     <SurfaceProvider surface="frame">
       <View testID={testID} style={{ flex: 1, backgroundColor: theme.colors.frame }}>
         <ScrollView
+          {...scroll}
+          {...(testID !== undefined && { testID: `${testID}-scroll` })}
           contentContainerStyle={{
             flexGrow: 1,
             paddingTop: inset("top") + gutter,
