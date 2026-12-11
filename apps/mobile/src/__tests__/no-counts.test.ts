@@ -6,7 +6,8 @@
 //
 // It reads every name a component or type could carry a count under: the
 // properties of types, interfaces and inline object types, the names in
-// destructured parameters, and the attributes passed in JSX. It splits
+// destructured parameters, the attributes passed in JSX, and the keys of
+// object literals, which an inferred type or a spread can turn into props. It splits
 // camelCase names into words and fails on a word that names a count or an
 // engagement signal. It checks names, not meaning: a count under an
 // innocent name passes, so review still matters.
@@ -63,7 +64,12 @@ function namesIn(path: string, text: string): Found[] {
   const found: Found[] = [];
   const add = (name: ts.Node) => {
     const { line } = source.getLineAndCharacterOfPosition(name.getStart(source));
-    found.push({ name: name.getText(source).replace(/["']/g, ""), where: `${path}:${line + 1}` });
+    // A computed key in a string, `{ ["likeCount"]: 3 }`, names a property too.
+    const key =
+      ts.isComputedPropertyName(name) && ts.isStringLiteralLike(name.expression)
+        ? name.expression.text
+        : name.getText(source);
+    found.push({ name: key.replace(/["'`]/g, ""), where: `${path}:${line + 1}` });
   };
   const visit = (node: ts.Node) => {
     // Fields of types, interfaces, inline object types and classes.
@@ -75,6 +81,17 @@ function namesIn(path: string, text: string): Found[] {
     }
     // `<Card likeCount={n} />`
     if (ts.isJsxAttribute(node)) add(node.name);
+    // `{ likeCount: 3 }` and `{ likes }` in an object literal. `typeof` can
+    // make a props type of one, and a JSX spread passes it on.
+    if (ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) add(node.name);
+    if (ts.isMethodDeclaration(node) && ts.isObjectLiteralExpression(node.parent)) add(node.name);
+    // `props.likeCount = 3` or `props["likeCount"] = 3` adds a property.
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+      const target = node.left;
+      if (ts.isPropertyAccessExpression(target)) add(target.name);
+      if (ts.isElementAccessExpression(target) && ts.isStringLiteralLike(target.argumentExpression))
+        add(target.argumentExpression);
+    }
     ts.forEachChild(node, visit);
   };
   visit(source);
@@ -159,8 +176,29 @@ describe("no counts in feed types or component props", () => {
     ],
     ["a JSX attribute", "const card = <MediaCard play_count={3} />;", "play_count"],
     ["a quoted property", 'type Props = { "view-count": number };', "view-count"],
+    [
+      "an inferred props type passed through a spread",
+      "const props = { likeCount: 3 };\ntype Props = typeof props;\nconst card = <Card {...props} />;",
+      "likeCount",
+    ],
+    [
+      "a shorthand property",
+      "const followers = 3;\nconst card = <Card {...{ followers }} />;",
+      "followers",
+    ],
+    [
+      "an object literal passed as a prop value",
+      "const card = <Card stats={{ viewCount: 3 }} />;",
+      "viewCount",
+    ],
+    ["a computed string key", 'const props = { ["play_count"]: 3 };', "play_count"],
+    ["a computed template key", "const props = { [`totalPlays`]: 3 };", "totalPlays"],
+    ["a property set by assignment", "props.likes = 3;", "likes"],
+    ["a property set by a string index", 'props["reposts"] = 3;', "reposts"],
+    ["a method in an object literal", "const card = { score() { return 3; } };", "score"],
   ])("catches a count in %s", (_, source, name) => {
-    expect(countNamesIn(namesIn("fixture.tsx", source))).toEqual([`fixture.tsx:1: ${name}`]);
+    const found = countNamesIn(namesIn("fixture.tsx", source));
+    expect(found.map((entry) => entry.replace(/:\d+:/, ":"))).toEqual([`fixture.tsx: ${name}`]);
   });
 
   it("lets through the platform names it lists, and only those", () => {
@@ -175,7 +213,9 @@ describe("no counts in feed types or component props", () => {
       type Props = { viewport: number; preview: string; account: string; overview: string };
       interface More { accountId: string; display: string; replay: boolean; plain: string }
       export function Card({ viewport, preview, account }: Props) {
-        return <MediaCard discount={0} likelihood={viewport} />;
+        const style = { overview: 1, replay: true, ["display"]: "flex" };
+        style.plain = preview;
+        return <MediaCard discount={0} likelihood={viewport} {...{ account }} style={style} />;
       }
     `;
     expect(countNamesIn(namesIn("fixture.tsx", source))).toEqual([]);

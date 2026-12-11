@@ -5,7 +5,7 @@
   "tabs.create": "Create",
   "tabs.messages": "Messages",
   "tabs.profile": "Profile",
-  "tabs.position": "{label}, tab, {position} of {count}",
+  "tabs.position": "{label}, tab, {position} of {size}",
   "stories.label": "Stories",
   "stories.yours": "Your story",
   "stories.add": "Add to your story",

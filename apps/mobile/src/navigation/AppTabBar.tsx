@@ -43,7 +43,7 @@ export function AppTabBar({
       selectedKey={selected?.key ?? ""}
       bottomInset={insets.bottom}
       positionLabel={(item, position, count) =>
-        intl.formatMessage({ id: "tabs.position" }, { label: item.label, position, count })
+        intl.formatMessage({ id: "tabs.position" }, { label: item.label, position, size: count })
       }
       onSelect={(key) => {
         const event = emitter.emit({ type: "tabPress", target: key, canPreventDefault: true });
