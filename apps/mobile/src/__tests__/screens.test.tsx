@@ -121,9 +121,10 @@ describe("home", () => {
     expect(screen).toHavePathname("/create");
   });
 
-  it("names the app with the logo", async () => {
+  it("starts with stories without a logo", async () => {
     await renderAt(["en-US"]);
-    expect(screen.getByRole("img", { name: "Whitespace" })).toBeOnTheScreen();
+    expect(screen.queryByRole("img", { name: "Whitespace" })).toBeNull();
+    expect(screen.getByTestId("story-own")).toBeOnTheScreen();
   });
 });
 

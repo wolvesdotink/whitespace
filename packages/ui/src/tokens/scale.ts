@@ -87,12 +87,3 @@ export const avatarInitialsRatio = 0.4;
 export const borderWidth = {
   thin: 1,
 } as const;
-
-/** Widths of the logo mark. */
-export const logoSize = {
-  /**
-   * At the top of the home screen. The mark is a quiet signature there, about
-   * as heavy as a line of label text, not a headline.
-   */
-  header: 44,
-} as const;
