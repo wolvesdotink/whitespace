@@ -1,6 +1,20 @@
-import { type ComponentRef, type ReactNode, useEffect, useRef, useState } from "react";
+import { type ComponentRef, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Animated, Easing, Platform, StyleSheet, type View } from "react-native";
 import { useTheme } from "../theme/ThemeProvider";
+import {
+  type Animatable,
+  animateOnWeb,
+  OPENING_MIN_BUDGET,
+  type OpeningPlan,
+  openingTiming,
+  planOpening,
+  remainingUntil,
+  STILL_FADE,
+  TURN_FADE,
+  TURN_ROTATION,
+  TURN_SCALE,
+  TURN_TIMES,
+} from "./openingPlan";
 
 type OpeningProps = {
   children: ReactNode;
@@ -12,13 +26,6 @@ type OpeningProps = {
   onDone: () => void;
 };
 
-// The two ends of the horizon settle together. Keep the frame opaque until
-// the mark has nearly gone so it never sits on top of a line of text.
-const settle = [0, 0.12, 0.5, 0.84, 0.97, 1];
-const times = [0, 60, 150, 240, 320, 400];
-const scale = settle.map((amount) => 1 + amount * 0.2);
-const rotation = settle.map((amount) => `${amount * 6}deg`);
-
 export function Opening({
   children,
   deadline,
@@ -28,76 +35,105 @@ export function Opening({
   onDone,
 }: OpeningProps) {
   const { colors } = useTheme();
-  const [budget, setBudget] = useState<number>();
+  const [laidOut, setLaidOut] = useState(false);
+  const [plan, setPlan] = useState<OpeningPlan>();
   const [clock] = useState(() => new Animated.Value(0));
   const frame = useRef<ComponentRef<typeof View>>(null);
   const mark = useRef<ComponentRef<typeof View>>(null);
-  // Do not rush the turn on a slow launch. Use the same quiet fade as
-  // reduced motion when there is too little time left for the gesture.
-  const reducedMotion = preference || (budget !== undefined && budget < 260);
-  const reveal = reducedMotion ? 40 : 310;
-  const duration = reducedMotion ? 150 : 640;
+  // A new callback from the parent must not restart a running animation.
+  const handlers = useRef({ onReveal, onDone });
+  useEffect(() => {
+    handlers.current = { onReveal, onDone };
+  });
   const web = Platform.OS === "web";
 
+  // Fix the plan from one sample once the preference is known. It never
+  // changes after that, so the native interpolations stay put while the
+  // animation runs.
   useEffect(() => {
-    if (budget === undefined || preference === undefined) return;
-    const remaining = (deadline ?? Infinity) - performance.now();
-    if (remaining < 60) {
-      onDone();
-      return;
-    }
-    const factor = Math.min(1, remaining / duration);
-    const timer = setTimeout(onReveal, reveal * factor);
+    if (!laidOut || preference === undefined || plan) return;
+    const next = planOpening(remainingUntil(deadline), preference);
+    if (next) setPlan(next);
+    else handlers.current.onDone();
+  }, [deadline, laidOut, plan, preference]);
+
+  useEffect(() => {
+    if (!plan) return;
+    const { reveal, duration } = openingTiming(plan);
+    const timer = setTimeout(() => handlers.current.onReveal(), reveal * plan.factor);
+    const done = () => handlers.current.onDone();
     if (web) {
       // Animated's web driver runs in JS. Let the browser composite instead.
-      const surface = frame.current as unknown as HTMLElement;
-      const ring = mark.current as unknown as HTMLElement;
-      if (!surface.animate) {
-        clearTimeout(timer);
-        onDone();
-        return;
-      }
-      const fade = surface.animate([{ opacity: 1 }, { opacity: 0 }], {
-        delay: reveal * factor,
-        duration: (duration - reveal) * factor,
-        fill: "forwards",
-        easing: "ease-in-out",
-      });
-      const motion = reducedMotion
-        ? ring.animate([{ opacity: 1 }, { opacity: 0 }], {
-            duration: 65 * factor,
-            fill: "forwards",
-          })
-        : ring.animate(
-            times.map((time, i) => ({
-              offset: time / 400,
-              transform: `rotate(${rotation[i]}) scale(${scale[i]})`,
-              opacity: time <= 240 ? 1 : (400 - time) / 160,
-            })),
-            { duration: 400 * factor, fill: "forwards" },
-          );
-      fade.onfinish = onDone;
+      const stop = animateOnWeb(
+        frame.current as unknown as Animatable | null,
+        mark.current as unknown as Animatable | null,
+        plan,
+        done,
+      );
       return () => {
         clearTimeout(timer);
-        fade.cancel();
-        motion.cancel();
+        stop();
       };
     }
-
+    // Only this cleanup may stop the animation without lifting the overlay.
+    let stopping = false;
     const animation = Animated.timing(clock, {
       toValue: duration,
-      duration: duration * factor,
+      duration: duration * plan.factor,
       easing: Easing.linear,
       useNativeDriver: true,
     });
     animation.start(({ finished }) => {
-      if (finished) onDone();
+      if (finished || !stopping) done();
     });
     return () => {
+      stopping = true;
       clearTimeout(timer);
       animation.stop();
     };
-  }, [budget, clock, deadline, duration, preference, onDone, onReveal, reducedMotion, reveal, web]);
+  }, [clock, plan, web]);
+
+  // Until the plan exists the clock stays at zero, where both variants look
+  // the same.
+  const reduced = plan?.reduced ?? true;
+  const motion = useMemo(() => {
+    if (web) return null;
+    const { reveal, duration } = openingTiming({ reduced });
+    return {
+      frame: {
+        opacity: clock.interpolate({
+          inputRange: [reveal, duration],
+          outputRange: [1, 0],
+          extrapolate: "clamp",
+        }),
+      },
+      mark: {
+        opacity: clock.interpolate({
+          inputRange: [...(reduced ? STILL_FADE : TURN_FADE)],
+          outputRange: [1, 0],
+          extrapolate: "clamp",
+        }),
+        transform: reduced
+          ? []
+          : [
+              {
+                rotate: clock.interpolate({
+                  inputRange: TURN_TIMES,
+                  outputRange: TURN_ROTATION,
+                  extrapolate: "clamp",
+                }),
+              },
+              {
+                scale: clock.interpolate({
+                  inputRange: TURN_TIMES,
+                  outputRange: TURN_SCALE,
+                  extrapolate: "clamp",
+                }),
+              },
+            ],
+      },
+    };
+  }, [clock, reduced, web]);
 
   return (
     <Animated.View
@@ -107,53 +143,18 @@ export function Opening({
       aria-hidden
       importantForAccessibility="no-hide-descendants"
       onLayout={() => {
-        if (budget !== undefined) return;
-        const remaining = (deadline ?? Infinity) - performance.now();
-        setBudget(remaining);
+        if (laidOut) return;
         onReady();
+        if (remainingUntil(deadline) < OPENING_MIN_BUDGET) onDone();
+        else setLaidOut(true);
       }}
       style={[
         StyleSheet.absoluteFill,
         { backgroundColor: colors.frame, alignItems: "center", justifyContent: "center" },
-        !web && {
-          opacity: clock.interpolate({
-            inputRange: [reveal, duration],
-            outputRange: [1, 0],
-            extrapolate: "clamp",
-          }),
-        },
+        motion?.frame,
       ]}
     >
-      <Animated.View
-        ref={mark}
-        style={
-          !web && {
-            opacity: clock.interpolate({
-              inputRange: reducedMotion ? [0, 65] : [240, 400],
-              outputRange: [1, 0],
-              extrapolate: "clamp",
-            }),
-            transform: reducedMotion
-              ? []
-              : [
-                  {
-                    rotate: clock.interpolate({
-                      inputRange: times,
-                      outputRange: rotation,
-                      extrapolate: "clamp",
-                    }),
-                  },
-                  {
-                    scale: clock.interpolate({
-                      inputRange: times,
-                      outputRange: scale,
-                      extrapolate: "clamp",
-                    }),
-                  },
-                ],
-          }
-        }
-      >
+      <Animated.View ref={mark} style={motion?.mark}>
         {children}
       </Animated.View>
     </Animated.View>
