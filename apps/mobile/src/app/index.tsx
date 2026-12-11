@@ -1,30 +1,27 @@
-import { Stack, useTheme } from "expo-router";
+import { Logo, Panel, Pill, Screen, Text, useTheme } from "@whitespace/ui";
+import { Stack } from "expo-router";
 import { useIntl } from "react-intl";
-import { ScrollView, StyleSheet, Text } from "react-native";
 
 export default function HomeScreen() {
   const intl = useIntl();
-  const { colors } = useTheme();
-  const text = { color: colors.text };
+  const { scheme } = useTheme();
   return (
-    <ScrollView contentContainerStyle={styles.container}>
+    <Screen>
       <Stack.Screen options={{ title: intl.formatMessage({ id: "app.name" }) }} />
-      <Text role="heading" style={[styles.title, text]}>
-        {intl.formatMessage({ id: "home.title" })}
-      </Text>
-      <Text style={[styles.body, text]}>{intl.formatMessage({ id: "home.body" })}</Text>
-      <Text style={[styles.body, text]}>
-        {intl.formatMessage({ id: "home.postCount" }, { count: 0 })}
-      </Text>
-      <Text style={[styles.body, text]}>
+      <Logo size={56} />
+      <Panel gap="lg">
+        <Text variant="display" role="heading">
+          {intl.formatMessage({ id: "home.title" })}
+        </Text>
+        <Text tone="muted">{intl.formatMessage({ id: "home.body" })}</Text>
+        {/* A dark pill on a light panel and a light one on a dark panel. */}
+        <Pill scrim={scheme === "dark" ? "light" : "dark"}>
+          {intl.formatMessage({ id: "home.postCount" }, { count: 0 })}
+        </Pill>
+      </Panel>
+      <Text variant="caption" tone="muted" align="center">
         {intl.formatMessage({ id: "home.today" }, { today: new Date() })}
       </Text>
-    </ScrollView>
+    </Screen>
   );
 }
-
-const styles = StyleSheet.create({
-  container: { padding: 24, gap: 12 },
-  title: { fontSize: 28, fontWeight: "600", textAlign: "auto" },
-  body: { fontSize: 17, textAlign: "auto" },
-});

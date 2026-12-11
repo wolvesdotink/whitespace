@@ -13,6 +13,7 @@ apps/
   mobile      Expo app for iOS, Android and web
 packages/
   i18n        Translation layer: message files, locale helpers
+  ui          Design system: tokens, themes, icons, logo, primitives
 bins/         Rust binaries
   ws-api      HTTP API
   ws-worker   Background work: delivers outbox events
@@ -102,6 +103,10 @@ Run `npx expo-doctor` in `apps/mobile` after you change dependencies. Add Expo p
 
 The app follows the system's light or dark setting.
 
+## Design system
+
+Screens are built from `packages/ui` (`@whitespace/ui`): colour, spacing, radius and type tokens, light and dark themes, the coolicons icon set, the planet logo and a few primitives. [packages/ui/README.md](packages/ui/README.md) lists its rules and explains how to add an icon or change the typeface.
+
 ## Translations
 
 Every string a user sees comes from the translation layer in `packages/i18n`. German and English ship at launch, and English is the fallback for any other device language.
@@ -113,7 +118,7 @@ We use [FormatJS](https://formatjs.github.io/) through `react-intl`:
 - Message ids are typed. `packages/i18n` registers the keys of `messages/en.json` with react-intl, so a typo in an id fails `pnpm typecheck`.
 - It is actively maintained. It adds about 15 KB gzipped to the bundle, and the native plural rules polyfill about 10 KB more.
 
-Messages live in `packages/i18n/messages/<locale>.json`, one file per locale. Later packages, such as the design system, import `@whitespace/i18n` to share them.
+Messages live in `packages/i18n/messages/<locale>.json`, one file per locale. The design system in `packages/ui` holds no text: screens pass it strings that are already translated.
 
 ### Add a string
 
@@ -125,7 +130,7 @@ Use ICU syntax for anything that changes with a number: `{count, plural, one {# 
 
 Format prices with `formatCurrency(intl, amount, currency)` from `@whitespace/i18n`. It always takes the currency, because a price on Whitespace always carries its own currency.
 
-The tests fail when the message files do not have the same keys, when a message is not valid ICU, when a translation uses other placeholders than the English text or uses one in another way, such as a date as plain text, or when a component in `apps/mobile/src` contains text outside the translation layer.
+The tests fail when the message files do not have the same keys, when a message is not valid ICU, when a translation uses other placeholders than the English text or uses one in another way, such as a date as plain text, or when a component in `apps/mobile/src` or `packages/ui/src` contains text outside the translation layer.
 
 ### Add a language
 
@@ -137,7 +142,7 @@ The tests fail when the message files do not have the same keys, when a message 
 For a right-to-left language such as Arabic or Hebrew, also:
 
 5. Check that its language code is in `RTL_LANGUAGES` in `packages/i18n/src/index.ts`. The app then lays out right to left whenever it shows that language.
-6. Set `supportsRTL` to `true` in the `expo-localization` plugin in `app.json`, so native views such as the navigation header also flip. It is `false` while we ship no right-to-left language.
+6. Set `supportsRTL` to `true` in the `expo-localization` plugin in `app.json`, so native views such as alerts and navigation gestures also flip. It is `false` while we ship no right-to-left language.
 7. Use `start` and `end` instead of `left` and `right` in styles, and check every screen in the new language.
 
 `apps/mobile/src/__tests__/rtl.test.tsx` shows how layout direction follows the device locale, using the test-only pseudo-locale `ar-XB`.

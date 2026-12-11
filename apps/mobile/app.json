@@ -7,6 +7,7 @@
     "platforms": ["ios", "android", "web"],
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
+    "backgroundColor": "#0E0E0D",
     "ios": {
       "bundleIdentifier": "ink.wolves.whitespace",
       "supportsTablet": true
@@ -28,7 +29,8 @@
             "android": ["en", "de"]
           }
         }
-      ]
+      ],
+      "expo-font"
     ],
     "experiments": {
       "typedRoutes": true

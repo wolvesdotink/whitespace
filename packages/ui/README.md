@@ -1,0 +1,89 @@
+# @whitespace/ui
+
+The design system of the Whitespace app: tokens, light and dark themes, icons, the logo and the primitives screens are built from.
+
+The look follows docs/PLAN.md: a near-black frame, warm off-white panels, corner radii of 28 to 36 pt, one grotesk typeface, and a monochrome UI. Photos and videos supply the colour, so the UI has no accent colour of its own.
+
+The light theme is that look and the default. The dark theme keeps the near-black frame and makes the panels dark, so no large light surface remains at night.
+
+## Rules
+
+- Components read every colour, size and space from the tokens in `src/tokens`. They write no numbers of their own.
+- Components hold no user-facing text. Callers pass in text that is already translated. The hardcoded-string test in `apps/mobile` checks this package too.
+- Text always follows the system font size. `Text` does not accept the props that would cap it.
+- Every pressable control is at least 44 by 44 pt (`touch.min`).
+- An icon is either decorative and hidden from screen readers, or it carries a translated label. `Icon` demands one of the two, and `IconButton` requires a label.
+- Layouts are designed for a screen 360 pt wide.
+
+## Use it
+
+Wrap the app in `ThemeProvider` and pass the layout direction of the locale the app shows. The provider follows the device's light or dark setting and loads the typeface. It renders at once: text uses the system font until the typeface has loaded, and keeps it if loading fails.
+
+```tsx
+<ThemeProvider direction={direction}>
+  <Screen>
+    <Panel>
+      <Text variant="title">{intl.formatMessage({ id: "home.title" })}</Text>
+    </Panel>
+  </Screen>
+</ThemeProvider>
+```
+
+`useTheme()` returns the tokens for the current scheme: `colors`, `space`, `radius`, `touch`, `layout`, `typeScale`, `iconSize` and the loaded `fontFamily`.
+
+## Surfaces
+
+Content sits on one of two surfaces: the frame or a panel. Each has its own colours, because dark text that reads well on an off-white panel cannot be read on the near-black frame.
+
+`Screen` tells its content that it sits on the frame, and `Panel` that it sits on a panel. They do this with `SurfaceProvider`. `Text`, `Icon`, `IconButton` and `Logo` read the surface and pick its foreground colour, so callers do not name a colour. The nearest surface wins: a panel inside a panel is a panel, and content after a panel is on the frame again. Content outside any `Screen` or `Panel` counts as the frame, as the navigation header does.
+
+`useSurface()` returns the current surface and its colours by role: `background`, `foreground`, `muted`, `hairline` and `pressed`. Use it in a new component that draws on whatever surface it lands on.
+
+A caller can still override the surface for a special case. `Text` takes a scrim tone and `Icon` and `Logo` take a `color` token. `Pill` uses both for its text and icon on the scrim.
+
+## Tokens
+
+- `src/tokens/colors.ts`: the two palettes and `SURFACES`, which maps each surface's roles to tokens. Names say what a colour is for. Each surface has a background (`frame`, `panel`), a foreground (`onFrame`, `onPanel`), muted text (`onFrameMuted`, `onPanelMuted`), a hairline (`frameHairline`, `panelHairline`) and a pressed layer (`framePressed`, `panelPressed`). The scrims for pills over photos complete the set. Both palettes have the same names.
+- `src/tokens/scale.ts`: spacing on a 4 pt grid, radii, the touch target, layout widths and icon sizes.
+- `src/tokens/typography.ts`: the typeface and the type scale, from `display` for short text posts down to `caption`.
+
+The tests compute the contrast of each surface's foreground and muted text on that surface in both themes and require WCAG AA (4.5:1). Hairlines carry no text, so AA does not apply, but they must show: the tests require 1.25:1 against their surface, and 1.15:1 for the pressed layer. They also check text on each scrim over a white and a black photo.
+
+## Typeface
+
+The app uses Hanken Grotesk under the SIL Open Font Licence, in weights 400, 500 and 600, from `@expo-google-fonts/hanken-grotesk`. To change the family, edit `typeface` in `src/tokens/typography.ts`: swap the three weight imports for the same weights of another `@expo-google-fonts/*` package and change the family name. Nothing else names the family. Add the new package to `apps/mobile` with `npx expo install`.
+
+## Icons
+
+The icons are [coolicons](https://coolicons.cool/) v5 from the npm package `@coolicons/svg`, under the MIT licence. Line style with Round corners is the default, and Fill style with Round corners shows an active state. A script turns the icons we use into `react-native-svg` components in `src/icons/generated`. Those files are checked in, and a test fails when they differ from what the script writes.
+
+To add an icon:
+
+1. Find its name at https://coolicons.cool/ or in `node_modules/@coolicons/svg/manifest.json`.
+2. Add one line to `ICON_LIST` in `src/icons/icon-list.ts`, such as `share: { source: "share" },`. Add `mirrorInRtl: true` if the icon points along the reading direction, as back and forward do.
+3. Run `pnpm --filter @whitespace/ui icons`.
+4. Commit the list and the generated files.
+
+To update coolicons, change the version of `@coolicons/svg` in `package.json`, run `pnpm install` and the script, and review the diff of the generated files.
+
+The script accepts only SVG files of the shape coolicons uses now: a 24 by 24 grid with flat shape elements inside. If a new version changes that, the script stops with an error instead of writing a broken icon.
+
+## Logo
+
+`Logo` draws the planet mark with 2 pt strokes at every size, the weight of the icons, in the foreground colour of its surface or a colour token. The same shapes are in `assets/logo.svg` at the repository root, with `currentColor` and strokes that stay 2 px wide however the file is scaled. A test keeps the two in step.
+
+## Primitives
+
+- `Screen`: the frame of a screen. It fills the background with the near-black frame, keeps content inside the safe area and centres it at a readable width. The side padding is equal on both sides and comes from the larger of the left and right insets, so a notch on one side stays clear in right-to-left layouts too. Its content sits on the frame surface.
+- `Panel`: a rounded surface on the frame, off white in the light theme and dark grey in the dark theme. Its content sits on the panel surface.
+- `Text`: text in a variant of the type scale and a tone. `default` and `muted` follow the surface, and the scrim tones are for text on a scrim.
+- `Pill`: a small translucent label for use over photos. The caller picks a `light` or `dark` scrim, because only it knows what lies underneath.
+- `IconButton`: a round button with one icon, a 44 pt target and a required label. Its icon and pressed layer follow the surface. Pass `active` to make it a toggle: screen readers then announce whether it is on, and the icon is filled while it is. Leave `active` out for a button that only runs an action.
+
+## What the tests cannot show
+
+Jest does not lay out or draw, so the tests read props and styles. They check that nothing caps text size, limits lines or fixes the height of a box that holds text, with a 60-character name, in both themes and both directions. They cannot see text that overflows because of layout alone, wrong glyph shapes, or how a scrim looks over a real photo. Check new components on a device with the largest text size and in a right-to-left locale.
+
+## Licences
+
+The package is part of Whitespace and licensed under AGPL-3.0-only. coolicons is MIT licensed, and its licence notice is in `src/icons/generated/LICENSE`. Hanken Grotesk is under the SIL Open Font Licence 1.1, and its licence ships in `@expo-google-fonts/hanken-grotesk`.
