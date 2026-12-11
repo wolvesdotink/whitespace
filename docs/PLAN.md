@@ -10,7 +10,7 @@ These are rules the code enforces, and each one has a test.
 
 1. **No ads, no paid reach.** Nobody can pay to place a post in front of anyone. Sponsored posts carry a paid-partnership label and reach people the same way any other post does.
 2. **No engagement ranking.** No list in the app orders content by predicted or measured engagement. See "Feeds and discovery".
-3. **No behavioural profile.** We do not record what a user viewed, how long they looked, or what they scrolled past.
+3. **No behavioural profile.** Our servers do not store what a user viewed, how long they looked, or what they scrolled past, in any table, log or metric. A server has to see a request to answer it. It keeps nothing that links a viewer to what they viewed. The one place such state may live is the user's own phone, for the story ring described under "Stories", and it never leaves the phone.
 4. **Post-quantum only in everything we build.** See "Cryptography" for where the boundary sits.
 5. **Open costs, no profit.** Anyone can see what the platform costs to run and what it earns. The commission covers costs and nothing more.
 6. **Kind by rule.** A comment is published only when it is friendly or constructive. Disagreement is welcome, hostility is not.
@@ -120,7 +120,7 @@ Two constraints we accept:
 1. Node operators can see the IP addresses of people who load media from them. The app tells users this when they follow someone who self-hosts, and offers a setting to route such media through our proxy.
 2. We remain legally responsible for what the app displays. The hub fetches and scans media at publish time, and can delist any hash.
 
-Story media carries an expiry time in its manifest. A storage provider deletes expired objects, and the conformance suite checks that it does. See "Stories" for what expiry can and cannot promise.
+A story's manifest carries an expiry time. Expiry ends that reference, not the bytes behind it: the same content hash can also belong to a post, a highlight or another story. A storage provider deletes an object once no live reference to it remains, and the conformance suite checks that it does. See "Stories" for what expiry can and cannot promise.
 
 S3-compatible buckets as a third option come after `ws-node` works.
 
@@ -152,21 +152,27 @@ A story is a photo, a video or a text card that fills the screen and disappears 
 
 Stories follow every principle above. That shapes them in five ways:
 
-- **Order.** The story row lists the accounts you follow that have a live story, newest story first. Accounts whose stories you have not opened yet come before the ones you have. No closeness score, no ranking by how often you watch someone.
-- **Seen state stays on the phone.** The app remembers locally which stories you opened, to sort the row and draw the ring. It never tells the server. A second device therefore does not know what the first one saw.
+- **Order.** The server returns the accounts you follow that have a live story, newest story first. That is the whole ordering rule, and it uses nothing the `OrderingInput` type does not already have. No closeness score, no ranking by how often you watch someone.
+- **Seen state stays on the phone.** The app remembers locally which stories you opened. It uses that for two things only: to draw the ring around a preview, and to show the unopened previews before the opened ones, each group still newest first. The state never reaches the server, as principle 3 allows. A second device therefore does not know what the first one saw.
 - **No viewer list.** A creator sees how many times a story was viewed, as one number, and not who viewed it. Showing names would mean recording who watched what, which principle 3 forbids.
 - **It stops.** Stories advance on their own within one account. When that account's stories end, the viewer goes back to the row. The app does not roll on into the next account.
 - **No ads in between.** A sponsored story is a creator's own story with the paid-partnership label. Nothing gets inserted between stories.
 
 **Replies and likes.** A viewer can like a story, and only the creator sees the likes. A reply to a story is a direct message, so replies arrive with messaging in phase 5 and are end-to-end encrypted like any other message. The comment review does not run on them, because the server cannot read them. Reporting works as it does for any message.
 
-**After 24 hours.** The hub stops listing the story and the storage provider deletes the media. The creator keeps a private archive of their own stories, off by default, and can pin a story to their profile as a highlight, which turns it into ordinary permanent media.
+**After 24 hours.** The story's reference expires. The hub stops listing it, refuses access to it and deletes the preview and renditions it held for it. The storage provider deletes each object once no live reference to it remains.
 
-**What expiry cannot promise.** Anyone who saw a story can have taken a screenshot. A self-hosted storage provider that ignores the protocol can keep the bytes. The app says this plainly the first time someone posts a story. Expiry means we stop showing and stop storing it. It does not mean no copy exists.
+Three things can keep a reference alive, each with its own access rule:
+
+- The creator's private archive, off by default and readable only by the creator.
+- A highlight. Pinning a story to the profile makes it ordinary public media.
+- A collaboration record, readable only by the creator and that brand. See below.
+
+**What expiry cannot promise.** Anyone who saw a story can have taken a screenshot. A self-hosted storage provider that ignores the protocol can keep the bytes. The app says this plainly the first time someone posts a story. Expiry means we stop showing the story and delete what nothing else refers to. It does not mean no copy exists.
 
 **Moderation.** Story media is scanned at publish time like any other media, and the hub can delist it by hash.
 
-**Collaborations.** A story can be a deliverable. Because it disappears, the platform keeps a copy for the collaboration record once the brand approves it, visible only to the creator and that brand, together with the view count the creator chooses to share.
+**Collaborations.** A story can be a deliverable, and the collaboration flow treats it like a post: the brand approves a draft, and the story goes live with the mandatory paid-partnership label. When it goes live, the platform records the content hash of what was published in the collaboration record and keeps that version, so both sides can see that the approved version is the one that ran. Counts follow the rule for all counts. The brand sees none unless the creator shares a signed report, which the creator can do once the story has expired and the total is final.
 
 ## Likes, counts and comments
 
@@ -175,7 +181,9 @@ Stories follow every principle above. That shapes them in five ways:
 Likes, follower counts and view counts are visible to the account they belong to and to nobody else.
 
 - The API returns counts only to the owner. A test calls every endpoint as a stranger and fails if a count appears.
-- View counts are a plain counter per post or story. The server increments it without storing who viewed.
+- View counts are a plain counter per post or story. They count views, not distinct viewers, because telling viewers apart would mean remembering them.
+- The request that reports a view is signed like every other request, so the server sees which device sent it while it handles it. It adds one to the counter and stores nothing else. A short-lived in-memory limit per device stops one device from inflating a count, and it is never written to disk.
+- Request logs and metrics for reading content and for reporting views carry no account or device identifier. The privacy test checks the database, the logs and the metrics for any pair of viewer and content.
 - A liker sees their own like. The creator sees the total and who liked.
 
 Brands still need to judge reach, so creators decide what to share. A creator who joins the collaboration directory shows an audience band, for example 1k to 10k. Exact figures go to a brand only when the creator attaches them to a request. After a sponsored post, the creator can share a signed report with that post's counts.
@@ -331,8 +339,8 @@ The operating company is a German UG and the platform is open to the world. None
 
 1. **Foundations.** Public repo and licences, workspaces, CI, `Module` trait and outbox, crypto spike, MLS spike, translation layer, design tokens, icon pipeline, logo, Android and iOS development builds in CI.
 2. **Core social.** Accounts and device keys, profiles, photo and text posts, following feed, hosted storage, usage metering, data export and deletion.
-3. **Video, stories and interaction.** Video pipeline, stories with camera capture and expiry, likes, reviewed comments with appeals, notifications, Explore, search, reporting and moderation tools, public cost page.
-4. **Storage nodes.** Protocol hardening, `ws-node`, conformance suite, connect flow, footprint screen.
+3. **Video, stories and interaction.** Video pipeline, stories with camera capture, expiry and its tests on hosted storage, likes, reviewed comments with appeals, notifications, Explore, search, reporting and moderation tools, public cost page.
+4. **Storage nodes.** Protocol hardening, `ws-node`, conformance suite including story expiry on self-hosted nodes, connect flow, footprint screen.
 5. **Messaging.** MLS, direct and group chats, encrypted attachments, backups, story replies.
 6. **Brands and collaborations.** Brand accounts, creator directory with audience bands, requests, terms, story and post deliverables, Stripe Connect, payouts, commission calculation, tax reporting data.
 7. **Hardening.** Load tests, external crypto review, legal review, moderation on-call, store submission.
@@ -352,10 +360,10 @@ The operating company is a German UG and the platform is open to the world. None
 - AGPL-3.0 for the whole codebase.
 - Based in Germany as a UG, open globally.
 - Mobile first.
-- Stories, 24 hours, with no viewer list and seen state kept on the phone.
+- Stories that last 24 hours.
 
 ## Open questions
 
 1. Non-profit status for the company. Not needed to start building. Take it to the tax adviser before phase 6, when money starts to flow.
-2. Stories: confirm the three defaults that follow from the principles. No viewer list, only a total. No auto-advance into the next account's stories. Seen state is not synced between devices.
+2. Stories: the "Stories" section describes what gets built. Three of its choices are proposals the owner has not yet confirmed, and each can change without touching the rest. A creator sees a view total and no viewer list. Playback stops at the end of one account's stories. Unopened previews come first, from state kept on the phone.
 3. iOS builds need an Apple developer account and macOS build machines. Decide between Expo's build service and macOS runners on GitHub, which cost ten times the Linux minutes.
