@@ -117,14 +117,10 @@
 //!   and tries the removal once more with fresh checks; a record that is
 //!   busy again stays for the next sweep.
 //!
-//!   A release waits for the fence while it holds the grant id lock and
-//!   the record's row, but not the clock row. That wait lasts at most one
-//!   creation, unlink or directory sync, and it holds up only what waits
-//!   for those two locks: steps of the same grant id, or of a grant id
-//!   whose advisory key collides, which have nothing to do until the
-//!   release ended, and the deletion of every reserved record by restart
-//!   recovery, which runs while no upload, and so no release, runs. So
-//!   the release keeps its wait;
+//!   A release waits for the fence. A release can wait for the current
+//!   fence holder and any waiters ahead of it on the same fence stripe.
+//!   During that wait, it holds the grant id lock and the grant record
+//!   row, leaving the provider clock available to other steps.
 //! - the deletion of a listed generation, around the unlink only: it
 //!   checks that the generation is not attached before it waits for the
 //!   fence, and forgets the generation after it released it;

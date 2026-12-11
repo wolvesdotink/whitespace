@@ -251,7 +251,10 @@ pub trait StateStore: Send + Sync + 'static {
     /// of the generation with `fence` and holds it until the commit. So a
     /// creation of the generation that still runs, after the session of
     /// its staging step ended, ends before the listing, and none starts
-    /// after it. `fence` may not wait for a lock of the state store.
+    /// after it. `fence` may not wait for a lock of the state store. Its
+    /// wait can last for the current holder of a fence that shares a lock
+    /// with this one, and for every waiter ahead of it on that lock; the
+    /// step holds the grant id lock meanwhile, but not the provider clock.
     fn release_reservation(
         &self,
         grant_id: GrantId,
