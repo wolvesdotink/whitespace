@@ -93,8 +93,8 @@ pub trait StorageBackend: Send + Sync + 'static {
     /// above.
     type Fence: Send + 'static;
 
-    /// The claim of one provider on the backend, held until dropped. See
-    /// the contract above.
+    /// The guard of one provider's claim on the backend, whose release
+    /// conditions are defined by [`Self::claim`].
     type Claim: Send + Sync + 'static;
 
     /// Claims the backend for one provider. Fails with

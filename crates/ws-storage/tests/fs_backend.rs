@@ -344,6 +344,23 @@ async fn a_root_takes_one_backend_at_a_time() {
 }
 
 #[tokio::test]
+async fn a_claim_keeps_the_root_after_the_last_backend_handle_is_gone() {
+    let (dir, backend) = backend().await;
+    let (claim, _released) = backend.claim().unwrap();
+    drop(backend);
+    // The guard of the claim still holds the root.
+    match FsBackend::open(dir.path()).await {
+        Err(StorageError::Io { source, .. }) => {
+            assert_eq!(source.kind(), std::io::ErrorKind::WouldBlock);
+        }
+        other => panic!("the root opened while a claim on it was held: {other:?}"),
+    }
+    drop(claim);
+    let reopened = FsBackend::open(dir.path()).await.unwrap();
+    reopened.claim().unwrap();
+}
+
+#[tokio::test]
 async fn a_fence_excludes_every_other_holder_of_its_generation() {
     let (_dir, backend) = backend().await;
     let generation = GenerationId::random().unwrap();

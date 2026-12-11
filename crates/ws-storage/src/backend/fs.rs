@@ -190,10 +190,13 @@ impl FsFence {
 
 /// The claim of one provider on an [`FsBackend`] and its clones, see
 /// [`StorageBackend::claim`]. Dropping it releases the claim once every
-/// blocking job that started while it was held returned.
+/// blocking job that started while it was held returned. The guard also
+/// keeps the root locked, so the root cannot be opened again while the guard
+/// lives, even after the last backend handle is gone.
 #[derive(Debug)]
 pub struct FsClaim {
     _hold: Arc<ClaimHold>,
+    _dirs: Arc<Dirs>,
 }
 
 /// Which fence mutex `generation` uses.
@@ -316,7 +319,13 @@ impl StorageBackend for FsBackend {
         let released = signal.released();
         let hold = Arc::new(ClaimHold { _signal: signal });
         *claim = Arc::downgrade(&hold);
-        Ok((FsClaim { _hold: hold }, released))
+        Ok((
+            FsClaim {
+                _hold: hold,
+                _dirs: Arc::clone(&self.dirs),
+            },
+            released,
+        ))
     }
 
     async fn fence(&self, generation: GenerationId) -> Result<FsFence, StorageError> {
