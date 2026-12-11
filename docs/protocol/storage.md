@@ -1,0 +1,741 @@
+# Whitespace storage protocol, version 1
+
+Status: draft, 2026-12-11. The reference implementation is `crates/ws-protocol`.
+
+This document defines the data formats of the Whitespace storage protocol and the rules for checking them. It is written so that anyone can build a storage provider, a viewer or a hub from this text alone, under any licence, without our code.
+
+It covers what is signed, how it is encoded and how it is verified. It does not cover the HTTP API that moves these bytes between the app, the hub and storage providers: endpoints, methods, status codes and authentication of requests. That API gets its own document, `docs/protocol/storage-http.md`, which is not written yet. The key directory also gets its own document, see "Keys and the directory".
+
+## Contents
+
+1. Conventions
+2. Overview
+3. Roles and trust
+4. Threats
+5. Content addressing
+6. Encoding and signatures
+7. Object entries
+8. Media manifest
+9. Derivation
+10. Upload grant
+11. Downloads
+12. Keys and the directory
+13. Time
+14. Limits
+15. Versioning and extension
+16. Delisting
+17. Error codes
+18. Test vectors
+19. Open questions
+
+## 1. Conventions
+
+The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY have these meanings:
+
+- MUST and MUST NOT state an absolute requirement. An implementation that breaks one does not implement this protocol.
+- SHOULD and SHOULD NOT state a strong recommendation. An implementation may depart from it only for a reason it can state, and must accept the consequences.
+- MAY marks something optional.
+
+These are the meanings of RFC 2119, and they apply only when the words are in capitals.
+
+Other conventions:
+
+- All integers are unsigned and big-endian. `u8`, `u16`, `u32` and `u64` are 1, 2, 4 and 8 bytes long.
+- `bytes[n]` is a field of exactly `n` bytes.
+- Hex means lowercase hexadecimal, two digits per byte.
+- KiB, MiB and GiB are 1024, 1024² and 1024³ bytes.
+- BLAKE3 means BLAKE3 with its default 256-bit output, as in the BLAKE3 specification.
+- ML-DSA means ML-DSA as in FIPS 204, pure mode (not HashML-DSA), with a context string.
+
+## 2. Overview
+
+Whitespace is a social platform for photos, videos and text. The media bytes do not live on the central server. They live on storage providers: Whitespace's hosted storage, or a provider a user runs, such as our `ws-node` binary.
+
+A post goes through these steps.
+
+1. The creator's app hashes each file it wants to upload.
+2. For each file, the app asks the hub for an upload grant. The hub signs a grant that names the exact content id, size and media type, the target storage provider and a short validity period.
+3. The app uploads the bytes straight to the provider, with the grant. The provider checks the grant before it accepts bytes and checks the hash after it has received them.
+4. The app signs a media manifest with the creator's device key. The manifest lists each object by content id, size, media type and role, and where to fetch it. The app sends the manifest to the hub.
+5. The hub fetches the originals, checks them against the manifest, scans them, and makes derived objects such as resized images and HLS video segments. It signs a derivation for each original, which lists the derived objects and binds them to the manifest.
+6. A viewer's app gets the post, the manifest and the derivations from the hub. It checks each signature, fetches the objects it needs from storage providers, and checks every object against its content id before it uses a single byte.
+
+The hub also stores a blurhash, a dominant colour and a small preview for each post, so the feed works when a provider is slow or offline. Those are hub data, outside this protocol, except that a preview MAY be listed as an object in a manifest or derivation.
+
+## 3. Roles and trust
+
+The protocol has four roles. One party can hold several roles. Whitespace runs the hub and the hosted storage provider, for example.
+
+### Creator
+
+An account that publishes media. An account has one root signing key and one signing key per device. The root key certifies the device keys through the key directory. Device keys sign manifests. Root keys never sign protocol structures.
+
+A creator is trusted for one thing: the choice of the original bytes of their own post. A manifest signed by a device key of an account means that the holder of that key chose exactly those bytes for that account.
+
+### Hub
+
+The central server. It runs the accounts, stores posts and manifests, issues upload grants, scans media, makes derived objects and can delist any content id. It holds two signing keys for this protocol:
+
+- The hub grant key signs upload grants.
+- The hub media key signs derivations.
+
+The two keys are separate so that a leak of the grant key, which an online service uses all the time, does not let anyone sign derived media.
+
+The hub is trusted for:
+
+- authorising uploads, and so for what reaches providers that follow its grants;
+- making derived objects that faithfully show the original;
+- availability of posts, manifests and derivations;
+- delisting;
+- running the key directory, within the limits that the directory document will set.
+
+The hub is not trusted to alter a creator's originals or the creator's list of objects: it cannot do that without the creator's device key.
+
+### Storage provider
+
+A server that stores objects by content id and serves them. It has an identity key whose key id is its provider id. In this version the identity key signs nothing. It names the provider in grants and manifests, and the directory maps it to the provider's current addresses.
+
+A storage provider is untrusted for integrity: viewers check every byte against a content id, so a provider cannot change content without being caught. It is partly trusted for availability: it can refuse to store or serve, and viewers then fall back to other locations or to the hub's preview. It sees who fetches what, see section 4.
+
+### Viewer
+
+Anyone whose app displays a post, including the creator. A viewer trusts its own app and the key directory, and checks everything else.
+
+## 4. Threats
+
+This section states what each kind of attacker can and cannot do when every party follows this document. Where the protection rests on the key directory, it says so.
+
+### A malicious storage provider
+
+It cannot:
+
+- serve altered bytes without detection. The viewer computes BLAKE3 over what it received and compares it with the signed content id.
+- accept an upload the hub did not authorise and have it appear in a post. The hub only lists objects whose bytes it fetched and checked.
+- use a grant at another provider, or to upload other bytes. Each grant names one provider, one content id and one size.
+- forge a manifest, a derivation or a grant.
+
+It can:
+
+- refuse to store, refuse to serve, delete objects, or serve slowly. Viewers fall back to other locations and to the hub's preview. This protocol does not guarantee availability.
+- serve wrong bytes. The viewer detects this only when the whole object has arrived, see section 5.4, so it wastes the bandwidth of one object and then tries another location.
+- see the IP address of every viewer and uploader, the time of each request, and which content ids each address fetched. Content ids are listed in manifests, so a provider that can read the posts can tell which post a viewer looked at.
+- keep serving an object after the creator deleted the post or the hub delisted it, to anyone who knows its content id.
+- refuse grants, or accept uploads and then lose them.
+
+### A malicious hub
+
+It cannot:
+
+- change a creator's originals or the list of objects in a signed manifest.
+- make a provider accept bytes other than the exact bytes named in a grant.
+
+It can:
+
+- withhold, delay or delist any post, manifest, derivation or object, and refuse grants.
+- serve a manifest the creator later deleted. This protocol has no way to revoke a manifest, see section 19.
+- sign derivations whose objects do not faithfully show the original, for example a "resized" image with different content. Viewers that display derived objects trust the hub for this. A viewer can compare against the creator-signed original, which this protocol does not require.
+- issue grants for any bytes to any provider that trusts its grant key.
+- see everything about posts and uploads that passes through it.
+- impersonate a creator if it can add a device key to that creator's account in the directory. Section 12 lists what the directory must do to prevent this. Until the directory exists, this protection is not in place.
+
+### A network attacker
+
+The protocol makes no security property depend on TLS. An attacker who can read and change all traffic between any parties cannot:
+
+- change an object, manifest, derivation or grant without detection;
+- forge any signed structure;
+- use a stolen grant for anything but uploading the exact bytes the grant names, to the provider it names, before it expires. That is the upload the creator wanted anyway.
+
+It can:
+
+- see which objects each address fetches, and the contents of public media, unless the transport hides them. Media is public in this version.
+- block, delay or drop any message, and replay old manifests and derivations to a viewer.
+- record traffic now and read it later if the transport encryption is broken later. For public media that reveals who looked at what.
+- race a legitimate upload with a stolen grant. The provider stores the same bytes once.
+
+### What this design does not protect
+
+- Confidentiality of media. Posts are public. Private media is future work.
+- Viewer privacy from providers and from the network. The app plans a proxy option, outside this protocol.
+- Availability. A provider or the hub can make content unavailable.
+- Freshness. A replayed old manifest verifies. Deletion and delisting are enforced by the hub and by honest providers, not by cryptography.
+- Faithful derivation. Viewers trust the hub for derived objects.
+- Creator authenticity against a hub that controls the directory without the safeguards of section 12.
+
+## 5. Content addressing
+
+### 5.1 Content id
+
+An object is named by its content id. The binary form is 33 bytes:
+
+| Field     | Type       | Value                           |
+|-----------|------------|---------------------------------|
+| algorithm | `u8`       | `0x01` for BLAKE3               |
+| digest    | `bytes[32]`| BLAKE3 of the object's bytes    |
+
+The text form is the hex of the binary form: exactly 66 lowercase hex digits, starting with `01`. Parsers MUST reject uppercase digits, any other length and any other character, so that each content id has one text form. The text form is safe to use in file names and URL paths.
+
+A parser that meets an algorithm byte other than `0x01` MUST reject the content id with `unsupported_algorithm`.
+
+A content id names bytes only. The same bytes with a different media type or role have the same content id.
+
+### 5.2 Why BLAKE3
+
+The plan fixes BLAKE3 for content hashing. Its 256-bit output keeps collision resistance at the level the rest of the protocol targets, also against quantum attackers. It is fast on phones, and it is a tree hash, which leaves room for verified streaming later (section 5.4).
+
+### 5.3 Verifying a whole object
+
+A viewer, a provider or the hub that receives the bytes of an object MUST:
+
+1. Know the expected content id and size from a verified manifest, derivation or grant.
+2. Stop and discard everything as soon as more bytes arrive than the expected size. This bounds what a hostile sender can make the receiver read.
+3. When the transfer ends, check that the number of bytes equals the expected size, and that BLAKE3 over all bytes equals the digest.
+4. Use no byte of the object, for display, playback, storage as a final copy or passing on, before step 3 succeeds.
+
+Size mismatch gives `size_mismatch`, digest mismatch `hash_mismatch`.
+
+### 5.4 Large files and partial reads
+
+Decision: version 1 verifies whole objects only. A receiver MAY fetch an object in several range requests, for example to resume an interrupted download, and feed the ranges in order into one running hash. It MUST NOT use any byte before the whole object has verified.
+
+Large media is split into separate objects where it matters. Video reaches viewers as HLS: each segment and each playlist is its own object with its own content id, listed in a derivation. A viewer that seeks in a video fetches the segment it needs and verifies that segment. No viewer ever needs part of an object.
+
+Cost:
+
+- A tampering provider is caught only at the end of an object. The viewer wastes up to one object of bandwidth per bad location: at most 32 MiB for an HLS segment, 64 KiB for a preview, 1 GiB for a rendition. Originals reach viewers only when they ask for the original.
+- A viewer must hold or spool a whole object before it shows it. For images and HLS segments that is normal anyway.
+- A single large rendition, such as a progressive MP4, cannot be played while it downloads. Producers SHOULD use HLS for video so that this never matters.
+
+Rejected alternatives:
+
+- Bao-style verified streaming, where the provider also serves the inner nodes of the BLAKE3 tree so that every 1 KiB chunk can be checked on arrival. It needs an extra encoded or "outboard" file on every provider and a second serving path, and the Bao format is a specification of its own with little support outside Rust. A Bao root hash equals the plain BLAKE3 hash, so a later version can add Bao for large objects without changing any content id.
+- A list of chunk hashes in the manifest. It makes manifests grow with file size and adds a second way to name content. HLS already chunks the one media type that needs it.
+
+## 6. Encoding and signatures
+
+### 6.1 Decision: sign the exact bytes, in a fixed binary layout
+
+Every signed structure travels in an envelope. The signature covers the exact header and payload bytes as transmitted. A verifier checks the signature over the bytes it received, and only then parses the payload. Nothing is ever re-encoded before verification, so no canonical form is needed for signing.
+
+The payload itself uses a small fixed binary layout: fields in a fixed order, fixed-width integers, explicit counts and lengths, and no optional fields except the extension list. Combined with the parsing rules below (exact lengths, no trailing bytes, sorted extension types, no duplicates), each value has exactly one encoding. So two implementations that parse the same bytes get the same value, and an implementation that encodes a value gets the bytes another one signed.
+
+Why this and not a general format:
+
+- Deterministic CBOR needs a CBOR library that enforces the deterministic rules when decoding, not just when encoding. Most libraries do not, and CBOR's maps, integer widths, tags and floats give many ways for two parsers to disagree. A fixed layout has none of these.
+- JSON with a canonicalisation scheme has the same problem with numbers, escapes and Unicode, and is larger.
+- The fixed layout is a few hundred lines in any language, needs no dependency, and lets a parser check every limit as soon as it reads the length that the limit applies to.
+
+### 6.2 Envelope
+
+| Offset   | Field           | Type              | Rule                                           |
+|----------|-----------------|-------------------|------------------------------------------------|
+| 0        | magic           | `bytes[4]`        | ASCII `wssp`, `77 73 73 70`                    |
+| 4        | version         | `u8`              | 1                                              |
+| 5        | structure type  | `u8`              | see section 6.5                                |
+| 6        | signer key id   | `bytes[32]`       | see section 6.4                                |
+| 38       | payload length  | `u32`             | `P`, from 1 to 524288                          |
+| 42       | payload         | `bytes[P]`        | the structure, sections 8 to 10                |
+| 42 + `P` | signature       | rest of the bytes | tag byte, then the FIPS 204 signature          |
+
+The signature runs to the end of the envelope. Its first byte is a tag that names the parameter set:
+
+| Tag    | Signature  | Signature length, tag included |
+|--------|------------|-------------------------------|
+| `0x32` | ML-DSA-65  | 3310                          |
+| `0x42` | ML-DSA-87  | 4628                          |
+
+These tags come from the encoding of `crates/ws-crypto`. The same encoding gives verifying keys a tag: `0x31` followed by the 1952-byte FIPS 204 public key for ML-DSA-65, and `0x41` followed by 2592 bytes for ML-DSA-87.
+
+The signed message is bytes `0` to `42 + P - 1`: the whole header and the payload. The signature is ML-DSA over that message with the context string of the structure type.
+
+Parsing an envelope. A parser MUST perform these checks in this order and stop at the first failure:
+
+1. Total length above 540672 bytes: `over_limit`.
+2. Total length below 42: `malformed`.
+3. Magic is not `wssp`: `malformed`.
+4. Version is not 1: `unknown_version`.
+5. Payload length above 524288: `over_limit`.
+6. Payload length 0: `malformed`.
+7. Fewer than `P` bytes after the header: `malformed`.
+8. No bytes after the payload: `malformed`.
+9. Signature tag `0x32` or `0x42` with the wrong length: `malformed`.
+10. Any other signature tag: `unsupported_algorithm`.
+
+The parser does not interpret the structure type at this point, and it accepts both ML-DSA tags, so the layout does not depend on which parameter sets a signer may use.
+
+Verifying an envelope. The verifier knows which structure type it expects from the operation it performs, never from the message. It is given the expected signer's verifying key and the current time. It MUST perform these checks in this order:
+
+1. The structure type is not the expected one: `wrong_structure_type`.
+2. The expected key or the signature is not ML-DSA-65: `unsupported_algorithm`.
+3. The signer key id is not the key id of the expected key: `wrong_signer`.
+4. ML-DSA verification of the signed message with the expected key and the context string of the expected structure type fails: `bad_signature`.
+5. Parse the payload by the rules of its structure. Its errors are listed there.
+6. The checks that need outside input, listed with each structure.
+
+### 6.3 Parameter sets
+
+Every signer in version 1 uses ML-DSA-65: creator device keys, the hub grant key and the hub media key. Verifiers MUST reject any other parameter set, for the key and for the signature, with `unsupported_algorithm`.
+
+ML-DSA-87 is reserved for account root keys, which certify device keys in the directory and never sign these structures. ML-DSA-65 gives NIST security category 3, the level the plan sets for signatures, with signatures of 3310 bytes instead of 4628.
+
+Signers SHOULD sign in the hedged mode of FIPS 204, with fresh randomness. The test vectors use the deterministic mode so that they can be reproduced. Verifiers cannot tell the two apart and MUST accept both.
+
+### 6.4 Key ids
+
+The key id of a verifying key is BLAKE3 over its encoding: the tag byte followed by the FIPS 204 public key. It is 32 bytes. The tag inside the hash means that the key id also commits to the parameter set.
+
+The envelope carries the signer's key id so that a verifier with several candidate keys, such as all device keys of an account, can pick the right one. The key id is a lookup hint and nothing more. A verifier MUST get the key itself from the directory or from its own configuration, MUST decide from the directory that the key may sign this structure, and MUST then check that the key id matches (step 3 above).
+
+Rejected alternatives: embedding the whole public key (1953 bytes) in each envelope makes it larger and proves nothing, because the verifier still needs the directory to trust the key. Leaving the key id out means trying every key of an account.
+
+### 6.5 Structure types and context strings
+
+Each structure type has its own type code and its own ML-DSA context string. The type code sits in the signed header, so changing it breaks the signature. The context string separates the signatures at the ML-DSA level as well. Either one alone would stop a grant from verifying as a manifest. Both together also cover an implementation that forgets one check.
+
+| Type code | Structure       | Signer           | Context string (ASCII)                   |
+|-----------|-----------------|------------------|------------------------------------------|
+| 1         | media manifest  | creator device key | `whitespace/storage/v1/media-manifest` |
+| 2         | upload grant    | hub grant key    | `whitespace/storage/v1/upload-grant`     |
+| 3         | derivation      | hub media key    | `whitespace/storage/v1/derivation`       |
+
+Codes 0 and 4 to 255 are not assigned. No other protocol may use a context string that starts with `whitespace/storage/`.
+
+### 6.6 Shared payload elements
+
+Extension list. Every structure and every object entry ends with an extension list:
+
+| Field   | Type      | Rule                                |
+|---------|-----------|-------------------------------------|
+| count   | `u8`      | 0 to 8                              |
+| entries | see below | `count` entries, types strictly ascending |
+
+Each entry:
+
+| Field  | Type          | Rule        |
+|--------|---------------|-------------|
+| type   | `u16`         |             |
+| length | `u16`         | 0 to 1024   |
+| value  | `bytes[length]` |           |
+
+An even type is critical, an odd type is optional. Version 1 defines no extension types. Parsing an extension list, in this order for each entry:
+
+1. Count above 8: `over_limit` (checked once, before the first entry).
+2. Type less than or equal to the type before it: `malformed`.
+3. Even type that the parser does not know: `unknown_critical_extension`. In version 1 that is every even type.
+4. Length above 1024: `over_limit`.
+5. Fewer than `length` bytes left: `malformed`.
+
+A parser MUST keep optional extensions it does not know. They are covered by the signature like everything else.
+
+Payload rules for every structure:
+
+- Fields are read in the order of the tables below. The first check that fails decides the error code.
+- Running out of bytes in the middle of a field is `malformed`.
+- Bytes left after the final extension list are `malformed`.
+
+## 7. Object entries
+
+Manifests and derivations list objects with the same entry layout.
+
+| Field          | Type        | Rule                                   |
+|----------------|-------------|----------------------------------------|
+| content id     | `bytes[33]` | section 5.1                            |
+| size           | `u64`       | exact size in bytes, 1 or more, at most the role's limit |
+| media type     | `u16`       | not 0                                  |
+| role           | `u8`        | not 0                                  |
+| location count | `u8`        | 0 to 4                                 |
+| locations      | `bytes[32]` each | provider ids, no duplicates       |
+| extensions     | extension list | section 6.6                         |
+
+Parsing, in this order:
+
+1. Content id algorithm byte other than `0x01`: `unsupported_algorithm`.
+2. Media type 0: `malformed`.
+3. Role 0: `malformed`.
+4. Size 0: `malformed`.
+5. Size above the limit of the role: `over_limit`.
+6. Location count above 4: `over_limit`.
+7. A provider id listed twice: `malformed`.
+8. The extension list.
+
+### 7.1 Media types
+
+The media type is a code, not a string, so that no protocol structure can make a provider serve a type such as `text/html`.
+
+| Code | Media type                      |
+|------|---------------------------------|
+| 1    | `image/jpeg`                    |
+| 2    | `image/png`                     |
+| 3    | `image/webp`                    |
+| 4    | `image/avif`                    |
+| 5    | `image/heic`                    |
+| 16   | `video/mp4`, also fragmented MP4 HLS segments |
+| 17   | `video/quicktime`               |
+| 18   | `video/mp2t`, MPEG-TS HLS segments |
+| 19   | `application/vnd.apple.mpegurl`, HLS playlists |
+
+Code 0 is invalid. Other codes are unknown in version 1. A parser MUST accept an unknown code in a manifest or derivation and keep it. A viewer MUST NOT display an object with an unknown media type. A viewer MUST decode an object as the media type the signed entry gives, never as the type a provider claims.
+
+### 7.2 Roles
+
+| Code | Role         | Size limit | Meaning                                    |
+|------|--------------|------------|--------------------------------------------|
+| 1    | original     | 4 GiB      | a file the creator uploaded                |
+| 2    | rendition    | 1 GiB      | a resized image or a re-encoded video      |
+| 3    | preview      | 64 KiB     | a small image shown while media loads      |
+| 4    | HLS playlist | 1 MiB      | an HLS playlist                            |
+| 5    | HLS segment  | 32 MiB     | one HLS media segment                      |
+
+Code 0 is invalid. Other codes are unknown in version 1, with a size limit of 4 GiB. A parser MUST accept and keep them. A viewer MUST skip objects whose role it does not know.
+
+### 7.3 Locations
+
+A location is the provider id of a storage provider that holds the object, in order of preference. The directory maps a provider id to the provider's current addresses. Locations are hints: integrity comes from the content id, so a viewer MAY fetch an object from any source, including one the hub suggests later, such as a proxy or a new provider after a creator moved their storage. An entry with no locations means that the viewer asks the hub where to fetch it.
+
+## 8. Media manifest
+
+A media manifest lists the objects of one post, signed by one device key of the creator. Structure type 1.
+
+| Field        | Type        | Rule                                  |
+|--------------|-------------|---------------------------------------|
+| version      | `u8`        | 1                                     |
+| account      | `bytes[16]` | the creator's account id              |
+| created at   | `u64`       | seconds since the Unix epoch, creator's clock |
+| object count | `u16`       | 1 to 64                               |
+| objects      | entries     | section 7, no content id twice        |
+| extensions   | extension list | section 6.6                        |
+
+Parsing, in this order:
+
+1. Version other than 1: `unknown_version`.
+2. Object count 0: `malformed`.
+3. Object count above 64: `over_limit`.
+4. Each entry by section 7. After each entry, a content id equal to an earlier entry's: `malformed`.
+5. The extension list, then no trailing bytes.
+
+Checks after parsing:
+
+1. Created at more than 300 seconds after the verifier's current time: `not_yet_valid`.
+
+The verifier MUST also check, through the directory, that the signing key is a device key of the account the manifest names, and was valid when the hub received the manifest. A manifest is not bound to a post id: the hub binds the manifest to the post it publishes.
+
+What a viewer may conclude from a valid manifest: the holder of that device key chose exactly these bytes, with these media types and roles, for this account, and suggested these locations. Nothing more. It says nothing about whether the post still exists.
+
+The manifest id is the content id of the whole envelope, signature included. Derivations use it to refer to the manifest. Signing the same manifest twice gives two different envelopes and two manifest ids, because hedged signatures differ. The hub keeps the exact envelope it published.
+
+A creator SHOULD list every original. A creator MAY also list objects it made on its own device, such as a preview or renditions. The hub MUST NOT publish a manifest before it has fetched every original the manifest lists from at least one of its locations and verified it by section 5.3, and scanned it.
+
+## 9. Derivation
+
+### 9.1 Decision: the hub signs what it derives
+
+The hub or a provider often makes renditions after upload: resized images, transcoded video, HLS playlists and segments. The creator cannot sign bytes they never saw. Version 1 lets the hub vouch for derived objects with its own signature, in a separate structure that names the manifest and the original it derives from.
+
+A viewer that checks both signatures can conclude:
+
+- from the creator's manifest: the creator chose this original;
+- from the hub's derivation: the hub states that these objects come from that original, and it scanned them.
+
+The viewer cannot check that a derived image faithfully shows the original. That trust in the hub is explicit, see section 4.
+
+Rejected alternatives:
+
+- The creator re-signs after transcoding. The phone would have to download every rendition and segment to sign them honestly, which costs data and battery, and the creator still could not judge a transcode better than "it looks right". The post would also wait for the creator's device to come back online.
+- The provider signs derived objects. Providers are the least trusted role. Viewers would have to trust every provider's key for content, which undoes the rule that providers are untrusted for integrity.
+
+If a provider such as `ws-node` makes the derived objects, the hub fetches them, verifies them against the hashes the provider reports, scans them and then signs the derivation. The signature is always the hub's.
+
+### 9.2 Layout
+
+Structure type 3, signed by the hub media key.
+
+| Field        | Type        | Rule                                    |
+|--------------|-------------|-----------------------------------------|
+| version      | `u8`        | 1                                       |
+| manifest     | `bytes[33]` | the manifest id, a content id           |
+| source       | `bytes[33]` | content id of the original              |
+| created at   | `u64`       | seconds since the Unix epoch, hub clock |
+| object count | `u16`       | 1 to 2048                               |
+| objects      | entries     | section 7, no content id twice, no role original |
+| extensions   | extension list | section 6.6                          |
+
+Parsing, in this order:
+
+1. Version other than 1: `unknown_version`.
+2. Manifest id or source with an algorithm byte other than `0x01`: `unsupported_algorithm`.
+3. Object count 0: `malformed`.
+4. Object count above 2048: `over_limit`.
+5. Each entry by section 7. After each entry, a content id equal to an earlier entry's: `malformed`.
+6. After the last entry and before the extension list, any entry with role original: `malformed`.
+7. The extension list, then no trailing bytes.
+
+Checks after parsing. The verifier has a manifest it has already verified:
+
+1. The manifest field differs from that manifest's id: `manifest_mismatch`.
+2. The source is not the content id of an entry with role original in that manifest: `unknown_source`.
+3. Created at more than 300 seconds after the current time: `not_yet_valid`.
+
+One derivation covers one original. A post with three photos has up to three derivations. The limit of 2048 objects covers about ten minutes of video in three renditions with six-second segments, plus playlists. The payload limit of 512 KiB also applies, and holds 2048 entries with up to four locations each.
+
+### 9.3 HLS
+
+The hub SHOULD name segments and variant playlists inside an HLS playlist by their content id in text form, so a player can map each URI to a derivation entry. A viewer MUST verify each playlist and each segment by section 5.3 before it hands the bytes to the player, and MUST NOT play a segment that no verified derivation lists.
+
+## 10. Upload grant
+
+### 10.1 Decision: bind the exact content
+
+A grant authorises one upload of exactly one object, named by content id and size, to exactly one provider. The creator's app hashes the file before it asks for a grant.
+
+Why the exact hash and not only a size limit:
+
+- The provider can check the upload completely: anything else is rejected and never stored.
+- A stolen or replayed grant can only upload the bytes the creator meant to upload, to the provider the hub chose.
+- The hub can refuse a grant for a delisted content id before any byte moves.
+
+Cost: the app reads each file one extra time to hash it before the upload. BLAKE3 is fast, and an upload reads the file anyway, so this adds local work and no network traffic.
+
+Rejected alternative: a grant with a maximum size and no hash, checked after upload. It lets a grant holder store any bytes up to the limit on the provider, and it lets the grant be used for content the hub never saw.
+
+### 10.2 Layout
+
+Structure type 2, signed by the hub grant key. The payload is 156 bytes plus the extension list.
+
+| Field       | Type        | Rule                                           |
+|-------------|-------------|------------------------------------------------|
+| version     | `u8`        | 1                                              |
+| grant id    | `bytes[16]` | unique, from a secure random source            |
+| account     | `bytes[16]` | the account the upload is for                  |
+| device key  | `bytes[32]` | key id of the device key that asked for the grant |
+| provider    | `bytes[32]` | provider id of the only provider that may accept it |
+| content id  | `bytes[33]` | section 5.1                                    |
+| size        | `u64`       | 1 to 4 GiB                                     |
+| media type  | `u16`       | a known code from section 7.1                  |
+| issued at   | `u64`       | seconds since the Unix epoch, hub clock        |
+| expires at  | `u64`       | after issued at, at most 3600 seconds after it |
+| extensions  | extension list | section 6.6                                 |
+
+Parsing, in this order:
+
+1. Version other than 1: `unknown_version`.
+2. Content id algorithm byte other than `0x01`: `unsupported_algorithm`.
+3. Size 0: `malformed`.
+4. Size above 4 GiB: `over_limit`.
+5. Media type 0: `malformed`.
+6. Media type not in section 7.1: `unknown_media_type`.
+7. Expires at not after issued at: `malformed`.
+8. Expires at more than 3600 seconds after issued at: `over_limit`.
+9. The extension list, then no trailing bytes.
+
+Checks after parsing. The verifier is a provider that knows its own provider id:
+
+1. Provider differs from the verifier's own provider id: `wrong_provider`.
+2. Current time plus 300 seconds is before issued at: `not_yet_valid`.
+3. Current time is at or after expires at plus 300 seconds: `expired`.
+
+So a grant is valid while `issued_at - 300 <= now < expires_at + 300`.
+
+The hub SHOULD issue grants valid for 15 minutes or less. The 3600-second limit leaves room for slow networks.
+
+### 10.3 What a provider does
+
+Before it accepts the first byte of an upload, a provider MUST:
+
+1. Verify the grant envelope by section 6.2, with the hub grant key from the directory, and the checks of section 10.2.
+2. Check that it has not completed an upload under this grant id. Grant ids of completed uploads MUST be kept until the grant's expires at plus 300 seconds have passed by the provider's clock.
+3. Check that no other upload under the same grant id is in progress.
+4. If the transport states the length of the upload in advance, check that it equals the grant's size.
+5. If the provider holds the hub's delist list, check that the content id is not on it.
+
+While receiving, it MUST stop and discard the upload as soon as it has received more bytes than the grant's size.
+
+After receiving, it MUST verify the bytes by section 5.3 against the grant's content id and size. If that fails, it MUST discard the bytes and MUST NOT serve them. If it succeeds, it stores the object under its content id with the grant's media type, records the grant id as used, and serves the object from then on. If the provider already holds the object, it MAY skip storing it again, and still records the grant id.
+
+An upload that ends without success leaves the grant usable until it expires, so the app can retry.
+
+The account and device key fields let a provider account for storage and audit uploads. The HTTP API document may require the upload request to be signed by that device key. The format does not depend on it: because the grant binds exact bytes, a grant that leaks lets nobody upload anything new.
+
+## 11. Downloads
+
+A viewer that wants to display an object:
+
+1. Gets the manifest envelope from the hub, looks up the signer key id in the directory, checks that the key is a device key of the manifest's account, and verifies the manifest by section 8.
+2. For derived objects, gets the derivation envelopes from the hub and verifies each one by section 9 with the hub media key and the verified manifest.
+3. Skips objects with an unknown role or media type.
+4. Fetches the object from one of its locations, or from a source the hub names, and verifies it by section 5.3. On failure it tries the next source.
+5. Uses the bytes only after verification succeeds.
+
+A viewer MUST NOT display an object that the hub has marked as delisted, see section 16.
+
+## 12. Keys and the directory
+
+Verifiers need to know which keys belong to whom. That is the job of a key directory, which has its own document, `docs/protocol/directory.md`, not yet written. This section states the minimum the storage protocol needs from it. A directory that does not meet these requirements breaks the claims in section 4.
+
+The directory MUST answer these questions:
+
+1. Given a key id, which verifying key has it, and what is the key for: a device key of an account (and which account), the hub grant key, the hub media key, or a provider identity key (and which provider id).
+2. Since when the key is valid, and whether and since when it is revoked.
+3. Given a provider id, the provider's identity key and current addresses.
+4. The current hub grant key and hub media key.
+
+The directory MUST meet these requirements:
+
+- Every answer is authenticated by signatures that a verifier checks, not by TLS.
+- Device keys are certified by the account's ML-DSA-87 root key. A verifier can check the chain itself.
+- Viewers learn an account's root key in a way the hub cannot silently replace: for example key transparency, or pinning the root key of accounts a viewer follows. Without this, the hub can add a device key and sign manifests in a creator's name.
+- The hub keys are certified by a hub root key that ships with the app and with `ws-node`, so a key rotation needs no app update.
+- Answers carry a time, so a verifier can bound how stale its knowledge of a revocation is.
+
+Rotation and revocation, as this protocol needs them:
+
+- A creator can add a device key at any time, and manifests signed by it verify once the directory lists it.
+- A manifest signed by a device key that was revoked at time R stays valid only if the hub recorded receiving the manifest before R. The created at field cannot decide this, because the holder of a stolen key can set it to any time. The directory or the hub MUST therefore provide the hub's receipt time for each published manifest.
+- After a rotation of the hub grant key, providers MUST accept grants signed by the old key until the old key's last grant has expired, and no longer. After a rotation of the hub media key, derivations signed by the old key stay valid unless the key is revoked.
+
+## 13. Time
+
+All times are `u64` seconds since 1970-01-01 00:00:00 UTC, not counting leap seconds, as in Unix time.
+
+Every time check allows a clock skew of 300 seconds:
+
+- A time that should not lie in the future (the created at of a manifest or derivation, the issued at of a grant) fails with `not_yet_valid` only if it is more than 300 seconds after the verifier's current time.
+- A grant fails with `expired` only when the verifier's current time is at or after expires at plus 300 seconds.
+
+Implementations MUST compute these bounds without overflow: a sum that would exceed the largest `u64` stays at the largest value.
+
+Clocks SHOULD be kept in sync, for example with NTP. Effects of a wrong clock:
+
+- A provider whose clock is behind accepts grants longer than intended. It still accepts each grant only once, because it keeps used grant ids until expiry by its own clock. A grant only ever lets through bytes the hub approved, so the harm is small.
+- A provider whose clock is ahead rejects valid grants. The app asks for a new grant and fails again until the clock is fixed.
+- A viewer whose clock is more than 300 seconds behind rejects new manifests and derivations until real time catches up. The app SHOULD warn the user when its clock differs much from the time in the hub's responses.
+- A viewer whose clock is ahead sees no effect: manifests and derivations do not expire.
+
+## 14. Limits
+
+A parser MUST check each limit as soon as it has read the value the limit applies to, before it reads or allocates for what follows.
+
+| Item                              | Limit                     |
+|-----------------------------------|---------------------------|
+| envelope length                   | 540672 bytes (528 KiB)    |
+| payload length                    | 1 to 524288 bytes (512 KiB) |
+| objects in a manifest             | 1 to 64                   |
+| objects in a derivation           | 1 to 2048                 |
+| locations per object              | 0 to 4                    |
+| extensions per list               | 0 to 8                    |
+| extension value                   | 0 to 1024 bytes           |
+| object size, original or unknown role | 1 byte to 4 GiB       |
+| object size, rendition            | 1 byte to 1 GiB           |
+| object size, preview              | 1 byte to 64 KiB          |
+| object size, HLS playlist         | 1 byte to 1 MiB           |
+| object size, HLS segment          | 1 byte to 32 MiB          |
+| grant lifetime                    | 1 to 3600 seconds         |
+| clock skew                        | 300 seconds               |
+
+Everything else in the formats has a fixed length.
+
+## 15. Versioning and extension
+
+Versions live in two places:
+
+- The envelope version, byte 4, covers the envelope layout, the list of structure types, the context strings and the allowed signature parameter sets. The context strings contain `v1`.
+- Each payload starts with its own version byte, which covers the layout of that structure.
+
+An implementation MUST reject an envelope or payload version it does not know, with `unknown_version`. Versions do not negotiate: there is no field that lets a message ask for an older or weaker rule.
+
+Unknown values inside a known version:
+
+- Unknown media types and roles: keep them, and viewers skip the object (section 7).
+- Unknown optional extensions (odd type): keep them.
+- Unknown critical extensions (even type): reject the structure with `unknown_critical_extension`.
+- Unknown structure types: a verifier only ever asks for a type it knows, so an envelope of an unknown type fails with `wrong_structure_type`.
+
+Adding algorithms:
+
+- A new hash algorithm gets a new algorithm byte in the content id. Its digest may have another length, so it comes with new payload versions. Older parsers reject it with `unsupported_algorithm` or `unknown_version`, and never misread it.
+- A new signature algorithm or parameter set gets a new tag in the `ws-crypto` encoding and is allowed by a new revision of this document, per signer. Older verifiers reject it with `unsupported_algorithm`.
+- A verifier decides which algorithms it accepts from its own code and configuration, never from the message. So an attacker cannot downgrade a verifier to a weaker algorithm.
+
+## 16. Delisting
+
+The hub can delist any content id, for example after a scan or a legal request. Delisting is a decision of the hub, enforced by the hub and by honest providers. It is not a cryptographic revocation: a delisted object still matches its content id.
+
+When the hub delists a content id:
+
+- The hub MUST NOT issue grants for it.
+- The hub MUST tell viewers that the object is delisted, through the HTTP API, wherever it serves a manifest or derivation that lists it. It MAY stop serving the whole post.
+- The hub's own hosted provider MUST stop serving the object and SHOULD delete it.
+- The hub SHOULD tell every provider listed as a location. A provider run by Whitespace MUST then stop serving the object. A provider run by someone else SHOULD stop serving it. The hub cannot force that provider, but it can stop listing it as a location and refuse it future grants.
+
+A viewer's app MUST NOT display a delisted object, even if it holds a verified copy, and MUST delete cached copies once it learns of the delisting.
+
+What remains: anyone who knows the content id can still fetch the object from a provider that ignores the delisting. This protocol cannot prevent that.
+
+The format of a delisting notice that providers could act on automatically is an open question, see section 19.
+
+## 17. Error codes
+
+Implementations report failures with these codes. The test vectors use them. An implementation MUST agree with the vectors on whether each case is accepted. It SHOULD report the same code, which it does if it performs the checks in the order this document gives.
+
+| Code                         | Meaning                                                   |
+|------------------------------|-----------------------------------------------------------|
+| `malformed`                  | the bytes break the format: truncated, trailing bytes, bad magic, a forbidden zero, a duplicate, wrong order, or a value the rules forbid |
+| `over_limit`                 | a length, count, size or lifetime above its limit         |
+| `unknown_version`            | an envelope or payload version the implementation does not know |
+| `unknown_critical_extension` | a critical extension of unknown type                      |
+| `unsupported_algorithm`      | a hash algorithm, signature algorithm or key parameter set this version does not allow |
+| `unknown_media_type`         | a grant with a media type the implementation does not know |
+| `wrong_structure_type`       | the envelope holds another structure type than expected   |
+| `wrong_signer`               | the envelope names another key than the expected one      |
+| `bad_signature`              | the signature does not verify                             |
+| `not_yet_valid`              | a time lies more than the allowed skew in the future      |
+| `expired`                    | a grant has expired, after the allowed skew               |
+| `wrong_provider`             | a grant names another provider                            |
+| `manifest_mismatch`          | a derivation names another manifest                       |
+| `unknown_source`             | a derivation's source is not an original of its manifest  |
+| `size_mismatch`              | object bytes of another size than declared                |
+| `hash_mismatch`              | object bytes with another hash than declared              |
+
+## 18. Test vectors
+
+The file `crates/ws-protocol/tests/vectors/storage-v1.json` holds machine-readable test vectors. The vectors decide when this document and the reference implementation disagree. The reference implementation's tests check every vector on each change, and regenerate the file to check that it is up to date.
+
+The file is JSON with these members:
+
+- `keys`: the signing keys, by name. Each has its `algorithm`, the 32-byte FIPS 204 key generation `seed`, the encoded `verifying_key` (tag byte included, section 6.2) and its `key_id`. An implementation can use the verifying keys directly, or derive them from the seeds with FIPS 204 `ML-DSA.KeyGen_internal` to test its own key handling.
+- `content_ids`: inputs and their content ids in text form, plus text forms that MUST fail with the given code. An input is named by `input_pattern_len`: the byte string of that length whose byte `i` is `i mod 251`.
+- `objects`: an input of `data_pattern_len` bytes in the same pattern, an expected content id and size, and the outcome of verifying the input against them.
+- `envelopes`: the main cases. Each case has:
+  - `envelope`: the envelope bytes in hex. If `pad_with_zeros_to_len` is present, append zero bytes until the input has that length.
+  - `verify_as`: the structure type to verify as: `media-manifest`, `upload-grant` or `derivation`.
+  - `key`: the name of the expected signer's key in `keys`.
+  - `now`: the current time to use.
+  - `provider`, for grants: the name of the key whose key id is the verifying provider's own id.
+  - `manifest`, for derivations: the name of the envelope case that holds the manifest to check against. That case is always valid.
+  - `expected`: either `{"result": "error", "code": ...}`, or `{"result": "ok", "id": ..., "contents": ...}` with the content id of the envelope and every parsed field. Byte fields are hex, content ids are in text form, media types and roles are codes, and extensions are lists of `type` and `value`.
+
+To test an implementation, run every case and compare the outcome with `expected`. The signatures were made in the deterministic mode of FIPS 204, with the context strings of section 6.5, so an implementation can also reproduce every envelope byte for byte from the seeds.
+
+The command that regenerates the file is in its `regenerate` member:
+
+```sh
+WS_PROTOCOL_WRITE_VECTORS=1 cargo test -p ws-protocol --test vectors
+```
+
+Regenerating is only for deliberate changes to the format. A change that alters the vectors is a change to the protocol, and this document changes with it.
+
+## 19. Open questions
+
+These are undecided. None of them blocks version 1 of the formats.
+
+1. The HTTP API between app, hub and providers: endpoints, status codes, how upload requests are authenticated, how a provider reports and fetches the delist list, and how a viewer learns delisting. Follow-up document: `docs/protocol/storage-http.md`.
+2. The key directory, section 12. Follow-up document: `docs/protocol/directory.md`. In particular: key transparency or pinning for root keys, and how the hub's receipt time of a manifest is published.
+3. A signed delisting notice from the hub, so that `ws-node` can act on delisting without trusting the transport. It would be a fourth structure type.
+4. Deleting a post. A manifest has no expiry and no revocation. Whether creators need a signed deletion request that honest providers act on.
+5. Provider receipts. A provider could sign a receipt for each completed upload, with its identity key, so that a lost object can be shown to be the provider's fault. The identity key exists for this, but nothing signs with it yet.
+6. Derivations made by providers. Version 1 has only the hub sign derivations. If `ws-node` transcodes, the hub fetches and checks its output and signs. Whether providers should ever sign derived media themselves.
+7. Spot checks of derivations. Whether the app should sometimes compare a rendition with the original to detect a hub that alters derived media.
+8. Signed post metadata. The blurhash and dominant colour are hub data. Whether the creator should sign them, or the preview, in the manifest.
+9. Verified streaming. Whether a later version adds Bao outboard verification for large single objects, section 5.4.
+10. Private media. Encryption of media for non-public posts is future work and changes the threat model.
+11. A cargo-fuzz target for the envelope and payload parsers, which the plan asks for and this version only covers with property tests.
+12. The concrete limits. The numbers in section 14 are a first choice, made to fit the expected media, and need checking against real posts before version 1 is frozen.
