@@ -90,6 +90,40 @@ describe("redirects the transport followed", () => {
     });
   });
 
+  test("an unfollowed 3xx that the transport flags as redirected is not marked as followed", async () => {
+    // Expo's fetch on Android sets `redirected` from the status of the
+    // response it returns, so an unfollowed 307 from the URL requested has
+    // the flag set. The signature did not travel.
+    const { fetch } = fakeFetch((request) =>
+      reported(
+        new Response(null, { status: 307, headers: { Location: "https://other.example/x" } }),
+        { redirected: true, url: request.url },
+      ),
+    );
+    const client = createApiClient({ baseUrl, fetch, signer: () => "c2ln" });
+
+    const result = await client.get(keys, { path: { account } });
+
+    expect(!result.ok && result.error).toMatchObject({
+      kind: "redirect",
+      status: 307,
+      followed: false,
+    });
+  });
+
+  test("a success from the URL requested that is flagged as redirected is marked as followed", async () => {
+    // A status outside 3xx with the flag set can only be redirect history,
+    // for example a redirect that led back to the URL requested.
+    const { fetch } = fakeFetch((request) =>
+      reported(json(200, keysBody), { redirected: true, url: request.url }),
+    );
+    const client = createApiClient({ baseUrl, fetch, signer: () => "c2ln" });
+
+    const result = await client.get(keys, { path: { account } });
+
+    expect(!result.ok && result.error).toMatchObject({ kind: "redirect", followed: true });
+  });
+
   test.each([
     ["only redirected", { redirected: true }],
     ["only the final URL", { url: `https://other.example/identity/accounts/${account}/keys` }],
@@ -161,7 +195,12 @@ describe("a redirect to another origin with Node's own fetch", () => {
   });
 
   test("a signed request never reaches the other origin", async () => {
-    const client = createApiClient({ baseUrl: hubUrl, signer: () => "c2ln" });
+    // The local servers speak cleartext HTTP, with no proxy in between.
+    const client = createApiClient({
+      baseUrl: hubUrl,
+      signer: () => "c2ln",
+      allowCleartextSigning: true,
+    });
 
     const result = await client.get(keys, { path: { account } });
 

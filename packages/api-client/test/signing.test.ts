@@ -151,6 +151,46 @@ describe("signed requests", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  test("a signed operation over cleartext HTTP is refused unless the configuration allows it", async () => {
+    const cleartext = "http://hub.example";
+    const { fetch } = fakeFetch(() => json(201, created));
+    const signer = jest.fn(() => "c2ln");
+    const refusing = createApiClient({ baseUrl: cleartext, fetch, signer });
+
+    const refused = await refusing.post("/identity/accounts", {
+      body: { account, certificate: "AAAA" },
+    });
+
+    expect(!refused.ok && refused.error).toMatchObject({
+      kind: "signature",
+      reason: "cleartext_refused",
+    });
+    expect(signer).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+
+    // An unsigned operation carries no signature, so it may use cleartext.
+    const health = fakeFetch(() => json(200, { status: "ok" }));
+    const unsigned = await createApiClient({
+      baseUrl: cleartext,
+      fetch: health.fetch,
+      signer,
+    }).get("/healthz");
+    expect(unsigned.ok).toBe(true);
+    expect(signer).not.toHaveBeenCalled();
+
+    const allowing = createApiClient({
+      baseUrl: cleartext,
+      fetch,
+      signer,
+      allowCleartextSigning: true,
+    });
+    const allowed = await allowing.post("/identity/accounts", {
+      body: { account, certificate: "AAAA" },
+    });
+    expect(allowed.ok).toBe(true);
+    expect(signer).toHaveBeenCalledTimes(1);
+  });
+
   test("a signer that throws stops the request", async () => {
     const { fetch } = fakeFetch(() => json(201, created));
     const cause = new Error("no key");

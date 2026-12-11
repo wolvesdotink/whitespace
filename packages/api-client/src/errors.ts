@@ -297,7 +297,9 @@ export type SignatureErrorReason =
   /** The signer threw or rejected. Its error is not kept. */
   | "signer_failed"
   /** The signer returned something that is not a base64url header value. */
-  | "invalid_signature_value";
+  | "invalid_signature_value"
+  /** The base URL is `http:` and the configuration does not allow signing over it. */
+  | "cleartext_refused";
 
 /** A signed request could not be signed. Nothing was sent. */
 export class ApiSignatureError extends ApiErrorBase {

@@ -382,6 +382,10 @@ describe("configuration", () => {
     ["another scheme", "ftp://hub.example"],
     ["a query", "https://hub.example/?a=1"],
     ["a fragment", "https://hub.example/#a"],
+    // These parse to an empty query and an empty fragment.
+    ["an empty query", "https://hub.example/api?"],
+    ["an empty fragment", "https://hub.example/api#"],
+    ["an empty query and fragment", "https://hub.example/api?#"],
     // Built from parts, so that the secret scan does not read a URL with
     // a password in this file.
     ["user info", `https://${["user", "pass"].join(":")}@hub.example/`],

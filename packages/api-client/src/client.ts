@@ -38,6 +38,14 @@ export interface ApiClientConfig {
   readonly fetch?: FetchFunction;
   /** Signs the operations that the spec marks with `whitespace_signature`. */
   readonly signer?: Signer;
+  /**
+   * Lets signed requests go to an `http:` base URL. Off by default: a signed
+   * request must reach the hub with a request target in origin form, and over
+   * cleartext HTTP a transport that uses a forward proxy sends the absolute
+   * form, and the proxy sees the signature. Turn it on only for development
+   * against a hub that no proxy stands in front of.
+   */
+  readonly allowCleartextSigning?: boolean;
 }
 
 type Call<M extends HttpMethod> = <P extends PathsWith<M>>(
@@ -124,7 +132,7 @@ function wireEncode(text: string): string | undefined {
   );
 }
 
-function parseBaseUrl(baseUrl: string): { origin: string; path: string } {
+function parseBaseUrl(baseUrl: string): { origin: string; path: string; cleartext: boolean } {
   let url: URL;
   try {
     url = new URL(baseUrl);
@@ -134,7 +142,15 @@ function parseBaseUrl(baseUrl: string): { origin: string; path: string } {
   if (url.protocol !== "https:" && url.protocol !== "http:") {
     throw new TypeError("baseUrl must be an http or https URL.");
   }
-  if (url.search !== "" || url.hash !== "" || url.username !== "" || url.password !== "") {
+  // A URL that ends in `?` or `#` parses to an empty query or fragment, so
+  // the delimiters are looked for in the text itself.
+  if (
+    /[?#]/.test(baseUrl) ||
+    url.search !== "" ||
+    url.hash !== "" ||
+    url.username !== "" ||
+    url.password !== ""
+  ) {
     throw new TypeError("baseUrl must not have a query, a fragment or user info.");
   }
   // One trailing slash is dropped, so `https://hub.example/` and
@@ -145,7 +161,7 @@ function parseBaseUrl(baseUrl: string): { origin: string; path: string } {
       "baseUrl must have a path of unreserved characters and upper-case %XX escapes.",
     );
   }
-  return { origin: url.origin, path };
+  return { origin: url.origin, path, cleartext: url.protocol === "http:" };
 }
 
 /**
@@ -214,21 +230,33 @@ function isAbort(error: unknown, signal: AbortSignal | undefined): boolean {
 }
 
 /**
- * Whether the transport followed a redirect: the response says so, or it
- * comes from another URL than the one requested. Expo's fetch and Node's
- * fetch set `redirected`. React Native's legacy fetch does not, but it gives
- * the URL of the last response as `url`. A fake or minimal response may
- * leave `url` empty, which says nothing.
+ * Whether the transport followed a redirect: the response comes from another
+ * URL than the one requested, or a flag that records redirect history says
+ * so.
+ *
+ * The final URL is looked at first. React Native's legacy fetch sets no
+ * `redirected`, but it gives the URL of the last response as `url`. A fake or
+ * minimal response may leave `url` empty, which says nothing.
+ *
+ * `redirected` records history in the Fetch standard, and Node's fetch sets it
+ * that way. Expo's fetch on Android sets it from the status of the response
+ * it returns: true for an unfollowed 307. So for a 3xx that comes from the URL
+ * requested, the flag says nothing, and the response is an unfollowed
+ * redirect. In every other case a true flag counts as history.
  */
-function wasRedirected(response: Response, requested: URL): boolean {
-  if (response.redirected === true) return true;
+function wasRedirected(response: Response, requested: URL, status: number): boolean {
   const url: unknown = response.url;
-  if (typeof url !== "string" || url === "") return false;
-  try {
-    return new URL(url).href !== requested.href;
-  } catch {
-    return true;
+  let fromRequestedUrl = false;
+  if (typeof url === "string" && url !== "") {
+    try {
+      if (new URL(url).href !== requested.href) return true;
+    } catch {
+      return true;
+    }
+    fromRequestedUrl = true;
   }
+  if (response.redirected !== true) return false;
+  return !(fromRequestedUrl && status >= 300 && status < 400);
 }
 
 /** A request ready to sign and send. */
@@ -298,6 +326,7 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
   const base = parseBaseUrl(config.baseUrl);
   const fetchFunction: FetchFunction = config.fetch ?? ((input, init) => fetch(input, init));
   const signer = config.signer;
+  const allowCleartextSigning = config.allowCleartextSigning === true;
 
   async function call(
     method: HttpMethod,
@@ -330,6 +359,13 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
 
     if (signed) {
       if (signer === undefined) return failure(new ApiSignatureError("missing_signer"));
+      // Section 10.3 of the identity protocol: a signed request has a request
+      // target in origin form. Over TLS a proxy can only tunnel, so the hub
+      // gets the target the client built. Over cleartext HTTP a transport
+      // behind a forward proxy sends the absolute form, signature included.
+      if (base.cleartext && !allowCleartextSigning) {
+        return failure(new ApiSignatureError("cleartext_refused"));
+      }
       let value: unknown;
       try {
         value = await signer({
@@ -376,12 +412,15 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
 
     const status = response.status;
     if (signed) {
-      // The evidence of a followed redirect comes first. A transport that
+      // The evidence of a followed redirect comes first, see `wasRedirected`
+      // for what counts. A transport that
       // ignores `redirect: "manual"` may follow a 307 and then get a 302
       // without `Location` at the other place: that 3xx is the other place's
       // answer, and the signature has already reached it. This cannot undo
       // that. It only keeps the caller from taking the answer for the hub's.
-      if (wasRedirected(response, url)) return failure(new ApiRedirectError(status, true));
+      if (wasRedirected(response, url, status)) {
+        return failure(new ApiRedirectError(status, true));
+      }
       // Otherwise a 3xx or a browser's opaque redirect came back unfollowed.
       if (response.type === "opaqueredirect" || (status >= 300 && status < 400)) {
         return failure(new ApiRedirectError(status, false));
