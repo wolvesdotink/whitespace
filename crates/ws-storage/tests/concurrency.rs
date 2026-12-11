@@ -1,0 +1,288 @@
+//! Races between steps, ordered by pause points and by waiting until a
+//! session blocks on a database lock. No test sleeps.
+
+mod common;
+
+use common::*;
+use sqlx::PgPool;
+use ws_protocol::{ContentId, ObjectState, UnixTime};
+use ws_storage::hooks::HookPoint;
+use ws_storage::{CHUNK_LEN, Refusal};
+
+#[sqlx::test(migrations = false)]
+async fn two_uploads_of_the_same_bytes_finish_together(pool: PgPool) {
+    let f = Fixture::new(pool).await;
+    let bytes = object(1, 3000);
+    let id = ContentId::of(&bytes);
+    let (grant_a, grant_b) = (f.grant(&bytes), f.grant(&bytes));
+
+    // Both pass step 1, then meet at step 2. The first to take the content
+    // id lock holds it until the other waits for it.
+    let completed = Pause::install(&f.hooks, HookPoint::Completed, 2);
+    let locked = Pause::install(&f.hooks, HookPoint::ServableLocked, 1);
+    let (pa, pb) = (f.provider.clone(), f.provider.clone());
+    let (ba, bb) = (bytes.clone(), bytes.clone());
+    let a = tokio::spawn(async move { upload(&pa, &grant_a, &ba).await });
+    let b = tokio::spawn(async move { upload(&pb, &grant_b, &bb).await });
+    completed.reached(2).await;
+    completed.release(2);
+    locked.reached(1).await;
+    lock_waiters(&f.pool, 1).await;
+    locked.release(1);
+
+    let (ra, rb) = (join(a).await.unwrap(), join(b).await.unwrap());
+    // Exactly one attached its generation, and both succeeded.
+    assert!(ra.attached ^ rb.attached);
+    assert_eq!(f.read(id).await.unwrap(), bytes);
+    assert_eq!(f.files().objects.len(), 1);
+    assert_eq!(f.retain_until(id).await, Some(T0 + 21_600));
+}
+
+#[sqlx::test(migrations = false)]
+async fn two_uploads_race_for_one_grant_id(pool: PgPool) {
+    let f = Fixture::new(pool).await;
+    let bytes = object(2, 3000);
+    let grant = f.grant(&bytes);
+
+    let locked = Pause::install(&f.hooks, HookPoint::ReserveLocked, 1);
+    let (pa, pb) = (f.provider.clone(), f.provider.clone());
+    let (ga, gb) = (grant.clone(), grant.clone());
+    let a = tokio::spawn(async move { pa.start_upload(&ga, None).await });
+    locked.reached(1).await;
+    let b = tokio::spawn(async move { pb.start_upload(&gb, None).await });
+    // B waits for the grant id lock that A holds.
+    lock_waiters(&f.pool, 1).await;
+    locked.release(1);
+
+    let mut upload = join(a).await.unwrap();
+    assert_eq!(refusal(join(b).await), Refusal::GrantInUse);
+    upload.write(&bytes).await.unwrap();
+    upload.finish().await.unwrap();
+    assert_eq!(f.read(ContentId::of(&bytes)).await.unwrap(), bytes);
+}
+
+#[sqlx::test(migrations = false)]
+async fn step_two_at_the_deadline_fails(pool: PgPool) {
+    let f = Fixture::new(pool).await;
+    let bytes = object(3, 3000);
+    let id = ContentId::of(&bytes);
+    let grant = f.grant(&bytes);
+    // Step 1 passes at T0. Before step 2, the clock reaches the deadline.
+    let clock = f.clock.clone();
+    on_first(&f.hooks, HookPoint::Completed, move || {
+        clock.set(t(T0 + GRANT_LIFETIME + 300));
+    });
+    assert_eq!(code(f.upload(&grant, &bytes).await), "expired");
+    // Nothing attached, no retain until, the bytes discarded, and the
+    // record stays completed.
+    assert_eq!(code(f.read(id).await), "not_found");
+    assert_eq!(f.retain_until(id).await, None);
+    assert!(f.files().objects.is_empty());
+    assert_eq!(f.record_state(&grant).await.as_deref(), Some("completed"));
+}
+
+#[sqlx::test(migrations = false)]
+async fn step_two_that_waited_for_the_lock_past_the_deadline_fails(pool: PgPool) {
+    let f = Fixture::new(pool).await;
+    let bytes = object(4, 3000);
+    let id = ContentId::of(&bytes);
+    let grant = f.grant(&bytes);
+
+    // A lease holds the content id lock.
+    let lease = f.lease(&[id], t(T0 + 50_000));
+    let lease_locked = Pause::install(&f.hooks, HookPoint::LeaseLocked, 1);
+    let p = f.provider.clone();
+    let lease_task = tokio::spawn(async move { p.accept_lease(&lease).await });
+    lease_locked.reached(1).await;
+
+    // The upload passes step 1 at T0, before its deadline, then waits for
+    // the content id lock in step 2.
+    let p = f.provider.clone();
+    let b = bytes.clone();
+    let upload_task = tokio::spawn(async move { upload(&p, &grant, &b).await });
+    lock_waiters(&f.pool, 1).await;
+
+    // While it waits, the deadline passes.
+    f.clock.set(t(T0 + GRANT_LIFETIME + 300));
+    lease_locked.release(1);
+    let ack = join(lease_task).await.unwrap();
+    assert_eq!(states(&ack), vec![ObjectState::Absent]);
+    // Step 2 reads the clock under the lock and finds the deadline passed.
+    assert_eq!(code(join(upload_task).await), "expired");
+    assert_eq!(code(f.read(id).await), "not_found");
+    // The retain until is the lease's alone: no upload hold started.
+    assert_eq!(f.retain_until(id).await, Some(T0 + 50_000));
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_late_upload_fails_although_another_attached_the_bytes(pool: PgPool) {
+    let f = Fixture::new(pool).await;
+    let bytes = object(5, 3000);
+    let id = ContentId::of(&bytes);
+    let mut spec = GrantSpec::new(&f, &bytes);
+    spec.fields.expires_at = t(T0 + 100);
+    let short = f.grant_with(spec);
+    f.put(&bytes).await;
+
+    let clock = f.clock.clone();
+    on_first(&f.hooks, HookPoint::Completed, move || {
+        clock.set(t(T0 + 400))
+    });
+    assert_eq!(code(f.upload(&short, &bytes).await), "expired");
+    // The other upload's object and hold are untouched.
+    assert_eq!(f.read(id).await.unwrap(), bytes);
+    assert_eq!(f.retain_until(id).await, Some(T0 + 21_600));
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_lease_that_waits_for_a_deletion_decision_finds_nothing(pool: PgPool) {
+    let f = Fixture::new(pool).await;
+    let bytes = object(6, 3000);
+    let id = f.put(&bytes).await;
+    f.clock.set(t(T0 + 21_600 + 300));
+
+    let decision = Pause::install(&f.hooks, HookPoint::DecisionLocked, 1);
+    let p = f.provider.clone();
+    let sweep = tokio::spawn(async move { p.sweep().await });
+    decision.reached(1).await;
+    let lease = f.lease(&[id], UnixTime::NEVER);
+    let p = f.provider.clone();
+    let lease_task = tokio::spawn(async move { p.accept_lease(&lease).await });
+    lock_waiters(&f.pool, 1).await;
+    decision.release(1);
+
+    assert_eq!(join(sweep).await.unwrap().objects_deleted, 1);
+    let ack = join(lease_task).await.unwrap();
+    assert_eq!(states(&ack), vec![ObjectState::Absent]);
+    assert!(f.files().objects.is_empty());
+    // The lease created a retain until, so the upload the hub asks for
+    // next is covered.
+    assert_eq!(f.retain_until(id).await, Some(u64::MAX));
+    f.put(&bytes).await;
+    assert_eq!(
+        f.accept(&f.lease(&[id], UnixTime::NEVER)).await.unwrap(),
+        vec![ObjectState::Present]
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_deletion_decision_that_waits_for_a_lease_keeps_the_object(pool: PgPool) {
+    let f = Fixture::new(pool).await;
+    let bytes = object(7, 3000);
+    let id = f.put(&bytes).await;
+    f.clock.set(t(T0 + 21_600 + 300));
+    // Not live now, but not decided yet. The lease arrives first.
+    let lease = f.lease(&[id], t(T0 + 90_000));
+    let locked = Pause::install(&f.hooks, HookPoint::LeaseLocked, 1);
+    let p = f.provider.clone();
+    let lease_task = tokio::spawn(async move { p.accept_lease(&lease).await });
+    locked.reached(1).await;
+    let p = f.provider.clone();
+    let sweep = tokio::spawn(async move { p.sweep().await });
+    lock_waiters(&f.pool, 1).await;
+    locked.release(1);
+
+    let ack = join(lease_task).await.unwrap();
+    assert_eq!(states(&ack), vec![ObjectState::Present]);
+    assert_eq!(join(sweep).await.unwrap().objects_deleted, 0);
+    assert_eq!(f.read(id).await.unwrap(), bytes);
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_upload_that_waits_for_a_deletion_decision_attaches_new_bytes(pool: PgPool) {
+    let f = Fixture::new(pool).await;
+    let bytes = object(8, 3000);
+    let id = f.put(&bytes).await;
+    let old = f.files().objects;
+    f.clock.set(t(T0 + 21_600 + 300));
+
+    let decision = Pause::install(&f.hooks, HookPoint::DecisionLocked, 1);
+    let p = f.provider.clone();
+    let sweep = tokio::spawn(async move { p.sweep().await });
+    decision.reached(1).await;
+    let grant = f.grant(&bytes);
+    let p = f.provider.clone();
+    let b = bytes.clone();
+    let upload_task = tokio::spawn(async move { upload(&p, &grant, &b).await });
+    lock_waiters(&f.pool, 1).await;
+    decision.release(1);
+
+    assert_eq!(join(sweep).await.unwrap().objects_deleted, 1);
+    let receipt = join(upload_task).await.unwrap();
+    assert!(receipt.attached);
+    // The cleanup deleted the old generation by its id and left the new
+    // one, although both hold the same content id.
+    let now = f.files().objects;
+    assert_eq!(now.len(), 1);
+    assert_ne!(now, old);
+    assert_eq!(f.read(id).await.unwrap(), bytes);
+    assert_eq!(f.retain_until(id).await, Some(T0 + 21_600 + 300 + 21_600));
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_deletion_decision_that_waits_for_an_upload_keeps_the_object(pool: PgPool) {
+    let f = Fixture::new(pool).await;
+    let bytes = object(9, 3000);
+    let id = f.put(&bytes).await;
+    let old = f.files().objects;
+    f.clock.set(t(T0 + 21_600 + 300));
+
+    let grant = f.grant(&bytes);
+    let locked = Pause::install(&f.hooks, HookPoint::ServableLocked, 1);
+    let p = f.provider.clone();
+    let b = bytes.clone();
+    let upload_task = tokio::spawn(async move { upload(&p, &grant, &b).await });
+    locked.reached(1).await;
+    let p = f.provider.clone();
+    let sweep = tokio::spawn(async move { p.sweep().await });
+    lock_waiters(&f.pool, 1).await;
+    locked.release(1);
+
+    let receipt = join(upload_task).await.unwrap();
+    // The old generation stayed attached; the upload's own was discarded,
+    // and its upload hold keeps the object.
+    assert!(!receipt.attached);
+    assert_eq!(join(sweep).await.unwrap().objects_deleted, 0);
+    assert_eq!(f.files().objects, old);
+    assert_eq!(f.read(id).await.unwrap(), bytes);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_read_racing_a_deletion_returns_no_byte_after_it(pool: PgPool) {
+    let f = Fixture::new(pool).await;
+    let bytes = object(10, 2 * CHUNK_LEN);
+    let id = f.put(&bytes).await;
+
+    // The read has the first chunk from disk and has not checked yet.
+    let chunk = Pause::install(&f.hooks, HookPoint::ChunkRead, 1);
+    let p = f.provider.clone();
+    let reader = tokio::spawn(async move {
+        let mut download = p.open(id, None).await?;
+        download.next_chunk().await
+    });
+    chunk.reached(1).await;
+    // The object ends and is deleted, bytes and all.
+    f.clock.set(t(T0 + 21_600 + 300));
+    let report = f.provider.sweep().await.unwrap();
+    assert_eq!(report.objects_deleted, 1);
+    assert!(f.files().objects.is_empty());
+    chunk.release(1);
+    // The chunk read before the decision is not handed out.
+    assert_eq!(code(join(reader).await), "not_found");
+    assert_eq!(code(f.read(id).await), "not_found");
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_read_that_opened_before_a_deletion_stops(pool: PgPool) {
+    let f = Fixture::new(pool).await;
+    let bytes = object(11, 3 * CHUNK_LEN);
+    let id = f.put(&bytes).await;
+    let mut download = f.provider.open(id, None).await.unwrap();
+    assert_eq!(
+        download.next_chunk().await.unwrap().unwrap(),
+        bytes[..CHUNK_LEN]
+    );
+    f.clock.set(t(T0 + 21_600 + 300));
+    f.provider.sweep().await.unwrap();
+    assert_eq!(code(download.next_chunk().await), "not_found");
+}
