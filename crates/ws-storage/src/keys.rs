@@ -32,7 +32,9 @@ pub trait KeySource: Send + Sync + 'static {
 /// It holds the current key and any number of retired keys. Section 12
 /// says how long a retired key still counts: for grants until the last
 /// grant it signed has expired, for leases until 3900 seconds after the
-/// rotation. The operator gives both times.
+/// rotation. A provider cannot see when the last grant expires, so the
+/// operator gives both cut-offs, as section 12 says, until the directory
+/// entry of the old key gives them.
 #[derive(Debug, Clone)]
 pub struct HubKeys {
     current: VerifyingKey,

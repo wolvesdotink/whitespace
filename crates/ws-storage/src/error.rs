@@ -24,12 +24,13 @@ pub enum Refusal {
     /// another upload id when the upload completes (section 10.3, step 1).
     #[error("reservation lost")]
     ReservationLost,
-    /// The content id is on the provider's delist list (section 16).
+    /// The content id is on the provider's delist list, at step 3 before
+    /// the first byte or at step 2 (section 10.3, section 16).
     #[error("delisted")]
     Delisted,
     /// The provider does not serve this content id: it never had it, the
-    /// object is no longer live, or its bytes are not attached yet
-    /// (section 11).
+    /// object is no longer live or is delisted, or its bytes are not
+    /// attached yet (sections 10.4 and 11).
     #[error("not found")]
     NotFound,
     /// The requested byte range is empty or reaches past the end of the
@@ -39,9 +40,10 @@ pub enum Refusal {
 }
 
 impl Refusal {
-    /// A stable code for the refusal. For [`Refusal::Protocol`] it is the
-    /// code from section 18 of the specification. The other codes are not
-    /// in the specification yet; the HTTP API document will fix them.
+    /// The error code of section 18 of the specification: for
+    /// [`Refusal::Protocol`] a code of its first table, for the others a
+    /// provider refusal code of its second. The HTTP API document maps
+    /// each code to a status code.
     pub const fn code(self) -> &'static str {
         match self {
             Self::Protocol(error) => error.code(),

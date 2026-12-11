@@ -25,9 +25,8 @@
 //! # Errors
 //!
 //! A [`ProviderError`] is either a [`Refusal`], which the protocol
-//! decides and which carries the error code of section 18 where the
-//! specification has one, or a [`StorageError`], which is the provider's
-//! own failure.
+//! decides and which carries an error code of section 18, or a
+//! [`StorageError`], which is the provider's own failure.
 //!
 //! # What callers must still do
 //!

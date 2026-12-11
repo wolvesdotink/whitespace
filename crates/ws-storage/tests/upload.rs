@@ -339,3 +339,19 @@ fn refusal_codes_are_the_spec_codes() {
     );
     assert_eq!(Refusal::Delisted.code(), "delisted");
 }
+
+#[test]
+fn provider_refusal_codes_are_listed_in_section_18() {
+    let spec = include_str!("../../../docs/protocol/storage.md");
+    let section = &spec[spec.find("## 18. Error codes").unwrap()..spec.find("## 19.").unwrap()];
+    for refusal in [
+        Refusal::GrantInUse,
+        Refusal::ReservationLost,
+        Refusal::Delisted,
+        Refusal::NotFound,
+        Refusal::RangeNotSatisfiable,
+    ] {
+        let row = format!("| `{}`", refusal.code());
+        assert!(section.contains(&row), "{row} is not in section 18");
+    }
+}
