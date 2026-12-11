@@ -78,6 +78,8 @@ pnpm --filter @whitespace/mobile export:web
 
 CI runs these checks on every pull request. It also runs `cargo deny check` for advisories, licences and sources, a secret scan, and `cargo check` of `ws-crypto`, `ws-protocol` and `ws-mls` for the iOS, Android and WebAssembly targets.
 
+A second workflow builds the Android development app. It generates the Android project with `expo prebuild` and compiles it with Gradle for arm64, which proves that the native code of the app and its packages builds. It takes much longer than the other checks, so it runs only when `apps/mobile`, `packages` or the JavaScript lockfile change. Nothing builds the iOS app in CI yet, because that needs a macOS runner.
+
 ## Run the app
 
 The app lives in `apps/mobile`. It uses Expo SDK 58, expo-router and the React Native New Architecture.
