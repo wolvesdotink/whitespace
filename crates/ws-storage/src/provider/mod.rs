@@ -25,6 +25,7 @@ pub use upload::{Upload, UploadReceipt};
 
 #[cfg(test)]
 use crate::hooks::Hooks;
+use crate::state::{Fencer, HeldFence};
 use crate::{
     GenerationId, KeySource, ProviderError, StateStore, StorageBackend, StorageError, SystemClock,
     UploadId,
@@ -325,7 +326,7 @@ where
         match self
             .inner
             .state
-            .release_reservation(held.grant_id, held.upload_id)
+            .release_reservation(held.grant_id, held.upload_id, &*self.fencer())
             .await
         {
             Ok(true) => {
@@ -340,6 +341,19 @@ where
                 drop(guard);
             }
         }
+    }
+
+    /// Waits for the backend fence of a generation, for the state store
+    /// steps that take one before they commit a listing.
+    fn fencer(&self) -> Box<Fencer> {
+        let provider = self.clone();
+        Box::new(move |generation| {
+            let provider = provider.clone();
+            Box::pin(async move {
+                let fence = provider.inner.backend.fence(generation).await?;
+                Ok(Box::new(fence) as HeldFence)
+            })
+        })
     }
 
     /// Deletes the bytes of a generation on the list of generations to

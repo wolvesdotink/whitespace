@@ -60,7 +60,9 @@
 //!    also holds the backend fence of the generation while it confirms
 //!    that its session is still there and creates the file, and every
 //!    deletion of a generation's bytes waits for that fence first. A
-//!    deletion therefore either comes first, and the staging step's
+//!    release or a record removal that lists the generation waits for the
+//!    fence too, before it commits. So no creation runs after the listing,
+//!    and a deletion either comes first, and the staging step's
 //!    confirming read fails, or waits until the file exists and then
 //!    deletes it. See [`StorageBackend`]. The only other way a
 //!    file appears is the publish of [`StagedWriter::make_durable`], which
@@ -143,6 +145,7 @@ mod tests;
 extern crate self as ws_storage;
 
 pub use state::{
-    CompleteOutcome, Decision, LeaseOutcome, MIGRATIONS, PgStateStore, RemovalOutcome, Reservation,
-    ReserveOutcome, SCHEMA, ServableOutcome, Served, StagedObject, StateStore,
+    CompleteOutcome, Decision, Fencer, HeldFence, LeaseOutcome, MIGRATIONS, PgStateStore,
+    RemovalOutcome, Reservation, ReserveOutcome, SCHEMA, ServableOutcome, Served, StagedObject,
+    StateStore,
 };

@@ -101,16 +101,21 @@ where
     /// Section 10.3 "Removing a record".
     async fn remove_records(&self, report: &mut SweepReport) -> Result<(), ProviderError> {
         let state = &self.inner.state;
+        let fence = self.fencer();
         loop {
             let clock = self.provider_clock().await?;
             let batch = state.removable_records(clock, BATCH).await?;
             let mut progress = 0;
             for grant_id in &batch {
-                let mut outcome = state.remove_record(*grant_id, &self.inner.clock).await?;
+                let mut outcome = state
+                    .remove_record(*grant_id, &self.inner.clock, &*fence)
+                    .await?;
                 if let RemovalOutcome::Pending(staged) = outcome {
                     // First handled as on restart, then removed.
                     self.handle_pending(&staged).await?;
-                    outcome = state.remove_record(*grant_id, &self.inner.clock).await?;
+                    outcome = state
+                        .remove_record(*grant_id, &self.inner.clock, &*fence)
+                        .await?;
                 }
                 if let RemovalOutcome::Removed { listed } = outcome {
                     progress += 1;

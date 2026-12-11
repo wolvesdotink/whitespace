@@ -117,9 +117,13 @@ async fn a_release_waits_for_a_reservation_that_has_not_committed(pool: PgPool) 
     locked.reached(1).await;
     let s = store.clone();
     let release = tokio::spawn(async move {
-        s.release_reservation(reservation.grant_id, reservation.upload_id)
-            .await
-            .unwrap()
+        s.release_reservation(reservation.grant_id, reservation.upload_id, &|_| {
+            Box::pin(std::future::ready(
+                Ok(Box::new(()) as ws_storage::HeldFence),
+            ))
+        })
+        .await
+        .unwrap()
     });
     lock_waiters(&f.pool, 1).await;
     locked.release(1);

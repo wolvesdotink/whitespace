@@ -181,8 +181,9 @@ async fn a_removal_after_the_session_ended_waits_for_the_creation_and_deletes_it
         .unwrap()
         .forget();
 
-    // Its session ends now. The sweep removes the record and lists the
-    // generation, and its deletion waits for the fence.
+    // Its session ends now. The sweep's removal of the record waits for
+    // the fence before it commits the listing of the generation, so the
+    // listing cannot come before the creation.
     end_staging_session(&f.pool).await;
     f.clock.set(t(T0 + GRANT_LIFETIME + 300));
     let p2 = p.clone();
@@ -192,14 +193,16 @@ async fn a_removal_after_the_session_ended_waits_for_the_creation_and_deletes_it
         () = fence_waits.notified() => {}
         report = &mut sweep => panic!("the sweep did not wait for the fence: {report:?}"),
     }
+    assert_eq!(f.record_state(&grant).await.as_deref(), Some("reserved"));
     assert_eq!(
         f.sql_count("SELECT count(*) FROM storage.generations_to_delete")
             .await,
-        1
+        0
     );
 
     // The creation runs. The staging step then fails to commit on the
-    // ended session, and the deletion removes the file it created.
+    // ended session. The removal commits, and its deletion removes the
+    // file that was created before the listing.
     create_release.add_permits(1);
     assert!(matches!(
         join(start).await,

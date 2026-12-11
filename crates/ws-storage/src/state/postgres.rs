@@ -82,16 +82,32 @@
 //! file while it holds the fence. Every deletion of a generation's bytes
 //! waits for the fence first.
 //!
+//! The confirming read alone leaves a gap: the session can end after
+//! the read and before the creation ran, and a removal could then list
+//! the generation before the file exists. So the two steps that list the
+//! staged generation of a reserved record while uploads run, the release
+//! and record removal, wait for the fence after their database locks and
+//! hold it until they committed. A creation then ends before the listing
+//! commits, and none starts after it: a staging step that gets the fence
+//! later finds the record gone in its confirming read, or its session
+//! gone. Restart recovery deletes reserved records without the fence; it
+//! runs before the provider takes uploads and while no other process
+//! does (see `Provider::recover`), so no creation runs then.
+//!
 //! The rule: while a sequence holds a fence, it waits for no database
-//! lock. It runs at most plain reads, which lock nothing. A sequence that
-//! waits for a fence holds database locks only in the staging step, and
-//! those are locks that no fence holder waits for. So no cycle exists:
-//! every fence holder goes on without a database lock and releases the
-//! fence, and the staging step then gets it. The sequences that hold a
-//! fence:
+//! lock. It runs at most plain reads, which lock nothing, and a commit. A
+//! sequence that waits for a fence while it holds database locks is the
+//! staging step, a release or a record removal, and no fence holder waits
+//! for any of those locks. So no cycle exists: every fence holder goes on
+//! without a database lock and releases the fence. The sequences that
+//! hold a fence:
 //!
 //! - the staging step, from its confirming read to the end of the
 //!   creation; the read runs on the step's own connection;
+//! - a release or a record removal of a reserved record, from the listing
+//!   to the commit, on the step's own connection. Record removal holds
+//!   the clock row meanwhile, so clock readings wait for at most one
+//!   creation or unlink;
 //! - the deletion of a listed generation, around the unlink only: it
 //!   checks that the generation is not attached before it waits for the
 //!   fence, and forgets the generation after it released it;
@@ -113,7 +129,7 @@ use crate::hooks::Hooks;
 use crate::hooks::hook;
 use crate::rules;
 use crate::state::{
-    CompleteOutcome, Decision, LeaseOutcome, RemovalOutcome, Reservation, ReserveOutcome,
+    CompleteOutcome, Decision, Fencer, LeaseOutcome, RemovalOutcome, Reservation, ReserveOutcome,
     ServableOutcome, Served, StagedObject, StateStore,
 };
 use crate::{GenerationId, StorageError, SystemClock, UploadId};
@@ -523,6 +539,7 @@ impl StateStore for PgStateStore {
         &self,
         grant_id: GrantId,
         upload_id: UploadId,
+        fence: &Fencer,
     ) -> Result<bool, StorageError> {
         let mut tx = self.begin().await?;
         lock_grant(&mut tx, grant_id).await?;
@@ -538,8 +555,14 @@ impl StateStore for PgStateStore {
             tx.commit().await?;
             return Ok(false);
         };
-        list_for_deletion(&mut tx, GenerationId::from_slice(&generation)?).await?;
+        let generation = GenerationId::from_slice(&generation)?;
+        list_for_deletion(&mut tx, generation).await?;
+        // A creation of the staged generation that still runs, after the
+        // session of its staging step ended, ends before the listing
+        // commits. See the module documentation.
+        let fence = fence(generation).await?;
         tx.commit().await?;
+        drop(fence);
         Ok(true)
     }
 
@@ -1047,6 +1070,7 @@ impl StateStore for PgStateStore {
         &self,
         grant_id: GrantId,
         system: &dyn SystemClock,
+        fence: &Fencer,
     ) -> Result<RemovalOutcome, StorageError> {
         let mut tx = self.begin().await?;
         lock_grant(&mut tx, grant_id).await?;
@@ -1086,14 +1110,17 @@ impl StateStore for PgStateStore {
         // The staged generation of a reserved record goes on the list in
         // this step, so that it is deleted even if this process stops or
         // the unlink fails before the caller deletes it.
-        let listed = if state == "reserved" {
+        let (listed, fence) = if state == "reserved" {
             let generation = GenerationId::from_slice(&generation)?;
             list_for_deletion(&mut tx, generation).await?;
-            Some(generation)
+            // As in a release: a creation that still runs ends before the
+            // listing commits.
+            (Some(generation), Some(fence(generation).await?))
         } else {
-            None
+            (None, None)
         };
         tx.commit().await?;
+        drop(fence);
         Ok(RemovalOutcome::Removed { listed })
     }
 

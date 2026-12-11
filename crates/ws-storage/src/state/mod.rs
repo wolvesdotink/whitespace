@@ -41,6 +41,20 @@ pub use postgres::{MIGRATIONS, PgStateStore, SCHEMA};
 
 use crate::{GenerationId, StorageError, SystemClock, UploadId};
 
+/// A held backend fence of a generation, see
+/// [`StorageBackend`](crate::StorageBackend). Dropping it releases the
+/// fence.
+pub type HeldFence = Box<dyn std::any::Any + Send>;
+
+/// Waits for the backend fence of a generation and takes it. The steps
+/// that list the staged generation of a reserved record call it before
+/// they commit. It may not wait for a lock of the state store.
+pub type Fencer = dyn Fn(
+        GenerationId,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<HeldFence, StorageError>> + Send>>
+    + Send
+    + Sync;
+
 /// A new reservation of a grant id, section 10.3 step 4.
 ///
 /// The provider picks the upload id and the generation id of the staged
@@ -223,10 +237,17 @@ pub trait StateStore: Send + Sync + 'static {
     /// another upload or completed, and this upload's generation is not
     /// its to delete: whoever removed the record listed it, and a
     /// completed record belongs to restart recovery and record removal.
+    ///
+    /// Before the step commits a listing, it waits for the backend fence
+    /// of the generation with `fence` and holds it until the commit. So a
+    /// creation of the generation that still runs, after the session of
+    /// its staging step ended, ends before the listing, and none starts
+    /// after it. `fence` may not wait for a lock of the state store.
     fn release_reservation(
         &self,
         grant_id: GrantId,
         upload_id: UploadId,
+        fence: &Fencer,
     ) -> impl Future<Output = Result<bool, StorageError>> + Send;
 
     /// Section 10.3 "While receiving": creates the staged generation of
@@ -417,10 +438,15 @@ pub trait StateStore: Send + Sync + 'static {
     /// is at or after the completion deadline. A reserved record's staged
     /// generation goes on the list of generations to delete in the same
     /// step.
+    ///
+    /// Before it commits the removal of a reserved record, it waits for
+    /// the backend fence of the staged generation with `fence`, as
+    /// [`release_reservation`](Self::release_reservation) does.
     fn remove_record(
         &self,
         grant_id: GrantId,
         system: &dyn SystemClock,
+        fence: &Fencer,
     ) -> impl Future<Output = Result<RemovalOutcome, StorageError>> + Send;
 
     /// Section 10.4 "Delisting comes first" and section 16. Takes the
