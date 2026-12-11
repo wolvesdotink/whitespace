@@ -794,6 +794,14 @@
             ],
             "description": "A URI that identifies this occurrence."
           },
+          "pointer": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A JSON Pointer (RFC 6901) to the member of the request body that\ncaused the problem, such as `/handle`. An extension member in the\nsense of RFC 9457. Set only when one member of the body is at fault.",
+            "example": "/handle"
+          },
           "status": {
             "type": "integer",
             "format": "int32",
