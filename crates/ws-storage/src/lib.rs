@@ -70,10 +70,12 @@
 //!    staged name before the final one, so a publish either fails or
 //!    comes before the delete. So no file of a generation appears after
 //!    the generation was listed, and a cleanup that deleted its files and
-//!    then forgot it never leaves a file behind. A generation may be
-//!    listed again after it was forgotten, for example by two processes
-//!    that handle the same completed record; that only deletes files that
-//!    no longer exist.
+//!    then forgot it never leaves a file behind. The staged generation of
+//!    a completed record is attached or listed once: the step that
+//!    decides it notes that in the record, in the same transaction, and a
+//!    later step for the same record changes nothing. A sequence that
+//!    finds it decided by another may still delete a listed generation's
+//!    files again; that only deletes files that no longer exist.
 //! 4. Until step 1 took a reservation over or a release settled it, its
 //!    owner is a guard whose drop puts it on the provider's cleanup queue,
 //!    a plain list behind a mutex, which needs no runtime. The guard lives
