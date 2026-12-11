@@ -113,6 +113,8 @@ describe("responses", () => {
     ["no title", { status: 400, code: "malformed" }],
     ["a status that is not an integer", { title: "Bad Request", status: "400" }],
     ["an array", [{ title: "Bad Request" }]],
+    ["null", null],
+    ["a string", "Bad Request"],
   ])("a problem body with %s is an invalid problem", async (_, body) => {
     const result = await reserve(() => problem(400, body));
 
@@ -224,6 +226,22 @@ describe("responses", () => {
       expect(errorOf(result)).toMatchObject({ kind: "request", reason: "unknown_operation" });
     }
     expect(fetch).not.toHaveBeenCalled();
+  });
+
+  test("a path that names a property of Object.prototype is not an operation", async () => {
+    const { fetch } = fakeFetch(() => json(200, {}));
+    const client = createApiClient({ baseUrl, fetch });
+    const polluted = { signed: false, success: { "200": "json" } };
+    Object.defineProperty(Object.prototype, "get", { value: polluted, configurable: true });
+    try {
+      const result = await (client.get as unknown as (path: string) => Promise<ApiResult<never>>)(
+        "constructor",
+      );
+      expect(errorOf(result)).toMatchObject({ kind: "request", reason: "unknown_operation" });
+      expect(fetch).not.toHaveBeenCalled();
+    } finally {
+      delete (Object.prototype as { get?: unknown }).get;
+    }
   });
 
   test("error messages hold no body, signature or header value", async () => {

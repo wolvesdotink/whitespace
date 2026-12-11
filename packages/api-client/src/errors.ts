@@ -177,7 +177,8 @@ function optionalString(value: unknown): string | null | undefined {
 
 /**
  * Reads a problem object. Returns undefined if `body` is not one: not an
- * object, or a declared member of the wrong type. A missing `type` means
+ * object, or a declared member of the wrong type. An array fails because it
+ * has no `title`. A missing `type` means
  * `about:blank`, as RFC 9457 says.
  */
 export function parseProblem(
@@ -185,7 +186,7 @@ export function parseProblem(
   body: unknown,
   headers: Headers,
 ): ApiProblem | undefined {
-  if (typeof body !== "object" || body === null || Array.isArray(body)) return undefined;
+  if (typeof body !== "object" || body === null) return undefined;
   const record = body as { readonly [K in (typeof problemMembers)[number]]?: unknown };
   const { title, status: statusMember } = record;
   const type = record.type ?? "about:blank";
