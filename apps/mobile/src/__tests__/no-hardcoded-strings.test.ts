@@ -5,10 +5,16 @@
 // - text between JSX tags, such as <Text>Hello</Text>
 // - string literals as JSX children, such as <Text>{"Hello"}</Text>
 // - string literals in props that users see or hear, such as accessibilityLabel
-// - string literals in screen options that users see, such as title
+// - string literals in navigation options that users see, such as title.
+//   Navigation options are the object given to an `options` or
+//   `screenOptions` prop, the object an arrow function in such a prop returns,
+//   and the object passed to `setOptions`. A `title` key in any other object,
+//   such as a data object, is not checked.
 //
 // Limits: it does not follow values through variables, constants, function
 // calls or template literals with placeholders, and it does not read .ts files.
+// Navigation options built in a variable or returned from a function body with
+// a return statement are not checked.
 // A string that reaches the screen by those routes passes unnoticed, so code
 // review still matters. Text without letters, such as "·" or "-", is allowed.
 
@@ -38,12 +44,37 @@ const VISIBLE_OPTIONS = new Set([
   "title",
 ]);
 
+const OPTIONS_PROPS = new Set(["options", "screenOptions"]);
+
 const hasLetter = (text: string) => /\p{L}/u.test(text);
 
 function isStringLiteral(
   node: ts.Node,
 ): node is ts.StringLiteral | ts.NoSubstitutionTemplateLiteral {
   return ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node);
+}
+
+/** Skips parentheses around an expression, upwards. */
+function outerParent(node: ts.Node): ts.Node {
+  let parent = node.parent;
+  while (ts.isParenthesizedExpression(parent)) parent = parent.parent;
+  return parent;
+}
+
+/** Tells whether an object literal holds navigation options. See the top of this file. */
+function isNavigationOptions(object: ts.ObjectLiteralExpression, file: ts.SourceFile): boolean {
+  let parent = outerParent(object);
+  if (ts.isArrowFunction(parent)) parent = outerParent(parent);
+  if (ts.isJsxExpression(parent)) {
+    const attribute = parent.parent;
+    return ts.isJsxAttribute(attribute) && OPTIONS_PROPS.has(attribute.name.getText(file));
+  }
+  return (
+    ts.isCallExpression(parent) &&
+    parent.arguments.includes(object) &&
+    ts.isPropertyAccessExpression(parent.expression) &&
+    parent.expression.name.text === "setOptions"
+  );
 }
 
 function findHardcodedStrings(fileName: string, source: string): string[] {
@@ -86,6 +117,8 @@ function findHardcodedStrings(fileName: string, source: string): string[] {
     } else if (
       ts.isPropertyAssignment(node) &&
       VISIBLE_OPTIONS.has(node.name.getText(file)) &&
+      ts.isObjectLiteralExpression(node.parent) &&
+      isNavigationOptions(node.parent, file) &&
       isStringLiteral(node.initializer) &&
       hasLetter(node.initializer.text)
     ) {
@@ -120,12 +153,14 @@ describe("hardcoded user-facing strings", () => {
   it("catches the patterns it claims to catch", () => {
     const source = `
       export function A() {
+        navigation.setOptions({ headerTitle: "Settings" });
         return (
           <View accessibilityLabel="Close">
             <Stack.Screen options={{ title: "Home" }} />
             <Text>Hello</Text>
             <Text>{"World"}</Text>
             <TextInput placeholder={"Search"} />
+            <Stack screenOptions={() => ({ tabBarLabel: "Feed" })} />
             <Text testID="not-visible" style={{ fontWeight: "600" }}>{t("ok")}</Text>
             <Text> · </Text>
           </View>
@@ -133,11 +168,23 @@ describe("hardcoded user-facing strings", () => {
       }
     `;
     expect(findHardcodedStrings("sample.tsx", source)).toEqual([
-      'sample.tsx:4: "Close"',
-      'sample.tsx:5: "Home"',
-      'sample.tsx:6: "Hello"',
-      'sample.tsx:7: "World"',
-      'sample.tsx:8: "Search"',
+      'sample.tsx:3: "Settings"',
+      'sample.tsx:5: "Close"',
+      'sample.tsx:6: "Home"',
+      'sample.tsx:7: "Hello"',
+      'sample.tsx:8: "World"',
+      'sample.tsx:9: "Search"',
+      'sample.tsx:10: "Feed"',
     ]);
+  });
+
+  it("ignores a title key outside navigation options", () => {
+    const source = `
+      const post = { id: 1, title: "Fixture post" };
+      export function B() {
+        return <PostCard post={{ title: "Inline fixture" }} onPress={() => ({ title: "x" })} />;
+      }
+    `;
+    expect(findHardcodedStrings("sample.tsx", source)).toEqual([]);
   });
 });
