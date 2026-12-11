@@ -39,6 +39,12 @@
 //! ask for the smaller id first, and the second waits for the first
 //! before it holds anything.
 //!
+//! An unfollow or a removal inserts nothing. If a row of the two is
+//! missing, no edge between them exists, and it ends without changing
+//! anything. A follow that is inserting that row at the same moment has
+//! not committed, so the unfollow comes before it, which is a correct
+//! order for two requests that overlap.
+//!
 //! The module needs no advisory lock. The only lock that must exist
 //! before its row does is the one on a missing account row, and the
 //! insert of that row is the lock: an `INSERT ... ON CONFLICT DO NOTHING`

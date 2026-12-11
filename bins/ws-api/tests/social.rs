@@ -45,10 +45,10 @@ async fn signed_follows_build_the_callers_own_graph(pool: PgPool) {
     assert_eq!(reply.headers.get_all("cache-control").iter().count(), 1);
 
     let reply = setup.call(&quill, "GET", "/social/following").await;
-    assert_eq!(accounts(&reply), [moss_id.clone()]);
+    assert_eq!(accounts(&reply), std::slice::from_ref(&moss_id));
     assert_eq!(reply.header("cache-control"), "no-store");
     let reply = setup.call(&moss, "GET", "/social/followers").await;
-    assert_eq!(accounts(&reply), [quill_id.clone()]);
+    assert_eq!(accounts(&reply), std::slice::from_ref(&quill_id));
     let reply = setup.call(&moss, "GET", "/social/me").await;
     assert_eq!(
         reply.json(),

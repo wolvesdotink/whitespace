@@ -331,7 +331,7 @@ async fn the_follow_limit_holds_at_its_edge(pool: PgPool) {
 async fn lists_are_newest_first_with_a_default_and_a_largest_page(pool: PgPool) {
     let site = Site::start(pool).await;
     let quill = account(1);
-    let others: Vec<_> = (0..=MAX_PAGE_LIMIT).map(|i| many(i)).collect();
+    let others: Vec<_> = (0..=MAX_PAGE_LIMIT).map(many).collect();
     for &other in &others {
         site.follow(quill, other)
             .await
