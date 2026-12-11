@@ -19,27 +19,31 @@ The account of a signed route is the one that signed it. No body or path names i
 ## Fields
 
 - **Handle.** ASCII only: `a` to `z`, digits, `_` and `.`. 3 to 30 characters, starts and ends with a letter or digit, no two full stops in a row. Case-insensitive, stored in lowercase. The database makes it unique. The reserved list is in `src/reserved.rs` and nowhere else.
-- **Display name.** The characters are checked as sent, then plain spaces (U+0020) are trimmed at both ends and nothing else, then NFC. 1 to 60 grapheme clusters, at least one of them a letter, number, punctuation or symbol (emoji are symbols). A tab, line break or other separator at an edge is refused, not trimmed.
-- **Bio.** Optional. CR LF and CR become LF. The characters are checked, then spaces and LF are trimmed at both ends, then NFC. Up to 300 grapheme clusters and 5 line breaks. Empty means no bio.
-- **Characters** of a display name and a bio:
+- **Display name.** The size is checked first, then the characters as sent, then plain spaces (U+0020) are trimmed at both ends and nothing else, then NFC. 1 to 60 grapheme clusters, with at least one letter (`L`), number (`N`) or emoji (a character with the `Emoji` property outside ASCII). A name of punctuation, symbols, marks or spaces alone answers `too_short`. A tab, line break or other separator at an edge is refused, not trimmed.
+- **Bio.** Optional. The size is checked first. CR LF and CR become LF. The characters are checked, then spaces and LF are trimmed at both ends, then NFC. Up to 300 grapheme clusters and 5 line breaks. Empty means no bio. A bio needs no letter.
+- **Size.** Before any character is looked at, a display name of more than 960 code points (60 clusters of at most 16) or a bio of more than 4,800 is refused with `too_long`. The size counts the value as sent, spaces included, and a bio's CR LF as one. No valid value is longer. Every later check is one pass with a fixed amount of work per character and looks at most 7 characters ahead, so the cost is linear in a size that is bounded first.
+- **Characters** of a display name and a bio. They are text that people read. The rule has three goals and no others:
+  1. Nothing reorders the text around it: no bidirectional control characters.
+  2. Nothing hides: no control characters, no invisible characters except where a script or an emoji needs one, and a display name always shows something.
+  3. Checking is cheap: the cost is linear in the input and bounded before any scan.
 
-  | Character | Display name | Bio |
-  |---|---|---|
-  | `Bidi_Control`: U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069 | refused | refused |
-  | Controls (`Cc`) | refused | refused, except LF |
-  | `White_Space` other than U+0020, such as tab, no-break space, ideographic space, U+2028 | refused | refused, except LF (CR becomes LF) |
-  | U+200D zero width joiner | only between two emoji of a sequence, or after a virama | same |
-  | U+200C zero width non-joiner | only after a virama, or between joining letters (RFC 5892, A.1), as Persian needs | same |
-  | U+FE0E, U+FE0F variation selectors | only directly after an emoji character | same |
-  | Tag characters U+E0020 to U+E007F | only in an emoji tag sequence, such as the flag of Wales | same |
-  | U+E0100 to U+E01EF ideographic variation selectors | only directly after a unified ideograph, as some Japanese names need | same |
-  | U+180B, U+180C, U+180D, U+180F Mongolian free variation selectors | only directly after a Mongolian letter | same |
-  | Any other `Default_Ignorable_Code_Point` or format character (`Cf`), such as U+200B, U+2060, U+FEFF | refused | refused |
-  | Prepended concatenation marks, such as U+0600 | allowed | allowed |
-  | Blanks: U+00AD, U+115F, U+1160, U+3164, U+FFA0, U+2800 | refused | refused |
-  | Everything else | allowed | allowed |
+  It is not a goal to keep two display names from looking alike. Display names are not unique, two accounts may have the very same one, and the handle is what identifies an account. So a selector or joiner that changes nothing in a given font is accepted where the rule allows it. For example, `Quill` followed by U+FE0E VARIATION SELECTOR-15 looks like `Quill` in most fonts, and is accepted.
 
-  A refused character answers `invalid_characters`. A display name without a visible character answers `too_short`. `src/fields.rs` gives the sources of each context.
+  | Character | Display name and bio |
+  |---|---|
+  | `Bidi_Control`: U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069 | refused |
+  | Controls (`Cc`) | refused, except LF in a bio |
+  | `White_Space` other than U+0020, such as tab, no-break space, ideographic space, U+2028 | refused, except LF in a bio (CR becomes LF) |
+  | Blanks: U+00AD, U+115F, U+1160, U+3164, U+FFA0, U+2800, U+1D159 | refused |
+  | Variation selectors (`Variation_Selector`): U+180B to U+180D, U+180F, U+FE00 to U+FE0F, U+E0100 to U+E01EF | one directly after a base. A base is an allowed character that is not a space, line break, selector, joiner, tag character, or nonspacing or enclosing mark. This covers emoji, keycaps, CJK compatibility variants such as U+4FAE U+FE00, ideographic variation sequences, mathematical symbols, Mongolian and Myanmar. A spacing mark is a base, because Myanmar has a variant of U+1031 |
+  | U+200D zero width joiner | after a virama, or between two emoji elements: one `Extended_Pictographic` character, at most one emoji modifier if it is an `Emoji_Modifier_Base`, and at most one U+FE0F before it, and an `Extended_Pictographic` character after it |
+  | U+200C zero width non-joiner | after a virama, or between joining letters (RFC 5892, A.1) with at most 4 transparent marks on each side, as Persian needs |
+  | Tag characters U+E0001, U+E0020 to U+E007F | only in a subdivision flag: U+1F3F4, 1 to 6 tag digits or small letters, U+E007F |
+  | Any other `Default_Ignorable_Code_Point` or format character (`Cf`), such as U+200B, U+2060, U+FEFF | refused |
+  | Prepended concatenation marks, such as U+0600 | allowed: they are format characters that are shown |
+  | Everything else | allowed |
+
+  A refused character answers `invalid_characters`. `src/fields.rs` gives the sources of each context.
 - **Grapheme clusters** may hold at most 16 code points each, so one "character" cannot stack hundreds of marks. The longest emoji sequences have 10.
 - **Times.** `created_at` and `updated_at`. No avatar yet: it arrives with hosted storage as a new nullable column and a new member of the views.
 - **No counts.** No table, type, event or response of this module has a follower, following, like or post count. `tests/no_counts.rs` checks every name, and the SQL in the source for count aggregates and count-like aliases. A count whose result never leaves the module needs an `internal count:` comment with the reason, and an entry in the test's allowed list, which is empty today.

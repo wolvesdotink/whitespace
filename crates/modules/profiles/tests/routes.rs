@@ -428,12 +428,15 @@ fn escaped(text: &str) -> String {
 #[sqlx::test(migrations = false)]
 async fn the_largest_valid_profile_fits_the_limit_in_any_escaping(pool: PgPool) {
     let site = Site::start(pool).await;
-    // A cluster of 16 code points outside the BMP: a black flag, 14 tag
-    // characters and the cancel tag. Each takes 12 bytes as escapes.
-    let cluster: String = std::iter::once('\u{1F3F4}')
-        .chain(('\u{E0061}'..='\u{E007A}').take(14))
-        .chain(['\u{E007F}'])
+    // A cluster of 16 code points outside the BMP, in NFC: OLD ITALIC
+    // LETTER A and 15 musical combining marks, sorted by their combining
+    // class. Each takes 12 bytes as escapes.
+    let cluster: String = std::iter::once('\u{10300}')
+        .chain('\u{1D17B}'..='\u{1D182}')
+        .chain('\u{1D18A}'..='\u{1D18B}')
+        .chain('\u{1D185}'..='\u{1D189}')
         .collect();
+    assert_eq!(cluster.chars().count(), 16);
     let name = cluster.repeat(60);
     let bio = cluster.repeat(300);
     let raw = format!(

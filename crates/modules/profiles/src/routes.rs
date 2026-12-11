@@ -85,18 +85,18 @@ pub struct ProfileInput {
     #[schema(example = "quill.fern")]
     pub handle: String,
     /// The display name: 1 to 60 characters as a reader counts them
-    /// (grapheme clusters), after trimming spaces, with at least one
-    /// letter, number, punctuation mark or symbol. No control characters,
-    /// no white space other than spaces, no bidirectional controls, and no
-    /// invisible characters outside emoji sequences and the joiners some
-    /// scripts need.
+    /// (grapheme clusters), after trimming spaces, and at most 960 code
+    /// points as sent. At least one letter, number or emoji. No control
+    /// characters, no white space other than spaces, no bidirectional
+    /// controls, and no invisible characters outside emoji sequences,
+    /// variation sequences and the joiners some scripts need.
     #[schema(example = "Quill Fern")]
     pub display_name: String,
     /// The bio: at most 300 characters as a reader counts them, after
-    /// trimming spaces and line breaks, with at most 5 line breaks. The
-    /// characters follow the rules of the display name, except that line
-    /// breaks are allowed. Empty, or spaces and line breaks alone, means no
-    /// bio.
+    /// trimming spaces and line breaks, with at most 5 line breaks, and at
+    /// most 4,800 code points as sent. The characters follow the rules of
+    /// the display name, except that line breaks are allowed and no letter
+    /// is needed. Empty, or spaces and line breaks alone, means no bio.
     #[serde(default)]
     pub bio: Option<String>,
 }
