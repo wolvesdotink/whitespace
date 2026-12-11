@@ -1,10 +1,36 @@
-import { ThemeProvider, useTheme } from "@whitespace/ui";
+import { Logo, Opening, ThemeProvider, useTheme } from "@whitespace/ui";
 import { ThemeProvider as NavigationThemeProvider, Stack } from "expo-router";
 import { useLocale } from "expo-router/react-navigation";
+import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
-import { useMemo } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { AccessibilityInfo, AppState, Platform, View } from "react-native";
+import { SafeAreaProvider } from "react-native-safe-area-context";
 import { I18nProvider } from "../i18n/I18nProvider";
 import { navigationTheme, STATUS_BAR_STYLE } from "../theme/navigation";
+
+void SplashScreen.preventAutoHideAsync();
+SplashScreen.setOptions({ duration: 0, fade: false });
+
+// The browser runs the deferred entry scripts after parsing the document.
+// Native reports the bundle start on the same clock as performance.now().
+const timing = performance as Performance & {
+  rnStartupTiming?: { executeJavaScriptBundleEntryPointStart?: number | null };
+};
+const started =
+  Platform.OS === "web"
+    ? (timing.getEntriesByType?.("navigation")[0] as PerformanceNavigationTiming | undefined)
+        ?.domInteractive
+    : timing.rnStartupTiming?.executeJavaScriptBundleEntryPointStart;
+const deadline = (started ?? performance.now()) + 850;
+
+// One launch per JS runtime, even if the router replaces the root.
+let launched = false;
+
+function hideLaunchScreen() {
+  if (Platform.OS === "web") document.getElementById("launch")?.remove();
+  else SplashScreen.hide();
+}
 
 const STACK_OPTIONS = { headerShown: false } as const;
 
@@ -22,9 +48,69 @@ export default function RootLayout() {
  */
 function ThemedApp() {
   const { direction } = useLocale();
+  const [opening, setOpening] = useState(() => !launched);
+  const [reduced, setReduced] = useState<boolean>();
+  const [visible, setVisible] = useState(!opening);
+  const reveal = useCallback(() => setVisible(true), []);
+  const finish = useCallback(() => {
+    hideLaunchScreen();
+    reveal();
+    setOpening(false);
+  }, [reveal]);
+
+  useEffect(() => {
+    if (!opening) return;
+    launched = true;
+    // React Native Web maps this to prefers-reduced-motion. If the system
+    // cannot answer promptly, use the stationary fade.
+    const fallback = setTimeout(() => setReduced(true), 80);
+    void AccessibilityInfo.isReduceMotionEnabled().then(
+      (value) => {
+        clearTimeout(fallback);
+        setReduced((previous) => previous ?? value);
+      },
+      () => setReduced(true),
+    );
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state === "background") finish();
+    });
+    if (Platform.OS === "web") document.addEventListener("pointerdown", finish, true);
+    return () => {
+      clearTimeout(fallback);
+      subscription.remove();
+      if (Platform.OS === "web") document.removeEventListener("pointerdown", finish, true);
+    };
+  }, [finish, opening]);
+
   return (
-    <ThemeProvider direction={direction}>
-      <Navigation />
+    <ThemeProvider direction={direction} lockFont={visible}>
+      <View
+        style={{ flex: 1 }}
+        onStartShouldSetResponderCapture={() => {
+          if (opening) finish();
+          return false;
+        }}
+      >
+        {/* Router supplies real insets on native and zeroes on web. */}
+        {Platform.OS === "web" ? (
+          <SafeAreaProvider>
+            <Navigation />
+          </SafeAreaProvider>
+        ) : (
+          <Navigation />
+        )}
+        {opening && (
+          <Opening
+            deadline={deadline}
+            reducedMotion={reduced}
+            onReady={hideLaunchScreen}
+            onReveal={reveal}
+            onDone={finish}
+          >
+            <Logo width={144} color="onFrame" />
+          </Opening>
+        )}
+      </View>
     </ThemeProvider>
   );
 }

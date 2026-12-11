@@ -9,10 +9,11 @@
       html, body, #root { height: 100%; }
       body { margin: 0; overflow: hidden; background: #0e0e0d; }
       #root { display: flex; flex: 1; }
-      #root:empty { background: url(/splash.png) center / 144px no-repeat; }
+      #launch { position: fixed; inset: 0; pointer-events: none; background: #0e0e0d url(/splash.png) center / 144px no-repeat; }
     </style>
   </head>
   <body>
     <div id="root"></div>
+    <div id="launch" aria-hidden="true"></div>
   </body>
 </html>
