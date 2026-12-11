@@ -96,3 +96,30 @@ export const logoSize = {
    */
   header: 44,
 } as const;
+
+/**
+ * The compact form of the tab bar. While someone scrolls down a list, the
+ * capsule shrinks to `scale` around its bottom centre and lowers by `lower`,
+ * so the content gets more room. All five tabs stay in it. Both are
+ * transforms, so the bar's layout, and the room screens reserve for it, stay
+ * the same in both forms.
+ */
+export const tabBarCompact = {
+  scale: 0.8,
+  lower: space.xs,
+} as const;
+
+/**
+ * How a list's scrolling changes the tab bar's form, in points of scroll.
+ * The bar shrinks after the list has moved `shrinkAfter` down without
+ * turning, and grows after it has moved `growAfter` back up. The two differ,
+ * so a small turn of the finger does not make the bar twitch. Within `edge`
+ * of either end of the list the bar is full. A list that can scroll less than
+ * `minRange` never shrinks the bar.
+ */
+export const tabBarScroll = {
+  shrinkAfter: space.xl,
+  growAfter: space.lg,
+  edge: space.xl,
+  minRange: 2 * space.xxxl,
+} as const;
