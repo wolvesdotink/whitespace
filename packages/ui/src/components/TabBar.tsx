@@ -60,7 +60,8 @@ export type TabBarProps = {
  * names it, as the tab bar of React Navigation does. On the web only the
  * selected tab is in the tab order. The arrow keys move focus along the row,
  * in the reading direction, Home and End move to the first and last tab, and
- * Enter or Space opens the focused one.
+ * Enter or Space opens the focused one. The row takes the theme's direction
+ * on the web, so the keys and the order on screen agree.
  */
 export function TabBar({
   items,
@@ -111,6 +112,10 @@ export function TabBar({
         role="tablist"
         style={{
           flexDirection: "row",
+          // On the web the row takes the theme's direction, which the arrow
+          // keys follow too, so the order on screen and the keys agree
+          // wherever the bar is mounted. Native rows follow I18nManager.
+          ...(web && { direction: theme.direction }),
           alignItems: "center",
           backgroundColor: theme.colors.frame,
           paddingTop: theme.space.sm,

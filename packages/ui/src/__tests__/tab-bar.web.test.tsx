@@ -136,6 +136,61 @@ describe("TabBar on the web", () => {
     expect(focused()).toBe("tab-home");
   });
 
+  // The row takes the theme's direction whatever the document says, and the
+  // arrow keys follow the order on screen. jsdom does no layout, so the
+  // order on screen comes from the tab list's computed direction.
+  describe.each([
+    ["rtl", "ltr"],
+    ["ltr", "rtl"],
+  ] as const)("with the theme in %s under a document in %s", (direction, documentDirection) => {
+    beforeEach(() => {
+      document.documentElement.dir = documentDirection;
+    });
+    afterEach(() => {
+      document.documentElement.removeAttribute("dir");
+    });
+
+    const tabList = () => document.querySelector<HTMLElement>('[role="tablist"]') as HTMLElement;
+    /** The tabs from left to right on screen. */
+    const leftToRight = () => {
+      const tabs = Array.from(tabList().querySelectorAll<HTMLElement>('[role="tab"]'));
+      return getComputedStyle(tabList()).direction === "rtl" ? tabs.reverse() : tabs;
+    };
+    const neighbour = (key: string, side: "left" | "right") => {
+      const order = leftToRight();
+      const index = order.indexOf(tab(key));
+      const next = order[side === "left" ? index - 1 : index + 1];
+      return next?.getAttribute("data-testid");
+    };
+
+    it("lays out the row in the theme's direction", async () => {
+      await show("home", jest.fn(), direction);
+      expect(getComputedStyle(tabList()).direction).toBe(direction);
+    });
+
+    it("moves focus to the neighbour on screen with each arrow key", async () => {
+      await show("explore", jest.fn(), direction);
+      await act(async () => tab("explore").focus());
+      const left = neighbour("explore", "left");
+      await press("ArrowLeft");
+      expect(focused()).toBe(left);
+      await press("ArrowRight");
+      expect(focused()).toBe("tab-explore");
+      const right = neighbour("explore", "right");
+      await press("ArrowRight");
+      expect(focused()).toBe(right);
+    });
+
+    it("moves from Home to Explore with the arrow that points at it", async () => {
+      await show("home", jest.fn(), direction);
+      await act(async () => tab("home").focus());
+      const toward = neighbour("home", "left") === "tab-explore" ? "ArrowLeft" : "ArrowRight";
+      expect(toward).toBe(direction === "rtl" ? "ArrowLeft" : "ArrowRight");
+      await press(toward);
+      expect(focused()).toBe("tab-explore");
+    });
+  });
+
   it("moves to the first and last tab with Home and End", async () => {
     await show("create");
     await act(async () => tab("create").focus());

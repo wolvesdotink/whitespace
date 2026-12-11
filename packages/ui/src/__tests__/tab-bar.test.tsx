@@ -232,5 +232,8 @@ describe("TabBar", () => {
     expect(order).toEqual(ITEMS.map((item) => `tab-${item.key}`));
     expect(screen.getByTestId("bar")).toHaveStyle({ flexDirection: "row" });
     expect(screen.getByTestId("bar")).not.toHaveStyle({ flexDirection: "row-reverse" });
+    // The row sets no direction of its own, so I18nManager mirrors it.
+    const style = (screen.getByTestId("bar").props as { style?: object }).style;
+    expect(style).not.toHaveProperty("direction");
   });
 });
