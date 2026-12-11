@@ -280,6 +280,112 @@ fn full_derivation(manifest_id: ContentId) -> Derivation {
     .unwrap()
 }
 
+// Payloads encoded by hand, without the crate's encoder, for one valid case
+// of each structure. The bytes follow the layout tables of the
+// specification, and the expected fields are literals. The valid vector
+// cases use these payloads, and the generator checks that the crate's
+// encoder gives the same bytes. So a change to the layout fails here even
+// if the crate's encoder and decoder change together.
+
+const ACCOUNT_HEX: &str = "acacacacacacacacacacacacacacacac";
+const GRANT_ID_HEX: &str = "67676767676767676767676767676767";
+/// Key id of the key "creator".
+const CREATOR_KEY_ID: &str = "655b22861ed6fc9472901e767ec5c33dcec58e113f0d763dd4f66061e0b01981";
+/// Provider id of the key "provider".
+const PROVIDER_ID: &str = "8445f92f605ab05902b77e75c582378ebb2e4e20ac1bd3b2eb384167fc98a7b4";
+/// Content id of the 1000-byte pattern, the photo.
+const PHOTO_ID: &str = "01b43670a52d1af24abdac5d2c3ed19ff4e62b60a618e823ad555888b1b0b91cff";
+/// Content id of the 2000-byte pattern, the original of manifest-full.
+const SOURCE_ID: &str = "015e4cc0becd359be50f72a89580a2a5e4d4473b2f9a58d4bce9106de4ed5f5341";
+/// Content id of the envelope of manifest-full.
+const MANIFEST_FULL_ID: &str = "012431e7f31b46ced4cb88b1d1429c28835c3012c61027e7613e122d8977ccd327";
+/// Content ids of the 200, 300, 301 and 400-byte patterns.
+const PLAYLIST_ID: &str = "01f9c991a91ce818ab00f3bf22cef993a2f8d9ab0206f2b9efcef063bb19046966";
+const SEGMENT_1_ID: &str = "011309d44c9edaf51147844a5f38f884225acb365d7a5b4de34ef328671b5c6af5";
+const SEGMENT_2_ID: &str = "01aad6ae9c6cc563463a184a2da93d3a8a7c01dc953558e6abca57fb6b6cc23f30";
+const RENDITION_ID: &str = "016e871cd400cf61786d8b0290e68975f0f9866801ed9229cceeeba05e528f2e83";
+
+/// The derived objects of derivation-valid: content id, size, media type
+/// code, role code. Each has the one location `PROVIDER_ID`.
+const DERIVED: [(&str, u64, u16, u8); 4] = [
+    (PLAYLIST_ID, 200, 19, 4),
+    (SEGMENT_1_ID, 300, 16, 5),
+    (SEGMENT_2_ID, 301, 16, 5),
+    (RENDITION_ID, 400, 4, 2),
+];
+
+/// Appends an object entry with no extensions, by section 7.
+fn hand_entry(
+    out: &mut Vec<u8>,
+    id: &str,
+    size: u64,
+    media_type: u16,
+    role: u8,
+    locations: &[&str],
+) {
+    out.extend(unhex(id));
+    out.extend(size.to_be_bytes());
+    out.extend(media_type.to_be_bytes());
+    out.push(role);
+    out.push(locations.len() as u8);
+    for location in locations {
+        out.extend(unhex(location));
+    }
+    out.push(0);
+}
+
+/// The payload of manifest-minimal, by section 8.
+fn hand_manifest_minimal() -> Vec<u8> {
+    let mut p = vec![1];
+    p.extend(unhex(ACCOUNT_HEX));
+    p.extend(1_800_000_000u64.to_be_bytes());
+    p.extend(1u16.to_be_bytes());
+    hand_entry(&mut p, PHOTO_ID, 1000, 1, 1, &[PROVIDER_ID]);
+    p.push(0);
+    p
+}
+
+/// The payload of grant-valid, by section 10.2.
+fn hand_grant() -> Vec<u8> {
+    let mut p = vec![1];
+    p.extend(unhex(GRANT_ID_HEX));
+    p.extend(unhex(ACCOUNT_HEX));
+    p.extend(unhex(CREATOR_KEY_ID));
+    p.extend(unhex(PROVIDER_ID));
+    p.extend(unhex(PHOTO_ID));
+    p.extend(1000u64.to_be_bytes());
+    p.extend(1u16.to_be_bytes());
+    p.extend(1_800_000_000u64.to_be_bytes());
+    p.extend(1_800_003_600u64.to_be_bytes());
+    p.push(0);
+    p
+}
+
+/// The payload of derivation-valid, by section 9.2.
+fn hand_derivation() -> Vec<u8> {
+    let mut p = vec![1];
+    p.extend(unhex(MANIFEST_FULL_ID));
+    p.extend(unhex(SOURCE_ID));
+    p.extend(1_800_000_000u64.to_be_bytes());
+    p.extend((DERIVED.len() as u16).to_be_bytes());
+    for (id, size, media_type, role) in DERIVED {
+        hand_entry(&mut p, id, size, media_type, role, &[PROVIDER_ID]);
+    }
+    p.push(0);
+    p
+}
+
+/// Checks every field of a verified entry against literals.
+fn assert_entry(e: &ObjectEntry, id: &str, size: u64, media_type: u16, role: u8) {
+    assert_eq!(e.id().to_text(), id);
+    assert_eq!(e.size(), size);
+    assert_eq!(e.media_type().code(), media_type);
+    assert_eq!(e.role().code(), role);
+    let locations: Vec<String> = e.locations().iter().map(|l| hex(l.as_bytes())).collect();
+    assert_eq!(locations, [PROVIDER_ID]);
+    assert!(e.extensions().is_empty());
+}
+
 /// Replaces `value.len()` bytes at `offset`.
 fn patch(mut bytes: Vec<u8>, offset: usize, value: &[u8]) -> Vec<u8> {
     bytes[offset..offset + value.len()].copy_from_slice(value);
@@ -301,7 +407,12 @@ fn cases() -> Vec<Case> {
     let hub_grant = key("hub-grant");
     let hub_media = key("hub-media");
 
-    let minimal = simple_manifest(now()).to_payload_bytes().unwrap();
+    let minimal = hand_manifest_minimal();
+    assert_eq!(
+        minimal,
+        simple_manifest(now()).to_payload_bytes().unwrap(),
+        "the encoder disagrees with the hand-encoded manifest"
+    );
     let full = full_manifest().to_payload_bytes().unwrap();
     let env = |payload: &[u8]| EnvelopeSpec::new(M, payload.to_vec(), &creator);
     let m = |payload: Vec<u8>| env(&payload).build();
@@ -316,12 +427,23 @@ fn cases() -> Vec<Case> {
 
     let manifest_full_envelope = env(&full).build();
     let manifest_full_id = ContentId::of(&manifest_full_envelope);
+    assert_eq!(manifest_full_id.to_text(), MANIFEST_FULL_ID);
 
-    let grant = simple_grant().to_payload_bytes().unwrap();
+    let grant = hand_grant();
+    assert_eq!(
+        grant,
+        simple_grant().to_payload_bytes().unwrap(),
+        "the encoder disagrees with the hand-encoded grant"
+    );
     let g = |payload: Vec<u8>| EnvelopeSpec::new(G, payload, &hub_grant).build();
-    let derivation = full_derivation(manifest_full_id)
-        .to_payload_bytes()
-        .unwrap();
+    let derivation = hand_derivation();
+    assert_eq!(
+        derivation,
+        full_derivation(manifest_full_id)
+            .to_payload_bytes()
+            .unwrap(),
+        "the encoder disagrees with the hand-encoded derivation"
+    );
     let d = |payload: Vec<u8>| EnvelopeSpec::new(D, payload, &hub_media).build();
     // Derivation offsets: version 0, manifest 1, source 34, created_at 67,
     // count 75, first object 77, its role at 77 + 43.
@@ -1296,4 +1418,69 @@ fn committed_vectors_pass() {
             error.code()
         );
     }
+}
+
+/// The hand-encoded payloads verify, through the public API, to the
+/// literal field values they were built from.
+#[test]
+fn hand_encoded_payloads_verify_to_literal_fields() {
+    let creator = key("creator");
+    let envelope = EnvelopeSpec::new(
+        StructureType::MediaManifest,
+        hand_manifest_minimal(),
+        &creator,
+    )
+    .build();
+    let manifest = SignedManifest::from_bytes(&envelope)
+        .unwrap()
+        .verify(creator.verifying_key(), now())
+        .unwrap();
+    let m = manifest.contents();
+    assert_eq!(hex(m.account().as_bytes()), ACCOUNT_HEX);
+    assert_eq!(m.created_at().as_secs(), 1_800_000_000);
+    assert_eq!(m.objects().len(), 1);
+    assert_entry(&m.objects()[0], PHOTO_ID, 1000, 1, 1);
+    assert!(m.extensions().is_empty());
+
+    let hub_grant = key("hub-grant");
+    let envelope = EnvelopeSpec::new(StructureType::UploadGrant, hand_grant(), &hub_grant).build();
+    let grant = SignedGrant::from_bytes(&envelope)
+        .unwrap()
+        .verify(hub_grant.verifying_key(), &provider_id("provider"), now())
+        .unwrap();
+    let f = grant.contents().fields();
+    assert_eq!(hex(f.id.as_bytes()), GRANT_ID_HEX);
+    assert_eq!(hex(f.account.as_bytes()), ACCOUNT_HEX);
+    assert_eq!(hex(f.device_key.as_bytes()), CREATOR_KEY_ID);
+    assert_eq!(hex(f.provider.as_bytes()), PROVIDER_ID);
+    assert_eq!(f.object.to_text(), PHOTO_ID);
+    assert_eq!(f.size, 1000);
+    assert_eq!(f.media_type.code(), 1);
+    assert_eq!(f.issued_at.as_secs(), 1_800_000_000);
+    assert_eq!(f.expires_at.as_secs(), 1_800_003_600);
+    assert!(grant.contents().extensions().is_empty());
+
+    let cases = cases();
+    let manifests = verified_manifests(&cases);
+    let (_, full) = manifests
+        .iter()
+        .find(|(name, _)| *name == "manifest-full")
+        .unwrap();
+    assert_eq!(full.id().to_text(), MANIFEST_FULL_ID);
+    let hub_media = key("hub-media");
+    let envelope =
+        EnvelopeSpec::new(StructureType::Derivation, hand_derivation(), &hub_media).build();
+    let derivation = SignedDerivation::from_bytes(&envelope)
+        .unwrap()
+        .verify(hub_media.verifying_key(), full, now())
+        .unwrap();
+    let d = derivation.contents();
+    assert_eq!(d.manifest().to_text(), MANIFEST_FULL_ID);
+    assert_eq!(d.source().to_text(), SOURCE_ID);
+    assert_eq!(d.created_at().as_secs(), 1_800_000_000);
+    assert_eq!(d.objects().len(), DERIVED.len());
+    for (entry, (id, size, media_type, role)) in d.objects().iter().zip(DERIVED) {
+        assert_entry(entry, id, size, media_type, role);
+    }
+    assert!(d.extensions().is_empty());
 }
