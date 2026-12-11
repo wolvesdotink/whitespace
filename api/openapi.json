@@ -1147,7 +1147,7 @@
               "string",
               "null"
             ],
-            "description": "The bio, in NFC with LF line breaks, or null. Isolate it like the\ndisplay name."
+            "description": "The bio, in NFC with LF line breaks, or null. Isolate it like the\ndisplay name. In plain text, wrap each LF-delimited line of a bio\nseparately with U+2068 before the line and U+2069 after it."
           },
           "created_at": {
             "type": "integer",
@@ -1299,7 +1299,7 @@
               "string",
               "null"
             ],
-            "description": "The bio, in NFC with LF line breaks, or null. Isolate it like the\ndisplay name when you show it inside other text."
+            "description": "The bio, in NFC with LF line breaks, or null. Isolate it like the\ndisplay name when you show it inside other text. In plain text,\nwrap each LF-delimited line of a bio separately with U+2068 before\nthe line and U+2069 after it."
           },
           "created_at": {
             "type": "integer",

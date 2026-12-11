@@ -470,9 +470,9 @@ async fn claim_handle(
 /// skipped rows of a full page, it pages on after the last row, at most
 /// [`CLEANUP_PAGES`] pages in all. If other writes hold the handle lock of
 /// every row on all of these pages, this cleanup deletes nothing and the
-/// next one starts at the same rows. A handle lock lasts as long as one
-/// write, so that takes as many writes on ended holds at once as the
-/// pages have rows, and it ends when they commit.
+/// next one starts at the same rows. This requires other transactions to
+/// hold the advisory lock keys for all rows on those pages, and those
+/// locks are released when the transactions end.
 ///
 /// A row it locked stays as it was: every write that changes a handle row
 /// locks it first. When Postgres locks a row that changed after the

@@ -122,7 +122,9 @@ pub struct ProfileView {
     /// with U+2068 before it and U+2069 after it in plain text.
     pub display_name: String,
     /// The bio, in NFC with LF line breaks, or null. Isolate it like the
-    /// display name when you show it inside other text.
+    /// display name when you show it inside other text. In plain text,
+    /// wrap each LF-delimited line of a bio separately with U+2068 before
+    /// the line and U+2069 after it.
     pub bio: Option<String>,
     /// When the profile was created, in seconds since the Unix epoch.
     pub created_at: u64,
@@ -150,7 +152,8 @@ pub struct OwnProfileView {
     /// text, as [`ProfileView`] says.
     pub display_name: String,
     /// The bio, in NFC with LF line breaks, or null. Isolate it like the
-    /// display name.
+    /// display name. In plain text, wrap each LF-delimited line of a bio
+    /// separately with U+2068 before the line and U+2069 after it.
     pub bio: Option<String>,
     /// When the profile was created, in seconds since the Unix epoch.
     pub created_at: u64,

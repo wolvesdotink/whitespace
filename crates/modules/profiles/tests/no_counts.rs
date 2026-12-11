@@ -180,7 +180,9 @@ struct Scan {
 }
 
 fn scan(source: &str) -> Scan {
-    let chars: Vec<char> = source.chars().collect();
+    // Rust reads CR LF in a source file as LF before anything else, so a
+    // backslash before CR LF continues the line like one before LF.
+    let chars: Vec<char> = source.replace("\r\n", "\n").chars().collect();
     let mut out = Scan::default();
     let mut i = 0;
     let at = |i: usize| chars.get(i).copied().unwrap_or('\0');
@@ -532,6 +534,17 @@ fn the_sql_scan_finds_count_aggregates_and_aliases() {
             (23, "name likes".to_owned()),
         ]
     );
+}
+
+#[test]
+fn the_sql_scan_reads_source_with_cr_lf_line_ends_as_rust_does() {
+    let source = "let q = \"SELECT co\\\r\nunt(*) FROM t\";\r\n\
+                  let r = \"SELECT 1 -- note\r\n, count(*) FROM t\";\r\n";
+    let found: Vec<(usize, String)> = count_findings(source)
+        .into_iter()
+        .map(|(line, finding, _)| (line, finding))
+        .collect();
+    assert_eq!(found, [(1, "count(".to_owned()), (3, "count(".to_owned())]);
 }
 
 #[test]

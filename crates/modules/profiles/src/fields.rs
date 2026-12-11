@@ -79,8 +79,10 @@
 //! is a matter of display. Whoever shows a display name or a bio inside
 //! other text isolates it: `<bdi>` or `dir="auto"` in HTML,
 //! `unicode-bidi: isolate` in CSS, or U+2068 FIRST STRONG ISOLATE before
-//! it and U+2069 POP DIRECTIONAL ISOLATE after it in plain text. A stored
-//! value never holds these characters, so adding them needs no check.
+//! it and U+2069 POP DIRECTIONAL ISOLATE after it in plain text. In plain
+//! text, wrap each LF-delimited line of a bio separately with U+2068
+//! before the line and U+2069 after it. A stored value never holds these
+//! characters, so adding them needs no check.
 //!
 //! Refused everywhere:
 //!
