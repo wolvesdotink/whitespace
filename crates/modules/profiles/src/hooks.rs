@@ -37,6 +37,8 @@ mod points {
         /// A write holds the lock on the account's row and has read
         /// nothing else yet.
         AccountLocked,
+        /// A `PUT` read the module clock and has decided nothing yet.
+        ClockRead,
         /// A write recorded its change and its event and is about to
         /// commit. It holds every lock it took.
         ChangeRecorded,

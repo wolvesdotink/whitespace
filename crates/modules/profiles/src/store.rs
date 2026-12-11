@@ -32,8 +32,8 @@
 //!    at once, exactly one inserts it and the other then finds its row.
 //! 3. Rows of ended holds, for cleanup, with `SKIP LOCKED`, so the cleanup
 //!    never waits.
-//! 4. The clock row, which [`module_clock`] locks when it moves the clock
-//!    forward.
+//! 4. The clock row, which [`module_clock`] locks before it samples the
+//!    system time.
 //!
 //! So no two transactions of this module wait for each other in a cycle.
 //! The clock is read after every lock is held, because a reading taken
@@ -46,6 +46,11 @@
 //! stored so far, so it never goes back. If the system clock goes back, a
 //! hold or the change limit lasts longer by that much, never shorter, and
 //! no recorded time is earlier than one recorded before it.
+//!
+//! A write takes one reading and uses it for every decision and for its
+//! answer. A read, such as `GET /profiles/me`, takes the larger of the
+//! system time and the stored value without storing it, see
+//! [`read_clock`].
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::publish;
@@ -153,27 +158,41 @@ async fn begin_read(pool: &PgPool) -> Result<Transaction<'static, Postgres>, Fai
 /// the largest value stored so far. A caller that holds locks calls this
 /// after it took them all. The reading is stored in the same transaction.
 ///
-/// The update only writes when the system time is ahead, so most readings
-/// within one second do not contend for the row. A transaction that does
-/// write holds the row until it commits. Another transaction whose update
-/// would also match waits for it and then, at `READ COMMITTED`, sees the
-/// new value, and the second statement reads the latest committed value.
-/// So a reading is never below a value that was committed before it was
-/// taken.
+/// It locks the clock row first, with a `SELECT ... FOR UPDATE` that reads
+/// only that row, and samples the system time only once it holds the lock.
+/// A sample taken before a wait would be stale when the wait ends: another
+/// writer may hold the row for a while, and a hold or the change limit may
+/// end in the meantime. Then it stores the reading if the system time is
+/// ahead. The row stays locked until the transaction ends, so writes pass
+/// the clock one after the other, and a reading is never below a value
+/// that was committed before it was taken.
 pub(crate) async fn module_clock(conn: &mut PgConnection, env: &Env) -> Result<u64, Failure> {
+    let stored: i64 = sqlx::query_scalar("SELECT value FROM profiles.clock FOR UPDATE")
+        .fetch_one(&mut *conn)
+        .await?;
     let system = to_db(env.now().as_secs())?;
-    sqlx::query("UPDATE profiles.clock SET value = $1 WHERE value < $1")
+    if system <= stored {
+        return from_db(stored);
+    }
+    sqlx::query("UPDATE profiles.clock SET value = $1")
         .bind(system)
         .execute(&mut *conn)
         .await?;
-    let value: i64 = sqlx::query_scalar("SELECT value FROM profiles.clock")
-        .fetch_one(&mut *conn)
-        .await?;
-    from_db(value)
+    from_db(system)
 }
 
-/// The module clock for a read: like [`module_clock`], but nothing is
-/// stored. A read acts on nothing, so it need not be durable.
+/// The module clock for a read: the larger of the system time and the
+/// stored value, and nothing is stored. A read acts on nothing, so it need
+/// not be durable.
+///
+/// It is never below the stored value, so a read never shows a hold or the
+/// change limit as still running when the stored clock already says it
+/// ended. That would contradict the next write, which reads at least the
+/// stored value. When the system time is ahead of the stored value, the
+/// read may show a hold or the limit as ended a little earlier than a
+/// write would see it, if the system time then goes back before that
+/// write. Only storing every read would close that gap, and a read must
+/// not write.
 async fn read_clock(conn: &mut PgConnection, env: &Env) -> Result<u64, Failure> {
     let system = to_db(env.now().as_secs())?;
     let value: i64 = sqlx::query_scalar("SELECT GREATEST(value, $1) FROM profiles.clock")
@@ -245,21 +264,23 @@ pub(crate) async fn own(
     env: &Env,
 ) -> Result<Option<OwnProfile>, Failure> {
     let mut tx = begin_read(pool).await?;
-    let own = load_own(&mut tx, account, env).await?;
+    let now = read_clock(&mut tx, env).await?;
+    let own = load_own(&mut tx, account, now).await?;
     tx.commit().await?;
     Ok(own)
 }
 
-/// [`own`] inside a transaction that already runs.
+/// [`own`] inside a transaction that already runs, with the clock reading
+/// `now`. A write passes the reading it decided with, so its answer shows
+/// the state its decision saw, never one from a later reading.
 async fn load_own(
     conn: &mut PgConnection,
     account: &AccountId,
-    env: &Env,
+    now: u64,
 ) -> Result<Option<OwnProfile>, Failure> {
     let Some(profile) = load_profile(conn, account).await? else {
         return Ok(None);
     };
-    let now = read_clock(conn, env).await?;
     let changed_at: Option<i64> =
         sqlx::query_scalar("SELECT handle_changed_at FROM profiles.accounts WHERE account = $1")
             .bind(&account.as_bytes()[..])
@@ -478,6 +499,7 @@ pub(crate) async fn put(
     let claim = claim.ok_or(Failure::Internal("the target handle was not claimed"))?;
     clean_up(&mut tx, &rows).await?;
     let now = module_clock(&mut tx, env).await?;
+    hook!(env, ClockRead);
 
     if is_change
         && !first
@@ -607,7 +629,7 @@ pub(crate) async fn put(
             }
         }
     };
-    let own = load_own(&mut tx, account, env)
+    let own = load_own(&mut tx, account, now)
         .await?
         .ok_or(Failure::Internal("a saved profile is missing"))?;
     if saved != Saved::Unchanged {

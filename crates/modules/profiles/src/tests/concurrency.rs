@@ -20,13 +20,18 @@ use ws_protocol::AccountId;
 
 use super::common::*;
 use super::gated_site;
-use crate::HOLD_SECS;
 use crate::hooks::Point;
+use crate::{HANDLE_CHANGE_INTERVAL_SECS, HOLD_SECS};
 
 fn spawn_put(site: &Site, account: AccountId, handle: &str) -> JoinHandle<Reply> {
     let site = site.clone();
     let handle = handle.to_owned();
     tokio::spawn(async move { site.put_handle(account, &handle).await })
+}
+
+fn spawn_put_body(site: &Site, account: AccountId, body: serde_json::Value) -> JoinHandle<Reply> {
+    let site = site.clone();
+    tokio::spawn(async move { site.put(account, &body).await })
 }
 
 async fn join(task: JoinHandle<Reply>) -> Reply {
@@ -332,6 +337,129 @@ async fn the_clock_is_read_after_the_locks_are_held(pool: PgPool) {
     site.clock.set(T0 + HOLD_SECS);
     gate.release();
     join(write).await.assert_status(StatusCode::CREATED);
+}
+
+/// Locks the clock row in a transaction of the test and stores `value`
+/// there, as a writer that took that reading and has not committed yet.
+async fn hold_clock_row(pool: &PgPool, value: u64) -> Transaction<'static, Postgres> {
+    let mut tx = begin(pool).await;
+    sqlx::query("UPDATE profiles.clock SET value = $1")
+        .bind(i64::try_from(value).unwrap_or_else(|err| panic!("{err}")))
+        .execute(&mut *tx)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    tx
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_claim_that_waits_for_the_clock_row_reads_the_time_after_the_wait(pool: PgPool) {
+    let site = Site::start(pool.clone()).await;
+    hold_ends_now(&site).await;
+    let end = T0 + HOLD_SECS;
+    // Another writer holds the clock row with a reading two seconds before
+    // the hold ends. The claim starts one second before the end and waits
+    // for the clock row.
+    let lock = hold_clock_row(&pool, end - 2).await;
+    site.clock.set(end - 1);
+    let claim = spawn_put(&site, account(1), "edge.fern");
+    site.wait_for_lock_waiters(1).await;
+    // The hold ends during the wait. The claim samples the time once it
+    // holds the clock row, so it sees the end.
+    site.clock.set(end);
+    lock.commit().await.unwrap_or_else(|err| panic!("{err}"));
+    join(claim).await.assert_status(StatusCode::CREATED);
+    assert_eq!(
+        owner_of(&site, "edge.fern").await,
+        Some(hex(account(1).as_bytes()))
+    );
+    site.assert_consistent().await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_change_that_waits_for_the_clock_row_reads_the_time_after_the_wait(pool: PgPool) {
+    let site = Site::start(pool.clone()).await;
+    let quill = account(1);
+    site.put_handle(quill, "first.fern")
+        .await
+        .assert_status(StatusCode::CREATED);
+    site.put_handle(quill, "second.fern")
+        .await
+        .assert_status(StatusCode::OK);
+    let next = T0 + HANDLE_CHANGE_INTERVAL_SECS;
+    let lock = hold_clock_row(&pool, next - 2).await;
+    site.clock.set(next - 1);
+    let change = spawn_put(&site, quill, "third.fern");
+    site.wait_for_lock_waiters(1).await;
+    // The 14 days end during the wait.
+    site.clock.set(next);
+    lock.commit().await.unwrap_or_else(|err| panic!("{err}"));
+    join(change).await.assert_status(StatusCode::OK);
+    assert_eq!(site.own(quill).await.body["handle"], "third.fern");
+    site.assert_consistent().await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_put_answers_with_the_reading_it_decided_with(pool: PgPool) {
+    let (site, gates) = gated_site(pool).await;
+    let quill = account(1);
+    site.put_handle(quill, "first.fern")
+        .await
+        .assert_status(StatusCode::CREATED);
+    site.put_handle(quill, "second.fern")
+        .await
+        .assert_status(StatusCode::OK);
+    let next = T0 + HANDLE_CHANGE_INTERVAL_SECS;
+    let end = T0 + HOLD_SECS;
+
+    // One second before the 14 days end, quill changes its display name.
+    // The time passes the end after the write read the clock.
+    site.clock.set(next - 1);
+    let gate = gates.arm(Point::ClockRead);
+    let write = spawn_put_body(
+        &site,
+        quill,
+        serde_json::json!({"handle": "second.fern", "display_name": "Quill Moss"}),
+    );
+    gate.reached().await;
+    site.clock.set(next);
+    gate.release();
+    let reply = join(write).await;
+    // The answer shows the limit as the write saw it.
+    assert_eq!(
+        reply.assert_status(StatusCode::OK)["next_handle_change_at"],
+        next
+    );
+    // The system time goes back. The stored clock agrees with the answer:
+    // the handle cannot change yet.
+    site.clock.set(next - 1);
+    let refused = site.put_handle(quill, "third.fern").await;
+    refused.assert_refused(
+        StatusCode::CONFLICT,
+        "handle_change_too_soon",
+        Some("/handle"),
+    );
+
+    // The same for the hold on first.fern.
+    site.clock.set(end - 1);
+    let gate = gates.arm(Point::ClockRead);
+    let write = spawn_put_body(
+        &site,
+        quill,
+        serde_json::json!({"handle": "second.fern", "display_name": "Quill Lark"}),
+    );
+    gate.reached().await;
+    site.clock.set(end);
+    gate.release();
+    let reply = join(write).await;
+    assert_eq!(
+        reply.assert_status(StatusCode::OK)["held_handles"],
+        serde_json::json!([{"handle": "first.fern", "held_until": end}])
+    );
+    site.clock.set(end - 1);
+    site.put_handle(account(2), "first.fern")
+        .await
+        .assert_refused(StatusCode::CONFLICT, "handle_held", Some("/handle"));
+    site.assert_consistent().await;
 }
 
 #[sqlx::test(migrations = false)]

@@ -39,12 +39,12 @@ The account of a signed route is the one that signed it. No body or path names i
 | Field errors | `pointer` member in the problem, a JSON Pointer such as `/handle`, added to `ws_core::Problem` | A module-local problem type |
 | Caching | `public, max-age=60` for public reads that find a profile, find none or get a malformed account id. `no-store` for every signed answer and for public errors that may pass, such as 503 | No caching: every lookup would reach the database. Longer caching: a deleted profile would stay visible longer |
 | Body limit | 96 KiB, above the largest valid profile with every character written as a `\u` escape | The server's 1 MiB: a profile never needs that much |
-| Time | One module clock, the larger of the system time and the largest value stored, read once per write after every lock is held | The raw system time: if it went back, recorded times would go back too |
+| Time | One module clock, the larger of the system time and the largest value stored. A write locks the clock row last, samples the system time only then, and uses that one reading for every decision and for its answer. A read uses the larger of the system time and the stored value and stores nothing | The raw system time: if it went back, recorded times would go back too. A sample taken before waiting for a lock: a hold could end during the wait and the write would not see it |
 | Public view | Account, handle, display name, bio, `created_at` | Also `updated_at`: it would show anyone when a person last edited their profile |
 
 ## Concurrency
 
-Every write runs at `READ COMMITTED` and locks, in this order: the account's row, the handle rows it changes in sorted order, rows of ended holds for cleanup with `SKIP LOCKED`, and last the clock row. The clock is read once all locks are held, and every time check uses that one reading. A statement that waits for a lock reads only the row it locks. `src/store.rs` explains each step, and `src/tests/concurrency.rs` tests the races with hooks and observed lock waits.
+Every write runs at `READ COMMITTED` and locks, in this order: the account's row, the handle rows it changes in sorted order, rows of ended holds for cleanup with `SKIP LOCKED`, and last the clock row. The system time is sampled once the clock row is locked, and every time check and the answer use that one reading. A statement that waits for a lock reads only the row it locks. `src/store.rs` explains each step, and `src/tests/concurrency.rs` tests the races with hooks and observed lock waits.
 
 ## Events
 

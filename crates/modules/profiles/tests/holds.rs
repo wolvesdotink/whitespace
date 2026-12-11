@@ -327,6 +327,43 @@ async fn holds_and_limits_survive_the_system_clock_going_back(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
+async fn get_own_reads_no_time_before_the_stored_clock(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let quill = account(1);
+    site.put_handle(quill, "old.quill")
+        .await
+        .assert_status(StatusCode::CREATED);
+    site.put_handle(quill, "new.quill")
+        .await
+        .assert_status(StatusCode::OK);
+
+    // A write records a time past the hold and the limit. Then the system
+    // clock goes back to before both ended.
+    site.clock.set(T0 + HOLD_SECS);
+    site.put(
+        quill,
+        &json!({"handle": "new.quill", "display_name": "Later"}),
+    )
+    .await
+    .assert_status(StatusCode::OK);
+    site.clock.set(T0);
+
+    // The read shows what the stored clock says: the hold and the limit
+    // are over. The writes that follow agree.
+    let own = site.own(quill).await;
+    let own = own.assert_status(StatusCode::OK);
+    assert_eq!(own["held_handles"], json!([]));
+    assert_eq!(own["next_handle_change_at"], json!(null));
+    site.put_handle(account(2), "old.quill")
+        .await
+        .assert_status(StatusCode::CREATED);
+    site.put_handle(quill, "third.quill")
+        .await
+        .assert_status(StatusCode::OK);
+    site.assert_consistent().await;
+}
+
+#[sqlx::test(migrations = false)]
 async fn ended_holds_are_deleted_by_later_writes(pool: PgPool) {
     let site = take_held_handle_at(pool, HOLD_SECS + 1).await;
     // A write by anyone stores the clock, and the next one cleans up.
