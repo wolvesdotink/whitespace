@@ -53,7 +53,7 @@ pub use backend::{FsBackend, StagedWriter, StorageBackend};
 pub use clock::{ManualClock, OsClock, SystemClock};
 pub use error::{ProviderError, Refusal, StorageError};
 pub use ids::{GenerationId, UploadId};
-pub use keys::{HubKeys, KeySource};
+pub use keys::{HubGrantKey, HubKeys, KeySource};
 pub use provider::{
     ByteRange, CHUNK_LEN, Download, Provider, RecoveryReport, SweepReport, Upload, UploadReceipt,
 };

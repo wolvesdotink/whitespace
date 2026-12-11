@@ -7,6 +7,7 @@ mod common;
 
 mod concurrency;
 mod download;
+mod keys;
 mod lease;
 mod recovery;
 

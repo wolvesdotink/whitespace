@@ -3,6 +3,23 @@
 use ws_crypto::VerifyingKey;
 use ws_protocol::{KeyId, StructureType, UnixTime};
 
+/// A hub grant key to check an envelope against, with its cut-off for
+/// the structure asked for.
+#[derive(Debug, Clone)]
+pub struct HubGrantKey {
+    /// The key.
+    pub key: VerifyingKey,
+    /// For a retired key, the provider clock value from which it no longer
+    /// signs this structure, section 12. `None` for the current key.
+    ///
+    /// The provider checks the cut-off twice: when it verifies the
+    /// envelope, through [`KeySource::hub_grant_key`], and again in the
+    /// atomic step that accepts, under that step's locks and at that
+    /// step's clock reading. A grant or lease that reaches that step at or
+    /// after the cut-off is refused with `wrong_signer`.
+    pub until: Option<UnixTime>,
+}
+
 /// Where a provider gets the hub grant key, section 12.
 ///
 /// The key directory is not specified yet. Until it is, this trait is the
@@ -15,16 +32,13 @@ pub trait KeySource: Send + Sync + 'static {
     ///
     /// `signer` is the key id the envelope names, `structure` is
     /// [`StructureType::UploadGrant`] or [`StructureType::Lease`], and `now`
-    /// is the provider clock. Return the key with that id if it may sign
-    /// this structure at `now` under the rotation rules of section 12.
-    /// Otherwise return the current hub grant key: the verifier then
-    /// refuses the envelope with `wrong_signer`.
-    fn hub_grant_key(
-        &self,
-        signer: &KeyId,
-        structure: StructureType,
-        now: UnixTime,
-    ) -> VerifyingKey;
+    /// is the provider clock. Return the key with that id, with its
+    /// cut-off for this structure, if it may sign this structure at `now`
+    /// under the rotation rules of section 12. Otherwise return the current
+    /// hub grant key without a cut-off: the verifier then refuses the
+    /// envelope with `wrong_signer`.
+    fn hub_grant_key(&self, signer: &KeyId, structure: StructureType, now: UnixTime)
+    -> HubGrantKey;
 }
 
 /// A fixed set of hub grant keys from configuration.
@@ -32,7 +46,8 @@ pub trait KeySource: Send + Sync + 'static {
 /// It holds the current key and any number of retired keys. Section 12
 /// says how long a retired key still counts: for grants until the last
 /// grant it signed has expired, for leases until 3900 seconds after the
-/// rotation. A provider cannot see when the last grant expires, so the
+/// rotation. Each cut-off is a provider clock value: the key no longer
+/// counts once the provider clock reaches it. A provider cannot see when the last grant expires, so the
 /// operator gives both cut-offs, as section 12 says, until the directory
 /// entry of the old key gives them.
 #[derive(Debug, Clone)]
@@ -81,7 +96,7 @@ impl KeySource for HubKeys {
         signer: &KeyId,
         structure: StructureType,
         now: UnixTime,
-    ) -> VerifyingKey {
+    ) -> HubGrantKey {
         for retired in &self.retired {
             if KeyId::of(&retired.key) != *signer {
                 continue;
@@ -91,9 +106,15 @@ impl KeySource for HubKeys {
                 _ => retired.grants_until,
             };
             if now < until {
-                return retired.key.clone();
+                return HubGrantKey {
+                    key: retired.key.clone(),
+                    until: Some(until),
+                };
             }
         }
-        self.current.clone()
+        HubGrantKey {
+            key: self.current.clone(),
+            until: None,
+        }
     }
 }

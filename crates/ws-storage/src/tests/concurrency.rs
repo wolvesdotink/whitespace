@@ -517,3 +517,31 @@ async fn a_lease_that_waited_for_the_clock_row_past_its_end_is_refused(pool: PgP
     assert_eq!(code(join(accept).await), "expired");
     assert_eq!(f.retain_until(id).await, None);
 }
+
+#[sqlx::test(migrations = false)]
+async fn step_four_refuses_a_held_grant_id_before_it_reads_the_clock(pool: PgPool) {
+    let f = Hooked::new(pool).await;
+    let bytes = object(42, 300);
+    let grant = f.grant(&bytes);
+    // A first upload holds the reservation.
+    let held = f.provider.start_upload(&grant, None).await.unwrap();
+
+    // A second upload of the same grant verifies before the deadline.
+    // Before step 4, the clock reaches the deadline. The record exists, so
+    // step 4 refuses with grant_in_use and does not read the clock.
+    let deadline = T0 + GRANT_LIFETIME + 300;
+    let clock = f.clock.clone();
+    on_first(&f.hooks, HookPoint::GrantVerified, move || {
+        clock.set(t(deadline))
+    });
+    let before = f.stored_clock().await;
+    assert_eq!(
+        refusal(f.provider.start_upload(&grant, None).await),
+        Refusal::GrantInUse
+    );
+    assert_eq!(f.stored_clock().await, before);
+    assert_eq!(f.record_state(&grant).await.as_deref(), Some("reserved"));
+    // Once the record is gone, the same grant is refused as expired.
+    held.abort().await;
+    assert_eq!(code(f.provider.start_upload(&grant, None).await), "expired");
+}

@@ -341,7 +341,9 @@ impl StateStore for PgStateStore {
         let mut tx = self.begin().await?;
         let grant_id = reservation.grant_id.as_bytes().to_vec();
         // Inserting the row takes the grant id lock. If another
-        // transaction holds it, this waits until that one ends.
+        // transaction holds it, this waits until that one ends. A record
+        // that exists refuses the grant before any clock reading, section
+        // 10.3 step 4.
         let inserted: Option<bool> = sqlx::query_scalar(
             "INSERT INTO storage.grant_records \
              (grant_id, state, grant_expires_at, upload_id, generation) \
@@ -360,14 +362,21 @@ impl StateStore for PgStateStore {
         }
         hook!(self.hooks, ReserveLocked);
         let clock = read_clock(&mut tx, system).await?;
-        if !rules::before_deadline(reservation.grant_expires_at, clock) {
+        let refusal = if reservation.key_until.is_some_and(|until| clock >= until) {
+            Some(ReserveOutcome::KeyRetired)
+        } else if !rules::before_deadline(reservation.grant_expires_at, clock) {
+            Some(ReserveOutcome::Expired)
+        } else {
+            None
+        };
+        if let Some(refusal) = refusal {
             // Keep the clock reading the refusal acted on, drop the record.
             sqlx::query("DELETE FROM storage.grant_records WHERE grant_id = $1")
                 .bind(&grant_id)
                 .execute(&mut *tx)
                 .await?;
             tx.commit().await?;
-            return Ok(ReserveOutcome::Expired);
+            return Ok(refusal);
         }
         tx.commit().await?;
         Ok(ReserveOutcome::Reserved)
@@ -602,6 +611,7 @@ impl StateStore for PgStateStore {
         objects: &[ContentId],
         issued_at: UnixTime,
         retain_until: UnixTime,
+        key_until: Option<UnixTime>,
         system: &dyn SystemClock,
     ) -> Result<LeaseOutcome, StorageError> {
         let mut order: Vec<usize> = (0..objects.len()).collect();
@@ -614,14 +624,21 @@ impl StateStore for PgStateStore {
         hook!(self.hooks, LeaseLocked);
         let clock = read_clock(&mut tx, system).await?;
         let delivery_end = issued_at.saturating_add(MAX_LEASE_DELIVERY_SECS + MAX_CLOCK_SKEW_SECS);
-        if clock >= delivery_end || !rules::is_live(retain_until, clock) {
+        let refusal = if key_until.is_some_and(|until| clock >= until) {
+            Some(LeaseOutcome::KeyRetired)
+        } else if clock >= delivery_end || !rules::is_live(retain_until, clock) {
+            Some(LeaseOutcome::Expired)
+        } else {
+            None
+        };
+        if let Some(refusal) = refusal {
             for (i, row) in rows.iter().enumerate() {
                 if matches!(row, Some((_, true))) {
                     delete_object_row(&mut tx, objects[i]).await?;
                 }
             }
             tx.commit().await?;
-            return Ok(LeaseOutcome::Expired);
+            return Ok(refusal);
         }
         let keys: Vec<Vec<u8>> = objects.iter().map(|id| id.to_bytes().to_vec()).collect();
         let delisted: Vec<Vec<u8>> = sqlx::query_scalar(

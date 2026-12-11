@@ -131,6 +131,20 @@ impl Fixture {
         .await
     }
 
+    /// Another process of the same provider, sharing the clock, that
+    /// checks envelopes against `keys`. Recovery has run on it.
+    pub async fn with_keys(&self, keys: HubKeys) -> TestProvider {
+        let provider = (self.setup)(Parts {
+            id: self.provider_id,
+            backend: FsBackend::open(self.dir.path()).await.unwrap(),
+            store: PgStateStore::new(self.pool.clone()),
+            keys,
+            clock: self.clock.clone(),
+        });
+        provider.recover().await.unwrap();
+        provider
+    }
+
     /// A new provider on the same database and directory, as after a
     /// restart. Recovery has not run on it.
     pub async fn restart(&self) -> TestProvider {

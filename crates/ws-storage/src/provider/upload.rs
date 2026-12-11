@@ -61,15 +61,20 @@ where
     /// 2. If the transport states the length in advance, `declared_len`,
     ///    checks that it equals the grant's size.
     /// 3. Checks that the content id is not on the delist list.
-    /// 4. Reserves the grant id.
+    /// 4. Reserves the grant id. Under the grant id lock it refuses a
+    ///    grant id that has a record, then reads the provider clock and
+    ///    checks the cut-off of a retired signing key (section 12) and the
+    ///    completion deadline at that reading.
     ///
     /// # Errors
     ///
     /// - [`ProviderError::NotRecovered`] before [`recover`](Self::recover).
     /// - [`Refusal::Protocol`] with the code of the failed check of
     ///   sections 6.2 and 10.2, `size_mismatch` for a declared length
-    ///   other than the grant's size, and `expired` if the grant expired
-    ///   by the provider clock read when reserving.
+    ///   other than the grant's size, `wrong_signer` if the grant's
+    ///   retired signing key reached its cut-off by the provider clock read
+    ///   when reserving, and `expired` if the grant expired by that
+    ///   reading.
     /// - [`Refusal::Delisted`] and [`Refusal::GrantInUse`].
     /// - [`ProviderError::Storage`] if the state store or backend fails.
     pub async fn start_upload(
@@ -85,7 +90,7 @@ where
             StructureType::UploadGrant,
             clock,
         );
-        let verified = signed.verify(&key, &self.inner.id, clock)?;
+        let verified = signed.verify(&key.key, &self.inner.id, clock)?;
         let grant = *verified.contents().fields();
         if declared_len.is_some_and(|len| len != grant.size) {
             return Err(ws_protocol::Error::SizeMismatch.into());
@@ -102,6 +107,7 @@ where
             upload_id,
             generation,
             grant_expires_at: grant.expires_at,
+            key_until: key.until,
         };
         match self
             .inner
@@ -111,6 +117,7 @@ where
         {
             ReserveOutcome::Reserved => {}
             ReserveOutcome::Expired => return Err(ws_protocol::Error::Expired.into()),
+            ReserveOutcome::KeyRetired => return Err(ws_protocol::Error::WrongSigner.into()),
             ReserveOutcome::InUse => return Err(Refusal::GrantInUse.into()),
         }
         hook!(self.inner.hooks, Reserved);

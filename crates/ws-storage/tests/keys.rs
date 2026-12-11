@@ -1,0 +1,78 @@
+//! Retired hub grant keys, section 12: a retired key signs grants and
+//! leases until its cut-offs by the provider clock, and no longer.
+
+mod common;
+
+use common::*;
+use sqlx::PgPool;
+use ws_crypto::{SignatureAlgorithm, SigningKey};
+use ws_protocol::{ContentId, ObjectState, UnixTime};
+use ws_storage::HubKeys;
+
+/// The cut-off of the retired key for grants.
+const GRANTS_UNTIL: u64 = T0 + 600;
+/// The cut-off of the retired key for leases.
+const LEASES_UNTIL: u64 = T0 + 900;
+
+/// A provider whose current key is new and for which the fixture's hub
+/// key, which signs every grant and lease of the fixture, is retired.
+async fn rotated(f: &Fixture) -> TestProvider {
+    let current = SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap();
+    f.with_keys(HubKeys::new(current.verifying_key().clone()).with_retired(
+        f.hub.verifying_key().clone(),
+        t(GRANTS_UNTIL),
+        t(LEASES_UNTIL),
+    ))
+    .await
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_retired_key_signs_grants_until_its_cut_off(pool: PgPool) {
+    let f = Fixture::new(pool).await;
+    let p = rotated(&f).await;
+    // The grants are issued well before, so only the key decides.
+    for (now, expected) in [
+        (GRANTS_UNTIL - 1, None),
+        (GRANTS_UNTIL, Some("wrong_signer")),
+        (GRANTS_UNTIL + 1, Some("wrong_signer")),
+    ] {
+        f.clock.set(t(T0));
+        let bytes = object((now % 251) as u8, 300);
+        let grant = f.grant(&bytes);
+        f.clock.set(t(now));
+        let result = upload(&p, &grant, &bytes).await;
+        match expected {
+            None => assert!(result.is_ok(), "at {now}: {result:?}"),
+            Some(c) => {
+                assert_eq!(code(result), c, "at {now}");
+                assert_eq!(f.record_state(&grant).await, None);
+            }
+        }
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_retired_key_signs_leases_until_its_cut_off(pool: PgPool) {
+    let f = Fixture::new(pool).await;
+    let p = rotated(&f).await;
+    for (now, expected) in [
+        (LEASES_UNTIL - 1, None),
+        (LEASES_UNTIL, Some("wrong_signer")),
+        (LEASES_UNTIL + 1, Some("wrong_signer")),
+    ] {
+        let id = ContentId::of(&now.to_be_bytes());
+        f.clock.set(t(now));
+        let lease = f.lease(&[id], UnixTime::NEVER);
+        let result = p.accept_lease(&lease).await;
+        match expected {
+            None => {
+                assert_eq!(states(&result.unwrap()), vec![ObjectState::Absent]);
+                assert_eq!(f.retain_until(id).await, Some(u64::MAX));
+            }
+            Some(c) => {
+                assert_eq!(code(result), c, "at {now}");
+                assert_eq!(f.retain_until(id).await, None);
+            }
+        }
+    }
+}
