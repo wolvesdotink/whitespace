@@ -81,6 +81,11 @@ const POOL_CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
             name = "profiles",
             description = "The public face of an account: handle, display name and bio.",
         ),
+        (
+            name = "social",
+            description = "The follow graph. Every route answers about the caller's own follows \
+                           only, and lists are newest follow first.",
+        ),
     ),
 )]
 struct ApiDoc;

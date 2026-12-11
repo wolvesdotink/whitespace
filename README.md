@@ -26,6 +26,7 @@ crates/       Rust library crates
   modules/    Feature modules, one crate each. No module depends on another
     identity  Accounts, device keys, revocations and the check of signed requests
     profiles  The public face of an account: handle, display name and bio
+    social    The follow graph: who follows whom, and each account's own counts
 api/          OpenAPI document, generated from the code
 docs/         Product and architecture plan
   decisions/  Records of technical decisions and the evidence behind them
@@ -238,6 +239,22 @@ The profiles module in `crates/modules/profiles` keeps the public face of an acc
 | `GET /profiles/by-account/{account}` | no | Returns a profile by account id |
 
 A handle is ASCII: `a` to `z`, digits, `_` and `.`, 3 to 30 characters. When an account changes its handle or deletes its profile, the old handle stays held for that account for 30 days, and a handle changes at most once per 14 days. A public lookup of a held handle answers 404, exactly like a handle never used. A profile has no counts of any kind. Errors are problem details with a `code` member and, for a field, a `pointer` member such as `/handle`. The module docs (`cargo doc -p ws-profiles --open`) and `crates/modules/profiles/README.md` give the rules and the reasons for each choice.
+
+## Social
+
+The social module in `crates/modules/social` keeps the follow graph in the Postgres schema `social`. Every route is signed, and the account that acts or reads is always the signer.
+
+| Route | Does |
+|---|---|
+| `PUT /social/following/{account}` | The caller follows the account. Idempotent |
+| `DELETE /social/following/{account}` | The caller stops following. Idempotent |
+| `GET /social/following/{account}` | Whether the caller follows the account |
+| `GET /social/following` | The accounts the caller follows, newest follow first, in pages |
+| `GET /social/followers` | The accounts that follow the caller, newest follow first, in pages |
+| `DELETE /social/followers/{account}` | The caller removes one of its followers. Idempotent |
+| `GET /social/me` | The caller's following and follower counts |
+
+Counts and lists are visible to their own account and to nobody else. An account follows at most 5,000 accounts and cannot follow itself. Pages take an opaque `cursor` and a `limit` of 1 to 100, 50 by default. The module cannot check that a followed account exists, so a follow of an id that no account has is inert. Removing a follower does not stop it from following again. `crates/modules/social/README.md` lists each decision and why.
 
 ## Licence
 

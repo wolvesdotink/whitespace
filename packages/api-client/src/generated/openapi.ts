@@ -305,6 +305,153 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/social/followers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The accounts that follow you.
+         * @description Only the caller's own list: nobody can read who follows another
+         *     account. The order: newest follow first. A follow that ends and begins
+         *     again counts as new. Nothing else decides the order: no ranking, no
+         *     suggestions.
+         *
+         *     Pages are read with `cursor`. A walk from the first page to the last
+         *     shows each account at most once, and it shows every follow that existed
+         *     when the walk began and still exists when the walk reaches its place.
+         *     A follow that begins after the first page was read is not in the walk.
+         *
+         *     A cursor is a position in the caller's own list of this kind. Any
+         *     well-formed cursor of this list is accepted, also one the caller made
+         *     up, and it leads only through the caller's own list. A cursor of the
+         *     other list, or a malformed one, gets `invalid_cursor`. Clients treat a
+         *     cursor as opaque: its format may change.
+         */
+        get: operations["list_followers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/social/followers/{account}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove one of your followers.
+         * @description The account in the path stops following the caller. Idempotent: 204
+         *     whether or not it followed. It may follow again: removing a follower
+         *     does not block it.
+         */
+        delete: operations["delete_follower"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/social/following": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The accounts you follow.
+         * @description Only the caller's own list: nobody can read whom another account
+         *     follows. The order: newest follow first. A follow that ends and begins
+         *     again counts as new. Nothing else decides the order: no ranking, no
+         *     suggestions.
+         *
+         *     Pages are read with `cursor`. A walk from the first page to the last
+         *     shows each account at most once, and it shows every follow that existed
+         *     when the walk began and still exists when the walk reaches its place.
+         *     A follow that begins after the first page was read is not in the walk.
+         *
+         *     A cursor is a position in the caller's own list of this kind. Any
+         *     well-formed cursor of this list is accepted, also one the caller made
+         *     up, and it leads only through the caller's own list. A cursor of the
+         *     other list, or a malformed one, gets `invalid_cursor`. Clients treat a
+         *     cursor as opaque: its format may change.
+         */
+        get: operations["list_following"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/social/following/{account}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Whether you follow an account.
+         * @description The answer says only whether the caller follows the account, never
+         *     whether the account follows anyone, or whether an account has the id.
+         */
+        get: operations["get_following"];
+        /**
+         * Follow an account.
+         * @description The caller follows the account in the path. Idempotent: 201 when the
+         *     follow began, 200 when the caller already followed it. Any well-formed
+         *     account id can be followed, whether or not an account has it: this
+         *     module cannot tell, and the answer is the same either way. A follow of
+         *     an id that no account has does nothing until an account has it.
+         *
+         *     An account follows at most 5,000 accounts. Following an account the
+         *     caller already follows succeeds at the limit too.
+         */
+        put: operations["put_following"];
+        post?: never;
+        /**
+         * Stop following an account.
+         * @description Idempotent: 204 whether or not the caller followed the account.
+         */
+        delete: operations["delete_following"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/social/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Your counts.
+         * @description How many accounts the caller follows and how many follow it. Only the
+         *     account itself can read its counts. They are exact.
+         */
+        get: operations["get_me"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -332,6 +479,14 @@ export interface components {
             recorded_at: number;
             /** @description The key id of the account's root key, 64 lowercase hex digits. */
             root_key_id: string;
+        };
+        /** @description One account in a list. */
+        AccountEntry: {
+            /**
+             * @description The account, 32 lowercase hex digits.
+             * @example 8f14e45fceea167a5a36dedd4bea2543
+             */
+            account: string;
         };
         /**
          * @description Every key that acts or acted for an account, as the hub recorded it.
@@ -361,6 +516,36 @@ export interface components {
              */
             root_key_recorded_at: number;
         };
+        /** @description One page of a list of accounts. */
+        AccountPage: {
+            /** @description The accounts of this page, newest follow first. */
+            accounts: components["schemas"]["AccountEntry"][];
+            /**
+             * @description The cursor of the next page, or null on the last page. Pass it as
+             *     `cursor` to read on. It is a position in this list of the caller,
+             *     so it leads only through the caller's own list, and the other list
+             *     refuses it. Treat it as opaque: its format may change.
+             */
+            next_cursor?: string | null;
+        };
+        /** @description The caller's own counts. Nobody else can read them. */
+        CountsView: {
+            /**
+             * Format: int64
+             * @description How many accounts follow the caller.
+             */
+            follower_count: number;
+            /**
+             * Format: int32
+             * @description How many accounts the caller follows.
+             */
+            following_count: number;
+            /**
+             * Format: int32
+             * @description How many accounts the caller may follow at most: 5,000.
+             */
+            following_limit: number;
+        };
         /** @description A device key of an account. */
         DeviceView: {
             /**
@@ -377,6 +562,16 @@ export interface components {
              */
             recorded_at: number;
             revocation?: components["schemas"]["RevocationView"] | null;
+        };
+        /** @description Whether the caller follows an account. */
+        FollowView: {
+            /**
+             * @description The account, 32 lowercase hex digits.
+             * @example 8f14e45fceea167a5a36dedd4bea2543
+             */
+            account: string;
+            /** @description Whether the caller follows it. */
+            following: boolean;
         };
         /** @description The body of a successful health check. */
         Health: {
@@ -1373,6 +1568,382 @@ export interface operations {
             };
             /** @description The database does not answer. */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_followers: {
+        parameters: {
+            query?: {
+                /** @description A position in the caller's own list, as the `next_cursor` of the page before gives it. Any well-formed cursor of this list is accepted. Without it, the first page. */
+                cursor?: string;
+                /** @description How many accounts a page holds at most: 1 to 100, by default 50. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of the accounts that follow the caller, newest follow first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountPage"];
+                };
+            };
+            /** @description `invalid_cursor`: the cursor is malformed, or it is a cursor of the other list. `invalid_limit`: the limit is not a whole number from 1 to 100. `malformed`: the query has another parameter, or one twice. Or the signature header does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. No route of this module takes one. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_follower: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The follower to remove, 32 lowercase hex digits. */
+                account: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The account does not follow the caller. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `malformed`: the account id is not 32 lowercase hex digits, or the request has a query. Or the signature header does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. No route of this module takes one. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_following: {
+        parameters: {
+            query?: {
+                /** @description A position in the caller's own list, as the `next_cursor` of the page before gives it. Any well-formed cursor of this list is accepted. Without it, the first page. */
+                cursor?: string;
+                /** @description How many accounts a page holds at most: 1 to 100, by default 50. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of the accounts the caller follows, newest follow first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountPage"];
+                };
+            };
+            /** @description `invalid_cursor`: the cursor is malformed, or it is a cursor of the other list. `invalid_limit`: the limit is not a whole number from 1 to 100. `malformed`: the query has another parameter, or one twice. Or the signature header does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. No route of this module takes one. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_following: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The account, 32 lowercase hex digits. */
+                account: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Whether the caller follows the account. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FollowView"];
+                };
+            };
+            /** @description `malformed`: the account id is not 32 lowercase hex digits, or the request has a query. Or the signature header does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. No route of this module takes one. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    put_following: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The account to follow, 32 lowercase hex digits. */
+                account: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller already followed the account. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FollowView"];
+                };
+            };
+            /** @description The caller follows the account now. */
+            201: {
+                headers: {
+                    /** @description The path of this follow. */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FollowView"];
+                };
+            };
+            /** @description `malformed`: the account id is not 32 lowercase hex digits, or the request has a query. Or the signature header does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `following_limit_reached`: the caller already follows 5,000 accounts. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. No route of this module takes one. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `cannot_follow_self`: the account is the caller's own. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_following: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The account to stop following, 32 lowercase hex digits. */
+                account: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller does not follow the account. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `malformed`: the account id is not 32 lowercase hex digits, or the request has a query. Or the signature header does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. No route of this module takes one. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_me: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's counts. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CountsView"];
+                };
+            };
+            /** @description `malformed`: the request has a query. Or the signature header does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. No route of this module takes one. */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };

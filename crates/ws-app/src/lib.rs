@@ -47,6 +47,7 @@ pub fn registry() -> Result<ModuleRegistry, ws_core::Error> {
     // new modules at the end and never reorder existing ones.
     registry.register(ws_identity::Identity::new())?;
     registry.register(ws_profiles::Profiles::new())?;
+    registry.register(ws_social::Social::new())?;
 
     Ok(registry)
 }
