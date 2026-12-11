@@ -576,12 +576,14 @@ The hub SHOULD issue grants valid for 15 minutes or less. The 3600-second limit 
 
 A provider keeps a grant record for each grant id it has reserved. A record is either reserved or completed, and holds the grant's expires at.
 
+A provider also keeps a grant clock. The grant clock is the larger of the system time and the largest grant clock value the provider has stored durably. Before the provider acts on a grant clock reading, it stores that reading durably. So the grant clock never goes back, whatever the system time does, in small steps or large ones, and across restarts. A provider that runs as several processes shares one grant clock, for example by keeping it in the database that holds the grant records.
+
 Before it accepts the first byte of an upload, a provider MUST, in this order:
 
 1. Verify the grant envelope by section 6.2, with the hub grant key from the directory, and the checks of section 10.2.
 2. If the transport states the length of the upload in advance, check that it equals the grant's size.
 3. If the provider holds the hub's delist list, check that the content id is not on it.
-4. Reserve the grant id. In one atomic step, the provider reads its clock, checks again that the grant has not expired by rule 3 of section 10.2, and creates a reserved record for the grant id if no record for it exists. If the grant has expired, or a record exists, reserved or completed, it refuses the upload. The expiry check, the check for a record and the creation MUST be one atomic decision, such as an insert under a unique key in a transaction that also compares the clock with expires at. So two uploads under one grant id can never both pass, and an upload that passed step 1 and then waited cannot reserve a grant id after its record was removed.
+4. Reserve the grant id. In one atomic step, the provider reads its grant clock, checks again that the grant has not expired by rule 3 of section 10.2, and creates a reserved record for the grant id if no record for it exists. If the grant has expired, or a record exists, reserved or completed, it refuses the upload. The expiry check, the check for a record and the creation MUST be one atomic decision, such as an insert under a unique key in a transaction that also reads the grant clock and compares it with expires at. So two uploads under one grant id can never both pass, and an upload that passed step 1 and then waited cannot reserve a grant id after its record was removed.
 
 While receiving, it MUST stop and discard the upload as soon as it has received more bytes than the grant's size. It MUST NOT serve the received bytes before they are verified.
 
@@ -600,7 +602,7 @@ A provider can crash between any two steps. On restart, before it accepts upload
 
 Because the record is completed before the object is servable, no grant id lets through a second upload, whatever the point of the crash. The cost: a crash after step 1 and before step 3 can lose one upload. The app got no success report, asks for a new grant and uploads again.
 
-A provider MUST keep each record until the grant's expires at plus 300 seconds have passed by its own clock. The only exception is a reserved record deleted after a failed upload or on restart, as above. Once that time has passed, step 4 refuses the grant as expired, so the record is no longer needed. This holds only while the clock that step 4 reads does not go back past the time at which a record was removed. A provider that cannot rule that out MUST keep records longer by the largest step back it allows.
+A provider MUST keep each record until its grant clock is at or after the grant's expires at plus 300 seconds. The only exception is a reserved record deleted after a failed upload or on restart, as above. Step 4 reads the same grant clock, and the grant clock never goes back. So once a record may be removed, every later step 4 refuses the grant as expired, and the record is no longer needed.
 
 Media type. The signed object entry in a manifest or derivation is the only authority for an object's media type, see section 11. What a provider serves with an object is a hint for other software and never decides how a viewer decodes it. A provider stores one media type per content id: the media type of the grant whose upload first made the object servable. A provider MUST NOT change the stored media type of an object it holds. A later grant for the same content id with another media type is handled like any other grant: the upload succeeds, the record is completed, and the object and its stored media type stay unchanged. So every provider follows the same rule, and no grant holder can change what viewers of another manifest receive.
 
@@ -657,7 +659,7 @@ Implementations MUST compute these bounds without overflow: a sum that would exc
 
 Clocks SHOULD be kept in sync, for example with NTP. Effects of a wrong clock:
 
-- A provider whose clock is behind accepts grants longer than intended. It still accepts each grant only once, because it keeps each grant record until expires at plus 300 seconds by its own clock. A grant only ever lets through bytes the hub approved, so the harm is small.
+- A provider whose clock is behind accepts grants longer than intended. It still accepts each grant only once, because it keeps each grant record until its grant clock reaches expires at plus 300 seconds, and that clock never goes back (section 10.3). A grant only ever lets through bytes the hub approved, so the harm is small.
 - A provider whose clock is ahead rejects valid grants. The app asks for a new grant and fails again until the clock is fixed.
 - A viewer whose clock is more than 300 seconds behind rejects new manifests and derivations until real time catches up. The app SHOULD warn the user when its clock differs much from the time in the hub's responses.
 - A viewer whose clock is ahead sees no effect: manifests and derivations do not expire.
