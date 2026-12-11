@@ -1,3 +1,5 @@
+export { Icon, type IconProps } from "./icons/Icon";
+export { ICON_LIST, type IconName } from "./icons/icon-list";
 export {
   type Direction,
   type Theme,
