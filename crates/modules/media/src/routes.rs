@@ -1,9 +1,8 @@
 //! The HTTP routes of the media module, mounted under `/media`.
 //!
-//! Every route is signed and acts for the account that signed. Reading a
-//! manifest answers only its creator: registrations remain private to the
-//! creator until every object passes the publish gate, including scanning,
-//! and the hub scans nothing yet.
+//! Every route is signed and acts for the account that signed. The hub
+//! authorizes reading a manifest only for the creating account. The
+//! request signature does not provide transport confidentiality.
 
 use axum::extract::rejection::PathRejection;
 use axum::extract::{DefaultBodyLimit, Path, State};
@@ -141,13 +140,21 @@ pub struct ObjectView {
     /// The role code.
     pub role: u8,
     /// Where to fetch the object. A viewer verifies the bytes against the
-    /// content id and size, wherever they come from.
+    /// content id and size, wherever they come from. Empty for an object
+    /// that is lost or unconfirmed.
     pub locations: Vec<LocationView>,
     /// Whether the hosted provider reported the object absent at the
-    /// latest renewal. A lost object has no location. Upload it again
-    /// under a new grant; the next renewal clears this once the provider
-    /// reports it present.
+    /// latest renewal: a confirmed loss. A lost object has no location.
+    /// After the creator uploads a missing object under a new grant,
+    /// renewal restores its location once the provider confirms that the
+    /// replacement bytes are available.
     pub lost: bool,
+    /// Whether the retention the hosted provider last acknowledged has
+    /// passed by the hub clock without a newer acknowledgement, such as
+    /// after renewals kept failing. The provider may have removed the
+    /// object, so it has no location, but no provider reported it absent.
+    /// A renewal that the provider acknowledges clears this.
+    pub unconfirmed: bool,
 }
 
 /// A manifest of the caller, with its receipt. The JSON receipt is for
@@ -281,10 +288,10 @@ fn receipt_view(manifest_id: &ContentId, receipt: &Receipt) -> ReceiptView {
         ),
         (
             status = 429,
-            description = "`rate_limited`: the account has as many uploads running as it may \
-                           have at once. With `Retry-After`.",
+            description = "`rate_limited`: the account is at its concurrent-upload limit or its unexpired-grant limit. The response includes `Retry-After`.",
             body = Problem,
             content_type = "application/problem+json",
+            headers(("Retry-After" = String, description = "Seconds to wait before asking again.")),
         ),
         (
             status = 503,
@@ -292,6 +299,7 @@ fn receipt_view(manifest_id: &ContentId, receipt: &Receipt) -> ReceiptView {
                            `unavailable`: the hosted provider is not ready, with `Retry-After`.",
             body = Problem,
             content_type = "application/problem+json",
+            headers(("Retry-After" = String, description = "With `unavailable`: seconds to wait before asking again.")),
         ),
     ),
 )]
@@ -339,21 +347,18 @@ async fn post_grant(
 /// 2. The manifest id in the path against the content id of the envelope:
 ///    `manifest_id_mismatch`.
 /// 3. The envelope layout.
-/// 4. The verification of section 8 of docs/protocol/storage.md with the
-///    hub's record of the signing key and the hub clock: `wrong_signer`,
-///    the envelope and payload errors, `wrong_signer` for a key of another
-///    account, `wrong_account`, `not_yet_valid`, `expired`, which includes
-///    the age of a story.
-/// 5. A manifest id the hub accepted before: 200 with the first receipt,
-///    or `manifest_deleted` for one that was deleted.
+/// 4. For a known manifest id, the hub verifies the signature and account against the recorded acceptance and returns the original receipt or `manifest_deleted`.
+/// 5. For a new manifest id, it verifies the signature, account and time bounds before continuing.
 /// 6. Every entry lists no location or only the hosted provider:
 ///    `unsupported_location`.
 /// 7. The publish gate: the hub fetches each object from the hosted
 ///    provider and verifies it (`objects_missing`, `size_mismatch`,
-///    `hash_mismatch`), then sends the provider a lease for all of them and
-///    checks its acknowledgement (`objects_missing`). The objects at fault
-///    are listed in `objects`.
-/// 8. The hub reads its clock for the receipt time and checks step 4 again
+///    `hash_mismatch`), then sends the provider a short gate lease and the
+///    full lease for all of them and checks each acknowledgement
+///    (`objects_missing`, or `storage_full` when the provider refuses a
+///    lease for the account's byte limit). The objects at fault are listed
+///    in `objects`.
+/// 8. The hub reads its clock for the receipt time and checks step 5 again
 ///    at it.
 ///
 /// The hub does not scan objects yet, which section 8 requires before it
@@ -403,8 +408,11 @@ async fn post_grant(
         (
             status = 409,
             description = "`objects_missing`: the hosted provider does not hold the objects in \
-                           `objects`; upload them again under new grants. `manifest_deleted`: \
-                           the manifest id was deleted and is never accepted again.",
+                           `objects`; upload them again under new grants. `storage_full`: the \
+                           hosted provider refused a lease because the account's holds would \
+                           pass its byte limit; delete media to free space. \
+                           `manifest_deleted`: the manifest id was deleted and is never \
+                           accepted again.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -431,6 +439,7 @@ async fn post_grant(
                            `unavailable`: the hosted provider is not ready, with `Retry-After`.",
             body = Problem,
             content_type = "application/problem+json",
+            headers(("Retry-After" = String, description = "With `unavailable`: seconds to wait before asking again.")),
         ),
     ),
 )]
@@ -484,11 +493,9 @@ async fn put_manifest(
 ///
 /// The exact manifest envelope, when the hub received it, and where its
 /// objects are. The request is signed by a device key of the manifest's
-/// account. Registrations remain private to the creator until every object
-/// passes the publish gate, including scanning. The hub scans nothing yet,
-/// so it shows a manifest to its creator only. A manifest of another
-/// account, a manifest id the hub never accepted, and one it no longer
-/// serves get the same 404. The hub serves a manifest while it is not
+/// account. The hub authorizes this endpoint only for the creating account. The request signature does not provide transport confidentiality.
+/// A manifest of another account, a manifest id the hub never accepted,
+/// and one it no longer serves get the same 404. The hub serves a manifest while it is not
 /// deleted, the signing key's revocation, if any, is recorded after the
 /// receipt time, and, for a story, the hub clock is before its expiry time.
 ///
@@ -497,8 +504,11 @@ async fn put_manifest(
 /// standing.
 ///
 /// An object that the hosted provider reported absent at a renewal has
-/// `lost` set and no location. The creator uploads it again under a new
-/// grant, and the next renewal finds it present again.
+/// `lost` set and no location. After the creator uploads a missing object
+/// under a new grant, renewal restores its location once the provider
+/// confirms that the replacement bytes are available. An object whose
+/// acknowledged retention has passed without a newer acknowledgement has
+/// `unconfirmed` set and no location.
 #[utoipa::path(
     get,
     path = "/manifests/{manifest_id}",
@@ -557,14 +567,15 @@ async fn get_manifest(
             "The hub serves no manifest of this account with this id.",
         )
     };
-    let served = store::read(state.pool(), directory(&state)?, &manifest_id)
-        .await?
-        .ok_or_else(not_found)?;
-    // Another account's manifest gets the answer of an unknown one, so a
-    // read tells nobody whether it exists.
-    if served.account != signed.caller().account() {
-        return Err(not_found());
-    }
+    // The first lookup is scoped to the caller's account, so foreign and unknown ids take the same lookup path.
+    let served = store::read(
+        state.pool(),
+        directory(&state)?,
+        &manifest_id,
+        &signed.caller().account(),
+    )
+    .await?
+    .ok_or_else(not_found)?;
     let objects = served
         .objects
         .iter()
@@ -574,10 +585,11 @@ async fn get_manifest(
             media_type: object.media_type,
             role: object.role,
             lost: object.lost,
+            unconfirmed: object.unconfirmed,
             // Every object is at the hosted provider, the one the lease
-            // named. A lost object has no location until it is found
-            // present again.
-            locations: (!object.lost && hosted.provider_id() == object.provider_id)
+            // named. A lost or unconfirmed object has no location until a
+            // renewal is acknowledged with it present.
+            locations: (object.available() && hosted.provider_id() == object.provider_id)
                 .then(|| LocationView {
                     provider_id: text::hex(object.provider_id.as_bytes()),
                     base_url: hosted.base_url().to_owned(),

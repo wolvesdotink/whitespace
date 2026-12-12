@@ -94,9 +94,10 @@ async fn two_copies_of_one_registration_register_it_once(pool: PgPool) {
     assert_eq!(second.body, first.body);
     assert_eq!(site.rows().await, 1);
     assert_eq!(site.events("media.manifest_registered").await, 1);
-    // The retry ran no gate: one lease only.
+    // The retry ran no gate: only the gate lease and the full lease of the
+    // first copy.
     let id = ContentId::of(&envelope);
-    assert_eq!(site.storage.leases_for(id).len(), 1);
+    assert_eq!(site.storage.leases_for(id).len(), 2);
 }
 
 #[sqlx::test(migrations = false)]
@@ -292,7 +293,8 @@ async fn an_object_lost_after_its_check_fails_the_lease_step(pool: PgPool) {
     assert_eq!(site.storage.state().fetches, 1);
 }
 
-/// A renewal holds the manifest id's shared lock and delivered its lease.
+/// A renewal holds the manifest id's exclusive lock and delivered its
+/// lease.
 /// A deletion waits for it, then deletes. The next pass renews nothing.
 #[sqlx::test(migrations = false)]
 async fn a_deletion_that_waits_for_a_renewal_ends_the_renewals(pool: PgPool) {
@@ -314,14 +316,14 @@ async fn a_deletion_that_waits_for_a_renewal_ends_the_renewals(pool: PgPool) {
     assert_eq!(join(renew).await.renewed, 1);
     join(delete).await.assert_status(StatusCode::NO_CONTENT);
     let manifest = ContentId::of(&envelope);
-    assert_eq!(site.storage.leases_for(manifest).len(), 2);
+    assert_eq!(site.storage.leases_for(manifest).len(), 3);
     assert_eq!(
         site.storage.retain_until(object_id),
         Some(START + TERM / 2 + TERM)
     );
     site.set_clock(START + TERM).await;
     assert_eq!(site.renew_all_due().await, store::RenewReport::default());
-    assert_eq!(site.storage.leases_for(manifest).len(), 2);
+    assert_eq!(site.storage.leases_for(manifest).len(), 3);
 }
 
 /// A deletion holds the manifest id's lock. A renewal that picked the
@@ -346,7 +348,7 @@ async fn a_renewal_that_waits_for_a_deletion_signs_no_lease(pool: PgPool) {
 
     join(delete).await.assert_status(StatusCode::NO_CONTENT);
     assert_eq!(join(renew).await, store::RenewReport::default());
-    assert_eq!(site.storage.leases_for(ContentId::of(&envelope)).len(), 1);
+    assert_eq!(site.storage.leases_for(ContentId::of(&envelope)).len(), 2);
 }
 
 fn site_env(gates: &std::sync::Arc<super::Gates>) -> Env {
@@ -380,10 +382,14 @@ async fn the_receipt_time_is_read_after_the_acknowledgement(pool: PgPool) {
         reply.assert_status(StatusCode::CREATED)["received_at"],
         START + 10
     );
-    // The lease carries the earlier reading it was signed at.
+    // Both leases carry the earlier reading they were signed at: the gate
+    // lease and then the full lease.
     assert_eq!(
         site.storage.leases_for(ContentId::of(&envelope)),
-        vec![(START, START + TERM)]
+        vec![
+            (START, START + store::GATE_LEASE_SECS),
+            (START, START + TERM)
+        ]
     );
     assert_eq!(site.lease(&id).await, Some((START, START + TERM, true)));
 }
@@ -413,4 +419,99 @@ async fn the_age_of_a_story_is_checked_at_the_receipt_time(pool: PgPool) {
     assert_eq!(site.storage.retain_until(object_id), Some(START + 3600));
     // The refusal stored the clock reading it acted on.
     assert_eq!(site.stored_clock().await, START + 300);
+}
+
+/// Two renewal passes at once for one due lease. The first holds the
+/// manifest's exclusive lock and delivered its lease; the second waits for
+/// the lock, then finds the lease renewed and not due. One lease only.
+#[sqlx::test(migrations = false)]
+async fn a_second_renewal_pass_waits_and_finds_the_lease_renewed(pool: PgPool) {
+    let (site, gates) = gated_site(pool).await;
+    let (quill, envelope, _) = one_manifest(&site).await;
+    let id = manifest_id(&envelope);
+    site.register(&quill, &envelope)
+        .await
+        .assert_status(StatusCode::CREATED);
+    let due = START + TERM - TERM / 2 - store::RENEW_MARGIN_SECS;
+    site.set_clock(due).await;
+
+    let gate = gates.arm(Point::RenewDelivered);
+    let first = spawn_renew(&site, site_env(&gates));
+    gate.reached().await;
+    let second = spawn_renew(&site, site_env(&gates));
+    site.wait_for_lock_waiters(1).await;
+    gate.release();
+
+    assert_eq!(join(first).await.renewed, 1);
+    assert_eq!(join(second).await, store::RenewReport::default());
+    assert_eq!(site.storage.leases_for(ContentId::of(&envelope)).len(), 3);
+    assert_eq!(
+        site.schedule(&id).await,
+        Some((due + TERM - TERM / 2 - store::RENEW_MARGIN_SECS, 0))
+    );
+}
+
+/// The same with a delivery that fails: the first attempt records its
+/// failure before it releases the lock, so the second finds the lease not
+/// due and delivers nothing. The backoff counts one failure.
+#[sqlx::test(migrations = false)]
+async fn a_failed_renewal_is_recorded_before_the_next_attempt_runs(pool: PgPool) {
+    let (site, gates) = gated_site(pool).await;
+    let (quill, envelope, _) = one_manifest(&site).await;
+    let id = manifest_id(&envelope);
+    site.register(&quill, &envelope)
+        .await
+        .assert_status(StatusCode::CREATED);
+    let due = START + TERM - TERM / 2 - store::RENEW_MARGIN_SECS;
+    site.set_clock(due).await;
+    site.storage.state().failing.push(ContentId::of(&envelope));
+
+    let gate = gates.arm(Point::RenewDelivered);
+    let first = spawn_renew(&site, site_env(&gates));
+    gate.reached().await;
+    let second = spawn_renew(&site, site_env(&gates));
+    site.wait_for_lock_waiters(1).await;
+    gate.release();
+
+    assert_eq!(join(first).await.failed, 1);
+    assert_eq!(join(second).await, store::RenewReport::default());
+    assert_eq!(
+        site.schedule(&id).await,
+        Some((due + store::RENEW_RETRY_MIN_SECS, 1))
+    );
+    // The stored lease is still the one the provider acknowledged.
+    assert_eq!(site.lease(&id).await, Some((START, START + TERM, true)));
+
+    site.storage.state().failing.clear();
+    site.set_clock(due + store::RENEW_RETRY_MIN_SECS).await;
+    assert_eq!(site.renew_all_due().await.renewed, 1);
+}
+
+/// A failure noted after its attempt ended applies only if no other
+/// attempt recorded an outcome in between.
+#[sqlx::test(migrations = false)]
+async fn a_late_failure_note_does_not_undo_a_later_renewal(pool: PgPool) {
+    let (site, _) = gated_site(pool).await;
+    let (quill, envelope, _) = one_manifest(&site).await;
+    let id = manifest_id(&envelope);
+    site.register(&quill, &envelope)
+        .await
+        .assert_status(StatusCode::CREATED);
+    let seen: i64 = sqlx::query_scalar("SELECT attempt FROM media.leases")
+        .fetch_one(&site.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let due = START + TERM - TERM / 2 - store::RENEW_MARGIN_SECS;
+    site.set_clock(due).await;
+    assert_eq!(site.renew_all_due().await.renewed, 1);
+    let renewed = site.schedule(&id).await;
+
+    let directory = site
+        .state
+        .key_directory()
+        .unwrap_or_else(|| panic!("no key directory"));
+    store::record_failure(&site.pool, directory, &ContentId::of(&envelope), seen)
+        .await
+        .unwrap_or_else(|err| panic!("{err:?}"));
+    assert_eq!(site.schedule(&id).await, renewed);
 }

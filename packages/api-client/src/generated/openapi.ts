@@ -244,11 +244,9 @@ export interface paths {
          * Read a media manifest of the caller.
          * @description The exact manifest envelope, when the hub received it, and where its
          *     objects are. The request is signed by a device key of the manifest's
-         *     account. Registrations remain private to the creator until every object
-         *     passes the publish gate, including scanning. The hub scans nothing yet,
-         *     so it shows a manifest to its creator only. A manifest of another
-         *     account, a manifest id the hub never accepted, and one it no longer
-         *     serves get the same 404. The hub serves a manifest while it is not
+         *     account. The hub authorizes this endpoint only for the creating account. The request signature does not provide transport confidentiality.
+         *     A manifest of another account, a manifest id the hub never accepted,
+         *     and one it no longer serves get the same 404. The hub serves a manifest while it is not
          *     deleted, the signing key's revocation, if any, is recorded after the
          *     receipt time, and, for a story, the hub clock is before its expiry time.
          *
@@ -257,8 +255,11 @@ export interface paths {
          *     standing.
          *
          *     An object that the hosted provider reported absent at a renewal has
-         *     `lost` set and no location. The creator uploads it again under a new
-         *     grant, and the next renewal finds it present again.
+         *     `lost` set and no location. After the creator uploads a missing object
+         *     under a new grant, renewal restores its location once the provider
+         *     confirms that the replacement bytes are available. An object whose
+         *     acknowledged retention has passed without a newer acknowledgement has
+         *     `unconfirmed` set and no location.
          */
         get: operations["get_manifest"];
         /**
@@ -272,21 +273,18 @@ export interface paths {
          *     2. The manifest id in the path against the content id of the envelope:
          *        `manifest_id_mismatch`.
          *     3. The envelope layout.
-         *     4. The verification of section 8 of docs/protocol/storage.md with the
-         *        hub's record of the signing key and the hub clock: `wrong_signer`,
-         *        the envelope and payload errors, `wrong_signer` for a key of another
-         *        account, `wrong_account`, `not_yet_valid`, `expired`, which includes
-         *        the age of a story.
-         *     5. A manifest id the hub accepted before: 200 with the first receipt,
-         *        or `manifest_deleted` for one that was deleted.
+         *     4. For a known manifest id, the hub verifies the signature and account against the recorded acceptance and returns the original receipt or `manifest_deleted`.
+         *     5. For a new manifest id, it verifies the signature, account and time bounds before continuing.
          *     6. Every entry lists no location or only the hosted provider:
          *        `unsupported_location`.
          *     7. The publish gate: the hub fetches each object from the hosted
          *        provider and verifies it (`objects_missing`, `size_mismatch`,
-         *        `hash_mismatch`), then sends the provider a lease for all of them and
-         *        checks its acknowledgement (`objects_missing`). The objects at fault
-         *        are listed in `objects`.
-         *     8. The hub reads its clock for the receipt time and checks step 4 again
+         *        `hash_mismatch`), then sends the provider a short gate lease and the
+         *        full lease for all of them and checks each acknowledgement
+         *        (`objects_missing`, or `storage_full` when the provider refuses a
+         *        lease for the account's byte limit). The objects at fault are listed
+         *        in `objects`.
+         *     8. The hub reads its clock for the receipt time and checks step 5 again
          *        at it.
          *
          *     The hub does not scan objects yet, which section 8 requires before it
@@ -1036,14 +1034,16 @@ export interface components {
             content_id: string;
             /**
              * @description Where to fetch the object. A viewer verifies the bytes against the
-             *     content id and size, wherever they come from.
+             *     content id and size, wherever they come from. Empty for an object
+             *     that is lost or unconfirmed.
              */
             locations: components["schemas"]["LocationView"][];
             /**
              * @description Whether the hosted provider reported the object absent at the
-             *     latest renewal. A lost object has no location. Upload it again
-             *     under a new grant; the next renewal clears this once the provider
-             *     reports it present.
+             *     latest renewal: a confirmed loss. A lost object has no location.
+             *     After the creator uploads a missing object under a new grant,
+             *     renewal restores its location once the provider confirms that the
+             *     replacement bytes are available.
              */
             lost: boolean;
             /**
@@ -1061,6 +1061,14 @@ export interface components {
              * @description The size in bytes.
              */
             size: number;
+            /**
+             * @description Whether the retention the hosted provider last acknowledged has
+             *     passed by the hub clock without a newer acknowledgement, such as
+             *     after renewals kept failing. The provider may have removed the
+             *     object, so it has no location, but no provider reported it absent.
+             *     A renewal that the provider acknowledges clears this.
+             */
+            unconfirmed: boolean;
         };
         /**
          * @description A profile as its own account sees it: the public profile and what only
@@ -1860,9 +1868,11 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `rate_limited`: the account has as many uploads running as it may have at once. With `Retry-After`. */
+            /** @description `rate_limited`: the account is at its concurrent-upload limit or its unexpired-grant limit. The response includes `Retry-After`. */
             429: {
                 headers: {
+                    /** @description Seconds to wait before asking again. */
+                    "Retry-After"?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -1872,6 +1882,8 @@ export interface operations {
             /** @description `hosted_storage_off`: the hub runs without hosted storage. `unavailable`: the hosted provider is not ready, with `Retry-After`. */
             503: {
                 headers: {
+                    /** @description With `unavailable`: seconds to wait before asking again. */
+                    "Retry-After"?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -2012,7 +2024,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `objects_missing`: the hosted provider does not hold the objects in `objects`; upload them again under new grants. `manifest_deleted`: the manifest id was deleted and is never accepted again. */
+            /** @description `objects_missing`: the hosted provider does not hold the objects in `objects`; upload them again under new grants. `storage_full`: the hosted provider refused a lease because the account's holds would pass its byte limit; delete media to free space. `manifest_deleted`: the manifest id was deleted and is never accepted again. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -2042,6 +2054,8 @@ export interface operations {
             /** @description `hosted_storage_off`: the hub runs without hosted storage. `unavailable`: the hosted provider is not ready, with `Retry-After`. */
             503: {
                 headers: {
+                    /** @description With `unavailable`: seconds to wait before asking again. */
+                    "Retry-After"?: string;
                     [name: string]: unknown;
                 };
                 content: {

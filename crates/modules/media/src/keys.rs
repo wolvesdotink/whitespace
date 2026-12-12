@@ -51,9 +51,28 @@ impl GrantKey {
         KeyId::of(self.key.verifying_key())
     }
 
+    /// The verifying key as an operator copies it into
+    /// `WS_HUB_RETIRED_GRANT_KEY` after a rotation: the encoded ML-DSA-65
+    /// verification key, tag byte first, in base64url without padding. It
+    /// is public.
+    pub fn verifying_key_text(&self) -> String {
+        text::base64(self.key.verifying_key().as_bytes())
+    }
+
     pub(crate) fn signing_key(&self) -> &SigningKey {
         &self.key
     }
+}
+
+/// Parses a hub grant verification key in the form of
+/// [`GrantKey::verifying_key_text`]: base64url without padding of an
+/// encoded ML-DSA-65 verification key. `None` for anything else, including
+/// a key of another parameter set.
+pub fn parse_grant_verifying_key(value: &str) -> Option<VerifyingKey> {
+    let bytes = text::parse_base64(value)?;
+    VerifyingKey::from_bytes(&bytes)
+        .ok()
+        .filter(|key| key.algorithm() == SignatureAlgorithm::MlDsa65)
 }
 
 impl Clone for GrantKey {
@@ -92,5 +111,21 @@ mod tests {
         ] {
             assert!(GrantKey::from_seed_hex(&bad).is_none(), "{bad}");
         }
+    }
+
+    #[test]
+    fn the_verifying_key_text_parses_back() {
+        let key = GrantKey::from_seed(&[0x0e; 32]);
+        let parsed = parse_grant_verifying_key(&key.verifying_key_text())
+            .unwrap_or_else(|| panic!("the text does not parse"));
+        assert_eq!(parsed.as_bytes(), key.verifying_key().as_bytes());
+        let mut text = key.verifying_key_text();
+        text.pop();
+        assert!(parse_grant_verifying_key(&text).is_none());
+        assert!(parse_grant_verifying_key("").is_none());
+        let other = SigningKey::from_random_seed(SignatureAlgorithm::MlDsa87, &[1; 32]);
+        assert!(
+            parse_grant_verifying_key(&text::base64(other.verifying_key().as_bytes())).is_none()
+        );
     }
 }

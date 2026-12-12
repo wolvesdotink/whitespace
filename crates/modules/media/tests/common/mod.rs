@@ -355,6 +355,8 @@ pub struct FakeState {
     pub fetches: u32,
     /// Manifests whose leases it fails to accept, as a storage failure.
     pub failing: Vec<ContentId>,
+    /// A refusal code it answers every valid lease with, changing nothing.
+    pub refusing: Option<&'static str>,
 }
 
 /// The stand-in hosted provider. It verifies each lease with the hub grant
@@ -466,6 +468,9 @@ impl HostedStorage for FakeStorage {
             let lease = verified.contents();
             if state.failing.contains(&lease.reference()) {
                 return Err(StorageFailure::Failed("a failing lease".to_owned()));
+            }
+            if let Some(code) = state.refusing {
+                return Ok(LeaseAnswer::Refused(code));
             }
             let until = lease.retain_until().map_or(u64::MAX, UnixTime::as_secs);
             let mut states = Vec::new();

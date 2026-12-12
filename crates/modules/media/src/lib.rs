@@ -6,8 +6,9 @@
 //! with it, signs a media manifest (section 8) that lists the objects, and
 //! registers the manifest with the hub. The hub runs the publish gate of
 //! section 8: it fetches and verifies every object, sends the provider a
-//! lease that keeps them, and accepts the manifest only once the
-//! provider's acknowledgement reports every object present. It records the
+//! short gate lease and then the lease that keeps them, and accepts the
+//! manifest only once the provider's acknowledgements report every object
+//! present. It records the
 //! receipt time from the hub clock and keeps the exact envelope.
 //!
 //! The module reads key standings and the hub clock through
@@ -24,13 +25,22 @@
 //! | `POST /media/grants` | yes | Signs an upload grant for the caller |
 //! | `PUT /media/manifests/{manifest_id}` | yes | Registers a manifest of the caller |
 //! | `GET /media/manifests/{manifest_id}` | yes | Reads a manifest of the caller, its receipt and its objects |
+//!
+//! The hub authorizes `GET /media/manifests/{manifest_id}` only for the
+//! creating account. The request signature does not provide transport
+//! confidentiality. An observer of the creator's own traffic can learn
+//! envelope and content ids before the gate passes, and the provider
+//! serves bytes to anyone who presents a content id: the gate governs what
+//! the hub shows, not what an on-path observer of the creator can learn.
 //! | `DELETE /media/manifests/{manifest_id}` | yes | Deletes a manifest of the caller |
 //!
 //! # Hosted storage off
 //!
 //! Without a [`HostedMedia`] in the app state, all four routes answer
 //! `hosted_storage_off` (503) for otherwise valid requests, and the renewal
-//! renews nothing.
+//! renews nothing. The background task periodically removes grants that
+//! have expired by the hub clock plus the allowed skew, including while
+//! hosted storage is disabled.
 //!
 //! # Times, locks and leases
 //!
@@ -40,8 +50,7 @@
 //! how leases keep and then release objects. In short: a story's lease
 //! ends at its expiry time and is never renewed; a manifest without an
 //! expiry time gets a lease of the configured term that [`renew_leases`]
-//! renews while the manifest is live, and a deleted manifest's objects
-//! leave hosted storage once their last lease ends.
+//! renews while the manifest is live. Deleting a manifest stops its renewals. The provider stops serving its objects after all leases and upload holds end, including clock skew, and removes the bytes through cleanup.
 //!
 //! # Not done yet
 //!
@@ -51,6 +60,10 @@
 //! - Providers other than the hosted one. An entry that lists another
 //!   provider is refused with `unsupported_location`.
 //! - Delisting, derivations and usage metering.
+//! - Application-layer confidentiality for unpublished media. Before the
+//!   gate passes, an observer of the creator's traffic can learn the
+//!   envelope and the content ids, and fetch the bytes by content id. This
+//!   needs an owner decision.
 //!
 //! # Answers
 //!
@@ -103,15 +116,15 @@ pub use hosted::{
     HostedStorage, LeaseAnswer, Limits, MAX_LEASE_TERM_SECS, MAX_MAX_UPLOADS, MIN_LEASE_TERM_SECS,
     ObjectCheck, ProviderStorage, SettingsError, StorageFailure, StorageFuture,
 };
-pub use keys::GrantKey;
+pub use keys::{GrantKey, parse_grant_verifying_key};
 pub use records::MediaRecords;
 pub use routes::{
     BODY_LIMIT_BYTES, GrantBody, GrantView, LocationView, ManifestView, NO_STORE, NewManifest,
     ObjectView, ReceiptView,
 };
 pub use store::{
-    GRANT_UPLOAD_RATE, MAX_OPEN_GRANTS, MIN_GRANT_LIFETIME_SECS, RENEW_BATCH, RENEW_MARGIN_SECS,
-    RENEW_RETRY_MAX_SECS, RENEW_RETRY_MIN_SECS, RenewReport, grant_lifetime,
+    GATE_LEASE_SECS, GRANT_UPLOAD_RATE, MAX_OPEN_GRANTS, MIN_GRANT_LIFETIME_SECS, RENEW_BATCH,
+    RENEW_MARGIN_SECS, RENEW_RETRY_MAX_SECS, RENEW_RETRY_MIN_SECS, RenewReport, grant_lifetime,
 };
 
 /// How often the binary should call [`renew_leases`]: every ten minutes.
@@ -174,10 +187,10 @@ impl std::error::Error for RenewError {}
 
 /// Renews the leases that are due, see the store's module docs, and
 /// removes the rows of expired grants. The binary calls it every
-/// [`RENEW_INTERVAL_SECS`]. Several processes may call it at once: two
-/// renewals of one lease both deliver a lease, which the provider applies
-/// as the later of the two, and the stored lease is the later one. Renews
-/// nothing while hosted storage is off.
+/// [`RENEW_INTERVAL_SECS`], also while hosted storage is off. Several
+/// processes may call it at once. Renewal attempts for a manifest run one at a time, and each attempt records its acknowledgement or failure before another attempt starts.
+/// Renews nothing while hosted storage is off, and still removes expired
+/// grants then.
 ///
 /// # Errors
 ///

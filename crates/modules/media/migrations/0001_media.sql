@@ -78,7 +78,10 @@ CREATE TABLE manifest_objects (
 );
 CREATE INDEX manifest_objects_by_content ON manifest_objects (content_id);
 
--- The latest lease of each manifest at the hosted provider. A manifest
+-- The latest acknowledged lease of each manifest at the hosted provider.
+-- retain_until is the retention the provider last acknowledged, so a read
+-- names no location once it has passed without a newer acknowledgement.
+-- A manifest
 -- has at most 64 objects, so one lease lists them all (a lease may list
 -- 2048). renew is true while the hub renews the lease: for a manifest
 -- without an expiry time that is not deleted and whose signing key was
@@ -98,6 +101,10 @@ CREATE TABLE leases (
     -- retain_until, so failing leases never hold back the others.
     next_attempt_at bigint NOT NULL CHECK (next_attempt_at >= 0),
     -- Failed or incomplete attempts since the last complete renewal.
-    failures integer NOT NULL DEFAULT 0 CHECK (failures >= 0)
+    failures integer NOT NULL DEFAULT 0 CHECK (failures >= 0),
+    -- Counts the renewal attempts that recorded an outcome. A failure
+    -- noted after its attempt ended applies only if no other attempt
+    -- recorded an outcome since.
+    attempt bigint NOT NULL DEFAULT 0 CHECK (attempt >= 0)
 );
 CREATE INDEX leases_due ON leases (next_attempt_at, manifest_id) WHERE renew;

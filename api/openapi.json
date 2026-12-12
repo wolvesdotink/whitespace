@@ -624,7 +624,15 @@
             }
           },
           "429": {
-            "description": "`rate_limited`: the account has as many uploads running as it may have at once. With `Retry-After`.",
+            "description": "`rate_limited`: the account is at its concurrent-upload limit or its unexpired-grant limit. The response includes `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before asking again."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -635,6 +643,14 @@
           },
           "503": {
             "description": "`hosted_storage_off`: the hub runs without hosted storage. `unavailable`: the hosted provider is not ready, with `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "With `unavailable`: seconds to wait before asking again."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -657,7 +673,7 @@
           "media"
         ],
         "summary": "Read a media manifest of the caller.",
-        "description": "The exact manifest envelope, when the hub received it, and where its\nobjects are. The request is signed by a device key of the manifest's\naccount. Registrations remain private to the creator until every object\npasses the publish gate, including scanning. The hub scans nothing yet,\nso it shows a manifest to its creator only. A manifest of another\naccount, a manifest id the hub never accepted, and one it no longer\nserves get the same 404. The hub serves a manifest while it is not\ndeleted, the signing key's revocation, if any, is recorded after the\nreceipt time, and, for a story, the hub clock is before its expiry time.\n\nThe JSON receipt is for creator workflow. A viewer must obtain a\nhub-signed or directory-signed receipt before checking the signer's\nstanding.\n\nAn object that the hosted provider reported absent at a renewal has\n`lost` set and no location. The creator uploads it again under a new\ngrant, and the next renewal finds it present again.",
+        "description": "The exact manifest envelope, when the hub received it, and where its\nobjects are. The request is signed by a device key of the manifest's\naccount. The hub authorizes this endpoint only for the creating account. The request signature does not provide transport confidentiality.\nA manifest of another account, a manifest id the hub never accepted,\nand one it no longer serves get the same 404. The hub serves a manifest while it is not\ndeleted, the signing key's revocation, if any, is recorded after the\nreceipt time, and, for a story, the hub clock is before its expiry time.\n\nThe JSON receipt is for creator workflow. A viewer must obtain a\nhub-signed or directory-signed receipt before checking the signer's\nstanding.\n\nAn object that the hosted provider reported absent at a renewal has\n`lost` set and no location. After the creator uploads a missing object\nunder a new grant, renewal restores its location once the provider\nconfirms that the replacement bytes are available. An object whose\nacknowledged retention has passed without a newer acknowledgement has\n`unconfirmed` set and no location.",
         "operationId": "get_manifest",
         "parameters": [
           {
@@ -743,7 +759,7 @@
           "media"
         ],
         "summary": "Register a media manifest.",
-        "description": "The body carries the manifest envelope the creator's device key signed.\nThe request must be signed by a device key of the manifest's account\nand binds the manifest id in its path. The hub runs, in this order, and\nthe first check that fails decides the answer:\n\n1. The path, the query (none) and the body.\n2. The manifest id in the path against the content id of the envelope:\n   `manifest_id_mismatch`.\n3. The envelope layout.\n4. The verification of section 8 of docs/protocol/storage.md with the\n   hub's record of the signing key and the hub clock: `wrong_signer`,\n   the envelope and payload errors, `wrong_signer` for a key of another\n   account, `wrong_account`, `not_yet_valid`, `expired`, which includes\n   the age of a story.\n5. A manifest id the hub accepted before: 200 with the first receipt,\n   or `manifest_deleted` for one that was deleted.\n6. Every entry lists no location or only the hosted provider:\n   `unsupported_location`.\n7. The publish gate: the hub fetches each object from the hosted\n   provider and verifies it (`objects_missing`, `size_mismatch`,\n   `hash_mismatch`), then sends the provider a lease for all of them and\n   checks its acknowledgement (`objects_missing`). The objects at fault\n   are listed in `objects`.\n8. The hub reads its clock for the receipt time and checks step 4 again\n   at it.\n\nThe hub does not scan objects yet, which section 8 requires before it\npublishes a manifest. See the module README.",
+        "description": "The body carries the manifest envelope the creator's device key signed.\nThe request must be signed by a device key of the manifest's account\nand binds the manifest id in its path. The hub runs, in this order, and\nthe first check that fails decides the answer:\n\n1. The path, the query (none) and the body.\n2. The manifest id in the path against the content id of the envelope:\n   `manifest_id_mismatch`.\n3. The envelope layout.\n4. For a known manifest id, the hub verifies the signature and account against the recorded acceptance and returns the original receipt or `manifest_deleted`.\n5. For a new manifest id, it verifies the signature, account and time bounds before continuing.\n6. Every entry lists no location or only the hosted provider:\n   `unsupported_location`.\n7. The publish gate: the hub fetches each object from the hosted\n   provider and verifies it (`objects_missing`, `size_mismatch`,\n   `hash_mismatch`), then sends the provider a short gate lease and the\n   full lease for all of them and checks each acknowledgement\n   (`objects_missing`, or `storage_full` when the provider refuses a\n   lease for the account's byte limit). The objects at fault are listed\n   in `objects`.\n8. The hub reads its clock for the receipt time and checks step 5 again\n   at it.\n\nThe hub does not scan objects yet, which section 8 requires before it\npublishes a manifest. See the module README.",
         "operationId": "put_manifest",
         "parameters": [
           {
@@ -827,7 +843,7 @@
             }
           },
           "409": {
-            "description": "`objects_missing`: the hosted provider does not hold the objects in `objects`; upload them again under new grants. `manifest_deleted`: the manifest id was deleted and is never accepted again.",
+            "description": "`objects_missing`: the hosted provider does not hold the objects in `objects`; upload them again under new grants. `storage_full`: the hosted provider refused a lease because the account's holds would pass its byte limit; delete media to free space. `manifest_deleted`: the manifest id was deleted and is never accepted again.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -858,6 +874,14 @@
           },
           "503": {
             "description": "`hosted_storage_off`: the hub runs without hosted storage. `unavailable`: the hosted provider is not ready, with `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "With `unavailable`: seconds to wait before asking again."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2754,7 +2778,8 @@
           "media_type",
           "role",
           "locations",
-          "lost"
+          "lost",
+          "unconfirmed"
         ],
         "properties": {
           "content_id": {
@@ -2766,11 +2791,11 @@
             "items": {
               "$ref": "#/components/schemas/LocationView"
             },
-            "description": "Where to fetch the object. A viewer verifies the bytes against the\ncontent id and size, wherever they come from."
+            "description": "Where to fetch the object. A viewer verifies the bytes against the\ncontent id and size, wherever they come from. Empty for an object\nthat is lost or unconfirmed."
           },
           "lost": {
             "type": "boolean",
-            "description": "Whether the hosted provider reported the object absent at the\nlatest renewal. A lost object has no location. Upload it again\nunder a new grant; the next renewal clears this once the provider\nreports it present."
+            "description": "Whether the hosted provider reported the object absent at the\nlatest renewal: a confirmed loss. A lost object has no location.\nAfter the creator uploads a missing object under a new grant,\nrenewal restores its location once the provider confirms that the\nreplacement bytes are available."
           },
           "media_type": {
             "type": "integer",
@@ -2789,6 +2814,10 @@
             "format": "int64",
             "description": "The size in bytes.",
             "minimum": 0
+          },
+          "unconfirmed": {
+            "type": "boolean",
+            "description": "Whether the retention the hosted provider last acknowledged has\npassed by the hub clock without a newer acknowledgement, such as\nafter renewals kept failing. The provider may have removed the\nobject, so it has no location, but no provider reported it absent.\nA renewal that the provider acknowledges clears this."
           }
         }
       },

@@ -13,9 +13,9 @@ use crate::store;
 /// [`with_manifest_records`](ws_core::AppState::with_manifest_records).
 ///
 /// [`lock_manifest`](ManifestRecords::lock_manifest) takes the advisory
-/// lock of the manifest id shared: a registration and a deletion take it
-/// exclusively, a renewal shared. The store's module docs give the order
-/// of every lock.
+/// lock of the manifest id shared: a registration, a deletion and a
+/// renewal take it exclusively. The store's module docs give the order of
+/// every lock.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct MediaRecords;
 

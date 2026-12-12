@@ -337,8 +337,8 @@ async fn a_registered_manifest_is_served_with_its_receipt_and_locations(pool: Pg
     assert_eq!(
         view["objects"],
         json!([
-            {"content_id": ContentId::of(&a).to_text(), "size": 4000, "media_type": 1, "role": 1, "locations": location, "lost": false},
-            {"content_id": ContentId::of(&b).to_text(), "size": 100, "media_type": 1, "role": 1, "locations": location, "lost": false},
+            {"content_id": ContentId::of(&a).to_text(), "size": 4000, "media_type": 1, "role": 1, "locations": location, "lost": false, "unconfirmed": false},
+            {"content_id": ContentId::of(&b).to_text(), "size": 100, "media_type": 1, "role": 1, "locations": location, "lost": false, "unconfirmed": false},
         ])
     );
 }

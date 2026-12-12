@@ -616,3 +616,119 @@ async fn expired_grants_are_reclaimed_and_open_ones_stay_usable(pool: PgPool) {
     assert_eq!(world.site.renew().await.grants_reclaimed, 1);
     assert_eq!(world.grant_rows().await, 0);
 }
+
+/// The bytes the provider serves for `id`.
+async fn bytes_of(provider: &TestProvider, id: ContentId) -> Vec<u8> {
+    let mut download = provider
+        .open(id, None)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let mut out = Vec::new();
+    while let Some(chunk) = download
+        .next_chunk()
+        .await
+        .unwrap_or_else(|err| panic!("{err}"))
+    {
+        out.extend_from_slice(&chunk);
+    }
+    out
+}
+
+/// A manifest of two objects whose provider loses the file of one. The
+/// renewal finds it absent, so the hub marks it lost and names no location
+/// for it, while the other keeps its location. After the creator uploads a
+/// missing object under a new grant, renewal restores its location once
+/// the provider confirms that the replacement bytes are available.
+#[sqlx::test(migrations = false)]
+async fn a_missing_file_is_repaired_by_a_new_upload(pool: PgPool) {
+    let world = World::new(pool).await;
+    let quill = world.site.creator(account(1), 1).await;
+    let first = object(1, 2500);
+    let second = object(2, 1800);
+    let first_id = world.upload(&quill, &first).await;
+    let first_file = std::fs::read_dir(world.dir.0.join("objects"))
+        .unwrap_or_else(|err| panic!("{err}"))
+        .map(|entry| entry.unwrap_or_else(|err| panic!("{err}")).path())
+        .next()
+        .unwrap_or_else(|| panic!("no file"));
+    let second_id = world.upload(&quill, &second).await;
+    let envelope = quill.manifest(&[&first, &second]);
+    let manifest = manifest_id(&envelope);
+    world
+        .site
+        .register(&quill, &envelope)
+        .await
+        .assert_status(StatusCode::CREATED);
+
+    // The file of the first object goes missing.
+    std::fs::remove_file(&first_file).unwrap_or_else(|err| panic!("{err}"));
+    let due = START + TERM - TERM / 2 - ws_media::RENEW_MARGIN_SECS;
+    world.set_clock(due).await;
+    let report = world.site.renew().await;
+    assert_eq!((report.renewed, report.incomplete), (0, 1));
+    assert_eq!(world.site.lost(&manifest).await, vec![first_id]);
+    let view = world.site.read(&manifest).await;
+    let objects = &view.assert_status(StatusCode::OK)["objects"];
+    assert_eq!(objects[0]["lost"], true);
+    assert_eq!(objects[0]["locations"], serde_json::json!([]));
+    assert_eq!(objects[1]["lost"], false);
+    assert_eq!(objects[1]["locations"][0]["base_url"], BASE_URL);
+    assert!(!world.served(first_id).await);
+
+    // The creator uploads it again under a new grant. The provider
+    // attaches the replacement, and the next renewal confirms it.
+    world.upload(&quill, &first).await;
+    world.set_clock(due + ws_media::RENEW_RETRY_MIN_SECS).await;
+    let report = world.site.renew().await;
+    assert_eq!((report.renewed, report.incomplete), (1, 0));
+    assert!(world.site.lost(&manifest).await.is_empty());
+    let view = world.site.read(&manifest).await;
+    let objects = &view.assert_status(StatusCode::OK)["objects"];
+    for object_view in objects.as_array().unwrap_or_else(|| panic!("no objects")) {
+        assert_eq!(object_view["lost"], false);
+        assert_eq!(object_view["unconfirmed"], false);
+        assert_eq!(object_view["locations"][0]["base_url"], BASE_URL);
+    }
+    assert_eq!(bytes_of(&world.provider, first_id).await, first);
+    assert_eq!(bytes_of(&world.provider, second_id).await, second);
+}
+
+/// The provider admits a new account hold only if it fits within the
+/// account's byte limit. A manifest whose lease would charge the account
+/// for another account's object over its limit gets `storage_full`, and
+/// the account is charged nothing more.
+#[sqlx::test(migrations = false)]
+async fn a_lease_over_the_byte_limit_refuses_the_registration(pool: PgPool) {
+    let world = World::with_limits(
+        pool,
+        Limits {
+            max_stored_bytes: 3000,
+            ..WORLD_LIMITS
+        },
+    )
+    .await;
+    let quill = world.site.creator(account(1), 1).await;
+    let wren = world.site.creator(account(2), 2).await;
+    let own = object(1, 2500);
+    world.upload(&quill, &own).await;
+    let foreign = object(2, 2500);
+    world.upload(&wren, &foreign).await;
+
+    let envelope = quill.manifest(&[&foreign]);
+    world
+        .site
+        .register(&quill, &envelope)
+        .await
+        .assert_refused(StatusCode::CONFLICT, "storage_full");
+    assert_eq!(world.site.rows().await, 0);
+    assert_eq!(world.usage(quill.account).await.stored_bytes, 2500);
+
+    // A manifest of its own object fits: the upload hold charges it once.
+    let envelope = quill.manifest(&[&own]);
+    world
+        .site
+        .register(&quill, &envelope)
+        .await
+        .assert_status(StatusCode::CREATED);
+    assert_eq!(world.usage(quill.account).await.stored_bytes, 2500);
+}
