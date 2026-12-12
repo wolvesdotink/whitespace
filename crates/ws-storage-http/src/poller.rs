@@ -353,9 +353,12 @@ mod tests {
     use super::*;
 
     /// A status read that tells the test it started and never ends, as a
-    /// database read held past the request timeout.
-    #[tokio::test]
+    /// database read held past the request timeout. Time is paused, so the
+    /// deadline passes only when the test moves the clock, after the read
+    /// started.
+    #[tokio::test(start_paused = true)]
     async fn a_held_status_read_leaves_the_fetch_deadline_running() {
+        const DEADLINE: Duration = Duration::from_secs(10);
         let reads = AtomicUsize::new(0);
         let (started, mut read_started) = tokio::sync::mpsc::unbounded_channel();
         let read_status = || {
@@ -365,22 +368,28 @@ mod tests {
         };
         // A fetch that never answers, and the alert due at once, so the
         // watch reads the status before the deadline.
-        let fetched = tokio::time::timeout(
-            Duration::from_secs(30),
-            fetch_watching(
-                std::future::pending(),
-                Duration::from_millis(100),
-                Duration::ZERO,
-                read_status,
-                |_| false,
-            ),
-        )
-        .await
-        .expect("the fetch outlived its deadline while a status read was held");
+        let mut fetching = std::pin::pin!(fetch_watching(
+            std::future::pending(),
+            DEADLINE,
+            Duration::ZERO,
+            read_status,
+            |_| false,
+        ));
+        let start = tokio::time::Instant::now();
+        tokio::select! {
+            fetched = &mut fetching => panic!("the fetch ended before the read started: {fetched:?}"),
+            _ = read_started.recv() => {}
+        }
+        assert!(start.elapsed() < DEADLINE);
+        tokio::time::advance(DEADLINE).await;
+        // A fetch the held read kept past its deadline would end only at
+        // this outer limit, which the paused clock reaches by itself.
+        let fetched = tokio::time::timeout(DEADLINE * 6, fetching)
+            .await
+            .expect("the fetch outlived its deadline while a status read was held");
         assert_eq!(fetched, Err(FetchError::Transport("timed out".to_owned())));
-        // The status read had started and was still held when the
+        // The one status read had started and was still held when the
         // deadline ended the fetch.
-        assert!(read_started.try_recv().is_ok());
         assert_eq!(reads.load(Ordering::SeqCst), 1);
     }
 
