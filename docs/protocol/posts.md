@@ -195,7 +195,7 @@ Why its own type and not part of the manifest:
 
 - A post without media has no manifest.
 - The manifest is a storage structure that the hub, providers and leases already handle, and storage protocol version 1 is fixed. A post field inside the manifest would change what every storage verifier reads.
-- A viewer that asks for a post refuses every other type with `wrong_structure_type`, so a manifest never passes as a post, and the reverse.
+- A viewer checks the post signer before checking the structure type, in the order of section 11, and accepts only type 32 as a post. So a manifest never passes as a post, and the reverse.
 
 Rejected alternatives: the hub signs the post on the creator's behalf, which would let the hub write posts; a JSON body without a signature, which the plan rules out ("Creators sign their posts and media manifests").
 
@@ -591,7 +591,7 @@ A viewer that verifies a post, in this order:
 8. The account of the post differs from the record's account: `wrong_account`.
 9. The record names another manifest than the post, names one for a post without media, or names none for a post with media: `publication_mismatch`.
 10. Created at more than 300 seconds after the verifier's current time: `not_yet_valid`.
-11. For a post with media, verifies the manifest and performs the checks of section 10.3.
+11. Checks whether a manifest envelope is required and whether one was supplied, then verifies any required manifest in the order of section 10.3.
 
 At step 3, hash the raw post bytes before parsing their envelope. After the id matches, parse its envelope by storage section 6.2 before step 4. At step 11, compare the raw manifest bytes' content id before parsing that envelope by storage section 6.2.
 
@@ -695,7 +695,7 @@ Viewers already hold the hub media key and check it for every derivation (storag
 
 Rotation and revocation. After a rotation of the hub media key, records signed by the old key stay valid unless the key is revoked, as derivations do (storage section 12). A record carries no time of its own signature, so a viewer cannot tell a record signed before a revocation from one a thief signed after it. A viewer therefore refuses every record signed by a revoked hub media key, with `wrong_signer` (section 11, step 1), and the hub signs a new record with its current key for every post it still serves, with the same post id, account and times.
 
-A retired media key remains able to authenticate newly forged records until viewers learn its revocation. A viewer that observes two otherwise valid records with conflicting times for the same post id MUST withhold the post. A viewer that has seen only one record cannot detect the conflict. Two records conflict when they name the same post id and differ in the account, a receipt time, the publication time or the manifest. Re-signing never changes any of them, so a conflict shows a dishonest or compromised hub, or a stolen media key.
+A retired media key remains able to authenticate newly forged records until viewers learn its revocation. A viewer that has two publication records that each pass step 1 of section 11 and conflict under the definition below MUST withhold the post. A viewer that has seen only one record cannot detect the conflict. Two records conflict when they name the same post id and differ in the account, a receipt time, the publication time or the manifest. Re-signing never changes any of them, so a conflict shows a dishonest or compromised hub, or a stolen media key.
 
 Rejected alternatives:
 
@@ -818,7 +818,7 @@ Unknown values inside version 1:
 - Unknown optional extensions, of the post or a block: keep them, ignore them.
 - Unknown critical extensions of the post: refuse the post with `unknown_critical_extension`. A later revision uses one only for a change that an older viewer must not miss, such as an edit that replaces another post (section 5.2). Every other addition comes as a block type, a block extension or an optional extension, so older viewers keep showing posts.
 - Unknown media types of an original: the viewer skips the object and shows the fallback card for the block (section 10.2).
-- Unknown structure types: a verifier asks only for the type it expects, so a story or any later structure fails as a post with `wrong_structure_type`, and a post fails as a publication record the same way.
+- Unknown structure types: a verifier asks only for the type it expects. An envelope of another structure type fails with `wrong_structure_type` if verification reaches the structure-type check in section 11.
 - Unknown critical extensions of a publication record: refuse the record, and so the post, with `unknown_critical_extension`. Optional ones are kept and ignored.
 
 What each kind of change needs:

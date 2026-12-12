@@ -557,10 +557,13 @@ impl Signed<Post> {
     /// 4 to 11 of section 11 of the specification, after the check of
     /// step 3 that the record names this post id.
     ///
-    /// The caller has verified `publication` with the hub media key and
-    /// checked it against the post id or account it asked the hub for
-    /// (steps 1 and 2, [`SignedPublication::verify`] and
-    /// [`VerifiedPublication::check_requested`]). A viewer that starts
+    /// For this verification, the caller must have completed steps 1 and 2
+    /// for `publication` using the current directory answers and `now`
+    /// ([`SignedPublication::verify`] and
+    /// [`VerifiedPublication::check_requested`]). If either check needs
+    /// refreshing, for example because the record was verified earlier
+    /// and cached, the caller reruns it before calling this method. A
+    /// viewer that starts
     /// from the bytes it received calls [`PublishedPost::verify_bytes`]
     /// instead, which also compares the post's content id with the record
     /// before it parses the post envelope.
