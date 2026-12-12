@@ -1,13 +1,25 @@
 //! Media manifests and posts that the posts tests and vectors share.
 
-use ws_crypto::SigningKey;
+use ws_crypto::{SignatureAlgorithm, SigningKey};
 use ws_protocol::{
     AccountId, ContentId, Manifest, MediaType, ObjectEntry, ObjectRole, SignedManifest, UnixTime,
     VerifiedManifest,
     post::{AspectRatio, Block, ImageBlock, Post, TextBlock},
 };
 
-use super::{account, key, now, other_account, pattern, photo, photo_preview, provider_id};
+use super::{
+    TestKey, account, key, now, other_account, pattern, photo, photo_preview, provider_id,
+};
+
+/// Keys that only the posts tests and vectors use, so that the storage
+/// vectors, which list every key of [`KEYS`](super::KEYS), stay as they
+/// are. "second-device" is a second device key of "account", for a post
+/// and a manifest signed by different keys of one account.
+pub const POST_KEYS: [TestKey; 1] = [TestKey {
+    name: "second-device",
+    algorithm: SignatureAlgorithm::MlDsa65,
+    seed: [0x14; 32],
+}];
 
 /// A second photo, for posts with two images.
 pub fn second_photo() -> Vec<u8> {
@@ -52,7 +64,7 @@ pub fn manifest_named(name: &str) -> Manifest {
     let at = now();
     let one = |account: AccountId, entry: ObjectEntry| Manifest::new(account, at, vec![entry]);
     match name {
-        "photo" => one(account(), original(&photo(), MediaType::Jpeg)),
+        "photo" | "photo-second-device" => one(account(), original(&photo(), MediaType::Jpeg)),
         "two-photos" => Manifest::new(
             account(),
             at,
@@ -75,8 +87,9 @@ pub fn manifest_named(name: &str) -> Manifest {
 }
 
 /// The names of [`manifest_named`], in the order of the vector file.
-pub const MANIFESTS: [&str; 6] = [
+pub const MANIFESTS: [&str; 7] = [
     "photo",
+    "photo-second-device",
     "two-photos",
     "story",
     "other-account",
@@ -85,11 +98,13 @@ pub const MANIFESTS: [&str; 6] = [
 ];
 
 /// The key that signs the manifest `name`: a device key of the account
-/// the manifest names, "other-creator" for "other-account" and "creator"
-/// for every other one.
+/// the manifest names, "other-creator" for "other-account",
+/// "second-device" for "photo-second-device", the same contents as
+/// "photo", and "creator" for every other one.
 pub fn manifest_signer(name: &str) -> &'static str {
     match name {
         "other-account" => "other-creator",
+        "photo-second-device" => "second-device",
         _ => "creator",
     }
 }

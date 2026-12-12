@@ -23,19 +23,24 @@
 //! signed by the hub media key. It names the post id and states when the
 //! hub first received the post and its manifest, which decides whether a
 //! post signed by a revoked key counts, and when it published the post.
-//! A viewer shows a post only with a verified record, through
-//! [`SignedPost::verify_published`].
+//! A viewer shows a post only with a verified record. It verifies the
+//! bytes it received, record, post and manifest, with
+//! [`PublishedPost::verify_bytes`], which follows section 11 of the
+//! specification step by step. The typed calls underneath it,
+//! [`SignedPublication::verify`], [`SignedPost::verify_published`] and
+//! [`SignedPost::verify`], remain available.
+//!
+//! The key directory's answers reach every call as one
+//! [`DirectoryAnswers`], kept by key id, so each key has one answer and a
+//! key without one is refused.
 //!
 //! ```
 //! use ws_crypto::{SignatureAlgorithm, SigningKey};
 //! use ws_protocol::post::{
-//!     AspectRatio, Block, DeviceKeyStanding, ImageBlock, ManifestInput, Post, Publication,
-//!     Receipts, SignedPost, SignedPublication, TextBlock,
+//!     AspectRatio, Block, DirectoryAnswers, ImageBlock, KeyStatus, Post, Publication,
+//!     PublishedPost, Receipts, SignedPost, TextBlock,
 //! };
-//! use ws_protocol::{
-//!     AccountId, ContentId, Manifest, MediaType, ObjectEntry, ObjectRole, SignedManifest,
-//!     UnixTime,
-//! };
+//! use ws_protocol::{AccountId, ContentId, Manifest, MediaType, ObjectEntry, ObjectRole, UnixTime};
 //!
 //! let device_key = SigningKey::generate(SignatureAlgorithm::MlDsa65)?;
 //! let hub_media_key = SigningKey::generate(SignatureAlgorithm::MlDsa65)?;
@@ -58,23 +63,31 @@
 //! ];
 //! let post = Post::new(account, now, Some(manifest.content_id()), blocks)?.sign(&device_key)?;
 //!
+//! // What the key directory answered, fresh and authenticated, about
+//! // each key: one answer per key.
+//! let directory = DirectoryAnswers::new()
+//!     .with_device_key(device_key.verifying_key(), account, KeyStatus::Active)
+//!     .with_hub_media_key(hub_media_key.verifying_key(), KeyStatus::Active);
+//!
 //! // The hub verifies both when it receives them, checks its publish
 //! // rules, publishes, and signs the publication record.
-//! let standing = DeviceKeyStanding::new(device_key.verifying_key(), account, None);
 //! let receipts = Receipts::new(now, Some((manifest.content_id(), now)));
-//! let media = ManifestInput::new(&manifest, standing);
-//! let (verified, verified_manifest) = post.verify(&standing, &account, &receipts, Some(&media), now)?;
+//! let (verified, verified_manifest) = SignedPost::from_bytes(post.as_bytes())?
+//!     .verify(&directory, &account, &receipts, Some(manifest.as_bytes()), now)?;
 //! verified.contents().check_publishable(verified_manifest.as_ref().map(|m| m.contents()))?;
 //! let record = Publication::new(verified.id(), account, receipts, now)?.sign(&hub_media_key)?;
 //!
-//! // A viewer verifies the record, then the post and its manifest.
-//! let record = SignedPublication::from_bytes(record.as_bytes())?
-//!     .verify(hub_media_key.verifying_key(), now)?;
-//! record.check_requested(None, Some(&account))?;
-//! let manifest = SignedManifest::from_bytes(manifest.as_bytes())?;
-//! let media = ManifestInput::new(&manifest, standing);
-//! let shown = SignedPost::from_bytes(post.as_bytes())?
-//!     .verify_published(&record, &standing, Some(&media), now)?;
+//! // A viewer verifies the record, the post and its manifest from the
+//! // bytes it received.
+//! let shown = PublishedPost::verify_bytes(
+//!     record.as_bytes(),
+//!     post.as_bytes(),
+//!     Some(manifest.as_bytes()),
+//!     &directory,
+//!     None,
+//!     Some(&account),
+//!     now,
+//! )?;
 //! assert_eq!(shown.post().contents().blocks().len(), 2);
 //! assert_eq!(shown.publication().contents().published_at(), now);
 //! # Ok::<(), Box<dyn std::error::Error>>(())
@@ -95,12 +108,14 @@
 //! The caller supplies what needs the key directory, the network or
 //! state:
 //!
-//! - the hub media key, current or earlier and not revoked, for the
-//!   publication record;
-//! - a [`DeviceKeyStanding`] for the signer key id of the post envelope
-//!   and one for the manifest envelope: the key, the account it acts for
-//!   and when the hub recorded its revocation, from a directory answer
-//!   that is within the directory's freshness bound;
+//! - the [`DirectoryAnswers`]: for the hub media key that signed the
+//!   record, the post's signer key and the manifest's signer key, what
+//!   the directory says (the key, the account a device key acts for, and
+//!   when the hub recorded its revocation, if it did). Each answer MUST
+//!   be signature-authenticated key standing within the directory's
+//!   freshness bound for that key, also when the hub supplies the answer
+//!   directly. A key without such an answer is left out, and the post is
+//!   then refused at the step that looks the key up;
 //! - the manifest envelope the post names, fetched from the hub;
 //! - the post id or account it asked the hub for;
 //! - a current time from its [`TimeFloor`](crate::TimeFloor).
@@ -114,9 +129,9 @@
 //!
 //! What callers must still do:
 //!
-//! - Refuse a post when they have no record for it, or when their
-//!   knowledge of revocations is older than the directory's freshness
-//!   bound.
+//! - Refuse a post when they have no record for it.
+//! - Withhold a post when they hold two verified records for its post id
+//!   that conflict ([`VerifiedPublication::conflicts_with`]).
 //! - Show only the originals that image blocks name, apply the display
 //!   and delisting rules of the storage protocol, and verify each
 //!   derivation against [`PublishedPost::manifest`].
@@ -126,6 +141,7 @@
 //!   its account asked to publish in a signed request.
 
 mod block;
+mod directory;
 mod payload;
 mod publication;
 mod publish;
@@ -135,10 +151,8 @@ pub use block::{
     AspectRatio, Block, IMAGE_BLOCK, ImageBlock, TEXT_BLOCK, TextBlock, UnsupportedBlock,
     VIDEO_BLOCK,
 };
-pub use payload::{
-    DeviceKeyStanding, LanguageTag, ManifestInput, POST_VERSION, Post, PublishedPost, SignedPost,
-    VerifiedPost,
-};
+pub use directory::{DeviceKeyStanding, DirectoryAnswers, KeyStatus};
+pub use payload::{LanguageTag, POST_VERSION, Post, PublishedPost, SignedPost, VerifiedPost};
 pub use publication::{
     PUBLICATION_VERSION, Publication, Receipts, SignedPublication, VerifiedPublication,
 };

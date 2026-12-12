@@ -315,13 +315,28 @@ pub(crate) fn open<T: Structure + Codec>(
     signed: &Signed<T>,
     key: &VerifyingKey,
 ) -> Result<T, Error> {
+    open_with(signed, Ok(key))
+}
+
+/// Like [`open`], for a verifier that looked the expected key up by the
+/// envelope's signer key id. `key` is the error of that lookup when it
+/// found no usable key, such as [`Error::WrongSigner`] for a key the
+/// directory does not list or lists as revoked. The error counts at the
+/// signer check, after the structure type and the parameter set of the
+/// signature, as for a key id that does not match.
+pub(crate) fn open_with<T: Structure + Codec>(
+    signed: &Signed<T>,
+    key: Result<&VerifyingKey, Error>,
+) -> Result<T, Error> {
     if signed.structure_type_code() != T::STRUCTURE_TYPE.code() {
         return Err(Error::WrongStructureType);
     }
     let algorithm = T::STRUCTURE_TYPE.signature_algorithm();
-    if key.algorithm() != algorithm || signed.signature.algorithm() != algorithm {
+    let key_algorithm_wrong = key.as_ref().is_ok_and(|k| k.algorithm() != algorithm);
+    if key_algorithm_wrong || signed.signature.algorithm() != algorithm {
         return Err(Error::UnsupportedAlgorithm);
     }
+    let key = key?;
     if signed.signer_key_id() != KeyId::of(key) {
         return Err(Error::WrongSigner);
     }

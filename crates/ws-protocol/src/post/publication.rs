@@ -1,7 +1,7 @@
 //! The publication record: the hub's signed statement that it published
 //! a post, and when it received it.
 
-use ws_crypto::{SigningKey, VerifyingKey};
+use ws_crypto::SigningKey;
 
 use crate::{
     AccountId, ContentId, Error, UnixTime,
@@ -9,6 +9,7 @@ use crate::{
     envelope::{self, Codec, Signed, Structure, StructureType, Verified, private::Sealed},
     ids::check_not_future,
     object::{Extension, normalize_extensions, read_extensions, write_extensions},
+    post::DirectoryAnswers,
 };
 
 /// The publication record payload version this crate reads and writes.
@@ -241,18 +242,26 @@ impl Structure for Publication {
 }
 
 impl Signed<Publication> {
-    /// Verifies the envelope against the hub media key `hub_media_key`,
-    /// parses the record and checks its publication time.
+    /// Verifies the envelope with the hub media key its signer key id
+    /// names in `directory`, parses the record and checks its publication
+    /// time. Step 1 of section 11 of the specification.
     ///
-    /// The caller takes `hub_media_key` from the key directory: the
-    /// current hub media key, or an earlier one that is not revoked.
     /// `now` comes from the caller's [`TimeFloor`](crate::TimeFloor).
+    ///
+    /// # What the caller must have checked
+    ///
+    /// The answer in `directory` for the hub media key is
+    /// signature-authenticated key standing within the directory's
+    /// freshness bound for that key, also when the hub supplied the answer
+    /// directly. Without such an answer the caller leaves the key out, and
+    /// the record fails with [`Error::WrongSigner`].
     ///
     /// # Errors
     ///
     /// In this order: the envelope errors ([`Error::WrongStructureType`],
-    /// [`Error::UnsupportedAlgorithm`], [`Error::WrongSigner`],
-    /// [`Error::BadSignature`]), the payload errors
+    /// [`Error::UnsupportedAlgorithm`], [`Error::WrongSigner`] if
+    /// `directory` lists no hub media key for the signer key id or lists
+    /// that key as revoked, [`Error::BadSignature`]), the payload errors
     /// ([`Error::UnknownVersion`], [`Error::UnsupportedAlgorithm`],
     /// [`Error::Malformed`], [`Error::OverLimit`],
     /// [`Error::UnknownCriticalExtension`]), then [`Error::NotYetValid`]
@@ -260,10 +269,11 @@ impl Signed<Publication> {
     /// `now`.
     pub fn verify(
         &self,
-        hub_media_key: &VerifyingKey,
+        directory: &DirectoryAnswers<'_>,
         now: UnixTime,
     ) -> Result<VerifiedPublication, Error> {
-        let record = envelope::open(self, hub_media_key)?;
+        let key = directory.hub_media_key(&self.signer_key_id());
+        let record = envelope::open_with(self, key)?;
         check_not_future(record.published_at, now)?;
         Ok(Verified::new(self.clone(), record))
     }
@@ -291,6 +301,24 @@ impl Verified<Publication> {
             return Err(Error::WrongAccount);
         }
         Ok(())
+    }
+
+    /// Whether this record and `other` conflict: both name the same post
+    /// id, and they differ in the account, a receipt time, the publication
+    /// time or the manifest they bind. Section 12.5 of the specification.
+    ///
+    /// Re-signing a record keeps all of these, so two verified records
+    /// that conflict show a dishonest or compromised hub, or a stolen hub
+    /// media key. A viewer that holds both withholds the post. Records of
+    /// different posts never conflict, and neither do two records that
+    /// differ only in their extensions or signatures.
+    pub fn conflicts_with(&self, other: &VerifiedPublication) -> bool {
+        let (a, b) = (self.contents(), other.contents());
+        a.post == b.post
+            && (a.account != b.account
+                || a.received_at != b.received_at
+                || a.published_at != b.published_at
+                || a.manifest != b.manifest)
     }
 }
 

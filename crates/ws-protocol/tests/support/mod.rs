@@ -69,6 +69,7 @@ pub const KEYS: [TestKey; 7] = [
 pub fn key(name: &str) -> SigningKey {
     let k = KEYS
         .iter()
+        .chain(&posts::POST_KEYS)
         .find(|k| k.name == name)
         .expect("known key name");
     SigningKey::from_random_seed(k.algorithm, &k.seed)

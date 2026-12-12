@@ -13,9 +13,9 @@ use ws_crypto::SigningKey;
 use ws_protocol::{
     AccountId, ContentId, Error, Extension, StructureType, UnixTime,
     post::{
-        AspectRatio, Block, DeviceKeyStanding, ImageBlock, LanguageTag, Post, Publication,
-        Receipts, SignedPost, SignedPublication, TextBlock, UnsupportedBlock, VerifiedPost,
-        is_refused_code_point,
+        AspectRatio, Block, DirectoryAnswers, ImageBlock, KeyStatus, LanguageTag, Post,
+        Publication, Receipts, SignedPost, SignedPublication, TextBlock, UnsupportedBlock,
+        VerifiedPost, is_refused_code_point,
     },
 };
 
@@ -130,9 +130,13 @@ fn post() -> impl Strategy<Value = Post> {
 /// revoked, with receipts at `now` that name no manifest and no manifest
 /// given. Only a post without media can verify this way.
 fn check(bytes: &[u8], account: &AccountId, now: UnixTime) -> Result<VerifiedPost, Error> {
-    let signer = DeviceKeyStanding::new(creator().verifying_key(), *account, None);
+    let directory = DirectoryAnswers::new().with_device_key(
+        creator().verifying_key(),
+        *account,
+        KeyStatus::Active,
+    );
     SignedPost::from_bytes(bytes)?
-        .verify(&signer, account, &Receipts::new(now, None), None, now)
+        .verify(&directory, account, &Receipts::new(now, None), None, now)
         .map(|(post, _)| post)
 }
 
@@ -246,8 +250,10 @@ fn publication() -> impl Strategy<Value = Publication> {
 }
 
 fn open_record(bytes: &[u8]) -> Result<Publication, Error> {
+    let directory =
+        DirectoryAnswers::new().with_hub_media_key(hub_media().verifying_key(), KeyStatus::Active);
     SignedPublication::from_bytes(bytes)?
-        .verify(hub_media().verifying_key(), UnixTime::from_secs(u64::MAX))
+        .verify(&directory, UnixTime::from_secs(u64::MAX))
         .map(|v| v.contents().clone())
 }
 
@@ -298,7 +304,9 @@ proptest! {
         received in any::<u64>(), revoked in prop::option::of(any::<u64>()),
     ) {
         let key = creator();
-        let standing = DeviceKeyStanding::new(key.verifying_key(), account(), revoked.map(UnixTime::from_secs));
+        let status = revoked.map_or(KeyStatus::Active, |r| KeyStatus::RevokedAt(UnixTime::from_secs(r)));
+        let directory = DirectoryAnswers::new().with_device_key(key.verifying_key(), account(), status);
+        let standing = directory.device_key(&ws_protocol::KeyId::of(key.verifying_key())).unwrap();
         let counts = standing.check_received(UnixTime::from_secs(received)).is_ok();
         prop_assert_eq!(counts, revoked.is_none_or(|r| received < r));
     }

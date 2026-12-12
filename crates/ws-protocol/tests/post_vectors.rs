@@ -23,10 +23,10 @@ use support::posts::*;
 use support::*;
 use ws_crypto::ContentHash;
 use ws_protocol::{
-    AccountId, ContentId, Error, Extension, KeyId, SignedManifest, StructureType, UnixTime,
+    AccountId, ContentId, Error, Extension, KeyId, StructureType, UnixTime,
     post::{
-        Block, DeviceKeyStanding, ManifestInput, Publication, PublishCode, Receipts, SignedPost,
-        SignedPublication,
+        Block, DirectoryAnswers, KeyStatus, Publication, PublishCode, PublishedPost, Receipts,
+        SignedPost,
     },
 };
 
@@ -34,25 +34,30 @@ const VECTOR_FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/vectors/po
 const REGENERATE: &str =
     "WS_PROTOCOL_WRITE_VECTORS=1 cargo test -p ws-protocol --test post_vectors";
 
-/// The keys of the storage vectors that this file uses.
-const KEY_NAMES: [&str; 5] = [
+/// The keys this file uses: keys of the storage vectors, and
+/// "second-device", a second device key of account that only the posts
+/// tests use.
+const KEY_NAMES: [&str; 6] = [
     "creator",
+    "second-device",
     "other-creator",
     "creator-ml-dsa-87",
     "hub-media",
     "hub-grant",
 ];
 
-/// The manifests of the file: those of the shared support, and one whose
-/// signature is broken.
-const MANIFEST_NAMES: [&str; 7] = [
+/// The manifests of the file: those of the shared support, one whose
+/// signature is broken, and one that is one byte short.
+const MANIFEST_NAMES: [&str; 9] = [
     "photo",
+    "photo-second-device",
     "two-photos",
     "story",
     "other-account",
     "video",
     "future-image",
     "bad-signature",
+    "truncated",
 ];
 
 const CAPTION: &[u8] = b"Morning light on the lake.";
@@ -104,22 +109,113 @@ fn block_json(block: &Block) -> Value {
 }
 
 /// The manifest envelopes of the file, by name. "bad-signature" is the
-/// manifest photo with the last byte of its signature changed.
+/// manifest photo with the last byte of its signature changed, and
+/// "truncated" the manifest photo without its last byte, so that its
+/// envelope does not parse.
 fn manifest_bytes(name: &str) -> Vec<u8> {
-    if name == "bad-signature" {
-        let mut bytes = manifest_bytes("photo");
-        *bytes.last_mut().unwrap() ^= 1;
-        return bytes;
+    match name {
+        "bad-signature" => {
+            let mut bytes = manifest_bytes("photo");
+            *bytes.last_mut().unwrap() ^= 1;
+            bytes
+        }
+        "truncated" => {
+            let mut bytes = manifest_bytes("photo");
+            bytes.pop();
+            bytes
+        }
+        _ => signed_manifest(name).as_bytes().to_vec(),
     }
-    signed_manifest(name).as_bytes().to_vec()
 }
 
 /// The key that signed the manifest `name`.
 fn manifest_key(name: &str) -> &'static str {
     match name {
-        "bad-signature" => "creator",
+        "bad-signature" | "truncated" => "creator",
         other => manifest_signer(other),
     }
+}
+
+/// One answer of the key directory: a device key and the account it acts
+/// for, or a hub media key when `account` is `None`, and when the hub
+/// recorded its revocation.
+#[derive(Clone, Copy)]
+struct Answer<'a> {
+    key: &'a str,
+    account: Option<&'a str>,
+    revoked_at: Option<u64>,
+}
+
+impl Answer<'static> {
+    /// The device key `key`, for the account it acts for, not revoked.
+    fn device(key: &'static str) -> Self {
+        Self {
+            key,
+            account: Some(key_account_name(key)),
+            revoked_at: None,
+        }
+    }
+
+    /// The key "hub-media", not revoked.
+    fn hub_media() -> Self {
+        Self {
+            key: "hub-media",
+            account: None,
+            revoked_at: None,
+        }
+    }
+}
+
+impl<'a> Answer<'a> {
+    fn json(&self) -> Value {
+        json!({
+            "key": self.key,
+            "role": if self.account.is_some() { "device" } else { "hub-media" },
+            "account": self.account,
+            "revoked_at": self.revoked_at,
+        })
+    }
+
+    fn from_json(value: &'a Value) -> Self {
+        let role = value["role"].as_str().unwrap();
+        let account = value["account"].as_str();
+        assert_eq!(account.is_some(), role == "device", "{value}");
+        Self {
+            key: value["key"].as_str().unwrap(),
+            account,
+            revoked_at: value["revoked_at"].as_u64(),
+        }
+    }
+}
+
+/// Adds `key` to `answers` unless it already has an answer: one answer
+/// per key.
+fn add_answer(answers: &mut Vec<Answer<'static>>, answer: Answer<'static>) {
+    if answers.iter().all(|a| a.key != answer.key) {
+        answers.push(answer);
+    }
+}
+
+/// Runs `f` with the directory that holds `answers`.
+fn with_directory<R>(answers: &[Answer<'_>], f: impl FnOnce(&DirectoryAnswers<'_>) -> R) -> R {
+    let keys: Vec<_> = answers.iter().map(|a| support::key(a.key)).collect();
+    let mut seen = std::collections::BTreeSet::new();
+    let directory = answers
+        .iter()
+        .zip(&keys)
+        .fold(DirectoryAnswers::new(), |d, (a, k)| {
+            assert!(seen.insert(a.key), "two answers for the key {}", a.key);
+            let status = a.revoked_at.map_or(KeyStatus::Active, |at| {
+                KeyStatus::RevokedAt(UnixTime::from_secs(at))
+            });
+            match a.account {
+                Some(account) => {
+                    d.with_device_key(k.verifying_key(), account_named(account), status)
+                }
+                None => d.with_hub_media_key(k.verifying_key(), status),
+            }
+        });
+    f(&directory)
 }
 
 /// The manifest id of the manifest `name`, computed with BLAKE3 from
@@ -146,12 +242,10 @@ struct Outcome {
 }
 
 /// What a case of `posts` gives the verifier beyond the envelope: the
-/// expected signer, the account the directory lists it for, the expected
-/// account, the manifest envelope, the receipt times and the current time.
-/// No key is revoked.
+/// directory's answers, the expected account, the manifest envelope, the
+/// receipt times and the current time. No key is revoked.
 struct PostInput<'a> {
-    key: &'a str,
-    key_account: &'a str,
+    directory: Vec<Answer<'a>>,
     account: &'a str,
     manifest: Option<&'a str>,
     received_manifest: Option<&'a str>,
@@ -173,32 +267,17 @@ impl PostInput<'_> {
 
 fn outcome(envelope: &[u8], input: &PostInput<'_>) -> Outcome {
     let now = UnixTime::from_secs(input.now);
-    let key = support::key(input.key);
-    let signer =
-        DeviceKeyStanding::new(key.verifying_key(), account_named(input.key_account), None);
-    let manifest_envelope = input
-        .manifest
-        .map(|name| SignedManifest::from_bytes(&manifest_bytes(name)).unwrap());
-    let manifest_signer_key = support::key(input.manifest.map_or("creator", manifest_key));
-    let media = manifest_envelope.as_ref().map(|m| {
-        let name = manifest_key(input.manifest.unwrap());
-        ManifestInput::new(
-            m,
-            DeviceKeyStanding::new(
-                manifest_signer_key.verifying_key(),
-                account_named(key_account_name(name)),
-                None,
-            ),
-        )
-    });
-    let result = SignedPost::from_bytes(envelope).and_then(|s| {
-        s.verify(
-            &signer,
-            &account_named(input.account),
-            &input.receipts(),
-            media.as_ref(),
-            now,
-        )
+    let manifest = input.manifest.map(manifest_bytes);
+    let result = with_directory(&input.directory, |directory| {
+        SignedPost::from_bytes(envelope).and_then(|s| {
+            s.verify(
+                directory,
+                &account_named(input.account),
+                &input.receipts(),
+                manifest.as_deref(),
+                now,
+            )
+        })
     });
     match result {
         Err(e) => Outcome {
@@ -428,10 +507,23 @@ impl Case {
         self
     }
 
+    /// The directory's answers: the key the case names, and the signer of
+    /// the manifest given, each for its own account and not revoked.
+    fn directory(&self) -> Vec<Answer<'static>> {
+        let mut answers = vec![Answer {
+            key: self.key,
+            account: Some(self.key_account),
+            revoked_at: None,
+        }];
+        if let Some(name) = self.manifest {
+            add_answer(&mut answers, Answer::device(manifest_key(name)));
+        }
+        answers
+    }
+
     fn input(&self) -> PostInput<'static> {
         PostInput {
-            key: self.key,
-            key_account: self.key_account,
+            directory: self.directory(),
             account: self.account,
             manifest: self.manifest,
             received_manifest: self.received_manifest,
@@ -665,7 +757,7 @@ fn post_cases() -> Vec<Case> {
         .key("creator-ml-dsa-87"),
         Case::new(
             "post-wrong-signer",
-            "Signed by other-creator, verified with creator.",
+            "Signed by other-creator, which the directory does not list: the directory answers only for creator.",
             t().sign("other-creator"),
             None,
             E(WrongSigner),
@@ -1035,6 +1127,47 @@ fn post_cases() -> Vec<Case> {
             E(NotYetValid),
         ),
         Case::new(
+            "post-manifest-truncated",
+            "A post that names the manifest truncated, whose envelope is one byte short and does not parse.",
+            P::new(vec![image_block(&photo(), b"")])
+                .manifest("truncated")
+                .sign("creator"),
+            Some("truncated"),
+            E(Malformed),
+        ),
+        Case::new(
+            "post-in-future-manifest-truncated",
+            "Created 301 seconds after now, and names the manifest truncated: the time of the post is checked before the manifest envelope is parsed.",
+            with(
+                P::new(vec![image_block(&photo(), b"")]).manifest("truncated"),
+                &|p| p.created_at = NOW + 301,
+            ),
+            Some("truncated"),
+            E(NotYetValid),
+        ),
+        Case::new(
+            "post-photo-second-device-manifest",
+            "The photo and caption of post-photo, signed by creator, with the manifest photo-second-device, which second-device, another device key of account, signed.",
+            {
+                let mut p = hand_photo_post();
+                p.manifest = (1, manifest_id("photo-second-device").to_vec());
+                p.sign("creator")
+            },
+            Some("photo-second-device"),
+            ok,
+        ),
+        Case::new(
+            "post-truncated",
+            "The envelope of post-text without its last byte.",
+            {
+                let mut bytes = t().sign("creator");
+                bytes.pop();
+                bytes
+            },
+            None,
+            E(Malformed),
+        ),
+        Case::new(
             "post-story-manifest",
             "A post that names the manifest story, which expires.",
             P::new(vec![image_block(&photo(), b"")])
@@ -1170,8 +1303,7 @@ fn text_outcome(text: &[u8]) -> (Value, Value) {
     let o = outcome(
         &envelope,
         &PostInput {
-            key: "creator",
-            key_account: "account",
+            directory: vec![Answer::device("creator")],
             account: "account",
             manifest: None,
             received_manifest: None,
@@ -1224,8 +1356,7 @@ fn generate() -> String {
             "name": case.name,
             "description": case.description,
             "envelope": hex(&case.envelope),
-            "key": case.key,
-            "key_account": case.key_account,
+            "directory": case.directory().iter().map(Answer::json).collect::<Vec<_>>(),
             "account": case.account,
             "manifest": case.manifest,
             "receipts": {
@@ -1256,7 +1387,11 @@ fn generate() -> String {
     let keys: serde_json::Map<String, Value> = KEY_NAMES
         .iter()
         .map(|name| {
-            let k = KEYS.iter().find(|k| k.name == *name).unwrap();
+            let k = KEYS
+                .iter()
+                .chain(&POST_KEYS)
+                .find(|k| k.name == *name)
+                .unwrap();
             let signing = support::key(name);
             let vk = signing.verifying_key();
             let algorithm = if vk.algorithm() == ws_crypto::SignatureAlgorithm::MlDsa65 {
@@ -1367,70 +1502,45 @@ impl Rec {
     }
 
     fn sign(&self, signer: &str) -> Vec<u8> {
-        EnvelopeSpec::new(
-            StructureType::Publication,
-            self.encode(),
-            &support::key(signer),
-        )
-        .build()
+        sign_record_payload(self.encode(), signer)
     }
 }
 
-/// What a viewer has beyond the record: the post case it belongs to, the
-/// hub key it verifies the record with, the revocation times of the two
-/// signers, and what it asked the hub for.
+/// Signs `payload` as a record, whatever its bytes.
+fn sign_record_payload(payload: Vec<u8>, signer: &str) -> Vec<u8> {
+    EnvelopeSpec::new(StructureType::Publication, payload, &support::key(signer)).build()
+}
+
+/// What a viewer has beyond the record: the post envelope and the
+/// manifest it names, the directory's answers, and what it asked for.
 struct PubInput<'a> {
-    hub_key: &'a str,
     post: &'a [u8],
-    key: &'a str,
-    key_account: &'a str,
     manifest: Option<&'a str>,
-    revoked_at: Option<u64>,
-    manifest_revoked_at: Option<u64>,
+    directory: Vec<Answer<'a>>,
     requested_post: Option<ContentId>,
     requested_account: Option<&'a str>,
     now: u64,
 }
 
-/// Runs steps 1 to 11 of section 11 and returns the record's fields.
+/// Runs steps 1 to 11 of section 11 on the bytes and returns the record's
+/// fields.
 fn publication_outcome(record: &[u8], input: &PubInput<'_>) -> Result<Value, Error> {
     let now = UnixTime::from_secs(input.now);
-    let hub = support::key(input.hub_key);
-    let verified = SignedPublication::from_bytes(record)?.verify(hub.verifying_key(), now)?;
-    verified.check_requested(
-        input.requested_post.as_ref(),
-        input.requested_account.map(account_named).as_ref(),
-    )?;
-    let key = support::key(input.key);
-    let signer = DeviceKeyStanding::new(
-        key.verifying_key(),
-        account_named(input.key_account),
-        input.revoked_at.map(UnixTime::from_secs),
-    );
-    let envelope = input
-        .manifest
-        .map(|name| SignedManifest::from_bytes(&manifest_bytes(name)).unwrap());
-    let manifest_signer_name = input.manifest.map_or("creator", manifest_key);
-    let manifest_signer_key = support::key(manifest_signer_name);
-    let media = envelope.as_ref().map(|m| {
-        ManifestInput::new(
-            m,
-            DeviceKeyStanding::new(
-                manifest_signer_key.verifying_key(),
-                account_named(key_account_name(manifest_signer_name)),
-                input.manifest_revoked_at.map(UnixTime::from_secs),
-            ),
+    let manifest = input.manifest.map(manifest_bytes);
+    let shown = with_directory(&input.directory, |directory| {
+        PublishedPost::verify_bytes(
+            record,
+            input.post,
+            manifest.as_deref(),
+            directory,
+            input.requested_post.as_ref(),
+            input.requested_account.map(account_named).as_ref(),
+            now,
         )
-    });
-    let shown = SignedPost::from_bytes(input.post)?.verify_published(
-        &verified,
-        &signer,
-        media.as_ref(),
-        now,
-    )?;
+    })?;
     let r = shown.publication().contents();
     Ok(json!({
-        "id": verified.content_id().to_text(),
+        "id": shown.publication().content_id().to_text(),
         "contents": {
             "post": r.post().to_text(),
             "account": hex(r.account().as_bytes()),
@@ -1447,12 +1557,12 @@ struct PubCase {
     name: &'static str,
     description: &'static str,
     record: Vec<u8>,
-    hub_key: &'static str,
-    /// The name of the case of `posts` whose envelope, key and manifest
-    /// the record goes with.
+    /// The name of the case of `posts` whose envelope and manifest the
+    /// record goes with.
     post: &'static str,
-    revoked_at: Option<u64>,
-    manifest_revoked_at: Option<u64>,
+    /// When the hub recorded the revocation of a key, by key name. Each
+    /// key has one answer, whatever it signed.
+    revoked: Vec<(&'static str, u64)>,
     /// The name of the case of `posts` whose post id the viewer asked for.
     requested_post: Option<&'static str>,
     requested_account: Option<&'static str>,
@@ -1471,26 +1581,36 @@ impl PubCase {
             name,
             description,
             record,
-            hub_key: "hub-media",
             post,
-            revoked_at: None,
-            manifest_revoked_at: None,
+            revoked: Vec::new(),
             requested_post: None,
             requested_account: None,
             intended,
         }
     }
 
+    /// The directory's answers: the key "hub-media", and the answers of
+    /// the post case, with the revocations of this case.
+    fn directory(&self, posts: &[Case]) -> Vec<Answer<'static>> {
+        let post = posts.iter().find(|c| c.name == self.post).unwrap();
+        let mut answers = vec![Answer::hub_media()];
+        for answer in post.directory() {
+            add_answer(&mut answers, answer);
+        }
+        for (key, at) in &self.revoked {
+            let answer = answers.iter_mut().find(|a| a.key == *key).unwrap();
+            assert!(answer.revoked_at.is_none(), "{} revoked twice", key);
+            answer.revoked_at = Some(*at);
+        }
+        answers
+    }
+
     fn input<'a>(&self, posts: &'a [Case]) -> PubInput<'a> {
         let post = posts.iter().find(|c| c.name == self.post).unwrap();
         PubInput {
-            hub_key: self.hub_key,
             post: &post.envelope,
-            key: post.key,
-            key_account: post.key_account,
             manifest: post.manifest,
-            revoked_at: self.revoked_at,
-            manifest_revoked_at: self.manifest_revoked_at,
+            directory: self.directory(posts),
             requested_post: self.requested_post.map(|name| {
                 ContentId::of(&posts.iter().find(|c| c.name == name).unwrap().envelope)
             }),
@@ -1514,6 +1634,8 @@ fn publication_cases(posts: &[Case]) -> Vec<PubCase> {
     let photo = envelope("post-photo");
     let rt = || Rec::new(&text);
     let rp = || Rec::new(&photo).manifest("photo");
+    let rp2 =
+        || Rec::new(&envelope("post-photo-second-device-manifest")).manifest("photo-second-device");
     let with = |mut r: Rec, f: &dyn Fn(&mut Rec)| {
         f(&mut r);
         r.sign("hub-media")
@@ -1654,17 +1776,24 @@ fn publication_cases(posts: &[Case]) -> Vec<PubCase> {
         ),
         PubCase::new(
             "publication-manifest-received-at-revocation",
-            "The manifest's signer was revoked at the record's receipt time of the manifest.",
-            rp().sign("hub-media"),
-            "post-photo",
+            "The manifest's signer second-device, another key than the post's, was revoked at the record's receipt time of the manifest.",
+            rp2().sign("hub-media"),
+            "post-photo-second-device-manifest",
             Err(WrongSigner),
         ),
         PubCase::new(
             "publication-manifest-received-before-revocation",
-            "The manifest's signer was revoked one second after the record's receipt time of the manifest, and before the post's.",
+            "The manifest's signer second-device, another key than the post's, was revoked one second after the record's receipt time of the manifest, and before the post's.",
+            rp2().sign("hub-media"),
+            "post-photo-second-device-manifest",
+            Ok(()),
+        ),
+        PubCase::new(
+            "publication-manifest-same-key-revoked",
+            "post-photo, whose post and manifest creator signed, with creator revoked one second after the record's receipt time of the manifest: the post was received after the revocation and fails at step 5.",
             rp().sign("hub-media"),
             "post-photo",
-            Ok(()),
+            Err(WrongSigner),
         ),
         // Envelope.
         PubCase::new(
@@ -1680,8 +1809,22 @@ fn publication_cases(posts: &[Case]) -> Vec<PubCase> {
         ),
         PubCase::new(
             "publication-wrong-key",
-            "A record signed by the hub grant key, verified with the hub media key.",
+            "A record signed by the hub grant key, which the directory does not list.",
             rt().sign("hub-grant"),
+            "post-text",
+            Err(WrongSigner),
+        ),
+        PubCase::new(
+            "publication-signed-by-device-key",
+            "A record signed by creator, which the directory lists as a device key, not as a hub media key.",
+            rt().sign("creator"),
+            "post-text",
+            Err(WrongSigner),
+        ),
+        PubCase::new(
+            "publication-hub-key-revoked",
+            "A record signed by the hub media key, which the directory lists as revoked a day before now. A record carries no time of its own signature, so every record of a revoked hub media key fails.",
+            rt().sign("hub-media"),
             "post-text",
             Err(WrongSigner),
         ),
@@ -1728,8 +1871,13 @@ fn publication_cases(posts: &[Case]) -> Vec<PubCase> {
         ),
         PubCase::new(
             "publication-manifest-flag-2",
-            "Manifest flag 2.",
-            with(rt(), &|r| r.manifest = Some((2, Vec::new(), 0))),
+            "The record of post-text with its manifest flag changed from 0 to 2, and the extension list after it unchanged.",
+            {
+                let mut payload = rt().encode();
+                assert_eq!(payload[66], 0);
+                payload[66] = 2;
+                sign_record_payload(payload, "hub-media")
+            },
             "post-text",
             Err(Malformed),
         ),
@@ -1768,6 +1916,23 @@ fn publication_cases(posts: &[Case]) -> Vec<PubCase> {
             "post-text",
             Err(NotYetValid),
         ),
+        // Two failures at once: the earlier step decides.
+        PubCase::new(
+            "publication-truncated-post-other-record",
+            "The record of post-text, given with post-truncated, the envelope of post-text one byte short: the post id is compared before the envelope is parsed.",
+            rt().sign("hub-media"),
+            "post-truncated",
+            Err(PublicationMismatch),
+        ),
+        PubCase::new(
+            "publication-in-future-manifest-truncated",
+            "A record of post-in-future-manifest-truncated, created 301 seconds after now, whose manifest envelope does not parse: the time of the post is checked before the manifest envelope is parsed.",
+            Rec::new(&envelope("post-in-future-manifest-truncated"))
+                .manifest("truncated")
+                .sign("hub-media"),
+            "post-in-future-manifest-truncated",
+            Err(NotYetValid),
+        ),
     ];
     for case in &mut cases {
         match case.name {
@@ -1777,16 +1942,18 @@ fn publication_cases(posts: &[Case]) -> Vec<PubCase> {
             }
             "publication-requested-other-post" => case.requested_post = Some("post-photo"),
             "publication-requested-other-account" => case.requested_account = Some("other-account"),
-            "publication-received-before-revocation" => case.revoked_at = Some(NOW - 59),
-            "publication-received-at-revocation" => case.revoked_at = Some(NOW - 60),
-            "publication-received-after-revocation" => case.revoked_at = Some(NOW - 61),
-            "publication-backdated-post" => case.revoked_at = Some(1000),
+            "publication-received-before-revocation" => case.revoked = vec![("creator", NOW - 59)],
+            "publication-received-at-revocation" => case.revoked = vec![("creator", NOW - 60)],
+            "publication-received-after-revocation" => case.revoked = vec![("creator", NOW - 61)],
+            "publication-backdated-post" => case.revoked = vec![("creator", 1000)],
             "publication-manifest-received-at-revocation" => {
-                case.manifest_revoked_at = Some(NOW - 120)
+                case.revoked = vec![("second-device", NOW - 120)]
             }
             "publication-manifest-received-before-revocation" => {
-                case.manifest_revoked_at = Some(NOW - 119)
+                case.revoked = vec![("second-device", NOW - 119)]
             }
+            "publication-manifest-same-key-revoked" => case.revoked = vec![("creator", NOW - 119)],
+            "publication-hub-key-revoked" => case.revoked = vec![("hub-media", NOW - DAY)],
             _ => {}
         }
     }
@@ -1811,10 +1978,8 @@ fn publications_json(posts: &[Case]) -> Value {
                 "name": case.name,
                 "description": case.description,
                 "record": hex(&case.record),
-                "hub_key": case.hub_key,
                 "post": case.post,
-                "revoked_at": case.revoked_at,
-                "manifest_revoked_at": case.manifest_revoked_at,
+                "directory": case.directory(posts).iter().map(Answer::json).collect::<Vec<_>>(),
                 "requested_post": case.requested_post,
                 "requested_account": case.requested_account,
                 "now": NOW,
@@ -1862,8 +2027,12 @@ fn committed_vectors_pass() {
                 .map_or(Value::Null, |_| case["now"].clone())
         );
         let input = PostInput {
-            key: case["key"].as_str().unwrap(),
-            key_account: case["key_account"].as_str().unwrap(),
+            directory: case["directory"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(Answer::from_json)
+                .collect(),
             account: case["account"].as_str().unwrap(),
             manifest: case["manifest"].as_str(),
             received_manifest: receipts["manifest"].as_str(),
@@ -1889,13 +2058,14 @@ fn committed_vectors_pass() {
         let post = &posts[case["post"].as_str().unwrap()];
         let post_envelope = unhex(post["envelope"].as_str().unwrap());
         let input = PubInput {
-            hub_key: case["hub_key"].as_str().unwrap(),
             post: &post_envelope,
-            key: post["key"].as_str().unwrap(),
-            key_account: post["key_account"].as_str().unwrap(),
             manifest: post["manifest"].as_str(),
-            revoked_at: case["revoked_at"].as_u64(),
-            manifest_revoked_at: case["manifest_revoked_at"].as_u64(),
+            directory: case["directory"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(Answer::from_json)
+                .collect(),
             requested_post: case["requested_post"]
                 .as_str()
                 .map(|n| ContentId::of(&unhex(posts[n]["envelope"].as_str().unwrap()))),
@@ -1950,11 +2120,15 @@ fn committed_vectors_pass() {
 fn hand_encoded_post_verifies_to_literal_fields() {
     let creator = support::key("creator");
     let envelope = hand_text_post().sign("creator");
-    let signer = DeviceKeyStanding::new(creator.verifying_key(), account(), None);
+    let directory = DirectoryAnswers::new().with_device_key(
+        creator.verifying_key(),
+        account(),
+        KeyStatus::Active,
+    );
     let (post, _) = SignedPost::from_bytes(&envelope)
         .unwrap()
         .verify(
-            &signer,
+            &directory,
             &account(),
             &Receipts::new(now(), None),
             None,
