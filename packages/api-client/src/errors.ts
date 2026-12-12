@@ -28,6 +28,7 @@ const problemMembers = [
   "instance",
   "code",
   "pointer",
+  "block",
 ] as const;
 
 // If the spec adds a member to `Problem`, this fails to compile until the list
@@ -108,6 +109,11 @@ export interface ProblemData {
    * such as `/handle`, or null if the problem is about no single member.
    */
   readonly pointer: string | null;
+  /**
+   * The index of the block of a post the problem is about, counted from 0, or
+   * null if the problem is about no single block.
+   */
+  readonly block: number | null;
   /** The members of the problem object that the spec does not declare. */
   readonly extensions: Record<string, unknown>;
   /** The response headers, for example `Date` to compare clocks. */
@@ -127,6 +133,7 @@ export interface ProblemMembers {
   readonly detail: string | null;
   readonly instance: string | null;
   readonly pointer: string | null;
+  readonly block: number | null;
   readonly code: string | null;
 }
 
@@ -174,6 +181,7 @@ export class ApiProblem extends ApiErrorBase {
       detail: members.detail,
       instance: members.instance,
       pointer: members.pointer,
+      block: members.block,
       extensions: JSON.stringify(extensions),
       headers,
     });
@@ -198,6 +206,7 @@ export class ApiProblem extends ApiErrorBase {
       detail: stored.detail,
       instance: stored.instance,
       pointer: stored.pointer,
+      block: stored.block,
       extensions: JSON.parse(stored.extensions) as Record<string, unknown>,
       headers: new Headers(stored.headers),
     };
@@ -358,13 +367,20 @@ function stringOrNull(value: unknown): string | null {
   return typeof value === "string" ? value : null;
 }
 
+/** A block index as the spec declares it: an integer from 0 to 2^32 - 1. */
+function indexOrNull(value: unknown): number | null {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 0xffffffff
+    ? value
+    : null;
+}
+
 /**
  * Reads a problem object. Returns undefined if `body` is not a JSON object.
  *
  * Each member is read on its own. A member of the wrong type is ignored, as
  * RFC 9457 section 3.1 says: a `type` that is not a string becomes
- * `about:blank`, and `title`, `detail`, `instance`, `pointer` and `code`
- * become null.
+ * `about:blank`, `title`, `detail`, `instance`, `pointer` and `code`
+ * become null, and so does a `block` that is not a whole number from 0.
  * The `status` member is not read at all: the HTTP status is the status.
  */
 export function parseProblem(
@@ -381,6 +397,7 @@ export function parseProblem(
     detail: stringOrNull(record.detail),
     instance: stringOrNull(record.instance),
     pointer: stringOrNull(record.pointer),
+    block: indexOrNull(record.block),
     code: stringOrNull(record.code),
   };
   // Object.fromEntries defines own properties, so a member named __proto__

@@ -204,6 +204,156 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/posts/by-account/{account}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A creator's posts.
+         * @description The posts of one account, newest first by the hub's publication time,
+         *     and by post id, larger first, among posts of the same second. Nothing
+         *     else decides the order. The answer names the rule in `rule`.
+         *
+         *     Pages are read with `cursor`. A walk shows each post at most once and
+         *     never skips a post that existed when the walk began and still exists
+         *     when the walk reaches its place. A page can hold fewer posts than
+         *     `limit` while more follow, when the hub may not serve a post it
+         *     selected. No answer says how many posts an account has, and the same
+         *     answer comes for an account without posts and for an id no account has.
+         */
+        get: operations["list_account_posts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/posts/feed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Your following feed.
+         * @description The posts of the accounts the caller follows, strictly newest first by
+         *     the hub's publication time, and by post id, larger first, among posts
+         *     of the same second. Nothing is inserted: no recommendation, no paid
+         *     placement. The caller's own posts are not in it. The answer names the
+         *     rule in `rule`.
+         *
+         *     Pages are read with `cursor`, as for a creator's posts. To learn where
+         *     the new posts end, the app keeps the `mark` of the first post it showed
+         *     last time, on the phone, and passes it as `since`: pages then hold only
+         *     posts above the mark, and the page that reaches it has `caught_up`
+         *     true. Its `next_cursor` leads on to the posts at and below the mark.
+         *     Without `since`, `caught_up` is true at the end of the feed. The hub
+         *     stores nothing about what the caller has seen.
+         *
+         *     Following or unfollowing an account changes the pages read after it.
+         */
+        get: operations["get_feed"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/posts/media-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The hub media keys.
+         * @description The keys that sign publication records, for the app to pin: the
+         *     current key, and every earlier key that signed a record the hub still
+         *     stores. A record of a key not in this list does not verify.
+         */
+        get: operations["list_media_keys"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/posts/{post_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read a post.
+         * @description The exact post envelope, its publication record and the key standings
+         *     a viewer needs to verify both by section 11 of docs/protocol/posts.md:
+         *     the device key that signed the post and the hub media key that signed
+         *     the record. A post id the hub never published, one that was deleted,
+         *     and one whose signing key was revoked at or before its receipt time all
+         *     get the same 404.
+         */
+        get: operations["get_post"];
+        /**
+         * Publish a post.
+         * @description The body carries the post envelope the creator's device key signed. The
+         *     request must be signed by a device key of the post's account, any one,
+         *     and binds the post id in its path. The hub runs the checks of section
+         *     12.1 of docs/protocol/posts.md in this order, and the first that fails
+         *     decides the answer:
+         *
+         *     1. The path, the query (none) and the body.
+         *     2. The post id in the path against the content id of the envelope's
+         *        raw bytes: `post_id_mismatch`.
+         *     3. The envelope layout.
+         *     4. Steps 4 to 11 of section 11 with the hub's own receipt time, its
+         *        record of the signing key's standing and the hub clock:
+         *        `wrong_signer`, `wrong_structure_type`, `unsupported_algorithm`,
+         *        `bad_signature`, the payload's parse errors, `wrong_account`, then
+         *        `media_not_supported` for a post that names a media manifest, then
+         *        `not_yet_valid`.
+         *     5. A post id that was deleted: `post_deleted`. One that was published:
+         *        200 with the first record, whose times never change.
+         *     6. The publish rule for every text block, in block order, with the
+         *        block's index in `block`, then `too_long` for all text together.
+         *
+         *     The hub then records the receipt and publication time, both the hub
+         *     clock's reading, and signs the publication record with the hub media
+         *     key in the same step.
+         *
+         *     Posts with images are refused with `media_not_supported` for now: the
+         *     hub side of the storage protocol does not exist yet.
+         */
+        put: operations["put_post"];
+        post?: never;
+        /**
+         * Delete a post.
+         * @description The caller deletes one of its own posts. The request is signed by a
+         *     device key of the account, binds the post id in its path, and is
+         *     accepted only if the post's publication record names the caller's
+         *     account (section 5.3 of docs/protocol/posts.md). Idempotent: 204 also
+         *     when the post was deleted before. The hub never publishes the post id
+         *     again. A post id the hub never published, and a post of another
+         *     account, get the same 404.
+         */
+        delete: operations["delete_post"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/profiles/by-account/{account}": {
         parameters: {
             query?: never;
@@ -563,6 +713,37 @@ export interface components {
             recorded_at: number;
             revocation?: components["schemas"]["RevocationView"] | null;
         };
+        /** @description One page of the following feed. */
+        FeedPage: {
+            /**
+             * @description True when no newer post than `since` is left below this page, or,
+             *     without `since`, when the feed ends here. With `since`, the
+             *     `next_cursor` of the page that catches up leads on to the posts at
+             *     and below the mark, which the app showed before.
+             */
+            caught_up: boolean;
+            /**
+             * @description The standing of every key that signed a post or record of this
+             *     page, each once.
+             */
+            keys: components["schemas"]["KeyView"][];
+            /**
+             * @description The place of the first post of this page, or null for an empty
+             *     page. The app keeps the mark of the newest post it showed, on the
+             *     phone, and passes it as `since` next time. The hub stores nothing
+             *     about what an account has seen.
+             */
+            mark?: string | null;
+            /**
+             * @description The cursor of the next page, older posts, or null at the end of the
+             *     feed. Treat it as opaque.
+             */
+            next_cursor?: string | null;
+            /** @description The posts of this page, in the order of `rule`. */
+            posts: components["schemas"]["PostView"][];
+            /** @description How the feed is sorted. */
+            rule: components["schemas"]["Rule"];
+        };
         /** @description Whether the caller follows an account. */
         FollowView: {
             /**
@@ -593,6 +774,60 @@ export interface components {
             held_until: number;
         };
         /**
+         * @description What kind of key a key standing is about.
+         * @enum {string}
+         */
+        KeyRole: "device" | "hub_media";
+        /**
+         * @description The standing of one key, as the hub records it: the answer a viewer
+         *     needs at the signer lookups of section 11 of docs/protocol/posts.md.
+         *     The hub supplies these answers until the key directory document exists.
+         *     They are not signed: a viewer pins the hub media keys it trusts, and
+         *     takes a device key's standing from the hub.
+         */
+        KeyView: {
+            /**
+             * @description For a device key, the account it acts for, 32 lowercase hex digits.
+             *     Null for a hub media key.
+             */
+            account?: string | null;
+            /** @description The encoded verifying key, in base64url without padding. */
+            key: string;
+            /** @description The key id, 64 lowercase hex digits. */
+            key_id: string;
+            /**
+             * Format: int64
+             * @description When the hub recorded the key's revocation, in seconds since the
+             *     Unix epoch, or null if it recorded none.
+             */
+            revoked_at?: number | null;
+            /** @description What the key is. */
+            role: components["schemas"]["KeyRole"];
+        };
+        /** @description A hub media key and its standing. */
+        MediaKeyView: {
+            /** @description Whether the hub signs new records with this key. */
+            current: boolean;
+            /** @description The encoded verifying key, in base64url without padding. */
+            key: string;
+            /** @description The key id, 64 lowercase hex digits. */
+            key_id: string;
+            /**
+             * Format: int64
+             * @description When the hub recorded the key's revocation, or null if it recorded
+             *     none. A viewer refuses every record of a revoked key.
+             */
+            revoked_at?: number | null;
+        };
+        /** @description The hub media keys. */
+        MediaKeysView: {
+            /**
+             * @description The current key and every earlier key that signed a record the hub
+             *     still stores, oldest first.
+             */
+            keys: components["schemas"]["MediaKeyView"][];
+        };
+        /**
          * @description A reserved account id and the first device certificate for it.
          *
          *     The request is signed by the device key the certificate certifies, with
@@ -619,6 +854,14 @@ export interface components {
              *     in base64url without padding.
              */
             certificate: string;
+        };
+        /** @description A post to publish. */
+        NewPost: {
+            /**
+             * @description The post envelope the creator's device key signed, structure type
+             *     32 of docs/protocol/posts.md, in base64url without padding.
+             */
+            post: string;
         };
         /** @description A device revocation. */
         NewRevocation: {
@@ -678,6 +921,49 @@ export interface components {
              */
             updated_at: number;
         };
+        /** @description One page of a creator's posts. */
+        PostPage: {
+            /**
+             * @description The standing of every key that signed a post or record of this
+             *     page, each once.
+             */
+            keys: components["schemas"]["KeyView"][];
+            /**
+             * @description The cursor of the next page, or null on the last page. Treat it as
+             *     opaque.
+             */
+            next_cursor?: string | null;
+            /** @description The posts of this page, in the order of `rule`. */
+            posts: components["schemas"]["PostView"][];
+            /** @description How the list is sorted. */
+            rule: components["schemas"]["Rule"];
+        };
+        /** @description One post with the key standings a viewer needs to verify it. */
+        PostRead: {
+            /**
+             * @description The standing of the device key that signed the post and of the hub
+             *     media key that signed the record.
+             */
+            keys: components["schemas"]["KeyView"][];
+            /** @description The post envelope, in base64url without padding. */
+            post: string;
+            /** @description The post id, 66 lowercase hex digits. */
+            post_id: string;
+            /** @description The publication record, in base64url without padding. */
+            publication: string;
+        };
+        /**
+         * @description One post as a viewer verifies it: the envelope and the record, exactly
+         *     as the hub stores them.
+         */
+        PostView: {
+            /** @description The post envelope, in base64url without padding. */
+            post: string;
+            /** @description The post id, 66 lowercase hex digits. */
+            post_id: string;
+            /** @description The publication record, in base64url without padding. */
+            publication: string;
+        };
         /**
          * @description An error response as defined by RFC 9457. Every error response of the API has this shape and the media type application/problem+json.
          * @example {
@@ -688,6 +974,15 @@ export interface components {
          *     }
          */
         Problem: {
+            /**
+             * Format: int32
+             * @description The index of the block of a post that caused the problem, counted
+             *     from 0. An extension member in the sense of RFC 9457, as section
+             *     12.1 of `docs/protocol/posts.md` defines it. Set only when one block
+             *     is at fault.
+             * @example 2
+             */
+            block?: number | null;
             /**
              * @description A stable, machine-readable error code, such as `bad_signature`. An
              *     extension member in the sense of RFC 9457. The identity module uses
@@ -796,6 +1091,20 @@ export interface components {
              */
             handle: string;
         };
+        /** @description A published post's id and its publication record. */
+        PublishedView: {
+            /**
+             * @description The post id, the content id of the envelope: 66 lowercase hex
+             *     digits.
+             */
+            post_id: string;
+            /**
+             * @description The publication record the hub media key signed, structure type 33,
+             *     in base64url without padding. It states when the hub received and
+             *     published the post. A retry of the same post gets the same record.
+             */
+            publication: string;
+        };
         /** @description An account id the hub handed out for a root key. */
         Reservation: {
             /**
@@ -860,6 +1169,14 @@ export interface components {
              */
             recorded_at: number;
         };
+        /**
+         * @description A rule that sorts a list, by name.
+         *
+         *     The `rule` member of every page names one, and the app maps it to its
+         *     "How this is sorted" text.
+         * @enum {string}
+         */
+        Rule: "newest_first";
     };
     responses: never;
     parameters: never;
@@ -1284,6 +1601,317 @@ export interface operations {
             };
             /** @description `malformed`: the body or key does not parse. `unsupported_algorithm`: the key is not ML-DSA-87. */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_account_posts: {
+        parameters: {
+            query?: {
+                /** @description A place in the list, as the `next_cursor` of the page before gives it. Without it, the first page. */
+                cursor?: string;
+                /** @description How many posts a page holds at most: 1 to 50, by default 20. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The account, 32 lowercase hex digits. */
+                account: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of the account's posts, newest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PostPage"];
+                };
+            };
+            /** @description `malformed`: the account id is not 32 lowercase hex digits, or the query has another parameter, or one twice. `invalid_cursor`: the cursor is malformed or belongs to another list. `invalid_limit`: the limit is not a whole number from 1 to 50. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_feed: {
+        parameters: {
+            query?: {
+                /** @description A place in the feed, as the `next_cursor` of the page before gives it. Without it, the newest posts. */
+                cursor?: string;
+                /** @description A `mark` of an earlier page. Pages then end where the posts reach it. */
+                since?: string;
+                /** @description How many posts a page holds at most: 1 to 50, by default 20. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of the feed, newest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedPage"];
+                };
+            };
+            /** @description `malformed`: the query has another parameter, or one twice, or the request has a body. `invalid_cursor`: the cursor or the mark is malformed or of another kind. `invalid_limit`: the limit is not a whole number from 1 to 50. Or the signature header does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is larger than any body this module reads. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_media_keys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The hub media keys, oldest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MediaKeysView"];
+                };
+            };
+            /** @description `malformed`: the request has a query. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The post id, 66 lowercase hex digits. */
+                post_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The post, its record and the key standings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PostRead"];
+                };
+            };
+            /** @description `malformed`: the post id is not 66 lowercase hex digits with a known hash algorithm, or the request has a query. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `post_not_found`: the hub serves no post with this id. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    put_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The post id, 66 lowercase hex digits: the content id of the envelope in the body. */
+                post_id: string;
+            };
+            cookie?: never;
+        };
+        /** @description The signed post envelope. */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewPost"];
+            };
+        };
+        responses: {
+            /** @description The hub had published the post before. The answer has the first record. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublishedView"];
+                };
+            };
+            /** @description The hub published the post now. */
+            201: {
+                headers: {
+                    /** @description The path of the post. */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublishedView"];
+                };
+            };
+            /** @description `malformed`: the path, the query or the body does not parse, or the post breaks the format. `post_id_mismatch`: the path names another post id than the envelope's. `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`: the envelope or post. Or the signature header does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `wrong_signer`: the hub has no record of the post's signing key, the key is not a device key of the request's account, or its revocation is recorded at or before the receipt time. `bad_signature`: the post's signature does not verify. `wrong_account`: the post names another account than the request. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `post_deleted`: the post id was deleted and is never published again. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is larger than the largest post envelope in base64url. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_yet_valid`: created at is more than 300 seconds after the hub clock. `media_not_supported`: the post names a media manifest, which the hub does not publish yet. `unsupported_block`, `invalid_characters`, `not_normalized`, `invalid_format`, `cluster_too_long`: a text block breaks the publish rule, with the block's index from 0 in `block`. `too_long`: the text blocks together have more than 5000 grapheme clusters. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The post id, 66 lowercase hex digits. */
+                post_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The post is deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `malformed`: the post id is not 66 lowercase hex digits with a known hash algorithm, or the request has a query or a body. Or the signature header does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `post_not_found`: no post of the caller has this id. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is larger than any body this module reads. */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };
