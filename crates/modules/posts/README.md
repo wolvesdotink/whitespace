@@ -94,6 +94,15 @@ Which posts are new does not come from the display order. Every published post g
 
 Known property: the mark tells a signed-in caller how many publications the hub has had, and two marks tell how many came in between. Hiding it would need a keyed encoding, which is new cryptography, so the mark stays a plain number that clients treat as opaque.
 
+## The work of a feed page
+
+A page reads each followed account through an index, in a lateral join over the followed accounts, and merges the results:
+
+- From the top or below a cursor (the first walk and the walk of older posts), it reads at most one batch per followed account, `limit + 1` rows on a page without withheld posts, through `posts_by_account` in display order. Posts published since the walk began are read and skipped.
+- In the walk of new posts, it reads each followed account's posts above the mark through `posts_by_account_seq`, and sorts them. Each account costs one index descent, which finds nothing when the account has no new post.
+
+So a page costs one index descent per followed account, even for an account without posts, plus the rows above. The social module lets an account follow up to 5000 accounts. On a test table with 5000 followed accounts of 100 posts each (500000 rows), a first page of 20 read 105000 rows (21 per account), about 120000 buffers, in about 85 ms. A walk of 30 new posts read 30 rows and about 15000 buffers (3 per account) in 12 to 20 ms. These are the custom and generic plans of `src/tests/plan.rs`, whose ignored test prints them. The cost grows with the number of followed accounts, not with the length of their histories.
+
 Cursors and marks are always accepted again: every field of one the server returns is copied from an accepted input, from a post it served or from the counter, and none is computed. A walk from the top says so with a flag instead of a made-up place. A property test checks this for arbitrary accepted inputs.
 
 ## Key standing
@@ -132,6 +141,9 @@ These are the choices of the first version. The project owner may change any of 
 | The mark | The plain sequence number, opaque to clients. It shows a signed-in caller the hub-wide number of publications | Hiding it: needs a keyed encoding, which is new cryptography |
 | After the last new post | The next cursor starts the walk of the older posts from the top, bounded by the old mark | A cursor just above the mark's place: it needed arithmetic on the place that could overflow, and it missed posts of accounts followed since |
 | `since` with a cursor | Refused as `malformed`: a cursor carries its walk | Ignoring one of them: the client could not tell which walk it got |
+| Feed query | One ordered index scan per followed account, at most a batch each, merged | One scan over all followed accounts with `account = ANY(...)`: it read and sorted every post of every followed account for each page |
+| Index of the walk of new posts | `posts_by_account_seq` on `(account, seq)` | The display order index: it would read an account's whole history to find it has no new post |
+| Lower sequence bound in the walk of older posts | None in the query | A bound of 0 that holds for every post: the generic plan took it for a narrow range and read every post through the sequence index |
 | Counts | None in any answer | A creator's list is public and can be walked, so the number of public posts is not secret |
 
 ## Events
@@ -149,6 +161,7 @@ A retry, a second deletion, and a refused or failed request publish nothing.
 - `tests/routes.rs`: reading, deleting, rotating the hub media key, the outbox, the API description, and that no answer holds a count or key standing.
 - `tests/lists.rs`: the order, cursors under inserts and deletes, ties in one second, the feed under follows and unfollows, `since` with a post of the same second and a smaller id, a follow and a deletion between two refreshes, forged cursors at the edges of their ranges, and the same answers with and without a withheld post at the first place, in the middle, at a page boundary and at the end.
 - `src/tests/feed.rs`: a publication that reads the clock first and commits last is new, and a publication that waits for the counter cannot make a lower number visible after a higher one.
+- `src/tests/plan.rs`: on 400 accounts with 100 posts each and 200 without, a first page reads at most one batch per followed account, and a walk of new posts reads only the new posts, both under custom and generic plans, by `EXPLAIN (ANALYZE, BUFFERS)`.
 - `src/routes.rs`: a property test that every cursor and mark of an answer is accepted again.
 - `src/tests/concurrency.rs`: two copies of one publication, publication against deletion both ways, and publication against revocation both ways, with R at exactly the receipt time.
 - `bins/ws-api/tests/posts.rs`: the routes with real signatures, the real key directory and follow graph.

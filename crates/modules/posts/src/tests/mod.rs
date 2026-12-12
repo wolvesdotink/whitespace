@@ -7,6 +7,7 @@ mod common;
 
 mod concurrency;
 mod feed;
+mod plan;
 
 use std::collections::HashMap;
 use std::future::Future;

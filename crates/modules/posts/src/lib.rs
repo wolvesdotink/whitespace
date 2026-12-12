@@ -90,6 +90,11 @@
 //! order never uses the number. The mark shows a signed-in caller the
 //! hub-wide number of publications: a known property, see the README.
 //!
+//! A feed page reads at most one batch of rows per followed account
+//! through an index, and merges them, so its cost grows with the number of
+//! followed accounts and not with their histories. The store's
+//! module docs give the queries, and the README gives measured numbers.
+//!
 //! # Who sees what
 //!
 //! No answer holds a count: not of posts, likes, views or followers. A

@@ -81,6 +81,19 @@
 //! it reads on past withheld rows until it is full or the rows end, see
 //! [`page`]. So an answer is the same with or without a withheld row, and
 //! a cursor never names a post the hub did not serve.
+//!
+//! # The work of a feed page
+//!
+//! A page of the feed reads each followed account on its own, through a
+//! lateral join over the followed accounts, and merges the rows: see
+//! [`PAGE_SQL`] and [`NEW_PAGE_SQL`]. A batch reads at most `batch` rows
+//! per account in display order, or, in the walk of new posts, the
+//! account's posts above the mark. Either way it costs one index descent
+//! per followed account, even for an account without posts, and never
+//! reads an account's older history. `tests::plan` holds both queries to
+//! these bounds, under custom and generic plans. The social module lets
+//! an account follow up to 5000 accounts, which is the most descents one
+//! batch makes.
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{
@@ -575,18 +588,78 @@ impl Bounds {
     }
 }
 
-/// The query of a page. Its `ORDER BY` is the rule's, see
-/// `Rule::sql_order`, and a unit test holds the two together. Without a
-/// cursor the page starts below a place above every post: no post id is
-/// all ones, because its first byte names a hash algorithm.
-const PAGE_SQL: &str = concat!(
-    select_posts!(),
+/// The columns of a page query, from the lateral rows `p`.
+macro_rules! select_page {
+    () => {
+        "SELECT p.post_id, p.account, p.received_at, p.published_at, p.envelope,
+                p.signer_key_id, p.record
+         FROM unnest($1::bytea[]) AS f(account)
+         CROSS JOIN LATERAL ("
+    };
+}
+
+/// The end of a page query: the rows of all accounts together, in the
+/// order of the rule, at most `$limit`.
+macro_rules! merge_page {
+    ($limit:literal) => {
+        concat!(
+            "
+         ) p
+         ORDER BY p.published_at DESC, p.post_id DESC
+         LIMIT ",
+            $limit
+        )
+    };
+}
+
+/// The query of a page of a creator's posts, or of a walk of the feed
+/// without a lower sequence bound. For each account `$1` names, it reads
+/// at most `$5` rows through the index `posts_by_account`, in the order of
+/// the rule, from the place `($2, $3)` down, skipping posts above the
+/// walk's upper bound `$4`. Then it merges them and keeps the first `$5`.
+/// So a page reads at most `$5` rows per account, however long the
+/// accounts' histories are, plus the posts published since the walk
+/// began, which it skips.
+///
+/// The query has no lower sequence bound, not even a bound of 0 that
+/// holds for every post: with one, a generic plan, made once for all
+/// parameter values, takes the range of sequence numbers for a narrow one
+/// and reads every post of the accounts through `posts_by_account_seq`.
+/// `tests::plan` holds both plans to the rows they read.
+///
+/// Both `ORDER BY` clauses are the rule's, see `Rule::sql_order`, and a
+/// unit test holds them together. Without a cursor the page starts below
+/// a place above every post: no post id is all ones, because its first
+/// byte names a hash algorithm.
+pub(crate) const PAGE_SQL: &str = concat!(
+    select_page!(),
     "
-     WHERE NOT deleted AND account = ANY($1)
-       AND (published_at, post_id) < ($2, $3)
-       AND seq > $4 AND seq <= $5
-     ORDER BY published_at DESC, post_id DESC
-     LIMIT $6"
+         SELECT q.* FROM posts.posts q
+         WHERE q.account = f.account AND NOT q.deleted
+           AND (q.published_at, q.post_id) < ($2, $3)
+           AND q.seq <= $4
+         ORDER BY q.published_at DESC, q.post_id DESC
+         LIMIT $5",
+    merge_page!("$5")
+);
+
+/// The query of a page of a walk of new posts, with the lower sequence
+/// bound `$4`. For each account, it finds the posts above `$4` through the
+/// index `posts_by_account_seq`, keeps the first `$6` in the order of the
+/// rule below the place `($2, $3)`, and merges as [`PAGE_SQL`] does. The
+/// display order index would read an account's whole history to find that
+/// it has no new post, so this query reads each account's new posts
+/// instead, and sorts them, which are few when the mark is recent.
+pub(crate) const NEW_PAGE_SQL: &str = concat!(
+    select_page!(),
+    "
+         SELECT q.* FROM posts.posts q
+         WHERE q.account = f.account AND NOT q.deleted
+           AND q.seq > $4 AND q.seq <= $5
+           AND (q.published_at, q.post_id) < ($2, $3)
+         ORDER BY q.published_at DESC, q.post_id DESC
+         LIMIT $6",
+    merge_page!("$6")
 );
 
 /// The most rows one batch of a page reads. See [`page`].
@@ -630,11 +703,19 @@ async fn page(
     let mut batch = i64::from(limit) + 1;
     let mut rows: Vec<Row> = Vec::with_capacity(take + 1);
     loop {
-        let selected: Vec<DbRow> = sqlx::query_as(PAGE_SQL)
-            .bind(&ids)
-            .bind(text::time_to_db(below.published_at)?)
-            .bind(&below.post_id[..])
-            .bind(seq_above)
+        let query = if bounds.seq_above == 0 {
+            sqlx::query_as(PAGE_SQL)
+                .bind(&ids)
+                .bind(text::time_to_db(below.published_at)?)
+                .bind(&below.post_id[..])
+        } else {
+            sqlx::query_as(NEW_PAGE_SQL)
+                .bind(&ids)
+                .bind(text::time_to_db(below.published_at)?)
+                .bind(&below.post_id[..])
+                .bind(seq_above)
+        };
+        let selected: Vec<DbRow> = query
             .bind(seq_at_most)
             .bind(batch)
             .fetch_all(&mut *conn)
@@ -764,8 +845,18 @@ mod unit {
 
     #[test]
     fn a_page_is_selected_in_the_order_of_the_rule() {
-        let order = format!("ORDER BY {}\n", RULE.sql_order());
-        assert!(PAGE_SQL.contains(&order), "{PAGE_SQL}");
+        let order = |table: &str| {
+            let terms: Vec<String> = RULE
+                .sql_order()
+                .split(", ")
+                .map(|term| format!("{table}.{term}"))
+                .collect();
+            format!("ORDER BY {}\n", terms.join(", "))
+        };
+        for sql in [PAGE_SQL, NEW_PAGE_SQL] {
+            assert!(sql.contains(&order("q")), "{sql}");
+            assert!(sql.contains(&order("p")), "{sql}");
+        }
     }
 
     #[test]

@@ -75,3 +75,7 @@ CREATE TABLE posts (
 -- time, ties broken by post id.
 CREATE INDEX posts_by_account ON posts (account, published_at DESC, post_id DESC)
     WHERE NOT deleted;
+
+-- The feed's walk of new posts: each followed account's posts above a
+-- publication sequence number.
+CREATE INDEX posts_by_account_seq ON posts (account, seq) WHERE NOT deleted;
