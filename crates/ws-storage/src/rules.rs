@@ -37,6 +37,15 @@ pub fn is_live(retain_until: UnixTime, clock: UnixTime) -> bool {
     retain_until == UnixTime::NEVER || clock < retain_until.saturating_add(MAX_CLOCK_SKEW_SECS)
 }
 
+/// The first clock value at which an object with this retain until is no
+/// longer live: the retain until plus the clock skew, saturated.
+/// [`UnixTime::NEVER`] for a retain until without end, which never passes.
+/// At a result of [`UnixTime::NEVER`] that comes from saturation, the
+/// object ends only at the largest clock value; [`is_live`] decides.
+pub fn live_until(retain_until: UnixTime) -> UnixTime {
+    retain_until.saturating_add(MAX_CLOCK_SKEW_SECS)
+}
+
 /// The retain until after raising `current` to `to`, section 10.4. A
 /// retain until only moves later. `None` means that the content id has no
 /// retain until yet, which the raise creates.
@@ -134,6 +143,13 @@ mod tests {
         assert!(is_live(UnixTime::NEVER, UnixTime::NEVER));
         assert!(!is_live(t(u64::MAX - 1), UnixTime::NEVER));
         assert!(is_live(t(u64::MAX - 1), t(u64::MAX - 1)));
+    }
+
+    #[test]
+    fn live_until_is_the_first_clock_reading_that_is_not_live() {
+        assert_eq!(live_until(t(1000)), t(1300));
+        assert!(is_live(t(1000), t(1299)) && !is_live(t(1000), live_until(t(1000))));
+        assert_eq!(live_until(UnixTime::NEVER), UnixTime::NEVER);
     }
 
     #[test]

@@ -141,3 +141,150 @@ async fn a_delisted_object_stops_being_served(pool: PgPool) {
     // Its bytes are deleted, whatever its leases.
     assert!(f.files().objects.is_empty());
 }
+
+mod requests {
+    use std::time::Duration;
+
+    use super::*;
+    use ws_storage::{
+        FsBackend, HubKeys, ManualClock, PgStateStore, Provider, ProviderOptions, RangeRequest,
+        StateStore, WatchTimings,
+    };
+
+    #[sqlx::test(migrations = false)]
+    async fn open_ended_and_suffix_ranges_open_once(pool: PgPool) {
+        let f = Fixture::new(pool).await;
+        let bytes = object(5, 1000);
+        let id = f.put(&bytes).await;
+        let p = &f.provider;
+        let read_request = |request| async move {
+            let mut download = p.open_range(id, Some(request)).await?;
+            let range = download.range();
+            let mut out = Vec::new();
+            while let Some(chunk) = download.next_chunk().await? {
+                out.extend_from_slice(&chunk);
+            }
+            Ok::<_, ws_storage::ProviderError>((range, out))
+        };
+        let (range, out) = read_request(RangeRequest::From(990)).await.unwrap();
+        assert_eq!((range.start, range.end), (990, 1000));
+        assert_eq!(out, bytes[990..]);
+        let (range, out) = read_request(RangeRequest::Suffix(10)).await.unwrap();
+        assert_eq!((range.start, range.end), (990, 1000));
+        assert_eq!(out, bytes[990..]);
+        // A suffix longer than the object is the whole object.
+        let (_, out) = read_request(RangeRequest::Suffix(5000)).await.unwrap();
+        assert_eq!(out, bytes);
+        // A last byte past the end is shortened to the end.
+        let (range, out) = read_request(RangeRequest::Bounded {
+            first: 500,
+            last: 5000,
+        })
+        .await
+        .unwrap();
+        assert_eq!((range.start, range.end), (500, 1000));
+        assert_eq!(out, bytes[500..]);
+        let (_, out) = read_request(RangeRequest::Bounded { first: 0, last: 0 })
+            .await
+            .unwrap();
+        assert_eq!(out, bytes[..1]);
+        for request in [
+            RangeRequest::From(1000),
+            RangeRequest::Suffix(0),
+            RangeRequest::Bounded {
+                first: 1000,
+                last: 2000,
+            },
+            RangeRequest::Bounded { first: 5, last: 4 },
+        ] {
+            assert_eq!(
+                refusal(p.open_range(id, Some(request)).await),
+                Refusal::RangeNotSatisfiable,
+                "{request:?}"
+            );
+        }
+        // An object the provider does not serve is not found, whatever
+        // the range.
+        let absent = ContentId::of(b"absent");
+        assert_eq!(
+            code(p.open_range(absent, Some(RangeRequest::From(5000))).await),
+            "not_found"
+        );
+        let whole = p.open_range(id, None).await.unwrap();
+        assert!(!whole.is_partial());
+        assert_eq!(whole.remaining(), 1000);
+    }
+
+    /// Restarts the fixture with a provider whose downloads look again
+    /// often.
+    async fn quick_watch(f: &mut Fixture) -> TestProvider {
+        f.close_provider().await;
+        let p = Provider::with_options(
+            f.provider_id,
+            f.backend.clone(),
+            PgStateStore::new(f.pool.clone()),
+            HubKeys::new(f.hub.verifying_key().clone()),
+            f.clock.clone(),
+            ProviderOptions {
+                watch: WatchTimings {
+                    tick: Duration::from_millis(5),
+                    recheck: Duration::from_millis(20),
+                },
+                ..ProviderOptions::default()
+            },
+        )
+        .unwrap();
+        p.recover().await.unwrap();
+        p
+    }
+
+    async fn ends(download: &ws_storage::Download<FsBackend, PgStateStore, HubKeys, ManualClock>) {
+        tokio::time::timeout(WAIT_LIMIT, download.ended())
+            .await
+            .expect("the download did not notice that its object ended");
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn a_delisting_ends_an_open_download_at_once(pool: PgPool) {
+        let f = Fixture::new(pool).await;
+        let id = f.put(&object(1, 1000)).await;
+        // The default timings look again only every 30 seconds; the
+        // delisting wakes the download itself.
+        let download = f.provider.open(id, None).await.unwrap();
+        f.provider
+            .apply_delist_page(0, &f.page(0, &[id], false))
+            .await
+            .unwrap();
+        ends(&download).await;
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn an_object_that_expires_ends_its_download(pool: PgPool) {
+        let mut f = Fixture::new(pool).await;
+        let p = quick_watch(&mut f).await;
+        let bytes = object(2, 1000);
+        let id = upload(&p, &f.grant(&bytes), &bytes)
+            .await
+            .unwrap()
+            .content_id;
+        let download = p.open(id, None).await.unwrap();
+        f.clock.set(t(T0 + 21_600 + 300));
+        ends(&download).await;
+        assert_eq!(code(read(&p, id, None).await), "not_found");
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn a_delisting_by_another_process_ends_a_download(pool: PgPool) {
+        let mut f = Fixture::new(pool).await;
+        let p = quick_watch(&mut f).await;
+        let bytes = object(3, 1000);
+        let id = upload(&p, &f.grant(&bytes), &bytes)
+            .await
+            .unwrap()
+            .content_id;
+        let download = p.open(id, None).await.unwrap();
+        // Another process records the delisting in the shared state store.
+        PgStateStore::new(f.pool.clone()).delist(id).await.unwrap();
+        ends(&download).await;
+    }
+}

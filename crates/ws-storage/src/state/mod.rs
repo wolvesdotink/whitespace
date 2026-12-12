@@ -225,6 +225,10 @@ pub struct Served {
     pub size: u64,
     /// The stored media type, section 10.3 "Media type". A hint only.
     pub media_type: MediaType,
+    /// The first provider clock value at which the object is no longer
+    /// live by its retain until, see [`rules::live_until`](crate::rules::live_until).
+    /// A later lease can move it later; a delisting ends the object before.
+    pub live_until: UnixTime,
 }
 
 /// The delist feed of section 7.1 of the HTTP binding, as stored.

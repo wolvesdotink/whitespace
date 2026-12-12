@@ -350,6 +350,7 @@ fn object_row(tuple: ObjectTuple) -> Result<ObjectRow, StorageError> {
             generation: GenerationId::from_slice(&generation)?,
             size: decode_size(size)?,
             media_type: decode_media_type(media_type)?,
+            live_until: rules::live_until(decode_time(retain_until)),
         }),
         (None, None, None) => None,
         _ => return Err(StorageError::Corrupt("partly attached object")),

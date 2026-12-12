@@ -19,7 +19,7 @@ use tracing::warn;
 use ws_protocol::{GrantId, KeyId, ProviderId, StructureType, UnixTime};
 
 pub use delist::{DelistApplied, DelistStatus};
-pub use download::{ByteRange, Download};
+pub use download::{ByteRange, Download, RangeRequest};
 pub use recovery::RecoveryReport;
 pub use sweep::SweepReport;
 pub use upload::{Upload, UploadReceipt};
