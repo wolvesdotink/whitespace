@@ -10,13 +10,13 @@ Every route is signed. The account that acts or reads is always the signer, and 
 
 | Route | Does | Answers |
 |---|---|---|
-| `PUT /social/following/{account}` | The caller follows the account | 201 began, 200 already following, 400, 401, 409, 413, 422 |
-| `DELETE /social/following/{account}` | The caller stops following | 204, 400, 401, 413 |
-| `GET /social/following/{account}` | Whether the caller follows the account | 200, 400, 401, 413 |
-| `GET /social/following` | The accounts the caller follows, in pages | 200, 400, 401, 413 |
-| `GET /social/followers` | The accounts that follow the caller, in pages | 200, 400, 401, 413 |
-| `DELETE /social/followers/{account}` | The caller removes one of its followers | 204, 400, 401, 413 |
-| `GET /social/me` | The caller's two counts | 200, 400, 401, 413 |
+| `PUT /social/following/{account}` | The caller follows the account | 201 began, 200 already following, 400, 401, 409, 410, 413, 422 |
+| `DELETE /social/following/{account}` | The caller stops following | 204, 400, 401, 410, 413 |
+| `GET /social/following/{account}` | Whether the caller follows the account | 200, 400, 401, 410, 413 |
+| `GET /social/following` | The accounts the caller follows, in pages | 200, 400, 401, 410, 413 |
+| `GET /social/followers` | The accounts that follow the caller, in pages | 200, 400, 401, 410, 413 |
+| `DELETE /social/followers/{account}` | The caller removes one of its followers | 204, 400, 401, 410, 413 |
+| `GET /social/me` | The caller's two counts | 200, 400, 401, 410, 413 |
 
 Bodies:
 
@@ -34,6 +34,7 @@ Refusals are problem details with a `code`:
 | `invalid_limit` | 400 | `limit` is not a whole number from 1 to 100 |
 | `cannot_follow_self` | 422 | `PUT /social/following/{account}` names the caller |
 | `following_limit_reached` | 409 | The caller already follows 5,000 accounts |
+| `account_deleted` | 410 | The hub deleted the caller's account, or `PUT /social/following/{account}` names an account the hub deleted |
 
 No refusal has a `pointer` member: no route takes a body, so no body member can be at fault.
 
@@ -65,7 +66,9 @@ These are the rules and defaults of the first version. The project owner may cha
 | Decision | Chosen | Rejected, and why |
 |---|---|---|
 | Following oneself | Refused with `cannot_follow_self` (422). `DELETE` and `GET` for oneself answer as for any account the caller does not follow | Accepting it: a follow of oneself means nothing and would count |
-| Accounts that do not exist | Any well-formed account id can be followed. A follow of an id no account has is inert | Checking: the module reads no other module's data, and the identity module publishes no events yet. When it publishes account deletion, this module subscribes and removes every follow of and to the deleted account |
+| Accounts that do not exist | Any well-formed account id can be followed. A follow of an id no account has is inert | Checking: the module reads no other module's data. It asks only whether an account was deleted, through `ws_core::AccountStanding` |
+| A follow of a deleted account | Refused with `account_deleted` (410). The hub's deletion status is public anyway (`GET /identity/accounts/{account}/deletion`), so the answer tells nothing new | Answering as for any account: the edge would land after the deletion and keep the deleted account's id |
+| Ending a follow with a deleted account | 204 and no change, no event: the deletion handler removes the edge | Removing it in the request: the handler does it anyway, and an event would name the deleted account again |
 | Follow limit | 5,000 accounts per follower, `following_limit_reached` (409) above it. Following an account the caller already follows succeeds at the limit | No limit: one account could store as many rows as it likes |
 | Removing a follower | The follower may follow again at once | Blocking: it comes with moderation, later |
 | Status of a follow | 201 when it began, 200 when it existed | 204 for both: the caller could not tell whether it changed anything |
@@ -80,13 +83,13 @@ These are the rules and defaults of the first version. The project owner may cha
 
 ## Concurrency
 
-Every write runs at `READ COMMITTED` and takes exactly two locks: the rows of its two accounts in `accounts`, the smaller account id first. A follow inserts a missing row just before it locks it. The edge and both counts change only while both locks are held, and every writer of an edge holds both rows, so the statements on the edge never wait. So no two writes wait for each other in a cycle: each waits only for the row of a larger id than any row it holds. Two follows in opposite directions between the same two accounts both ask for the smaller id first, and do not deadlock.
+Every write runs at `READ COMMITTED`. It first takes shared locks on the standing of both its accounts (`ws_core::AccountStanding`, which an account deletion locks exclusively), then exactly two locks of this module: the rows of its two accounts in `accounts`, the smaller account id first. A follow inserts a missing row just before it locks it. The edge and both counts change only while both locks are held, and every writer of an edge holds both rows, so the statements on the edge never wait. So no two writes wait for each other in a cycle: each waits only for the row of a larger id than any row it holds. Two follows in opposite directions between the same two accounts both ask for the smaller id first, and do not deadlock.
 
 The limit is read from the follower's locked row, so two follows of one account at once never pass it together. The counts change in the same transaction as the edge, so they never drift from the rows.
 
 A popular account's row is locked by every follow of it, one after the other. That is the cost of exact counts and of the lock order. If it ever limits throughput, the follower count can move to several rows per account that are summed on read.
 
-`src/store.rs` explains each step. `src/tests/concurrency.rs` tests the races with hooks and observed lock waits, never with sleeps.
+`src/store.rs` explains each step, gives the lock order of every transaction and argues why no edge lands after an account deletion. `src/tests/concurrency.rs` and `src/tests/deletion.rs` test the races with hooks and observed lock waits, never with sleeps.
 
 ## Events
 
@@ -98,7 +101,24 @@ Each change publishes exactly one event through the outbox, in the same transact
 | `social.unfollowed` | the follower | `{"follower": "…", "followee": "…"}` |
 | `social.follower_removed` | the followee | `{"follower": "…", "followee": "…"}` |
 
-The module subscribes to nothing yet. See "Accounts that do not exist".
+The module subscribes to one event, `identity.account_deleted`, and its handler publishes nothing.
+
+## Account deletion
+
+From the moment the hub accepts a deletion, every route leaves the deleted account out: lists skip it, `GET /social/following/{account}` answers `false` for it, and every request signed by it gets 410 `account_deleted`. A list page can then hold fewer accounts than `limit` and still have a `next_cursor`. Until the handler below has run, the counts of other accounts still include their follows with the deleted account.
+
+The handler `social.erase_account` removes every follow of and to the deleted account, takes each from the counts at its other end, and then removes the account's row. It works in batches of 100 accounts at the other end, each batch its own transaction, so a large graph never holds many locks for long. A batch that finds the account's row gone ends at once, so the handler is idempotent, and after a crash the next delivery goes on where the last committed batch stopped. The module keeps nothing about the deleted account.
+
+## Account export
+
+The module adds the section `social` to the account export of the identity module (bundle format in `crates/modules/identity/README.md`):
+
+| Kind | Data |
+|---|---|
+| `following` (one per account the account follows, newest follow first) | `account`: 32 lowercase hex digits |
+| `follower` (one per account that follows the account, newest follow first) | `account`: 32 lowercase hex digits |
+
+Deleted accounts are left out, also before the deletion handler has run. The counts are not exported: they are the numbers of the records.
 
 ## Tests
 
@@ -106,11 +126,12 @@ The module subscribes to nothing yet. See "Accounts that do not exist".
 - `tests/privacy.rs`: the two-world test of every route, and that reads store nothing.
 - `tests/registration.rs`: how the module registers routes and passes the router to the app.
 - `tests/outbox.rs`: one event per change, none for a request that changes nothing or is refused.
+- `tests/deletion.rs`: what a deleted account looks like before and after its handler, the handler across several batches, and the export with its page edge.
+- `src/tests/deletion.rs`: a follow in flight at the deletion, writes that wait for the deletion, two erasures at once, and a handler stopped between batches.
 - `src/tests/concurrency.rs`: the limit under concurrent follows, opposite follows and removals without deadlock, counts equal to rows after a concurrent mix, and an event that commits with its change or not at all.
 - `bins/ws-api/tests/social.rs`: the routes with real signatures, including the signed query and a path that is not UTF-8, which gets `malformed` only after the signature check.
 
 ## Not here yet
 
-- Removing the follows of a deleted account. That needs an account deletion event from the identity module.
 - Blocking, which comes with moderation.
 - Rate limiting. It belongs in a shared layer of `ws-api`.
