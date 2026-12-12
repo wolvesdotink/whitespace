@@ -44,7 +44,8 @@ pub struct Device {
 pub struct Setup {
     pub app: axum::Router,
     pub audience: Audience,
-    /// The hub media key of this app, generated for the test.
+    /// The hub media key of this app, of the test seed, with its signing
+    /// window.
     pub media_key: HubMediaKey,
     /// The state the app serves from, for tests that read the hub's own
     /// records through its interfaces.
@@ -62,11 +63,14 @@ impl Setup {
             .migrate(&pool)
             .await
             .unwrap_or_else(|err| panic!("{err}"));
-        let hub =
-            SigningKey::generate(SignatureAlgorithm::MlDsa87).unwrap_or_else(|e| panic!("{e}"));
-        let audience = Audience::of(hub.verifying_key());
-        let media_key = HubMediaKey::generate().unwrap_or_else(|err| panic!("{err}"));
-        let state = ws_api::state(pool, audience, media_key.clone());
+        // The hub starts as `ws-api` does: its keys are checked against the
+        // hub clock before it serves.
+        let audience = Audience::of(super::hub::root().verifying_key());
+        let settings = super::hub::settings(super::hub::certificates(now().as_secs()));
+        let (media_key, directory) = ws_api::load_hub_keys(&pool, settings)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        let state = ws_api::state(pool, audience, media_key.clone(), directory);
         let app =
             ws_api::app(&registry, state.clone(), limits).unwrap_or_else(|err| panic!("{err}"));
         Self {
@@ -178,9 +182,22 @@ impl Setup {
         target: &str,
         body: &str,
     ) -> String {
+        self.sign_at(device, account, method, target, body, now())
+    }
+
+    /// As [`sign`](Self::sign), with the signature's time `at`.
+    pub fn sign_at(
+        &self,
+        device: &Device,
+        account: AccountId,
+        method: &str,
+        target: &str,
+        body: &str,
+        at: UnixTime,
+    ) -> String {
         let (path, query) = target.split_once('?').unwrap_or((target, ""));
         let request = HttpRequest::new(method, path, query, body.as_bytes());
-        RequestSignature::sign(&device.key, account, &self.audience, &request, now())
+        RequestSignature::sign(&device.key, account, &self.audience, &request, at)
             .unwrap_or_else(|err| panic!("{err}"))
             .to_header_value()
     }

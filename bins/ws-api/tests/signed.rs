@@ -51,17 +51,20 @@ async fn setup(pool: PgPool, limits: Limits) -> Setup {
         .migrate(&pool)
         .await
         .unwrap_or_else(|err| panic!("{err}"));
-    let hub_key =
-        SigningKey::generate(SignatureAlgorithm::MlDsa87).unwrap_or_else(|e| panic!("{e}"));
-    let audience = Audience::of(hub_key.verifying_key());
-    let media_key = ws_posts::HubMediaKey::generate().unwrap_or_else(|e| panic!("{e}"));
-    let app = |limits| {
-        let state = ws_api::state(pool.clone(), audience, media_key.clone());
-        ws_api::app(&registry, state, limits).unwrap_or_else(|err| panic!("{err}"))
-    };
+    let audience = Audience::of(common::hub::root().verifying_key());
+    let mut apps = Vec::new();
+    for limits in [Limits::default(), limits] {
+        let settings = common::hub::settings(common::hub::certificates(now().as_secs()));
+        let (media_key, directory) = ws_api::load_hub_keys(&pool, settings)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        let state = ws_api::state(pool.clone(), audience, media_key, directory);
+        apps.push(ws_api::app(&registry, state, limits).unwrap_or_else(|err| panic!("{err}")));
+    }
+    let app = apps.pop().unwrap_or_else(|| panic!("no app"));
+    let setup_app = apps.pop().unwrap_or_else(|| panic!("no app"));
     // The account is created with the default limits, because a
     // certificate is larger than the tightest limit a test sets.
-    let (setup_app, app) = (app(Limits::default()), app(limits));
 
     let root = SigningKey::generate(SignatureAlgorithm::MlDsa87).unwrap_or_else(|e| panic!("{e}"));
     let device =

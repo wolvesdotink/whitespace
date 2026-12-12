@@ -12,13 +12,29 @@
 //! A module route requires a request signed by a device key by taking a
 //! [`ws_core::SignedRequest`]. The verifier behind it is the identity
 //! module's [`IdentityVerifier`], which [`state`] puts into the app state
-//! with the audience from `WS_API_AUDIENCE`. In the same way [`state`]
-//! adds the identity module's [`IdentityDirectory`] and the social
-//! module's [`SocialGraph`], which the posts module reads key standing and
-//! the follow graph through, and the hub media key from
-//! `WS_HUB_MEDIA_KEY_SEED`. This is the one place that connects the
-//! interfaces in ws-core with their implementations, so no module depends
-//! on another.
+//! with the audience, the key id of the hub root key. In the same way
+//! [`state`] adds the identity module's [`IdentityDirectory`] as the key
+//! directory and the key records, the social module's [`SocialGraph`], the
+//! directory module's [`SignedDirectory`], and the hub media key. This is
+//! the one place that connects the interfaces in ws-core with their
+//! implementations, so no module depends on another.
+//!
+//! # Hub keys
+//!
+//! Before it serves, [`run`] checks the hub's working keys with
+//! [`load_hub_keys`]: every certificate verifies under the hub root key,
+//! and the media key, the directory key and, if configured, the grant key
+//! each have a certificate for their role that lets the hub sign at the
+//! current hub clock. Otherwise the server does not start, and the error
+//! names the key or the file and the reason. It logs a warning for each
+//! key whose certificates end within 60 days.
+//!
+//! The certificates are read once. When one runs out while the server
+//! runs, the hub stops signing with that key: a publication gets 503
+//! `hub_key_unusable` and stores nothing, and so does a directory lookup
+//! that needs a new answer, and each refusal logs an error that names the
+//! key. A new certificate takes effect when the server starts again with
+//! it.
 //!
 //! # OpenAPI
 //!
@@ -55,9 +71,14 @@ use utoipa::openapi::security::{ApiKey, ApiKeyValue, SecurityScheme};
 use utoipa::{Modify, OpenApi};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
-use ws_core::{AppState, ModuleRegistry, Problem, SIGNATURE_SECURITY_SCHEME};
+use ws_core::{AppState, KeyDirectory, ModuleRegistry, Problem, SIGNATURE_SECURITY_SCHEME};
+use ws_crypto::VerifyingKey;
+use ws_directory::{
+    CertificateFile, DirectoryKey, HubKeys, KeyError, ProviderSetting, SignedDirectory,
+};
 use ws_identity::{IdentityDirectory, IdentityVerifier};
 use ws_posts::HubMediaKey;
+use ws_protocol::directory::HubKeyRole;
 use ws_protocol::identity::Audience;
 use ws_social::SocialGraph;
 
@@ -91,6 +112,12 @@ const POOL_CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
             name = "social",
             description = "The follow graph. Every route answers about the caller's own follows \
                            only, and lists are newest follow first.",
+        ),
+        (
+            name = "directory",
+            description = "The key directory: hub key certificates, key standings, root key \
+                           statements and provider entries, each signed, so a verifier needs \
+                           only the hub root key. See docs/protocol/directory.md.",
         ),
         (
             name = "posts",
@@ -177,15 +204,96 @@ pub fn openapi_json(
 }
 
 /// The state the routes share: the pool, the identity module's verifier
-/// of signed requests for `audience`, the identity module's key directory,
-/// the social module's follow graph, and the hub media key that signs
+/// of signed requests for `audience`, the identity module's key directory
+/// and key records, the social module's follow graph, the directory
+/// module's signing directory, and the hub media key that signs
 /// publication records.
-pub fn state(pool: PgPool, audience: Audience, media_key: HubMediaKey) -> AppState {
+pub fn state(
+    pool: PgPool,
+    audience: Audience,
+    media_key: HubMediaKey,
+    directory: SignedDirectory,
+) -> AppState {
     AppState::new(pool)
         .with_request_verifier(IdentityVerifier::new(audience))
         .with_key_directory(IdentityDirectory::new())
+        .with_key_records(IdentityDirectory::new())
         .with_follow_graph(SocialGraph::new())
+        .with_hub_directory(directory)
         .with_extension(media_key)
+}
+
+/// The hub's keys as the settings give them, before they are checked.
+#[derive(Debug)]
+pub struct HubKeySettings {
+    /// The hub root public key.
+    pub root_key: VerifyingKey,
+    /// The certificates the root key signed.
+    pub certificates: Vec<CertificateFile>,
+    /// The media key.
+    pub media_key: HubMediaKey,
+    /// The directory key.
+    pub directory_key: DirectoryKey,
+    /// The grant key, if configured.
+    pub grant_key: Option<VerifyingKey>,
+    /// The providers the directory answers for.
+    pub providers: Vec<ProviderSetting>,
+}
+
+/// Checks the hub's keys at the current hub clock, read from `pool` through
+/// the identity module, see [`HubKeys::load`]. Returns the media key with
+/// its signing window and the signing directory.
+///
+/// Logs a warning for each working key whose window ends within
+/// [`ws_directory::RENEWAL_MARGIN_SECS`].
+///
+/// # Errors
+///
+/// [`RunError::Database`] if the clock cannot be read, and
+/// [`RunError::Keys`] with the first problem of the keys.
+pub async fn load_hub_keys(
+    pool: &PgPool,
+    settings: HubKeySettings,
+) -> Result<(HubMediaKey, SignedDirectory), RunError> {
+    let mut conn = pool.acquire().await?;
+    let now = IdentityDirectory::new()
+        .peek_hub_clock(&mut conn)
+        .await
+        .map_err(|err| match err {
+            ws_core::LookupError::Database(err) => RunError::Database(err),
+            other => RunError::Clock(other.to_string()),
+        })?;
+    drop(conn);
+    let HubKeySettings {
+        root_key,
+        certificates,
+        media_key,
+        directory_key,
+        grant_key,
+        providers,
+    } = settings;
+    let mut working = vec![
+        (HubKeyRole::Media, media_key.verifying_key()),
+        (HubKeyRole::Directory, directory_key.verifying_key()),
+    ];
+    if let Some(grant) = &grant_key {
+        working.push((HubKeyRole::Grant, grant));
+    }
+    let keys = HubKeys::load(&root_key, &certificates, &working, now)?;
+    for warning in keys.renewal_warnings(now) {
+        warn!("{warning}");
+    }
+    let window = keys
+        .window(&media_key.key_id())
+        .ok_or(RunError::Keys(KeyError::Unusable {
+            role: HubKeyRole::Media,
+            key_id: media_key.key_id(),
+            why: ws_directory::Unusable::NotConfigured,
+        }))?;
+    let media_key = media_key.with_signing_window(window.from, window.until);
+    let directory = SignedDirectory::new(keys, directory_key, providers)?;
+    info!(media_key_until = window.until.as_secs(), "hub keys checked");
+    Ok((media_key, directory))
 }
 
 /// Builds the complete HTTP application.
@@ -270,12 +378,18 @@ pub enum RunError {
     /// A module name collides with a built-in route.
     #[error("{0}")]
     Routes(#[from] ReservedModuleName),
+    /// The hub's keys do not hold up.
+    #[error("hub keys: {0}")]
+    Keys(#[from] KeyError),
+    /// The hub clock could not be read.
+    #[error("hub clock: {0}")]
+    Clock(String),
 }
 
 /// Runs the API server until SIGTERM or Ctrl-C.
 ///
-/// Connects to the database, migrates it for the production registry, then
-/// serves. Logs `listening` with the bound address once it accepts
+/// Connects to the database, migrates it for the production registry,
+/// checks the hub's keys with [`load_hub_keys`], then serves. Logs `listening` with the bound address once it accepts
 /// connections.
 ///
 /// A shutdown signal during startup stops the startup work at once, even
@@ -317,12 +431,28 @@ pub async fn run(config: Config) -> Result<(), RunError> {
         return Ok(());
     }
 
+    let settings = HubKeySettings {
+        root_key: config.root_key,
+        certificates: config.certificates,
+        media_key: config.media_key,
+        directory_key: config.directory_key,
+        grant_key: config.grant_key,
+        providers: config.providers,
+    };
+    let (media_key, directory) = match load_hub_keys(&pool, settings).await {
+        Ok(checked) => checked,
+        Err(err) => {
+            close_pool(&pool).await;
+            return Err(err);
+        }
+    };
+
     let listener = TcpListener::bind(config.addr).await?;
     info!(addr = %listener.local_addr()?, "listening");
 
     let app = app(
         &registry,
-        state(pool.clone(), config.audience, config.media_key),
+        state(pool.clone(), config.audience, media_key, directory),
         config.limits,
     )?;
     let server = axum::serve(listener, app)

@@ -2,6 +2,130 @@
 // Run `pnpm --filter @whitespace/api-client generate` after the spec changes.
 
 export interface paths {
+    "/directory/accounts/{account}/key-standings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The key standing answers of every device key of an account.
+         * @description One answer per device key the hub recorded for the account, revoked
+         *     ones included, each as `GET /directory/key-standings/{key_id}` gives
+         *     it. The account's own devices use it to find device keys the user did
+         *     not add (section 8.3 of docs/protocol/directory.md). `max-age` follows
+         *     the oldest answer.
+         */
+        get: operations["account_key_standings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/directory/accounts/{account}/root-key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The root key statement of an account.
+         * @description The hub directory key states which root key the hub recorded for the
+         *     account, and when (section 8 of docs/protocol/directory.md). A
+         *     verifier pins it on first use and refuses a later statement that names
+         *     another key. Signed and cached as the key standing answers are.
+         */
+        get: operations["root_key"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/directory/hub-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Every hub key certificate.
+         * @description The certificates the offline hub root key signed for the hub's grant,
+         *     media and directory keys, of every state, as the hub read them when it
+         *     started (section 6 of docs/protocol/directory.md). A verifier that
+         *     holds the hub root key adds each to its keyring, and then verifies
+         *     every other answer of the directory and every publication record with
+         *     the working keys they certify. A cache may keep the list for an hour.
+         */
+        get: operations["hub_keys"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/directory/key-standings/{key_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The key standing answer of one device key.
+         * @description The hub directory key states that the device key acts for an account,
+         *     with its certificate exactly as the hub recorded it and, if the hub
+         *     recorded a revocation or sign-out, that envelope with R, the first time
+         *     the hub recorded one (section 7 of docs/protocol/directory.md). The
+         *     answer is signed at most 21600 seconds before the hub serves it, and
+         *     again whenever the hub's records of the key change, so no answer the
+         *     hub serves leaves out a revocation it recorded before the request.
+         *     `max-age` lets a cache keep it until it is 43200 seconds old. A key the
+         *     hub has no record of gets 404 and no signed answer: a verifier treats
+         *     that as no answer (section 7.1).
+         */
+        get: operations["key_standing"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/directory/providers/{provider_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The provider entry of a storage provider.
+         * @description The hub directory key states the provider's identity key and its
+         *     addresses, in order of preference (section 9 of
+         *     docs/protocol/directory.md). The hub answers for the providers in its
+         *     settings. Signed and cached as the key standing answers are.
+         */
+        get: operations["provider"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/healthz": {
         parameters: {
             query?: never;
@@ -295,11 +419,14 @@ export interface paths {
         };
         /**
          * Read a post.
-         * @description The exact post envelope and its publication record. The answer holds no
-         *     key standing: a viewer takes the standing of the post's device key and
-         *     of the hub media key from signature-authenticated answers, as section 11
-         *     of docs/protocol/posts.md requires, which the key directory will give.
-         *     A post id the hub never published, one that was deleted, and one whose
+         * @description The exact post envelope and its publication record, with the key
+         *     directory's answers a viewer needs to verify them (section 11 of
+         *     docs/protocol/posts.md): the key standing of the post's device key,
+         *     signed by the hub directory key, and the hub key certificates of the
+         *     media key that signed the record and of the directory key. A viewer
+         *     that holds only the hub root key verifies the post from this answer.
+         *     The directory answers are read after the post: a revocation recorded in
+         *     between shows in them. A post id the hub never published, one that was deleted, and one whose
          *     signing key was revoked at or before its receipt time all get the same
          *     404.
          */
@@ -712,6 +839,27 @@ export interface components {
             recorded_at: number;
             revocation?: components["schemas"]["RevocationView"] | null;
         };
+        /**
+         * @description The key directory's answers a viewer needs to verify the posts of an
+         *     answer (section 11 of docs/protocol/posts.md), each once.
+         */
+        DirectoryAnswers: {
+            /**
+             * @description The hub key certificate envelopes (structure type 48), signed by the
+             *     hub root key, of each hub media key that signed one of the records
+             *     and, when `key_standings` is not empty, of the hub directory key,
+             *     each in base64url without padding.
+             */
+            hub_key_certificates: string[];
+            /**
+             * @description A key standing envelope (structure type 49 of
+             *     docs/protocol/directory.md), signed by the hub directory key, for
+             *     each device key that signed one of the posts, in ascending order of
+             *     key id, each in base64url without padding. Each is at most 43200
+             *     seconds old when the hub sends it.
+             */
+            key_standings: string[];
+        };
         /** @description One page of the following feed. */
         FeedPage: {
             /**
@@ -721,6 +869,8 @@ export interface components {
              *     the first page where this is true. Null without `since`.
              */
             caught_up?: boolean | null;
+            /** @description The directory answers for every post of the page. */
+            directory: components["schemas"]["DirectoryAnswers"];
             /**
              * @description On a page read without `cursor`: the mark to pass as `since` on a
              *     later walk. Every post published after this page was read is new
@@ -776,6 +926,34 @@ export interface components {
              *     only this account can take the handle.
              */
             held_until: number;
+        };
+        /** @description Every hub key certificate the hub holds. */
+        HubKeysView: {
+            /**
+             * @description Hub key certificate envelopes (structure type 48 of
+             *     docs/protocol/directory.md), each exactly as the hub root key signed
+             *     it, in base64url without padding: for every working key of every
+             *     role, active, retired or revoked, that the hub has certificates
+             *     for. A verifier adds each to its keyring.
+             */
+            certificates: string[];
+        };
+        /** @description The key standing answer of one device key. */
+        KeyStandingView: {
+            /**
+             * @description The key standing envelope (structure type 49), signed by the hub
+             *     directory key, in base64url without padding.
+             */
+            answer: string;
+        };
+        /** @description The key standing answers of every device key of an account. */
+        KeyStandingsView: {
+            /**
+             * @description One key standing envelope (structure type 49) for each device key
+             *     the hub recorded for the account, revoked ones included, in
+             *     ascending order of key id, in base64url without padding.
+             */
+            answers: string[];
         };
         /**
          * @description A reserved account id and the first device certificate for it.
@@ -871,8 +1049,24 @@ export interface components {
              */
             updated_at: number;
         };
+        /** @description One post with its record and the directory answers that verify it. */
+        PostAnswer: {
+            /**
+             * @description The directory answers for the post's signing key and the record's
+             *     media key.
+             */
+            directory: components["schemas"]["DirectoryAnswers"];
+            /** @description The post envelope, in base64url without padding. */
+            post: string;
+            /** @description The post id, 66 lowercase hex digits. */
+            post_id: string;
+            /** @description The publication record, in base64url without padding. */
+            publication: string;
+        };
         /** @description One page of a creator's posts. */
         PostPage: {
+            /** @description The directory answers for every post of the page. */
+            directory: components["schemas"]["DirectoryAnswers"];
             /**
              * @description The cursor of the next page, or null on the last page. Treat it as
              *     opaque.
@@ -1022,6 +1216,14 @@ export interface components {
              */
             handle: string;
         };
+        /** @description The provider entry of a storage provider. */
+        ProviderView: {
+            /**
+             * @description The provider entry envelope (structure type 51), signed by the hub
+             *     directory key, in base64url without padding.
+             */
+            entry: string;
+        };
         /** @description A published post's id and its publication record. */
         PublishedView: {
             /**
@@ -1101,6 +1303,14 @@ export interface components {
              */
             recorded_at: number;
         };
+        /** @description The root key statement of an account. */
+        RootKeyView: {
+            /**
+             * @description The root key statement envelope (structure type 50), signed by the
+             *     hub directory key, in base64url without padding.
+             */
+            statement: string;
+        };
         /**
          * @description A rule that sorts a list, by name.
          *
@@ -1118,6 +1328,235 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    account_key_standings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The account id, 32 lowercase hex digits. */
+                account: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The answers. `Cache-Control: public, max-age=N`, N from 1 to 43200. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeyStandingsView"];
+                };
+            };
+            /** @description `malformed`: the account id is not 32 lowercase hex digits, or the request has a query. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `unknown_account`: the account does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `hub_key_unusable`: the hub may not sign with its directory key now. Or the database did not answer. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    root_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The account id, 32 lowercase hex digits. */
+                account: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The statement. `Cache-Control: public, max-age=N`, N from 1 to 43200. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RootKeyView"];
+                };
+            };
+            /** @description `malformed`: the account id is not 32 lowercase hex digits, or the request has a query. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `unknown_account`: the account does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `hub_key_unusable`: the hub may not sign with its directory key now. Or the database did not answer. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    hub_keys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Every hub key certificate. `Cache-Control: public, max-age=3600`. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HubKeysView"];
+                };
+            };
+            /** @description `malformed`: the request has a query. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    key_standing: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The device key id, 64 lowercase hex digits. */
+                key_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The answer. `Cache-Control: public, max-age=N`, N from 1 to 43200. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeyStandingView"];
+                };
+            };
+            /** @description `malformed`: the key id is not 64 lowercase hex digits, or the request has a query. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `unknown_key`: the hub has no record of the key. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `hub_key_unusable`: the hub may not sign with its directory key now. Or the database did not answer. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    provider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The provider id, the key id of its identity key: 64 lowercase hex digits. */
+                provider_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The entry. `Cache-Control: public, max-age=N`, N from 1 to 43200. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderView"];
+                };
+            };
+            /** @description `malformed`: the provider id is not 64 lowercase hex digits, or the request has a query. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `unknown_provider`: the hub answers for no provider with this id. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `hub_key_unusable`: the hub may not sign with its directory key now. Or the database did not answer. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     healthz: {
         parameters: {
             query?: never;
@@ -1577,6 +2016,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description `hub_key_unusable`: a hub key the answer needs has no certificate that lets it sign now. Or the database did not answer. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     get_feed: {
@@ -1631,6 +2079,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description `hub_key_unusable`: a hub key the answer needs has no certificate that lets it sign now. Or the database did not answer. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     get_post: {
@@ -1645,13 +2102,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The post and its record. */
+            /** @description The post, its record and the directory answers that verify them. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PostView"];
+                    "application/json": components["schemas"]["PostAnswer"];
                 };
             };
             /** @description `malformed`: the post id is not 66 lowercase hex digits with a known hash algorithm, or the request has a query. */
@@ -1665,6 +2122,15 @@ export interface operations {
             };
             /** @description `post_not_found`: the hub serves no post with this id. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `hub_key_unusable`: a hub key the answer needs has no certificate that lets it sign now. Or the database did not answer. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -1758,6 +2224,15 @@ export interface operations {
             };
             /** @description `not_yet_valid`: created at is more than 300 seconds after the hub clock. `media_not_supported`: the post names a media manifest, which the hub does not publish yet. `unsupported_block`, `invalid_characters`, `not_normalized`, `invalid_format`, `cluster_too_long`: a text block breaks the publish rule, with the block's index from 0 in `block`. `too_long`: the text blocks together have more than 5000 grapheme clusters. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `hub_key_unusable`: the certificates of the hub media key do not let it sign at the publication time, so the hub signs no record and stores nothing. Or the database did not answer. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

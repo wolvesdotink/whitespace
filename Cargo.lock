@@ -3817,11 +3817,13 @@ dependencies = [
  "ws-app",
  "ws-core",
  "ws-crypto",
+ "ws-directory",
  "ws-identity",
  "ws-posts",
  "ws-profiles",
  "ws-protocol",
  "ws-social",
+ "zeroize",
 ]
 
 [[package]]
@@ -3835,6 +3837,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "ws-core",
+ "ws-directory",
  "ws-identity",
  "ws-posts",
  "ws-profiles",
