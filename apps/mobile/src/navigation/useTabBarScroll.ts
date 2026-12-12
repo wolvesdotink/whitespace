@@ -39,11 +39,22 @@ export type TabBarScrollProps = Pick<
 export type TabBarScrollOptions = Omit<TabBarScrollProps, "scrollEventThrottle"> & {
   /** Pass the `inverted` you give the list, such as for a chat. */
   inverted?: boolean;
+  /**
+   * The insets the list really has above and below its content, in points.
+   * Pass them when the list lets iOS adjust its insets on its own, with a
+   * `contentInsetAdjustmentBehavior` other than "never": the scroll event
+   * carries only the `contentInset` prop, not what iOS adds. When set, they
+   * replace the event's insets, and are never added to them.
+   */
+  effectiveInsets?: { top: number; bottom: number };
 };
 
 type ScrollEvent = NativeSyntheticEvent<NativeScrollEvent>;
 
-/** What the list last said about itself. Sizes are unknown until it says. */
+/**
+ * What the list last said about itself. Sizes are unknown until it says.
+ * The insets are the scroll event's.
+ */
 type Geometry = {
   offset: number;
   insetStart: number;
@@ -66,8 +77,16 @@ type Geometry = {
  * them after its own work, where a prop of the same name on the list would
  * replace the hook's. It sets `scrollEventThrottle` to
  * `tabBarMotion.scrollEventIntervalMs`. Pass `inverted` if the list is
- * inverted. It reads the content insets from each scroll event, so a list
- * with insets, such as iOS adds for bars, reads its ends right.
+ * inverted.
+ *
+ * Insets: it reads `contentInset` from each scroll event, which is the
+ * list's `contentInset` prop, plus the room iOS makes for the keyboard when
+ * `automaticallyAdjustKeyboardInsets` is set. The event does not carry the
+ * insets iOS adds by itself for the safe area and bars. React Native turns
+ * that adjustment off unless the list sets `contentInsetAdjustmentBehavior`.
+ * A list that turns it on must pass its real top and bottom insets as
+ * `effectiveInsets`, which then replace the event's, or its ends are off by
+ * the inset iOS added. A list that pads its content instead needs nothing.
  *
  * - A drag's start begins a fresh run from where the list really is, and the
  *   end of a drag and of the momentum count like scroll events, since on iOS
@@ -113,27 +132,23 @@ export function useTabBarScroll(options: TabBarScrollOptions = {}): TabBarScroll
     const send = (kind: ReportKind) => {
       const { contentLength, viewportLength } = geometry;
       if (contentLength === undefined || viewportLength === undefined) return;
+      const effective = caller.current.effectiveInsets;
       const metrics: ScrollMetrics = {
         offset: geometry.offset,
         contentLength,
         viewportLength,
-        insetStart: geometry.insetStart,
-        insetEnd: geometry.insetEnd,
+        insetStart: effective?.top ?? geometry.insetStart,
+        insetEnd: effective?.bottom ?? geometry.insetEnd,
         inverted: caller.current.inverted === true,
       };
       minimizer.report({ tab: screen.name, id }, metrics, screen.isFocused() ? kind : "track");
     };
     const read = ({ nativeEvent }: ScrollEvent) => {
-      // iOS gives the inset it really applies, bars included, where it can.
-      const event = nativeEvent as NativeScrollEvent & {
-        adjustedContentInset?: NativeScrollEvent["contentInset"];
-      };
-      const inset = event.adjustedContentInset ?? event.contentInset;
-      geometry.offset = event.contentOffset.y;
-      geometry.contentLength = event.contentSize.height;
-      geometry.viewportLength = event.layoutMeasurement.height;
-      geometry.insetStart = inset?.top ?? 0;
-      geometry.insetEnd = inset?.bottom ?? 0;
+      geometry.offset = nativeEvent.contentOffset.y;
+      geometry.contentLength = nativeEvent.contentSize.height;
+      geometry.viewportLength = nativeEvent.layoutMeasurement.height;
+      geometry.insetStart = nativeEvent.contentInset?.top ?? 0;
+      geometry.insetEnd = nativeEvent.contentInset?.bottom ?? 0;
     };
     return {
       scrollEventThrottle: tabBarMotion.scrollEventIntervalMs,
@@ -178,6 +193,6 @@ export function useTabBarScroll(options: TabBarScrollOptions = {}): TabBarScroll
   }, [minimizer, screen, id]);
 
   if (tracked !== undefined) return tracked;
-  const { inverted: _inverted, ...handlers } = options;
+  const { inverted: _inverted, effectiveInsets: _effectiveInsets, ...handlers } = options;
   return handlers;
 }

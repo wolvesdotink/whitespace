@@ -51,12 +51,10 @@ function event(
     content = 3000,
     viewport = 800,
     contentInset = inset(0),
-    adjusted,
   }: Partial<{
     content: number;
     viewport: number;
     contentInset: Inset;
-    adjusted: Inset;
   }> = {},
 ) {
   return {
@@ -65,7 +63,6 @@ function event(
       contentSize: { width: 390, height: content },
       layoutMeasurement: { width: 390, height: viewport },
       contentInset,
-      ...(adjusted !== undefined && { adjustedContentInset: adjusted }),
     },
   } as unknown as NativeSyntheticEvent<NativeScrollEvent>;
 }
@@ -215,20 +212,36 @@ describe("useTabBarScroll", () => {
     expect(minimizer.compact()).toBe(true);
   });
 
+  // Fabric's scroll event carries the list's contentInset, and nothing for
+  // what iOS adds by automatic adjustment.
   it("reads the insets from the scroll event", async () => {
     await show();
     const contentInset = inset(100);
+    // 0 and then 40 pt into the list, past the edge and the threshold.
     await scroll(-100, { contentInset });
     await scroll(-60, { contentInset });
     expect(minimizer.compact()).toBe(true);
   });
 
-  it("prefers the adjusted inset where the event has one", async () => {
-    await show();
-    const adjusted = inset(100);
-    await scroll(-100, { adjusted });
-    await scroll(-60, { adjusted });
+  it("takes the effective insets in place of the event's", async () => {
+    // iOS added 100 pt above the content that the event does not report.
+    await show({ effectiveInsets: { top: 100, bottom: 0 } });
+    await scroll(-100);
+    await scroll(-60);
     expect(minimizer.compact()).toBe(true);
+  });
+
+  it("never adds the effective insets to the event's", async () => {
+    // The caller passes the whole inset, which includes the event's 100 pt.
+    await show({ effectiveInsets: { top: 0, bottom: 100 } });
+    const contentInset = inset(0, 100);
+    await scroll(500, { contentInset });
+    await scroll(700, { contentInset });
+    expect(minimizer.compact()).toBe(true);
+    // The list can scroll 3,000 + 100 - 800 = 2,300 pt, so this is its
+    // end. Counted twice, the end would be 100 pt further on.
+    await scroll(2300, { contentInset });
+    expect(minimizer.compact()).toBe(false);
   });
 
   it("reads an inverted list from its bottom", async () => {
@@ -285,7 +298,9 @@ describe("useTabBarScroll", () => {
 
   it("passes the screen's handlers through outside the tabs", async () => {
     const onScroll = jest.fn();
-    await render(<List options={{ onScroll, inverted: true }} />);
+    await render(
+      <List options={{ onScroll, inverted: true, effectiveInsets: { top: 10, bottom: 20 } }} />,
+    );
     expect(props).toEqual({ onScroll });
   });
 });
