@@ -91,8 +91,9 @@ export const borderWidth = {
 /** Widths of the logo mark. */
 export const logoSize = {
   /**
-   * At the top of the home screen. The mark is a quiet signature there, about
-   * as heavy as a line of label text, not a headline.
+   * In the opening. The splash in apps/mobile/app.json and the web launch
+   * layer in apps/mobile/public/index.html use the same width; a test in
+   * apps/mobile checks it.
    */
-  header: 44,
+  opening: 144,
 } as const;

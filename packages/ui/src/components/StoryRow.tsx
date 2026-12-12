@@ -59,7 +59,6 @@ export function StoryRow({ items, onOpen, own, label, testID }: StoryRowProps) {
       keyExtractor={(entry) => (entry.kind === "own" ? OWN_KEY : `story-${entry.item.key}`)}
       showsHorizontalScrollIndicator={false}
       contentContainerStyle={{
-        // The first thumbnail lines up with the logo above it.
         paddingHorizontal: theme.space.sm,
         gap: theme.space.xs,
       }}
