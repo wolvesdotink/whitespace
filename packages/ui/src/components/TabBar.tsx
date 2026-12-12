@@ -106,8 +106,11 @@ export type TabBarProps = {
   /**
    * Called when the bar drops a request for the compact form, so the caller
    * stops asking until the next scroll asks again: a press on any compact
-   * tab, keyboard use in the tab list on the web, and a change of Reduce
-   * Motion or the screen reader while the caller asks for the compact form.
+   * tab, keyboard use in the tab list on the web, and a change of whether
+   * the compact form is allowed while the caller asks for it. Reduce Motion
+   * and the screen reader decide that together, so a second one turning on
+   * while the first already keeps the bar full changes nothing and calls
+   * nothing.
    */
   onExpand?: () => void;
   testID?: string;
@@ -374,8 +377,10 @@ function useCompactStatus(web: boolean): CompactStatus {
 }
 
 /**
- * Whether the caller's compact request predates a change of the settings
- * that allow the compact form. Such a request is dropped: the bar shows full
+ * Whether the caller's compact request predates a change of whether the
+ * settings allow the compact form, in either direction. A setting that
+ * changes without changing that answer does not count. Such a request is
+ * dropped: the bar shows full
  * and asks the caller, through `onExpand`, to stop asking. Otherwise Reduce
  * Motion turned on and off again would bring back a compact bar that no new
  * scroll asked for. The first report of the settings at start is not a

@@ -40,9 +40,11 @@ export type ScrollFrame = {
  * What one tab remembers about its list: the last place it reported, where
  * the current run in one direction started, and the frame both were
  * measured in. The places are in reading order: 0 is the top of the list as
- * the user sees it.
+ * the user sees it. `stale` marks a place worked out from a new size and the
+ * offset of an older event, which the list may have moved since, as it does
+ * when content is added above what the user sees.
  */
-export type ScrollTrack = { last: number; anchor: number; frame: ScrollFrame };
+export type ScrollTrack = { last: number; anchor: number; frame: ScrollFrame; stale: boolean };
 
 export type Step = { track: ScrollTrack; compact: boolean };
 
@@ -99,13 +101,19 @@ function wantsFull(y: number, end: number): boolean {
  * - An event measured in another frame than the last one, such as one that
  *   brings a new content height before the size callback does, rebases
  *   instead: the change of frame moves no finger, so it is not distance.
+ * - So does the first event after a size callback. The callback knew the new
+ *   size but only the old offset, and the list may have shifted that offset
+ *   to keep the same content in view.
  */
 export function step(previous: ScrollTrack | undefined, compact: boolean, m: ScrollMetrics): Step {
   const frame = frameOf(m);
-  if (previous !== undefined && !sameFrame(previous.frame, frame)) return rebase(compact, m);
+  if (previous !== undefined && (previous.stale || !sameFrame(previous.frame, frame))) {
+    return rebase(compact, m);
+  }
   const { y, end } = place(m);
-  if (wantsFull(y, end)) return { track: { last: y, anchor: y, frame }, compact: false };
-  if (previous === undefined) return { track: { last: y, anchor: y, frame }, compact };
+  const fresh = { last: y, anchor: y, frame, stale: false };
+  if (wantsFull(y, end)) return { track: fresh, compact: false };
+  if (previous === undefined) return { track: fresh, compact };
   const { last } = previous;
   let { anchor } = previous;
   // A turn starts a new run where the list turned.
@@ -113,7 +121,7 @@ export function step(previous: ScrollTrack | undefined, compact: boolean, m: Scr
   let next = compact;
   if (!compact && y - anchor >= tabBarScroll.shrinkAfter) next = true;
   else if (compact && anchor - y >= tabBarScroll.growAfter) next = false;
-  return { track: { last: y, anchor, frame }, compact: next };
+  return { track: { last: y, anchor, frame, stale: false }, compact: next };
 }
 
 /**
@@ -121,12 +129,14 @@ export function step(previous: ScrollTrack | undefined, compact: boolean, m: Scr
  * For the start of a drag, and for a change of the list's frame, such as
  * its height, its content's height or its insets, which moves no finger.
  * The ends and the minimum range still apply, so a list that a change of
- * size leaves at its end, or too short, gets the full bar.
+ * size leaves at its end, or too short, gets the full bar. Pass `stale` when
+ * the offset is older than the sizes, so the next scroll event starts the
+ * run again from where the list really is.
  */
-export function rebase(compact: boolean, m: ScrollMetrics): Step {
+export function rebase(compact: boolean, m: ScrollMetrics, stale = false): Step {
   const { y, end } = place(m);
   return {
-    track: { last: y, anchor: y, frame: frameOf(m) },
+    track: { last: y, anchor: y, frame: frameOf(m), stale },
     compact: compact && !wantsFull(y, end),
   };
 }
@@ -134,11 +144,13 @@ export function rebase(compact: boolean, m: ScrollMetrics): Step {
 /**
  * How a report counts. `scroll` is the list moving under a finger or a
  * fling: a scroll event, the end of a drag or the end of the momentum.
- * `rebase` starts a fresh run, for the start of a drag and for a change of
- * the list's size. `track` only notes where a list is whose tab is not on
- * screen, so it changes nothing now and its place is right when it returns.
+ * `rebase` starts a fresh run, for the start of a drag. `resize` does the
+ * same for a size callback, whose offset is the last event's and may be out
+ * of date, so the next scroll event starts the run once more. `track` only
+ * notes where a list is whose tab is not on screen, so it changes nothing
+ * now and its place is right when it returns.
  */
-export type ReportKind = "scroll" | "rebase" | "track";
+export type ReportKind = "scroll" | "rebase" | "resize" | "track";
 
 /**
  * One list that reports to the minimizer: the tab it is in, and a value
@@ -205,7 +217,9 @@ export function createTabBarMinimizer(): TabBarMinimizer {
       const live = tab === active && kind !== "track";
       const current = live && compact;
       const result =
-        kind === "scroll" ? step(tracks.get(tab), current, metrics) : rebase(current, metrics);
+        kind === "scroll"
+          ? step(tracks.get(tab), current, metrics)
+          : rebase(current, metrics, kind === "resize");
       tracks.set(tab, result.track);
       if (live) set(result.compact);
     },

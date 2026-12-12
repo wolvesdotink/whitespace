@@ -211,6 +211,7 @@ describe("rebase", () => {
           insetEnd: 0,
           inverted: false,
         },
+        stale: false,
       },
       compact: true,
     });
@@ -296,6 +297,21 @@ describe("createTabBarMinimizer", () => {
     m.report(source("index"), at(START + 400), "rebase");
     m.report(source("index"), at(START + 410));
     expect(m.compact()).toBe(false);
+  });
+
+  it("starts the run again at the first event after a size callback", () => {
+    const m = createTabBarMinimizer();
+    m.select("index");
+    m.report(source("index"), at(START));
+    // 300 pt of content arrive above the view. The callback knows the new
+    // height and the old offset; the list then reports the shifted offset.
+    m.report(source("index"), at(START, 3300), "resize");
+    m.report(source("index"), at(START + 300, 3300));
+    expect(m.compact()).toBe(false);
+    m.report(source("index"), at(START + 300 + shrinkAfter - 1, 3300));
+    expect(m.compact()).toBe(false);
+    m.report(source("index"), at(START + 300 + shrinkAfter, 3300));
+    expect(m.compact()).toBe(true);
   });
 
   it("only notes where a list is while its screen is hidden", () => {

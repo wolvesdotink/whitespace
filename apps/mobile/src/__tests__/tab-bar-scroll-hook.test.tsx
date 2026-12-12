@@ -171,13 +171,33 @@ describe("useTabBarScroll", () => {
     },
   );
 
-  it("does not count a new viewport height or inset in a scroll event as a gesture", async () => {
-    await show();
+  it("does not count a new viewport height in a scroll event as a gesture", async () => {
+    // Inverted, so a shorter viewport moves the same offset 300 pt further
+    // down the list in reading order.
+    await show({ inverted: true });
     await scroll(500);
     await scroll(500, { viewport: 500 });
     expect(minimizer.compact()).toBe(false);
-    await scroll(500, { viewport: 500, contentInset: inset(300) });
+  });
+
+  it("does not count a new inset in a scroll event as a gesture", async () => {
+    await show();
+    await scroll(500);
+    await scroll(500, { contentInset: inset(300) });
     expect(minimizer.compact()).toBe(false);
+  });
+
+  // The size callback comes first, then the list reports the offset it
+  // shifted to so the same item stays in view.
+  it("does not count content added above the view as a gesture", async () => {
+    await show();
+    await scroll(500);
+    await act(async () => props.onContentSizeChange?.(390, 3300));
+    await scroll(800, { content: 3300 });
+    expect(minimizer.compact()).toBe(false);
+    // A real scroll down from there still shrinks the bar.
+    await scroll(800 + shrinkAfter, { content: 3300 });
+    expect(minimizer.compact()).toBe(true);
   });
 
   it("keeps a run going through size callbacks that bring no new height", async () => {
@@ -204,11 +224,13 @@ describe("useTabBarScroll", () => {
     await show();
     await fire("onScrollBeginDrag", event(500));
     await scroll(510);
-    // A page loads: the run starts again at 510 in the longer list.
+    // A page loads: the run starts again at the next scroll event, at 520
+    // in the longer list.
     await act(async () => props.onContentSizeChange?.(390, 6000));
-    await scroll(510 + shrinkAfter - 1, { content: 6000 });
+    await scroll(520, { content: 6000 });
+    await scroll(520 + shrinkAfter - 1, { content: 6000 });
     expect(minimizer.compact()).toBe(false);
-    await scroll(510 + shrinkAfter, { content: 6000 });
+    await scroll(520 + shrinkAfter, { content: 6000 });
     expect(minimizer.compact()).toBe(true);
   });
 

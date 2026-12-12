@@ -95,7 +95,9 @@ type Geometry = {
  *   checked again from where the list is, so a list left at its end, or too
  *   short to scroll far, grows the bar. It never counts as a gesture, even
  *   when a scroll event or the end of a gesture brings the new size before
- *   the size callback does. A layout or content size callback that brings
+ *   the size callback does, or when the callback comes first and the list
+ *   shifts its offset afterwards, as it does for content added above what
+ *   the user sees. A layout or content size callback that brings
  *   no new height, such as a change of width, changes nothing, so a run
  *   down the list carries on.
  * - While its screen is not on screen, such as under a screen pushed over the
@@ -173,19 +175,20 @@ export function useTabBarScroll(options: TabBarScrollOptions = {}): TabBarScroll
         caller.current.onMomentumScrollEnd?.(event);
       },
       // Only a new height changes the frame. A change of width, or the
-      // same height again, leaves the run as it is.
+      // same height again, leaves the run as it is. The offset here is the
+      // last event's, so the minimizer starts the run again at the next one.
       onLayout: (event: LayoutChangeEvent) => {
         const { height } = event.nativeEvent.layout;
         if (height !== geometry.viewportLength) {
           geometry.viewportLength = height;
-          send("rebase");
+          send("resize");
         }
         caller.current.onLayout?.(event);
       },
       onContentSizeChange: (width: number, height: number) => {
         if (height !== geometry.contentLength) {
           geometry.contentLength = height;
-          send("rebase");
+          send("resize");
         }
         caller.current.onContentSizeChange?.(width, height);
       },
