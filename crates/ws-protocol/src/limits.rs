@@ -184,6 +184,12 @@ pub const MAX_DIRECTORY_ANSWER_AGE_SECS: u64 = 86_400;
 /// for at least 12 hours. Not a parser limit.
 pub const MAX_SERVED_ANSWER_AGE_SECS: u64 = 43_200;
 
+/// Most answers with a revocation that a verifier of the key directory
+/// keeps for one account and device key as candidates for R. Not a parser
+/// limit. Section 10.4 of `docs/protocol/directory.md` says which ones it
+/// drops.
+pub const MAX_REVOCATION_CANDIDATES: usize = 4;
+
 /// Longest validity of a hub key certificate, from its issued at to its
 /// valid until, in seconds: 90 days. The hub root key signs new
 /// certificates at least every 30 days, so a missed signing leaves 60 days.

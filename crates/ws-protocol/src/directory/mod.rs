@@ -69,7 +69,7 @@
 //!
 //! // The standing of the device key at this time. Post verification
 //! // resolves it again at its own time.
-//! let resolved = state.resolve([standing.as_bytes()], now);
+//! let resolved = state.resolve([standing.as_bytes()], now)?;
 //! assert!(resolved.device_key(&KeyId::of(device.verifying_key())).is_some());
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
@@ -79,7 +79,8 @@
 //! - Ship the hub root key with the build and pass it to
 //!   [`HubKeyring::new`].
 //! - Keep state. Store every hub key certificate added to the keyring,
-//!   every root key pinned and the revocation evidence of
+//!   every root key pinned, the clock floor of
+//!   [`DirectoryState::clock_floor`] and the revocation evidence of
 //!   [`DirectoryState::revocation_evidence`], durably, and load them
 //!   again after a restart.
 //! - Fetch new hub key certificates at least once per freshness bound, and
@@ -88,7 +89,8 @@
 //!   for the account with the root key they know, and warn the user on a
 //!   mismatch (section 8.3 of the specification).
 //! - Pass the reading of a [`TimeFloor`](crate::TimeFloor) as every
-//!   `now`.
+//!   `now`, and never lower that floor. A [`DirectoryState`] refuses a
+//!   `now` below the latest one it was given.
 
 mod answers;
 mod hub_key;

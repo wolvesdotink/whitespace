@@ -212,23 +212,12 @@ fn standing_is_resolved_at_the_time_of_post_verification() {
     let (record, post_bytes, manifest_bytes) = published("device", NOW - 100, "hub-media");
     let answer = standing("device", NOW - 60, None);
     let mut state = state();
-    let at_t = state.resolve([answer.as_slice()], t(NOW));
+    let at_t = state.resolve([answer.as_slice()], t(NOW)).unwrap();
     assert_eq!(
         at_t.device_key(&device_id("device")),
         Some((account(), KeyStatus::Active))
     );
     assert_eq!(at_t.now(), t(NOW));
-    let later = NOW + 2 * DAY;
-    let result = state.verify_published_post(
-        &record,
-        &post_bytes,
-        Some(&manifest_bytes),
-        [answer.as_slice()],
-        None,
-        Some(&account()),
-        t(later),
-    );
-    assert_eq!(result.map(|_| ()), Err(Error::WrongSigner));
     // One second before the bound it still verifies.
     let result = state.verify_published_post(
         &record,
@@ -240,6 +229,17 @@ fn standing_is_resolved_at_the_time_of_post_verification() {
         t(NOW - 60 + FRESH - 1),
     );
     assert!(result.is_ok());
+    let later = NOW + 2 * DAY;
+    let result = state.verify_published_post(
+        &record,
+        &post_bytes,
+        Some(&manifest_bytes),
+        [answer.as_slice()],
+        None,
+        Some(&account()),
+        t(later),
+    );
+    assert_eq!(result.map(|_| ()), Err(Error::WrongSigner));
 }
 
 #[test]
@@ -289,7 +289,9 @@ fn a_later_revocation_answer_wins_over_an_earlier_active_one() {
     let active = standing("device", NOW - 600, None);
     let revoked = standing("device", NOW - 60, Some((R, device_revocation("device"))));
     for order in [[&active, &revoked], [&revoked, &active]] {
-        let resolved = state().resolve(order.map(|b| b.as_slice()), t(NOW));
+        let resolved = state()
+            .resolve(order.map(|b| b.as_slice()), t(NOW))
+            .unwrap();
         assert_eq!(
             resolved.device_key(&device_id("device")),
             Some((account(), KeyStatus::RevokedAt(t(R))))
@@ -313,7 +315,7 @@ fn an_answer_stops_counting_when_its_signer_is_revoked() {
             t(NOW),
         )
         .unwrap();
-    let resolved = state.resolve([answer.as_slice()], t(NOW));
+    let resolved = state.resolve([answer.as_slice()], t(NOW)).unwrap();
     assert_eq!(resolved.device_key(&device_id("device")), None);
 }
 
@@ -325,10 +327,11 @@ fn a_restarted_verifier_keeps_a_revocation_it_authenticated() {
     assert_eq!(
         state
             .resolve([revoked.as_slice()], t(NOW))
+            .unwrap()
             .device_key(&device_id("device")),
         Some((account(), KeyStatus::RevokedAt(t(R))))
     );
-    assert!(state.knows_revocation(&device_id("device")));
+    assert!(state.knows_revocation(&account(), &device_id("device")));
     let evidence: Vec<Vec<u8>> = state.revocation_evidence().map(<[u8]>::to_vec).collect();
     assert_eq!(evidence, vec![revoked.clone()]);
 
@@ -341,7 +344,7 @@ fn a_restarted_verifier_keeps_a_revocation_it_authenticated() {
     // A network attacker replays the older answer that shows the key
     // active, within the freshness bound. The stored revocation answer is
     // still fresh, so the key stays revoked at R.
-    let resolved = restarted.resolve([active.as_slice()], t(NOW));
+    let resolved = restarted.resolve([active.as_slice()], t(NOW)).unwrap();
     assert_eq!(
         resolved.device_key(&device_id("device")),
         Some((account(), KeyStatus::RevokedAt(t(R))))
@@ -360,6 +363,7 @@ fn a_restarted_verifier_keeps_a_revocation_it_authenticated() {
     // Without the evidence, the replay would have worked.
     let forgetful = DirectoryState::new(base_keyring(), pins())
         .resolve([active.as_slice()], t(NOW))
+        .unwrap()
         .device_key(&device_id("device"));
     assert_eq!(forgetful, Some((account(), KeyStatus::Active)));
 }
@@ -403,7 +407,9 @@ fn a_known_revocation_outlives_the_signer_of_its_answer() {
             t(NOW),
         )
         .unwrap();
-    let resolved = state.resolve([active.as_bytes(), revoked.as_slice()], t(NOW));
+    let resolved = state
+        .resolve([active.as_bytes(), revoked.as_slice()], t(NOW))
+        .unwrap();
     assert_eq!(resolved.device_key(&device_id("device")), None);
 }
 
@@ -425,15 +431,16 @@ fn restoring_evidence_needs_a_revocation_the_pinned_root_proves() {
         state.restore_revocation(&standing("device", NOW - 60, Some((R, forged))), t(NOW)),
         Err(Error::WrongSigner)
     );
-    assert!(!state.knows_revocation(&device_id("device")));
+    assert!(!state.knows_revocation(&account(), &device_id("device")));
     // A stale answer still proves the revocation, though not R.
     let old = standing("device", R, Some((R, device_revocation("device"))));
     state.restore_revocation(&old, t(NOW + 3 * DAY)).unwrap();
-    assert!(state.knows_revocation(&device_id("device")));
+    assert!(state.knows_revocation(&account(), &device_id("device")));
     let fresh_active = standing("device", NOW + 3 * DAY - 60, None);
     assert_eq!(
         state
             .resolve([fresh_active.as_slice()], t(NOW + 3 * DAY))
+            .unwrap()
             .device_key(&device_id("device")),
         None
     );
@@ -954,7 +961,7 @@ fn media_key_answers_follow_the_keyring() {
         hub_cert(HubKeyRole::Grant, "hub-grant-retired", HubKeyState::Active),
     ]);
     let mut state = DirectoryState::new(keyring, RootKeyPins::new());
-    let answers = state.resolve([], t(NOW));
+    let answers = state.resolve([], t(NOW)).unwrap();
     // A retired media key still verifies the records it signed.
     assert!(
         answers
@@ -968,7 +975,7 @@ fn media_key_answers_follow_the_keyring() {
         );
     }
     // Past the certificate's validity the key is gone.
-    let ended = state.resolve([], t(CERT_UNTIL + 300));
+    let ended = state.resolve([], t(CERT_UNTIL + 300)).unwrap();
     assert!(
         ended
             .hub_media_key(&KeyId::of(dkey("hub-media").verifying_key()))
@@ -1040,4 +1047,388 @@ fn a_renewed_certificate_keeps_a_retired_media_key_verifying_old_records() {
         );
         assert_eq!(result.map(|_| ()), expected);
     }
+}
+
+fn other_account() -> AccountId {
+    AccountId::from_bytes(OTHER_ACCOUNT)
+}
+
+/// Pins for both accounts: "root" for the account, "other-root" for the
+/// other account.
+fn pins_both() -> RootKeyPins {
+    let mut pins = pins();
+    pins.insert(other_account(), dkey("other-root").verifying_key())
+        .unwrap();
+    pins
+}
+
+/// A key standing answer for `device` and `account`, with a certificate
+/// signed by `root`, signed by the directory key `signer`.
+fn standing_as(
+    account: AccountId,
+    root: &str,
+    device: &str,
+    answered: u64,
+    revocation: Option<(u64, Revocation)>,
+    signer: &str,
+) -> Vec<u8> {
+    let certificate = DeviceCertificate::new(account, dkey(device).verifying_key(), t(CERTIFIED_AT))
+        .unwrap()
+        .sign(&dkey(root))
+        .unwrap();
+    KeyStanding::new(
+        account,
+        t(answered),
+        t(CERTIFIED_AT),
+        certificate,
+        revocation.map(|(r, rev)| (t(r), rev)),
+    )
+    .unwrap()
+    .sign(&dkey(signer))
+    .unwrap()
+    .as_bytes()
+    .to_vec()
+}
+
+/// A device revocation of `device` for `account`, signed by `root` at
+/// `signed`.
+fn revocation_by(account: AccountId, root: &str, device: &str, signed: u64) -> Revocation {
+    Revocation::Device(
+        DeviceRevocation::new(account, device_id(device), t(signed))
+            .sign(&dkey(root))
+            .unwrap(),
+    )
+}
+
+/// The other account's root certifies the account's device key for the
+/// other account and revokes it there. It never held the device key.
+fn foreign_revocation(answered: u64) -> Vec<u8> {
+    let r = R.min(answered);
+    standing_as(
+        other_account(),
+        "other-root",
+        "device",
+        answered,
+        Some((r, revocation_by(other_account(), "other-root", "device", r - 10))),
+        "hub-directory",
+    )
+}
+
+fn break_signature(mut bytes: Vec<u8>) -> Vec<u8> {
+    let last = bytes.len() - 1;
+    bytes[last] ^= 1;
+    bytes
+}
+
+#[test]
+fn evidence_for_another_account_leaves_the_key_active() {
+    let mut state = DirectoryState::new(base_keyring(), pins_both());
+    // Restored evidence that no hub signature vouches for: the other
+    // account's root proves a revocation for the other account only.
+    state
+        .restore_revocation(&break_signature(foreign_revocation(NOW - 60)), t(NOW))
+        .unwrap();
+    // A stale but genuinely signed answer proves the same, and no more.
+    state
+        .restore_revocation(&foreign_revocation(NOW - 2 * DAY), t(NOW))
+        .unwrap();
+    assert!(state.knows_revocation(&other_account(), &device_id("device")));
+    assert!(!state.knows_revocation(&account(), &device_id("device")));
+
+    let active = standing("device", NOW - 60, None);
+    assert_eq!(
+        state
+            .resolve([active.as_slice()], t(NOW))
+            .unwrap()
+            .device_key(&device_id("device")),
+        Some((account(), KeyStatus::Active))
+    );
+    let (record, post_bytes, manifest_bytes) = published("device", NOW - 100, "hub-media");
+    let shown = state.verify_published_post(
+        &record,
+        &post_bytes,
+        Some(&manifest_bytes),
+        [active.as_slice()],
+        None,
+        Some(&account()),
+        t(NOW),
+    );
+    assert!(shown.is_ok());
+}
+
+#[test]
+fn fresh_answers_for_two_accounts_leave_the_key_out() {
+    let ours = standing("device", NOW - 60, None);
+    let theirs = standing_as(
+        other_account(),
+        "other-root",
+        "device",
+        NOW - 60,
+        None,
+        "hub-directory",
+    );
+    let (record, post_bytes, manifest_bytes) = published("device", NOW - 100, "hub-media");
+    for order in [[&ours, &theirs], [&theirs, &ours]] {
+        let mut state = DirectoryState::new(base_keyring(), pins_both());
+        let standings = order.map(|b| b.as_slice());
+        assert_eq!(
+            state
+                .resolve(standings, t(NOW))
+                .unwrap()
+                .device_key(&device_id("device")),
+            None
+        );
+        // The post's signer lookup finds no standing: wrong_signer.
+        let result = state.verify_published_post(
+            &record,
+            &post_bytes,
+            Some(&manifest_bytes),
+            standings,
+            None,
+            Some(&account()),
+            t(NOW),
+        );
+        assert_eq!(result.map(|_| ()), Err(Error::WrongSigner));
+    }
+}
+
+#[test]
+fn an_unrelated_post_cannot_plant_evidence_against_another_account() {
+    // A compromised directory key signs a revocation of the account's
+    // device key for the other account, and attaches it to a response for
+    // a post that fails verification.
+    let forged = foreign_revocation(NOW - 60);
+    let mut state = DirectoryState::new(base_keyring(), pins_both());
+    let (record, post_bytes, _) = published("other-device", NOW - 100, "hub-media");
+    let failed = state.verify_published_post(
+        &record,
+        &post_bytes,
+        None,
+        [forged.as_slice()],
+        None,
+        None,
+        t(NOW),
+    );
+    assert!(failed.is_err());
+    assert!(state.knows_revocation(&other_account(), &device_id("device")));
+    assert!(!state.knows_revocation(&account(), &device_id("device")));
+
+    // While the forged answer is fresh, two accounts claim the key, and
+    // it is left out.
+    let ours = standing("device", NOW - 30, None);
+    assert_eq!(
+        state
+            .resolve([ours.as_slice()], t(NOW))
+            .unwrap()
+            .device_key(&device_id("device")),
+        None
+    );
+    // Once it passes the freshness bound, the account's genuine standing
+    // counts again.
+    let later = NOW - 60 + FRESH;
+    let ours = standing("device", later - 30, None);
+    assert_eq!(
+        state
+            .resolve([ours.as_slice()], t(later))
+            .unwrap()
+            .device_key(&device_id("device")),
+        Some((account(), KeyStatus::Active))
+    );
+}
+
+#[test]
+fn a_device_answer_for_a_hub_key_id_is_left_out() {
+    // The account's root certifies the hub media key as a device key.
+    let confused = standing_as(account(), "root", "hub-media", NOW - 60, None, "hub-directory");
+    let mut state = state();
+    let resolved = state.resolve([confused.as_slice()], t(NOW)).unwrap();
+    assert_eq!(resolved.device_key(&device_id("hub-media")), None);
+    assert!(resolved.hub_media_key(&device_id("hub-media")).is_ok());
+}
+
+/// A revocation answer with R `r`, answered at `answered`.
+fn revoked_with(r: u64, answered: u64) -> Vec<u8> {
+    KeyStanding::new(
+        account(),
+        t(answered),
+        t(CERTIFIED_AT),
+        device_certificate("device"),
+        Some((t(r), device_revocation("device"))),
+    )
+    .unwrap()
+    .sign(&dkey("hub-directory"))
+    .unwrap()
+    .as_bytes()
+    .to_vec()
+}
+
+#[test]
+fn a_refreshed_revocation_keeps_r_after_the_first_answer_expires() {
+    let first = revoked_with(R, NOW - 60);
+    let refreshed = revoked_with(R, NOW + DAY - 60);
+    let mut state = state();
+    state.verify_standing(&first, t(NOW)).unwrap();
+    state.verify_standing(&refreshed, t(NOW + DAY)).unwrap();
+    // The first answer has expired; the refreshed one still carries R.
+    let later = NOW - 60 + FRESH + 10;
+    assert_eq!(
+        state
+            .resolve([], t(later))
+            .unwrap()
+            .device_key(&device_id("device")),
+        Some((account(), KeyStatus::RevokedAt(t(R))))
+    );
+}
+
+#[test]
+fn a_restored_answer_with_a_bad_signature_does_not_move_r() {
+    let genuine = revoked_with(R, NOW - 60);
+    let mut state = state();
+    state.verify_standing(&genuine, t(NOW)).unwrap();
+    // Stored evidence with a smaller R and a broken hub signature.
+    let tampered = break_signature(revoked_with(R - 100, NOW - 60));
+    state.restore_revocation(&tampered, t(NOW)).unwrap();
+    // A different fresh answer with a later R.
+    let later_r = revoked_with(R + 100, NOW - 30);
+    assert_eq!(
+        state
+            .resolve([later_r.as_slice()], t(NOW))
+            .unwrap()
+            .device_key(&device_id("device")),
+        Some((account(), KeyStatus::RevokedAt(t(R))))
+    );
+    // A receipt between the two authenticated R values is refused.
+    let (record, post_bytes, manifest_bytes) = published("device", R + 50, "hub-media");
+    let result = state.verify_published_post(
+        &record,
+        &post_bytes,
+        Some(&manifest_bytes),
+        [later_r.as_slice()],
+        None,
+        None,
+        t(NOW),
+    );
+    assert_eq!(result.map(|_| ()), Err(Error::WrongSigner));
+
+    // The same after a restart, whatever order the evidence comes back in.
+    let mut evidence: Vec<Vec<u8>> = state.revocation_evidence().map(<[u8]>::to_vec).collect();
+    evidence.push(tampered);
+    for order in [false, true] {
+        let mut restarted = DirectoryState::new(base_keyring(), pins()).with_clock_floor(t(NOW));
+        let mut list = evidence.clone();
+        if order {
+            list.reverse();
+        }
+        for e in &list {
+            restarted.restore_revocation(e, t(NOW)).unwrap();
+        }
+        assert_eq!(
+            restarted
+                .resolve([later_r.as_slice()], t(NOW))
+                .unwrap()
+                .device_key(&device_id("device")),
+            Some((account(), KeyStatus::RevokedAt(t(R))))
+        );
+    }
+}
+
+#[test]
+fn revocation_candidates_stay_bounded() {
+    let mut state = state();
+    // Six answers from one signer, each later and with a later R, so none
+    // covers another.
+    for i in 0..6 {
+        let answer = revoked_with(R + 10 * i, NOW - 60 + i);
+        state.verify_standing(&answer, t(NOW)).unwrap();
+    }
+    // The first answer is the proof and the earliest candidate; the four
+    // candidates with the earliest R stay.
+    assert_eq!(state.revocation_evidence().count(), 4);
+    assert_eq!(
+        state
+            .resolve([], t(NOW))
+            .unwrap()
+            .device_key(&device_id("device")),
+        Some((account(), KeyStatus::RevokedAt(t(R))))
+    );
+    // An answer from the same signer with the same R and a later answered
+    // at replaces the one it covers.
+    // The proof stays as it was.
+    let (first, second) = (revoked_with(R, NOW - 60), revoked_with(R, NOW - 30));
+    let mut state = DirectoryState::new(base_keyring(), pins());
+    state.verify_standing(&first, t(NOW)).unwrap();
+    state.verify_standing(&second, t(NOW)).unwrap();
+    let evidence: Vec<Vec<u8>> = state.revocation_evidence().map(<[u8]>::to_vec).collect();
+    assert_eq!(evidence, vec![first, second]);
+}
+
+#[test]
+fn a_known_revocation_refuses_a_standalone_manifest_signer() {
+    // Section 12: a fresh answer reporting no revocation does not accept
+    // the signer of a manifest no post names once the revocation is known.
+    let mut state = state();
+    state
+        .verify_standing(&revoked_with(R, NOW - 60), t(NOW))
+        .unwrap();
+    let later = NOW - 60 + FRESH;
+    let fresh_active = standing("device", later - 30, None);
+    assert_eq!(
+        state
+            .resolve([fresh_active.as_slice()], t(later))
+            .unwrap()
+            .device_key(&device_id("device")),
+        None
+    );
+    // A verifier without that evidence accepts the signer on the same
+    // answer.
+    assert_eq!(
+        DirectoryState::new(base_keyring(), pins())
+            .resolve([fresh_active.as_slice()], t(later))
+            .unwrap()
+            .device_key(&device_id("device")),
+        Some((account(), KeyStatus::Active))
+    );
+}
+
+#[test]
+fn the_state_refuses_a_clock_that_went_back() {
+    let answer = standing("device", NOW - 60, None);
+    let stale_at = NOW - 60 + FRESH;
+    let mut state = state();
+    assert_eq!(
+        state
+            .resolve([answer.as_slice()], t(stale_at))
+            .unwrap()
+            .device_key(&device_id("device")),
+        None
+    );
+    assert_eq!(state.clock_floor(), t(stale_at));
+    // The answer was seen as expired. A lower reading does not bring it
+    // back.
+    assert_eq!(
+        state.resolve([answer.as_slice()], t(NOW)).map(|_| ()),
+        Err(Error::ClockWentBack)
+    );
+    assert_eq!(
+        state.verify_standing(&answer, t(NOW)).map(|_| ()),
+        Err(Error::ClockWentBack)
+    );
+    assert_eq!(
+        state.restore_revocation(&revoked_with(R, NOW - 60), t(NOW)),
+        Err(Error::ClockWentBack)
+    );
+    let statement = root_statement(account(), "root", NOW - 60);
+    assert_eq!(
+        state.pin(&account(), &statement, t(NOW)).map(|_| ()),
+        Err(Error::ClockWentBack)
+    );
+    // The same after a restart with the stored floor.
+    let mut restarted = DirectoryState::new(base_keyring(), pins()).with_clock_floor(t(stale_at));
+    assert_eq!(
+        restarted.resolve([answer.as_slice()], t(NOW)).map(|_| ()),
+        Err(Error::ClockWentBack)
+    );
+    // A lower stored floor does not lower it.
+    let restarted = restarted.with_clock_floor(t(NOW));
+    assert_eq!(restarted.clock_floor(), t(stale_at));
 }

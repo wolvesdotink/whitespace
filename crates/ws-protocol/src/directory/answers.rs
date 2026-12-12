@@ -74,26 +74,30 @@ pub(crate) fn media_keys(keyring: &HubKeyring, now: UnixTime) -> Vec<(VerifyingK
     out
 }
 
-/// Steps 2 and 3 of section 10.3: of `standings`, the answers that still
+/// Steps 2 to 4 of section 10.3: of `standings`, the answers that still
 /// count at `now`, one per device key, a revocation over none, the
 /// earlier R of two revocations, and the later of two answers without
-/// one.
+/// one. A device key that the counting answers attribute to more than one
+/// account is left out: no answer is chosen for it.
 pub(crate) fn best_standings<'a>(
     keyring: &HubKeyring,
     standings: &'a [VerifiedKeyStanding],
     now: UnixTime,
 ) -> Vec<&'a VerifiedKeyStanding> {
-    let mut best: BTreeMap<KeyId, &'a VerifiedKeyStanding> = BTreeMap::new();
+    // `None` marks a key that two accounts claim.
+    let mut best: BTreeMap<KeyId, Option<&'a VerifiedKeyStanding>> = BTreeMap::new();
     for standing in standings {
         if !counts_at(keyring, standing, now) {
             continue;
         }
         let id = standing.device_key_id();
         let chosen = match best.get(&id) {
-            Some(held) => prefer(held, standing),
-            None => standing,
+            None => Some(standing),
+            Some(None) => None,
+            Some(Some(held)) if held.account() != standing.account() => None,
+            Some(Some(held)) => Some(prefer(held, standing)),
         };
         best.insert(id, chosen);
     }
-    best.into_values().collect()
+    best.into_values().flatten().collect()
 }

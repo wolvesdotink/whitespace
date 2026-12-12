@@ -142,6 +142,13 @@ pub enum Error {
     #[error("role conflict")]
     RoleConflict,
 
+    /// A verifier of the key directory was given a current time earlier
+    /// than one it already used. Its clock floor never goes back (section
+    /// 1 of `docs/protocol/directory.md`). A local error: it never travels
+    /// between parties.
+    #[error("clock went back")]
+    ClockWentBack,
+
     /// A request carries no signature header.
     #[error("missing signature")]
     MissingSignature,
@@ -190,6 +197,7 @@ impl Error {
             Self::RevocationMismatch => "revocation_mismatch",
             Self::RootKeyChanged => "root_key_changed",
             Self::RoleConflict => "role_conflict",
+            Self::ClockWentBack => "clock_went_back",
             Self::MissingSignature => "missing_signature",
             Self::Replayed => "replayed",
             Self::Signing => "signing_failed",
@@ -229,6 +237,7 @@ mod tests {
             Error::RevocationMismatch,
             Error::RootKeyChanged,
             Error::RoleConflict,
+            Error::ClockWentBack,
             Error::MissingSignature,
             Error::Replayed,
             Error::Signing,

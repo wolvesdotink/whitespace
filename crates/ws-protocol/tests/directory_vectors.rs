@@ -258,7 +258,9 @@ const ANSWER_KEYS: [&str; 7] = [
 
 fn answers_outcome(keyring: &HubKeyring, standings: &[Vec<u8>], now: u64) -> Value {
     let mut state = DirectoryState::new(keyring.clone(), base_pins());
-    let answers = state.resolve(standings.iter().map(Vec::as_slice), t(now));
+    let answers = state
+        .resolve(standings.iter().map(Vec::as_slice), t(now))
+        .unwrap();
     let mut out = serde_json::Map::new();
     for name in ANSWER_KEYS {
         let id = KeyId::from_bytes(dkey_id(name));
