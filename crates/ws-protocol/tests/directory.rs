@@ -332,7 +332,7 @@ fn a_restarted_verifier_keeps_a_revocation_it_authenticated() {
         Some((account(), KeyStatus::RevokedAt(t(R))))
     );
     assert!(state.knows_revocation(&account(), &device_id("device")));
-    let evidence: Vec<Vec<u8>> = state.revocation_evidence().map(<[u8]>::to_vec).collect();
+    let evidence: Vec<Vec<u8>> = state.revocation_evidence().collect();
     assert_eq!(evidence, vec![revoked.clone()]);
 
     // Restart: the keyring and the pins come back, and so does the
@@ -1322,7 +1322,7 @@ fn a_restored_answer_with_a_bad_signature_does_not_move_r() {
     assert_eq!(result.map(|_| ()), Err(Error::WrongSigner));
 
     // The same after a restart, whatever order the evidence comes back in.
-    let mut evidence: Vec<Vec<u8>> = state.revocation_evidence().map(<[u8]>::to_vec).collect();
+    let mut evidence: Vec<Vec<u8>> = state.revocation_evidence().collect();
     evidence.push(tampered);
     for order in [false, true] {
         let mut restarted = DirectoryState::new(base_keyring(), pins()).with_clock_floor(t(NOW));
@@ -1369,8 +1369,85 @@ fn revocation_candidates_stay_bounded() {
     let mut state = DirectoryState::new(base_keyring(), pins());
     state.verify_standing(&first, t(NOW)).unwrap();
     state.verify_standing(&second, t(NOW)).unwrap();
-    let evidence: Vec<Vec<u8>> = state.revocation_evidence().map(<[u8]>::to_vec).collect();
+    let evidence: Vec<Vec<u8>> = state.revocation_evidence().collect();
     assert_eq!(evidence, vec![first, second]);
+}
+
+#[test]
+fn a_candidate_the_cap_dropped_keeps_a_later_r_from_counting() {
+    // Five answers from one directory key, each answered 100 seconds after
+    // the one before and with an R 10 seconds later: none covers another.
+    let answers: Vec<Vec<u8>> = (0..5)
+        .map(|i| revoked_with(R + 10 * (i + 1), NOW + 100 * i))
+        .collect();
+    let learned = NOW + 400;
+    let mut state = state();
+    for answer in &answers {
+        state.verify_standing(answer, t(learned)).unwrap();
+        assert_eq!(
+            state
+                .resolve([], t(learned))
+                .unwrap()
+                .device_key(&device_id("device")),
+            Some((account(), KeyStatus::RevokedAt(t(R + 10))))
+        );
+    }
+    // The cap kept the first four and dropped the fifth.
+    assert_eq!(state.revocation_evidence().count(), 4);
+
+    // The first four expire; the fifth still passes section 11.3.
+    let later = NOW + 300 + FRESH;
+    let fifth_until = NOW + 400 + FRESH;
+    let fifth = SignedKeyStanding::from_bytes(&answers[4]).unwrap();
+    assert!(fifth.verify(&base_keyring(), &pins(), t(later)).is_ok());
+    // A sixth fresh answer with a later R must not count while the fifth
+    // passes: the key is left out.
+    let sixth = revoked_with(R + 60, later - 60);
+    let resolved = |state: &mut DirectoryState, now: u64| {
+        state
+            .resolve([sixth.as_slice()], t(now))
+            .unwrap()
+            .device_key(&device_id("device"))
+    };
+    assert_eq!(resolved(&mut state, later), None);
+    // A post the hub received between the fifth R and the sixth is
+    // refused.
+    let (record, post_bytes, manifest_bytes) = published("device", R + 55, "hub-media");
+    let result = state.verify_published_post(
+        &record,
+        &post_bytes,
+        Some(&manifest_bytes),
+        [sixth.as_slice()],
+        None,
+        None,
+        t(later),
+    );
+    assert_eq!(result.map(|_| ()), Err(Error::WrongSigner));
+
+    // The bound survives a restart.
+    let evidence: Vec<Vec<u8>> = state.revocation_evidence().collect();
+    let mut restarted = DirectoryState::new(base_keyring(), pins()).with_clock_floor(t(later));
+    for e in evidence.iter().rev() {
+        restarted.restore_revocation(e, t(later)).unwrap();
+    }
+    assert_eq!(resolved(&mut restarted, later), None);
+
+    // Once the fifth answer has expired, the sixth answer's R counts.
+    for state in [&mut state, &mut restarted] {
+        assert_eq!(
+            resolved(state, fifth_until),
+            Some((account(), KeyStatus::RevokedAt(t(R + 60))))
+        );
+    }
+}
+
+#[test]
+fn a_bound_record_cut_short_is_malformed() {
+    let mut state = state();
+    assert_eq!(
+        state.restore_revocation(b"wsrb\0\0\0", t(NOW)),
+        Err(Error::Malformed)
+    );
 }
 
 #[test]

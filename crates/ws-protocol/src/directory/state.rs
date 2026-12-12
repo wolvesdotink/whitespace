@@ -1,5 +1,74 @@
 //! What a verifier keeps across restarts, and the one entry point through
 //! which a viewer verifies a post against the key directory.
+//!
+//! # Candidates for R
+//!
+//! For each account and device key whose revocation it knows, the state
+//! keeps the answer that proved the revocation, at most
+//! [`MAX_REVOCATION_CANDIDATES`] candidates for R, and one bound for the
+//! candidates it dropped to stay within that number: the minimum R and the
+//! maximum freshness deadline among them. The candidates and the bound
+//! keep one invariant:
+//!
+//! > At every `now`, the R that resolution uses for the key is no later
+//! > than the R of any answer with a revocation that the state
+//! > authenticated so far and that passes section 11.3 at `now`. Where
+//! > the state cannot tell that R, it leaves the key out.
+//!
+//! An answer the state authenticated is one it took, from a post's answers,
+//! from [`DirectoryState::verify_standing`] or from stored evidence, that
+//! passed section 11.3 when it took it. An answer that failed then is not
+//! covered: the state never kept it.
+//!
+//! The invariant holds because at every `now` each authenticated answer A
+//! is in one of four places:
+//!
+//! 1. kept as a candidate;
+//! 2. covered by a kept candidate B signed by the same directory key with
+//!    an R no later and an answered at no earlier than A's, so that B
+//!    passes section 11.3 whenever A does;
+//! 3. accounted for by the bound: the bound's minimum is no later than
+//!    A's R and its deadline no earlier than A's freshness deadline;
+//! 4. gone for good: A fails section 11.3 at `now` and at every later
+//!    time.
+//!
+//! Resolution takes the earliest R among the candidates and incoming
+//! answers that pass section 11.3 at `now`, so it is no later than the R
+//! of an A in place 1, and of an A in place 2 that passes, because B then
+//! passes too. While the bound is in force it leaves the key out unless
+//! that R is at or before the bound's minimum, which covers place 3. After
+//! the bound's deadline, every answer in place 3 has expired. Place 4
+//! needs nothing.
+//!
+//! Each operation that touches candidates keeps every answer in one of
+//! the places:
+//!
+//! - Learning an answer, from a post's answers or from `verify_standing`:
+//!   an answer that passes section 11.3 is added. It goes to place 1, or
+//!   to place 2 if a kept candidate covers it. A kept candidate it covers
+//!   moves to place 2 behind it.
+//! - Restoring evidence: the stored bound is merged into the record
+//!   before anything else, so the answers in place 3 stay there across a
+//!   restart. A stored answer that passes section 11.3 at `now` is then
+//!   learned as above. A stored answer that fails was in place 4 already,
+//!   or it would pass.
+//! - Pruning at use: only an answer in place 4 is removed. Failing is for
+//!   good: the floor never goes back and an answer stops passing when the
+//!   floor reaches its freshness deadline; a key the keyring holds as
+//!   retired or revoked stays so; the pins never change; and device
+//!   certificates and revocations have no end. If a covering B goes, the
+//!   answers it covers go with it: they have the same signer and no later
+//!   freshness deadline.
+//! - The cap: above [`MAX_REVOCATION_CANDIDATES`], after pruning, the
+//!   candidate with the latest R goes to place 3, and the bound takes its
+//!   R and its freshness deadline. The answers it covered go with it: their
+//!   R is no earlier and their freshness deadline no later.
+//! - A signer becoming retired or revoked: its answers fail section 11.3
+//!   for good, so they are in place 4.
+//! - The clock floor moving: an answer that passed once is not dated
+//!   after the floor plus the skew, so a later floor can only end its
+//!   freshness, which is place 4. The bound is dropped at its deadline,
+//!   once every answer it accounts for has expired.
 
 use std::{cmp::Reverse, collections::BTreeMap};
 
@@ -11,6 +80,7 @@ use crate::{
         HubKeyring, RootKeyPins, SignedKeyStanding, SignedRootKeyStatement, VerifiedKeyStanding,
         VerifiedRootKeyStatement,
         answers::{best_standings, media_keys},
+        fresh_until,
         standing::check_embedded,
     },
     envelope,
@@ -57,13 +127,18 @@ pub struct DirectoryState {
     floor: UnixTime,
 }
 
+/// The first bytes of a stored evidence record that carries the bound of
+/// dropped candidates: an envelope starts with `wssp` instead.
+const BOUND_RECORD_TAG: [u8; 4] = *b"wsrb";
+
 /// What a verifier knows of the revocation of one device key for one
 /// account.
 ///
 /// The fact of the revocation and the hub's R are kept apart. The fact
 /// rests on the certificate and revocation envelopes inside `proof`,
 /// checked against the pinned root key, and never expires. R counts only
-/// from a candidate that passes section 11.3 at the time of use.
+/// from a candidate that passes section 11.3 at the time of use, and
+/// never later than `dropped` allows.
 #[derive(Debug, Clone)]
 struct Revoked {
     /// The first answer whose embedded envelopes proved the revocation.
@@ -73,6 +148,35 @@ struct Revoked {
     /// took them: the candidates for R. At most
     /// [`MAX_REVOCATION_CANDIDATES`].
     candidates: Vec<VerifiedKeyStanding>,
+    /// The bound for the candidates the cap dropped, while one of them
+    /// may still be fresh.
+    dropped: Option<Dropped>,
+}
+
+/// The minimum R and the maximum freshness deadline of the candidates the
+/// cap dropped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Dropped {
+    min_r: UnixTime,
+    until: UnixTime,
+}
+
+impl Dropped {
+    fn merge(self, other: Self) -> Self {
+        Self {
+            min_r: self.min_r.min(other.min_r),
+            until: self.until.max(other.until),
+        }
+    }
+}
+
+/// The R of an answer with a revocation; the largest time for one without,
+/// which a candidate never is.
+fn r_of(s: &VerifiedKeyStanding) -> UnixTime {
+    match s.status() {
+        KeyStatus::RevokedAt(r) => r,
+        KeyStatus::Active => UnixTime::from_secs(u64::MAX),
+    }
 }
 
 impl Revoked {
@@ -80,43 +184,127 @@ impl Revoked {
         Self {
             proof,
             candidates: Vec::new(),
+            dropped: None,
         }
     }
 
-    /// Adds a verified answer with a revocation as a candidate for R.
+    /// Drops what can never count again at `now` or later: candidates
+    /// that fail section 11.3 at `now`, and the bound once its deadline
+    /// has passed. Returns the candidates that count at `now`.
+    fn prune(
+        &mut self,
+        keyring: &HubKeyring,
+        pins: &RootKeyPins,
+        now: UnixTime,
+    ) -> Vec<VerifiedKeyStanding> {
+        self.candidates
+            .retain(|c| c.signed().verify(keyring, pins, now).is_ok());
+        if self.dropped.is_some_and(|d| now >= d.until) {
+            self.dropped = None;
+        }
+        self.candidates.clone()
+    }
+
+    /// Merges a bound for dropped candidates into the record.
+    fn record_dropped(&mut self, dropped: Dropped) {
+        self.dropped = Some(match self.dropped {
+            Some(held) => held.merge(dropped),
+            None => dropped,
+        });
+    }
+
+    /// Adds an answer with a revocation that passed section 11.3 at `now`
+    /// as a candidate for R. See the module documentation for why each
+    /// step keeps the invariant.
     ///
     /// Of two candidates from the same directory key, one whose R is no
-    /// later and whose answered at is no earlier counts whenever the
-    /// other counts and gives no later R, so the other is dropped. Above
-    /// [`MAX_REVOCATION_CANDIDATES`], the candidate with the latest R is
-    /// dropped, and of those the earliest answered: the earliest R that
-    /// counts then stays the same, or no R counts and the key is left out
-    /// sooner.
-    fn add_candidate(&mut self, candidate: VerifiedKeyStanding) {
-        let r = |s: &VerifiedKeyStanding| match s.status() {
-            KeyStatus::RevokedAt(r) => r,
-            KeyStatus::Active => UnixTime::from_secs(u64::MAX),
-        };
+    /// later and whose answered at is no earlier covers the other, which
+    /// is dropped. Above [`MAX_REVOCATION_CANDIDATES`], candidates that
+    /// can never count again are pruned first; if there are still too
+    /// many, the candidate with the latest R is dropped, and of those the
+    /// earliest answered, and the bound records its R and its freshness
+    /// deadline.
+    fn add_candidate(
+        &mut self,
+        candidate: VerifiedKeyStanding,
+        keyring: &HubKeyring,
+        pins: &RootKeyPins,
+        now: UnixTime,
+    ) {
         let covers = |a: &VerifiedKeyStanding, b: &VerifiedKeyStanding| {
-            a.signer() == b.signer() && r(a) <= r(b) && a.answered_at() >= b.answered_at()
+            a.signer() == b.signer() && r_of(a) <= r_of(b) && a.answered_at() >= b.answered_at()
         };
         if self.candidates.iter().any(|held| covers(held, &candidate)) {
             return;
         }
         self.candidates.retain(|held| !covers(&candidate, held));
         self.candidates.push(candidate);
+        if self.candidates.len() > MAX_REVOCATION_CANDIDATES {
+            self.prune(keyring, pins, now);
+        }
         while self.candidates.len() > MAX_REVOCATION_CANDIDATES {
             let latest = self
                 .candidates
                 .iter()
                 .enumerate()
-                .max_by_key(|(_, c)| (r(c), Reverse(c.answered_at())))
+                .max_by_key(|(_, c)| (r_of(c), Reverse(c.answered_at())))
                 .map(|(i, _)| i);
             if let Some(i) = latest {
-                self.candidates.remove(i);
+                let gone = self.candidates.remove(i);
+                self.record_dropped(Dropped {
+                    min_r: r_of(&gone),
+                    until: fresh_until(gone.answered_at()),
+                });
             }
         }
     }
+
+    /// Whether resolution at `now` may use the R `r` of the winning
+    /// answer: while the bound is in force, only an R at or before its
+    /// minimum.
+    fn allows(&self, r: UnixTime, now: UnixTime) -> bool {
+        match self.dropped {
+            Some(d) if now < d.until => r <= d.min_r,
+            _ => true,
+        }
+    }
+
+    /// The stored form of the proof: the envelope itself, or, while a
+    /// bound is kept, the bound record that carries it.
+    fn proof_record(&self) -> Vec<u8> {
+        let proof = self.proof.as_bytes();
+        match self.dropped {
+            None => proof.to_vec(),
+            Some(d) => [
+                &BOUND_RECORD_TAG[..],
+                &d.min_r.as_secs().to_be_bytes(),
+                &d.until.as_secs().to_be_bytes(),
+                proof,
+            ]
+            .concat(),
+        }
+    }
+}
+
+/// Splits a stored evidence record into the bound it carries, if any, and
+/// the answer envelope.
+fn split_record(bytes: &[u8]) -> Result<(Option<Dropped>, &[u8]), Error> {
+    let Some(rest) = bytes.strip_prefix(&BOUND_RECORD_TAG[..]) else {
+        return Ok((None, bytes));
+    };
+    let (Some(min_r), Some(until)) = (rest.get(..8), rest.get(8..16)) else {
+        return Err(Error::Malformed);
+    };
+    let secs = |b: &[u8]| {
+        let mut a = [0; 8];
+        a.copy_from_slice(b);
+        UnixTime::from_secs(u64::from_be_bytes(a))
+    };
+    let dropped = Dropped {
+        min_r: secs(min_r),
+        until: secs(until),
+    };
+    Ok((Some(dropped), &rest[16..]))
 }
 
 impl DirectoryState {
@@ -211,18 +399,20 @@ impl DirectoryState {
         self.advance(now)?;
         let verified =
             SignedKeyStanding::from_bytes(bytes)?.verify(&self.keyring, &self.pins, now)?;
-        self.learn(&verified);
+        self.learn(&verified, now);
         Ok(verified)
     }
 
-    fn learn(&mut self, standing: &VerifiedKeyStanding) {
+    /// Keeps an answer that passed section 11.3 at `now` as evidence and
+    /// as a candidate for R, if it carries a revocation.
+    fn learn(&mut self, standing: &VerifiedKeyStanding, now: UnixTime) {
         if standing.status() == KeyStatus::Active {
             return;
         }
         self.revocations
             .entry((standing.account(), standing.device_key_id()))
             .or_insert_with(|| Revoked::new(standing.signed().clone()))
-            .add_candidate(standing.clone());
+            .add_candidate(standing.clone(), &self.keyring, &self.pins, now);
     }
 
     /// Whether the state knows that the device key with key id `id` was
@@ -231,26 +421,35 @@ impl DirectoryState {
         self.revocations.contains_key(&(*account, *id))
     }
 
-    /// The revocation evidence to store durably, as envelope bytes: for
-    /// each account and device key the state knows as revoked, the answer
-    /// that proved the revocation and the answers it keeps as candidates
-    /// for R.
-    pub fn revocation_evidence(&self) -> impl Iterator<Item = &[u8]> {
+    /// The revocation evidence to store durably, as records: for each
+    /// account and device key the state knows as revoked, the answer that
+    /// proved the revocation and the answers it keeps as candidates for R,
+    /// each as envelope bytes.
+    ///
+    /// While the state keeps a bound for candidates it dropped above
+    /// [`MAX_REVOCATION_CANDIDATES`], the proof comes as a bound record
+    /// instead: the four bytes `wsrb`, the minimum R and the maximum
+    /// freshness deadline of the dropped candidates as big-endian `u64`
+    /// seconds, then the proof's envelope bytes. It is local storage, not
+    /// a protocol structure. Store every record as it comes.
+    pub fn revocation_evidence(&self) -> impl Iterator<Item = Vec<u8>> + '_ {
         self.revocations.values().flat_map(|revoked| {
             let proof = revoked.proof.as_bytes();
-            core::iter::once(proof).chain(
+            core::iter::once(revoked.proof_record()).chain(
                 revoked
                     .candidates
                     .iter()
                     .map(VerifiedKeyStanding::as_bytes)
-                    .filter(move |bytes| *bytes != proof),
+                    .filter(move |bytes| *bytes != proof)
+                    .map(<[u8]>::to_vec),
             )
         })
     }
 
-    /// Restores stored revocation evidence after a restart: a key standing
-    /// answer with a revocation, which [`revocation_evidence`](Self::revocation_evidence)
-    /// gave earlier.
+    /// Restores stored revocation evidence after a restart: a record that
+    /// [`revocation_evidence`](Self::revocation_evidence) gave earlier, a
+    /// key standing answer with a revocation or a bound record that
+    /// carries one. The records may come back in any order.
     ///
     /// The fact of the revocation rests on the certificate signed by the
     /// account's root key and on the revocation signed by that root key or
@@ -258,17 +457,22 @@ impl DirectoryState {
     /// at `now`. It holds for the answer's account and the certificate's
     /// device key only. The answer becomes a candidate for R only if it
     /// passes section 11.3 at `now`, so an answer with a bad hub signature
-    /// or a stale one proves the revocation but never moves R. Restore the
+    /// or a stale one proves the revocation but never moves R. The bound
+    /// of a bound record is merged into what the state keeps for the key
+    /// before the answer is taken, so an R that a dropped candidate
+    /// accounted for before the restart stays accounted for. Restore the
     /// keyring, the pins and the clock floor before evidence.
     ///
     /// # Errors
     ///
     /// [`Error::ClockWentBack`] if `now` is earlier than the clock floor,
-    /// the envelope parse errors, [`Error::WrongStructureType`] and the
+    /// [`Error::Malformed`] for a bound record cut short, the envelope
+    /// parse errors, [`Error::WrongStructureType`] and the
     /// payload errors, [`Error::Malformed`] for an answer without a
     /// revocation, and the errors of steps 6 to 8 of section 11.3.
     pub fn restore_revocation(&mut self, bytes: &[u8], now: UnixTime) -> Result<(), Error> {
         self.advance(now)?;
+        let (dropped, bytes) = split_record(bytes)?;
         let answer = SignedKeyStanding::from_bytes(bytes)?;
         let standing = envelope::read_unverified(&answer)?;
         if standing.revocation().is_none() {
@@ -281,8 +485,14 @@ impl DirectoryState {
             .revocations
             .entry(key)
             .or_insert_with(|| Revoked::new(answer));
-        if let Some(candidate) = candidate {
-            revoked.add_candidate(candidate);
+        if let Some(dropped) = dropped {
+            revoked.record_dropped(dropped);
+        }
+        match candidate {
+            Some(candidate) => revoked.add_candidate(candidate, &self.keyring, &self.pins, now),
+            None => {
+                revoked.prune(&self.keyring, &self.pins, now);
+            }
         }
         Ok(())
     }
@@ -299,7 +509,9 @@ impl DirectoryState {
     /// account is left out, and so is one whose key id is a hub working
     /// key of the keyring. A device key whose revocation the state knows
     /// for the winning answer's account is left out unless a fresh answer
-    /// with a revocation counts for it.
+    /// with a revocation counts for it, and, while the bound for dropped
+    /// candidates is in force, unless that answer's R is at or before the
+    /// bound's minimum.
     ///
     /// # Errors
     ///
@@ -323,12 +535,7 @@ impl DirectoryState {
             ..
         } = self;
         for revoked in revocations.values_mut() {
-            // A candidate that fails once fails at every later now: the
-            // floor never goes back and the keyring and pins only learn.
-            revoked
-                .candidates
-                .retain(|c| c.signed().verify(keyring, pins, now).is_ok());
-            verified.extend(revoked.candidates.iter().cloned());
+            verified.extend(revoked.prune(keyring, pins, now));
         }
         let media = media_keys(keyring, now);
         let mut devices = Vec::new();
@@ -341,11 +548,17 @@ impl DirectoryState {
                 continue;
             }
             // A known revocation for this account outweighs every answer
-            // that shows the key active for it, however fresh.
-            if standing.status() == KeyStatus::Active
-                && revocations.contains_key(&(standing.account(), id))
-            {
-                continue;
+            // that shows the key active for it, however fresh. While the
+            // bound for dropped candidates is in force, an R after its
+            // minimum may be later than a dropped candidate that still
+            // passes.
+            match (
+                standing.status(),
+                revocations.get(&(standing.account(), id)),
+            ) {
+                (KeyStatus::Active, Some(_)) => continue,
+                (KeyStatus::RevokedAt(r), Some(revoked)) if !revoked.allows(r, now) => continue,
+                _ => {}
             }
             devices.push((
                 standing.device_key().clone(),

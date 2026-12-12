@@ -120,11 +120,16 @@ pub use state::{DirectoryState, ResolvedDirectory};
 
 use crate::{Error, UnixTime, limits::MAX_CLOCK_SKEW_SECS, limits::MAX_DIRECTORY_ANSWER_AGE_SECS};
 
-/// Rejects with [`Error::Expired`] once `now` is at or after
-/// `answered_at` plus the freshness bound plus the clock skew.
+/// The freshness deadline of an answer: `answered_at` plus the freshness
+/// bound plus the clock skew. The answer counts only before it.
+pub(crate) fn fresh_until(answered_at: UnixTime) -> UnixTime {
+    answered_at.saturating_add(MAX_DIRECTORY_ANSWER_AGE_SECS + MAX_CLOCK_SKEW_SECS)
+}
+
+/// Rejects with [`Error::Expired`] once `now` is at or after the
+/// freshness deadline of an answer with `answered_at`.
 pub(crate) fn check_fresh(answered_at: UnixTime, now: UnixTime) -> Result<(), Error> {
-    let end = answered_at.saturating_add(MAX_DIRECTORY_ANSWER_AGE_SECS + MAX_CLOCK_SKEW_SECS);
-    if now >= end {
+    if now >= fresh_until(answered_at) {
         Err(Error::Expired)
     } else {
         Ok(())

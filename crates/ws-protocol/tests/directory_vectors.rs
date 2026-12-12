@@ -259,6 +259,7 @@ const ANSWER_KEYS: [&str; 7] = [
 fn answers_outcome(
     keyring: &HubKeyring,
     extra_pins: &[(&str, &str)],
+    history: &[(Vec<Vec<u8>>, u64)],
     evidence: &[Vec<u8>],
     standings: &[Vec<u8>],
     now: u64,
@@ -269,6 +270,11 @@ fn answers_outcome(
             .unwrap();
     }
     let mut state = DirectoryState::new(keyring.clone(), pins);
+    for (earlier, at) in history {
+        state
+            .resolve(earlier.iter().map(Vec::as_slice), t(*at))
+            .unwrap();
+    }
     for e in evidence {
         state
             .restore_revocation(e, t(now))
@@ -796,8 +802,23 @@ fn standing_cases() -> Vec<Case> {
         case("other-account-claims-device", "The other account's root certifies the account's device key for the other account. The other account is not pinned here.", ks(standing_payload(OTHER_ACCOUNT, ANSWERED, CERTIFIED_AT, &cert_device_for_other, None)), Some(WrongSigner)),
         case("other-account-revokes-device-bad-signature", "The other account's root certifies the account's device key for the other account and revokes it there, and the last byte of the hub signature changed.", flip_last(ks(standing_payload(OTHER_ACCOUNT, ANSWERED, CERTIFIED_AT, &cert_device_for_other, Some((R, &rev_device_for_other))))), Some(BadSignature)),
         case("hub-media-as-device", "The account's root certifies the hub media key as a device key of the account.", ks(sp(ANSWERED, CERTIFIED_AT, &envelope(DC, device_cert_payload(ACCOUNT, "hub-media", CERTIFIED_AT), "root"), None)), None),
+        case("revoked-cap-1", "The first of five revocation answers from one directory key, each answered 100 seconds after the one before with an R 10 seconds later: R plus 10.", ks(sp(CAP_ANSWERED, CERTIFIED_AT, &cert, Some((R + 10, &rev)))), None).at(CAP_LEARNED),
+        case("revoked-cap-2", "The second of the five: R plus 20.", ks(sp(CAP_ANSWERED + 100, CERTIFIED_AT, &cert, Some((R + 20, &rev)))), None).at(CAP_LEARNED),
+        case("revoked-cap-3", "The third of the five: R plus 30.", ks(sp(CAP_ANSWERED + 200, CERTIFIED_AT, &cert, Some((R + 30, &rev)))), None).at(CAP_LEARNED),
+        case("revoked-cap-4", "The fourth of the five: R plus 40.", ks(sp(CAP_ANSWERED + 300, CERTIFIED_AT, &cert, Some((R + 40, &rev)))), None).at(CAP_LEARNED),
+        case("revoked-cap-5", "The fifth of the five: R plus 50.", ks(sp(CAP_ANSWERED + 400, CERTIFIED_AT, &cert, Some((R + 50, &rev)))), None).at(CAP_LEARNED),
+        case("revoked-cap-6", "A sixth revocation answer from the same key, fresh once the first four have expired and the fifth has not: R plus 60.", ks(sp(CAP_LATER - 60, CERTIFIED_AT, &cert, Some((R + 60, &rev)))), None).at(CAP_LATER),
     ]
 }
+
+/// When the first of the five revocation answers of the cap cases was
+/// answered.
+const CAP_ANSWERED: u64 = NOW;
+/// When the verifier takes all five.
+const CAP_LEARNED: u64 = CAP_ANSWERED + 400;
+/// The freshness deadline of the fourth: the first four have expired, the
+/// fifth has not.
+const CAP_LATER: u64 = CAP_ANSWERED + 300 + FRESH;
 
 fn root_cases() -> Vec<Case> {
     use Error::*;
@@ -1369,6 +1390,7 @@ struct AnswersCase {
     name: &'static str,
     description: &'static str,
     pins: Vec<(&'static str, &'static str)>,
+    history: Vec<(Vec<&'static str>, u64)>,
     evidence: Vec<&'static str>,
     standings: Vec<&'static str>,
     now: u64,
@@ -1384,6 +1406,11 @@ impl AnswersCase {
         self.evidence = names;
         self
     }
+
+    fn after(mut self, standings: Vec<&'static str>, now: u64) -> Self {
+        self.history.push((standings, now));
+        self
+    }
 }
 
 fn answers_cases() -> Vec<AnswersCase> {
@@ -1391,6 +1418,7 @@ fn answers_cases() -> Vec<AnswersCase> {
         name,
         description,
         pins: Vec::new(),
+        history: Vec::new(),
         evidence: Vec::new(),
         standings,
         now,
@@ -1466,6 +1494,20 @@ fn answers_cases() -> Vec<AnswersCase> {
             NOW,
         )
         .evidence(vec!["revoked", "revoked-earlier-r-bad-signature"]),
+        a(
+            "dropped-candidate-holds-r",
+            "Earlier, the verifier took the five cap answers, which keeps the four with the earliest R and a bound for the fifth. Now the first four have expired and the fifth has not, so the verifier cannot use the sixth answer's later R: the device key is left out.",
+            vec!["revoked-cap-6"],
+            CAP_LATER,
+        )
+        .after(vec!["revoked-cap-1", "revoked-cap-2", "revoked-cap-3", "revoked-cap-4", "revoked-cap-5"], CAP_LEARNED),
+        a(
+            "dropped-candidate-expired",
+            "The same once the fifth answer has expired: the sixth answer's R counts.",
+            vec!["revoked-cap-6"],
+            CAP_LATER + 100,
+        )
+        .after(vec!["revoked-cap-1", "revoked-cap-2", "revoked-cap-3", "revoked-cap-4", "revoked-cap-5"], CAP_LEARNED),
         a(
             "hub-key-as-device",
             "The account's root certifies the hub media key as a device key: the device answer is left out, and the media key still verifies publication records.",
@@ -1600,14 +1642,25 @@ fn generate() -> String {
             .iter()
             .map(|(account, key)| json!({ "account": account, "key": key }))
             .collect();
+        let history: Vec<(Vec<Vec<u8>>, u64)> = a
+            .history
+            .iter()
+            .map(|(names, at)| (named(names), *at))
+            .collect();
+        let history_json: Vec<Value> = a
+            .history
+            .iter()
+            .map(|(names, at)| json!({ "standings": names, "now": at }))
+            .collect();
         answers_json.push(json!({
             "name": a.name,
             "description": a.description,
             "pins": pins,
+            "history": history_json,
             "evidence": a.evidence,
             "standings": a.standings,
             "now": a.now,
-            "expected": answers_outcome(&keyring, &a.pins, &named(&a.evidence), &named(&a.standings), a.now),
+            "expected": answers_outcome(&keyring, &a.pins, &history, &named(&a.evidence), &named(&a.standings), a.now),
         }));
     }
 
@@ -1787,14 +1840,21 @@ fn committed_vectors_pass() {
     }
 
     for a in file["directory_answers"].as_array().unwrap() {
-        let named = |member: &str| -> Vec<Vec<u8>> {
-            a[member]
+        let by_name = |names: &Value| -> Vec<Vec<u8>> {
+            names
                 .as_array()
                 .unwrap()
                 .iter()
                 .map(|n| case_bytes(standings.iter().find(|c| c["name"] == *n).unwrap()))
                 .collect()
         };
+        let named = |member: &str| by_name(&a[member]);
+        let history: Vec<(Vec<Vec<u8>>, u64)> = a["history"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|h| (by_name(&h["standings"]), h["now"].as_u64().unwrap()))
+            .collect();
         let pins: Vec<(&str, &str)> = a["pins"]
             .as_array()
             .unwrap()
@@ -1805,6 +1865,7 @@ fn committed_vectors_pass() {
             answers_outcome(
                 &keyring,
                 &pins,
+                &history,
                 &named("evidence"),
                 &named("standings"),
                 a["now"].as_u64().unwrap()
