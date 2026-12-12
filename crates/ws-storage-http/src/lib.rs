@@ -7,17 +7,25 @@
 //! [`StorageHttp::start`] runs what the provider does in the background:
 //! restart recovery, the delist poll loop against the hub, and the sweep.
 //!
-//! The adapter holds no protocol decisions. Every body and header it
-//! parses comes through `ws_protocol::http`, and every decision about a
-//! grant, a lease, an object or a delist page is made by `ws_storage`. The
-//! adapter maps answers to HTTP: status codes, problem bodies (section 9),
-//! headers, limits (section 10) and CORS (section 3.4).
+//! The adapter holds no protocol decisions. The bodies of the binding and
+//! the `Whitespace-Grant` header are parsed by `ws_protocol::http`, and
+//! every decision about a grant, a lease, an object or a delist page is
+//! made by `ws_storage`. The adapter parses the HTTP fields of RFC 9110
+//! itself: `Content-Length`, `Content-Type`, `Range`, `If-Match`,
+//! `If-None-Match` and `If-Range`. It maps answers to HTTP: status codes,
+//! problem bodies (section 9), headers, limits (section 10) and CORS
+//! (section 3.4).
 //!
 //! # What the adapter decides where the binding leaves room
 //!
-//! - Every `/v1` endpoint answers `503 unavailable` until restart recovery
-//!   has run (storage section 10.5). The provider description and CORS
-//!   preflights do not depend on it.
+//! - Until restart recovery has run (storage section 10.5), the `/v1`
+//!   endpoints answer `503 unavailable`. The binding does not order this
+//!   against the checks of the path, so the adapter routes first: an
+//!   unknown path, protocol version or method, and a content id that is
+//!   not well formed, get the answer they get after recovery, and every
+//!   other request to a `/v1` endpoint gets `503`, before any header or
+//!   body is read. The provider description and CORS preflights do not
+//!   depend on recovery.
 //! - A lease batch body above 8659044 bytes gives `413 too_large` whatever
 //!   its framing and its `Content-Type`: a `Content-Length` above the cap
 //!   before the body is read, a body without one as soon as it passes the

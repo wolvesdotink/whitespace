@@ -30,9 +30,8 @@ pub fn status_of(code: &str) -> StatusCode {
         "too_large" => StatusCode::PAYLOAD_TOO_LARGE,
         "unsupported_media_type" => StatusCode::UNSUPPORTED_MEDIA_TYPE,
         "range_not_satisfiable" => StatusCode::RANGE_NOT_SATISFIABLE,
-        // Not in section 9: RFC 9110 requires an origin server to evaluate
-        // If-Match, and a false condition has this status. See the crate
-        // documentation.
+        // Section 9 lists it for an If-Match that names no entity tag of
+        // the object (RFC 9110 section 13.1.1).
         "precondition_failed" => StatusCode::PRECONDITION_FAILED,
         "size_mismatch" | "hash_mismatch" => StatusCode::UNPROCESSABLE_ENTITY,
         "rate_limited" => StatusCode::TOO_MANY_REQUESTS,

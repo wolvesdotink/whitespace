@@ -22,7 +22,7 @@ What this document does not cover: the hub's API for the app. Asking for a grant
 10. Abuse limits
 11. What a provider operator sees
 12. Test vectors
-13. What the reference provider still needs
+13. The reference provider
 14. Open questions
 
 ## 1. Conventions
@@ -710,19 +710,36 @@ WS_PROTOCOL_WRITE_VECTORS=1 cargo test -p ws-protocol --test http_vectors
 
 The vectors cover the bodies, not the behaviour of a provider. The conformance suite of the plan tests a running provider over HTTP.
 
-## 13. What the reference provider still needs
+## 13. The reference provider
 
-This section is informative. The provider in this repository implements storage sections 10.3 to 17 without HTTP. Before it can serve this API it needs:
+This section is informative. It says what the provider in this repository does today, and what is still open.
 
-1. A durable place for the delist cursor (section 7.1), and the time of the last fresh page, for the alert of storage section 16.3. Without them, a provider starts at cursor 0 after each restart, which is correct but fetches the whole list again, and cannot tell how long it has gone without a fresh page.
-2. Verification of delist pages before it records a delisting (storage section 16.2). Today the provider records any content id it is handed, and leaves the check to its caller.
-3. A third cut-off per retired hub grant key, for delist pages, 900 seconds after the rotation (storage section 12). Today the key source knows a cut-off for grants and one for leases, and any other structure gets the cut-off for grants.
-4. A check of the grant's account before the reservation, for `account_not_served` (section 10). Today the account is readable only from an upload that has already reserved the grant id, so a refusal costs a reservation and its release.
-5. Per-account accounting of stored bytes, for quotas, and a count of concurrent uploads per account that holds across processes (section 10).
-6. Opening an object for an open-ended or suffix range without knowing its size first (section 8.2). Today the HTTP adapter would need to open the object without a range to obtain its size, resolve the requested range, and open it again with explicit bounds.
-7. Cancelling an active stream (section 8.3). The provider checks that the object is live before it hands out each chunk, but a chunk it handed out can still go out after the object stopped being live. The HTTP adapter MUST stop scheduling writes and reset an active stream when it observes that the object is no longer live. Bytes already handed to the transport can still arrive.
+`crates/ws-storage` implements storage sections 10.3 to 17 without HTTP. `crates/ws-storage-http` serves this binding over it: an axum router with every endpoint, a connection loop, and the delist poller of section 7.1.
 
-It needs nothing new for uploads, leases or the error mapping of section 9: a protocol refusal maps to its code, a failure of storage to `provider_failure`, and a request before restart recovery to `unavailable`.
+What the provider does that this binding relies on:
+
+1. It keeps the delist cursor and the time of the last fresh page durably (section 7.1), and reports when the alert of storage section 16.3 is due.
+2. It verifies each delist page by storage section 16.2 before it records a delisting. It records every entry of a page and stores next before it deletes any bytes, so a deletion that blocks or fails holds up no entry; the sweep retries a failed deletion.
+3. It keeps a third cut-off per retired hub grant key for delist pages (storage section 12).
+4. It checks the grant's account before the reservation, so `account_not_served` costs no reservation (section 10).
+5. It counts stored and pending bytes and concurrent uploads per account, in the state store, so the limits hold across processes (section 10). Objects and records from before this accounting count for no account.
+6. It opens an object for an open-ended or suffix range without knowing the size first (section 8.2).
+7. It tells a download at once when its object stops being live, by a delisting, a deletion decision or the clock, before it deletes any bytes (section 8.3).
+
+What the adapter adds:
+
+- The order of checks of sections 5.3 and 6.1, the answers of section 9, CORS (section 3.4), conditional requests and ranges (section 8.2), and `HEAD` answers with the headers of the `GET` (section 8.1).
+- Ending an active download when its object stops being live, also while its client reads nothing: its connection loop drops the connection. A host that runs the router in a server of its own must do the same, as the crate documentation says.
+- Limits on connections, uploads, downloads and lease batches at once, a total deadline for a lease body, and a write-idle deadline for downloads (section 10). Each overload answers `unavailable` with `Retry-After` where an answer is still possible.
+- A deadline for each delist poll, whatever the source of pages, and the alert of storage section 16.3 also while a poll is outstanding.
+
+What is still open:
+
+- Mounting the router in the hub's hosted storage, and the `ws-node` binary.
+- HTTP/2, which section 1 recommends. The connection loop speaks HTTP/1.1 only.
+- TLS termination. A host puts a proxy in front; no security property depends on it.
+- Limits per client address and per device key (section 10). A proxy in front can apply the per-address ones.
+- A problem body for requests the HTTP server refuses before the router sees them, such as conflicting `Content-Length` values. They get `400` without a body.
 
 ## 14. Open questions
 
