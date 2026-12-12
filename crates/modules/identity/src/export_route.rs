@@ -14,6 +14,7 @@ use ws_core::{
     AccountExport, AppState, ExportError, ExportHeader, ExportSink, Problem, SignedRequest,
 };
 
+use crate::directory::IdentityDirectory;
 use crate::error::{Code, Failure, Place};
 use crate::hooks::hook;
 use crate::routes::{Shared, account_id, missing_account};
@@ -155,7 +156,8 @@ pub(crate) async fn export(
     let (mut sink, lines) = ExportSink::channel(CHANNEL_LINES);
     tokio::spawn(async move {
         let _permit = permit;
-        let run = ws_core::write_bundle(&mut tx, &exports, &account, &header, &mut sink);
+        let standing = IdentityDirectory::new();
+        let run = ws_core::write_bundle(&mut tx, &standing, &exports, &account, &header, &mut sink);
         match tokio::time::timeout(EXPORT_DEADLINE, run).await {
             Ok(Ok(())) => {}
             Ok(Err(ExportError::Closed)) => debug!("the reader closed an export"),

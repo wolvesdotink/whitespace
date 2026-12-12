@@ -4,8 +4,8 @@
 use serde_json::json;
 use sqlx::PgConnection;
 use ws_core::{
-    AccountDeleted, AccountExport, AppState, Delivery, ExportError, ExportFuture, ExportSink,
-    HandlerError, Subscription,
+    AccountDeleted, AccountExport, AccountStanding, AppState, Delivery, ExportError, ExportFuture,
+    ExportSink, HandlerError, Subscription,
 };
 use ws_protocol::AccountId;
 
@@ -82,6 +82,7 @@ impl AccountExport for ProfilesExport {
     fn export<'a>(
         &'a self,
         conn: &'a mut PgConnection,
+        _standing: &'a dyn AccountStanding,
         account: &'a AccountId,
         sink: &'a mut ExportSink,
     ) -> ExportFuture<'a> {

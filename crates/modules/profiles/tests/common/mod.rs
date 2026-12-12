@@ -393,9 +393,16 @@ impl Site {
         // Large enough for every test bundle, so the writer never waits
         // for this reader.
         let (mut sink, mut lines) = ws_core::ExportSink::channel(4096);
-        ws_core::write_bundle(&mut tx, &exports, &account, &header, &mut sink)
-            .await
-            .unwrap_or_else(|err| panic!("{err:?}"));
+        ws_core::write_bundle(
+            &mut tx,
+            &TestStanding,
+            &exports,
+            &account,
+            &header,
+            &mut sink,
+        )
+        .await
+        .unwrap_or_else(|err| panic!("{err:?}"));
         drop(sink);
         tx.commit().await.unwrap_or_else(|err| panic!("{err}"));
         let mut records = Vec::new();

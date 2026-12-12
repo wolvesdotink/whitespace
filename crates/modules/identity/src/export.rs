@@ -2,7 +2,7 @@
 
 use serde_json::json;
 use sqlx::PgConnection;
-use ws_core::{AccountExport, ExportError, ExportFuture, ExportSink};
+use ws_core::{AccountExport, AccountStanding, ExportError, ExportFuture, ExportSink};
 use ws_crypto::VerifyingKey;
 use ws_protocol::{AccountId, KeyId};
 
@@ -116,6 +116,7 @@ impl AccountExport for IdentityExport {
     fn export<'a>(
         &'a self,
         conn: &'a mut PgConnection,
+        _standing: &'a dyn AccountStanding,
         account: &'a AccountId,
         sink: &'a mut ExportSink,
     ) -> ExportFuture<'a> {

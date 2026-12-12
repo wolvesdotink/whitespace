@@ -34,6 +34,8 @@ use sqlx::PgConnection;
 use tokio::sync::mpsc;
 use ws_protocol::AccountId;
 
+use crate::records::AccountStanding;
+
 /// The future [`AccountExport::export`] returns.
 pub type ExportFuture<'a> = Pin<Box<dyn Future<Output = Result<(), ExportError>> + Send + 'a>>;
 
@@ -77,10 +79,13 @@ pub trait AccountExport: Send + Sync + 'static {
     ///
     /// Read in pages of a bounded size. Leave out what the module keeps
     /// about other accounts, except where it is part of this account's
-    /// data, such as whom the account follows.
+    /// data, such as whom the account follows. Where it is, leave out the
+    /// other accounts that `standing` reports deleted: their data goes
+    /// with them, also before the module's deletion handler has run.
     fn export<'a>(
         &'a self,
         conn: &'a mut PgConnection,
+        standing: &'a dyn AccountStanding,
         account: &'a AccountId,
         sink: &'a mut ExportSink,
     ) -> ExportFuture<'a>;
@@ -169,6 +174,9 @@ pub struct ExportHeader {
 /// which carries the number of records. A bundle without its end line is
 /// incomplete.
 ///
+/// Each section gets `standing`, to leave out other accounts that were
+/// deleted, see [`AccountExport::export`].
+///
 /// Run it inside one read-only transaction at `REPEATABLE READ`, so every
 /// section reads the same snapshot.
 ///
@@ -177,6 +185,7 @@ pub struct ExportHeader {
 /// The first error of a section, after which nothing more is written.
 pub async fn write_bundle(
     conn: &mut PgConnection,
+    standing: &dyn AccountStanding,
     exports: &[Arc<dyn AccountExport>],
     account: &AccountId,
     header: &ExportHeader,
@@ -195,7 +204,7 @@ pub async fn write_bundle(
     .await?;
     for export in exports {
         sink.section = export.section();
-        export.export(&mut *conn, account, sink).await?;
+        export.export(&mut *conn, standing, account, sink).await?;
     }
     let records = sink.records;
     sink.send(&json!({ "type": "end", "records": records }))
