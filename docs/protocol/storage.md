@@ -460,7 +460,7 @@ Checks after parsing:
 1. Created at more than 300 seconds after the verifier's current time: `not_yet_valid`.
 2. Expires at not the largest `u64`, and the verifier's current time at or after expires at plus 300 seconds: `expired`.
 
-The two checks cannot both fail, because expires at is after created at. A verifier that keeps a verified manifest MUST run check 2 again before each use of it, see section 11. The current time of a viewer is the time from its time floor, which never goes back (section 13). When it checks the manifest of a post as part of verifying the post, it uses the one reading of its directory time floor that posts section 11 requires instead.
+The two checks cannot both fail, because expires at is after created at. A verifier that keeps a verified manifest MUST run check 2 again before each use of it, see section 11. The current time of a viewer is the time from its storage time floor, which never goes back (section 13). When it checks the manifest of a post as part of verifying the post, it uses the one reading of its directory time floor that posts section 11 requires instead.
 
 A retained copy. The creator's private archive and a collaboration record keep an expired story (section 17.3). Only for these, a verifier performs every check of this section except check 2. The result is a retained manifest, not a verified one: no derivation verifies against it (section 9.2), and a viewer MUST NOT display it anywhere but in that archive or record.
 
@@ -911,7 +911,7 @@ Every time check allows a clock skew of 300 seconds:
 
 Implementations MUST compute these bounds without overflow: a sum that would exceed the largest `u64` stays at the largest value.
 
-The time floor. A viewer MUST keep a time floor: the largest current time it has used for a check of sections 8, 9.2 or 11, stored durably on the device. Its current time for every such check is the larger of its system time and the floor. It stores that value as the new floor before it acts on the result of the check. So the viewer's current time never goes back, and expiry, once observed, cannot be undone: a manifest that was expired at one check is expired at every later one, and so are its derivations. Providers follow the same rule with the provider clock, and section 10.3 says which steps act on a reading. The reference implementation has a type for it, `TimeFloor`.
+The time floor. A viewer MUST durably keep a storage time floor equal to the largest current time used for checks under sections 8, 9.2 and 11 outside post verification, subject to the clock correction below. For those checks it uses the larger of system time and that floor. A check performed as part of posts section 11 uses the directory time floor specified there. It stores that value as the new floor before it acts on the result of the check. So the viewer's current time never goes back, and expiry, once observed, cannot be undone: a manifest that was expired at one check is expired at every later one, and so are its derivations. Providers follow the same rule with the provider clock, and section 10.3 says which steps act on a reading. The reference implementation has a type for it, `TimeFloor`.
 
 Why a floor and not a list of expired manifest ids. Expiry depends only on the manifest and the current time, so a current time that never goes back is enough. A list would have to hold the id of every story the viewer ever saw expire, forever, and would still not cover a story the viewer verified but never checked again before its clock went back. The floor is one number.
 
@@ -1113,7 +1113,7 @@ The app says this plainly the first time someone posts a story. Expiry means: ap
 
 | Party    | Checks | By which clock |
 |----------|--------|----------------|
-| viewer   | the manifest's expiry, with every verification and again before each display; each derivation against a manifest that has not expired (sections 8, 9.2, 11) | its own, with the skew, through its time floor (section 13) |
+| viewer   | the manifest's expiry, with every verification and again before each display; each derivation against a manifest that has not expired (sections 8, 9.2, 11) | its own, with the skew, through its storage time floor (section 13), or inside post verification through its directory time floor (posts section 11) |
 | hub      | refuses to publish an expired story, and one whose created at is 300 seconds or more in the past; stops listing it and serving its manifest and derivations at its expiry time; deletes the preview and renditions it held for it; signs no derivation for it after that time; sends no lease past that time, except those of section 17.3 | its own, without the skew |
 | provider | never sees manifests; accepts leases and answers whether it holds each object (sections 10.4, 10.5); for an object with a finite retain until, stops serving it when the provider clock reaches its retain until plus 300 seconds, and deletes the bytes within one hour of that point | its provider clock, with the skew |
 

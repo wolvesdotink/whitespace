@@ -118,7 +118,10 @@ impl Manifest {
     ///
     /// `now` comes from the viewer's [`TimeFloor`](crate::TimeFloor), never
     /// straight from the system clock. Then a manifest that has expired
-    /// once stays expired, also after the system clock went back.
+    /// once stays expired, also after the system clock went back. Outside
+    /// post verification that is the storage time floor; as part of
+    /// verifying a post it is the one reading of the directory time floor
+    /// that posts section 11 requires.
     ///
     /// # Errors
     ///
@@ -266,7 +269,10 @@ impl Signed<Manifest> {
     /// `now` is the caller's current time from a [`TimeFloor`](crate::TimeFloor):
     /// the later of the system time and every time the caller used before.
     /// A viewer that passes the raw system time can verify an expired
-    /// story again after its clock went back.
+    /// story again after its clock went back. Outside post verification
+    /// that is the storage time floor; as part of verifying a post it is
+    /// the one reading of the directory time floor that posts section 11
+    /// requires.
     ///
     /// # Errors
     ///

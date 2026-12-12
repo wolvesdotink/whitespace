@@ -13,6 +13,13 @@ use crate::UnixTime;
 /// the floor for viewers, and the provider clock of section 10.3 is the
 /// same rule.
 ///
+/// A viewer keeps two such floors. The storage time floor of storage
+/// section 13 serves checks outside post verification, and an app may
+/// lower it after the user confirms the system clock. The directory time
+/// floor of directory section 1 is never lowered, and every check that is
+/// part of verifying a post, the manifest checks included, takes one
+/// reading of it (posts section 11).
+///
 /// The floor only works if it survives restarts. The caller loads the
 /// stored value with [`TimeFloor::new`], calls [`TimeFloor::now`] with the
 /// system time, and stores [`TimeFloor::value`] durably before it acts on

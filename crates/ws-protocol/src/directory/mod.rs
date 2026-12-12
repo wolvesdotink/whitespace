@@ -90,7 +90,7 @@
 //!   mismatch (section 8.3 of the specification).
 //! - Pass the reading of a [`TimeFloor`](crate::TimeFloor) as every
 //!   `now`, and never lower that floor. A viewer verifies a post with one
-//!   reading of it, not with a storage floor it may have lowered. A [`DirectoryState`] refuses a
+//!   reading of it, never with its storage time floor. A [`DirectoryState`] refuses a
 //!   `now` below the latest one it was given.
 
 mod answers;
