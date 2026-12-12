@@ -759,7 +759,7 @@ Version 1 of this document leaves stories to a later document, and keeps the way
 
 - A story will be its own envelope structure, type code 34, context `whitespace/posts/v1/story`, signed by a device key. Its payload will hold the fields of section 7 and an expiry time, and its blocks will use the block layout of section 8 unchanged. The composer's and the viewer's registry of block types serves both, with a full-screen renderer for stories.
 - Its media manifest will have the same expiry time, so the storage protocol's expiry, leases and time floor apply to the story's media as they are (storage section 17).
-- A post (type 32) never accepts a manifest that expires (section 10.2), and a viewer that asks for a post refuses a story with `wrong_structure_type`. So a story never shows in a feed as a post, and a post's media never expires under it.
+- A post (type 32) never accepts a manifest that expires (section 10.2), and a viewer that asks for a post refuses a story: with `wrong_structure_type` if verification reaches the structure-type check of section 11, and with the error of an earlier step otherwise. So a story never shows in a feed as a post, and a post's media never expires under it.
 - A highlight is a post: a new manifest without an expiry time for the same originals (storage section 17.3), and a new post that names it.
 
 Why a separate type and not an expiry field in the post: a story differs in where it appears and how long, and a separate type keeps a verifier that expects a post from accepting a story by mistake.
