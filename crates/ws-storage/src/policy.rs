@@ -43,6 +43,11 @@ impl AccountLimits {
 /// account of its record, which is none. These bytes leave the count once
 /// the objects end. An operator who upgrades a provider with stored data
 /// should expect usage below the true figure until then.
+///
+/// A retain-until recorded before per-account holds can keep an attached
+/// generation live without a charge, including a generation attached later
+/// under that deadline. A newer per-account hold charges the object while
+/// that hold is live.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct AccountUsage {
     /// Bytes of the account's live holds that have a size: each object

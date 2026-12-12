@@ -623,3 +623,59 @@ async fn the_account_check_comes_before_the_reservation(pool: PgPool) {
         .expect(403, "account_not_served");
     assert_eq!(f.record_state(&fresh_grant).await, None);
 }
+
+/// Section 10: a quota refusal after the upload verifies answers
+/// `429 rate_limited` with `Retry-After`, as one at the reservation does,
+/// and completes the grant record without attaching the object. A retry
+/// with the same grant then gets `grant_in_use`, and `HEAD` of the object
+/// `404`: the rounds that section 5.5 bounds before the app asks for a
+/// new grant.
+#[sqlx::test(migrations = false)]
+async fn a_quota_refusal_at_attachment_closes_the_grant(pool: PgPool) {
+    let f = Fixture::with_setup(pool, with_policy(UploadPolicy::new().max_stored_bytes(100))).await;
+    let router = api(&f, limits()).router();
+    let other = [5; 16];
+    // OTHER stores 100 bytes, its whole limit, and leases an absent object.
+    let own = object(1, 100);
+    let own_id = f
+        .upload(&f.grant_with(GrantSpec::new(&f, &own).account(other)), &own)
+        .await
+        .unwrap()
+        .content_id;
+    let lease = f.lease_for(
+        other,
+        f.now(),
+        &[own_id],
+        t(T0 + 3600),
+        f.provider_id,
+        &f.hub,
+    );
+    f.provider.accept_lease(&lease).await.unwrap();
+    let absent = object(2, 100);
+    let absent_id = ContentId::of(&absent);
+    let lease = f.lease_for(
+        other,
+        f.now(),
+        &[absent_id],
+        t(T0 + 2 * 86_400),
+        f.provider_id,
+        &f.hub,
+    );
+    f.provider.accept_lease(&lease).await.unwrap();
+
+    // Another account uploads it: OTHER's charge does not fit.
+    let grant = f.grant(&absent);
+    let answer = call(&router, upload_request(&grant, absent.clone())).await;
+    answer.expect(429, "rate_limited");
+    assert!(answer.header(header::RETRY_AFTER).is_some());
+    assert_eq!(f.record_state(&grant).await.as_deref(), Some("completed"));
+
+    // The grant is closed.
+    call(&router, upload_request(&grant, absent.clone()))
+        .await
+        .expect(409, "grant_in_use");
+    let head = Request::head(object_path(absent_id))
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(call(&router, head).await.status, StatusCode::NOT_FOUND);
+}

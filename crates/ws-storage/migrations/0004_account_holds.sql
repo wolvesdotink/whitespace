@@ -34,5 +34,7 @@ CREATE INDEX account_holds_retain_until ON account_holds (retain_until);
 ALTER TABLE grant_records
     ADD COLUMN upload_content_id bytea CHECK (length(upload_content_id) = 33);
 
--- Legacy retain-until values lack account provenance. These objects
--- remain unattributed until a new per-account hold is recorded.
+-- A retain-until recorded before per-account holds can keep an attached
+-- generation live without a charge, including a generation attached later
+-- under that deadline. A newer per-account hold charges the object while
+-- that hold is live.
