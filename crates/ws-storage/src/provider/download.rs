@@ -390,9 +390,11 @@ where
     ///
     /// # Errors
     ///
-    /// [`Refusal::NotFound`] once the object is no longer served or the
-    /// end signal is set: stop sending at once. The end signal is set
-    /// then. A storage error if a read fails, or if the check before the
+    /// [`Refusal::NotFound`] if the check finds the object is no longer
+    /// served, the generation's bytes are missing, or the end signal is
+    /// already set. The end signal is set before this error is returned.
+    /// A transport call already admitted may run to completion.
+    /// A storage error if a read fails, or if the check before the
     /// chunk fails; the end signal is set in that second case too, since
     /// a provider that cannot tell whether an object is live stops
     /// serving it.
