@@ -107,6 +107,9 @@ mod imp {
         AccountLocked,
         /// Step 4 of section 10.3 holds the grant id lock.
         ReserveLocked,
+        /// Counting an account's usage has read its stored and pending
+        /// bytes, and has not yet used them.
+        UsageRead,
         /// The staging step holds the grant id lock, has found the reserved
         /// record and has not yet waited for the fence of the generation.
         StagingLocked,

@@ -285,25 +285,27 @@ async fn lock_account(
     Ok(())
 }
 
-/// The usage of an account, read with plain statements inside `tx`.
-/// `except` is a grant id whose record is left out.
+/// The usage of an account, read inside `tx`. `except` is a grant id
+/// whose record is left out.
+///
+/// One statement reads the stored bytes and the pending bytes, so both
+/// come from one snapshot. Read apart, under READ COMMITTED, an upload
+/// that attaches its object and clears its pending mark between the two
+/// reads would count in neither, and an upload over the limit would pass.
 async fn usage_in(
     tx: &mut Transaction<'static, Postgres>,
     account: AccountId,
     except: Option<GrantId>,
+    #[cfg(test)] hooks: &Hooks,
 ) -> Result<AccountUsage, StorageError> {
     let key = account.as_bytes().to_vec();
     let except = except.map_or_else(Vec::new, |g| g.as_bytes().to_vec());
-    let stored: i64 = sqlx::query_scalar(
-        "SELECT COALESCE(SUM(size), 0)::bigint FROM storage.objects \
-         WHERE account = $1 AND generation IS NOT NULL",
-    )
-    .bind(&key)
-    .fetch_one(&mut **tx)
-    .await?;
-    let (pending, uploads): (i64, i64) = sqlx::query_as(
-        "SELECT COALESCE(SUM(upload_size), 0)::bigint, \
-                count(*) FILTER (WHERE state = 'reserved') \
+    let (stored, pending, uploads): (i64, i64, i64) = sqlx::query_as(
+        "SELECT \
+            (SELECT COALESCE(SUM(size), 0)::bigint FROM storage.objects \
+             WHERE account = $1 AND generation IS NOT NULL), \
+            COALESCE(SUM(upload_size), 0)::bigint, \
+            count(*) FILTER (WHERE state = 'reserved') \
          FROM storage.grant_records \
          WHERE account = $1 AND (state = 'reserved' OR pending) AND grant_id <> $2",
     )
@@ -311,6 +313,7 @@ async fn usage_in(
     .bind(&except)
     .fetch_one(&mut **tx)
     .await?;
+    hook!(hooks, UsageRead);
     Ok(AccountUsage {
         stored_bytes: decode_size(stored)?,
         pending_bytes: decode_size(pending)?,
@@ -625,7 +628,14 @@ impl StateStore for PgStateStore {
             // here for the one before it to commit, and then counts it.
             lock_account(&mut tx, reservation.account).await?;
             hook!(self.hooks, AccountLocked);
-            let usage = usage_in(&mut tx, reservation.account, Some(reservation.grant_id)).await?;
+            let usage = usage_in(
+                &mut tx,
+                reservation.account,
+                Some(reservation.grant_id),
+                #[cfg(test)]
+                &self.hooks,
+            )
+            .await?;
             if passes_limit(&reservation.limits, &usage, reservation.size) {
                 tx.rollback().await?;
                 return Ok(ReserveOutcome::Limited);
@@ -1340,7 +1350,14 @@ impl StateStore for PgStateStore {
 
     async fn account_usage(&self, account: AccountId) -> Result<AccountUsage, StorageError> {
         let mut tx = self.begin().await?;
-        let usage = usage_in(&mut tx, account, None).await?;
+        let usage = usage_in(
+            &mut tx,
+            account,
+            None,
+            #[cfg(test)]
+            &self.hooks,
+        )
+        .await?;
         tx.commit().await?;
         Ok(usage)
     }
