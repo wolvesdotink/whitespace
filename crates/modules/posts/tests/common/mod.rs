@@ -12,8 +12,8 @@
 //! - The verifier trusts a `Whitespace-Signature: test <account>` header.
 //!   What the module must get right is that it takes the account only
 //!   from the verified caller.
-//! - The key directory keeps device keys and a hand-set hub clock in the
-//!   test schema `test_directory`. It locks a key's row `FOR SHARE`, and
+//! - The key directory keeps device keys and a hand-set hub clock that
+//!   never goes back in the test schema `test_directory`. It locks a key's row `FOR SHARE`, and
 //!   [`Site::revoke`] revokes a key as the identity module does: it locks
 //!   the row `FOR NO KEY UPDATE`, then reads the clock, and records that
 //!   reading as R.
@@ -41,7 +41,8 @@ use ws_core::{
 use ws_crypto::{SignatureAlgorithm, SigningKey, VerifyingKey};
 use ws_posts::{HubMediaKey, Posts};
 use ws_protocol::post::{
-    Block, DirectoryAnswers, KeyStatus, Post, PublishedPost, SignedPost, TextBlock,
+    Block, DirectoryAnswers, KeyStatus, Post, PublishedPost, SignedPost, SignedPublication,
+    TextBlock,
 };
 use ws_protocol::{AccountId, ContentId, KeyId, StructureType, UnixTime};
 
@@ -280,6 +281,20 @@ pub fn text_block(text: &str) -> Block {
     Block::Text(TextBlock::new(text).unwrap_or_else(|err| panic!("{err}")))
 }
 
+/// The publication time in `record`, a publication record that the hub
+/// media key of [`MEDIA_SEED`] signed, after its signature verified.
+pub fn signed_time(record: &[u8]) -> u64 {
+    let key = HubMediaKey::from_seed(&MEDIA_SEED);
+    let directory =
+        DirectoryAnswers::new().with_hub_media_key(key.verifying_key(), KeyStatus::Active);
+    SignedPublication::from_bytes(record)
+        .and_then(|signed| signed.verify(&directory, UnixTime::NEVER))
+        .unwrap_or_else(|err| panic!("the record does not verify: {err}"))
+        .contents()
+        .published_at()
+        .as_secs()
+}
+
 /// The post id of envelope bytes, as the routes write it.
 pub fn post_id(envelope: &[u8]) -> String {
     ContentId::of(envelope).to_text()
@@ -486,13 +501,21 @@ impl Site {
         .unwrap_or_else(|err| panic!("{err}"));
     }
 
-    /// Sets the hub clock.
+    /// Moves the hub clock to `at`. Like the identity module's clock, it
+    /// never goes back, so a test that tries fails here.
     pub async fn set_clock(&self, at: u64) {
-        sqlx::query("UPDATE test_directory.clock SET value = $1")
-            .bind(i64::try_from(at).unwrap_or(0))
-            .execute(&self.pool)
-            .await
-            .unwrap_or_else(|err| panic!("{err}"));
+        let before: i64 = sqlx::query_scalar(
+            "UPDATE test_directory.clock SET value = $1
+             RETURNING (SELECT value FROM test_directory.clock)",
+        )
+        .bind(i64::try_from(at).unwrap_or(0))
+        .fetch_one(&self.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+        assert!(
+            before.unsigned_abs() <= at,
+            "the hub clock never goes back: {before} to {at}"
+        );
     }
 
     /// Revokes `key_id` as the identity module does: locks the key, reads
@@ -750,6 +773,17 @@ impl Site {
             .fetch_all(&self.pool)
             .await
             .unwrap_or_else(|err| panic!("{err}"))
+    }
+
+    /// The publication time in the record of every post, deleted ones left
+    /// out, in the order of their sequence numbers.
+    pub async fn signed_times_by_seq(&self) -> Vec<u64> {
+        let records: Vec<Vec<u8>> =
+            sqlx::query_scalar("SELECT record FROM posts.posts WHERE NOT deleted ORDER BY seq")
+                .fetch_all(&self.pool)
+                .await
+                .unwrap_or_else(|err| panic!("{err}"));
+        records.iter().map(|record| signed_time(record)).collect()
     }
 
     /// The number of rows in `posts.posts`.

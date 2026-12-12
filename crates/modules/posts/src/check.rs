@@ -1,9 +1,18 @@
 //! The checks the hub runs on a post before it publishes it, section 12.1
 //! of `docs/protocol/posts.md`, given what the store read: the post
 //! signer's standing, the receipt time and the hub clock.
+//!
+//! The store runs them in two parts for a new post. [`untimed`] and
+//! [`publishable`] need no time and run before the publication counter is
+//! locked: they hold the signature check and the publish rule. [`timed`]
+//! holds the two checks that need the receipt time and the hub clock, and
+//! runs inside the section the counter serializes. When the first part
+//! refuses a post, the store runs [`verify`] with the time instead, so a
+//! post with two faults gets the error the protocol names first.
 
 use ws_core::DeviceKeyRecord;
 use ws_crypto::VerifyingKey;
+use ws_protocol::limits::MAX_CLOCK_SKEW_SECS;
 use ws_protocol::post::{DirectoryAnswers, KeyStatus, Receipts, SignedPost, VerifiedPost};
 use ws_protocol::{AccountId, Error, UnixTime};
 
@@ -62,6 +71,51 @@ pub(crate) fn verify(
         )),
         Err(error) => Err(Failure::post(error)),
     }
+}
+
+/// Every check of [`verify`] that does not depend on the time: as if the
+/// key had no revocation recorded and the hub clock stood at the end of
+/// time. A post this refuses, [`verify`] refuses too, and a post this
+/// passes, [`verify`] passes once [`timed`] does.
+pub(crate) fn untimed(
+    signed: &SignedPost,
+    standing: Option<&DeviceKeyRecord>,
+    account: &AccountId,
+) -> Result<VerifiedPost, Failure> {
+    let unrevoked = standing.map(|record| DeviceKeyRecord {
+        revoked_at: None,
+        ..record.clone()
+    });
+    verify(
+        signed,
+        unrevoked.as_ref(),
+        account,
+        UnixTime::from_secs(0),
+        UnixTime::NEVER,
+    )
+}
+
+/// The checks of [`verify`] that [`untimed`] leaves out, in the order of
+/// section 11: a revocation recorded at or before the receipt time
+/// (`wrong_signer`, step 4), then a created at more than the allowed
+/// clock skew after the hub clock (`not_yet_valid`, step 10). Both are
+/// errors the protocol names before the publish rule.
+pub(crate) fn timed(
+    post: &VerifiedPost,
+    standing: Option<&DeviceKeyRecord>,
+    received_at: UnixTime,
+    now: UnixTime,
+) -> Result<(), Failure> {
+    if standing
+        .and_then(|record| record.revoked_at)
+        .is_some_and(|revoked_at| revoked_at <= received_at)
+    {
+        return Err(Failure::protocol(Error::WrongSigner));
+    }
+    if post.contents().created_at() > now.saturating_add(MAX_CLOCK_SKEW_SECS) {
+        return Err(Failure::protocol(Error::NotYetValid));
+    }
+    Ok(())
 }
 
 /// Steps 3 and 4 of section 12.1 for a post without media: each block in

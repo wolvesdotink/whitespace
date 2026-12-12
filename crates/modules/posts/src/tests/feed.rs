@@ -1,6 +1,7 @@
-//! Refreshing the feed while publications run: what decides that a post
-//! is new is its sequence number, which follows the order of the commits,
-//! and not its place in the display order.
+//! Publications that run at the same time: their sequence numbers follow
+//! the order of the commits, and their publication times never decrease
+//! along the numbers, because each publication reads the clock while it
+//! holds the counter.
 //!
 //! Each test fixes the order with a test hook (`crate::hooks`) and the
 //! clock with the stand-in directory. No test sleeps for a fixed time.
@@ -8,7 +9,6 @@
 use axum::http::StatusCode;
 use sqlx::PgPool;
 use tokio::task::JoinHandle;
-use ws_protocol::AccountId;
 
 use super::common::*;
 use super::gated_site;
@@ -25,49 +25,112 @@ fn spawn_publish(site: &Site, creator: &Creator, envelope: &[u8]) -> JoinHandle<
     tokio::spawn(async move { site.publish_as(account, &envelope).await })
 }
 
-/// The mark of the first page of `reader`'s feed, and its posts.
-async fn first_page(site: &Site, reader: AccountId) -> (String, Vec<String>) {
-    let reply = site.feed(reader, "").await;
-    let mark = reply.text("mark").unwrap_or_else(|| panic!("no mark"));
-    (mark, reply.post_ids())
+#[track_caller]
+fn assert_never_decreasing(times: &[u64]) {
+    assert!(
+        times.windows(2).all(|pair| pair[0] <= pair[1]),
+        "a publication time decreased along the sequence: {times:?}"
+    );
 }
 
-/// The posts new since `mark`, in one page, which must catch up.
-async fn new_since(site: &Site, reader: AccountId, mark: &str) -> Vec<String> {
-    let reply = site.feed(reader, &format!("since={mark}&limit=50")).await;
-    assert_eq!(reply.body["caught_up"], true, "{:#}", reply.body);
-    reply.post_ids()
-}
-
+/// The case that used to put a post below a later one: a publication that
+/// checked its post before another publication started, and commits after
+/// it. It reads the clock only once it holds the counter, so it gets the
+/// later time.
 #[sqlx::test(migrations = false)]
-async fn a_publication_that_reads_its_time_first_and_commits_last_is_new(pool: PgPool) {
+async fn a_publication_that_checked_first_and_commits_last_reads_the_later_time(pool: PgPool) {
     let (site, gates) = gated_site(pool).await;
     let quill = site.creator(account(1), 1).await;
     let wren = site.creator(account(2), 2).await;
-    let reader = account(3);
-    site.follow(reader, quill.account).await;
-    site.follow(reader, wren.account).await;
-    let early = quill.post("Read the clock first.");
+    let early = quill.post("Checked first.");
     let late = wren.post_at(&["Committed first."], START + 5);
 
-    // The first publication reads the clock at START and stops before it
-    // takes its sequence number.
-    let gate = gates.arm(Point::PublishLocked);
+    let gate = gates.arm(Point::PublishChecked);
     let first = spawn_publish(&site, &quill, &early);
     gate.reached().await;
-    // The second reads a later clock and commits.
     site.set_clock(START + 5).await;
-    site.publish(&wren, &late)
+    let second = site.publish(&wren, &late).await;
+    second.assert_status(StatusCode::CREATED);
+    gate.release();
+    let first = join(first).await;
+    first.assert_status(StatusCode::CREATED);
+
+    assert_eq!(signed_time(&second.record()), START + 5);
+    assert_eq!(signed_time(&first.record()), START + 5);
+    assert_never_decreasing(&site.signed_times_by_seq().await);
+}
+
+/// A publication that holds the counter has read the clock. Another one
+/// waits for the counter, and the clock moves on meanwhile: the second
+/// reads the later time, after the first committed the earlier one.
+#[sqlx::test(migrations = false)]
+async fn a_publication_that_waits_for_the_counter_reads_the_clock_after_it(pool: PgPool) {
+    let (site, gates) = gated_site(pool).await;
+    let quill = site.creator(account(1), 1).await;
+    let wren = site.creator(account(2), 2).await;
+    // Records the hub media key, so that the counter is the only row the
+    // second publication below can wait for.
+    site.publish(&wren, &wren.post("Records the media key."))
         .await
         .assert_status(StatusCode::CREATED);
-    let (mark, shown) = first_page(&site, reader).await;
-    assert_eq!(shown, [post_id(&late)]);
+    let a = quill.post("Holds the counter.");
+    let b = wren.post_at(&["Waits for it."], START + 9);
 
-    // The first commits now, with the earlier publication time, so it
-    // lands below the post already shown. It is still new.
+    let gate = gates.arm(Point::PublishLocked);
+    let first = spawn_publish(&site, &quill, &a);
+    gate.reached().await;
+    let second = spawn_publish(&site, &wren, &b);
+    site.wait_for_lock_waiters(1).await;
+    site.set_clock(START + 9).await;
     gate.release();
-    join(first).await.assert_status(StatusCode::CREATED);
-    assert_eq!(new_since(&site, reader, &mark).await, [post_id(&early)]);
+    let first = join(first).await;
+    first.assert_status(StatusCode::CREATED);
+    let second = join(second).await;
+    second.assert_status(StatusCode::CREATED);
+
+    assert_eq!(signed_time(&first.record()), START);
+    assert_eq!(signed_time(&second.record()), START + 9);
+    assert_never_decreasing(&site.signed_times_by_seq().await);
+}
+
+/// Many publications at once, with the clock moving while they run: the
+/// times in their records never decrease along the sequence numbers.
+#[sqlx::test(migrations = false)]
+async fn publication_times_never_decrease_under_concurrent_publishes(pool: PgPool) {
+    let (site, gates) = gated_site(pool).await;
+    let mut creators = Vec::new();
+    for seed in 1..=6 {
+        creators.push(site.creator(account(seed), seed).await);
+    }
+    // Each round holds one publication in the counter section while the
+    // next round's publications queue behind it and the clock moves.
+    let mut tasks = Vec::new();
+    for round in 0..3u64 {
+        let gate = gates.arm(Point::PublishLocked);
+        let held = &creators[usize::try_from(2 * round).unwrap_or(0)];
+        tasks.push(spawn_publish(
+            &site,
+            held,
+            &held.post_at(&[&format!("Held {round}.")], START + 10 * round),
+        ));
+        gate.reached().await;
+        let queued = &creators[usize::try_from(2 * round + 1).unwrap_or(0)];
+        tasks.push(spawn_publish(
+            &site,
+            queued,
+            &queued.post_at(&[&format!("Queued {round}.")], START + 10 * round),
+        ));
+        site.wait_for_lock_waiters(1).await;
+        site.set_clock(START + 10 * round + 7).await;
+        gate.release();
+        // The queued one runs once the held one commits.
+        for task in tasks.drain(..) {
+            join(task).await.assert_status(StatusCode::CREATED);
+        }
+    }
+    let times = site.signed_times_by_seq().await;
+    assert_eq!(times.len(), 6);
+    assert_never_decreasing(&times);
 }
 
 #[sqlx::test(migrations = false)]
@@ -85,8 +148,7 @@ async fn no_lower_number_becomes_visible_after_a_higher_one(pool: PgPool) {
     site.publish(&other, &other.post("Records the media key."))
         .await
         .assert_status(StatusCode::CREATED);
-    let (mark, shown) = first_page(&site, reader).await;
-    assert!(shown.is_empty());
+    let mark = site.feed(reader, "").await.text("mark");
     let a = quill.post("Holds the counter.");
     let b = wren.post("Waits for it.");
 
@@ -98,7 +160,7 @@ async fn no_lower_number_becomes_visible_after_a_higher_one(pool: PgPool) {
     gate.reached().await;
     let second = spawn_publish(&site, &wren, &b);
     site.wait_for_lock_waiters(1).await;
-    // It waits in the counter update.
+    // It waits in the counter lock.
     let waiting: Vec<String> = sqlx::query_scalar(
         "SELECT a.query FROM pg_stat_activity a
          WHERE a.datname = current_database()
@@ -109,17 +171,17 @@ async fn no_lower_number_becomes_visible_after_a_higher_one(pool: PgPool) {
     .unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(waiting.len(), 1, "{waiting:?}");
     assert!(waiting[0].contains("publication_counter"), "{waiting:?}");
-    // A refresh now sees neither.
-    let (between, shown) = first_page(&site, reader).await;
-    assert!(shown.is_empty());
-    assert_eq!(between, mark);
+    // A first page now sees neither, and its mark has not moved.
+    let between = site.feed(reader, "").await;
+    assert!(between.post_ids().is_empty());
+    assert_eq!(between.text("mark"), mark);
     gate.release();
     join(first).await.assert_status(StatusCode::CREATED);
     join(second).await.assert_status(StatusCode::CREATED);
 
-    let mut new = new_since(&site, reader, &between).await;
-    new.sort_unstable();
+    let mut after = site.feed(reader, "").await.post_ids();
+    after.sort_unstable();
     let mut expected = vec![post_id(&a), post_id(&b)];
     expected.sort_unstable();
-    assert_eq!(new, expected);
+    assert_eq!(after, expected);
 }

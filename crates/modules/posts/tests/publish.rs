@@ -609,6 +609,30 @@ async fn the_first_check_that_fails_decides(pool: PgPool) {
         .await
         .assert_refused(StatusCode::UNPROCESSABLE_ENTITY, "media_not_supported");
 
+    // A key revoked at the receipt time, on a broken signature and on a
+    // post that breaks the publish rule: the signer first, although the
+    // revocation is checked again inside the counter section.
+    let revoked = Creator {
+        account: quill.account,
+        key: device_key(8),
+    };
+    site.add_key(revoked.account, revoked.key.verifying_key())
+        .await;
+    site.revoke_at(revoked.key_id(), START).await;
+    let mut broken = revoked.post("Broken.");
+    let last = broken.len() - 1;
+    broken[last] ^= 1;
+    site.publish(&quill, &broken)
+        .await
+        .assert_refused(StatusCode::FORBIDDEN, "wrong_signer");
+    site.publish(&quill, &revoked.post("trailing "))
+        .await
+        .assert_refused(StatusCode::FORBIDDEN, "wrong_signer");
+    // A revoked key on a post from the future: the signer first.
+    site.publish(&quill, &revoked.post_at(&["Later."], START + 1000))
+        .await
+        .assert_refused(StatusCode::FORBIDDEN, "wrong_signer");
+
     // A post from the future that breaks the publish rule: the time first.
     site.publish(&quill, &quill.post_at(&["trailing "], START + 1000))
         .await

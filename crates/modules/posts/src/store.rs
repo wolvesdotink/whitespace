@@ -15,7 +15,7 @@
 //!
 //! # Locking
 //!
-//! A publication takes, in this order:
+//! A publication of a new post takes, in this order:
 //!
 //! 1. the transaction-scoped advisory lock of its post id, so one post id
 //!    has one writer at a time, and two copies of one publication, or a
@@ -24,39 +24,49 @@
 //! 2. the shared lock on the post's signing key, through
 //!    [`KeyDirectory::lock_device_key`], which a revocation of that key
 //!    waits for;
-//! 3. the hub clock row, which the identity module locks when it moves the
+//! 3. the publication counter, the one row of `publication_counter`,
+//!    with `SELECT ... FOR UPDATE`, held until the commit;
+//! 4. the hub clock row, which the identity module locks when it moves the
 //!    clock forward, through [`KeyDirectory::hub_clock`];
-//! 4. the row of the hub media key in `media_keys` if it inserts it, and
-//!    the rows of the event in the outbox, which conflict with nobody;
-//! 5. the publication counter, the one row of `publication_counter`, as
-//!    the last lock: it increments the counter and keeps the row locked
-//!    until it commits. Only the insert of the new post row follows, and
-//!    it waits for no other transaction.
+//! 5. the row of the hub media key in `media_keys` if it inserts it, and
+//!    the rows of the event in the outbox, which no other transaction
+//!    holds: the counter lets one publication at a time get this far.
 //!
-//! The identity module takes a key's lock before the clock row too, and
-//! takes no lock of this module, so no two transactions wait for each
-//! other in a cycle. Two publications of different posts share the
-//! clock row, the media key row and the counter row, and always ask for
-//! them in the same order.
+//! A retry and a refused post take the first two and then the clock, and
+//! never the counter. The identity module takes a key's lock before the
+//! clock row and never takes the counter or any other lock of this
+//! module. So every transaction that takes two of these locks takes them
+//! in the order above, and no two transactions wait for each other in a
+//! cycle: the identity module waits for a publication only on a key or
+//! the clock, and a publication that holds the clock row holds the
+//! counter and the key already and waits for nothing the identity module
+//! holds. Two publications of different posts share the counter row, the
+//! clock row and the media key row, and ask for them in the same order.
 //!
 //! # The publication sequence
 //!
 //! Every published post gets a sequence number from the counter, its
-//! `seq`. A publication holds the counter row from the moment it takes its
-//! number until it commits, and the next publication takes the row, and
-//! the next number, only after that. So publications commit in the order
-//! of their numbers, and a snapshot that sees number n sees every number
-//! below n: no lower number becomes visible after a higher one. The
-//! counter's value in a snapshot is the highest number that snapshot sees.
-//! The receipt and publication times, and the record the hub media key
-//! signs, are those of the protocol, and the number is in none of them.
+//! `seq`. A publication holds the counter row from before it reads the
+//! clock until it commits, and the next publication takes the row only
+//! after that. So publications commit in the order of their numbers, and a
+//! snapshot that sees number n sees every number below n: no lower number
+//! becomes visible after a higher one. The counter's value in a snapshot
+//! is the highest number that snapshot sees.
 //!
-//! The cost: publications pass the counter one after another, for the
-//! short time from the counter update to the commit, an insert and a
-//! commit. Everything slow comes before it: the checks of the post, the
-//! signature of the protocol and the signature of the record. The feed
-//! uses the numbers to tell new posts from old ones, see the routes. The
-//! display order never uses them.
+//! The clock is read under the counter, after the commit of every lower
+//! number, and the hub clock never goes back. So the publication time
+//! never decreases as the sequence number grows, and "newest first by the
+//! hub's publication time" (section 12.3) is the same order as "highest
+//! sequence number first", with the sequence number deciding among posts
+//! of one second. Every list orders by the number, see [`PAGE_SQL`].
+//!
+//! The cost: publications commit one after another through a section that
+//! holds the counter. It reads the clock, runs the two checks that need
+//! the time, signs the record with ML-DSA-65, inserts the media key row,
+//! the event and the post, and commits. The record is signed inside,
+//! because it carries the time. Everything else comes before the counter:
+//! the post id and key locks, the signature check of the envelope, the
+//! parse and the publish rule ([`check::untimed`], [`check::publishable`]).
 //!
 //! The clock is read after the key's lock is held. So a revocation of the
 //! key is either recorded before, and the publication sees its R, which is
@@ -225,16 +235,23 @@ async fn earlier(conn: &mut PgConnection, post_id: &ContentId) -> Result<Option<
 /// the publication request, or returns the record of an earlier
 /// publication of the same post id. Section 12.1, in its order:
 ///
-/// 1. Take the post id's lock, then read what the store has for the id.
-/// 2. Lock the signing key's standing, then read the hub clock. The
-///    receipt time is the one recorded before, or this reading.
-/// 3. Steps 4 to 11 of section 11 ([`check::verify`]).
-/// 4. A deleted post id: `post_deleted`. A published one: its first
-///    record, with its times unchanged.
-/// 5. The publish rule ([`check::publishable`]).
-/// 6. Sign the record with `media_key`: received and published at the
+/// 1. Take the post id's lock, read what the store has for the id, and
+///    lock the signing key's standing.
+/// 2. For a new post id, the checks that need no time
+///    ([`check::untimed`], [`check::publishable`]).
+/// 3. Lock the publication counter, then read the hub clock: the receipt
+///    and publication time.
+/// 4. The checks that need the time ([`check::timed`]).
+/// 5. Sign the record with `media_key`: received and published at the
 ///    clock reading. Store the envelope, the record, the publication
-///    request `request` and the event, and commit.
+///    request `request` and the event, take the next sequence number, and
+///    commit.
+///
+/// A retry of a published or deleted post id, and a post the checks of
+/// step 2 refuse, take no counter: they read the clock after the key's
+/// lock and get the first answer of the protocol's order from
+/// [`decide`], which runs every check with the time. A retry is checked
+/// with the receipt time recorded the first time.
 ///
 /// The stored request is the one the first publication carried: `request`
 /// as [`SignedParts`] gives it, the header value with the signature and
@@ -263,29 +280,47 @@ pub(crate) async fn publish(
     let standing = directory
         .lock_device_key(&mut tx, &signed.signer_key_id())
         .await?;
+    let checked = match &earlier {
+        None => check::untimed(signed, standing.as_ref(), &account)
+            .and_then(|post| check::publishable(&post).map(|()| post))
+            .ok(),
+        Some(_) => None,
+    };
+    let Some(post) = checked else {
+        // No new record: the clock decides the answer only.
+        let now = directory.hub_clock(&mut tx).await?;
+        hook!(env, PublishLocked);
+        let received_at = earlier.as_ref().map_or(now, |e| e.received_at);
+        let decision = decide(
+            signed,
+            standing.as_ref(),
+            &account,
+            received_at,
+            now,
+            earlier,
+        );
+        tx.commit().await?;
+        return match decision {
+            Decision::Refuse(failure) => Err(failure),
+            Decision::Existing(record) => Ok(Outcome::Existing(record)),
+            Decision::Publish(_) => Err(Failure::Internal(
+                "a post the checks without the time refused passed them with it",
+            )),
+        };
+    };
+    hook!(env, PublishChecked);
+
+    // The serialized section: the counter row, held until the commit, and
+    // the clock read after it. See the module docs.
+    let last: i64 = sqlx::query_scalar("SELECT value FROM posts.publication_counter FOR UPDATE")
+        .fetch_one(&mut *tx)
+        .await?;
     let now = directory.hub_clock(&mut tx).await?;
     hook!(env, PublishLocked);
-
-    let received_at = earlier.as_ref().map_or(now, |e| e.received_at);
-    let outcome = decide(
-        signed,
-        standing.as_ref(),
-        &account,
-        received_at,
-        now,
-        earlier,
-    );
-    let post = match outcome {
-        Decision::Refuse(failure) => {
-            tx.commit().await?;
-            return Err(failure);
-        }
-        Decision::Existing(record) => {
-            tx.commit().await?;
-            return Ok(Outcome::Existing(record));
-        }
-        Decision::Publish(post) => post,
-    };
+    if let Err(failure) = check::timed(&post, standing.as_ref(), now, now) {
+        tx.commit().await?;
+        return Err(failure);
+    }
 
     let record = Publication::new(post_id, account, Receipts::new(now, None), now)
         .and_then(|record| record.sign(media_key.signing_key()))
@@ -307,13 +342,13 @@ pub(crate) async fn publish(
     publish_event(&mut tx, &event)
         .await
         .map_err(|_| Failure::Internal("publishing an event failed"))?;
-    // The last lock: the counter row, held until the commit. See the
-    // module docs.
-    let seq: i64 = sqlx::query_scalar(
-        "UPDATE posts.publication_counter SET value = value + 1 RETURNING value",
-    )
-    .fetch_one(&mut *tx)
-    .await?;
+    let seq = last
+        .checked_add(1)
+        .ok_or(Failure::Internal("the publication counter is full"))?;
+    sqlx::query("UPDATE posts.publication_counter SET value = $1")
+        .bind(seq)
+        .execute(&mut *tx)
+        .await?;
     hook!(env, PublishCounted);
     sqlx::query(
         "INSERT INTO posts.posts (post_id, account, received_at, published_at, seq, envelope,
@@ -344,7 +379,8 @@ pub(crate) async fn publish(
     Ok(Outcome::Published(record.as_bytes().to_vec()))
 }
 
-/// What a publication does once it holds its locks.
+/// What a publication without a new record answers: a refusal, or the
+/// record of the first publication.
 enum Decision {
     Refuse(Failure),
     Existing(Vec<u8>),
