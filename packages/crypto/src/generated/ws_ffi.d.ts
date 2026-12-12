@@ -124,8 +124,13 @@ export class Session {
     isSignedOut(): boolean;
     /**
      * Loads a session from its stored form. The buffer is wiped.
+     *
+     * The public hub key comes first. The generated glue copies the
+     * arguments into WebAssembly memory in order and frees the copies
+     * without wiping them if a later conversion throws, so the secret is
+     * the last argument it copies.
      */
-    static restore(stored: Uint8Array | number[], hub_root_key: Uint8Array | number[]): Session;
+    static restore(hub_root_key: Uint8Array | number[], stored: Uint8Array | number[]): Session;
     /**
      * Signs out and drops the device key.
      */

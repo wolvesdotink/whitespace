@@ -8,9 +8,15 @@
 //! [`Session::export`]) is copied into a new JavaScript `Uint8Array` and the
 //! copy in WebAssembly memory is wiped. A secret that comes in
 //! ([`RootKey::restore`], [`Session::restore`]) arrives as an owned buffer
-//! in WebAssembly memory, which is wiped after use. The key itself lives in
+//! in WebAssembly memory, which is wiped after use. A secret is always the
+//! last argument the glue copies in, so no failed conversion of another
+//! argument leaves an unwiped copy behind. The key itself lives in
 //! WebAssembly memory while its handle lives: script on the same origin can
 //! read that memory, as it can read any JavaScript value.
+//!
+//! Times. Every time is whole Unix seconds up to [`MAX_TIME`]. A larger
+//! value, such as a reading of `Date.now()` in milliseconds, fails with
+//! [`InvalidInput`](ErrorCode::InvalidInput).
 
 use js_sys::Uint8Array;
 use wasm_bindgen::prelude::*;
@@ -18,8 +24,11 @@ use zeroize::Zeroize;
 
 use crate::{BlockKind, ClientError, ErrorCode};
 
-/// The largest integer a JavaScript number holds exactly.
-const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
+/// The latest time this adapter accepts: 9999-12-31T23:59:59Z in Unix
+/// seconds. A reading of `Date.now()`, which counts milliseconds, has been
+/// above it since 1978, so a time in the wrong unit fails here instead of
+/// being signed or raising the viewer's floor for good.
+const MAX_TIME: f64 = 253_402_300_799.0;
 
 fn js_error(error: ClientError) -> JsError {
     JsError::new(error.code().as_str())
@@ -31,9 +40,10 @@ fn wrap<T>(result: crate::Result<T>) -> JsResult<T> {
     result.map_err(js_error)
 }
 
-/// A time from JavaScript: a whole number of seconds from 0 to 2^53 - 1.
+/// A time from JavaScript: a whole number of Unix seconds from 0 to
+/// [`MAX_TIME`].
 fn time(value: f64) -> JsResult<u64> {
-    if (0.0..=MAX_SAFE_INTEGER).contains(&value) && value.fract() == 0.0 {
+    if (0.0..=MAX_TIME).contains(&value) && value.fract() == 0.0 {
         // The checks above make the cast exact.
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         Ok(value as u64)
@@ -171,7 +181,12 @@ impl Session {
     }
 
     /// Loads a session from its stored form. The buffer is wiped.
-    pub fn restore(mut stored: Vec<u8>, hub_root_key: &[u8]) -> JsResult<Session> {
+    ///
+    /// The public hub key comes first. The generated glue copies the
+    /// arguments into WebAssembly memory in order and frees the copies
+    /// without wiping them if a later conversion throws, so the secret is
+    /// the last argument it copies.
+    pub fn restore(hub_root_key: &[u8], mut stored: Vec<u8>) -> JsResult<Session> {
         let result = crate::Session::restore(&stored, hub_root_key);
         stored.zeroize();
         wrap(result).map(Self)

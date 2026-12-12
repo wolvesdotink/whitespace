@@ -132,8 +132,8 @@ codes! {
     WrongKeyKind => "wrong_key_kind",
     /// Stored bytes belong to another hub than the one given.
     WrongHub => "wrong_hub",
-    /// The session signed out. Its device key is gone and it signs
-    /// nothing more.
+    /// This session handle signed out and dropped its device key, so it
+    /// cannot sign.
     SignedOut => "signed_out",
     /// Stored state does not pass its checksum, or its layout is broken.
     StateCorrupt => "state_corrupt",

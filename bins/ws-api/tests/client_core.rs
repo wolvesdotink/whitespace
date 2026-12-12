@@ -275,7 +275,7 @@ async fn create_an_account_add_a_device_publish_verify_and_sign_out(pool: PgPool
     assert_eq!(problem["code"], "wrong_signer");
 
     // 8. The first device signs out. The route is unsigned, and the
-    //    session signs nothing afterwards.
+    //    handle cannot sign afterwards.
     let sign_out = ok(first.sign_out(now().as_secs()));
     let path = format!("/identity/accounts/{}/sign-outs", first.account_text());
     let receipt = assert_status(

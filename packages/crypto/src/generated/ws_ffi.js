@@ -435,16 +435,21 @@ export class Session {
     }
     /**
      * Loads a session from its stored form. The buffer is wiped.
-     * @param {Uint8Array | number[]} stored
+     *
+     * The public hub key comes first. The generated glue copies the
+     * arguments into WebAssembly memory in order and frees the copies
+     * without wiping them if a later conversion throws, so the secret is
+     * the last argument it copies.
      * @param {Uint8Array | number[]} hub_root_key
+     * @param {Uint8Array | number[]} stored
      * @returns {Session}
      */
-    static restore(stored, hub_root_key) {
+    static restore(hub_root_key, stored) {
         let ptr0, len0, ptr1, len1;
         try {
-            ptr0 = passArray8ToWasm0(stored, wasm.__wbindgen_malloc);
+            ptr0 = passArray8ToWasm0(hub_root_key, wasm.__wbindgen_malloc);
             len0 = WASM_VECTOR_LEN;
-            ptr1 = passArray8ToWasm0(hub_root_key, wasm.__wbindgen_malloc);
+            ptr1 = passArray8ToWasm0(stored, wasm.__wbindgen_malloc);
             len1 = WASM_VECTOR_LEN;
         } catch (e) {
             if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }

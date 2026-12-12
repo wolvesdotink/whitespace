@@ -29,9 +29,9 @@ use crate::{SignedPost, SignedStatement};
 ///
 /// The secret stays inside the handle. Only
 /// [`export_for_device_storage`](Self::export_for_device_storage) gives it
-/// out, in the stored form of this crate. After
-/// [`sign_out`](Self::sign_out) the session drops its key, and every
-/// method that needs it fails with [`SignedOut`](ErrorCode::SignedOut).
+/// out, in the stored form of this crate. A successful
+/// [`sign_out`](Self::sign_out) drops this handle's device key. Later calls
+/// cannot sign with that handle. Delete any stored session copy.
 pub struct Session {
     account: AccountId,
     audience: Audience,
@@ -362,9 +362,10 @@ impl Session {
     /// key, then drops the key. Returns the envelope and the JSON body of
     /// `POST /identity/accounts/{account}/sign-outs`, which is not signed.
     ///
-    /// From this call on the session signs nothing more. Send the body to
-    /// the hub, resend the same body if the answer is lost, and delete the
-    /// stored session. The sign-out takes effect when the hub records it.
+    /// A successful sign-out drops this handle's device key. Later calls
+    /// cannot sign with that handle. Delete any stored session copy. Send
+    /// the body to the hub, and resend the same body if the answer is lost.
+    /// The sign-out takes effect when the hub records it.
     ///
     /// # Errors
     ///

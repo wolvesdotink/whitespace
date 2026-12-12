@@ -26,11 +26,11 @@ use crate::{BlockKind, PostBlock, VerifiedPost};
 ///   writes them as one byte string and [`restore`](Self::restore) reads
 ///   them back in the order directory section 10.4 asks for: keyring,
 ///   pins, floor, evidence.
-/// - It owns the time floor. Every method takes the raw system time, and
-///   the state uses the later of that time and its floor. So a caller
-///   cannot pass the reading of another clock, the floor never goes back,
-///   and the protocol's `clock_went_back` error never reaches the caller.
-///   A system clock that is behind cannot make an expired answer fresh
+/// - It owns the time floor. Methods that take a time require the
+///   device's system clock in whole Unix seconds. The viewer uses the
+///   greater of that reading and the stored floor. So the floor never goes
+///   back, and the protocol's `clock_went_back` error never reaches the
+///   caller. A system clock that is behind cannot make an expired answer fresh
 ///   again; a system clock that runs ahead raises the floor for good,
 ///   which can only make answers expire early.
 ///

@@ -660,6 +660,71 @@ fn reservation_body_names_the_root_key() {
     );
 }
 
+/// Every form in which ordinary formatting could show `secret`: hex in
+/// either case, standard base64 and base64url, the `Debug` form of a byte
+/// slice in decimal and hex (compact and pretty), and a JSON number array.
+/// Each form is made from 24-byte windows at three offsets, so a secret
+/// embedded at any base64 alignment is found, and 24 bytes are too many to
+/// match by chance.
+fn secret_forms(secret: &[u8]) -> Vec<String> {
+    use base64::Engine;
+    use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+    let inner = |text: String| {
+        text.trim_start_matches('[')
+            .trim_end_matches(']')
+            .trim()
+            .trim_end_matches(',')
+            .to_owned()
+    };
+    let mut forms = Vec::new();
+    for offset in 0..3 {
+        let window = &secret[offset..offset + 24];
+        let hex = crate::encoding::hex(window);
+        forms.push(hex.to_uppercase());
+        forms.push(hex);
+        // The middle of an encoding does not depend on what comes before
+        // the window.
+        forms.push(STANDARD.encode(window)[4..28].to_owned());
+        forms.push(URL_SAFE_NO_PAD.encode(window)[4..28].to_owned());
+        forms.push(inner(format!("{window:?}")));
+        forms.push(inner(format!("{window:x?}")));
+        forms.push(inner(format!("{window:X?}")));
+        // The pretty form puts one byte on each line: find a run of lines.
+        let pretty = format!("{window:#?}");
+        let lines: Vec<&str> = pretty.lines().collect();
+        forms.push(lines[1..lines.len() - 1].join("\n"));
+        forms.push(inner(serde_json::to_string(window).unwrap()));
+    }
+    forms
+}
+
+fn shows_secret(text: &str, secret: &[u8]) -> bool {
+    secret_forms(secret)
+        .iter()
+        .any(|form| text.contains(form.as_str()))
+}
+
+#[test]
+fn the_secret_detector_finds_every_form() {
+    let secret: Vec<u8> = (0u8..32)
+        .map(|i| i.wrapping_mul(37).wrapping_add(11))
+        .collect();
+    // A positive control for each form, embedded in other text the way a
+    // log line would hold it.
+    for form in secret_forms(&secret) {
+        assert!(shows_secret(&format!("x {form} y"), &secret), "{form}");
+    }
+    assert!(shows_secret(&format!("{secret:?}"), &secret));
+    assert!(shows_secret(&format!("{:#?}", secret.as_slice()), &secret));
+    assert!(shows_secret(&format!("{secret:x?}"), &secret));
+    assert!(shows_secret(
+        &serde_json::to_string(&secret).unwrap(),
+        &secret
+    ));
+    assert!(shows_secret(&format!("Seed({secret:?})"), &secret));
+    assert!(!shows_secret("RootKey { key_id: \"00\" }", &secret));
+}
+
 #[test]
 fn debug_output_holds_no_secret() {
     let v = json(IDENTITY);
@@ -667,16 +732,58 @@ fn debug_output_holds_no_secret() {
     let session = Session::generate(&[5; 16], &verifying_key(&v, "hub")).unwrap();
     let root_seed = &root.export_for_device_storage()[6..];
     let session_seed = &session.export_for_device_storage().unwrap()[54..];
+    assert_eq!(root_seed.len(), 32);
+    assert_eq!(session_seed.len(), 32);
     for (text, secret) in [
         (format!("{root:?}"), root_seed),
+        (format!("{root:#?}"), root_seed),
         (format!("{session:?}"), session_seed),
+        (format!("{session:#?}"), session_seed),
     ] {
-        assert!(!text.contains(&crate::encoding::hex(secret)), "{text}");
-        assert!(
-            !text.contains(&crate::encoding::base64url(secret)),
-            "{text}"
-        );
+        assert!(!shows_secret(&text, secret), "{text}");
     }
     assert!(format!("{root:?}").starts_with("RootKey { key_id: "));
     assert!(format!("{session:?}").contains("signed_out: false"));
+}
+
+#[test]
+fn errors_hold_no_secret() {
+    use std::error::Error as _;
+    let v = json(IDENTITY);
+    let hub = verifying_key(&v, "hub");
+    let root = RootKey::generate().unwrap();
+    let session = Session::generate(&[5; 16], &hub).unwrap();
+    let root_stored = root.export_for_device_storage();
+    let session_stored = session.export_for_device_storage().unwrap();
+    let mut damaged = root_stored.clone();
+    damaged[0] ^= 1;
+    let other_hub = RootKey::generate().unwrap().verifying_key();
+    let failures = [
+        (RootKey::restore(&damaged).map(|_| ()), &root_stored[6..]),
+        (
+            RootKey::restore(&session_stored).map(|_| ()),
+            &session_stored[54..],
+        ),
+        (
+            Session::restore(&root_stored, &hub).map(|_| ()),
+            &root_stored[6..],
+        ),
+        (
+            Session::restore(&session_stored, &other_hub).map(|_| ()),
+            &session_stored[54..],
+        ),
+    ];
+    for (result, secret) in failures {
+        let error = result.unwrap_err();
+        assert!(error.source().is_none());
+        for text in [
+            format!("{error}"),
+            format!("{error:?}"),
+            format!("{error:#?}"),
+            format!("{:?}", error.code()),
+        ] {
+            assert!(!shows_secret(&text, secret), "{text}");
+            assert!(text.len() < 64, "{text}");
+        }
+    }
 }
