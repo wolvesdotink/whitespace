@@ -23,11 +23,26 @@ export type ScrollMetrics = {
 };
 
 /**
- * What one tab remembers about its list: the last place it reported, and
- * where the current run in one direction started. Both are in reading
- * order: 0 is the top of the list as the user sees it.
+ * The vertical measurements that place an offset in reading order: the
+ * sizes, the insets and the direction. When any of them changes, the same
+ * offset can stand for another place, so positions from before and after
+ * cannot be compared.
  */
-export type ScrollTrack = { last: number; anchor: number };
+export type ScrollFrame = {
+  contentLength: number;
+  viewportLength: number;
+  insetStart: number;
+  insetEnd: number;
+  inverted: boolean;
+};
+
+/**
+ * What one tab remembers about its list: the last place it reported, where
+ * the current run in one direction started, and the frame both were
+ * measured in. The places are in reading order: 0 is the top of the list as
+ * the user sees it.
+ */
+export type ScrollTrack = { last: number; anchor: number; frame: ScrollFrame };
 
 export type Step = { track: ScrollTrack; compact: boolean };
 
@@ -42,6 +57,27 @@ function place(m: ScrollMetrics): { y: number; end: number } {
   const end = Math.max(0, m.contentLength + start + (m.insetEnd ?? 0) - m.viewportLength);
   const y = Math.min(Math.max(m.offset + start, 0), end);
   return { y: m.inverted === true ? end - y : y, end };
+}
+
+function frameOf(m: ScrollMetrics): ScrollFrame {
+  return {
+    contentLength: m.contentLength,
+    viewportLength: m.viewportLength,
+    insetStart: m.insetStart ?? 0,
+    insetEnd: m.insetEnd ?? 0,
+    inverted: m.inverted === true,
+  };
+}
+
+/** Whether two frames place every offset at the same point of the list. */
+export function sameFrame(a: ScrollFrame, b: ScrollFrame): boolean {
+  return (
+    a.contentLength === b.contentLength &&
+    a.viewportLength === b.viewportLength &&
+    a.insetStart === b.insetStart &&
+    a.insetEnd === b.insetEnd &&
+    a.inverted === b.inverted
+  );
 }
 
 /** Whether the list asks for the full bar wherever it scrolls from here. */
@@ -60,11 +96,16 @@ function wantsFull(y: number, end: number): boolean {
  * - Elsewhere the bar shrinks once the list has moved `shrinkAfter` down
  *   since it last turned, and grows once it has moved `growAfter` up. A turn
  *   shorter than that changes nothing.
+ * - An event measured in another frame than the last one, such as one that
+ *   brings a new content height before the size callback does, rebases
+ *   instead: the change of frame moves no finger, so it is not distance.
  */
 export function step(previous: ScrollTrack | undefined, compact: boolean, m: ScrollMetrics): Step {
+  const frame = frameOf(m);
+  if (previous !== undefined && !sameFrame(previous.frame, frame)) return rebase(compact, m);
   const { y, end } = place(m);
-  if (wantsFull(y, end)) return { track: { last: y, anchor: y }, compact: false };
-  if (previous === undefined) return { track: { last: y, anchor: y }, compact };
+  if (wantsFull(y, end)) return { track: { last: y, anchor: y, frame }, compact: false };
+  if (previous === undefined) return { track: { last: y, anchor: y, frame }, compact };
   const { last } = previous;
   let { anchor } = previous;
   // A turn starts a new run where the list turned.
@@ -72,18 +113,22 @@ export function step(previous: ScrollTrack | undefined, compact: boolean, m: Scr
   let next = compact;
   if (!compact && y - anchor >= tabBarScroll.shrinkAfter) next = true;
   else if (compact && anchor - y >= tabBarScroll.growAfter) next = false;
-  return { track: { last: y, anchor }, compact: next };
+  return { track: { last: y, anchor, frame }, compact: next };
 }
 
 /**
  * Starts a fresh run from where the list is now, with no distance counted.
- * For the start of a drag, and for a change of the list's size, which moves
- * no finger. The ends and the minimum range still apply, so a list that a
- * size change leaves at its end, or too short, gets the full bar.
+ * For the start of a drag, and for a change of the list's frame, such as
+ * its height, its content's height or its insets, which moves no finger.
+ * The ends and the minimum range still apply, so a list that a change of
+ * size leaves at its end, or too short, gets the full bar.
  */
 export function rebase(compact: boolean, m: ScrollMetrics): Step {
   const { y, end } = place(m);
-  return { track: { last: y, anchor: y }, compact: compact && !wantsFull(y, end) };
+  return {
+    track: { last: y, anchor: y, frame: frameOf(m) },
+    compact: compact && !wantsFull(y, end),
+  };
 }
 
 /**
@@ -146,7 +191,7 @@ export function createTabBarMinimizer(): TabBarMinimizer {
   const restart = (tab: string | undefined) => {
     const track = tab === undefined ? undefined : tracks.get(tab);
     if (tab !== undefined && track !== undefined) {
-      tracks.set(tab, { last: track.last, anchor: track.last });
+      tracks.set(tab, { ...track, anchor: track.last });
     }
   };
   return {

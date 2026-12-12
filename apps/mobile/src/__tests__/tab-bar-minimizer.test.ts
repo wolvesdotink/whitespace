@@ -27,6 +27,18 @@ function run(offsets: number[], contentLength?: number, extra: Partial<ScrollMet
   });
 }
 
+/** Feeds whole events to `step` in order and returns the form after each. */
+function runEvents(events: ScrollMetrics[]) {
+  let track: ScrollTrack | undefined;
+  let compact = false;
+  return events.map((metrics) => {
+    const next = step(track, compact, metrics);
+    track = next.track;
+    compact = next.compact;
+    return compact;
+  });
+}
+
 const { shrinkAfter, growAfter, edge, minRange } = tabBarScroll;
 const START = 500;
 
@@ -98,6 +110,56 @@ describe("step", () => {
   });
 });
 
+describe("step across a change of frame", () => {
+  // An inverted list 500 pt from its bottom. Older items load at its far
+  // end, and the scroll event brings the new height before the size
+  // callback does. In reading order the list moved 300 pt down, with no
+  // finger on it.
+  it("does not count a new content height in a scroll event as distance", () => {
+    const inverted = { inverted: true };
+    expect(
+      runEvents([
+        { ...at(500, 3000), ...inverted },
+        { ...at(500, 3300), ...inverted },
+        { ...at(500, 3300), ...inverted },
+      ]),
+    ).toEqual([false, false, false]);
+  });
+
+  it("does not count a new viewport height or new insets as distance", () => {
+    expect(runEvents([at(START), { ...at(START), viewportLength: 500 }])).toEqual([false, false]);
+    expect(runEvents([at(START), { ...at(START), insetStart: 300 }])).toEqual([false, false]);
+    expect(runEvents([at(1500), { ...at(1500), insetEnd: 300, inverted: true }])).toEqual([
+      false,
+      false,
+    ]);
+  });
+
+  it("measures the next run from where the list is in the new frame", () => {
+    // A list that appends a page while the user scrolls down still shrinks
+    // the bar once they move the full distance.
+    expect(
+      runEvents([
+        at(START),
+        at(START + 10),
+        at(START + 10, 6000),
+        at(START + 10 + shrinkAfter - 1, 6000),
+        at(START + 10 + shrinkAfter, 6000),
+      ]),
+    ).toEqual([false, false, false, false, true]);
+  });
+
+  it("keeps the form away from the ends, and grows at them", () => {
+    expect(runEvents([at(START), at(START + 200), at(START + 200, 6000)])).toEqual([
+      false,
+      true,
+      true,
+    ]);
+    // The list is now short enough that 700 pt down is its end.
+    expect(runEvents([at(START), at(700), at(700, 1500)])).toEqual([false, true, false]);
+  });
+});
+
 // One list per tab, as the screens have.
 const sources = new Map<string, ScrollSource>();
 const source = (tab: string) => {
@@ -138,7 +200,20 @@ describe("step with insets and inverted lists", () => {
 
 describe("rebase", () => {
   it("starts a fresh run and keeps the form away from the ends", () => {
-    expect(rebase(true, at(1000))).toEqual({ track: { last: 1000, anchor: 1000 }, compact: true });
+    expect(rebase(true, at(1000))).toEqual({
+      track: {
+        last: 1000,
+        anchor: 1000,
+        frame: {
+          contentLength: 3000,
+          viewportLength: 800,
+          insetStart: 0,
+          insetEnd: 0,
+          inverted: false,
+        },
+      },
+      compact: true,
+    });
     expect(rebase(false, at(1000)).compact).toBe(false);
   });
 
