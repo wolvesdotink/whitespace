@@ -57,7 +57,13 @@ The checks run in the order of section 12.1. The first one that fails decides th
 5. A deleted post id gets `post_deleted`. A published one gets 200 with the first record.
 6. The publish rule for each text block in order, then `too_long`.
 
-Then the hub records the receipt time and the publication time, both the hub clock's reading, signs the publication record with the hub media key, and stores the envelope, the record, the key id of the request and the event, in one transaction.
+Then the hub records the receipt time and the publication time, both the hub clock's reading, signs the publication record with the hub media key, and stores the envelope, the record, the publication request and the event, in one transaction.
+
+### The publication request
+
+Section 12.2 asks the hub to record the publication request that asked for the post. The row keeps what the first accepted request carried, through `SignedRequest::signed_parts` of ws-core: the value of its `Whitespace-Signature` header, which holds the account, the key id, the time, the nonce and the signature of identity section 10.5, the method, the path and the raw query, and the body with its BLAKE3 hash. With the hub's audience, which never travels, that is enough to verify the signature again with `RequestSignature::verify`, at the request's own time (`claimed_time`). A retry changes nothing, so the first request stays. No answer shows any of it.
+
+The module keeps the exact body bytes rather than rebuilding them from the envelope: two clients can write the same JSON with other spacing, and the signature covers the bytes. A deletion clears the body, which holds the post envelope, and keeps the header value, the method, the path, the query and the body hash, none of which holds content. The signature still verifies over the stored hash.
 
 ### Times and revocation
 
@@ -94,7 +100,8 @@ These are the choices of the first version. The project owner may change any of 
 | Deleted or unknown post | The same 404 `post_not_found` | Telling them apart: it would show that a deleted post existed |
 | Deleting another account's post | 404, like an unknown post | 403: it would confirm the post exists |
 | Second deletion | 204, no event | 404: a retry of a deletion must not fail |
-| What a deletion keeps | The post id, the account and the times. The envelope and the record are cleared | Removing the row: the id must stay refused for ever |
+| What a deletion keeps | The post id, the account, the times and the publication request without its body. The envelope, the record and the request body are cleared | Removing the row: the id must stay refused for ever |
+| Stored publication request | The header value as received, the method, the path, the raw query, the body hash and the body | Only the signer's key id: the request could not be verified again. Storing the audience too: it is the hub's own and never travels |
 | Status of a retry | 200 with the first record | 201 again: the client could not tell it changed nothing |
 | Unsigned reads | One post and a creator's posts | Signed reads: posts are public in version 1 |
 | Own posts in the feed | Left out | Mixing them in: the feed is about others |

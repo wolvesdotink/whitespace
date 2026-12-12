@@ -67,7 +67,7 @@ mod records;
 
 pub use auth::{
     Caller, RequestVerifier, SIGNATURE_AUTH_SCHEME, SIGNATURE_SECURITY_SCHEME, SignableRequest,
-    SignedRequest, UnverifiedRequest, VerifyFuture, signature_rejection,
+    SignedParts, SignedRequest, UnverifiedRequest, VerifyFuture, signature_rejection,
 };
 pub use dispatch::{Backoff, Delivery, Dispatcher, DispatcherConfig, HandlerError, Subscription};
 pub use error::Error;

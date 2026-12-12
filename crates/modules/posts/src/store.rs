@@ -58,7 +58,10 @@
 //! page can hold fewer posts than its limit while more follow.
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
-use ws_core::{Caller, DeviceKeyRecord, FollowGraph, KeyDirectory, publish as publish_event};
+use ws_core::{
+    Caller, DeviceKeyRecord, FollowGraph, KeyDirectory, SignedParts, publish as publish_event,
+};
+use ws_crypto::ContentHash;
 use ws_protocol::post::{Publication, Receipts, SignedPost};
 use ws_protocol::{AccountId, ContentId, KeyId, UnixTime};
 
@@ -192,8 +195,16 @@ async fn earlier(conn: &mut PgConnection, post_id: &ContentId) -> Result<Option<
 ///    record, with its times unchanged.
 /// 5. The publish rule ([`check::publishable`]).
 /// 6. Sign the record with `media_key`: received and published at the
-///    clock reading. Store the envelope, the record, the request's key
-///    and the event, and commit.
+///    clock reading. Store the envelope, the record, the publication
+///    request `request` and the event, and commit.
+///
+/// The stored request is the one the first publication carried: `request`
+/// as [`SignedParts`] gives it, the header value with the signature and
+/// the signed fields of section 10.1 of `docs/protocol/identity.md`, the
+/// method, path and raw query, and the body with its BLAKE3 hash. With the
+/// hub's audience, which never travels, that is enough to verify the
+/// request's signature again. A retry returns before anything is written,
+/// so it never replaces the stored request.
 ///
 /// The caller compared the post id in the request with the envelope's
 /// content id and parsed the envelope before.
@@ -202,6 +213,7 @@ pub(crate) async fn publish(
     directory: &dyn KeyDirectory,
     media_key: &HubMediaKey,
     caller: &Caller,
+    request: &SignedParts<'_>,
     signed: &SignedPost,
     env: &Env,
 ) -> Result<Outcome, Failure> {
@@ -252,8 +264,10 @@ pub(crate) async fn publish(
     .await?;
     sqlx::query(
         "INSERT INTO posts.posts (post_id, account, received_at, published_at, envelope,
-                                  signer_key_id, record, media_key_id, request_key_id)
-         VALUES ($1, $2, $3, $3, $4, $5, $6, $7, $8)",
+                                  signer_key_id, record, media_key_id, request_key_id,
+                                  request_signature, request_method, request_path,
+                                  request_query, request_body_hash, request_body)
+         VALUES ($1, $2, $3, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)",
     )
     .bind(&post_id.to_bytes()[..])
     .bind(&account.as_bytes()[..])
@@ -263,6 +277,12 @@ pub(crate) async fn publish(
     .bind(record.as_bytes())
     .bind(&media_key.key_id().as_bytes()[..])
     .bind(&caller.key_id().as_bytes()[..])
+    .bind(request.signature)
+    .bind(request.method)
+    .bind(request.path)
+    .bind(request.query)
+    .bind(&ContentHash::of(request.body).as_bytes()[..])
+    .bind(request.body)
     .execute(&mut *tx)
     .await?;
     let event = PostPublished {
@@ -354,7 +374,7 @@ pub(crate) async fn delete(
     sqlx::query(
         "UPDATE posts.posts
          SET deleted = true, envelope = NULL, signer_key_id = NULL, record = NULL,
-             media_key_id = NULL, request_key_id = NULL
+             media_key_id = NULL, request_body = NULL
          WHERE post_id = $1",
     )
     .bind(&post_id.to_bytes()[..])

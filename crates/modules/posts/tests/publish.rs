@@ -8,7 +8,7 @@ use axum::http::StatusCode;
 use common::*;
 use serde_json::json;
 use sqlx::PgPool;
-use ws_crypto::{SignatureAlgorithm, SigningKey};
+use ws_crypto::{ContentHash, SignatureAlgorithm, SigningKey};
 use ws_posts::{BODY_LIMIT_BYTES, HubMediaKey};
 use ws_protocol::post::{AspectRatio, Block, ImageBlock, LanguageTag, Post, UnsupportedBlock};
 use ws_protocol::{AccountId, ContentId, StructureType, UnixTime};
@@ -88,6 +88,60 @@ async fn a_post_is_published_once_and_verifies_from_the_read_route(pool: PgPool)
     assert!(result.is_err(), "a record of an unlisted key verified");
 
     assert_eq!(site.events("posts.post_published").await, 1);
+}
+
+/// The stored publication request of `id`: the signature header value,
+/// method, path, raw query, body hash and body.
+async fn stored_request(
+    site: &Site,
+    id: &str,
+) -> (Vec<u8>, String, String, String, Vec<u8>, Option<Vec<u8>>) {
+    let post_id = ContentId::from_text(id).unwrap_or_else(|err| panic!("{err}"));
+    sqlx::query_as(
+        "SELECT request_signature, request_method, request_path, request_query,
+                request_body_hash, request_body
+         FROM posts.posts WHERE post_id = $1",
+    )
+    .bind(&post_id.to_bytes()[..])
+    .fetch_one(&site.pool)
+    .await
+    .unwrap_or_else(|err| panic!("{err}"))
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_first_publication_request_is_stored_and_a_retry_keeps_it(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let quill = site.creator(account(1), 1).await;
+    let envelope = quill.post("Asked for once.");
+    let id = post_id(&envelope);
+    let first = format!("{{\"post\":\"{}\"}}", b64(&envelope));
+    site.put_raw(quill.account, &id, first.clone().into_bytes())
+        .await
+        .assert_status(StatusCode::CREATED);
+    // A retry with other body bytes that mean the same.
+    let retry = format!("{{ \"post\": \"{}\" }}", b64(&envelope));
+    site.put_raw(quill.account, &id, retry.into_bytes())
+        .await
+        .assert_status(StatusCode::OK);
+
+    let (header, method, path, query, hash, body) = stored_request(&site, &id).await;
+    assert_eq!(header, signature(quill.account).into_bytes());
+    assert_eq!(method, "PUT");
+    assert_eq!(path, format!("/posts/{id}"));
+    assert_eq!(query, "");
+    assert_eq!(body.as_deref(), Some(first.as_bytes()));
+    assert_eq!(hash, ContentHash::of(first.as_bytes()).as_bytes().to_vec());
+
+    // A deletion clears the body, which holds the post, and keeps the rest.
+    site.delete(quill.account, &id)
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    let after = stored_request(&site, &id).await;
+    assert_eq!(after.5, None);
+    assert_eq!(
+        (after.0, after.1, after.2, after.3, after.4),
+        (header, method, path, query, hash)
+    );
 }
 
 #[sqlx::test(migrations = false)]

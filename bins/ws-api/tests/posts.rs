@@ -12,7 +12,8 @@ use common::devices::{Device, Setup, hex, now, request};
 use common::{Reply, get};
 use serde_json::json;
 use sqlx::PgPool;
-use ws_crypto::VerifyingKey;
+use ws_crypto::{ContentHash, VerifyingKey};
+use ws_protocol::identity::{HttpRequest, RequestSignature};
 use ws_protocol::post::{
     Block, DirectoryAnswers, KeyStatus, Post, PublishedPost, SignedPost, TextBlock,
 };
@@ -255,4 +256,136 @@ async fn a_path_that_is_not_utf_8_is_malformed_after_the_signature(pool: PgPool)
         .send(request("DELETE", "/posts/%FF", String::new(), None))
         .await;
     assert_eq!(reply.status, StatusCode::UNAUTHORIZED, "{:?}", reply.body);
+}
+
+/// The publication request a post's row stores, as the columns hold it.
+struct StoredRequest {
+    key_id: Vec<u8>,
+    signature: Vec<u8>,
+    method: String,
+    path: String,
+    query: String,
+    body_hash: Vec<u8>,
+    body: Option<Vec<u8>>,
+}
+
+type RequestRow = (
+    Vec<u8>,
+    Vec<u8>,
+    String,
+    String,
+    String,
+    Vec<u8>,
+    Option<Vec<u8>>,
+);
+
+async fn stored_request(setup: &Setup, id: &ContentId) -> StoredRequest {
+    let row: RequestRow = sqlx::query_as(
+        "SELECT request_key_id, request_signature, request_method, request_path,
+                request_query, request_body_hash, request_body
+         FROM posts.posts WHERE post_id = $1",
+    )
+    .bind(&id.to_bytes()[..])
+    .fetch_one(setup.state.pool())
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
+    let (key_id, signature, method, path, query, body_hash, body) = row;
+    StoredRequest {
+        key_id,
+        signature,
+        method,
+        path,
+        query,
+        body_hash,
+        body,
+    }
+}
+
+/// Rebuilds the request from the stored row and verifies its signature
+/// with the identity code, for the hub's audience, at the request's own
+/// time.
+fn verify_stored(setup: &Setup, device: &Device, stored: &StoredRequest) {
+    let header = std::str::from_utf8(&stored.signature).unwrap_or_else(|err| panic!("{err}"));
+    let signature = RequestSignature::from_header(header).unwrap_or_else(|err| panic!("{err}"));
+    let request = HttpRequest {
+        method: &stored.method,
+        path: &stored.path,
+        query: &stored.query,
+        body_hash: ContentHash::from_bytes(&stored.body_hash).unwrap_or_else(|err| panic!("{err}")),
+    };
+    let verified = signature
+        .verify(
+            device.key.verifying_key(),
+            &device.account,
+            &setup.audience,
+            &request,
+            signature.claimed_time(),
+        )
+        .unwrap_or_else(|err| panic!("the stored request does not verify: {err}"));
+    assert_eq!(verified.key_id().as_bytes()[..], stored.key_id[..]);
+    if let Some(body) = &stored.body {
+        assert_eq!(ContentHash::of(body).as_bytes()[..], stored.body_hash[..]);
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_first_publication_request_is_stored_and_verifies_later(pool: PgPool) {
+    let setup = Setup::start(pool).await;
+    let quill = setup.device().await;
+    let envelope = post(&quill, "Kept with its request.");
+    let id = ContentId::of(&envelope);
+    let target = format!("/posts/{}", id.to_text());
+    let body = json!({ "post": b64(&envelope) }).to_string();
+
+    // Two requests from one device, each with its own nonce.
+    let first = setup.signed(&quill, "PUT", &target, &body);
+    let first_header = first
+        .headers()
+        .get("whitespace-signature")
+        .map(|value| value.as_bytes().to_vec())
+        .unwrap_or_default();
+    let reply = setup.send(first).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
+    let retry = setup.signed(&quill, "PUT", &target, &body);
+    let retry_header = retry
+        .headers()
+        .get("whitespace-signature")
+        .map(|value| value.as_bytes().to_vec())
+        .unwrap_or_default();
+    assert_ne!(retry_header, first_header);
+    let again = setup.send(retry).await;
+    assert_eq!(again.status, StatusCode::OK, "{:?}", again.body);
+
+    // The row holds the first request, and it verifies again.
+    let stored = stored_request(&setup, &id).await;
+    assert_eq!(stored.signature, first_header);
+    assert_eq!(stored.method, "PUT");
+    assert_eq!(stored.path, target);
+    assert_eq!(stored.query, "");
+    assert_eq!(stored.body.as_deref(), Some(body.as_bytes()));
+    verify_stored(&setup, &quill, &stored);
+
+    // Nothing of the request appears in an answer.
+    let read = setup.send(get(&target)).await;
+    let names: Vec<String> = read
+        .json()
+        .as_object()
+        .map(|map| map.keys().cloned().collect())
+        .unwrap_or_default();
+    assert_eq!(names, ["post", "post_id", "publication"]);
+    let first_text = String::from_utf8_lossy(&first_header).into_owned();
+    for answer in [&reply, &again, &read] {
+        assert!(!answer.json().to_string().contains(&first_text));
+    }
+
+    // A deletion clears the body, which holds the post, and keeps the rest.
+    // The signature still verifies over the stored body hash.
+    let reply = setup.call(&quill, "DELETE", &target).await;
+    assert_eq!(reply.status, StatusCode::NO_CONTENT, "{:?}", reply.body);
+    let after = stored_request(&setup, &id).await;
+    assert_eq!(after.body, None);
+    assert_eq!(after.signature, stored.signature);
+    assert_eq!(after.body_hash, stored.body_hash);
+    assert_eq!(after.path, stored.path);
+    verify_stored(&setup, &quill, &after);
 }

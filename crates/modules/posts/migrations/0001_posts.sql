@@ -31,15 +31,29 @@ CREATE TABLE posts (
     -- The publication record envelope and the hub media key that signed it.
     record bytea,
     media_key_id bytea REFERENCES media_keys (key_id),
-    -- The device key that signed the request asking for publication. The
-    -- request's account is the post's account.
-    request_key_id bytea CHECK (octet_length(request_key_id) = 32),
+    -- The publication request that asked for the post (section 12.2), as
+    -- the first accepted request carried it, enough to verify its
+    -- signature again with the hub's audience: the value of its
+    -- Whitespace-Signature header (account, key id, time, nonce and
+    -- signature), its method, path and raw query, and the BLAKE3 hash and
+    -- the bytes of its body. The request's account is the post's account,
+    -- and request_key_id is the device key that signed it. A retry never
+    -- replaces them. A deletion clears request_body, which holds the post
+    -- envelope, and keeps the rest, which holds no content: the signature
+    -- still verifies over the stored body hash.
+    request_key_id bytea NOT NULL CHECK (octet_length(request_key_id) = 32),
+    request_signature bytea NOT NULL,
+    request_method text NOT NULL,
+    request_path text NOT NULL,
+    request_query text NOT NULL,
+    request_body_hash bytea NOT NULL CHECK (octet_length(request_body_hash) = 32),
+    request_body bytea,
     CHECK (deleted = (envelope IS NULL)),
     CHECK (
         (envelope IS NULL) = (signer_key_id IS NULL)
         AND (envelope IS NULL) = (record IS NULL)
         AND (envelope IS NULL) = (media_key_id IS NULL)
-        AND (envelope IS NULL) = (request_key_id IS NULL)
+        AND (envelope IS NULL) = (request_body IS NULL)
     )
 );
 

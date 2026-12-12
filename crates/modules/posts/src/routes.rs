@@ -458,6 +458,7 @@ async fn put_post(
         directory(&state)?,
         media_key(&state)?,
         &signed.caller(),
+        &signed.signed_parts(),
         &post,
         &shared.env,
     )

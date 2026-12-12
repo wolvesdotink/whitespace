@@ -60,6 +60,16 @@
 //! the same. A retry of a published post gets its first record, and no
 //! time ever changes.
 //!
+//! # The publication request
+//!
+//! The hub records the request that asked for a post (section 12.2): what
+//! the first accepted request carried, from
+//! [`ws_core::SignedRequest::signed_parts`]. That is the signature header
+//! value, the method, the path, the raw query, and the body with its
+//! BLAKE3 hash, enough to verify the signature again with the hub's
+//! audience. A retry keeps the first request. A deletion clears the body,
+//! which holds the post, and keeps the rest. No answer shows any of it.
+//!
 //! # Order
 //!
 //! Both lists use one rule, [`ordering::Rule::NewestFirst`]: newest first
