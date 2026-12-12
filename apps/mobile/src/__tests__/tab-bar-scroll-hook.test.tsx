@@ -44,15 +44,17 @@ function Host({ options }: { options: TabBarScrollOptions }) {
 type Inset = { top: number; bottom: number; left: number; right: number };
 const inset = (top: number, bottom = 0): Inset => ({ top, bottom, left: 0, right: 0 });
 
-/** A scroll event of a list `content` pt long in an 800 pt viewport. */
+/** A scroll event of a list `content` pt long in a `viewport` pt viewport. */
 function event(
   offset: number,
   {
     content = 3000,
+    viewport = 800,
     contentInset = inset(0),
     adjusted,
   }: Partial<{
     content: number;
+    viewport: number;
     contentInset: Inset;
     adjusted: Inset;
   }> = {},
@@ -61,7 +63,7 @@ function event(
     nativeEvent: {
       contentOffset: { x: 0, y: offset },
       contentSize: { width: 390, height: content },
-      layoutMeasurement: { width: 390, height: 800 },
+      layoutMeasurement: { width: 390, height: viewport },
       contentInset,
       ...(adjusted !== undefined && { adjustedContentInset: adjusted }),
     },
@@ -150,6 +152,67 @@ describe("useTabBarScroll", () => {
     await act(async () => props.onContentSizeChange?.(390, 3300));
     await scroll(498, { content: 3300 });
     expect(minimizer.compact()).toBe(false);
+  });
+
+  // The scroll event, or the end of a gesture, brings the new height
+  // before the size callback does.
+  it.each(["onScroll", "onScrollEndDrag", "onMomentumScrollEnd"] as const)(
+    "does not count a new size that %s brings first as a gesture",
+    async (name) => {
+      await show({ inverted: true });
+      await scroll(500);
+      // In reading order the list is now 300 pt further down, at the same
+      // offset, with no finger on it.
+      await fire(name, event(500, { content: 3300 }));
+      expect(minimizer.compact()).toBe(false);
+      // The size callback that follows changes nothing either.
+      await act(async () => props.onContentSizeChange?.(390, 3300));
+      expect(minimizer.compact()).toBe(false);
+      // A real scroll down in the new frame still shrinks the bar.
+      await scroll(500 - shrinkAfter, { content: 3300 });
+      expect(minimizer.compact()).toBe(true);
+    },
+  );
+
+  it("does not count a new viewport height or inset in a scroll event as a gesture", async () => {
+    await show();
+    await scroll(500);
+    await scroll(500, { viewport: 500 });
+    expect(minimizer.compact()).toBe(false);
+    await scroll(500, { viewport: 500, contentInset: inset(300) });
+    expect(minimizer.compact()).toBe(false);
+  });
+
+  it("keeps a run going through size callbacks that bring no new height", async () => {
+    await show();
+    await act(async () => props.onLayout?.(layout(800)));
+    await act(async () => props.onContentSizeChange?.(390, 3000));
+    await fire("onScrollBeginDrag", event(500));
+    await scroll(510);
+    expect(minimizer.compact()).toBe(false);
+    // A change of width, and the same heights again, as a list sends on
+    // rotation or after a render.
+    await act(async () => props.onContentSizeChange?.(600, 3000));
+    await act(async () =>
+      props.onLayout?.({
+        nativeEvent: { layout: { x: 0, y: 0, width: 600, height: 800 } },
+      } as LayoutChangeEvent),
+    );
+    await act(async () => props.onContentSizeChange?.(390, 3000));
+    await scroll(500 + shrinkAfter);
+    expect(minimizer.compact()).toBe(true);
+  });
+
+  it("still shrinks while the list appends pages as the user scrolls down", async () => {
+    await show();
+    await fire("onScrollBeginDrag", event(500));
+    await scroll(510);
+    // A page loads: the run starts again at 510 in the longer list.
+    await act(async () => props.onContentSizeChange?.(390, 6000));
+    await scroll(510 + shrinkAfter - 1, { content: 6000 });
+    expect(minimizer.compact()).toBe(false);
+    await scroll(510 + shrinkAfter, { content: 6000 });
+    expect(minimizer.compact()).toBe(true);
   });
 
   it("reads the insets from the scroll event", async () => {

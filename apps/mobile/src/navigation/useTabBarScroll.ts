@@ -72,9 +72,13 @@ type Geometry = {
  * - A drag's start begins a fresh run from where the list really is, and the
  *   end of a drag and of the momentum count like scroll events, since on iOS
  *   the last offset of a gesture may come only with them.
- * - A change of the list's height or its content's height is checked again
- *   from the last known offset, so a list left at its end, or too short to
- *   scroll far, grows the bar. It never counts as a gesture.
+ * - A change of the list's height, its content's height or its insets is
+ *   checked again from where the list is, so a list left at its end, or too
+ *   short to scroll far, grows the bar. It never counts as a gesture, even
+ *   when a scroll event or the end of a gesture brings the new size before
+ *   the size callback does. A layout or content size callback that brings
+ *   no new height, such as a change of width, changes nothing, so a run
+ *   down the list carries on.
  * - While its screen is not on screen, such as under a screen pushed over the
  *   tabs, the list only notes where it is.
  * - When the list unmounts, the bar grows if that list was the one driving
@@ -103,6 +107,9 @@ export function useTabBarScroll(options: TabBarScrollOptions = {}): TabBarScroll
   const tracked = useMemo((): TabBarScrollProps | undefined => {
     if (minimizer === undefined || screen === undefined) return undefined;
     const geometry: Geometry = { offset: 0, insetStart: 0, insetEnd: 0 };
+    // A scroll event may bring a new frame. The minimizer compares each
+    // report with the frame of the last one and rebases when they differ,
+    // so a change of frame never counts as distance.
     const send = (kind: ReportKind) => {
       const { contentLength, viewportLength } = geometry;
       if (contentLength === undefined || viewportLength === undefined) return;
@@ -150,14 +157,21 @@ export function useTabBarScroll(options: TabBarScrollOptions = {}): TabBarScroll
         send("scroll");
         caller.current.onMomentumScrollEnd?.(event);
       },
+      // Only a new height changes the frame. A change of width, or the
+      // same height again, leaves the run as it is.
       onLayout: (event: LayoutChangeEvent) => {
-        geometry.viewportLength = event.nativeEvent.layout.height;
-        send("rebase");
+        const { height } = event.nativeEvent.layout;
+        if (height !== geometry.viewportLength) {
+          geometry.viewportLength = height;
+          send("rebase");
+        }
         caller.current.onLayout?.(event);
       },
       onContentSizeChange: (width: number, height: number) => {
-        geometry.contentLength = height;
-        send("rebase");
+        if (height !== geometry.contentLength) {
+          geometry.contentLength = height;
+          send("rebase");
+        }
         caller.current.onContentSizeChange?.(width, height);
       },
     };
