@@ -125,6 +125,10 @@ The owner revokes the key with the root key, or the device signs itself out (ide
 
 A verifier keeps verified answers and uses them later. Every answer is checked against the freshness bound again each time it is used (section 10.3), so an answer older than 86400 seconds plus the skew never counts, however it was kept. A hub key certificate stops counting at its valid until plus the skew.
 
+### An archived copy outside the hub
+
+A derivation or publication record that someone keeps outside the hub, in an archive or a cache, verifies only while the media key that signed it has a certificate that holds. If the hub renews the certificate of a retired media key (section 6.4), the copy keeps verifying. If the hub instead signs the record again under a current media key and lets the old key's certificates end, the copy stops verifying at the last certificate's valid until plus the skew, with `wrong_signer`. Its holder must then fetch the new record from the hub. If the hub no longer serves the post, because it deleted it or stopped, no record verifies any more, although the copy is the one the hub signed. Version 1 has no statement that keeps a record valid after its key's certificates end.
+
 ### What version 1 does not protect
 
 - Root key authenticity on first contact. A verifier that has not pinned an account takes the root key the hub gives it (section 8.4).
@@ -134,6 +138,7 @@ A verifier keeps verified answers and uses them later. Every answer is checked a
 - A false root pin made with a stolen directory key before the verifier learned of the key's retirement or revocation. The pin stays after the key is removed, because version 1 has no way to tell a false pin from a true one (section 8.2).
 - A compromised hub root key.
 - The receipt time of a manifest that no post names, such as a story's (section 12).
+- An archived record whose media key's certificates ended because the hub signed the record again instead of renewing them (above).
 
 ## 5. Encoding
 
@@ -219,7 +224,7 @@ Since may lie before issued at: a revocation names the time from which the key i
 The hub root key signs hub key certificates only. The operator brings it out to:
 
 - certify a new working key, before the hub uses it;
-- renew the certificate of each working key in use, at least every 30 days, so that each always has a certificate valid for at least 60 more days;
+- renew the certificate of each working key in use, at least every 30 days, so that each always has a certificate valid for at least 60 more days, and of each retired media key whose records the hub serves without signing them again (section 6.4);
 - retire a key at a rotation;
 - revoke a key that leaked, at once.
 
@@ -236,7 +241,7 @@ Learning a revocation disables the working key immediately for all roles. The si
 For each role:
 
 - Grant key. A provider takes the three cut-offs of storage section 12 from the keyring. For a key retired at T, it accepts grants until T plus 3900 seconds (the grant lifetime of 3600 seconds plus the skew), leases until T plus 3900 seconds (the lease delivery window plus the skew) and delist pages until T plus 900 seconds (the delist page age of storage section 16 plus the skew), and no longer. The cut-offs are computed from T as the certificate states it, also when T lies after the provider's clock: a retirement in the future announces when the hub stops signing, and the key counts as before until then. A key revoked at any T is refused at once, by the rule above, and has no cut-offs. Each cut-off is compared with the provider's clock, at the points storage section 12 names. This replaces the operator configuration that storage section 12 allowed until the directory existed.
-- Media key. Derivations and publication records signed by a retired media key stay valid. A verifier refuses every publication record signed by a revoked media key, whatever since says, because a record carries no time of its own signature (posts section 12.5). The hub signs those records again with its current media key.
+- Media key. Derivations and publication records signed by a retired media key stay valid while the keyring lets the verifier use the key, that is until its latest valid until plus the skew. Before the last certificate of a retired media key expires, the hub MUST renew its certificate or replace every derivation and publication record it still serves under that key with an equivalent record signed by a currently certified media key. A certificate for a retired key can be renewed: the root signs a new certificate for the key that says retired since T, with the same T and a later valid until. The keyring merges it (section 6.5), so the key stays retired and stays usable for what it signed while the renewal holds. A verifier refuses every publication record signed by a revoked media key, whatever since says, because a record carries no time of its own signature (posts section 12.5). The hub signs those records again with its current media key.
 - Directory key. A verifier MUST refuse answers signed by a retired or revoked directory key with `wrong_signer`, regardless of their answered at. An answered at is the signer's own claim: whoever obtains the private key after its retirement at T can sign an answer dated T minus 1, so a rule that kept answers dated before T would let that person create root pins, standings and provider entries that a verifier accepts.
 
 The hub MUST stop signing with a key at the time it names as since in the key's retirement, and MUST NOT name a retirement time before a time at which it still signed with the key.

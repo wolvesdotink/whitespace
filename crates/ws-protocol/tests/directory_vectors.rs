@@ -245,11 +245,13 @@ fn provider_outcome(
 }
 
 /// The keys whose answers the conversion cases report.
-const ANSWER_KEYS: [&str; 5] = [
+const ANSWER_KEYS: [&str; 7] = [
     "device",
     "other-device",
     "hub-media",
     "hub-media-revoked",
+    "hub-media-retired",
+    "hub-media-lapsed",
     "hub-directory",
 ];
 
@@ -376,7 +378,7 @@ fn cert_payload(role: u8, key: &str, issued: u64, until: u64, state: u8, since: 
 }
 
 /// The valid hub key certificates, in the order the keyring adds them.
-const KEYRING: [&str; 11] = [
+const KEYRING: [&str; 14] = [
     "directory",
     "directory-new",
     "directory-retired",
@@ -385,6 +387,9 @@ const KEYRING: [&str; 11] = [
     "directory-expired",
     "media",
     "media-revoked",
+    "media-retired",
+    "media-retired-renewed",
+    "media-lapsed",
     "grant-retired",
     "unknown-role",
     "with-optional-extension",
@@ -419,6 +424,9 @@ fn certificate_cases() -> Vec<Case> {
         case("directory-expired", "A directory key whose certificate ended ten days ago. It still adds to a keyring.", hc(cert_payload(3, "hub-directory-expired", NOW - 100 * DAY, NOW - 10 * DAY - 1000, 1, 0)), None),
         case("media", "The active hub media key, valid for exactly 90 days, the longest validity.", hc(cert_payload(2, "hub-media", CERT_ISSUED, CERT_UNTIL, 1, 0)), None),
         case("media-revoked", "A revoked hub media key.", hc(cert_payload(2, "hub-media-revoked", CERT_ISSUED, CERT_UNTIL, 3, REVOKED_AT)), None),
+        case("media-retired", "A hub media key retired 70 days before now, whose certificate ends ten days after now.", hc(cert_payload(2, "hub-media-retired", NOW - 80 * DAY, MEDIA_FIRST_UNTIL, 2, MEDIA_RETIRED_AT)), None),
+        case("media-retired-renewed", "A renewal of the retired media key's certificate: the root signs a new certificate that says retired since the same time, valid for 80 more days.", hc(cert_payload(2, "hub-media-retired", NEW_ISSUED, NEW_ISSUED + 80 * DAY, 2, MEDIA_RETIRED_AT)), None),
+        case("media-lapsed", "Another hub media key retired at the same time, with the same certificate and no renewal.", hc(cert_payload(2, "hub-media-lapsed", NOW - 80 * DAY, MEDIA_FIRST_UNTIL, 2, MEDIA_RETIRED_AT)), None),
         case("grant-retired", "A hub grant key retired an hour before now.", hc(cert_payload(1, "hub-grant-retired", CERT_ISSUED, CERT_UNTIL, 2, RETIRED_AT)), None),
         case("unknown-role", "A key of role 9, which version 1 does not know. It adds, and is never used for a known role.", hc(cert_payload(9, "unknown", CERT_ISSUED, CERT_UNTIL, 1, 0)), None),
         case("with-optional-extension", "The directory key again, with optional extension 7, issued 300 seconds after now.", hc(with_tail(cert_payload(3, "hub-directory", NOW + 300, NOW + 300 + DAY, 1, 0), &OPTIONAL_EXTENSION)), None),
@@ -560,6 +568,30 @@ fn lookup_cases() -> Vec<Lookup> {
             Media,
             "hub-media",
             CERT_UNTIL + 300,
+            Some(WrongSigner),
+        ),
+        l(
+            "media-retired-renewed",
+            "The retired media key at the end of its first certificate plus the skew: the renewal keeps it usable, with the earliest issued at of the first certificate and the valid until of the renewal.",
+            Media,
+            "hub-media-retired",
+            MEDIA_FIRST_UNTIL + 300,
+            None,
+        ),
+        l(
+            "media-lapsed-in-time",
+            "The retired media key without renewal, before its certificate ends.",
+            Media,
+            "hub-media-lapsed",
+            MEDIA_FIRST_UNTIL + 299,
+            None,
+        ),
+        l(
+            "media-lapsed",
+            "The retired media key without renewal, at the end of its certificate plus the skew.",
+            Media,
+            "hub-media-lapsed",
+            MEDIA_FIRST_UNTIL + 300,
             Some(WrongSigner),
         ),
         l(
@@ -1314,6 +1346,12 @@ fn answers_cases() -> Vec<AnswersCase> {
             "An answer the retired directory key signed, dated before its retirement, is left out.",
             vec!["retired-key-before-retirement"],
             NOW,
+        ),
+        a(
+            "retired-media-key-renewed",
+            "At the end of the first certificates of the two retired media keys plus the skew: the renewed one still verifies publication records, the other is refused.",
+            vec![],
+            MEDIA_FIRST_UNTIL + 300,
         ),
         a(
             "media-key-ended",

@@ -795,3 +795,65 @@ fn support_constants_match_the_crate() {
     );
     assert_eq!(StructureType::KeyStanding.code(), 49);
 }
+
+#[test]
+fn a_renewed_certificate_keeps_a_retired_media_key_verifying_old_records() {
+    let retired = HubKeyState::Retired(t(MEDIA_RETIRED_AT));
+    let media = |issued: u64, until: u64| {
+        HubKeyCertificate::new(
+            HubKeyRole::Media,
+            dkey("hub-media-retired").verifying_key(),
+            t(issued),
+            t(until),
+            retired,
+        )
+        .unwrap()
+        .sign(&dkey("hub-root"))
+        .unwrap()
+        .as_bytes()
+        .to_vec()
+    };
+    let first = media(NOW - 80 * DAY, MEDIA_FIRST_UNTIL);
+    let renewal = media(NEW_ISSUED, NEW_ISSUED + 80 * DAY);
+    let directory = hub_cert(HubKeyRole::Directory, "hub-directory", HubKeyState::Active);
+
+    // A post the hub published while the media key was in use.
+    let device = dkey("device");
+    let (post_bytes, manifest_bytes, receipts) = post(&device, NOW - 100);
+    let post_id = ContentId::of(&post_bytes);
+    let record = Publication::new(post_id, account(), receipts, t(NOW - 100))
+        .unwrap()
+        .sign(&dkey("hub-media-retired"))
+        .unwrap();
+
+    // After the first certificate's end plus the skew.
+    let later = MEDIA_FIRST_UNTIL + 300;
+    let answer = KeyStanding::new(
+        account(),
+        t(later - 60),
+        t(CERTIFIED_AT),
+        device_certificate("device"),
+        None,
+    )
+    .unwrap()
+    .sign(&dkey("hub-directory"))
+    .unwrap();
+    for (certificates, expected) in [
+        (vec![directory.clone(), first.clone(), renewal], Ok(())),
+        (vec![directory, first], Err(Error::WrongSigner)),
+    ] {
+        let keyring = keyring_with(&certificates);
+        let verified = answer.verify(&keyring, &pins(), t(later)).unwrap();
+        let answers = directory_answers(&keyring, [&verified], t(later));
+        let result = PublishedPost::verify_bytes(
+            record.as_bytes(),
+            &post_bytes,
+            Some(&manifest_bytes),
+            &answers,
+            None,
+            Some(&account()),
+            t(later),
+        );
+        assert_eq!(result.map(|_| ()), expected);
+    }
+}
