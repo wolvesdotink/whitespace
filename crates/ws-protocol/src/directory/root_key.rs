@@ -186,7 +186,8 @@ impl Signed<RootKeyStatement> {
     /// [`Error::UnsupportedAlgorithm`], [`Error::WrongSigner`] if `keyring`
     /// holds no usable hub directory key with the signer key id,
     /// [`Error::BadSignature`], the payload errors, [`Error::WrongSigner`]
-    /// if the directory key was retired at or before the answered at,
+    /// if the directory key is retired or the answer is dated before
+    /// the key was certified,
     /// [`Error::NotYetValid`], and [`Error::Expired`] past the freshness
     /// bound.
     pub fn verify(

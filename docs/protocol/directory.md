@@ -111,7 +111,7 @@ It cannot change an answer, make one up, or make a stale answer count. None of t
 
 ### A compromised directory key
 
-Whoever holds the directory key can sign answers as the hub can: hide revocations, report R as they choose, give unpinned verifiers false root keys and list false provider addresses. They cannot do what a malicious hub cannot do, above. The hub operator revokes the key with a certificate from the hub root key (section 6.4) and certifies a new one. A verifier stops trusting the old key when it adds that certificate. A verifier that never receives it keeps trusting the key until the key's last certificate expires, at most 90 days after the root signed it, plus the skew. Version 1 does not bound this further: a network attacker who controls a verifier's connection can withhold the revocation for that long. Section 18 lists a signed keyring statement that would close this.
+Whoever holds the directory key can sign answers as the hub can: hide revocations, report R as they choose, give unpinned verifiers false root keys and list false provider addresses. They cannot do what a malicious hub cannot do, above. The hub operator revokes the key with a certificate from the hub root key (section 6.4) and certifies a new one. A verifier stops trusting the old key when it adds that certificate, or a certificate that retires it: it refuses every answer of a retired or revoked directory key, whatever its answered at, so a key obtained after its retirement signs nothing that counts for a verifier that knows of the retirement. A false root pin accepted before a verifier learns that the signing key was retired or revoked survives that key's removal. A verifier that never receives it keeps trusting the key until the key's last certificate expires, at most 90 days after the root signed it, plus the skew. Version 1 does not bound this further: a network attacker who controls a verifier's connection can withhold the revocation for that long. Section 18 lists a signed keyring statement that would close this.
 
 ### A compromised hub root key
 
@@ -131,6 +131,7 @@ A verifier keeps verified answers and uses them later. Every answer is checked a
 - Split views. Without key transparency, the hub can show different root keys and different standings to different verifiers, and no verifier can tell (section 8.5).
 - A revocation hidden by the hub, or reported with a false R. Verifiers learn of revocations only from the hub.
 - A hub working key revocation withheld from a verifier, up to the key's last certificate expiry (above).
+- A false root pin made with a stolen directory key before the verifier learned of the key's retirement or revocation. The pin stays after the key is removed, because version 1 has no way to tell a false pin from a true one (section 8.2).
 - A compromised hub root key.
 - The receipt time of a manifest that no post names, such as a story's (section 12).
 
@@ -178,7 +179,7 @@ Codes 4 to 255 are not assigned. A certificate with such a role parses, and its 
 The directory key is a key of its own because:
 
 - Its statements are timed and short-lived. It signs every answer again at least twice a day (section 13), so it is used far more often than the media key, on the servers that answer lookups.
-- It rotates on a routine schedule without touching records or grants that must stay valid: an answer stops counting a day after its answered at anyway, so retiring a directory key costs nothing after a day.
+- It rotates on a routine schedule without touching records or grants that must stay valid: an answer stops counting a day after its answered at anyway, so after the hub has signed every answer again with the successor for a day, retiring the old key costs nothing (section 6.4).
 - A leak has a different reach. A stolen directory key hides revocations and misleads unpinned verifiers. A stolen media key forges what viewers see. A stolen grant key makes providers store bytes. Keeping them apart means a revocation of one leaves the others in place.
 
 Rejected alternatives:
@@ -236,9 +237,17 @@ For each role:
 
 - Grant key. A provider takes the three cut-offs of storage section 12 from the keyring. For a key retired at T, it accepts grants until T plus 3900 seconds (the grant lifetime of 3600 seconds plus the skew), leases until T plus 3900 seconds (the lease delivery window plus the skew) and delist pages until T plus 900 seconds (the delist page age of storage section 16 plus the skew), and no longer. The cut-offs are computed from T as the certificate states it, also when T lies after the provider's clock: a retirement in the future announces when the hub stops signing, and the key counts as before until then. A key revoked at any T is refused at once, by the rule above, and has no cut-offs. Each cut-off is compared with the provider's clock, at the points storage section 12 names. This replaces the operator configuration that storage section 12 allowed until the directory existed.
 - Media key. Derivations and publication records signed by a retired media key stay valid. A verifier refuses every publication record signed by a revoked media key, whatever since says, because a record carries no time of its own signature (posts section 12.5). The hub signs those records again with its current media key.
-- Directory key. An answer counts only if its answered at is before the retirement time T. An answer with answered at T or later is refused with `wrong_signer`, because the hub no longer signs with the key and only a thief would. Answers from before T stop counting at their freshness bound, at most a day later. Nothing a revoked directory key signed counts.
+- Directory key. A verifier MUST refuse answers signed by a retired or revoked directory key with `wrong_signer`, regardless of their answered at. An answered at is the signer's own claim: whoever obtains the private key after its retirement at T can sign an answer dated T minus 1, so a rule that kept answers dated before T would let that person create root pins, standings and provider entries that a verifier accepts.
 
 The hub MUST stop signing with a key at the time it names as since in the key's retirement, and MUST NOT name a retirement time before a time at which it still signed with the key.
+
+A rotation of the directory key goes in this order, so that no verifier is left without a usable answer:
+
+1. The root certifies the successor as active. The hub publishes the certificate with the others (section 13). A verifier that meets the successor's key id before it has the certificate fetches the certificates (section 6.3).
+2. The hub signs every answer it serves again under the successor and from then on serves and signs only with the successor. Both keys are certified as active during the overlap, but the hub signs with the old key no longer.
+3. At least 86700 seconds after step 2, the freshness bound plus the skew, when no answer the old key signed is still fresh, the root certifies the old key as retired, with since set to the time of step 2. Retiring earlier is allowed, and makes every verifier fetch new answers at once, because a retired directory key's answers stop counting when the verifier adds the retirement.
+
+A leaked directory key is revoked at once instead, with no overlap. The hub signs every answer again under a successor certified at the same time.
 
 ### 6.5 The keyring
 
@@ -442,7 +451,7 @@ The hub serves answers at most 43200 seconds old (section 13), so a verifier tha
 The posts protocol takes the directory's answers as one value, one answer per key (posts section 11). A verifier builds it from its keyring and the key standing answers it verified, at the time it verifies a post:
 
 1. For each hub media key in the keyring: a revoked key is listed as revoked at its since; an active or retired key that the keyring still lets it use at now (section 6.5) is listed as active; any other is left out.
-2. For each key standing answer it verified: the answer is left out unless, at now, its signer is a directory key the keyring still lets it use, the signer was not retired at or before the answer's answered at, the answer is not more than the skew in the future, and it is within the bound of section 10.1. A kept answer is checked again here, so a stale one drops out, and a post signed by its key is refused with `wrong_signer`.
+2. For each key standing answer it verified: the answer is left out unless, at now, its signer is a directory key the keyring still lets it use, the signer is not retired, the answer is not more than the skew in the future, and it is within the bound of section 10.1. A kept answer is checked again here, so a stale one drops out, and a post signed by its key is refused with `wrong_signer`.
 3. Of several answers for the same device key: one with a revocation wins over one without; of two with a revocation, the earlier R; of two without, the later answered at.
 4. Each remaining device key is listed with its account and, if revoked, R.
 
@@ -473,7 +482,7 @@ The verifier has its keyring and its pins. It MUST, in this order:
 
 1. Look up the directory key under the envelope's signer key id by section 11.2, then verify the envelope by storage section 6.2 as structure type 49 with it. The type check, the parameter set check and the signer check come in the order of storage section 6.2, so a wrong type gives `wrong_structure_type` before anything else, an envelope signed by an ML-DSA-87 key `unsupported_algorithm`, and an unusable signer `wrong_signer` before the signature.
 2. Parse the payload by section 7.2.
-3. The directory key was retired at or before the answered at, or the answered at lies more than 300 seconds before the key's earliest issued at: `wrong_signer`. An answer dated before the root certified its signer is not legal, because the hub uses a key only after the root certified it (section 6.3).
+3. The directory key is retired, or the answered at lies more than 300 seconds before the key's earliest issued at: `wrong_signer`. An answer dated before the root certified its signer is not legal, because the hub uses a key only after the root certified it (section 6.3).
 4. Answered at more than 300 seconds after now: `not_yet_valid`.
 5. Now at or after answered at plus 86400 plus 300 seconds: `expired`.
 6. No pinned root key for the answer's account: `wrong_signer`.
@@ -490,7 +499,7 @@ The verifier MUST, in this order:
 
 1. Look up the directory key and verify the envelope as structure type 50, as step 1 of section 11.3.
 2. Parse the payload by section 8.1.
-3. The directory key was retired at or before the answered at, or the answered at lies more than 300 seconds before the key's earliest issued at: `wrong_signer`, as step 3 of section 11.3.
+3. The directory key is retired, or the answered at lies more than 300 seconds before the key's earliest issued at: `wrong_signer`, as step 3 of section 11.3.
 4. Answered at more than 300 seconds after now: `not_yet_valid`.
 5. Now at or after answered at plus 86400 plus 300 seconds: `expired`.
 
@@ -502,7 +511,7 @@ The verifier knows the provider id it looks up. It MUST, in this order:
 
 1. Look up the directory key and verify the envelope as structure type 51, as step 1 of section 11.3.
 2. Parse the payload by section 9.1.
-3. The directory key was retired at or before the answered at, or the answered at lies more than 300 seconds before the key's earliest issued at: `wrong_signer`, as step 3 of section 11.3.
+3. The directory key is retired, or the answered at lies more than 300 seconds before the key's earliest issued at: `wrong_signer`, as step 3 of section 11.3.
 4. The provider differs from the one it looks up: `wrong_provider`.
 5. Answered at more than 300 seconds after now: `not_yet_valid`.
 6. Now at or after answered at plus 86400 plus 300 seconds: `expired`.
@@ -583,7 +592,7 @@ This document uses the codes of storage section 18 and identity section 16, and 
 | `unknown_critical_extension` | a critical extension of unknown type |
 | `unsupported_algorithm` | a key or signature of a parameter set the structure or field does not allow |
 | `wrong_structure_type` | the envelope holds another structure type than expected; also a revocation that is neither a device revocation nor a sign-out |
-| `wrong_signer` | the envelope names a key the keyring or pin does not allow for it; a directory key retired at or before the answered at; an answer dated more than the skew before its signer's earliest issued at; no pin for the account; no answer for a key |
+| `wrong_signer` | the envelope names a key the keyring or pin does not allow for it; an answer signed by a retired directory key, whatever its answered at; an answer dated more than the skew before its signer's earliest issued at; no pin for the account; no answer for a key |
 | `bad_signature` | a signature does not verify |
 | `not_yet_valid` | an issued at or answered at more than the skew in the future; a device certificate issued, or a revocation signed, more than the skew after the hub's receipt time in the answer |
 | `expired` | an answer at or past the freshness bound |

@@ -348,8 +348,9 @@ impl Signed<KeyStanding> {
     ///    embedded certificate and revocation, and
     ///    [`Error::WrongStructureType`] for a revocation that is neither a
     ///    device revocation nor a sign-out.
-    /// 3. [`Error::WrongSigner`] if the directory key was retired at or
-    ///    before the answered at.
+    /// 3. [`Error::WrongSigner`] if the directory key is retired, or the
+    ///    answered at lies more than the clock skew before the key's
+    ///    earliest issued at.
     /// 4. [`Error::NotYetValid`] if the answered at lies more than the
     ///    clock skew after `now`.
     /// 5. [`Error::Expired`] if `now` is at or after the answered at plus

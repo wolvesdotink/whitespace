@@ -257,11 +257,11 @@ fn answers_outcome(keyring: &HubKeyring, standings: &[(Vec<u8>, u64)], now: u64)
     let pins = base_pins();
     let verified: Vec<VerifiedKeyStanding> = standings
         .iter()
-        .map(|(bytes, at)| {
+        .filter_map(|(bytes, at)| {
             SignedKeyStanding::from_bytes(bytes)
                 .unwrap()
                 .verify(keyring, &pins, t(*at))
-                .expect("conversion inputs verify at their own time")
+                .ok()
         })
         .collect();
     let answers = directory_answers(keyring, &verified, t(now));
@@ -688,7 +688,7 @@ fn standing_cases() -> Vec<Case> {
         case("with-optional-extension", "An answer with optional extension 7.", ks(with_tail(active.clone(), &OPTIONAL_EXTENSION)), None),
         case("answered-in-skew", "Answered 300 seconds after now.", ks(sp(NOW + 300, CERTIFIED_AT, &cert, None)), None),
         case("last-fresh-second", "One second before the answer passes the freshness bound plus the skew.", ks(active.clone()), None).at(ANSWERED + FRESH - 1),
-        case("retired-key-before-retirement", "Signed by the retired directory key, answered one second before its retirement.", envelope(KS, sp(RETIRED_AT - 1, CERTIFIED_AT, &cert, None), "hub-directory-retired"), None),
+        case("retired-key-before-retirement", "Signed by the retired directory key, answered one second before its retirement. A retired directory key signs nothing that counts, whatever the answered at.", envelope(KS, sp(RETIRED_AT - 1, CERTIFIED_AT, &cert, None), "hub-directory-retired"), Some(WrongSigner)),
         case("new-key-in-skew-of-issuance", "Signed by the second directory key, answered at the clock skew before the key's first issued at.", envelope(KS, sp(NEW_ISSUED - 300, CERTIFIED_AT, &cert, None), "hub-directory-new"), None),
         case("new-key-before-issuance", "Signed by the second directory key, answered more than the clock skew before the key's first issued at.", envelope(KS, sp(NEW_ISSUED - 301, CERTIFIED_AT, &cert, None), "hub-directory-new"), Some(WrongSigner)),
         case("certificate-in-skew-of-recording", "The certificate is issued 300 seconds after the hub recorded it.", ks(sp(ANSWERED, CERTIFIED_AT, &cert_after_recorded(CERTIFIED_AT + 300), None)), None),
@@ -822,6 +822,17 @@ fn root_cases() -> Vec<Case> {
             envelope(
                 RK,
                 root_payload(ACCOUNT, &dkey_bytes("root"), CERTIFIED_AT, RETIRED_AT),
+                "hub-directory-retired",
+            ),
+            Some(WrongSigner),
+        )
+        .input("pinned", null.clone()),
+        case(
+            "retired-key-before-retirement",
+            "Signed by the retired directory key, answered one second before its retirement: a backdated statement from a key obtained after its retirement pins nothing.",
+            envelope(
+                RK,
+                root_payload(ACCOUNT, &dkey_bytes("root"), CERTIFIED_AT, RETIRED_AT - 1),
                 "hub-directory-retired",
             ),
             Some(WrongSigner),
@@ -1224,6 +1235,17 @@ fn provider_cases() -> Vec<Case> {
         )
         .input("provider", provider.clone()),
         case(
+            "retired-key-before-retirement",
+            "Signed by the retired directory key, answered one second before its retirement.",
+            envelope(
+                PE,
+                provider_payload(id, &key, RETIRED_AT - 1, &[a1]),
+                "hub-directory-retired",
+            ),
+            Some(WrongSigner),
+        )
+        .input("provider", provider.clone()),
+        case(
             "wrong-provider-and-stale",
             "Another provider, and stale. The provider is checked before the time.",
             p(ANSWERED, &[a1]),
@@ -1288,8 +1310,8 @@ fn answers_cases() -> Vec<AnswersCase> {
             NOW,
         ),
         a(
-            "retired-signer-before-retirement",
-            "An answer the retired directory key signed before its retirement still counts.",
+            "retired-signer-left-out",
+            "An answer the retired directory key signed, dated before its retirement, is left out.",
             vec!["retired-key-before-retirement"],
             NOW,
         ),

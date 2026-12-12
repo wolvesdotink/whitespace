@@ -11,7 +11,7 @@ use crate::{
 };
 
 /// Whether `standing` still counts at `now`: the directory key that
-/// signed it is still usable and was not retired at its answered at, and
+/// signed it is still usable and not retired, and
 /// the answer is within the freshness bound.
 fn counts_at(keyring: &HubKeyring, standing: &VerifiedKeyStanding, now: UnixTime) -> bool {
     let answered_at = standing.answered_at();
@@ -58,8 +58,8 @@ fn prefer<'a>(a: &'a VerifiedKeyStanding, b: &'a VerifiedKeyStanding) -> &'a Ver
 ///   out.
 /// - Every device key of `standings` is listed with its account and
 ///   status, but only from answers that still count at `now`: signed by a
-///   hub directory key that `keyring` still holds as usable and that was
-///   not retired at the answer's answered at, and within the freshness
+///   hub directory key that `keyring` still holds as usable and not
+///   retired, and within the freshness
 ///   bound. An answer verified earlier and kept is checked again here, so
 ///   a stale answer drops out, and a post signed by its key is then
 ///   refused with [`Error::WrongSigner`](crate::Error::WrongSigner).

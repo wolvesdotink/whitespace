@@ -504,24 +504,53 @@ fn a_role_conflict_leaves_the_keyring_unchanged() {
 }
 
 #[test]
-fn retired_directory_key_keeps_answers_from_before_its_retirement() {
-    let keyring = keyring_with(&[hub_cert(
-        HubKeyRole::Directory,
-        "hub-directory",
-        HubKeyState::Retired(t(NOW - 100)),
-    )]);
-    let before = standing("device", NOW - 101, None);
-    let at = standing("device", NOW - 100, None);
-    assert!(
-        SignedKeyStanding::from_bytes(&before)
-            .unwrap()
-            .verify(&keyring, &pins(), t(NOW))
-            .is_ok()
-    );
+fn a_retired_directory_key_signs_nothing_that_counts() {
+    // Someone obtains the directory key after its retirement and dates
+    // answers before it.
+    let keyring = keyring_with(&[
+        hub_cert(
+            HubKeyRole::Directory,
+            "hub-directory",
+            HubKeyState::Retired(t(NOW - 100)),
+        ),
+        hub_cert(HubKeyRole::Media, "hub-media", HubKeyState::Active),
+    ]);
+    let backdated = standing("device", NOW - 101, None);
     assert_eq!(
-        SignedKeyStanding::from_bytes(&at)
+        SignedKeyStanding::from_bytes(&backdated)
             .unwrap()
             .verify(&keyring, &pins(), t(NOW))
+            .map(|_| ()),
+        Err(Error::WrongSigner)
+    );
+    let root = RootKeyStatement::new(
+        account(),
+        dkey("other-root").verifying_key(),
+        t(CERTIFIED_AT),
+        t(NOW - 101),
+    )
+    .unwrap()
+    .sign(&dkey("hub-directory"))
+    .unwrap();
+    assert_eq!(
+        root.verify(&keyring, t(NOW)).map(|_| ()),
+        Err(Error::WrongSigner)
+    );
+    let entry = ProviderEntry::new(
+        dkey("provider").verifying_key(),
+        t(NOW - 101),
+        vec!["https://evil.example".into()],
+    )
+    .unwrap()
+    .sign(&dkey("hub-directory"))
+    .unwrap();
+    assert_eq!(
+        entry
+            .verify(
+                &keyring,
+                &ProviderId::of(dkey("provider").verifying_key()),
+                t(NOW)
+            )
             .map(|_| ()),
         Err(Error::WrongSigner)
     );

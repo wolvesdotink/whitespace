@@ -420,23 +420,25 @@ impl HubKeyStanding {
     }
 
     /// Checks that a directory answer this key signed with answered at
-    /// `answered_at` counts: the key was not retired at that time, and
-    /// `answered_at` is not more than the clock skew before the earliest
-    /// issued at of the key's certificates.
+    /// `answered_at` counts: the key is not retired, and `answered_at` is
+    /// not more than the clock skew before the earliest issued at of the
+    /// key's certificates.
+    ///
+    /// A retired directory key signs nothing that counts, whatever the
+    /// answered at: whoever obtained the key after its retirement could
+    /// date an answer before it (section 6.4 of the specification).
     ///
     /// # Errors
     ///
-    /// [`Error::WrongSigner`] if the key was retired at or before
-    /// `answered_at`, or the answer is dated before the key was
-    /// certified.
+    /// [`Error::WrongSigner`] if the key is retired or revoked, or the
+    /// answer is dated before the key was certified.
     pub fn check_answered(&self, answered_at: UnixTime) -> Result<(), Error> {
-        if check_not_future(self.issued_from, answered_at).is_err() {
+        if self.state != HubKeyState::Active
+            || check_not_future(self.issued_from, answered_at).is_err()
+        {
             return Err(Error::WrongSigner);
         }
-        match self.state {
-            HubKeyState::Retired(t) if t <= answered_at => Err(Error::WrongSigner),
-            _ => Ok(()),
-        }
+        Ok(())
     }
 }
 
@@ -529,8 +531,8 @@ impl HubKeyring {
     ///
     /// A retired key is returned: what it may still sign depends on its
     /// role, and the caller checks that, for example with
-    /// [`HubKeyStanding::check_answered`] or
-    /// [`HubKeyStanding::grant_cutoffs`].
+    /// [`HubKeyStanding::check_answered`], which refuses every answer of a
+    /// retired directory key, or [`HubKeyStanding::grant_cutoffs`].
     ///
     /// A revoked key is never returned: learning a revocation disables the
     /// key at once, and its since records the event without allowing
