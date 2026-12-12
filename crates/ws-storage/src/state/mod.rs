@@ -185,6 +185,10 @@ pub struct LeaseRequest<'a> {
     pub retain_until: UnixTime,
     /// The limits of the account. Only the byte limit applies to a lease.
     pub limits: &'a AccountLimits,
+    /// Apply the lease only if every object is present, its bytes
+    /// included, and otherwise change nothing. The hosted hub asks for
+    /// this at registration, see [`Provider::accept_lease_if_present`](crate::Provider::accept_lease_if_present).
+    pub require_present: bool,
 }
 
 /// The result of [`StateStore::accept_lease`].
@@ -214,6 +218,18 @@ pub enum LeaseOutcome {
     /// reserve for absent objects (section 13 of the HTTP binding).
     /// Nothing changed and no clock reading was stored.
     Limited,
+    /// The lease asked to be applied only if every object is present, and
+    /// these are not. Nothing changed but the stored clock reading.
+    NotAllPresent {
+        /// The positions, in the lease's objects, of the objects that are
+        /// absent: not attached, no longer live, delisted, or without
+        /// their bytes.
+        absent: Vec<usize>,
+        /// The positions and the attached generations of the objects
+        /// whose bytes the backend does not have, for the provider to
+        /// detach.
+        missing: Vec<(usize, GenerationId)>,
+    },
 }
 
 /// The result of [`StateStore::detach_missing`].
@@ -420,9 +436,17 @@ pub trait StateStore: Send + Sync + 'static {
     /// record's account to the same end. In every one of these
     /// cases it notes in the record, in the same step, that the generation
     /// is no longer pending.
+    ///
+    /// When it attaches the bytes, it also activates the holds without a
+    /// size that leases recorded while the object was absent. Without a
+    /// byte limit in `limits`, each now charges the object's size. With
+    /// one, it takes the lock of each such account, after the content id
+    /// lock, and admits each hold as a lease would: a hold that fits
+    /// charges the size, and one that does not fit is removed.
     fn make_servable(
         &self,
         staged: &StagedObject,
+        limits: &AccountLimits,
         system: &dyn SystemClock,
     ) -> impl Future<Output = Result<ServableOutcome, StorageError>> + Send;
 
@@ -471,12 +495,20 @@ pub trait StateStore: Send + Sync + 'static {
     /// sign leases at that reading (section 12), and checks the lease again
     /// by checks 3 and 4.
     ///
+    /// If the lease has [`LeaseRequest::require_present`], it then checks
+    /// each object under the locks: attached, live, not delisted, and with
+    /// bytes, which it asks `missing` about. If any is not, it changes
+    /// nothing and returns [`LeaseOutcome::NotAllPresent`].
+    ///
     /// Then it admits the lease's new holds: a hold is new where the
     /// account has no live hold on the object that charges a size, and it
     /// charges the object's size if the provider holds the object. If the
     /// new holds would take the account above its byte limit, counting its
     /// pending uploads and the capacity its holds reserve for absent
     /// objects, it changes nothing and returns [`LeaseOutcome::Limited`].
+    /// The new holds are counted in the same snapshot as the rest, and a
+    /// pending upload of the account for an object that a new hold charges
+    /// counts once.
     ///
     /// Otherwise it raises each retain until to the lease's, and decides
     /// each state after the raise. In the same step it raises the hold of
@@ -489,6 +521,7 @@ pub trait StateStore: Send + Sync + 'static {
         &self,
         lease: &LeaseRequest<'_>,
         signer_eligible: &(dyn Fn(UnixTime) -> bool + Sync),
+        missing: &MissingCheck,
         system: &dyn SystemClock,
     ) -> impl Future<Output = Result<LeaseOutcome, StorageError>> + Send;
 
@@ -673,6 +706,18 @@ pub trait StateStore: Send + Sync + 'static {
         account: AccountId,
         system: &dyn SystemClock,
     ) -> impl Future<Output = Result<AccountUsage, StorageError>> + Send;
+
+    /// The size that a live hold of `account` on `content_id` charges, or
+    /// `None` if none charges a size: an upload of that object would add
+    /// no bytes to the account's usage. Read at the provider clock without
+    /// storing it, as [`account_usage`](Self::account_usage) reads. A
+    /// hint, which a reservation checks again under its locks.
+    fn charged_size(
+        &self,
+        account: AccountId,
+        content_id: ContentId,
+        system: &dyn SystemClock,
+    ) -> impl Future<Output = Result<Option<u64>, StorageError>> + Send;
 
     /// Whether the content id is on the delist list, section 10.3 step 3.
     fn is_delisted(

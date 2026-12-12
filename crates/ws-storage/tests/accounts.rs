@@ -293,10 +293,11 @@ async fn a_lease_over_the_byte_limit_is_refused_and_changes_nothing(pool: PgPool
     assert_eq!(p.account_usage(served).await.unwrap().stored_bytes, 100);
 }
 
-/// A lease that names an absent object records a hold without a size. The
-/// upload that brings the bytes makes that hold charge them, so the
-/// lease's account pays once its bytes are kept, also after the uploader's
-/// hold ends.
+/// A lease that names an absent object records a hold without a size,
+/// which charges nothing. The upload that brings the bytes activates it:
+/// the hold charges the size if the account's byte limit admits it, so
+/// the lease's account pays once its bytes are kept, also after the
+/// uploader's hold ends.
 #[sqlx::test(migrations = false)]
 async fn a_hold_on_an_absent_object_charges_once_the_bytes_attach(pool: PgPool) {
     let mut f = Fixture::new(pool).await;
@@ -333,6 +334,159 @@ async fn a_hold_on_an_absent_object_charges_once_the_bytes_attach(pool: PgPool) 
         &f.hub,
     );
     assert_eq!(code(p.accept_lease(&lease).await), "storage_full");
+}
+
+/// A hold without a size whose account cannot afford the bytes when they
+/// attach does not activate: it is removed and charges nothing, so the
+/// account never passes its limit. The account's next lease that names
+/// the object is admitted as a new hold and refused with `storage_full`.
+#[sqlx::test(migrations = false)]
+async fn a_hold_that_does_not_fit_when_the_bytes_attach_is_removed(pool: PgPool) {
+    let mut f = Fixture::new(pool).await;
+    let p = with_policy(&mut f, UploadPolicy::new().max_stored_bytes(100)).await;
+    let (served, other) = (AccountId::from_bytes(SERVED), AccountId::from_bytes(OTHER));
+    let until = t(T0 + 2 * 86_400);
+    // OTHER stores 100 bytes, its whole limit, and leases an absent object.
+    let own = object(1, 100);
+    let own_id = upload(
+        &p,
+        &f.grant_with(GrantSpec::new(&f, &own).account(OTHER)),
+        &own,
+    )
+    .await
+    .unwrap()
+    .content_id;
+    let lease = f.lease_for(OTHER, f.now(), &[own_id], until, f.provider_id, &f.hub);
+    p.accept_lease(&lease).await.unwrap();
+    let absent = object(2, 100);
+    let absent_id = ws_protocol::ContentId::of(&absent);
+    let lease = f.lease_for(OTHER, f.now(), &[absent_id], until, f.provider_id, &f.hub);
+    assert_eq!(
+        states(&p.accept_lease(&lease).await.unwrap()),
+        vec![ws_protocol::ObjectState::Absent]
+    );
+    assert_eq!(p.account_usage(other).await.unwrap().stored_bytes, 100);
+
+    // Another account uploads the absent object.
+    upload(&p, &f.grant(&absent), &absent).await.unwrap();
+    assert_eq!(p.account_usage(served).await.unwrap().stored_bytes, 100);
+    assert_eq!(p.account_usage(other).await.unwrap().stored_bytes, 100);
+    assert_eq!(
+        f.sql_count("SELECT count(*) FROM storage.account_holds WHERE account = '\\x05050505050505050505050505050505'")
+            .await,
+        1
+    );
+    // Its next lease of the object is a new hold, over the limit.
+    let lease = f.lease_for(OTHER, f.now(), &[absent_id], until, f.provider_id, &f.hub);
+    assert_eq!(code(p.accept_lease(&lease).await), "storage_full");
+    assert_eq!(p.account_usage(other).await.unwrap().stored_bytes, 100);
+}
+
+/// A lease of an object for which the account has an upload in progress
+/// counts those bytes once: the new hold covers the pending upload, in the
+/// same snapshot as the admission.
+#[sqlx::test(migrations = false)]
+async fn a_lease_counts_a_pending_upload_of_the_same_object_once(pool: PgPool) {
+    let mut f = Fixture::new(pool).await;
+    let p = with_policy(&mut f, UploadPolicy::new().max_stored_bytes(100)).await;
+    let served = AccountId::from_bytes(SERVED);
+    let bytes = object(1, 100);
+    let mut running = p.start_upload(&f.grant(&bytes), None).await.unwrap();
+    running.write(&bytes).await.unwrap();
+    let usage = p.account_usage(served).await.unwrap();
+    assert_eq!((usage.stored_bytes, usage.pending_bytes), (0, 100));
+    // Another account attaches the same object first.
+    let id = upload(
+        &p,
+        &f.grant_with(GrantSpec::new(&f, &bytes).account(OTHER)),
+        &bytes,
+    )
+    .await
+    .unwrap()
+    .content_id;
+    let lease = f.lease_for(
+        SERVED,
+        f.now(),
+        &[id],
+        t(T0 + 2 * 86_400),
+        f.provider_id,
+        &f.hub,
+    );
+    assert_eq!(
+        states(&p.accept_lease(&lease).await.unwrap()),
+        vec![ws_protocol::ObjectState::Present]
+    );
+    let usage = p.account_usage(served).await.unwrap();
+    assert_eq!((usage.stored_bytes, usage.pending_bytes), (100, 0));
+    running.finish().await.unwrap();
+    let usage = p.account_usage(served).await.unwrap();
+    assert_eq!((usage.stored_bytes, usage.pending_bytes), (100, 0));
+}
+
+/// The conditional lease of the hosted hub: applied only if every object
+/// is present, its bytes included, and otherwise nothing changes. A
+/// generation whose file is gone is detached on the way.
+#[sqlx::test(migrations = false)]
+async fn a_conditional_lease_applies_only_if_every_object_is_present(pool: PgPool) {
+    let mut f = Fixture::new(pool).await;
+    let p = with_policy(&mut f, UploadPolicy::new().max_stored_bytes(1000)).await;
+    let other = AccountId::from_bytes(OTHER);
+    let until = t(T0 + 2 * 86_400);
+    let (a, b) = (object(1, 100), object(2, 100));
+    let a_id = upload(&p, &f.grant(&a), &a).await.unwrap().content_id;
+    let b_id = ws_protocol::ContentId::of(&b);
+    let mut ids = vec![a_id, b_id];
+    ids.sort();
+
+    let lease = f.lease_for(OTHER, f.now(), &ids, until, f.provider_id, &f.hub);
+    assert_eq!(
+        p.accept_lease_if_present(&lease).await.unwrap(),
+        ws_storage::Conditional::NotApplied { absent: vec![b_id] }
+    );
+    assert_eq!(f.retain_until(a_id).await, Some(T0 + 21_600));
+    assert_eq!(f.retain_until(b_id).await, None);
+    assert_eq!(p.account_usage(other).await.unwrap().stored_bytes, 0);
+
+    // With b uploaded and a's file gone, a is absent and detached.
+    let b_id = upload(&p, &f.grant(&b), &b).await.unwrap().content_id;
+    let a_file = f.dir.path().join("objects");
+    let a_generation: Vec<u8> =
+        sqlx::query_scalar("SELECT generation FROM storage.objects WHERE content_id = $1")
+            .bind(a_id.to_bytes().to_vec())
+            .fetch_one(&f.pool)
+            .await
+            .unwrap();
+    std::fs::remove_file(
+        a_file.join(
+            ws_storage::GenerationId::from_slice(&a_generation)
+                .unwrap()
+                .to_text(),
+        ),
+    )
+    .unwrap();
+    let lease = f.lease_for(OTHER, f.now(), &ids, until, f.provider_id, &f.hub);
+    assert_eq!(
+        p.accept_lease_if_present(&lease).await.unwrap(),
+        ws_storage::Conditional::NotApplied { absent: vec![a_id] }
+    );
+    assert_eq!(f.retain_until(b_id).await, Some(T0 + 21_600));
+    assert_eq!(p.account_usage(other).await.unwrap().stored_bytes, 0);
+    assert_eq!(
+        f.sql_count("SELECT count(*) FROM storage.objects WHERE generation IS NOT NULL")
+            .await,
+        1
+    );
+
+    // Once both are present, the lease applies and reports both present.
+    upload(&p, &f.grant(&a), &a).await.unwrap();
+    let lease = f.lease_for(OTHER, f.now(), &ids, until, f.provider_id, &f.hub);
+    let ws_storage::Conditional::Applied(ack) = p.accept_lease_if_present(&lease).await.unwrap()
+    else {
+        panic!("not applied");
+    };
+    assert_eq!(states(&ack), vec![ws_protocol::ObjectState::Present; 2]);
+    assert_eq!(f.retain_until(a_id).await, Some(T0 + 2 * 86_400));
+    assert_eq!(p.account_usage(other).await.unwrap().stored_bytes, 200);
 }
 
 /// A stored object whose file is gone: the lease that finds it reports it

@@ -384,7 +384,10 @@ where
         // keep this verified upload out.
         self.reconcile_attached(staged.content_id, staged.generation)
             .await?;
-        let outcome = state.make_servable(&staged, &self.inner.clock).await?;
+        let limits = self.inner.options.uploads.limits();
+        let outcome = state
+            .make_servable(&staged, &limits, &self.inner.clock)
+            .await?;
         // An object that was no longer live and that the step deleted
         // first: this task sets the end signals of its open downloads in
         // this provider instance.

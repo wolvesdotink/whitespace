@@ -242,6 +242,38 @@ async fn every_not_found_reason_answers_the_same(pool: PgPool) {
     upload.abort().await;
 }
 
+/// An object whose file is gone answers 404 to HEAD, to a conditional
+/// request and to a range: the provider checks the file before the
+/// preconditions and the range, and detaches the object.
+#[sqlx::test(migrations = false)]
+async fn an_object_whose_file_is_gone_is_not_found(pool: PgPool) {
+    let f = fixture(pool).await;
+    let router = api(&f, limits()).router();
+    let id = f.put(&object(6, 100)).await;
+    let etag = format!("\"{}\"", id.to_text());
+    for name in f.files().objects {
+        std::fs::remove_file(f.dir.path().join("objects").join(name)).unwrap();
+    }
+    let head = call(&router, request(Method::HEAD, &object_path(id))).await;
+    assert_eq!(head.status, StatusCode::NOT_FOUND);
+    for (name, value) in [
+        (header::IF_NONE_MATCH, etag.as_str()),
+        (header::IF_MATCH, "\"other\""),
+        (header::RANGE, "bytes=5000-"),
+    ] {
+        let request = Request::get(object_path(id))
+            .header(name, value)
+            .body(Body::empty())
+            .unwrap();
+        call(&router, request).await.expect(404, "not_found");
+    }
+    assert_eq!(
+        f.sql_count("SELECT count(*) FROM storage.objects WHERE generation IS NOT NULL")
+            .await,
+        0
+    );
+}
+
 #[sqlx::test(migrations = false)]
 async fn a_lease_batch_answers_each_lease(pool: PgPool) {
     let f = fixture(pool).await;

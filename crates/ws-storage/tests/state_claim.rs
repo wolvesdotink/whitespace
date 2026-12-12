@@ -8,7 +8,8 @@
 
 mod common;
 
-use std::sync::Mutex;
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
 
 use common::*;
 use sqlx::PgPool;
@@ -27,16 +28,19 @@ const TERMINATE_CLAIM: &str = "SELECT count(pg_terminate_backend(pid)) FROM pg_l
 
 const PROVIDER: ProviderId = ProviderId::from_bytes([0x70; 32]);
 
-/// A backend directory in memory: its instance id and what it holds, and
-/// a way to stop a binding between its two writes.
+/// A backend directory in memory: its instance id, its binding intent,
+/// its published files with their lengths, and a way to stop a binding
+/// at its install.
 #[derive(Debug, Default)]
 struct FakeDir {
     instance: Mutex<Option<BackendId>>,
-    inventory: Mutex<Inventory>,
-    /// `Some(false)`: the next write fails before it writes, as a crash
-    /// before the instance id reached the directory. `Some(true)`: it
-    /// writes and then fails, as a crash after the sync.
-    fail_write: Mutex<Option<bool>>,
+    intent: Mutex<Option<BackendId>>,
+    published: Mutex<BTreeMap<GenerationId, u64>>,
+    /// `Some(false)`: the next install fails before it changes anything,
+    /// as a crash before the instance id reached the directory.
+    /// `Some(true)`: it installs and then fails, as a crash after the
+    /// sync and before the owner row was set to bound.
+    fail_install: Mutex<Option<bool>>,
 }
 
 impl FakeDir {
@@ -51,8 +55,12 @@ impl FakeDir {
         *self.instance.lock().unwrap()
     }
 
-    fn fail_next_write(&self, after_writing: bool) {
-        *self.fail_write.lock().unwrap() = Some(after_writing);
+    fn fail_next_install(&self, after_installing: bool) {
+        *self.fail_install.lock().unwrap() = Some(after_installing);
+    }
+
+    fn publish(&self, generation: GenerationId, len: u64) {
+        self.published.lock().unwrap().insert(generation, len);
     }
 }
 
@@ -61,16 +69,31 @@ impl BackendBinding for FakeDir {
         Ok(self.instance())
     }
 
-    async fn write_instance_id(&self, id: BackendId) -> Result<(), StorageError> {
-        let fail = self.fail_write.lock().unwrap().take();
+    async fn binding_intent(&self) -> Result<Option<BackendId>, StorageError> {
+        Ok(*self.intent.lock().unwrap())
+    }
+
+    async fn write_binding_intent(&self, id: BackendId) -> Result<(), StorageError> {
+        if self.instance().is_some() {
+            return Err(StorageError::Corrupt("instance id exists"));
+        }
+        *self.intent.lock().unwrap() = Some(id);
+        Ok(())
+    }
+
+    async fn install_instance_id(&self, id: BackendId) -> Result<(), StorageError> {
+        let fail = self.fail_install.lock().unwrap().take();
         if fail == Some(false) {
             return Err(StorageError::Task);
         }
         let mut instance = self.instance.lock().unwrap();
-        if instance.is_some() {
-            return Err(StorageError::Corrupt("instance id exists"));
+        match *instance {
+            Some(found) if found == id => {}
+            Some(_) => return Err(StorageError::Corrupt("another instance id")),
+            None if *self.intent.lock().unwrap() == Some(id) => *instance = Some(id),
+            None => return Err(StorageError::Corrupt("no intent")),
         }
-        *instance = Some(id);
+        *self.intent.lock().unwrap() = None;
         if fail == Some(true) {
             return Err(StorageError::Task);
         }
@@ -78,7 +101,73 @@ impl BackendBinding for FakeDir {
     }
 
     async fn inventory(&self) -> Result<Inventory, StorageError> {
-        Ok(self.inventory.lock().unwrap().clone())
+        Ok(Inventory {
+            published: self.published.lock().unwrap().keys().copied().collect(),
+            staged: Vec::new(),
+        })
+    }
+
+    async fn published_len(&self, generation: GenerationId) -> Result<Option<u64>, StorageError> {
+        Ok(self.published.lock().unwrap().get(&generation).copied())
+    }
+}
+
+/// The filesystem backend with an install that can be paused or failed,
+/// to stop a binding between the owner row's commit and the directory's
+/// instance id.
+struct Gated {
+    backend: FsBackend,
+    /// Notified when an install starts.
+    reached: Arc<tokio::sync::Notify>,
+    /// An install waits for this before it goes on, if set.
+    release: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
+    /// The next install fails without changing anything, as a failed root
+    /// sync would.
+    fail: Mutex<bool>,
+}
+
+impl Gated {
+    fn new(backend: FsBackend) -> Self {
+        Self {
+            backend,
+            reached: Arc::new(tokio::sync::Notify::new()),
+            release: Mutex::new(None),
+            fail: Mutex::new(false),
+        }
+    }
+}
+
+impl BackendBinding for Gated {
+    async fn instance_id(&self) -> Result<Option<BackendId>, StorageError> {
+        self.backend.instance_id().await
+    }
+
+    async fn binding_intent(&self) -> Result<Option<BackendId>, StorageError> {
+        self.backend.binding_intent().await
+    }
+
+    async fn write_binding_intent(&self, id: BackendId) -> Result<(), StorageError> {
+        self.backend.write_binding_intent(id).await
+    }
+
+    async fn install_instance_id(&self, id: BackendId) -> Result<(), StorageError> {
+        self.reached.notify_one();
+        let release = self.release.lock().unwrap().take();
+        if let Some(release) = release {
+            release.await.unwrap();
+        }
+        if std::mem::take(&mut *self.fail.lock().unwrap()) {
+            return Err(StorageError::Task);
+        }
+        self.backend.install_instance_id(id).await
+    }
+
+    async fn inventory(&self) -> Result<Inventory, StorageError> {
+        self.backend.inventory().await
+    }
+
+    async fn published_len(&self, generation: GenerationId) -> Result<Option<u64>, StorageError> {
+        self.backend.published_len(generation).await
     }
 }
 
@@ -279,9 +368,16 @@ async fn a_directory_keeps_its_instance_id() {
     assert_eq!(backend.instance_id().await.unwrap(), None);
     let created = backend.create_instance_id().await.unwrap();
     assert_eq!(backend.instance_id().await.unwrap(), Some(created));
-    // It is never replaced, and no temporary file stays.
+    // It is never replaced, and no intent or temporary file stays.
     assert!(backend.create_instance_id().await.is_err());
     assert!(backend.write_instance_id(id(5)).await.is_err());
+    assert!(backend.write_binding_intent(id(5)).await.is_err());
+    let mut names: Vec<String> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["instance", "objects", "staging"]);
     drop(backend);
     let backend = FsBackend::open(dir.path()).await.unwrap();
     assert_eq!(backend.instance_id().await.unwrap(), Some(created));
@@ -528,7 +624,7 @@ async fn legacy_objects_stay_unattributed(pool: PgPool) {
 async fn a_binding_interrupted_before_the_directory_write_resumes(pool: PgPool) {
     let store = migrated(&pool).await;
     let dir = FakeDir::default();
-    dir.fail_next_write(false);
+    dir.fail_next_install(false);
     assert!(claim(store.clone(), &dir).await.is_err());
     let (intended, state, adopted) = owner(&pool).await.unwrap();
     assert_eq!((state.as_str(), adopted), ("binding", false));
@@ -546,7 +642,7 @@ async fn a_binding_interrupted_before_the_directory_write_resumes(pool: PgPool) 
         Err(StorageError::StateMismatch(_))
     ));
     let filled = FakeDir::default();
-    filled.inventory.lock().unwrap().published = vec![GenerationId::random().unwrap()];
+    filled.publish(GenerationId::random().unwrap(), 500);
     assert!(matches!(
         claim(store.clone(), &filled).await,
         Err(StorageError::StateMismatch(_))
@@ -567,7 +663,7 @@ async fn a_binding_interrupted_before_the_directory_write_resumes(pool: PgPool) 
 async fn a_binding_interrupted_after_the_directory_write_resumes(pool: PgPool) {
     let store = migrated(&pool).await;
     let dir = FakeDir::default();
-    dir.fail_next_write(true);
+    dir.fail_next_install(true);
     assert!(claim(store.clone(), &dir).await.is_err());
     let (intended, state, _) = owner(&pool).await.unwrap();
     assert_eq!(state, "binding");
@@ -588,14 +684,14 @@ async fn an_interrupted_adoption_validates_again(pool: PgPool) {
     legacy_object(&pool, &object(1, 500), generation).await;
     let store = migrated(&pool).await;
     let dir = FakeDir::default();
-    dir.inventory.lock().unwrap().published = vec![generation];
-    dir.fail_next_write(false);
+    dir.publish(generation, 500);
+    dir.fail_next_install(false);
     assert!(adopt(store.clone(), &dir).await.is_err());
     assert_eq!(owner(&pool).await.unwrap().1, "binding");
     assert!(owner(&pool).await.unwrap().2);
 
     // The file went missing in between: the resumed adoption refuses.
-    dir.inventory.lock().unwrap().published.clear();
+    dir.published.lock().unwrap().clear();
     assert!(matches!(
         claim(store.clone(), &dir).await,
         Err(StorageError::AdoptionRefused {
@@ -603,8 +699,195 @@ async fn an_interrupted_adoption_validates_again(pool: PgPool) {
             unnamed: 0
         })
     ));
-    dir.inventory.lock().unwrap().published = vec![generation];
+    // A file of another length is no usable copy either.
+    dir.publish(generation, 499);
+    assert!(matches!(
+        claim(store.clone(), &dir).await,
+        Err(StorageError::AdoptionRefused {
+            missing: 1,
+            unnamed: 0
+        })
+    ));
+    dir.publish(generation, 500);
     let (_, held) = claim(store, &dir).await.unwrap();
     assert_eq!(owner(&pool).await.unwrap().1, "bound");
+    held.release().await;
+}
+
+/// Adoption checks what each attached generation's name holds, without
+/// following a link: a symbolic link, a directory or a file of another
+/// length than the recorded size is no usable copy, and adoption refuses
+/// it. Once each name holds a regular file of the recorded size, adoption
+/// binds.
+#[sqlx::test(migrations = false)]
+async fn adoption_refuses_links_directories_and_files_of_another_length(pool: PgPool) {
+    main_schema(&pool).await;
+    let generations: Vec<GenerationId> = (0..3).map(|_| GenerationId::random().unwrap()).collect();
+    let mut contents = Vec::new();
+    for (i, generation) in generations.iter().enumerate() {
+        let bytes = object(u8::try_from(i).unwrap() + 1, 500);
+        legacy_object(&pool, &bytes, *generation).await;
+        contents.push(bytes);
+    }
+    let store = migrated(&pool).await;
+    let dir = TempDir::new();
+    let backend = FsBackend::open(dir.path()).await.unwrap();
+    let objects = dir.path().join("objects");
+    let elsewhere = dir.path().join("elsewhere");
+    std::fs::write(&elsewhere, &contents[0]).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, objects.join(generations[0].to_text())).unwrap();
+    std::fs::create_dir(objects.join(generations[1].to_text())).unwrap();
+    std::fs::write(objects.join(generations[2].to_text()), &contents[2][..499]).unwrap();
+
+    assert!(matches!(
+        adopt(store.clone(), &backend).await,
+        Err(StorageError::AdoptionRefused {
+            missing: 3,
+            unnamed: 0
+        })
+    ));
+    assert_eq!(owner(&pool).await, None);
+    assert_eq!(backend.instance_id().await.unwrap(), None);
+
+    std::fs::remove_file(objects.join(generations[0].to_text())).unwrap();
+    std::fs::remove_dir(objects.join(generations[1].to_text())).unwrap();
+    for (generation, bytes) in generations.iter().zip(&contents) {
+        std::fs::write(objects.join(generation.to_text()), bytes).unwrap();
+    }
+    let (_, held) = adopt(store, &backend).await.unwrap();
+    let bound = backend.instance_id().await.unwrap().unwrap();
+    assert_eq!(owner(&pool).await, Some((bound, "bound".to_owned(), true)));
+    held.release().await;
+}
+
+/// A binding whose claim session ends after the owner row committed and
+/// before the directory got its instance id: a claim with another empty
+/// directory finds no intent for the row's id there and is refused, even
+/// while the first process still finishes its own directory write. Only
+/// the directory that holds the intent finishes the binding, so two
+/// directories never get the same instance id.
+#[sqlx::test(migrations = false)]
+async fn an_interrupted_binding_resumes_only_in_its_own_directory(pool: PgPool) {
+    let store = migrated(&pool).await;
+    let (root_a, root_b) = (TempDir::new(), TempDir::new());
+    let a = Arc::new(Gated::new(FsBackend::open(root_a.path()).await.unwrap()));
+    let (go, release) = tokio::sync::oneshot::channel();
+    *a.release.lock().unwrap() = Some(release);
+    let claiming = tokio::spawn({
+        let (a, store) = (Arc::clone(&a), store.clone());
+        async move { claim(store, &*a).await.map(|_| ()) }
+    });
+    tokio::time::timeout(WAIT_LIMIT, a.reached.notified())
+        .await
+        .unwrap();
+    let (intended, state, _) = owner(&pool).await.unwrap();
+    assert_eq!(state, "binding");
+    assert_eq!(a.backend.binding_intent().await.unwrap(), Some(intended));
+    assert_eq!(a.backend.instance_id().await.unwrap(), None);
+
+    // The first process loses its claim session.
+    let ended: i64 = sqlx::query_scalar(TERMINATE_CLAIM)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(ended, 1);
+    let b = FsBackend::open(root_b.path()).await.unwrap();
+    let deadline = std::time::Instant::now() + WAIT_LIMIT;
+    let refused = loop {
+        match claim(store.clone(), &b).await {
+            Err(StorageError::StateClaimed) if std::time::Instant::now() < deadline => {
+                tokio::task::yield_now().await;
+            }
+            other => break other,
+        }
+    };
+    assert!(matches!(refused, Err(StorageError::StateMismatch(_))));
+    assert_eq!(b.instance_id().await.unwrap(), None);
+    assert_eq!(b.binding_intent().await.unwrap(), None);
+
+    // The first process finishes its directory write; its row update
+    // fails with its session.
+    go.send(()).unwrap();
+    assert!(
+        tokio::time::timeout(WAIT_LIMIT, claiming)
+            .await
+            .unwrap()
+            .unwrap()
+            .is_err()
+    );
+    assert_eq!(a.backend.instance_id().await.unwrap(), Some(intended));
+    assert_eq!(owner(&pool).await.unwrap().1, "binding");
+
+    assert!(matches!(
+        claim(store.clone(), &b).await,
+        Err(StorageError::StateMismatch(_))
+    ));
+    let (resumed, held) = claim(store.clone(), &*a).await.unwrap();
+    assert_eq!(
+        owner(&pool).await,
+        Some((intended, "bound".to_owned(), false))
+    );
+    resumed.clock(&clock()).await.unwrap();
+    held.release().await;
+    assert!(matches!(
+        claim(store, &b).await,
+        Err(StorageError::StateMismatch(_))
+    ));
+    assert_eq!(b.instance_id().await.unwrap(), None);
+}
+
+/// A process that stopped after linking the instance id and before the
+/// root sync leaves an instance id that may not be durable. The next claim
+/// syncs the root before it sets the owner row to bound: if the sync
+/// fails, the row stays in state binding.
+#[sqlx::test(migrations = false)]
+async fn a_visible_instance_id_is_synced_before_the_binding_is_bound(pool: PgPool) {
+    let store = migrated(&pool).await;
+    let root = TempDir::new();
+    let gated = Gated::new(FsBackend::open(root.path()).await.unwrap());
+    *gated.fail.lock().unwrap() = true;
+    assert!(claim(store.clone(), &gated).await.is_err());
+    let (intended, state, _) = owner(&pool).await.unwrap();
+    assert_eq!(state, "binding");
+    assert_eq!(
+        gated.backend.binding_intent().await.unwrap(),
+        Some(intended)
+    );
+
+    // What the link leaves before the sync: both names of the intent.
+    std::fs::hard_link(
+        root.path().join("instance.binding"),
+        root.path().join("instance"),
+    )
+    .unwrap();
+    assert_eq!(gated.backend.instance_id().await.unwrap(), Some(intended));
+
+    *gated.fail.lock().unwrap() = true;
+    assert!(claim(store.clone(), &gated).await.is_err());
+    assert_eq!(owner(&pool).await.unwrap().1, "binding");
+
+    let (_, held) = claim(store, &gated).await.unwrap();
+    assert_eq!(
+        owner(&pool).await,
+        Some((intended, "bound".to_owned(), false))
+    );
+    assert_eq!(gated.backend.binding_intent().await.unwrap(), None);
+    held.release().await;
+}
+
+/// An intent that an attempt left before its owner row committed, or that
+/// another database recorded, is replaced by a new binding: the new
+/// binding picks a fresh id, so the earlier intent can never finish.
+#[sqlx::test(migrations = false)]
+async fn a_new_binding_replaces_a_stale_intent(pool: PgPool) {
+    let store = migrated(&pool).await;
+    let root = TempDir::new();
+    let backend = FsBackend::open(root.path()).await.unwrap();
+    backend.write_binding_intent(id(7)).await.unwrap();
+    let (_, held) = claim(store, &backend).await.unwrap();
+    let bound = backend.instance_id().await.unwrap().unwrap();
+    assert_ne!(bound, id(7));
+    assert_eq!(owner(&pool).await, Some((bound, "bound".to_owned(), false)));
+    assert_eq!(backend.binding_intent().await.unwrap(), None);
     held.release().await;
 }

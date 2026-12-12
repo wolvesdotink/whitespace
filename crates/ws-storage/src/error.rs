@@ -143,11 +143,13 @@ pub enum StorageError {
     /// do not belong together, see
     /// [`ClaimMode::Adopt`](crate::ClaimMode::Adopt). Nothing was bound.
     #[error(
-        "adoption refused: {missing} attached generations have no file in the backend \
-         directory, and {unnamed} files of the directory are named by no record"
+        "adoption refused: {missing} attached generations have no regular file of the \
+         recorded size in the backend directory, and {unnamed} files of the directory are \
+         named by no record"
     )]
     AdoptionRefused {
-        /// Attached generations without a file.
+        /// Attached generations without a published regular file of the
+        /// recorded size: missing, a link, a directory, or another length.
         missing: usize,
         /// Published files that nothing in the state names.
         unnamed: usize,

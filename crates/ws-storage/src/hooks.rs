@@ -102,6 +102,9 @@ mod imp {
         /// Opening a download found the object served, and has not yet
         /// registered the download's end signal.
         DownloadServed,
+        /// Opening a download found the selected generation without its
+        /// bytes, and has not yet detached it.
+        DownloadMissing,
         /// After a deletion decision, before the cleanup of its generation.
         Decided,
         /// The deletion of a listed generation holds its fence and has not

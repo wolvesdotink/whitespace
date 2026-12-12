@@ -1,6 +1,8 @@
 //! Accepting leases, sections 10.4 and 10.5.
 
-use ws_protocol::{LeaseAcknowledgement, ObjectState, SignedLease, StructureType, UnixTime};
+use ws_protocol::{
+    ContentId, LeaseAcknowledgement, ObjectState, SignedLease, StructureType, UnixTime,
+};
 
 use super::Provider;
 use crate::hooks::hook;
@@ -55,14 +57,54 @@ where
     ) -> Result<LeaseAcknowledgement, ProviderError> {
         self.check_recovered()?;
         let envelope = lease_envelope.to_vec();
-        self.detached(move |p| async move { p.accept_lease_now(&envelope).await })
+        let outcome = self
+            .detached(move |p| async move { p.accept_lease_now(&envelope, false).await })
+            .await??;
+        match outcome {
+            Conditional::Applied(acknowledgement) => Ok(acknowledgement),
+            Conditional::NotApplied { .. } => Err(ProviderError::Storage(StorageError::Corrupt(
+                "an unconditional lease was not applied",
+            ))),
+        }
+    }
+
+    /// Accepts a lease only if every object it lists is present, for a
+    /// hub in the same process. This is not an operation of the protocol
+    /// or of the HTTP binding: the hosted hub uses it at registration, so
+    /// that a registration refused for a missing object leaves no hold.
+    ///
+    /// It runs the steps of [`accept_lease`](Self::accept_lease), with one
+    /// more check in the atomic step, before anything changes: each object
+    /// must be attached, live and not delisted, and the backend must have
+    /// its bytes. If one is not, the step changes nothing but the stored
+    /// clock reading, detaches any generation whose bytes are missing, and
+    /// returns [`Conditional::NotApplied`] with the absent content ids.
+    /// Otherwise the lease is applied as `accept_lease` applies it and its
+    /// acknowledgement reports every object present.
+    ///
+    /// No provider step can detach an object while the atomic step holds
+    /// its lock, so the decision holds against every other step of the
+    /// provider. A file that disappears outside the provider after the
+    /// check is found missing by the next lease or download.
+    ///
+    /// # Errors
+    ///
+    /// As [`accept_lease`](Self::accept_lease).
+    pub async fn accept_lease_if_present(
+        &self,
+        lease_envelope: &[u8],
+    ) -> Result<Conditional, ProviderError> {
+        self.check_recovered()?;
+        let envelope = lease_envelope.to_vec();
+        self.detached(move |p| async move { p.accept_lease_now(&envelope, true).await })
             .await?
     }
 
     async fn accept_lease_now(
         &self,
         lease_envelope: &[u8],
-    ) -> Result<LeaseAcknowledgement, ProviderError> {
+        require_present: bool,
+    ) -> Result<Conditional, ProviderError> {
         let signed = SignedLease::from_bytes(lease_envelope)?;
         let clock = self.provider_clock().await?;
         let signer = signed.signer_key_id();
@@ -83,11 +125,13 @@ where
             issued_at: contents.issued_at(),
             retain_until,
             limits: &limits,
+            require_present,
         };
+        let missing = self.missing_check();
         let outcome = self
             .inner
             .state
-            .accept_lease(&request, &eligible, &self.inner.clock)
+            .accept_lease(&request, &eligible, &*missing, &self.inner.clock)
             .await?;
         match outcome {
             LeaseOutcome::Accepted {
@@ -119,11 +163,35 @@ where
                         Err(error) => return Err(error.into()),
                     }
                 }
-                Ok(LeaseAcknowledgement::new(&lease, states)?)
+                Ok(Conditional::Applied(LeaseAcknowledgement::new(
+                    &lease, states,
+                )?))
+            }
+            LeaseOutcome::NotAllPresent { absent, missing } => {
+                for (i, generation) in missing {
+                    self.reconcile_missing(contents.objects()[i], generation)
+                        .await?;
+                }
+                Ok(Conditional::NotApplied {
+                    absent: absent.iter().map(|&i| contents.objects()[i]).collect(),
+                })
             }
             LeaseOutcome::Limited => Err(Refusal::StorageFull.into()),
             LeaseOutcome::Expired => Err(ws_protocol::Error::Expired.into()),
             LeaseOutcome::KeyRetired => Err(ws_protocol::Error::WrongSigner.into()),
         }
     }
+}
+
+/// What [`Provider::accept_lease_if_present`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Conditional {
+    /// Every object was present, and the lease is applied. The
+    /// acknowledgement reports every object present.
+    Applied(LeaseAcknowledgement),
+    /// These objects are absent, and nothing was applied.
+    NotApplied {
+        /// The absent content ids, in the lease's order.
+        absent: Vec<ContentId>,
+    },
 }

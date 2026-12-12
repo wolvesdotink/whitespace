@@ -228,7 +228,10 @@ where
         let outcome = if verified {
             self.reconcile_attached(staged.content_id, staged.generation)
                 .await?;
-            state.make_servable(staged, &self.inner.clock).await?
+            let limits = self.inner.options.uploads.limits();
+            state
+                .make_servable(staged, &limits, &self.inner.clock)
+                .await?
         } else {
             state.discard_generation(staged).await?
         };

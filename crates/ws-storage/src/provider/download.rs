@@ -136,8 +136,10 @@ where
     ///
     /// The provider serves only the generation attached to the content id,
     /// never a staged one, and only while the object is live by the
-    /// provider clock and not delisted. A client verifies the bytes it
-    /// gets by section 5.3; the provider does not vouch for them.
+    /// provider clock and not delisted. It checks that the backend has the
+    /// generation's file before it returns: one without it is detached and
+    /// not served. A client verifies the bytes it gets by section 5.3; the
+    /// provider does not vouch for them.
     ///
     /// # Errors
     ///
@@ -197,7 +199,10 @@ where
         // Read before the serving check, so that the registration below
         // learns of every detach after that check began.
         let epoch = self.inner.downloads.epoch();
-        let served = self.serving(content_id).await?.ok_or(Refusal::NotFound)?;
+        let served = self
+            .serving_with_bytes(content_id)
+            .await?
+            .ok_or(Refusal::NotFound)?;
         let range = resolve(served.size).ok_or(Refusal::RangeNotSatisfiable)?;
         hook!(self.inner.hooks, DownloadServed);
         let (signal, missed) = self.inner.downloads.register(served.generation, epoch);
@@ -219,6 +224,40 @@ where
             next: range.start,
             end: range.end,
         })
+    }
+
+    /// The serving step, and then a check that the backend has a regular
+    /// file for the generation it selected, before anything is sent: a
+    /// transport answers `HEAD`, a conditional request and the start of a
+    /// `GET` from what this returns. A generation without its bytes is
+    /// detached under its fence, as a lease does, and the serving step
+    /// runs once more, since a replacement upload may have attached new
+    /// bytes in between. If the generation it selects then has no bytes
+    /// either, the object is not served.
+    async fn serving_with_bytes(
+        &self,
+        content_id: ContentId,
+    ) -> Result<Option<Served>, ProviderError> {
+        for attempt in 0..2 {
+            let Some(served) = self.serving(content_id).await? else {
+                return Ok(None);
+            };
+            match self.inner.backend.size(served.generation).await {
+                Ok(_) => return Ok(Some(served)),
+                Err(StorageError::MissingGeneration(_)) => {}
+                Err(error) => return Err(error.into()),
+            }
+            hook!(self.inner.hooks, DownloadMissing);
+            let generation = served.generation;
+            self.detached(
+                move |p| async move { p.reconcile_missing(content_id, generation).await },
+            )
+            .await??;
+            if attempt > 0 {
+                break;
+            }
+        }
+        Ok(None)
     }
 
     /// The serving step of section 11, in a task of its own: a refusal

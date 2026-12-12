@@ -159,8 +159,8 @@ pub use ids::{BackendId, GenerationId, UploadId};
 pub use keys::{Cutoffs, DuplicateHubKey, HubGrantKey, HubKeys, KeySource};
 pub use policy::{AccountLimits, AccountUsage, ProviderOptions, UploadPolicy, WatchTimings};
 pub use provider::{
-    ByteRange, CHUNK_LEN, DelistApplied, DelistStatus, Download, Provider, RangeRequest,
-    RecoveryReport, SweepReport, Upload, UploadReceipt,
+    ByteRange, CHUNK_LEN, Conditional, DelistApplied, DelistStatus, Download, Provider,
+    RangeRequest, RecoveryReport, SweepReport, Upload, UploadReceipt,
 };
 #[cfg(all(test, unix))]
 mod tests;

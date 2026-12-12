@@ -21,6 +21,7 @@ use ws_protocol::{ContentId, GrantId, KeyId, ProviderId, StructureType, UnixTime
 
 pub use delist::{DelistApplied, DelistStatus};
 pub use download::{ByteRange, Download, RangeRequest};
+pub use lease::Conditional;
 pub use recovery::RecoveryReport;
 pub use sweep::SweepReport;
 pub use upload::{Upload, UploadReceipt};
@@ -427,6 +428,26 @@ where
             .await?)
     }
 
+    /// The size that a live hold of `account` on `content_id` charges, or
+    /// `None`. An upload of an object the account's hold charges already
+    /// adds no bytes, so a check before a grant can leave it out, as the
+    /// reservation does. A hint: the reservation decides.
+    ///
+    /// # Errors
+    ///
+    /// [`ProviderError::Storage`] if storage fails.
+    pub async fn charged_size(
+        &self,
+        account: ws_protocol::AccountId,
+        content_id: ContentId,
+    ) -> Result<Option<u64>, ProviderError> {
+        Ok(self
+            .inner
+            .state
+            .charged_size(account, content_id, &self.inner.clock)
+            .await?)
+    }
+
     fn check_recovered(&self) -> Result<(), ProviderError> {
         if self.inner.recovered.load(Ordering::Acquire) {
             Ok(())
@@ -547,13 +568,11 @@ where
     /// under the content id lock and the generation's fence. Returns
     /// whether it detached. The open downloads of the generation hear of
     /// the end at once.
-    pub(crate) async fn reconcile_missing(
-        &self,
-        content_id: ContentId,
-        generation: GenerationId,
-    ) -> Result<bool, StorageError> {
+    /// Asks the backend whether the published bytes of a generation are
+    /// missing: no regular file under its final name.
+    pub(crate) fn missing_check(&self) -> Box<MissingCheck> {
         let provider = self.clone();
-        let missing: Box<MissingCheck> = Box::new(move |generation| {
+        Box::new(move |generation| {
             let provider = provider.clone();
             Box::pin(async move {
                 match provider.inner.backend.size(generation).await {
@@ -562,7 +581,15 @@ where
                     Err(error) => Err(error),
                 }
             })
-        });
+        })
+    }
+
+    pub(crate) async fn reconcile_missing(
+        &self,
+        content_id: ContentId,
+        generation: GenerationId,
+    ) -> Result<bool, StorageError> {
+        let missing = self.missing_check();
         let outcome = self
             .inner
             .state
