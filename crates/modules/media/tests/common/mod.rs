@@ -353,6 +353,8 @@ pub struct FakeState {
     pub unavailable: bool,
     /// How many objects the hub fetched.
     pub fetches: u32,
+    /// Manifests whose leases it fails to accept, as a storage failure.
+    pub failing: Vec<ContentId>,
 }
 
 /// The stand-in hosted provider. It verifies each lease with the hub grant
@@ -462,6 +464,9 @@ impl HostedStorage for FakeStorage {
                 return Err(StorageFailure::Unavailable);
             }
             let lease = verified.contents();
+            if state.failing.contains(&lease.reference()) {
+                return Err(StorageFailure::Failed("a failing lease".to_owned()));
+            }
             let until = lease.retain_until().map_or(u64::MAX, UnixTime::as_secs);
             let mut states = Vec::new();
             for id in lease.objects() {
@@ -852,10 +857,72 @@ impl Site {
         self.register_as(creator.account, envelope).await
     }
 
-    /// `GET /media/manifests/{manifest_id}`.
+    /// `GET /media/manifests/{manifest_id}`, signed as the account the
+    /// hub recorded for the manifest, its creator, or as account 0 for a
+    /// manifest id the hub has no row for.
     pub async fn read(&self, manifest_id: &str) -> Reply {
-        self.call("GET", &format!("/media/manifests/{manifest_id}"), None)
+        let key = ContentId::from_text(manifest_id)
+            .map(|id| id.to_bytes().to_vec())
+            .unwrap_or_default();
+        let creator: Option<Vec<u8>> =
+            sqlx::query_scalar("SELECT account FROM media.manifests WHERE manifest_id = $1")
+                .bind(key)
+                .fetch_optional(&self.pool)
+                .await
+                .unwrap_or_else(|err| panic!("{err}"));
+        let caller = creator.map_or_else(
+            || account(0),
+            |bytes| AccountId::from_bytes(bytes.try_into().unwrap_or([0; 16])),
+        );
+        self.read_as(Some(caller), manifest_id).await
+    }
+
+    /// `GET /media/manifests/{manifest_id}`, signed as `caller` if it is
+    /// given.
+    pub async fn read_as(&self, caller: Option<AccountId>, manifest_id: &str) -> Reply {
+        self.call("GET", &format!("/media/manifests/{manifest_id}"), caller)
             .await
+    }
+
+    /// Moves the system time to `at`, also back, without storing anything
+    /// in the hub clock: a system clock that someone set back.
+    pub async fn set_system_time(&self, at: u64) {
+        sqlx::query("UPDATE test_directory.system_time SET value = $1")
+            .bind(db(at))
+            .execute(&self.pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        self.storage.set_clock(at);
+    }
+
+    /// The stored renewal schedule of `manifest_id`: next attempt and
+    /// failures.
+    pub async fn schedule(&self, manifest_id: &str) -> Option<(u64, u32)> {
+        let id = ContentId::from_text(manifest_id).unwrap_or_else(|err| panic!("{err}"));
+        let row: Option<(i64, i32)> = sqlx::query_as(
+            "SELECT next_attempt_at, failures FROM media.leases WHERE manifest_id = $1",
+        )
+        .bind(&id.to_bytes()[..])
+        .fetch_optional(&self.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+        row.map(|(at, failures)| (at.unsigned_abs(), failures.unsigned_abs()))
+    }
+
+    /// The content ids of `manifest_id` the hub marks lost, in order.
+    pub async fn lost(&self, manifest_id: &str) -> Vec<ContentId> {
+        let id = ContentId::from_text(manifest_id).unwrap_or_else(|err| panic!("{err}"));
+        let rows: Vec<Vec<u8>> = sqlx::query_scalar(
+            "SELECT content_id FROM media.manifest_objects
+             WHERE manifest_id = $1 AND lost_at IS NOT NULL ORDER BY position",
+        )
+        .bind(&id.to_bytes()[..])
+        .fetch_all(&self.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+        rows.iter()
+            .map(|bytes| ContentId::from_bytes(bytes).unwrap_or_else(|err| panic!("{err}")))
+            .collect()
     }
 
     /// `DELETE /media/manifests/{manifest_id}` as `caller`.

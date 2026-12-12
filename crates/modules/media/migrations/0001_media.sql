@@ -5,8 +5,12 @@
 -- identity module, the clock that also dates revocations.
 
 -- Every upload grant the hub signed (section 10.2 of
--- docs/protocol/storage.md). The grant id comes from a secure random
--- source, so the primary key only guards against a broken one.
+-- docs/protocol/storage.md), kept while it may still be used. The grant
+-- id comes from a secure random source, so the primary key only guards
+-- against a broken one. The renewal loop removes a row once the grant has
+-- expired by the hub clock, with the clock skew, so the table holds at
+-- most the grants still in their validity window, and an account may have
+-- only a bounded number of those at once.
 CREATE TABLE grants (
     grant_id bytea PRIMARY KEY CHECK (octet_length(grant_id) = 16),
     account bytea NOT NULL CHECK (octet_length(account) = 16),
@@ -18,7 +22,8 @@ CREATE TABLE grants (
     issued_at bigint NOT NULL CHECK (issued_at >= 0),
     expires_at bigint NOT NULL CHECK (expires_at > issued_at)
 );
-CREATE INDEX grants_by_account ON grants (account, issued_at);
+CREATE INDEX grants_by_account ON grants (account, expires_at);
+CREATE INDEX grants_by_expiry ON grants (expires_at);
 
 -- Objects the hub fetched from the hosted provider and verified against
 -- their content id and size: steps 1 and 2 of the publish gate of section
@@ -65,6 +70,10 @@ CREATE TABLE manifest_objects (
     size bigint NOT NULL CHECK (size > 0),
     media_type integer NOT NULL CHECK (media_type > 0 AND media_type <= 65535),
     role smallint NOT NULL CHECK (role > 0 AND role <= 255),
+    -- When a renewal's acknowledgement first reported the object absent,
+    -- by the hub clock, or NULL while the provider reports it present.
+    -- The hub names no location for a lost object.
+    lost_at bigint CHECK (lost_at >= 0),
     PRIMARY KEY (manifest_id, position)
 );
 CREATE INDEX manifest_objects_by_content ON manifest_objects (content_id);
@@ -81,6 +90,14 @@ CREATE TABLE leases (
     issued_at bigint NOT NULL CHECK (issued_at >= 0),
     retain_until bigint NOT NULL CHECK (retain_until > issued_at),
     renew boolean NOT NULL,
-    envelope bytea NOT NULL
+    envelope bytea NOT NULL,
+    -- When the renewal loop next tries to renew the lease, by the hub
+    -- clock. After a renewal with every object present it lies the
+    -- scheduling margin before half the term remains; after a failed or
+    -- incomplete attempt it lies a backoff after that attempt, apart from
+    -- retain_until, so failing leases never hold back the others.
+    next_attempt_at bigint NOT NULL CHECK (next_attempt_at >= 0),
+    -- Failed or incomplete attempts since the last complete renewal.
+    failures integer NOT NULL DEFAULT 0 CHECK (failures >= 0)
 );
-CREATE INDEX leases_due ON leases (retain_until, manifest_id) WHERE renew;
+CREATE INDEX leases_due ON leases (next_attempt_at, manifest_id) WHERE renew;

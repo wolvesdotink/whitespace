@@ -31,15 +31,37 @@ use crate::hosted::SKEW;
 ///    has passed, or its created at lies 300 seconds or more before `now`
 ///    (the age of a story, section 8): `expired`.
 ///
-/// A retry passes the recorded receipt time as `received_at`. A new
-/// manifest passes the receipt time it is about to record, which is also
-/// `now`.
+/// A new manifest passes the receipt time it is about to record, which is
+/// also `now`. A retry of a known manifest uses [`verify_known`] instead,
+/// which runs checks 1 to 4 only.
 pub(crate) fn verify(
     signed: &SignedManifest,
     standing: Option<&DeviceKeyRecord>,
     caller: &AccountId,
     received_at: UnixTime,
     now: UnixTime,
+) -> Result<Manifest, Failure> {
+    let manifest = verify_known(signed, standing, caller, received_at)?;
+    if manifest.created_at() > now.saturating_add(SKEW) {
+        return Err(Failure::protocol(Error::NotYetValid));
+    }
+    manifest.check_not_expired(now).map_err(Failure::protocol)?;
+    manifest.check_publishable(now).map_err(Failure::protocol)?;
+    Ok(manifest)
+}
+
+/// Checks 1 to 4 of [`verify`], for a manifest the hub accepted at
+/// `received_at`: the signing key's standing at the receipt time, the
+/// envelope and payload, and the accounts. A retry of a known manifest
+/// runs these against the recorded acceptance, and no time check: the
+/// time checks decided once, when the hub accepted it, and a retry after
+/// the age of a story has passed still gets the original receipt or
+/// `manifest_deleted`.
+pub(crate) fn verify_known(
+    signed: &SignedManifest,
+    standing: Option<&DeviceKeyRecord>,
+    caller: &AccountId,
+    received_at: UnixTime,
 ) -> Result<Manifest, Failure> {
     let Some(record) = standing else {
         return Err(Failure::protocol(Error::WrongSigner));
@@ -53,7 +75,7 @@ pub(crate) fn verify(
     let key = VerifyingKey::from_bytes(&record.key)
         .map_err(|_| Failure::Internal("a recorded device key does not parse"))?;
     // The end of time as the current time turns the protocol's own time
-    // check off: it runs below, after the account checks.
+    // check off: the caller runs the time checks it needs.
     let retained = signed
         .verify_retained(&key, UnixTime::NEVER)
         .map_err(Failure::protocol)?;
@@ -67,11 +89,6 @@ pub(crate) fn verify(
             "The manifest names another account than the request acts for.",
         ));
     }
-    if manifest.created_at() > now.saturating_add(SKEW) {
-        return Err(Failure::protocol(Error::NotYetValid));
-    }
-    manifest.check_not_expired(now).map_err(Failure::protocol)?;
-    manifest.check_publishable(now).map_err(Failure::protocol)?;
     Ok(manifest)
 }
 

@@ -169,21 +169,119 @@ async fn the_upload_limit_holds_at_its_boundary(pool: PgPool) {
     }
 }
 
+/// With hosted storage off, every route answers `hosted_storage_off` for
+/// a request that is otherwise valid, also for a manifest the hub
+/// registered while hosted storage was on.
 #[sqlx::test(migrations = false)]
-async fn a_hub_without_hosted_storage_refuses_grants_and_registrations(pool: PgPool) {
-    let site = Site::without_storage(pool).await;
-    let quill = site.creator(account(1), 1).await;
-    site.grant(account(1), ContentId::of(b"x"), 1, 1, 1)
+async fn a_hub_without_hosted_storage_refuses_all_four_routes(pool: PgPool) {
+    let on = Site::start(pool.clone()).await;
+    let quill = on.creator(account(1), 1).await;
+    let bytes = object(1, 10);
+    on.storage.put(&bytes);
+    let envelope = quill.manifest(&[&bytes]);
+    let id = manifest_id(&envelope);
+    on.register(&quill, &envelope)
+        .await
+        .assert_status(StatusCode::CREATED);
+    on.read(&id).await.assert_status(StatusCode::OK);
+
+    let off = Site::without_storage(pool).await;
+    off.grant(account(1), ContentId::of(&bytes), 10, 1, 1)
         .await
         .assert_refused(StatusCode::SERVICE_UNAVAILABLE, "hosted_storage_off");
-    let envelope = quill.manifest(&[b"x"]);
+    off.register(&quill, &envelope)
+        .await
+        .assert_refused(StatusCode::SERVICE_UNAVAILABLE, "hosted_storage_off");
+    off.read(&id)
+        .await
+        .assert_refused(StatusCode::SERVICE_UNAVAILABLE, "hosted_storage_off");
+    off.delete(quill.account, &id)
+        .await
+        .assert_refused(StatusCode::SERVICE_UNAVAILABLE, "hosted_storage_off");
+    // The manifest is untouched, and the renewal renews nothing.
+    assert_eq!(off.lease(&id).await.map(|lease| lease.2), Some(true));
+    assert_eq!(off.renew().await, ws_media::RenewReport::default());
+    on.read(&id).await.assert_status(StatusCode::OK);
+}
+
+/// The hub scans nothing yet, so a registered manifest has not passed the
+/// whole publish gate. Nobody but its creator can learn its envelope, its
+/// objects or where they are.
+#[sqlx::test(migrations = false)]
+async fn an_unscanned_registration_stays_private_to_its_creator(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let quill = site.creator(account(1), 1).await;
+    let wren = site.creator(account(2), 2).await;
+    let bytes = object(1, 10);
+    site.storage.put(&bytes);
+    let envelope = quill.manifest(&[&bytes]);
+    let id = manifest_id(&envelope);
     site.register(&quill, &envelope)
         .await
-        .assert_refused(StatusCode::SERVICE_UNAVAILABLE, "hosted_storage_off");
-    site.read(&manifest_id(&envelope))
+        .assert_status(StatusCode::CREATED);
+
+    let secrets = [
+        b64(&envelope),
+        BASE_URL.to_owned(),
+        ContentId::of(&bytes).to_text(),
+        id_of(quill.account),
+    ];
+    let reveals = |reply: &Reply| {
+        let text = format!("{:?} {}", reply.headers, reply.body);
+        secrets.iter().any(|secret| text.contains(secret.as_str()))
+    };
+
+    // Anonymous: the signature is required.
+    let anonymous = site.read_as(None, &id).await;
+    anonymous.assert_refused(StatusCode::UNAUTHORIZED, "missing_signature");
+    assert!(!reveals(&anonymous), "{anonymous:?}");
+    // Another account: the answer of a manifest id the hub never accepted.
+    let other = site.read_as(Some(wren.account), &id).await;
+    other.assert_refused(StatusCode::NOT_FOUND, "manifest_not_found");
+    assert!(!reveals(&other), "{other:?}");
+    let unknown = site
+        .read_as(Some(wren.account), &ContentId::of(b"never").to_text())
+        .await;
+    assert_eq!(other.status, unknown.status);
+    assert_eq!(other.body, unknown.body);
+    // The creator sees it.
+    let own = site.read_as(Some(quill.account), &id).await;
+    own.assert_status(StatusCode::OK);
+    assert!(reveals(&own), "{own:?}");
+    assert_eq!(own.body["manifest"], b64(&envelope));
+}
+
+/// An account holds at most `MAX_OPEN_GRANTS` grants that have not
+/// expired, apart from the provider's upload limits. Once they expire,
+/// their rows are reclaimed and the account gets grants again.
+#[sqlx::test(migrations = false)]
+async fn grant_issuance_has_a_limit_of_its_own(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let limit = u8::try_from(ws_media::MAX_OPEN_GRANTS).unwrap_or(u8::MAX);
+    for seed in 0..limit {
+        site.grant(account(1), ContentId::of(&[seed]), 1, 1, 1)
+            .await
+            .assert_status(StatusCode::OK);
+    }
+    site.grant(account(1), ContentId::of(b"one more"), 1, 1, 1)
         .await
-        .assert_refused(StatusCode::NOT_FOUND, "manifest_not_found");
-    assert_eq!(site.renew().await, ws_media::RenewReport::default());
+        .assert_refused(StatusCode::TOO_MANY_REQUESTS, "rate_limited");
+    // Another account is not limited by these.
+    site.grant(account(2), ContentId::of(b"one more"), 1, 1, 1)
+        .await
+        .assert_status(StatusCode::OK);
+    // A grant counts until its validity ends: its expiry plus the skew.
+    let ends = START + grant_lifetime(1) + 300;
+    site.set_clock(ends - 1).await;
+    site.grant(account(1), ContentId::of(b"one more"), 1, 1, 1)
+        .await
+        .assert_refused(StatusCode::TOO_MANY_REQUESTS, "rate_limited");
+    site.set_clock(ends).await;
+    let report = site.renew().await;
+    assert_eq!(report.grants_reclaimed, u64::from(limit) + 1);
+    site.grant(account(1), ContentId::of(b"one more"), 1, 1, 1)
+        .await
+        .assert_status(StatusCode::OK);
 }
 
 #[sqlx::test(migrations = false)]
@@ -239,8 +337,8 @@ async fn a_registered_manifest_is_served_with_its_receipt_and_locations(pool: Pg
     assert_eq!(
         view["objects"],
         json!([
-            {"content_id": ContentId::of(&a).to_text(), "size": 4000, "media_type": 1, "role": 1, "locations": location},
-            {"content_id": ContentId::of(&b).to_text(), "size": 100, "media_type": 1, "role": 1, "locations": location},
+            {"content_id": ContentId::of(&a).to_text(), "size": 4000, "media_type": 1, "role": 1, "locations": location, "lost": false},
+            {"content_id": ContentId::of(&b).to_text(), "size": 100, "media_type": 1, "role": 1, "locations": location, "lost": false},
         ])
     );
 }
@@ -371,14 +469,72 @@ async fn a_story_is_served_until_exactly_its_expiry_time(pool: PgPool) {
     site.read(&id)
         .await
         .assert_refused(StatusCode::NOT_FOUND, "manifest_not_found");
-    site.set_clock(expires + 1).await;
+    // The read at the expiry time was the only operation to see that
+    // time. The system clock now goes back, with no write in between, and
+    // the story stays hidden, also after a restart.
+    site.set_system_time(expires - 600).await;
     site.read(&id)
         .await
         .assert_refused(StatusCode::NOT_FOUND, "manifest_not_found");
-    // A retry after the expiry time is refused.
-    site.register(&quill, &envelope)
+    assert_eq!(site.stored_clock().await, expires);
+    let restarted = Site::start(site.pool.clone()).await;
+    restarted
+        .read(&id)
         .await
-        .assert_refused(StatusCode::UNPROCESSABLE_ENTITY, "expired");
+        .assert_refused(StatusCode::NOT_FOUND, "manifest_not_found");
+    restarted.set_clock(expires + 1).await;
+    restarted
+        .read(&id)
+        .await
+        .assert_refused(StatusCode::NOT_FOUND, "manifest_not_found");
+    // A retry by the creator gets the original receipt, by the retry
+    // contract, and runs no gate.
+    let retry = restarted.register(&quill, &envelope).await;
+    assert_eq!(
+        retry.assert_status(StatusCode::OK),
+        &json!({"manifest_id": id, "received_at": START, "expires_at": expires})
+    );
+    assert_eq!(site.storage.leases_for(ContentId::of(&envelope)).len(), 1);
+}
+
+/// A retry of a known story after the age of a story has passed gets the
+/// original receipt, or `manifest_deleted` once its account deleted it.
+#[sqlx::test(migrations = false)]
+async fn a_story_retry_after_the_age_boundary_follows_the_retry_contract(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let quill = site.creator(account(1), 1).await;
+    let wren = site.creator(account(2), 2).await;
+    let bytes = object(1, 10);
+    site.storage.put(&bytes);
+    let created = START + 1000;
+    site.set_clock(created + 299).await;
+    let envelope = quill.manifest_with(&[Item::of(&bytes)], created, Some(created + 3600));
+    let id = manifest_id(&envelope);
+    let first = site.register(&quill, &envelope).await;
+    let receipt = first.assert_status(StatusCode::CREATED).clone();
+
+    for age in [300, 301] {
+        site.set_clock(created + age).await;
+        let retry = site.register(&quill, &envelope).await;
+        assert_eq!(
+            retry.assert_status(StatusCode::OK),
+            &receipt,
+            "at age {age}"
+        );
+    }
+    // Another account still gets its own refusal.
+    site.register_as(wren.account, &envelope)
+        .await
+        .assert_refused(StatusCode::FORBIDDEN, "wrong_account");
+    site.delete(quill.account, &id)
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    for age in [302, 4000] {
+        site.set_clock(created + age).await;
+        site.register(&quill, &envelope)
+            .await
+            .assert_refused(StatusCode::CONFLICT, "manifest_deleted");
+    }
     assert_eq!(site.storage.leases_for(ContentId::of(&envelope)).len(), 1);
 }
 
@@ -477,9 +633,21 @@ async fn a_deleted_manifest_is_gone_and_its_id_never_comes_back(pool: PgPool) {
     site.call("DELETE", "/media/manifests/zz", Some(quill.account))
         .await
         .assert_refused(StatusCode::BAD_REQUEST, "malformed");
-    site.call("GET", &format!("/media/manifests/{id}?a=b"), None)
-        .await
-        .assert_refused(StatusCode::BAD_REQUEST, "malformed");
+    site.call(
+        "GET",
+        &format!("/media/manifests/{id}?a=b"),
+        Some(quill.account),
+    )
+    .await
+    .assert_refused(StatusCode::BAD_REQUEST, "malformed");
+    site.call_with(
+        "GET",
+        &format!("/media/manifests/{id}"),
+        Some(quill.account),
+        b"x".to_vec(),
+    )
+    .await
+    .assert_refused(StatusCode::BAD_REQUEST, "malformed");
 }
 
 #[sqlx::test(migrations = false)]

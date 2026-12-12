@@ -1,12 +1,12 @@
 //! The HTTP routes of the media module, mounted under `/media`.
 //!
-//! Asking for a grant, registering a manifest and deleting one are signed
-//! and act for the account that signed. Reading a manifest is not signed:
-//! a manifest is public once a post names it, and an unsigned read carries
-//! no account or device.
+//! Every route is signed and acts for the account that signed. Reading a
+//! manifest answers only its creator: registrations remain private to the
+//! creator until every object passes the publish gate, including scanning,
+//! and the hub scans nothing yet.
 
 use axum::extract::rejection::PathRejection;
-use axum::extract::{DefaultBodyLimit, Path, RawQuery, State};
+use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::middleware::map_response;
 use axum::response::{IntoResponse, Response};
@@ -16,7 +16,6 @@ use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{AppState, KeyDirectory, Problem, SignedRequest};
-use ws_protocol::identity::CanonicalQuery;
 use ws_protocol::limits::MAX_ENVELOPE_LEN;
 use ws_protocol::{ContentId, SignedManifest};
 
@@ -144,9 +143,16 @@ pub struct ObjectView {
     /// Where to fetch the object. A viewer verifies the bytes against the
     /// content id and size, wherever they come from.
     pub locations: Vec<LocationView>,
+    /// Whether the hosted provider reported the object absent at the
+    /// latest renewal. A lost object has no location. Upload it again
+    /// under a new grant; the next renewal clears this once the provider
+    /// reports it present.
+    pub lost: bool,
 }
 
-/// A manifest the hub serves, with its receipt.
+/// A manifest of the caller, with its receipt. The JSON receipt is for
+/// creator workflow. A viewer must obtain a hub-signed or directory-signed
+/// receipt before checking the signer's standing.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct ManifestView {
     /// The manifest id, 66 lowercase hex digits.
@@ -156,7 +162,8 @@ pub struct ManifestView {
     /// The manifest envelope exactly as the hub accepted it, in base64url
     /// without padding.
     pub manifest: String,
-    /// When the hub received the manifest, by the hub clock.
+    /// When the hub received the manifest, by the hub clock. No signature
+    /// binds it, so it is for the creator's workflow only.
     pub received_at: u64,
     /// The story's expiry time by the creator's clock, or null.
     pub expires_at: Option<u64>,
@@ -473,34 +480,63 @@ async fn put_manifest(
     })
 }
 
-/// Read a media manifest.
+/// Read a media manifest of the caller.
 ///
 /// The exact manifest envelope, when the hub received it, and where its
-/// objects are. The hub serves a manifest while it is not deleted, the
-/// signing key's revocation, if any, is recorded after the receipt time,
-/// and, for a story, the hub clock is before its expiry time. A manifest id
-/// the hub never accepted and one it no longer serves get the same 404.
+/// objects are. The request is signed by a device key of the manifest's
+/// account. Registrations remain private to the creator until every object
+/// passes the publish gate, including scanning. The hub scans nothing yet,
+/// so it shows a manifest to its creator only. A manifest of another
+/// account, a manifest id the hub never accepted, and one it no longer
+/// serves get the same 404. The hub serves a manifest while it is not
+/// deleted, the signing key's revocation, if any, is recorded after the
+/// receipt time, and, for a story, the hub clock is before its expiry time.
 ///
-/// The answer holds no key standing. A viewer verifies the manifest by
-/// section 8 of docs/protocol/storage.md with the key standing from
-/// signature-authenticated answers of the key directory.
+/// The JSON receipt is for creator workflow. A viewer must obtain a
+/// hub-signed or directory-signed receipt before checking the signer's
+/// standing.
+///
+/// An object that the hosted provider reported absent at a renewal has
+/// `lost` set and no location. The creator uploads it again under a new
+/// grant, and the next renewal finds it present again.
 #[utoipa::path(
     get,
     path = "/manifests/{manifest_id}",
     tag = "media",
     params(("manifest_id" = String, Path, description = "The manifest id, 66 lowercase hex digits.")),
+    security(("whitespace_signature" = [])),
     responses(
-        (status = 200, description = "The manifest, its receipt and its objects.", body = ManifestView),
+        (status = 200, description = "The manifest, its receipt and its objects. The JSON receipt is for creator workflow. A viewer must obtain a hub-signed or directory-signed receipt before checking the signer's standing.", body = ManifestView),
         (
             status = 400,
             description = "`malformed`: the manifest id is not 66 lowercase hex digits with a \
-                           known hash algorithm, or the request has a query.",
+                           known hash algorithm, or the request has a query or a body. Or the \
+                           signature header does not parse.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 401,
+            description = "The request is not signed, or the signature was refused.",
             body = Problem,
             content_type = "application/problem+json",
         ),
         (
             status = 404,
-            description = "`manifest_not_found`: the hub serves no manifest with this id.",
+            description = "`manifest_not_found`: the hub serves no manifest of the caller with \
+                           this id.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 413,
+            description = "The body is larger than any body this module reads.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 503,
+            description = "`hosted_storage_off`: the hub runs without hosted storage.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -509,23 +545,26 @@ async fn put_manifest(
 async fn get_manifest(
     State(state): State<AppState>,
     manifest_id: PathParam,
-    query: RawQuery,
+    signed: SignedRequest,
 ) -> Result<Json<ManifestView>, Failure> {
     let manifest_id = path_manifest_id(manifest_id)?;
-    let query = CanonicalQuery::parse(query.0.as_deref().unwrap_or_default())
-        .map_err(|_| malformed("The query does not parse."))?;
-    no_query(query.pairs())?;
+    no_query(signed.query_pairs())?;
+    no_body(signed.body())?;
+    let hosted = hosted(&state)?;
+    let not_found = || {
+        Failure::refuse(
+            Code::ManifestNotFound,
+            "The hub serves no manifest of this account with this id.",
+        )
+    };
     let served = store::read(state.pool(), directory(&state)?, &manifest_id)
         .await?
-        .ok_or_else(|| {
-            Failure::refuse(
-                Code::ManifestNotFound,
-                "The hub serves no manifest with this id.",
-            )
-        })?;
-    // Every object is at the hosted provider, the one the lease named. Its
-    // base URL is known while hosted storage is on.
-    let hosted = state.extension::<HostedMedia>();
+        .ok_or_else(not_found)?;
+    // Another account's manifest gets the answer of an unknown one, so a
+    // read tells nobody whether it exists.
+    if served.account != signed.caller().account() {
+        return Err(not_found());
+    }
     let objects = served
         .objects
         .iter()
@@ -534,9 +573,12 @@ async fn get_manifest(
             size: object.size,
             media_type: object.media_type,
             role: object.role,
-            locations: hosted
-                .filter(|hosted| hosted.provider_id() == object.provider_id)
-                .map(|hosted| LocationView {
+            lost: object.lost,
+            // Every object is at the hosted provider, the one the lease
+            // named. A lost object has no location until it is found
+            // present again.
+            locations: (!object.lost && hosted.provider_id() == object.provider_id)
+                .then(|| LocationView {
                     provider_id: text::hex(object.provider_id.as_bytes()),
                     base_url: hosted.base_url().to_owned(),
                 })
@@ -559,12 +601,12 @@ async fn get_manifest(
 /// The caller deletes one of its own manifests. The request is signed by a
 /// device key of the account and binds the manifest id in its path.
 /// Idempotent: 204 also when the manifest was deleted before. The hub
-/// stops serving the manifest at once, never accepts its id again, and
-/// stops renewing its lease. Its objects leave hosted storage once the
-/// leases of every manifest that names them have ended (section 10.4 of
-/// docs/protocol/storage.md): at most one lease term after the last
-/// renewal, plus the provider's skew, upload hold and deletion delay. An
-/// object that another live manifest names stays. A manifest id the hub
+/// stops serving the manifest at once and never accepts its id again.
+/// Deletion stops renewal for this manifest. If no other lease or upload
+/// hold keeps the bytes, a healthy, running provider stops serving them
+/// when retention ends plus clock skew and must remove them within one
+/// hour of that point. Retention ends at the end of the manifest's latest
+/// lease (section 10.4 of docs/protocol/storage.md). A manifest id the hub
 /// never accepted and a manifest of another account get the same 404.
 #[utoipa::path(
     delete,
@@ -600,6 +642,12 @@ async fn get_manifest(
             body = Problem,
             content_type = "application/problem+json",
         ),
+        (
+            status = 503,
+            description = "`hosted_storage_off`: the hub runs without hosted storage.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
     ),
 )]
 async fn delete_manifest(
@@ -611,6 +659,7 @@ async fn delete_manifest(
     let manifest_id = path_manifest_id(manifest_id)?;
     no_query(signed.query_pairs())?;
     no_body(signed.body())?;
+    hosted(&state)?;
     store::delete(
         state.pool(),
         directory(&state)?,

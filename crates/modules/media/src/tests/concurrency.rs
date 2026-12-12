@@ -56,7 +56,7 @@ fn spawn_renew(site: &Site, env: Env) -> JoinHandle<store::RenewReport> {
             .state
             .key_directory()
             .unwrap_or_else(|| panic!("no key directory"));
-        store::renew_due(&site.pool, directory, hosted, &env)
+        store::renew_due(&site.pool, directory, hosted, store::RENEW_BATCH, &env)
             .await
             .unwrap_or_else(|err| panic!("{err:?}"))
     })

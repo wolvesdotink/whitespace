@@ -12,14 +12,16 @@ Every answer carries `Cache-Control: no-store`, so a deleted manifest stops bein
 |---|---|---|---|
 | `POST /media/grants` | yes | Signs an upload grant for the caller | 200, 400, 401, 409, 413, 429, 503 |
 | `PUT /media/manifests/{manifest_id}` | yes | Registers a manifest of the caller | 201 accepted, 200 accepted before, 400, 401, 403, 409, 413, 422, 503 |
-| `GET /media/manifests/{manifest_id}` | no | The manifest, its receipt and its objects | 200, 400, 404 |
-| `DELETE /media/manifests/{manifest_id}` | yes | Deletes a manifest of the caller | 204, 400, 401, 404, 413 |
+| `GET /media/manifests/{manifest_id}` | yes | A manifest of the caller, its receipt and its objects | 200, 400, 401, 404, 413, 503 |
+| `DELETE /media/manifests/{manifest_id}` | yes | Deletes a manifest of the caller | 204, 400, 401, 404, 413, 503 |
+
+Registrations remain private to the creator until every object passes the publish gate, including scanning. The hub scans nothing yet, so `GET` answers only the account that registered the manifest. Any other account gets the same 404 as for a manifest id the hub never accepted, and an unsigned request gets 401.
 
 Bodies. Envelopes are base64url without padding, content ids and manifest ids 66 lowercase hex digits, account ids 32, provider ids 64 and grant ids 32. Times are seconds since the Unix epoch.
 
 - `POST /media/grants` takes `{"content_id", "size", "media_type", "role"}` with the codes of sections 7.1 and 7.2, and answers `{"grant", "grant_id", "provider_id", "base_url", "expires_at"}`. The app uploads to `base_url` by [the HTTP binding](../../../docs/protocol/storage-http.md).
 - `PUT /media/manifests/{manifest_id}` takes `{"manifest": "<envelope>"}` and answers `{"manifest_id", "received_at", "expires_at"}`, with `expires_at` null for a manifest that does not expire. A 201 also has `Location: /media/manifests/{manifest_id}`.
-- `GET /media/manifests/{manifest_id}`: `{"manifest_id", "account", "manifest", "received_at", "expires_at", "objects": [{"content_id", "size", "media_type", "role", "locations": [{"provider_id", "base_url"}]}]}`.
+- `GET /media/manifests/{manifest_id}`: `{"manifest_id", "account", "manifest", "received_at", "expires_at", "objects": [{"content_id", "size", "media_type", "role", "locations": [{"provider_id", "base_url"}], "lost"}]}`. `lost` is true for an object the hosted provider reported absent at the latest renewal; such an object has no location. The JSON receipt is for creator workflow. A viewer must obtain a hub-signed or directory-signed receipt before checking the signer's standing.
 
 ## Refusals
 
@@ -32,7 +34,7 @@ Every refusal is an RFC 9457 problem with a stable `code`. A refusal about some 
 | 404 | `manifest_not_found` |
 | 409 | `objects_missing`, `storage_full`, `manifest_deleted` |
 | 422 | `not_yet_valid`, `expired`, `unsupported_location`, `size_mismatch`, `hash_mismatch` |
-| 429 | `rate_limited`, with `Retry-After: 5` |
+| 429 | `rate_limited`, with `Retry-After: 5`: the account runs as many uploads as it may, or holds as many unexpired grants as it may |
 | 503 | `hosted_storage_off`, `unavailable` with `Retry-After: 5` |
 
 The codes of section 18 of the storage protocol keep their names, and so do `rate_limited` of the binding and `wrong_account` of the post protocol. `manifest_id_mismatch`, `unsupported_location`, `objects_missing`, `storage_full`, `manifest_deleted`, `manifest_not_found` and `hosted_storage_off` are the module's own.
@@ -42,32 +44,40 @@ The codes of section 18 of the storage protocol keep their names, and so do `rat
 In this order (section 8 of the storage protocol):
 
 1. Without a lock: the hub verifies the manifest against its record of the signing key at the hub clock, checks that every entry lists no location or only the hosted provider, and fetches and verifies every object it has not verified before (gate steps 1 and 2). A content id names exact bytes, so a verified content id and size stays verified.
-2. It takes the manifest id's lock. A manifest id it has a row for is a retry: the first receipt if the manifest still verifies with its recorded receipt time and is not deleted, else the first refusal.
+2. It takes the manifest id's lock. A manifest id it has a row for is a retry. An authenticated retry of a known manifest returns its original receipt, or `manifest_deleted` if its account deleted it. The hub verifies the envelope and its account against the recorded acceptance first (`wrong_signer`, `wrong_account`), and runs no time check, so a retry after the age of a story has passed gets the same answer.
 3. It signs one lease for all objects (a manifest has at most 64, a lease may list 2048), delivers it, and checks the acknowledgement (gate step 4). An object reported absent refuses the manifest with `objects_missing`.
 4. It takes the shared lock of the signing key, then reads and stores the receipt time from the hub clock, after every acknowledgement arrived.
 5. It verifies the manifest again at the receipt time and records it.
 
 A revocation of the signing key either committed before step 4, so the hub sees it and refuses, or waits for the key until the registration commits and then reads the clock, so its R is at or after the receipt time. The store's module docs give the whole argument and the lock order.
 
+Registration holds the exclusive manifest lock and renewal holds the shared manifest lock while awaiting the in-process provider. Both wait before taking the hub clock lock.
+
+Every answer that acts on a hub clock reading stores that reading first: a refusal in step 1, and a read that finds a story expired. So a story that the hub once found expired stays expired when the system clock goes back, also across a restart.
+
 ## Leases and deletion
 
 - A story's lease keeps its objects until the story's expiry time and is never renewed (section 17).
-- A manifest without an expiry time gets a lease of the configured term. The binary calls `renew_leases` every ten minutes, which renews each lease once less than half the term remains, while the manifest is live: not deleted, and its signing key not revoked at or before its receipt time. With the shortest term of two days that is at least a day before the lease ends, as section 10.4 asks.
-- A deletion stops the renewals. The hub never signs a lease for a manifest after its deletion committed. The objects leave hosted storage once the leases of every manifest that names them ended: the provider stops serving an object at its latest retain until plus 300 seconds, or the end of the six-hour upload hold if that is later, and deletes the bytes within an hour after. A renewal sets a full term, so with the default term of seven days a deleted manifest's objects are gone at most seven days, five minutes, one sweep interval and an hour after the deletion.
-- An object that another live manifest names, of any account, stays, because that manifest's leases keep being renewed. The hub counts nothing: the provider decides by the latest lease alone.
+- A manifest without an expiry time gets a lease of the configured term, renewed while the manifest is live: not deleted, and its signing key not revoked at or before its receipt time. The renewal worker starts attempting renewal before the current lease ends, with scheduling margin for polling, backlog and failed attempts. The binary calls `renew_leases` every ten minutes. Each lease has a next attempt time of its own: one hour before half the term remains after a complete renewal, so a two-day lease is first tried more than a day before it ends, as section 10.4 asks. A pass reads every due lease in pages of 256, earliest first.
+- A failed attempt counts against the lease and moves its next attempt a backoff later (10 minutes, doubling up to an hour), apart from its retain until, so leases that keep failing never hold back the others.
+- A renewal whose acknowledgement reports objects absent still records the new lease, which the provider applied to every listed content id. It marks those objects lost, the read names no location for them, and the next attempt comes after the same backoff. The creator uploads a lost object again under a new grant; the next attempt that finds it present clears the mark.
+- Deletion stops renewal for this manifest. If no other lease or upload hold keeps the bytes, a healthy, running provider stops serving them when retention ends plus clock skew and must remove them within one hour of that point. Retention ends at the end of the manifest's latest lease, at most one lease term after its last renewal. A provider that is not running when retention ends removes the bytes in its restart recovery, before it serves anything.
+- An object that another live manifest names, of any account, stays, because that manifest's leases keep being renewed. The provider charges an object to every account whose lease or upload hold keeps it, and stops charging an account once its own holds end.
 
 This needs a change to the storage protocol, see "Protocol change" below.
 
 ## Settings
 
-The binary reads them. All four of the first group must be set for hosted storage to run. With none of them, the hub starts with hosted storage off: grant and registration answer `hosted_storage_off`. With only some of them, the hub refuses to start and names the missing ones.
+The binary reads them, see the top-level README for the whole list. All four of the first group must be set for hosted storage to run. With hosted storage off, all four media routes return 503 `hosted_storage_off` for otherwise valid requests. With only some of them, the hub refuses to start and names the missing ones.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `WS_STORAGE_DIR` | none | The directory of the filesystem backend. One hub process per directory. |
+| `WS_STORAGE_DIR` | none | The directory of the filesystem backend. Run one hosted provider process per storage database and its bound filesystem directory. Startup rejects another process or a mismatched directory for that state. |
 | `WS_STORAGE_PROVIDER_ID` | none | The provider id, 64 lowercase hex digits. |
-| `WS_STORAGE_BASE_URL` | none | The provider's public base URL, ending in `/hosted-storage`, by section 3 of the binding. |
+| `WS_STORAGE_BASE_URL` | none | The provider's public base URL, by section 3 of the binding. Must be an HTTP or HTTPS base URL ending in `/hosted-storage`, without credentials, a query, a fragment or a trailing slash. |
 | `WS_HUB_GRANT_KEY_SEED` | none | The seed of the hub grant key, 64 lowercase hex digits. A secret. |
+| `WS_HUB_RETIRED_GRANT_KEY_SEED` | none | The seed of the hub grant key used before the current one, after a rotation. A secret. Set it together with `WS_HUB_GRANT_KEY_ROTATED_AT`, or neither. |
+| `WS_HUB_GRANT_KEY_ROTATED_AT` | none | When the retired grant key stopped signing, in seconds since the Unix epoch. |
 | `WS_STORAGE_MAX_ACCOUNT_BYTES` | 10737418240 (10 GiB) | The most bytes one account may store, uploads in progress included. At least 1. |
 | `WS_STORAGE_MAX_UPLOADS` | 8 | The most uploads one account may run at once, 1 to 1024. |
 | `WS_STORAGE_SWEEP_INTERVAL_SECS` | 300 | How often the provider sweeps, 1 to 600, so that a deletion falls well inside the hour the protocol allows. |
@@ -77,13 +87,29 @@ The defaults are proposals for the owner to confirm. 10 GiB holds a few thousand
 
 The grant lifetime is not a setting: the time to upload the object at 1 Mbit/s plus a minute, at least 15 minutes and at most the protocol's hour.
 
+Grant issuance has a limit of its own, apart from upload admission: an account holds at most 64 grants that have not expired by the hub clock with the clock skew, counted under a lock of the account. The renewal loop removes the rows of expired grants, so `media.grants` holds only grants in their validity window.
+
+Rotating the hub grant key. Start the hub with the new seed in `WS_HUB_GRANT_KEY_SEED`, the old one in `WS_HUB_RETIRED_GRANT_KEY_SEED` and the time the old key stopped signing in `WS_HUB_GRANT_KEY_ROTATED_AT`. The hosted provider keeps accepting what the old key signed through the cut-offs of section 12: grants and leases until 3900 seconds after the rotation, delist pages until 900 seconds after it. The hub signs every new grant and lease with the new key. The retired key must differ from the current one. After the cut-offs, remove both settings.
+
 ## Protocol change
 
 Sections 8 (publish gate step 4), 9.2, 10.4 and question 4 of section 20 of the storage protocol said that a manifest without an expiry time gets a lease without end. Such a lease can never be shortened in version 1, so its objects could never leave the provider, not after the post is deleted, and not after the account is deleted, which the product plan requires ("A storage provider deletes an object once no live reference to it remains"). The change allows a lease with an end that the hub renews while the manifest is live, and says what follows for deletion.
 
+A lease with an end also changes what publication promises. The changed text says so:
+
+- Section 9.2: "Before serving a derivation, the hub MUST fetch, verify and scan each listed object and receive a present acknowledgement from each listed provider for a lease covering that object at least until the manifest expires. For a manifest without an expiry time, that lease may have no end or an end the hub renews while it serves the derivation."
+- Section 10.4, the failure bullet: "Initial lease acknowledgements protect publication against failed initial delivery. For a finite lease, missed renewals can still make an already published object unavailable." The hub's own text in section 10.4 adds that other leases and upload holds can still keep the objects of a lease that ended.
+- Section 17.3, the table of retention reasons: a highlight's lease has no end, or an end the hub renews while it keeps the highlight.
+- Section 17.5, the row on dropped or delayed leases: renewals that keep failing until a finite lease ends make the object unavailable.
+- Question 4 of section 20: "If the hub gives these leases an end and stops renewing them at deletion, the last such lease ends within one lease term of deletion. Other leases and upload holds can retain the same bytes, and provider skew and cleanup still apply."
+
+The HTTP binding's section 13 says how the hosted provider counts stored bytes: an account pays for an object while its own upload hold or one of its leases keeps it.
+
 ## Not here yet
 
-- Scanning, step 3 of the publish gate. The hub fetches and verifies every object and scans none. Section 8 requires a scan before the hub publishes a manifest, so a scanner must exist before posts name manifests. The posts module still refuses posts with media.
+- Scanning, step 3 of the publish gate. Registrations remain private to the creator until every object passes the publish gate, including scanning. The posts module still refuses posts with media.
+- A viewer endpoint for published manifests, and a hub-signed receipt for it. The JSON receipt is for creator workflow. A viewer must obtain a hub-signed or directory-signed receipt before checking the signer's standing (section 12 of the storage protocol); for the manifest of a post the publication record carries it.
+- Repair of lost objects by the hub. The hub has no second copy, so the creator uploads a lost object again.
 - Providers other than the hosted one, and the hub delist feed (binding section 7.1). An entry that lists another provider is refused with `unsupported_location`.
 - Derivations, thumbnails, video handling, moderation and usage metering.
 - Grant revocation: a grant stays valid until it expires, also after the device key that asked for it is revoked. The provider checks only the grant.
@@ -100,8 +126,9 @@ A retry, a second deletion, and a refused or failed request publish nothing.
 ## Tests
 
 - `src/tests/concurrency.rs`: the races, ordered with test hooks and lock waits, never with sleeps: two copies of one registration, a registration against a revocation in both orders and with R equal to and after the receipt time, a registration against a deletion in both orders, an object lost between its check and the lease, and a renewal against a deletion in both orders.
+- `src/tests/renewal.rs`: a full page of failing leases followed by a healthy one, and a pass over several pages.
 - `tests/routes.rs`: the routes, every refusal, and the boundaries: grant lifetime, the byte and upload limits, the role's size limit, `not_yet_valid`, the age of a story, and a story's expiry time, each at the boundary and one step either side.
-- `tests/leases.rs`: the lease at registration, the renewal boundary, a story that is never renewed, an object two manifests share, revocations, and a provider that loses an object or is not ready.
-- `tests/provider.rs`: the same module with a real `ws_storage::Provider`: grant, upload, registration, deletion, and the provider's sweep once the last lease ended, a shared object, a story, and the provider enforcing the limits.
+- `tests/leases.rs`: the lease at registration, the renewal boundary with its margin, a two-day lease that becomes due between ticks, a story that is never renewed, an object two manifests share, revocations, and a provider that loses an object or is not ready.
+- `tests/provider.rs`: the same module with a real `ws_storage::Provider`: grant, upload, registration, deletion, and the provider's sweep once the last lease ended, a shared object and what each account is charged, a story, the provider enforcing the limits, a renewal at the old term plus 299 and plus 300 seconds with and without a restart, a restart after the retention deadline, grants that compete at upload admission, and the reclaim of expired grants.
 
 The tests need Postgres at `DATABASE_URL`. `tests/common` stands in for the request verifier, the key directory and the provider. The tests in `bins/ws-api` run the routes with the real identity module and a real provider.

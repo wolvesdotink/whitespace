@@ -23,14 +23,14 @@
 //! |---|---|---|
 //! | `POST /media/grants` | yes | Signs an upload grant for the caller |
 //! | `PUT /media/manifests/{manifest_id}` | yes | Registers a manifest of the caller |
-//! | `GET /media/manifests/{manifest_id}` | no | Reads a manifest, its receipt and its objects |
+//! | `GET /media/manifests/{manifest_id}` | yes | Reads a manifest of the caller, its receipt and its objects |
 //! | `DELETE /media/manifests/{manifest_id}` | yes | Deletes a manifest of the caller |
 //!
 //! # Hosted storage off
 //!
-//! Without a [`HostedMedia`] in the app state, the grant and registration
-//! routes answer `hosted_storage_off` (503). Reading and deleting work on
-//! the manifests the hub has, and the renewal does nothing.
+//! Without a [`HostedMedia`] in the app state, all four routes answer
+//! `hosted_storage_off` (503) for otherwise valid requests, and the renewal
+//! renews nothing.
 //!
 //! # Times, locks and leases
 //!
@@ -110,13 +110,15 @@ pub use routes::{
     ObjectView, ReceiptView,
 };
 pub use store::{
-    GRANT_UPLOAD_RATE, MIN_GRANT_LIFETIME_SECS, RENEW_BATCH, RenewReport, grant_lifetime,
+    GRANT_UPLOAD_RATE, MAX_OPEN_GRANTS, MIN_GRANT_LIFETIME_SECS, RENEW_BATCH, RENEW_MARGIN_SECS,
+    RENEW_RETRY_MAX_SECS, RENEW_RETRY_MIN_SECS, RenewReport, grant_lifetime,
 };
 
 /// How often the binary should call [`renew_leases`]: every ten minutes.
-/// A lease is due once less than half its term remains, and the shortest
-/// term is two days, so a renewal runs at least a day before a lease ends
-/// while the loop runs.
+/// The renewal worker starts attempting renewal before the current lease
+/// ends, with scheduling margin for polling, backlog and failed attempts:
+/// a lease is due [`RENEW_MARGIN_SECS`] before half its term remains, and
+/// the shortest term is two days.
 pub const RENEW_INTERVAL_SECS: u64 = 600;
 
 /// The media module.
@@ -170,24 +172,42 @@ impl std::fmt::Display for RenewError {
 
 impl std::error::Error for RenewError {}
 
-/// Renews the leases that are due, see the store's module docs. The binary
-/// calls it every [`RENEW_INTERVAL_SECS`]. Several processes may call it
-/// at once: two renewals of one lease both deliver a lease, which the
-/// provider applies as the later of the two, and the stored lease is the
-/// later one. Does nothing while hosted storage is off.
+/// Renews the leases that are due, see the store's module docs, and
+/// removes the rows of expired grants. The binary calls it every
+/// [`RENEW_INTERVAL_SECS`]. Several processes may call it at once: two
+/// renewals of one lease both deliver a lease, which the provider applies
+/// as the later of the two, and the stored lease is the later one. Renews
+/// nothing while hosted storage is off.
 ///
 /// # Errors
 ///
 /// A [`RenewError`] if the app has no key directory or the database fails
-/// before any lease was picked.
+/// while it reads the due leases or removes grants.
 pub async fn renew_leases(state: &AppState) -> Result<RenewReport, RenewError> {
-    let Some(hosted) = state.extension::<HostedMedia>() else {
-        return Ok(RenewReport::default());
-    };
+    let failed = |failure: error::Failure| RenewError(format!("{failure:?}"));
     let directory = state
         .key_directory()
         .ok_or_else(|| RenewError("the app has no key directory".to_owned()))?;
-    store::renew_due(state.pool(), directory, hosted, &Env::default())
+    let grants_reclaimed = store::reclaim_grants(state.pool(), directory)
         .await
-        .map_err(|failure| RenewError(format!("{failure:?}")))
+        .map_err(failed)?;
+    let Some(hosted) = state.extension::<HostedMedia>() else {
+        return Ok(RenewReport {
+            grants_reclaimed,
+            ..RenewReport::default()
+        });
+    };
+    let report = store::renew_due(
+        state.pool(),
+        directory,
+        hosted,
+        RENEW_BATCH,
+        &Env::default(),
+    )
+    .await
+    .map_err(failed)?;
+    Ok(RenewReport {
+        grants_reclaimed,
+        ..report
+    })
 }

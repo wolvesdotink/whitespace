@@ -39,7 +39,8 @@
 //! - A renewal of one lease: 1 (shared), then the lease at the hosted
 //!   provider, then 3, then 4. It reads the key standing with
 //!   [`KeyDirectory::device_keys`], which locks nothing.
-//! - A grant: 3, then 4.
+//! - A grant: the transaction-scoped advisory lock of the account's grant
+//!   issuance, which only a grant takes, then 3, then 4.
 //! - The identity module takes reservation rows, then 2, shared or
 //!   exclusive, then 3, and nothing after 3 that another transaction holds
 //!   while it waits. A revocation takes its key's row exclusively, then
@@ -56,11 +57,13 @@
 //!
 //! The hosted provider is outside the order. Its state lives in the schema
 //! `storage`, on a pool of its own that the binary builds, and it never
-//! takes or waits for a lock of the hub's schemas. So a registration or a
-//! renewal that waits for the provider holds only its manifest id lock
-//! and its one connection of the hub's pool, and the provider never waits
-//! for either. A slow provider makes a deletion of that manifest id, and
-//! a post that locks it, wait as long, and nothing else.
+//! takes or waits for a lock of the hub's schemas. Registration holds the
+//! exclusive manifest lock and renewal holds the shared manifest lock
+//! while awaiting the in-process provider. Both wait before taking the hub
+//! clock lock. Each also holds its one connection of the hub's pool
+//! meanwhile, and the provider never waits for either. A slow provider
+//! makes a deletion of that manifest id, and a post that locks it, wait as
+//! long, and nothing else.
 //!
 //! Each request holds one connection of the hub's pool at a time. A
 //! registration uses one connection to fetch and verify the objects and
@@ -126,33 +129,54 @@
 //! # Retries
 //!
 //! A copy that reaches step 2 while the first holds the manifest id's
-//! lock waits for it, then finds the row. A retry takes the key's lock,
-//! reads the clock, and verifies the manifest with the recorded receipt
-//! time and the current clock. If that passes and the manifest is not
-//! deleted, it gets the first receipt, unchanged. A revocation recorded at
-//! or before the recorded receipt time gives `wrong_signer`, an expired
-//! story `expired`, and a deleted manifest `manifest_deleted`. A retry
-//! runs no gate and signs no lease.
+//! lock waits for it, then finds the row. An authenticated retry of a
+//! known manifest returns its original receipt, or `manifest_deleted` if
+//! its account deleted it. The manifest id is the content id of the
+//! envelope, so the envelope is the one the hub accepted. The retry takes
+//! the key's lock and verifies the envelope and its account against the
+//! recorded acceptance ([`check::verify_known`]): a revocation recorded at
+//! or before the recorded receipt time gives `wrong_signer`, and another
+//! account `wrong_account`. It runs no time check, which decided once at
+//! the acceptance, so a retry after the age of a story or its expiry time
+//! has passed still gets the receipt or `manifest_deleted`. A retry runs
+//! no gate and signs no lease.
+//!
+//! A registration that refuses in step 1 acted on the clock reading it
+//! peeked at, so it stores that reading before it answers.
 //!
 //! # Leases
 //!
 //! A story's lease keeps its objects until the story's expiry time and is
 //! never renewed, so a story keeps its objects no longer than section 17
 //! allows. A manifest without an expiry time gets a lease of the
-//! configured term, and [`renew_due`] renews it once less than half the
-//! term remains, while the manifest is live: not deleted, and its signing
-//! key not revoked at or before its receipt time. A renewal takes the
-//! manifest id's lock shared, so it never signs a lease for a manifest
-//! whose deletion committed before it: a deletion either waits for the
-//! renewal or the renewal finds the manifest deleted and stops.
+//! configured term, and [`renew_due`] renews it while the manifest is
+//! live: not deleted, and its signing key not revoked at or before its
+//! receipt time. The renewal worker starts attempting renewal before the
+//! current lease ends, with scheduling margin for polling, backlog and
+//! failed attempts: each lease has a next attempt time of its own,
+//! [`RENEW_MARGIN_SECS`] before half the term remains after a complete
+//! renewal, and a backoff after a failed or incomplete attempt, apart from
+//! the retain until. A pass reads every due lease in pages, earliest
+//! first, so leases that keep failing never hold back the others. A
+//! renewal takes the manifest id's lock shared, so it never signs a lease
+//! for a manifest whose deletion committed before it: a deletion either
+//! waits for the renewal or the renewal finds the manifest deleted and
+//! stops.
 //!
-//! After a deletion the hub signs no lease for the manifest. Its objects
-//! stay at the provider until the latest lease of every manifest that
-//! names them ends, plus the clock skew and the upload hold, and the
-//! provider then deletes them within an hour (section 10.4). An object
-//! that another live manifest names, of any account, stays, because that
-//! manifest's leases keep being renewed. The provider decides by its own
-//! clock and the leases alone; the hub counts nothing.
+//! A renewal whose acknowledgement reports objects absent records the new
+//! lease, which the provider applied to every listed content id, marks
+//! those objects lost, and tries again after a backoff. A read names no
+//! location for a lost object. The creator uploads it again under a new
+//! grant, and the next attempt that finds it present clears the mark.
+//!
+//! Deletion stops renewal for this manifest. If no other lease or upload
+//! hold keeps the bytes, a healthy, running provider stops serving them
+//! when retention ends plus clock skew and must remove them within one
+//! hour of that point (section 10.4). A provider that is not running when
+//! retention ends removes them in its restart recovery, before it serves
+//! anything. An object that another live manifest names, of any account,
+//! stays, because that manifest's leases keep being renewed, and the
+//! provider charges it to the accounts whose leases or upload holds keep it.
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use tracing::{error, warn};
@@ -168,7 +192,9 @@ use crate::env::Env;
 use crate::error::{Code, Failure};
 use crate::events::{ManifestDeleted, ManifestRegistered};
 use crate::hooks::hook;
-use crate::hosted::{HostedMedia, LeaseAnswer, MAX_GRANT_OBJECT_SIZE, ObjectCheck, StorageFailure};
+use crate::hosted::{
+    HostedMedia, LeaseAnswer, MAX_GRANT_OBJECT_SIZE, ObjectCheck, SKEW, StorageFailure,
+};
 use crate::text;
 
 /// The first key of every advisory lock of this module, "mdia" in ASCII.
@@ -183,8 +209,37 @@ pub const MIN_GRANT_LIFETIME_SECS: u64 = 900;
 /// 1 Mbit/s.
 pub const GRANT_UPLOAD_RATE: u64 = 125_000;
 
-/// How many leases one call of [`renew_leases`](crate::renew_leases) renews at most.
+/// How many due leases one page of a renewal pass reads.
+/// [`renew_leases`](crate::renew_leases) pages through every due lease,
+/// so this bounds one query, not the pass.
 pub const RENEW_BATCH: i64 = 256;
+
+/// The scheduling margin: after a complete renewal, the next attempt is
+/// due this long before half the term remains. It covers the wait for the
+/// next tick of the renewal loop ([`RENEW_INTERVAL_SECS`](crate::RENEW_INTERVAL_SECS)), a backlog of
+/// due leases and a few failed attempts, so that the first attempt comes
+/// well over a day before a lease of the shortest term ends.
+pub const RENEW_MARGIN_SECS: u64 = 3600;
+
+/// The backoff after the first failed or incomplete renewal attempt. It
+/// doubles with each further one, up to [`RENEW_RETRY_MAX_SECS`].
+pub const RENEW_RETRY_MIN_SECS: u64 = 600;
+
+/// The longest backoff between renewal attempts.
+pub const RENEW_RETRY_MAX_SECS: u64 = 3600;
+
+/// The most grants one account may hold at once that have not expired by
+/// the hub clock with the clock skew. This bounds the rows of
+/// `media.grants` per account apart from the provider's upload limits,
+/// which count only uploads that started.
+pub const MAX_OPEN_GRANTS: i64 = 64;
+
+/// How many expired grants one statement of [`reclaim_grants`] removes.
+const RECLAIM_BATCH: i64 = 1000;
+
+/// The first key of the advisory lock that orders the grant issuance of
+/// one account, "mdgr" in ASCII.
+const GRANT_LOCK_CLASS: i32 = 0x6d64_6772;
 
 /// Begins a writing transaction at `READ COMMITTED`, see the module docs.
 async fn begin(pool: &PgPool) -> Result<Transaction<'static, Postgres>, Failure> {
@@ -210,6 +265,16 @@ async fn begin_read(pool: &PgPool) -> Result<Transaction<'static, Postgres>, Fai
 pub(crate) fn manifest_lock_key(manifest_id: &ContentId) -> i32 {
     let bytes = manifest_id.to_bytes();
     i32::from_be_bytes([bytes[1], bytes[2], bytes[3], bytes[4]])
+}
+
+/// The second key of the grant issuance lock of `account`: the 16 bytes
+/// folded into 4. Two accounts that share a key only wait for each other.
+fn account_lock_key(account: &AccountId) -> i32 {
+    let mut folded = [0u8; 4];
+    for (i, byte) in account.as_bytes().iter().enumerate() {
+        folded[i % 4] ^= byte;
+    }
+    i32::from_be_bytes(folded)
 }
 
 /// Takes the advisory lock of `manifest_id`, exclusively, for the rest of
@@ -293,6 +358,12 @@ pub fn grant_lifetime(size: u64) -> u64 {
 /// the one atomic step that reserves a grant, and refuses an upload that
 /// would pass one. The check here only spares an app an upload that
 /// cannot succeed.
+///
+/// Issuance has a limit of its own, apart from upload admission: an
+/// account holds at most [`MAX_OPEN_GRANTS`] grants that have not expired,
+/// counted under a lock of the account, so issuing grants never grows the
+/// module's state without bound. [`reclaim_grants`] removes the rows of
+/// expired grants.
 pub(crate) async fn grant(
     pool: &PgPool,
     directory: &dyn KeyDirectory,
@@ -346,7 +417,31 @@ pub(crate) async fn grant(
     let provider = hosted.storage.provider_id();
 
     let mut tx = begin(pool).await?;
+    // Grants of one account are issued one at a time, so the count of
+    // open grants below holds across processes.
+    sqlx::query("SELECT pg_advisory_xact_lock($1, $2)")
+        .bind(GRANT_LOCK_CLASS)
+        .bind(account_lock_key(&account))
+        .execute(&mut *tx)
+        .await?;
     let issued_at = directory.hub_clock(&mut tx).await?;
+    let open: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM media.grants WHERE account = $1 AND expires_at > $2",
+    )
+    .bind(&account.as_bytes()[..])
+    .bind(db_time(UnixTime::from_secs(
+        issued_at.as_secs().saturating_sub(SKEW),
+    ))?)
+    .fetch_one(&mut *tx)
+    .await?;
+    if open >= MAX_OPEN_GRANTS {
+        // The refusal acted on the clock reading, which hub_clock stored.
+        tx.commit().await?;
+        return Err(Failure::refuse(
+            Code::RateLimited,
+            "The account holds as many unexpired upload grants as it may.",
+        ));
+    }
     let expires_at = issued_at.saturating_add(grant_lifetime(request.size));
     let fields = UploadGrantFields {
         id,
@@ -384,6 +479,52 @@ pub(crate) async fn grant(
         id,
         expires_at,
     })
+}
+
+/// Removes the rows of grants that expired by the hub clock with the
+/// clock skew, when no provider accepts them any more (section 10.2), in
+/// statements of at most [`RECLAIM_BATCH`] rows. A grant in its validity
+/// window keeps its row. Returns how many rows it removed.
+pub(crate) async fn reclaim_grants(
+    pool: &PgPool,
+    directory: &dyn KeyDirectory,
+) -> Result<u64, Failure> {
+    let mut removed = 0;
+    loop {
+        let mut tx = begin(pool).await?;
+        let now = directory.hub_clock(&mut tx).await?;
+        // A grant is valid while now < expires_at + 300.
+        let bound = db_time(UnixTime::from_secs(now.as_secs().saturating_sub(SKEW)))?;
+        let done = sqlx::query(
+            "DELETE FROM media.grants WHERE grant_id IN (
+                 SELECT grant_id FROM media.grants WHERE expires_at <= $1
+                 ORDER BY expires_at LIMIT $2)",
+        )
+        .bind(bound)
+        .bind(RECLAIM_BATCH)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        tx.commit().await?;
+        removed += done;
+        if done < u64::try_from(RECLAIM_BATCH).unwrap_or(u64::MAX) {
+            return Ok(removed);
+        }
+    }
+}
+
+/// Stores the hub clock reading `now` that a refusal or an answer acted
+/// on, in a transaction of its own, so a system clock that goes back later
+/// cannot undo the decision.
+async fn persist_clock(
+    pool: &PgPool,
+    directory: &dyn KeyDirectory,
+    now: UnixTime,
+) -> Result<(), Failure> {
+    let mut tx = begin(pool).await?;
+    let _ = directory.hub_clock_at_least(&mut tx, now).await?;
+    tx.commit().await?;
+    Ok(())
 }
 
 // Registration.
@@ -508,13 +649,17 @@ pub(crate) async fn register(
             None => {
                 let standing = standing(&mut conn, directory, signer).await?;
                 let now = directory.peek_hub_clock(&mut conn).await?;
-                Some(check::verify(
-                    signed,
-                    standing.as_ref(),
-                    &account,
-                    now,
-                    now,
-                )?)
+                drop(conn);
+                match check::verify(signed, standing.as_ref(), &account, now, now) {
+                    Ok(manifest) => Some(manifest),
+                    Err(failure) => {
+                        // A refusal acts on the reading: store it, so that
+                        // a story refused as expired stays refused when
+                        // the system clock goes back.
+                        persist_clock(pool, directory, now).await?;
+                        return Err(failure);
+                    }
+                }
             }
         }
     };
@@ -598,6 +743,7 @@ pub(crate) async fn register(
         provider: hosted.storage.provider_id(),
         issued_at,
         retain_until,
+        next_attempt_at: next_attempt(retain_until, hosted.limits.lease_term_secs),
     };
     record(&mut tx, &manifest, signed, received_at, &lease).await?;
     hook!(env, RegisterRecorded);
@@ -608,8 +754,13 @@ pub(crate) async fn register(
     }))
 }
 
-/// A registration of a manifest id the store has a row for: the first
-/// receipt, or the first refusal of the protocol's order.
+/// A registration of a manifest id the store has a row for. The manifest
+/// id is the content id of the envelope, so the envelope is the one the
+/// hub accepted. The hub verifies it and its account against the recorded
+/// acceptance with [`check::verify_known`], without the time checks, which
+/// decided once at the acceptance. Then it answers by the retry contract:
+/// the original receipt, or `manifest_deleted` if the account deleted the
+/// manifest. A retry after the age of a story has passed gets the same.
 async fn retry(
     mut tx: Transaction<'static, Postgres>,
     directory: &dyn KeyDirectory,
@@ -620,13 +771,11 @@ async fn retry(
     let standing = directory
         .lock_device_key(&mut tx, &signed.signer_key_id())
         .await?;
-    let now = directory.hub_clock(&mut tx).await?;
-    let checked = check::verify(
+    let checked = check::verify_known(
         signed,
         standing.as_ref(),
         &caller.account(),
         earlier.received_at,
-        now,
     );
     tx.commit().await?;
     checked?;
@@ -795,6 +944,29 @@ struct LeaseRecord<'a> {
     provider: ws_protocol::ProviderId,
     issued_at: UnixTime,
     retain_until: UnixTime,
+    next_attempt_at: UnixTime,
+}
+
+/// When the renewal loop first tries to renew a lease that keeps its
+/// objects until `retain_until`: [`RENEW_MARGIN_SECS`] before half the
+/// term `term` remains.
+pub(crate) fn next_attempt(retain_until: UnixTime, term: u64) -> UnixTime {
+    UnixTime::from_secs(
+        retain_until
+            .as_secs()
+            .saturating_sub(term / 2)
+            .saturating_sub(RENEW_MARGIN_SECS),
+    )
+}
+
+/// The backoff after `failures` failed or incomplete attempts, the first
+/// counted as 1: [`RENEW_RETRY_MIN_SECS`], doubled for each further one,
+/// at most [`RENEW_RETRY_MAX_SECS`].
+pub(crate) fn backoff(failures: u32) -> u64 {
+    let doublings = failures.saturating_sub(1).min(16);
+    RENEW_RETRY_MIN_SECS
+        .saturating_mul(1 << doublings)
+        .min(RENEW_RETRY_MAX_SECS)
 }
 
 /// Inserts the manifest, its objects, its lease and the event.
@@ -841,8 +1013,8 @@ async fn record(
     }
     sqlx::query(
         "INSERT INTO media.leases (manifest_id, provider_id, issued_at, retain_until, renew,
-                                   envelope)
-         VALUES ($1, $2, $3, $4, $5, $6)",
+                                   envelope, next_attempt_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)",
     )
     .bind(id)
     .bind(&lease.provider.as_bytes()[..])
@@ -850,6 +1022,7 @@ async fn record(
     .bind(db_time(lease.retain_until)?)
     .bind(manifest.expires_at().is_none())
     .bind(lease.envelope.as_bytes())
+    .bind(db_time(lease.next_attempt_at)?)
     .execute(&mut **tx)
     .await?;
     let event = ManifestRegistered {
@@ -929,7 +1102,13 @@ pub(crate) struct ServedObject {
     pub(crate) media_type: u16,
     pub(crate) role: u8,
     pub(crate) provider_id: ws_protocol::ProviderId,
+    /// The provider reported the object absent at the latest renewal.
+    pub(crate) lost: bool,
 }
+
+/// A row of `media.manifest_objects`: content id, size, media type, role
+/// and when the object was found lost.
+type ObjectRow = (Vec<u8>, i64, i32, i16, Option<i64>);
 
 /// A manifest the hub serves.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -944,7 +1123,12 @@ pub(crate) struct Served {
 /// The manifest `manifest_id`, if the hub serves it: it accepted it, it is
 /// not deleted, its signing key was not revoked at or before its receipt
 /// time, and, for a story, the hub clock is before its expiry time
-/// ([`ManifestReceipt::is_live`]).
+/// ([`ManifestReceipt::is_live`]). The caller decides who may see it.
+///
+/// The read runs in one read-only snapshot and peeks at the hub clock. An
+/// answer that a story has expired acts on that reading, so the reading is
+/// stored before the answer, in a transaction of its own: a system clock
+/// that goes back afterwards never makes the story readable again.
 pub(crate) async fn read(
     pool: &PgPool,
     directory: &dyn KeyDirectory,
@@ -962,10 +1146,14 @@ pub(crate) async fn read(
     };
     let now = directory.peek_hub_clock(&mut tx).await?;
     if !found.receipt().is_live(standing.revoked_at, now) {
+        tx.commit().await?;
+        if found.expires_at.is_some_and(|expires| now >= expires) {
+            persist_clock(pool, directory, now).await?;
+        }
         return Ok(None);
     }
-    let rows: Vec<(Vec<u8>, i64, i32, i16)> = sqlx::query_as(
-        "SELECT content_id, size, media_type, role FROM media.manifest_objects
+    let rows: Vec<ObjectRow> = sqlx::query_as(
+        "SELECT content_id, size, media_type, role, lost_at FROM media.manifest_objects
          WHERE manifest_id = $1 ORDER BY position",
     )
     .bind(&manifest_id.to_bytes()[..])
@@ -981,7 +1169,7 @@ pub(crate) async fn read(
         text::provider_from_db(&provider.ok_or(Failure::Internal("a manifest without a lease"))?)?;
     let objects = rows
         .into_iter()
-        .map(|(content_id, size, media_type, role)| {
+        .map(|(content_id, size, media_type, role, lost_at)| {
             Ok(ServedObject {
                 content_id: text::content_id_from_db(&content_id)?,
                 size: text::u64_from_db(size)?,
@@ -989,6 +1177,7 @@ pub(crate) async fn read(
                     .map_err(|_| Failure::Internal("a media type out of range"))?,
                 role: u8::try_from(role).map_err(|_| Failure::Internal("a role out of range"))?,
                 provider_id,
+                lost: lost_at.is_some(),
             })
         })
         .collect::<Result<Vec<_>, Failure>>()?;
@@ -1009,61 +1198,115 @@ pub struct RenewReport {
     /// Leases renewed, with every object present.
     pub renewed: u32,
     /// Leases renewed whose acknowledgement reported objects absent. The
-    /// hub logs them; the manifest's objects are lost at the provider.
+    /// hub marks those objects lost, names no location for them, and tries
+    /// again after a backoff, so a renewal after the creator uploaded them
+    /// again finds them present.
     pub incomplete: u32,
     /// Manifests that are no longer live, whose leases the hub stopped
     /// renewing.
     pub stopped: u32,
-    /// Leases that failed to renew this time and stay due.
+    /// Leases that failed to renew this time. Each is tried again after a
+    /// backoff.
     pub failed: u32,
+    /// Rows of expired grants removed.
+    pub grants_reclaimed: u64,
 }
 
-/// Renews every lease of a live manifest that is due: whose retain until
-/// lies at most half the lease term after the hub clock, up to
-/// [`RENEW_BATCH`] of them, the earliest first. Stops renewing the leases
-/// of manifests that are no longer live. Section 10.4 asks for a renewal
-/// at least a day before a lease ends; the shortest term the settings
-/// allow is two days.
+/// Renews every lease of a live manifest whose next attempt is due by the
+/// hub clock, earliest first, in pages of `batch`. A lease that fails or
+/// comes back incomplete gets its next attempt a backoff later, apart from
+/// its retain until, and the pass moves on past it, so failing leases
+/// never hold back the others. Stops renewing the leases of manifests that
+/// are no longer live.
 ///
 /// # Errors
 ///
-/// A [`Failure`] if the database fails before any lease was picked. A
-/// failure of one lease counts in [`RenewReport::failed`] and the others
-/// go on.
+/// A [`Failure`] if the database fails while it reads a page. A failure
+/// of one lease counts in [`RenewReport::failed`] and the others go on.
 pub(crate) async fn renew_due(
     pool: &PgPool,
     directory: &dyn KeyDirectory,
     hosted: &HostedMedia,
+    batch: i64,
     env: &Env,
 ) -> Result<RenewReport, Failure> {
-    let mut conn = pool.acquire().await?;
-    let now = directory.peek_hub_clock(&mut conn).await?;
-    let due_before = now.saturating_add(hosted.limits.lease_term_secs / 2);
-    let due: Vec<Vec<u8>> = sqlx::query_scalar(
-        "SELECT manifest_id FROM media.leases
-         WHERE renew AND retain_until <= $1
-         ORDER BY retain_until, manifest_id LIMIT $2",
-    )
-    .bind(db_time(due_before)?)
-    .bind(RENEW_BATCH)
-    .fetch_all(&mut *conn)
-    .await?;
-    drop(conn);
+    let now = {
+        let mut conn = pool.acquire().await?;
+        directory.peek_hub_clock(&mut conn).await?
+    };
     let mut report = RenewReport::default();
-    for id in due {
-        let manifest_id = text::content_id_from_db(&id)?;
-        match renew_one(pool, directory, hosted, &manifest_id, env).await {
-            Ok(Renewal::Renewed) => report.renewed += 1,
-            Ok(Renewal::Incomplete) => report.incomplete += 1,
-            Ok(Renewal::Stopped) => report.stopped += 1,
-            Ok(Renewal::NotDue) => {}
-            Err(failure) => {
-                warn!(manifest_id = %manifest_id, ?failure, "media: renewing a lease failed");
-                report.failed += 1;
+    // Keyset paging: each page starts after the last row of the one
+    // before, so the pass ends even if a row did not move.
+    let mut after: (i64, Vec<u8>) = (-1, Vec::new());
+    loop {
+        let page: Vec<(i64, Vec<u8>)> = sqlx::query_as(
+            "SELECT next_attempt_at, manifest_id FROM media.leases
+             WHERE renew AND next_attempt_at <= $1 AND (next_attempt_at, manifest_id) > ($2, $3)
+             ORDER BY next_attempt_at, manifest_id LIMIT $4",
+        )
+        .bind(db_time(now)?)
+        .bind(after.0)
+        .bind(&after.1)
+        .bind(batch)
+        .fetch_all(pool)
+        .await?;
+        let full = i64::try_from(page.len()).unwrap_or(i64::MAX) >= batch;
+        for (at, id) in page {
+            let manifest_id = text::content_id_from_db(&id)?;
+            match renew_one(pool, directory, hosted, &manifest_id, env).await {
+                Ok(Renewal::Renewed) => report.renewed += 1,
+                Ok(Renewal::Incomplete) => report.incomplete += 1,
+                Ok(Renewal::Stopped) => report.stopped += 1,
+                Ok(Renewal::NotDue) => {}
+                Err(failure) => {
+                    warn!(manifest_id = %manifest_id, ?failure, "media: renewing a lease failed");
+                    report.failed += 1;
+                    if let Err(failure) = record_failure(pool, directory, &manifest_id).await {
+                        warn!(
+                            manifest_id = %manifest_id,
+                            ?failure,
+                            "media: recording a failed renewal failed"
+                        );
+                    }
+                }
             }
+            after = (at, id);
+        }
+        if !full {
+            return Ok(report);
         }
     }
-    Ok(report)
+}
+
+/// Gives the lease of `manifest_id` its next attempt a backoff after the
+/// hub clock, and counts the failure.
+async fn record_failure(
+    pool: &PgPool,
+    directory: &dyn KeyDirectory,
+    manifest_id: &ContentId,
+) -> Result<(), Failure> {
+    let mut tx = begin(pool).await?;
+    lock_manifest_shared(&mut tx, manifest_id).await?;
+    let failures: Option<i32> =
+        sqlx::query_scalar("SELECT failures FROM media.leases WHERE manifest_id = $1 AND renew")
+            .bind(&manifest_id.to_bytes()[..])
+            .fetch_optional(&mut *tx)
+            .await?;
+    let Some(failures) = failures else {
+        return Ok(());
+    };
+    let failures = u32::try_from(failures).unwrap_or(0).saturating_add(1);
+    let now = directory.hub_clock(&mut tx).await?;
+    sqlx::query(
+        "UPDATE media.leases SET failures = $2, next_attempt_at = $3 WHERE manifest_id = $1",
+    )
+    .bind(&manifest_id.to_bytes()[..])
+    .bind(i32::try_from(failures).unwrap_or(i32::MAX))
+    .bind(db_time(now.saturating_add(backoff(failures)))?)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
 }
 
 /// What [`renew_one`] did.
@@ -1086,12 +1329,13 @@ async fn renew_one(
     lock_manifest_shared(&mut tx, manifest_id).await?;
     hook!(env, RenewLocked);
     let id = &manifest_id.to_bytes()[..];
-    let lease: Option<(bool, i64)> =
-        sqlx::query_as("SELECT renew, retain_until FROM media.leases WHERE manifest_id = $1")
-            .bind(id)
-            .fetch_optional(&mut *tx)
-            .await?;
-    let Some((true, retain_until)) = lease else {
+    let lease: Option<(bool, i64, i32)> = sqlx::query_as(
+        "SELECT renew, next_attempt_at, failures FROM media.leases WHERE manifest_id = $1",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((true, next_attempt_at, failures)) = lease else {
         return Ok(Renewal::NotDue);
     };
     let found = row(&mut tx, manifest_id)
@@ -1109,8 +1353,7 @@ async fn renew_one(
         tx.commit().await?;
         return Ok(Renewal::Stopped);
     }
-    let due_before = now.saturating_add(hosted.limits.lease_term_secs / 2);
-    if time(retain_until)? > due_before {
+    if time(next_attempt_at)? > now {
         return Ok(Renewal::NotDue);
     }
     let objects: Vec<Vec<u8>> = sqlx::query_scalar(
@@ -1123,7 +1366,8 @@ async fn renew_one(
         .iter()
         .map(|bytes| text::content_id_from_db(bytes))
         .collect::<Result<Vec<_>, _>>()?;
-    let new_until = now.saturating_add(hosted.limits.lease_term_secs);
+    let term = hosted.limits.lease_term_secs;
+    let new_until = now.saturating_add(term);
     let lease = sign_lease(
         hosted,
         &found.account,
@@ -1142,14 +1386,42 @@ async fn renew_one(
             return Err(failure);
         }
     };
+    // The provider applied the lease to every listed content id, present
+    // or not, so the stored retain until is the new one either way. An
+    // incomplete renewal tries again after a backoff instead of half a
+    // term later, and its lost objects lose their location until a
+    // renewal finds them present again.
+    let (next, failures) = if absent.is_empty() {
+        (next_attempt(new_until, term), 0)
+    } else {
+        let failures = u32::try_from(failures).unwrap_or(0).saturating_add(1);
+        (now.saturating_add(backoff(failures)), failures)
+    };
     sqlx::query(
-        "UPDATE media.leases SET issued_at = $2, retain_until = $3, envelope = $4
-         WHERE manifest_id = $1 AND retain_until < $3",
+        "UPDATE media.leases
+         SET issued_at = CASE WHEN retain_until <= $3 THEN $2 ELSE issued_at END,
+             envelope = CASE WHEN retain_until <= $3 THEN $4 ELSE envelope END,
+             retain_until = GREATEST(retain_until, $3),
+             next_attempt_at = $5, failures = $6
+         WHERE manifest_id = $1",
     )
     .bind(id)
     .bind(db_time(now)?)
     .bind(db_time(new_until)?)
     .bind(lease.as_bytes())
+    .bind(db_time(next)?)
+    .bind(i32::try_from(failures).unwrap_or(i32::MAX))
+    .execute(&mut *tx)
+    .await?;
+    let lost: Vec<Vec<u8>> = absent.iter().map(|id| id.to_bytes().to_vec()).collect();
+    sqlx::query(
+        "UPDATE media.manifest_objects
+         SET lost_at = CASE WHEN content_id = ANY($2) THEN COALESCE(lost_at, $3) END
+         WHERE manifest_id = $1",
+    )
+    .bind(id)
+    .bind(&lost)
+    .bind(db_time(now)?)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;

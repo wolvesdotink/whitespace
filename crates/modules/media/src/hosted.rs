@@ -297,6 +297,11 @@ impl HostedMedia {
     pub fn grant_key(&self) -> &GrantKey {
         &self.grant_key
     }
+
+    /// The hosted provider, as the module reaches it.
+    pub fn storage(&self) -> &dyn HostedStorage {
+        self.storage.as_ref()
+    }
 }
 
 impl fmt::Debug for HostedMedia {

@@ -49,11 +49,25 @@ struct World {
     site: Site,
     provider: TestProvider,
     clock: ManualClock,
-    _dir: TempDir,
+    pool: PgPool,
+    provider_pool: PgPool,
+    backend: FsBackend,
+    limits: Limits,
+    dir: TempDir,
 }
+
+const WORLD_LIMITS: Limits = Limits {
+    max_stored_bytes: 1_000_000,
+    max_uploads: 4,
+    lease_term_secs: TERM,
+};
 
 impl World {
     async fn new(pool: PgPool) -> Self {
+        Self::with_limits(pool, WORLD_LIMITS).await
+    }
+
+    async fn with_limits(pool: PgPool, limits: Limits) -> Self {
         let dir = TempDir::new();
         // The provider's own pool, as in the binary: a registration holds
         // a connection of the hub's pool while the provider takes its own.
@@ -62,18 +76,38 @@ impl World {
             .connect_with((*pool.connect_options()).clone())
             .await
             .unwrap_or_else(|err| panic!("{err}"));
-        let state = PgStateStore::new(provider_pool);
-        state.migrate().await.unwrap_or_else(|err| panic!("{err}"));
+        PgStateStore::new(provider_pool.clone())
+            .migrate()
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
         let backend = FsBackend::open(&dir.0)
             .await
             .unwrap_or_else(|err| panic!("{err}"));
-        let grant_key = GrantKey::from_seed(&GRANT_SEED);
         let clock = ManualClock::new(UnixTime::from_secs(START));
-        let limits = Limits {
-            max_stored_bytes: 1_000_000,
-            max_uploads: 4,
-            lease_term_secs: TERM,
-        };
+        let (site, provider) =
+            Self::assemble(&pool, &provider_pool, &backend, &clock, limits).await;
+        Self {
+            site,
+            provider,
+            clock,
+            pool,
+            provider_pool,
+            backend,
+            limits,
+            dir,
+        }
+    }
+
+    /// A provider on the world's directory and state, recovered, and the
+    /// site that uses it.
+    async fn assemble(
+        pool: &PgPool,
+        provider_pool: &PgPool,
+        backend: &FsBackend,
+        clock: &ManualClock,
+        limits: Limits,
+    ) -> (Site, TestProvider) {
+        let grant_key = GrantKey::from_seed(&GRANT_SEED);
         let options = ProviderOptions {
             uploads: UploadPolicy::new()
                 .max_stored_bytes(limits.max_stored_bytes)
@@ -82,8 +116,8 @@ impl World {
         };
         let provider = Provider::with_options(
             PROVIDER,
-            backend,
-            state,
+            backend.clone(),
+            PgStateStore::new(provider_pool.clone()),
             HubKeys::new(grant_key.verifying_key().clone()),
             clock.clone(),
             options,
@@ -101,17 +135,44 @@ impl World {
         )
         .unwrap_or_else(|err| panic!("{err}"));
         let site = Site::build_with(
-            pool,
+            pool.clone(),
             |media| media,
             Some(hosted),
             Arc::new(FakeStorage::new()),
         )
         .await;
+        (site, provider)
+    }
+
+    /// Stops the hub and its provider and starts both again on the same
+    /// database and directory. The new provider runs restart recovery
+    /// before anything is served.
+    async fn restart(self) -> Self {
+        let Self {
+            site,
+            provider,
+            clock,
+            pool,
+            provider_pool,
+            backend,
+            limits,
+            dir,
+        } = self;
+        drop(site);
+        tokio::time::timeout(WAIT_LIMIT, provider.close())
+            .await
+            .unwrap_or_else(|_| panic!("a clone of the provider still lives"));
+        let (site, provider) =
+            Self::assemble(&pool, &provider_pool, &backend, &clock, limits).await;
         Self {
             site,
             provider,
             clock,
-            _dir: dir,
+            pool,
+            provider_pool,
+            backend,
+            limits,
+            dir,
         }
     }
 
@@ -120,19 +181,25 @@ impl World {
         self.clock.set(UnixTime::from_secs(at));
     }
 
-    /// Asks the hub for a grant as `creator` and uploads `bytes` with it.
-    async fn upload(&self, creator: &Creator, bytes: &[u8]) -> ContentId {
+    /// Asks the hub for a grant as `creator` for `bytes`.
+    async fn grant(&self, creator: &Creator, bytes: &[u8]) -> Vec<u8> {
         let id = ContentId::of(bytes);
         let size = u64::try_from(bytes.len()).unwrap_or(0);
         let reply = self.site.grant(creator.account, id, size, 1, 1).await;
-        let grant = unb64(
+        unb64(
             reply.assert_status(StatusCode::OK)["grant"]
                 .as_str()
                 .unwrap_or_default(),
-        );
+        )
+    }
+
+    /// Uploads `bytes` with `grant`.
+    async fn upload_with(&self, grant: &[u8], bytes: &[u8]) -> ContentId {
+        let id = ContentId::of(bytes);
+        let size = u64::try_from(bytes.len()).unwrap_or(0);
         let mut upload = self
             .provider
-            .start_upload(&grant, Some(size))
+            .start_upload(grant, Some(size))
             .await
             .unwrap_or_else(|err| panic!("{err}"));
         for piece in bytes.chunks(1000) {
@@ -144,6 +211,12 @@ impl World {
         let receipt = upload.finish().await.unwrap_or_else(|err| panic!("{err}"));
         assert_eq!(receipt.content_id, id);
         id
+    }
+
+    /// Asks the hub for a grant as `creator` and uploads `bytes` with it.
+    async fn upload(&self, creator: &Creator, bytes: &[u8]) -> ContentId {
+        let grant = self.grant(creator, bytes).await;
+        self.upload_with(&grant, bytes).await
     }
 
     async fn served(&self, id: ContentId) -> bool {
@@ -159,6 +232,27 @@ impl World {
             .sweep()
             .await
             .unwrap_or_else(|err| panic!("{err}"));
+    }
+
+    /// The files of generations in the backend's directory.
+    fn stored_files(&self) -> usize {
+        std::fs::read_dir(self.dir.0.join("objects"))
+            .map(|entries| entries.count())
+            .unwrap_or(0)
+    }
+
+    async fn usage(&self, account: ws_protocol::AccountId) -> ws_storage::AccountUsage {
+        self.provider
+            .account_usage(account)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"))
+    }
+
+    async fn grant_rows(&self) -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM media.grants")
+            .fetch_one(&self.pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"))
     }
 }
 
@@ -199,7 +293,14 @@ async fn a_deleted_manifest_leaves_hosted_storage_once_its_lease_ends(pool: PgPo
     // skew, the object is served; at that point it is not.
     let ends = START + TERM + MAX_CLOCK_SKEW_SECS;
     world.set_clock(ends - 1).await;
-    assert_eq!(world.site.renew().await, ws_media::RenewReport::default());
+    let report = world.site.renew().await;
+    assert_eq!(
+        report,
+        ws_media::RenewReport {
+            grants_reclaimed: report.grants_reclaimed,
+            ..ws_media::RenewReport::default()
+        }
+    );
     world.sweep().await;
     assert!(world.served(id).await);
     world.set_clock(ends).await;
@@ -209,7 +310,14 @@ async fn a_deleted_manifest_leaves_hosted_storage_once_its_lease_ends(pool: PgPo
 
 #[sqlx::test(migrations = false)]
 async fn an_object_another_account_still_names_stays(pool: PgPool) {
-    let world = World::new(pool).await;
+    let world = World::with_limits(
+        pool,
+        Limits {
+            max_stored_bytes: 5000,
+            ..WORLD_LIMITS
+        },
+    )
+    .await;
     let quill = world.site.creator(account(1), 1).await;
     let wren = world.site.creator(account(2), 2).await;
     let bytes = object(1, 2500);
@@ -226,6 +334,9 @@ async fn an_object_another_account_still_names_stays(pool: PgPool) {
         .register(&wren, &second)
         .await
         .assert_status(StatusCode::CREATED);
+    // Both accounts' leases keep the bytes, and both pay for them.
+    assert_eq!(world.usage(quill.account).await.stored_bytes, 2500);
+    assert_eq!(world.usage(wren.account).await.stored_bytes, 2500);
     world
         .site
         .delete(quill.account, &manifest_id(&first))
@@ -242,6 +353,15 @@ async fn an_object_another_account_still_names_stays(pool: PgPool) {
         world.sweep().await;
         assert!(world.served(id).await, "at {now}");
     }
+    // The deleted manifest's last lease and the upload hold ended: only
+    // the other account pays now, and the uploader has its whole quota
+    // back.
+    assert_eq!(world.usage(quill.account).await.stored_bytes, 0);
+    assert_eq!(world.usage(wren.account).await.stored_bytes, 2500);
+    let fresh = object(2, 5000);
+    let grant = world.grant(&quill, &fresh).await;
+    world.upload_with(&grant, &fresh).await;
+    assert_eq!(world.usage(quill.account).await.stored_bytes, 5000);
 }
 
 #[sqlx::test(migrations = false)]
@@ -303,4 +423,196 @@ async fn the_provider_enforces_the_limits_the_hub_checks_early(pool: PgPool) {
         started.err()
     );
     world.upload(&quill, &object(3, 400_000)).await;
+}
+
+/// Registers a manifest of one uploaded object at [`START`], lets the
+/// renewal loop miss the whole term, moves the clock to `late` seconds
+/// after the lease's end, optionally restarts hub and provider, and runs
+/// one renewal pass.
+async fn renew_late(
+    pool: PgPool,
+    late: u64,
+    restart: bool,
+) -> (World, String, ContentId, ws_media::RenewReport) {
+    let world = World::new(pool).await;
+    let quill = world.site.creator(account(1), 1).await;
+    let bytes = object(1, 2500);
+    let id = world.upload(&quill, &bytes).await;
+    let envelope = quill.manifest(&[&bytes]);
+    let manifest = manifest_id(&envelope);
+    world
+        .site
+        .register(&quill, &envelope)
+        .await
+        .assert_status(StatusCode::CREATED);
+    world.set_clock(START + TERM + late).await;
+    let world = if restart {
+        world.restart().await
+    } else {
+        world
+    };
+    let report = world.site.renew().await;
+    (world, manifest, id, report)
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_renewal_at_the_old_term_plus_299_seconds_keeps_the_object(pool: PgPool) {
+    let (world, manifest, id, report) = renew_late(pool, 299, true).await;
+    assert_eq!((report.renewed, report.incomplete), (1, 0));
+    assert!(world.served(id).await);
+    assert!(world.site.lost(&manifest).await.is_empty());
+    let now = START + TERM + 299;
+    assert_eq!(
+        world.site.schedule(&manifest).await,
+        Some((now + TERM - TERM / 2 - ws_media::RENEW_MARGIN_SECS, 0))
+    );
+    let view = world.site.read(&manifest).await;
+    assert_eq!(
+        view.assert_status(StatusCode::OK)["objects"][0]["locations"][0]["base_url"],
+        BASE_URL
+    );
+}
+
+/// At the old term plus the skew the object has ended. The provider does
+/// not bring it back, and the hub records the loss instead of a healthy
+/// lease: it marks the object lost, names no location for it, and tries
+/// again after a backoff.
+async fn check_lost_at_300(world: &World, manifest: &str, id: ContentId) {
+    let now = START + TERM + 300;
+    assert!(!world.served(id).await);
+    assert_eq!(world.site.lost(manifest).await, vec![id]);
+    assert_eq!(
+        world.site.schedule(manifest).await,
+        Some((now + ws_media::RENEW_RETRY_MIN_SECS, 1))
+    );
+    assert_eq!(
+        world.site.lease(manifest).await,
+        Some((now, now + TERM, true))
+    );
+    let view = world.site.read(manifest).await;
+    let object_view = &view.assert_status(StatusCode::OK)["objects"][0];
+    assert_eq!(object_view["lost"], true);
+    assert_eq!(object_view["locations"], serde_json::json!([]));
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_renewal_at_the_old_term_plus_300_seconds_after_a_restart_reports_the_loss(pool: PgPool) {
+    let (world, manifest, id, report) = renew_late(pool, 300, true).await;
+    assert_eq!((report.renewed, report.incomplete), (0, 1));
+    // Recovery removed the bytes before the provider served anything.
+    assert_eq!(world.stored_files(), 0);
+    check_lost_at_300(&world, &manifest, id).await;
+
+    // The creator uploads the object again under a new grant, and the
+    // next attempt after the backoff finds it present.
+    let quill = world.site.creator(account(1), 9).await;
+    world.upload(&quill, &object(1, 2500)).await;
+    world
+        .set_clock(START + TERM + 300 + ws_media::RENEW_RETRY_MIN_SECS)
+        .await;
+    let report = world.site.renew().await;
+    assert_eq!((report.renewed, report.incomplete), (1, 0));
+    assert!(world.site.lost(&manifest).await.is_empty());
+    assert!(world.served(id).await);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_renewal_at_the_old_term_plus_300_seconds_without_a_restart_reports_the_loss(
+    pool: PgPool,
+) {
+    let (world, manifest, id, report) = renew_late(pool, 300, false).await;
+    assert_eq!((report.renewed, report.incomplete), (0, 1));
+    check_lost_at_300(&world, &manifest, id).await;
+}
+
+/// Deletion stops renewal. A hub and provider that are down when the
+/// retention ends keep the bytes on disk; the restart's recovery removes
+/// them before the provider serves anything.
+#[sqlx::test(migrations = false)]
+async fn a_restart_after_the_retention_deadline_removes_the_bytes_before_serving(pool: PgPool) {
+    let world = World::new(pool).await;
+    let quill = world.site.creator(account(1), 1).await;
+    let bytes = object(1, 2500);
+    let id = world.upload(&quill, &bytes).await;
+    let envelope = quill.manifest(&[&bytes]);
+    let manifest = manifest_id(&envelope);
+    world
+        .site
+        .register(&quill, &envelope)
+        .await
+        .assert_status(StatusCode::CREATED);
+    world
+        .site
+        .delete(quill.account, &manifest)
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    // Down from now on: no renewal, no sweep.
+    world.set_clock(START + TERM + MAX_CLOCK_SKEW_SECS).await;
+    assert_eq!(world.stored_files(), 1);
+    let world = world.restart().await;
+    assert_eq!(world.stored_files(), 0);
+    assert!(!world.served(id).await);
+}
+
+/// Grant issuance is not upload admission: two grants for one account
+/// with room for one upload at a time are both issued, and the provider
+/// admits one upload at a time. The second grant stays usable.
+#[sqlx::test(migrations = false)]
+async fn grants_issued_at_once_compete_at_upload_admission(pool: PgPool) {
+    let world = World::with_limits(
+        pool,
+        Limits {
+            max_uploads: 1,
+            ..WORLD_LIMITS
+        },
+    )
+    .await;
+    let quill = world.site.creator(account(1), 1).await;
+    let (a, b) = (object(1, 2500), object(2, 2500));
+    let (grant_a, grant_b) = tokio::join!(world.grant(&quill, &a), world.grant(&quill, &b));
+    let mut first = world
+        .provider
+        .start_upload(&grant_a, Some(2500))
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let refused = world.provider.start_upload(&grant_b, Some(2500)).await;
+    assert!(
+        matches!(refused, Err(ProviderError::Refused(Refusal::RateLimited))),
+        "{:?}",
+        refused.err()
+    );
+    first.write(&a).await.unwrap_or_else(|err| panic!("{err}"));
+    first.finish().await.unwrap_or_else(|err| panic!("{err}"));
+    world.upload_with(&grant_b, &b).await;
+}
+
+/// The rows of expired grants are reclaimed by the renewal loop; a grant
+/// still in its validity window keeps its row and stays usable.
+#[sqlx::test(migrations = false)]
+async fn expired_grants_are_reclaimed_and_open_ones_stay_usable(pool: PgPool) {
+    let world = World::new(pool).await;
+    let quill = world.site.creator(account(1), 1).await;
+    let (a, b) = (object(1, 2500), object(2, 2500));
+    let lifetime = ws_media::grant_lifetime(2500);
+    let grant_a = world.grant(&quill, &a).await;
+    world.set_clock(START + 600).await;
+    let grant_b = world.grant(&quill, &b).await;
+    assert_eq!(world.grant_rows().await, 2);
+
+    // One second before grant A's validity ends, nothing is reclaimed.
+    let a_ends = START + lifetime + MAX_CLOCK_SKEW_SECS;
+    world.set_clock(a_ends - 1).await;
+    assert_eq!(world.site.renew().await.grants_reclaimed, 0);
+    world.set_clock(a_ends).await;
+    assert_eq!(world.site.renew().await.grants_reclaimed, 1);
+    assert_eq!(world.grant_rows().await, 1);
+    // Grant B still works; grant A is past its validity at the provider.
+    world.upload_with(&grant_b, &b).await;
+    let expired = world.provider.start_upload(&grant_a, Some(2500)).await;
+    assert!(expired.is_err());
+    world
+        .set_clock(START + 600 + lifetime + MAX_CLOCK_SKEW_SECS)
+        .await;
+    assert_eq!(world.site.renew().await.grants_reclaimed, 1);
+    assert_eq!(world.grant_rows().await, 0);
 }
