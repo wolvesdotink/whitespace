@@ -50,7 +50,8 @@ pub struct Setup {
     pub app: axum::Router,
     pub audience: Audience,
     /// The hub root key whose key id is the audience. A real hub keeps it
-    /// offline; tests use it to certify hub keys they make themselves.
+    /// offline. Tests read its public key, which a client and a viewer
+    /// start from.
     pub hub_root: Arc<SigningKey>,
     /// The hub media key of this app, of the test seed, with its signing
     /// window.

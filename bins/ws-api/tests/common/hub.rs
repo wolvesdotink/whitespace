@@ -64,8 +64,8 @@ pub fn certificate(
     .to_vec()
 }
 
-/// Active certificates for the media and directory keys, from 60 seconds
-/// before `now` for 30 days.
+/// Active certificates for the media and directory keys, valid from 60
+/// seconds before `now` until 30 days after `now`.
 pub fn certificates(now: u64) -> Vec<CertificateFile> {
     let until = now + 30 * 86_400;
     [

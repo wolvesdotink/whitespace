@@ -4,8 +4,9 @@
 //! It creates a fresh database on the Postgres server that `DATABASE_URL`
 //! names, migrates it with the production registry, generates a hub root
 //! key, a hub media key and a hub directory key, certifies both working
-//! keys under the root for 30 days, starts the hub's keys as `ws-api`
-//! does, and serves the complete API on an ephemeral port of 127.0.0.1.
+//! keys under the root from 60 seconds before the start until 30 days
+//! after it, starts the hub's keys as `ws-api` does, and serves the
+//! complete API on an ephemeral port of 127.0.0.1.
 //! The database is named by `WS_TEST_HUB_DATABASE` if
 //! that is set, and otherwise gets a random name; either way it is
 //! `ws_test_hub_` followed by 16 lowercase hex digits. `WS_TEST_HUB_OWNER`
@@ -229,8 +230,8 @@ async fn drop_locked(admin: &mut PgConnection, claim: &Claim) -> Result<(), Erro
     }
 }
 
-/// An active certificate for `key` in `role`, signed by `hub_root`, from 60
-/// seconds before `now` for 30 days.
+/// An active certificate for `key` in `role`, signed by `hub_root`, valid
+/// from 60 seconds before `now` until 30 days after `now`.
 fn certificate(
     hub_root: &SigningKey,
     name: &str,
