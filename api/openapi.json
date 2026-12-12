@@ -172,7 +172,7 @@
           "directory"
         ],
         "summary": "Every hub key certificate.",
-        "description": "The certificates the offline hub root key signed for the hub's grant,\nmedia and directory keys, of every state, as the hub read them when it\nstarted (section 6 of docs/protocol/directory.md). A verifier that\nholds the hub root key adds each to its keyring, and then verifies\nevery other answer of the directory and every publication record with\nthe working keys they certify. A cache may keep the list for an hour.",
+        "description": "The certificates the offline hub root key signed for the hub's grant,\nmedia and directory keys, of every state (section 6 of\ndocs/protocol/directory.md). Returns retained hub certificates in\nfirst-acceptance order, followed by newly configured certificates in\nfile order, with duplicate envelopes omitted. A verifier starts with the\nhub root public key, learns the hub key certificates, and authenticates\nand pins the account root before verifying a key standing. It verifies\nevery other answer of the directory and every publication record with\nthe working keys they certify. A cache may keep the list for an hour.",
         "operationId": "hub_keys",
         "responses": {
           "200": {
@@ -224,7 +224,7 @@
           "directory"
         ],
         "summary": "The key standing answer of one device key.",
-        "description": "The hub directory key states that the device key acts for an account,\nwith its certificate exactly as the hub recorded it and, if the hub\nrecorded a revocation or sign-out, that envelope with R, the first time\nthe hub recorded one (section 7 of docs/protocol/directory.md). The\nanswer is signed at most 21600 seconds before the hub serves it, and\nagain whenever the hub's records of the key change, so no answer the\nhub serves leaves out a revocation it recorded before the request.\n`max-age` lets a cache keep it until it is 43200 seconds old, or until\nthe hub may no longer sign with its directory key if that comes first.\nA key the\nhub has no record of gets 404 and no signed answer: a verifier treats\nthat as no answer (section 7.1).",
+        "description": "The hub directory key states that the device key acts for an account,\nwith its certificate exactly as the hub recorded it and, if the hub\nrecorded a revocation or sign-out, that envelope with R, the first time\nthe hub recorded one (section 7 of docs/protocol/directory.md). The\nhub serves a stored answer younger than 21600 seconds whose facts match\nthe current records, and signs a new one otherwise. A lookup whose\nshared lock is granted after a revocation commits sees that revocation.\nThe oldest answer and the remaining signing window determine `max-age`\nat the final clock reading. A key the\nhub has no record of gets 404 and no signed answer: a verifier treats\nthat as no answer (section 7.1).",
         "operationId": "key_standing",
         "parameters": [
           {

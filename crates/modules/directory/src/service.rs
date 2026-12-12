@@ -150,8 +150,9 @@ impl SignedDirectory {
     /// 1. It takes the configuration row exclusively, so it waits for every
     ///    transaction that serves or signs under the configuration row, and
     ///    for every other start.
-    /// 2. It reads the certificates committed to the database and adds
-    ///    each configured file it does not hold yet, in file order.
+    /// 2. Startup loads the certificates already committed to the database
+    ///    when it reads them, then adds the configured files. Omitting a
+    ///    file from a sequential restart preserves its stored certificate.
     /// 3. It peeks at the hub clock through `clock` and checks the keys at
     ///    that reading with [`HubKeys::load`]. If they do not hold up, it
     ///    stores that reading and commits, then fails.
@@ -172,6 +173,10 @@ impl SignedDirectory {
     /// one refuses every directory answer, the certificate list and every
     /// publication with `hub_key_unusable`. Processes with the same
     /// fingerprint serve side by side.
+    ///
+    /// Version 1 does not support replacing the hub root in an existing
+    /// deployment. Startup verifies retained certificates against the
+    /// configured root and refuses a root under which they do not verify.
     ///
     /// # Errors
     ///

@@ -1,8 +1,9 @@
 //! The key directory module: the hub's side of
 //! `docs/protocol/directory.md`.
 //!
-//! The hub serves what a verifier needs to check everything the hub signs
-//! with nothing but the hub root key it ships with (section 13):
+//! A verifier starts with the hub root public key, learns the hub key
+//! certificates, and authenticates and pins the account root before
+//! verifying a key standing. The hub serves what that takes (section 13):
 //!
 //! - the hub key certificates of its grant, media and directory keys, as
 //!   the offline hub root key signed them;
@@ -39,8 +40,8 @@
 //!
 //! The hub root key stays offline. The binary reads the hub root public
 //! key, every certificate the root signed and the seeds of the working
-//! keys from its settings, and [`HubKeys::load`] checks them with the hub
-//! clock before the hub serves anything: a working key without a
+//! keys from its settings, and [`SignedDirectory::start`] checks them with
+//! [`HubKeys::load`] at the hub clock before the hub serves anything: a working key without a
 //! certificate for its role under which the hub may sign now stops the
 //! process with a message that names the key and says why. When a window
 //! closes while the hub runs, the module refuses to sign and answers
@@ -49,18 +50,22 @@
 //!
 //! # Freshness and caching
 //!
-//! The hub signs an answer again once it is 21600 seconds old, and lets a
-//! cache keep it until it is 43200 seconds old (section 13). See
-//! [`fresh`].
+//! On demand, the hub refreshes answers whose stated facts changed or
+//! whose age reached 21,600 seconds. A lookup can commit usable answers in
+//! chunks and return 503 `busy` if it reaches its work limit. Committed
+//! answers remain available to subsequent requests while they are fresh.
+//! See [`fresh`] for how long a cache may keep them.
 //!
 //! # Concurrency
 //!
 //! A stored answer is served only after the serving transaction compared
 //! it with the identity module's records, under the shared lock on each
-//! device key that a revocation waits for. So no answer that leaves out a
-//! revocation is served after the revocation was recorded, and an answer
-//! signed while a revocation waits carries an answered at at or before R.
-//! The store's module docs give the lock order and the argument.
+//! device key that a revocation waits for. A lookup whose shared lock is
+//! granted after a revocation commits sees that revocation. A lookup that
+//! held the lock first can finish sending its earlier answer after the
+//! revocation commits. An answer signed while a revocation waits carries
+//! an answered at at or before R. The store's module docs give the lock
+//! order, the configuration fence and the work limits.
 //!
 //! # Tests
 //!

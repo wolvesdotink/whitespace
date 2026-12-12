@@ -10,11 +10,11 @@ Every answer carries `Cache-Control: no-store`, so a deleted post stops being se
 
 | Route | Signed | Does | Answers |
 |---|---|---|---|
-| `PUT /posts/{post_id}` | yes | Publishes a post of the caller | 201 published, 200 published before, 400, 401, 403, 409, 413, 422 |
-| `GET /posts/{post_id}` | no | The post and its record | 200, 400, 404 |
+| `PUT /posts/{post_id}` | yes | Publishes a post of the caller | 201 published, 200 published before, 400, 401, 403, 409, 413, 422, 503 |
+| `GET /posts/{post_id}` | no | The post and its record | 200, 400, 404, 500, 503 |
 | `DELETE /posts/{post_id}` | yes | Deletes a post of the caller | 204, 400, 401, 404, 413 |
-| `GET /posts/by-account/{account}` | no | A creator's posts, newest first, in pages | 200, 400 |
-| `GET /posts/feed` | yes | The caller's following feed, newest first, in pages | 200, 400, 401, 413 |
+| `GET /posts/by-account/{account}` | no | A creator's posts, newest first, in pages | 200, 400, 500, 503 |
+| `GET /posts/feed` | yes | The caller's following feed, newest first, in pages | 200, 400, 401, 413, 500, 503 |
 
 Bodies. Envelopes are base64url without padding, post ids 66 lowercase hex digits, account ids 32 and key ids 64:
 
@@ -46,8 +46,10 @@ Every refusal is a problem detail with a `code`. When one block is at fault, the
 | `too_long` | 422 | The text blocks together have more than 5000 grapheme clusters |
 | `post_deleted` | 409 | The post id was deleted and is never published again |
 | `post_not_found` | 404 | No post the hub serves has this id, or, for a deletion, no post of the caller |
-| `hub_key_unusable` | 503 | The hub media key may not sign at the publication time, or a read needs a hub key certificate the hub does not hold |
-| `busy` | 503 | A read met a change under each of 3 reads, or the directory signed only part of the answers. Has `Retry-After: 1` |
+| `hub_key_unusable` | 503 | `hub_key_unusable` covers signing or directory configuration failures and media keys the hub cannot supply for verification |
+| `busy` | 503 | `busy` covers the directory's work limit or three unsuccessful post eligibility checks and carries `Retry-After: 1` |
+
+A read answers 500 when the directory finds that a signing key's recorded certificate, revocation or sign-out does not verify at the time the hub recorded it. The identity module checks new records, but can still accept activity from a legacy device whose recorded evidence fails this check, so a publish can succeed and a later read of that post fail. The hub keeps the recorded times as they are.
 
 ## Publishing
 
@@ -121,9 +123,9 @@ Cursors and marks are always accepted again: each one the server returns is the 
 
 ## Key standing
 
-Every answer that serves posts carries a `directory` member with the signed answers of the key directory a viewer needs for section 11: a key standing for each device key that signed a post of the answer, signed by the hub directory key, and the hub key certificates of each hub media key that signed a record of the answer and of the directory key. The module gets them through the `HubDirectory` of ws-core, which the directory module implements, in one call per answer, whatever the number of posts: a page of 50 posts by 3 device keys asks for 3 standings. A viewer can verify the post from this response after it authenticates and pins the account's root key, with `DirectoryState::verify_published_post`. A viewer starting with the hub root public key first verifies the directory key certificate, then verifies and pins the account root key statement, then verifies the post's key standing. Nothing of it depends on TLS: every part is signed.
+Every answer that serves posts carries a `directory` member with the signed answers of the key directory a viewer needs for section 11: a key standing for each device key that signed a post of the answer, signed by the hub directory key, and the hub key certificates of each hub media key that signed a record of the answer and of the directory key. The module gets them through the `HubDirectory` of ws-core, which the directory module implements. Each read attempt asks the directory for one batch covering the page and its lookahead, and sends the standing and certificate material for the posts on the returned page. A page of 50 posts by 3 device keys asks for at most 4 standings, one more for the lookahead post's key. A viewer can verify the post from this response after it authenticates and pins the account's root key, with `DirectoryState::verify_published_post`. A viewer starting with the hub root public key first verifies the directory key certificate, then verifies and pins the account root key statement, then verifies the post's key standing. Nothing of it depends on TLS: every part is signed.
 
-The directory answers are read after the posts, in the directory module's own transaction, because it may sign and store new answers. The directory reads the standings under each key's shared lock and says, next to the signed answers, what each states: the account and R. That is the final word on what the hub serves. A post whose answered standing names another account, or an R at or before its receipt time, was revoked after the posts were read, and the module reads the posts again: the single read, the account list and the feed, with their cursors, `new_posts` and `caught_up`, and the post after a page, which decides the cursor. After 3 reads that each meet a change, the route answers 503 `busy` with `Retry-After: 1`. So the hub never serves a post with a standing that withholds it.
+The directory answers are read after the posts, in the directory module's own transaction, because it may sign and store new answers. The directory reads standings after the post snapshot. If a standing is missing, names a different account, or records R at or before a post's receipt time, the posts module retries the read, including the post that determines whether another page exists. A read makes at most three attempts to assemble a page whose posts and lookahead agree with the directory's standings. The lookahead needs a device standing for eligibility and contributes no media certificate to the response. After three attempts the route answers 503 `busy` with `Retry-After: 1`. So the hub never serves a post with a standing that withholds it.
 
 A post whose signing key was revoked at or before its receipt time reads as `post_not_found` and is left out of every list. If the hub holds no certificate that lets a verifier use the media key of a record, the read answers 503 `hub_key_unusable` rather than an answer that would not verify.
 
@@ -131,7 +133,7 @@ A post whose signing key was revoked at or before its receipt time reads as `pos
 
 `ws-api` reads the seed of the hub media key from `WS_HUB_MEDIA_KEY_SEED`, 64 lowercase hex digits, and refuses to start without it, or without a certificate for it from the hub root key that lets it sign now (see the directory module's README). The seed is a secret: keep it in a secret store, never in a file in the repository. To rotate the key, start the hub with a new seed and a certificate for it. The module keeps the current key and every earlier key that signed a stored record in its table `media_keys`, for later signing and serving decisions. No route reads it yet.
 
-`ws-api` gives the key its signing window from its certificates: from 300 seconds before the earliest issued at up to the latest valid until, or the since of a retirement if that comes first. A publication whose publication time falls outside the window is refused with 503 `hub_key_unusable`, and nothing of it is stored but the hub clock reading, so the hub never signs a record no verifier accepts, and a system clock that steps back never makes the key usable again. A retry of a post published before still gets its record. The window is fixed when the hub starts: a renewed certificate takes effect after a restart.
+`ws-api` gives the key its signing window from its certificates: from 300 seconds before the earliest issued at up to the latest valid until, or the since of a retirement if that comes first. A new publication outside the media key's signing window returns 503 `hub_key_unusable` and commits the hub clock reading. Nothing of the post is stored, so the hub never signs a record no verifier accepts, and a system clock that steps back never makes the key usable again. A retry of a post published before still gets its record. The window is fixed when the hub starts: a renewed certificate takes effect after a restart. Every publication also takes the directory module's configuration row shared, and a process whose hub key configuration is no longer the active one answers 503 `hub_key_unusable` and stores nothing (see the directory module's README).
 
 ## Decisions
 
@@ -142,7 +144,7 @@ These are the choices of the first version. The project owner may change any of 
 | Reading other modules' records | Interfaces in ws-core (`KeyDirectory`, `FollowGraph`) that identity and social implement, wired in by `ws-api` | Events: a revocation must be seen inside the publishing transaction, under a lock |
 | Media | Refused with `media_not_supported` (422), the module's own code | Designing a media interface now: the storage side does not exist yet |
 | Read shape | The envelope, the record and the directory's signed answers for them | |
-| Key standings | The directory's signed answers, one set per answer, deduplicated over the posts | Unsigned standings: a viewer that trusted them would depend on TLS, which sections 11 and 15 rule out. One set per post: a list would ask and send the same answer many times |
+| Key standings | The directory's signed answers. Each read attempt asks the directory for one batch covering the page and its lookahead, and sends the standing and certificate material for the posts on the returned page | Unsigned standings: a viewer that trusted them would depend on TLS, which sections 11 and 15 rule out. One set per post: a list would ask and send the same answer many times |
 | A media key outside its window | 503 `hub_key_unusable`, nothing stored but the clock reading | Signing anyway: no verifier would accept the record, and nobody would notice |
 | A post withheld by the directory's standings after the read | Read again, up to 3 times, then 503 `busy` | Serving the post with a standing that withholds it: a viewer would refuse it, and the hub would serve what it withholds |
 | Deleted or unknown post | The same 404 `post_not_found` | Telling them apart: it would show that a deleted post existed |
@@ -191,7 +193,7 @@ A retry, a second deletion, and a refused or failed request publish nothing.
 - `src/tests/concurrency.rs`: two copies of one publication, also one that arrives while the first waits for the counter, publication against deletion both ways, publication against revocation both ways, with R at exactly the receipt time and R later, a revocation between the receipt reading and the publication, and two publications and two revocations through the waits that would deadlock if the receipt reading locked the clock row. The stand-in key directory reads and stores the clock as the identity module does, so those lock waits happen in the tests.
 - `bins/ws-api/tests/posts.rs`: the routes with real signatures, the real key directory and follow graph.
 - `bins/ws-api/tests/races.rs`: with the real identity module, a revocation that commits between the posts read and the directory answers of a single read, an account list and a feed: the post is left out, and the list and the feed read again, with the cursor and the new posts of the page they serve.
-- `bins/ws-api/tests/clock.rs`: the media key at its last second, at valid until, after the system time goes back, and at a restart, with the real identity clock.
+- `bins/ws-api/tests/clock.rs`: the media key at its last second, at valid until, after the system time goes back, and at a restart, with the real identity clock; a deployment with another media key stops an older running one from publishing and serving.
 - `bins/ws-api/tests/viewer.rs`: a viewer that starts with the hub root key and pins the account's root key from the root key statement verifies a served post with `DirectoryState::verify_published_post`, before and after a revocation.
 
 The tests here use stand-ins for the verifier, the key directory, the follow graph and the signing directory, in `tests/common`.

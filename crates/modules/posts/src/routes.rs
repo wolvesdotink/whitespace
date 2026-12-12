@@ -398,15 +398,17 @@ fn eligible(standings: &[AnsweredStanding], post: &Eligibility) -> bool {
         })
 }
 
-/// The directory answers for the posts of `served`, from one call into
-/// the [`HubDirectory`]: each signing key and each media key once. The
-/// key `extra`, the post after a page, is asked about too, but its answer
-/// is not sent.
+/// The directory answers for one read attempt: one batch covering the
+/// page `served` and its lookahead `extra`, from one call into the
+/// [`HubDirectory`], each signing key and each media key once. It sends
+/// the standing and certificate material for the posts on the page. The
+/// lookahead needs a device standing for eligibility and contributes no
+/// media certificate to the response.
 ///
-/// The posts were read in an earlier transaction. The directory reads the
-/// standings again, later, under each key's lock, so its answer is the
-/// final word: `None` if it withholds a post of `served` or `extra`, and
-/// the caller reads the posts again.
+/// The directory reads standings after the post snapshot. `None` if a
+/// standing is missing, names a different account, or records R at or
+/// before the receipt time of a post of `served` or `extra`: then the
+/// caller reads the posts again.
 async fn directory_answers(
     state: &AppState,
     served: &Served,

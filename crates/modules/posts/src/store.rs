@@ -20,7 +20,12 @@
 //! 1. the transaction-scoped advisory lock of its post id, so one post id
 //!    has one writer at a time, and two copies of one publication, or a
 //!    publication and a deletion of the same post, run one after the
-//!    other;
+//!    other. Right after it, the directory module's configuration row,
+//!    shared, through [`HubDirectory::check_configuration`]: the
+//!    publication refuses with `hub_key_unusable` and stores nothing
+//!    unless this process's hub key configuration is the active one, and a
+//!    start that activates another configuration waits for the publication
+//!    to commit;
 //! 2. the shared lock on the post's signing key, through
 //!    [`KeyDirectory::lock_device_key`], which a revocation of that key
 //!    waits for;
@@ -39,7 +44,8 @@
 //! The other transactions that take these locks:
 //!
 //! - A retry or a post refused by the untimed checks takes the post id
-//!   lock, the signer's shared lock and then reads the clock through
+//!   lock, the configuration row, the signer's shared lock and then reads
+//!   the clock through
 //!   [`KeyDirectory::hub_clock`]. A new post that reaches the timed checks
 //!   takes the counter before reading the publication time, including when
 //!   those checks refuse it.
@@ -48,10 +54,15 @@
 //!   shared or exclusive, then the clock row, and nothing after the clock
 //!   row that another transaction holds while it waits for a lock. A
 //!   revocation takes the key's row exclusively and then reads the clock
-//!   for R. The identity module never takes the counter or a post id lock.
+//!   for R. The identity module never takes the counter, a post id lock or
+//!   the configuration row.
+//! - The directory module takes the configuration row shared in every
+//!   transaction, before device key rows, and exclusively at a start,
+//!   before the clock row. It never takes a post id lock or the counter.
 //!
 //! So there is one order for every lock: reservation rows and post id
-//! locks, then device key rows, then the counter, then the clock row, then
+//! locks, then the configuration row, then device key rows, then the
+//! counter, then the clock row, then
 //! the media key row and the outbox. Every transaction takes the locks it
 //! needs in that order and holds each until it commits. So a transaction
 //! waits only for a lock later in the order than every lock it holds. In
@@ -66,7 +77,7 @@
 //! Another publication that holds the counter and reads its publication
 //! time waits for the clock row: a cycle. The peek in step 3 holds
 //! nothing, so the publication waits for the counter holding only its post
-//! id lock and its key's shared lock. A revocation of that key waits for
+//! id lock, the configuration row shared and its key's shared lock. A revocation of that key waits for
 //! the key and holds no clock row, the publication that holds the counter
 //! may take the clock row, and a transaction that holds the clock row
 //! waits for nothing a publication holds. `tests::concurrency` drives two

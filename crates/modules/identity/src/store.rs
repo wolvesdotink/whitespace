@@ -130,8 +130,9 @@ pub(crate) struct NewDevice<'a> {
 /// certificate or the signed at of a revocation or sign-out, that is more
 /// than the clock skew after `clock`, the hub clock reading that records
 /// it. A verifier refuses such a record in a key standing (sections 11.3
-/// steps 7 and 8 of `docs/protocol/directory.md`), so the hub never
-/// records one. The routes check the same rule with the system time
+/// steps 7 and 8 of `docs/protocol/directory.md`), so the hub records no
+/// new one. Records from before this check keep their times, see the
+/// crate docs. The routes check the same rule with the system time
 /// before the transaction, but only this check, in the transaction that
 /// records the reading, holds when the clock moved in between.
 fn check_dated(inner: UnixTime, clock: UnixTime, what: &str) -> Result<(), Failure> {

@@ -9,16 +9,13 @@
 //! - The hub reuses a stored answer only while it is younger than
 //!   [`REFRESH_AGE_SECS`], 21600 seconds, at the hub clock reading it
 //!   decides by, and signs a new one otherwise.
-//! - It sends `Cache-Control: public, max-age=N` with N = 43200 minus the
-//!   answer's age at the stored final hub clock reading of the request, by
-//!   `cache_seconds`, and the oldest answer of a response decides N. N is
-//!   never more than the rest of the directory key's signing window: a
-//!   cache does not keep an answer after the hub itself stopped serving.
-//!   A
-//!   cache that adds its own time to the age, as HTTP caches do with
-//!   `Age`, never serves the answer later than 43200 seconds after its
-//!   answered at by the hub clock. A request reads the clock at most a few
-//!   times within one transaction, so N stays close to 21600 or more.
+//! - It sends `Cache-Control: public, max-age=N`, by `cache_seconds`. The
+//!   oldest answer and the remaining signing window determine `max-age` at
+//!   the final clock reading. The signing window can reduce the lifetime
+//!   below 21,600 seconds. N is at most 43200 minus the oldest answer's
+//!   age, so a cache that adds its own time to the age, as HTTP caches do
+//!   with `Age`, never serves the answer later than 43200 seconds after its
+//!   answered at by the hub clock.
 //!
 //! Ages are measured by the hub clock, the clock that never goes back.
 //! After the system time goes back, the hub clock stands still until the
@@ -30,8 +27,9 @@ use ws_protocol::UnixTime;
 use ws_protocol::limits::MAX_SERVED_ANSWER_AGE_SECS;
 
 /// The age at which the hub signs an answer again instead of serving the
-/// stored one: half the serving bound, so a cache can keep every answer
-/// the hub serves for at least the other half.
+/// stored one: half the serving bound, so a cache can keep an answer the
+/// hub serves for at least the other half, unless the directory key's
+/// signing window ends sooner.
 pub const REFRESH_AGE_SECS: u64 = MAX_SERVED_ANSWER_AGE_SECS / 2;
 
 /// Whether the hub may serve a stored answer with `answered_at` at `now`,

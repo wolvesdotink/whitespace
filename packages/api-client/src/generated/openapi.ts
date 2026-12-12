@@ -61,9 +61,12 @@ export interface paths {
         /**
          * Every hub key certificate.
          * @description The certificates the offline hub root key signed for the hub's grant,
-         *     media and directory keys, of every state, as the hub read them when it
-         *     started (section 6 of docs/protocol/directory.md). A verifier that
-         *     holds the hub root key adds each to its keyring, and then verifies
+         *     media and directory keys, of every state (section 6 of
+         *     docs/protocol/directory.md). Returns retained hub certificates in
+         *     first-acceptance order, followed by newly configured certificates in
+         *     file order, with duplicate envelopes omitted. A verifier starts with the
+         *     hub root public key, learns the hub key certificates, and authenticates
+         *     and pins the account root before verifying a key standing. It verifies
          *     every other answer of the directory and every publication record with
          *     the working keys they certify. A cache may keep the list for an hour.
          */
@@ -89,12 +92,11 @@ export interface paths {
          *     with its certificate exactly as the hub recorded it and, if the hub
          *     recorded a revocation or sign-out, that envelope with R, the first time
          *     the hub recorded one (section 7 of docs/protocol/directory.md). The
-         *     answer is signed at most 21600 seconds before the hub serves it, and
-         *     again whenever the hub's records of the key change, so no answer the
-         *     hub serves leaves out a revocation it recorded before the request.
-         *     `max-age` lets a cache keep it until it is 43200 seconds old, or until
-         *     the hub may no longer sign with its directory key if that comes first.
-         *     A key the
+         *     hub serves a stored answer younger than 21600 seconds whose facts match
+         *     the current records, and signs a new one otherwise. A lookup whose
+         *     shared lock is granted after a revocation commits sees that revocation.
+         *     The oldest answer and the remaining signing window determine `max-age`
+         *     at the final clock reading. A key the
          *     hub has no record of gets 404 and no signed answer: a verifier treats
          *     that as no answer (section 7.1).
          */

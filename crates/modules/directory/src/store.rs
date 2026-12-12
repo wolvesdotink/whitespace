@@ -20,9 +20,14 @@
 //! 4. the hub may sign with that directory key at every reading the
 //!    transaction took ([`HubKeys::check_signing`]).
 //!
-//! Otherwise it signs a new answer, stores it and serves it. A failed
-//! check 4 refuses the request instead. So the hub never needs to learn
-//! of a change to invalidate a stored answer: every request compares.
+//! Otherwise it signs a new answer. A failed check 4 refuses the request
+//! instead. On demand, the hub refreshes answers whose stated facts
+//! changed or whose age reached 21,600 seconds. A lookup can commit usable
+//! answers in chunks and return 503 `busy` if it reaches its work limit.
+//! Committed answers remain available to subsequent requests while they
+//! are fresh. A lookup compares the cached facts with the current identity
+//! records or provider settings. Key standing lookups hold the device
+//! key's shared lock.
 //!
 //! # The hub clock
 //!
@@ -46,27 +51,46 @@
 //!
 //! # Configuration
 //!
-//! All serving processes for one hub must use the same directory key and provider settings, and a change to either requires a cutover that stops the old configuration from serving.
+//! The row of `configuration` holds the fingerprint of the hub key
+//! configuration that may serve and sign. The fingerprint covers the hub
+//! root key, every working key with its role, the directory key, the
+//! provider settings and the set of hub key certificates the process
+//! loaded (see `SignedDirectory::start`). A process activates its
+//! configuration at start: [`begin_activation`] takes the row
+//! `FOR UPDATE`, so it waits for every transaction that holds it shared
+//! and every other activation waits for it. Then the process reads the
+//! committed certificates with [`stored_certificates`], checks its keys,
+//! and [`write_activation`] stores the fingerprint, the new certificates
+//! and the removal of entries of providers no longer in the settings, in
+//! the same transaction.
 //!
-//! The row of `configuration` names the fingerprint of the configuration
-//! that serves: the directory key id and every provider setting.
-//! [`activate`] stores the fingerprint of a process at its start. Every
-//! transaction that serves an answer first takes that row `FOR SHARE` and
-//! refuses with `hub_key_unusable` unless it names its own process's
-//! configuration. So once a process with other settings started, a process
-//! with the old ones serves nothing more, and the two never replace each
-//! other's answers. Processes with the same settings serve side by side.
-//! [`activate`] takes the row exclusively, so it waits for every serving
-//! transaction that read the old fingerprint.
+//! Every directory transaction takes the row `FOR SHARE` first, through
+//! [`begin`] or [`check_fingerprint`], and refuses with `hub_key_unusable`
+//! unless it names this process's fingerprint. That covers every directory
+//! route, the hub key certificate list and the check for an unknown
+//! provider included, and the answers the posts module asks for. The posts
+//! module takes the same row shared in every publication transaction,
+//! through `HubDirectory::check_configuration`. Processes whose settings
+//! and certificate bytes are identical have the same fingerprint and serve
+//! side by side. A start with any other working key, provider setting or
+//! certificate, a renewal included, changes the fingerprint and stops
+//! every older process from serving and publishing.
 //!
 //! # Locking
 //!
+//! A route request first takes an admission permit of the process
+//! (`ROUTE_LOOKUPS` of them), without waiting: a request that finds none
+//! answers 503 `busy` before it reads anything. Lookups for post reads
+//! take no admission permit.
+//!
 //! A key standing lookup for a set of device keys takes, in this order:
 //!
-//! 0. a signing permit of the process ([`Context::permits`]), only when
-//!    it must sign, and before any lock of the database: a lookup that
-//!    finds an answer to sign without a permit rolls back, waits for a
-//!    permit and starts again. It keeps the permit until it returns;
+//! 0. a signing permit of its class ([`Context::permits`]: route requests
+//!    and post reads have separate permits), only when it must sign, and
+//!    before any lock of the database: a lookup that finds an answer to
+//!    sign without a permit rolls back, waits for a permit and starts
+//!    again. It gives the permit back when a signing transaction commits,
+//!    and queues for it again before the next one;
 //! 1. the row of `configuration`, `FOR SHARE`;
 //! 2. the shared lock on each key's row in the identity module, through
 //!    [`KeyRecords::lock_recorded_device`], in ascending order of key id,
@@ -102,25 +126,29 @@
 //! row, the signing lock of its account (class [`ROOT_LOCK_CLASS`]), the
 //! clock row and its row, in that order, and a provider entry the same
 //! with the signing lock of its provider (class [`PROVIDER_LOCK_CLASS`]).
+//! Each gives its permit back after a signing transaction commits.
 //! Neither takes a row lock of the identity module: version 1 has no
 //! operation that changes a recorded root key, and the provider settings
-//! are the process's own. [`activate`] takes the configuration row, then
-//! rows of `hub_key_certificates` and `provider_entries`, and nothing
-//! else.
+//! are the process's own.
+//!
+//! The activation at start takes the configuration row exclusively, then
+//! the clock row through [`KeyDirectory::hub_clock_at_least`], then rows of
+//! `hub_key_certificates` and `provider_entries`, and nothing else.
 //!
 //! The other transactions that take these locks:
 //!
 //! - The identity module takes reservation rows, then device key rows,
 //!   shared or exclusive, then the clock row, and nothing after the clock
 //!   row that another transaction holds while it waits for a lock.
-//! - The posts module takes a post id lock, a device key row shared, the
-//!   publication counter, the clock row, then its media key row and the
-//!   outbox.
-//! - Neither takes a permit, the configuration row, a signing lock of
-//!   this module or a row of its tables.
+//! - A publication of the posts module takes a post id lock, the
+//!   configuration row shared, a device key row shared, the publication
+//!   counter, the clock row, then its media key row and the outbox.
+//! - Neither takes a permit, a signing lock of this module or a row of its
+//!   tables, and the identity module takes no configuration row.
 //!
-//! So there is one order: signing permits, then reservation rows, post id
-//! locks and the configuration row, device key rows, the publication
+//! So there is one order: admission and signing permits, then reservation
+//! rows and post id locks, the configuration row, device key rows, the
+//! publication
 //! counter and this module's signing locks (no transaction takes both),
 //! the clock row, then the rows each module writes last. Each transaction
 //! takes its locks in that order and holds them until it commits, so it
@@ -138,14 +166,19 @@
 //!
 //! # The work of a lookup
 //!
-//! One transaction signs at most [`SIGN_CHUNK`] answers and commits them,
-//! and a request signs at most [`MAX_SIGNED_PER_REQUEST`] before it
-//! answers 503 `busy`: the answers it signed are stored, so the next
-//! request continues where it stopped. A process signs in at most
-//! [`SIGNING_PERMITS`] requests at once. The protocol sets no limit on the
-//! device keys of an account, so an account with many keys takes several
-//! requests to answer in full the first time, and one afterwards, while
-//! its answers are fresh.
+//! A key standing lookup signs at most [`MAX_SIGNED_PER_REQUEST`] answers.
+//! Each transaction gets the signatures that are left and signs at most
+//! [`SIGN_CHUNK`] of them, and every signature counts, also one that a
+//! later check discards. When none are left, one more transaction may
+//! serve stored answers, and the lookup answers 503 `busy` if one must be
+//! signed. A lookup of any kind starts at most 16 transactions before it
+//! answers `busy`, so one can answer `busy` without storing anything when
+//! the account's keys or the answers keep changing under it. A process
+//! runs at most [`ROUTE_SIGNING_PERMITS`] signing transactions of route
+//! requests and [`POST_SIGNING_PERMITS`] of post reads at once. The
+//! protocol sets no limit on the device keys of an account, so an account
+//! with many keys can take several requests to answer in full the first
+//! time, and one afterwards while its answers are fresh.
 //!
 //! # No stale "active" answer
 //!
@@ -164,9 +197,10 @@
 //!
 //! A lookup that serves a stored answer holds the same lock and reads the
 //! revocation the same way. It serves an answer without a revocation only
-//! if it read none, so it never serves one after a revocation it could
-//! see. A revocation that commits after the lookup committed is in every
-//! answer of every later lookup. What a cache outside the hub keeps is
+//! if it read none. A lookup whose shared lock is granted after a
+//! revocation commits sees that revocation. A lookup that held the lock
+//! first can finish sending its earlier answer after the revocation
+//! commits. What a cache outside the hub keeps is
 //! bounded by the `max-age` of [`crate::fresh`], as section 13 allows.
 //! This holds with any number of processes on one database, and across
 //! restarts: nothing but the database is shared or kept.
@@ -555,12 +589,12 @@ fn revocation(envelope: &[u8]) -> Result<Revocation, Failure> {
 /// more than the clock skew after the hub recorded it, and a revocation or
 /// sign-out verifies and is signed no more than the skew after R.
 ///
-/// The identity module refuses such records since it checks those times
-/// in the transaction that records them. A record from before that check
-/// can still fail it, and its times are not rewritten. The hub signs no
-/// answer for it, because no verifier would accept the answer: the lookup
-/// fails with an internal error that names the reason, for an operator to
-/// look into.
+/// Before signing a fresh standing, the hub verifies the stored
+/// certificate and any revocation or sign-out at their recording times. If
+/// that check fails, the lookup returns 500 and logs the evidence failure
+/// without returning a signed answer. The identity module checks those
+/// times when it records new evidence, but a record from before that check
+/// can still fail here. Its recorded times are kept as they are.
 fn check_evidence(device: &RecordedDevice, root: &VerifyingKey) -> Result<(), Failure> {
     let certificate = SignedDeviceCertificate::from_bytes(&device.certificate)
         .and_then(|signed| signed.verify(root, &device.account, device.certified_at))

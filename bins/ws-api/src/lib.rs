@@ -21,24 +21,28 @@
 //!
 //! # Hub keys
 //!
-//! Before it serves, [`run`] checks the hub's working keys with
-//! [`load_hub_keys`]: every certificate verifies under the hub root key,
-//! and the media key, the directory key and, if configured, the grant key
-//! each have a certificate for their role that lets the hub sign at the
-//! current hub clock. Otherwise the server does not start, and the error
-//! names the key or the file and the reason. It logs a warning for each
-//! key whose certificates end within 60 days.
+//! Before it serves, [`run`] starts the directory with [`load_hub_keys`],
+//! which calls `SignedDirectory::start`: every certificate verifies under
+//! the hub root key, and the media key, the directory key and, if
+//! configured, the grant key each have a certificate for their role that
+//! lets the hub sign at the hub clock. The start stores the clock reading
+//! it decided at, also when it refuses. Otherwise the server does not
+//! start, and the error names the key or the file and the reason. It logs
+//! a warning for each key whose certificates end within 60 days.
 //!
-//! The hub stores every certificate it accepted and loads the stored ones
-//! with the configured files at each start, so a certificate stays in
-//! force when a later deployment leaves its file out.
+//! Startup loads the certificates already committed to the database when
+//! it reads them, then adds the configured files. Omitting a file from a
+//! sequential restart preserves its stored certificate. The start records
+//! the fingerprint of its hub key configuration, and a process whose
+//! configuration is no longer the active one refuses every directory
+//! answer and publication with 503 `hub_key_unusable`.
 //!
 //! The certificates are read once. When one runs out while the server
-//! runs, the hub stops signing with that key: a publication gets 503
-//! `hub_key_unusable` and stores nothing, and so does a directory lookup
-//! that needs a new answer, and each refusal logs an error that names the
-//! key. A new certificate takes effect when the server starts again with
-//! it.
+//! runs, the hub stops signing with that key: a new publication outside
+//! the media key's signing window returns 503 `hub_key_unusable` and
+//! commits the hub clock reading, and so does a directory lookup that
+//! needs a new answer, and each refusal logs an error that names the key.
+//! A new certificate takes effect when the server starts again with it.
 //!
 //! # OpenAPI
 //!
