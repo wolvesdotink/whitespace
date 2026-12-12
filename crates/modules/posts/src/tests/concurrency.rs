@@ -295,7 +295,10 @@ async fn two_publications_and_revocations_wait_for_each_other_in_no_cycle(pool: 
     // The revocation of the first one's key read the clock after the first
     // stored its publication time, so R is not before it.
     assert_eq!(r_first, START + 6);
-    assert_eq!(r_other, START + 4);
+    // The other revocation reads the clock in a statement of its own, after
+    // the second committed START + 4 and before or after the first commits
+    // START + 6. Both readings are valid.
+    assert!((START + 4..=START + 6).contains(&r_other), "{r_other}");
     // R is after the receipt time, so the hub serves the post.
     assert_served(&site, &a, START + 6).await;
     assert_eq!(

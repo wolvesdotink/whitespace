@@ -38,9 +38,11 @@
 //!
 //! The other transactions that take these locks:
 //!
-//! - A retry and a refused post take the post id lock, the key's shared
-//!   lock and then the clock row with [`KeyDirectory::hub_clock`], never
-//!   the counter.
+//! - A retry or a post refused by the untimed checks takes the post id
+//!   lock, the signer's shared lock and then reads the clock through
+//!   [`KeyDirectory::hub_clock`]. A new post that reaches the timed checks
+//!   takes the counter before reading the publication time, including when
+//!   those checks refuse it.
 //! - A deletion takes only the post id lock.
 //! - The identity module takes reservation rows, then device key rows,
 //!   shared or exclusive, then the clock row, and nothing after the clock
@@ -90,12 +92,13 @@
 //! the record in one transaction, and a publication that does not commit
 //! acted on nothing.
 //!
-//! A copy of the envelope that arrives while the first copy waits for the
-//! counter waits for the post id lock, which the first holds until it
-//! commits. It then finds the first record and returns it: a later copy
-//! never gets its own receipt time into a record. A retry returns the
-//! record stored the first time, and is checked against the receipt time
-//! stored then.
+//! A copy that reaches the publication transaction while the first holds
+//! the post id lock waits for that lock. If the retry passes verification
+//! against the original receipt time and the post is still published, the
+//! hub returns the original record with both timestamps intact. A
+//! revocation recorded at the original receipt time makes the retry fail
+//! with `wrong_signer`. A later copy never gets its own receipt time into
+//! a record.
 //!
 //! # The publication sequence
 //!

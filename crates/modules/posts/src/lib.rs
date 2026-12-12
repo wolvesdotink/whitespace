@@ -62,8 +62,11 @@
 //! counter, so their publication times never decrease along their
 //! sequence numbers. The two times differ when a publication waits for the
 //! counter while the clock moves on. The store's module docs explain the
-//! locks, why they cannot deadlock, and their cost. A retry of a published
-//! post gets its first record, and no time ever changes.
+//! locks, why they cannot deadlock, and their cost. A retry that passes
+//! verification against the original receipt time, of a post that is still
+//! published, gets the original record with both timestamps intact. A
+//! revocation recorded at the original receipt time makes the retry fail
+//! with `wrong_signer`. No time ever changes.
 //!
 //! # The publication request
 //!

@@ -76,9 +76,7 @@ The receipt reading must not lock the clock row. A reading that moves the clock 
 
 A revocation of the signing key locks the key's row first. So it either commits before the publication takes its shared lock, and the publication sees an R at or before the receipt time and refuses the post, or it waits until the publication commits and then reads the clock, so R is at or after the publication time. R is never before the receipt time of a post the hub accepted before the revocation. If R equals the receipt time, the post was published, and the hub stops serving it, as section 15 says.
 
-A copy of the envelope that arrives while the first waits for the counter waits for the post id's lock and then gets the first record.
-
-A retry is checked with the receipt time recorded the first time, gets the first record, and changes no time. A refused envelope leaves nothing behind, not even a receipt time.
+A copy that reaches the publication transaction while the first holds the post id lock waits for that lock. If the retry passes verification against the original receipt time and the post is still published, the hub returns the original record with both timestamps intact. A revocation recorded at the original receipt time makes the retry fail with `wrong_signer`. A retry changes no time. A refused envelope leaves nothing behind, not even a receipt time.
 
 ## Order
 
