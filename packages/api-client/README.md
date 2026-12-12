@@ -32,7 +32,7 @@ A call never throws and never retries. It returns `{ ok: true, status, data, hea
 
 ### The sealed export
 
-The hub encrypts the bundle for the requesting device and binds it to the signed export request. The request body names a fresh ML-KEM-1024 encapsulation key; only the device that holds the matching decapsulation key can read the answer. This client does not decrypt or verify it. It checks only the outer framing as the bytes arrive, and returns `ok: true` only when the stream ended exactly after the chunk marked last. Then `data` is a `SealedExport`: `{ kind: "sealed_export", bytes, length, chunks }`.
+The hub encrypts the bundle for the requesting device and binds it to the signed export request. The request body names a fresh ML-KEM-1024 encapsulation key. The hub has access to the plaintext it exports. The requesting device decrypts the sealed records with its decapsulation key. This client does not decrypt or verify it. It checks only the outer framing as the bytes arrive, and returns `ok: true` only when the stream ended exactly after the chunk marked last. Then `data` is a `SealedExport`: `{ kind: "sealed_export", bytes, length, chunks }`.
 
 - `bytes` is ciphertext, not a readable export. Nothing in it is authenticated yet.
 - An export that stops before its last chunk fails with `ApiResponseError` reason `incomplete_export`. The hub ends the stream that way when the export fails or runs past its deadline, and a broken connection looks the same. Discard what arrived and ask for a new export.

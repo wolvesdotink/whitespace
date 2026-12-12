@@ -2,9 +2,9 @@
 // protocol. This file checks only the framing: that the bytes are a preamble,
 // a header envelope, its certificates and sealed chunks, and that the stream
 // ends exactly after the chunk marked last. It does not verify the header or
-// decrypt anything. Only the device that holds the decapsulation key can do
-// that, and the Rust function `open_sealed_export` of the ws-protocol crate is
-// the reference.
+// decrypt anything. The requesting device decrypts the sealed records with its
+// decapsulation key, and the Rust function `open_sealed_export` of the
+// ws-protocol crate is the reference.
 
 const magic = [0x77, 0x73, 0x78, 0x62]; // "wsxb"
 const version = 1;
