@@ -176,7 +176,7 @@ fn the_device_opens_its_export_and_an_observer_reads_nothing() {
     let (bytes, offsets) = seal(
         &hub,
         &hub.directory,
-        &[hub.certificate.clone()],
+        std::slice::from_ref(&hub.certificate),
         &request,
         &plaintext,
         4096,
@@ -212,7 +212,7 @@ fn a_large_export_opens_in_pieces_of_any_size() {
     let (bytes, _) = seal(
         &hub,
         &hub.directory,
-        &[hub.certificate.clone()],
+        std::slice::from_ref(&hub.certificate),
         &request,
         &plaintext,
         MAX_EXPORT_CHUNK_LEN,
@@ -241,7 +241,7 @@ fn every_changed_byte_is_refused() {
     let (bytes, offsets) = seal(
         &hub,
         &hub.directory,
-        &[hub.certificate.clone()],
+        std::slice::from_ref(&hub.certificate),
         &request,
         &plaintext,
         8192,
@@ -270,7 +270,7 @@ fn truncation_reordering_and_extension_are_refused() {
     let (bytes, offsets) = seal(
         &hub,
         &hub.directory,
-        &[hub.certificate.clone()],
+        std::slice::from_ref(&hub.certificate),
         &request,
         &plaintext,
         8192,
@@ -381,7 +381,7 @@ fn a_substituted_export_is_refused() {
     let (genuine, _) = seal(
         &hub,
         &hub.directory,
-        &[hub.certificate.clone()],
+        std::slice::from_ref(&hub.certificate),
         &other,
         &plaintext,
         4096,
@@ -407,7 +407,7 @@ fn a_substituted_export_is_refused() {
     let (foreign_hub, _) = seal(
         &elsewhere,
         &elsewhere.directory,
-        &[elsewhere.certificate.clone()],
+        std::slice::from_ref(&elsewhere.certificate),
         &request,
         &plaintext,
         4096,
@@ -422,7 +422,7 @@ fn a_substituted_export_is_refused() {
     let (sealed, _) = seal(
         &hub,
         &hub.directory,
-        &[hub.certificate.clone()],
+        std::slice::from_ref(&hub.certificate),
         &for_other_account,
         &plaintext,
         4096,

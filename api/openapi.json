@@ -2424,7 +2424,7 @@
           "deleted_at": {
             "type": "integer",
             "format": "int64",
-            "description": "When the hub recorded the deletion, by the hub clock, in seconds\nsince the Unix epoch. From then on the hub serves nothing of the\naccount and accepts no request of its keys.",
+            "description": "When the hub recorded the deletion, by the hub clock, in seconds\nsince the Unix epoch. From then on the hub refuses new requests by\nthe account and withholds its data from new origin reads.",
             "minimum": 0
           }
         }

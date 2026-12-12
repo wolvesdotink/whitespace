@@ -795,8 +795,8 @@ export interface components {
             /**
              * Format: int64
              * @description When the hub recorded the deletion, by the hub clock, in seconds
-             *     since the Unix epoch. From then on the hub serves nothing of the
-             *     account and accepts no request of its keys.
+             *     since the Unix epoch. From then on the hub refuses new requests by
+             *     the account and withholds its data from new origin reads.
              */
             deleted_at: number;
         };

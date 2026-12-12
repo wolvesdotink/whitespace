@@ -79,16 +79,14 @@ fn small_chunks() -> ExportLimits {
     }
 }
 
+/// What [`Hub::send_stream`] returns: status, headers, bytes, and whether
+/// the body failed.
+type Streamed = (StatusCode, axum::http::HeaderMap, Vec<u8>, bool);
+
 /// Starts an export of `account` in a task and returns what the device
 /// keeps and the task, which ends with the status, the bytes and whether
 /// the body failed.
-fn spawn_export(
-    hub: &Hub,
-    account: &Account,
-) -> (
-    Recipient,
-    tokio::task::JoinHandle<(StatusCode, axum::http::HeaderMap, Vec<u8>, bool)>,
-) {
+fn spawn_export(hub: &Hub, account: &Account) -> (Recipient, tokio::task::JoinHandle<Streamed>) {
     let (request, recipient) = hub.begin_export(account.id, &account.device, account.id);
     let task = tokio::spawn({
         let hub = hub.clone();
