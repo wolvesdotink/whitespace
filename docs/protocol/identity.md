@@ -4,7 +4,7 @@ Status: draft, 2026-12-11. The reference implementation is the `identity` module
 
 This document defines which keys act for which account, how an account's root key certifies and revokes device keys, and how the app signs every API request with a device key. It is written so that anyone can build a hub, an app or a verifier from this text alone, under any licence, without our code.
 
-It covers what is signed, how it is encoded and how it is verified. It does not cover the HTTP API: endpoints, status codes and how a client fetches certificates. It does not define the key directory either. Section 12 states what the hub must record so that a directory can be built on it, and section 18 lists what stays open.
+It covers what is signed, how it is encoded and how it is verified. It does not cover the HTTP API: endpoints, status codes and how a client fetches certificates. It does not define the key directory either: that is `docs/protocol/directory.md`, which carries the certificates and revocations of this document in signed, timed answers. Section 12 states what the hub must record so that the directory can be built on it, and section 18 lists what stays open.
 
 The storage protocol, `docs/protocol/storage.md`, is the companion document. This document reuses its conventions, its envelope and its error codes, and refers to its sections as "storage section N".
 
@@ -66,7 +66,7 @@ The central server. It assigns account ids, stores each account's root key, cert
 - assigning account ids that are unique;
 - availability: it can refuse any request, account or certificate;
 - recording honestly when it received a revocation (section 9.4);
-- passing on certificates and revocations, within the limits that the directory document will set.
+- passing on certificates and revocations, within the limits of the directory protocol, `docs/protocol/directory.md`.
 
 The hub is not trusted to make a key act for an account. It cannot sign a device certificate, because it does not hold the root key. Whether it can replace the root key itself depends on the directory, see section 4.
 
@@ -123,8 +123,8 @@ A provider never needs to verify identity structures. If it accepts device-signe
 
 ### What this design does not protect
 
-- Root key authenticity against a hub that controls the directory, until the directory meets the requirements of storage section 12.
-- Revocation freshness. A verifier knows of a revocation only when the hub tells it.
+- Root key authenticity against a hub that controls the directory, for a verifier that has not pinned the root key. The directory protocol pins root keys (its section 8.2) and does not protect first contact or against a split view (its section 8.4).
+- Revocation freshness beyond the directory's bound. A verifier knows of a revocation only when the hub tells it, and the directory protocol bounds how stale that knowledge may be at 86400 seconds plus the skew (its section 10).
 - Responses. The hub does not sign its responses in this version, see section 18.
 - Confidentiality of requests. A signed request is not encrypted. TLS hides it from the network, and this document makes no claim about that.
 - Unlinkability. Every request names the account and the device key.
@@ -143,7 +143,7 @@ Why the hub assigns the id, and the id is not derived from the root key:
 - A derived id would need to be longer. At 16 bytes, a truncated hash gives about 2^64 collision resistance, so someone could make two root keys with the same id and show each to different verifiers. Second-preimage resistance would be 2^128 work, or about 2^64 with Grover's algorithm. Both are below NIST category 3, the level the plan sets for signatures. A safe derived id needs 32 bytes, and every storage structure that names an account would change. A hub-assigned id needs no hash property at all: its uniqueness comes from the hub's records.
 - A derived id does not protect against the hub as much as it seems to. Storage section 12 requires that the hub cannot silently replace an account's root key. A derived id makes the first root key self-certifying. But recovery after a compromise needs some party to vouch for a new root key, and in this design that party is the hub. So the protection against a silent replacement must come from making every root key change visible to the account's devices and to verifiers, through key transparency or pinning. A derived id does not remove that need. It only covers accounts that never change their root key.
 
-What this costs: a verifier cannot tell the right root key of an account from the account id alone. It needs the directory or its own pinned copy. Until the directory meets the requirements of storage section 12, the hub can replace an account's root key, as section 4 states.
+What this costs: a verifier cannot tell the right root key of an account from the account id alone. It needs the directory or its own pinned copy. The hub can replace an account's root key for a verifier that has not pinned it, as section 4 states and section 8.4 of the directory protocol repeats.
 
 ### 5.2 Changes to the storage protocol
 
@@ -203,9 +203,13 @@ The canonical form starts with its own magic, ASCII `wsrq`. An envelope starts w
 | 18 | sign-out | device key | ML-DSA-65 | `whitespace/identity/v1/sign-out` |
 | 32 | post | device key | ML-DSA-65 | `whitespace/posts/v1/post` |
 | 33 | publication record | hub media key | ML-DSA-65 | `whitespace/posts/v1/publication` |
+| 48 | hub key certificate | hub root key | ML-DSA-87 | `whitespace/directory/v1/hub-key-certificate` |
+| 49 | key standing | hub directory key | ML-DSA-65 | `whitespace/directory/v1/key-standing` |
+| 50 | root key statement | hub directory key | ML-DSA-65 | `whitespace/directory/v1/root-key` |
+| 51 | provider entry | hub directory key | ML-DSA-65 | `whitespace/directory/v1/provider` |
 | none | signed request | device key | ML-DSA-65 | `whitespace/identity/v1/api-request` |
 
-Codes 1 to 5 are defined in the storage protocol. Codes 32 and 33 are defined in the posts protocol, `docs/protocol/posts.md`, which reserves codes up to 47 (its section 6.2). Codes 16 to 31 are for identity structures, and 19 is reserved as section 6 says. No other protocol may use a context string that starts with `whitespace/identity/`.
+Codes 1 to 5 are defined in the storage protocol. Codes 32 and 33 are defined in the posts protocol, `docs/protocol/posts.md`, which reserves codes up to 47 (its section 6.2). Codes 48 to 51 are defined in the directory protocol, `docs/protocol/directory.md`, which reserves codes up to 63 (its section 5.2). Codes 16 to 31 are for identity structures, and 19 is reserved as section 6 says. No other protocol may use a context string that starts with `whitespace/identity/`.
 
 A device key signs five kinds of message: manifests, posts, sign-outs, requests, and later messaging key certificates. Each has its own context, and each envelope type its own type code, so no signature of one kind verifies as another.
 
@@ -322,7 +326,7 @@ Why the receipt time and not the signed time: the signed time comes from the sig
 
 Revocation is permanent. To use a device again after its key was revoked, the device generates a new device key, and the root key certifies it.
 
-A verifier other than the hub learns of a revocation, and of R, from the directory. Until the directory exists, it asks the hub. A hub that hides a revocation, or reports a later R than the true one, is not detected by this protocol, see section 4.
+A verifier other than the hub learns of a revocation, and of R, from the directory: a key standing answer carries the revocation envelope exactly as the hub recorded it, with R (directory section 7). A hub that hides a revocation, or reports a later R than the true one, is not detected by this protocol, see section 4.
 
 ## 10. Signed requests
 
@@ -544,7 +548,7 @@ A reference implementation of the per-request part is `VerifiedRequest::check_no
 
 ## 12. What the hub records
 
-The directory document will define signed answers. This section states what the hub must keep so that those answers can be built and so that sections 8 to 11 work:
+The directory protocol, `docs/protocol/directory.md`, defines the signed answers built from these records, and its section 13 adds what the hub records for them. This section states what the hub must keep so that those answers can be built and so that sections 8 to 11 work:
 
 - For each account: its account id, its current root key, and when the hub recorded that root key.
 - For each device key: its certificate envelope, exactly as received, and when the hub recorded it. The hub records it only together with the enrolment request of section 10.8 that brought it.
@@ -643,7 +647,7 @@ Regenerating is only for deliberate changes to the format. A change that alters 
 
 These are undecided. None of them blocks version 1 of the formats. Each lists the constraints this document already puts on the answer.
 
-1. Signed directory answers and key transparency. Follow-up document: `docs/protocol/directory.md`. Constraints: it MUST make every change of an account's root key visible to the account's devices and to verifiers that ask, so that the hub cannot replace a root key silently (storage section 12, section 5.1). It MUST carry certificates and revocations as the exact envelopes of sections 8 and 9, together with the hub's receipt time R. Its answers carry a time and a hub signature with a context under `whitespace/directory/`.
+1. Key transparency. Signed directory answers are answered by `docs/protocol/directory.md`: its answers carry certificates and revocations as the exact envelopes of sections 8 and 9 with R, a time, and a signature by the hub directory key with a context under `whitespace/directory/`. A change of an account's root key is visible to the account's own devices, which check the hub's root key statement (directory section 8.3), and to verifiers that pinned the old key, which refuse the new one. It is not visible to verifiers on first contact, and the hub can show different root keys to different verifiers (directory section 8.4). Closing that needs key transparency, which stays open (directory section 18, question 1).
 2. Root key rotation and recovery after a compromise. The account id stays the same (section 5.1). A planned rotation could be a statement signed by both the old and the new root key. A recovery after the root key is lost or stolen needs the hub to vouch for the new key, and MUST then be visible under question 1, with a delay and a notice to every signed-in device, so the real owner can object. Device certificates signed by the old root key stop counting when the new root key takes over, unless the new root key signs them again. Type code 20 is a candidate.
 3. The recovery phrase and how the root key reaches a second device. Constraints: the root key is ML-DSA-87 and derives from a 32-byte seed, so a phrase that encodes the seed recovers it. The hub MUST never receive the root key or its seed. A transfer between devices MUST be authenticated by the signed-in device and encrypted with ML-KEM, never relying on TLS. Where the root key lives decides how much a stolen device can do: if every device holds it, a stolen device can certify new keys and revoke others, which section 9.3 tries to prevent. The plan states recovery by phrase or by a second signed-in device; the design must say which device may hold the root key and for how long.
 4. Email verification. Login is email plus a device key. Email is not a key and signs nothing: a confirmed email address MUST NOT by itself let anyone make a device key act for an account, since only the root key signs certificates. What email does then is for the HTTP API document: account lookup, notices, and the delay of question 2.

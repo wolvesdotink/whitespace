@@ -361,7 +361,7 @@ Structure type 51, signed by the hub directory key. The payload has these fields
 | addresses | address count times: `u16` length, then that many bytes | base URLs, in order of preference |
 | extensions | extension list | storage section 6.6 |
 
-An address is a base URL of section 3.1 of the HTTP binding (`docs/protocol/storage-http.md`). It MUST be 1 to 2048 bytes of printable ASCII (`0x21` to `0x7e`) without `?`, `#` or `@`, MUST start with `https://` or `http://` followed by at least one byte that is not `/`, and MUST NOT end with `/`. No address may appear twice.
+An address is a base URL of section 3.1 of the HTTP binding (`docs/protocol/storage-http.md`). It MUST be 1 to 2048 bytes of printable ASCII (`0x21` to `0x7e`) without `?`, `#` or `@`, MUST start with `https://` or `http://` followed by at least one byte that is not `/`, and MUST NOT end with `/`. No address may appear twice. A client uses an `http` address only where section 3.1 of the HTTP binding allows it.
 
 Parsing, in this order:
 

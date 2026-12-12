@@ -84,7 +84,7 @@ No request to a provider uses the signed requests of identity section 10. Sectio
 
 A provider is reached at a base URL: an absolute `https` URL with a host, an optional port and an optional path, and no user name, password, query or fragment. Its path does not end with `/`. Examples: `https://media.example.org` and `https://example.org/whitespace`. Every path in this document is appended to it.
 
-A client learns a provider's base URL from the key directory, which maps a provider id to its current addresses (storage section 12). Until the directory exists, the hub's operator configures the base URL of each provider the hub works with, and the hub names it to the app with each grant and with each location it tells a viewer about. A provider SHOULD keep its base URL stable. A client MAY use `http` only for a provider on a loopback address, during development.
+A client learns a provider's base URL from the key directory, which maps a provider id to its current addresses (storage section 12) in a provider entry signed by the hub directory key (section 9 of `docs/protocol/directory.md`). The hub's operator configures the base URLs of each provider the hub works with, and the hub signs them into that entry. A provider SHOULD keep its base URL stable. A client MAY use `http` only for a provider on a loopback address, during development.
 
 TLS keeps the content of requests and the identity of objects from the network. No security property of the storage protocol or of this binding depends on it. A provider SHOULD serve only over HTTPS.
 
@@ -292,7 +292,7 @@ An upload is authenticated by its grant alone. It does not carry a signed reques
 Why:
 
 - The grant binds the exact bytes, the size and the provider. A signed request would let only the device that asked for the grant use it. A thief who copies the grant can only upload the bytes the creator meant to upload, to the provider the hub chose, which harms no one but costs the app a new grant at worst (section 5.5).
-- A provider would need the identity chain of every device that uploads to it: the account's root key, its certificates and its revocations, from a key directory that does not exist yet. A self-hosted provider would depend on the directory for every upload.
+- A provider would need the identity chain of every device that uploads to it: the account's root key, its certificates and its revocations, from the key directory, fresh within its bound of a day (directory section 10). A self-hosted provider would depend on the directory for every upload.
 - It would add a 4511-character header to every upload, and a replay record per request on the provider.
 
 The grant's account and device key fields still let a provider account for storage and audit uploads (storage section 10.3).

@@ -4,7 +4,7 @@ Status: draft, 2026-12-12. The reference implementation is `crates/ws-protocol`.
 
 This document defines the data formats of the Whitespace storage protocol and the rules for checking them. It is written so that anyone can build a storage provider, a viewer or a hub from this text alone, under any licence, without our code.
 
-It covers what is signed, how it is encoded and how it is verified. It does not cover the HTTP API that moves these bytes between the app, the hub and storage providers: endpoints, methods, status codes and authentication of requests. That API is the HTTP binding, `docs/protocol/storage-http.md`. The key directory also gets its own document, see "Keys and the directory". Which keys act for which account, through device certificates and revocations, is defined in the identity protocol, `docs/protocol/identity.md`.
+It covers what is signed, how it is encoded and how it is verified. It does not cover the HTTP API that moves these bytes between the app, the hub and storage providers: endpoints, methods, status codes and authentication of requests. That API is the HTTP binding, `docs/protocol/storage-http.md`. The key directory is defined in its own document, `docs/protocol/directory.md`, see "Keys and the directory". Which keys act for which account, through device certificates and revocations, is defined in the identity protocol, `docs/protocol/identity.md`.
 
 ## Contents
 
@@ -94,7 +94,7 @@ The hub is trusted for:
 - making derived objects that faithfully show the original;
 - availability of posts, manifests and derivations;
 - delisting;
-- running the key directory, within the limits that the directory document will set.
+- running the key directory, within the limits of the directory protocol, `docs/protocol/directory.md`.
 
 The hub is not trusted to alter a creator's originals, the creator's list of objects or a story's expiry time: it cannot do that without the creator's device key.
 
@@ -150,7 +150,7 @@ It can:
 - sign leases that keep any object on such a provider for as long as it likes, also a story's objects after the story expired. Providers cannot check a lease against the creator's manifest.
 - withhold leases, so that providers delete objects early.
 - see everything about posts and uploads that passes through it.
-- impersonate a creator if it can add a device key to that creator's account in the directory. Section 12 lists what the directory must do to prevent this. Until the directory exists, this protection is not in place.
+- impersonate a creator if it can add a device key to that creator's account in the directory. Section 12 lists what the directory must do to prevent this. The directory protocol meets it by pinning, for verifiers that pinned the creator's root key, and not on first contact or against a split view (directory section 4).
 
 ### A network attacker
 
@@ -335,7 +335,7 @@ Each structure type has its own type code and its own ML-DSA context string. The
 | 4         | lease           | hub grant key    | ML-DSA-65     | `whitespace/storage/v1/lease`            |
 | 5         | delist page     | hub grant key    | ML-DSA-65     | `whitespace/storage/v1/delist-page`      |
 
-The identity protocol uses the same envelope for its own structures. It assigns codes 16 to 18, reserves codes up to 31, and lists them with their parameter sets and contexts in its section 7.3. The posts protocol, `docs/protocol/posts.md`, assigns codes 32 and 33, reserves codes up to 47, and lists them in its section 6.2. Codes 0, 6 to 15 and 48 to 255 are not assigned. No other protocol may use a context string that starts with `whitespace/storage/`.
+The identity protocol uses the same envelope for its own structures. It assigns codes 16 to 18, reserves codes up to 31, and lists them with their parameter sets and contexts in its section 7.3. The posts protocol, `docs/protocol/posts.md`, assigns codes 32 and 33, reserves codes up to 47, and lists them in its section 6.2. The directory protocol, `docs/protocol/directory.md`, assigns codes 48 to 51, reserves codes up to 63, and lists them in its section 5.2. Codes 0, 6 to 15 and 64 to 255 are not assigned. No other protocol may use a context string that starts with `whitespace/storage/`.
 
 ### 6.6 Shared payload elements
 
@@ -869,7 +869,7 @@ A viewer that keeps a verified manifest, its derivations or cached objects MUST 
 
 ## 12. Keys and the directory
 
-Verifiers need to know which keys belong to whom. That is the job of a key directory, which has its own document, `docs/protocol/directory.md`, not yet written. This section states the minimum the storage protocol needs from it. The signed statements the directory passes on, device certificates and revocations, are defined in the identity protocol, `docs/protocol/identity.md`, and so is how the hub assigns account ids (its section 5). A directory that does not meet these requirements breaks the claims in section 4.
+Verifiers need to know which keys belong to whom. That is the job of the key directory, which has its own document, `docs/protocol/directory.md`. This section states the minimum the storage protocol needs from it, and the directory protocol says how it meets each point. The signed statements the directory passes on, device certificates and revocations, are defined in the identity protocol, `docs/protocol/identity.md`, and so is how the hub assigns account ids (its section 5). A directory that does not meet these requirements breaks the claims in section 4.
 
 The directory MUST answer these questions:
 
@@ -890,7 +890,7 @@ Rotation and revocation, as this protocol needs them:
 
 - A creator can add a device key at any time, and manifests signed by it verify once the directory lists it.
 - A manifest signed by a device key that was revoked at time R stays valid only if the hub recorded receiving the manifest before R. R is the time the hub recorded receiving the revocation, see section 9.4 of the identity protocol. The created at field cannot decide this, because the holder of a stolen key can set it to any time. A verifier MUST therefore take the hub's receipt time of a manifest from a statement signed by the hub or the directory, never from an unsigned answer. For the manifest of a post, the publication record of the posts protocol carries this time, signed by the hub media key (its section 12.4).
-- After a rotation of the hub grant key, providers MUST accept grants signed by the old key until the old key's last grant has expired, leases signed by it until 3900 seconds after the rotation, and delist pages signed by it until 900 seconds after the rotation, and no longer. Leases a provider accepted and delistings it recorded before stay in force. A provider cannot see when the old key's last grant expires. It takes the three cut-offs, for grants, leases and delist pages, from the directory entry of the old key, or from its operator's configuration until the directory exists. Each cut-off is a provider clock value. The provider checks the key and its cut-off when it verifies the envelope, and again in the atomic step that accepts, under that step's locks: for a grant in step 4 before the first byte, under the grant id lock (section 10.3), and for a lease in step 2 of accepting a lease, under the content id locks (section 10.4). The second check uses the clock reading that step acts on and what the provider knows of the key at that moment, so a rotation that the provider learns of while a grant or lease waits for its locks counts. A grant or lease that passed the first verification before the cut-off and reaches that step at or after it is refused with `wrong_signer`, as the first verification would refuse it at that reading. A delist page is checked against its cut-off only when the provider verifies it, and section 16.3 says why once is enough. The steps after the bytes of an upload verify do not check the grant cut-off again: the provider accepted the grant at step 4, and the completion deadline bounds the rest of the upload. After a rotation of the hub media key, derivations and publication records signed by the old key stay valid unless the key is revoked.
+- After a rotation of the hub grant key, providers MUST accept grants signed by the old key until the old key's last grant has expired, leases signed by it until 3900 seconds after the rotation, and delist pages signed by it until 900 seconds after the rotation, and no longer. Leases a provider accepted and delistings it recorded before stay in force. A provider cannot see when the old key's last grant expires. It takes the three cut-offs, for grants, leases and delist pages, from the hub key certificates of the old key, by section 6.4 of the directory protocol. Each cut-off is a provider clock value. The provider checks the key and its cut-off when it verifies the envelope, and again in the atomic step that accepts, under that step's locks: for a grant in step 4 before the first byte, under the grant id lock (section 10.3), and for a lease in step 2 of accepting a lease, under the content id locks (section 10.4). The second check uses the clock reading that step acts on and what the provider knows of the key at that moment, so a rotation that the provider learns of while a grant or lease waits for its locks counts. A grant or lease that passed the first verification before the cut-off and reaches that step at or after it is refused with `wrong_signer`, as the first verification would refuse it at that reading. A delist page is checked against its cut-off only when the provider verifies it, and section 16.3 says why once is enough. The steps after the bytes of an upload verify do not check the grant cut-off again: the provider accepted the grant at step 4, and the completion deadline bounds the rest of the upload. After a rotation of the hub media key, derivations and publication records signed by the old key stay valid unless the key is revoked.
 
 ## 13. Time
 
@@ -1244,7 +1244,7 @@ Regenerating is only for deliberate changes to the format. A change that alters 
 These are undecided. None of them blocks version 1 of the formats.
 
 1. The HTTP API between app, hub and providers. Answered by the HTTP binding, `docs/protocol/storage-http.md`. Its own open questions are in its section 14.
-2. The key directory, section 12. Follow-up document: `docs/protocol/directory.md`. In particular: key transparency or pinning for root keys, and how the receipt time of a manifest that no post names, such as a story's, is published. For the manifest of a post, the publication record of the posts protocol carries it (its section 12.4). Section 18 of the identity protocol lists the constraints it puts on the directory.
+2. The key directory, section 12. Answered by the directory protocol, `docs/protocol/directory.md`, which pins root keys and leaves key transparency to a later version. The receipt time of a manifest that no post names, such as a story's, stays open until the stories document: until then a verifier refuses such a manifest if its signer is revoked (directory section 12). For the manifest of a post, the publication record of the posts protocol carries it (its section 12.4). The directory's own open questions are in its section 18.
 3. A signed delisting notice from the hub, so that `ws-node` can act on delisting without trusting the transport. Answered: the delist page of section 16, structure type 5, signed by the hub grant key. What stays open is relisting, question 2 of the HTTP binding's section 14.
 4. Deleting a post, removing a highlight, and turning the archive off. A manifest without an expiry time has no revocation, and a lease cannot be ended early. Ending a lease needs a hub-signed release that names the lease, which a provider acts on only if no other lease keeps the object. That changes the provider's state from one time per content id to one record per lease. The delivery window of section 10.4 already bounds how long a provider must remember a released lease to refuse a replay of it.
 5. Access control for retained stories. The archive and collaboration records do not meet the plan's access rules against former viewers, section 17.3. Encrypted retained copies, signed download authorisation or a phone-only archive close the gap.

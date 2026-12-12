@@ -208,7 +208,7 @@ Rejected alternatives: the hub signs the post on the creator's behalf, which wou
 | 34 | reserved: story | device key | ML-DSA-65 | `whitespace/posts/v1/story` |
 | 35 | reserved: post deletion | device key | ML-DSA-65 | `whitespace/posts/v1/post-deletion` |
 
-Codes 32 to 47 are for this document. Version 1 defines codes 32 and 33 and reserves 34 and 35. No other protocol may use a context string that starts with `whitespace/posts/`. Storage section 6.5 and identity section 7.3 list the other codes.
+Codes 32 to 47 are for this document. Version 1 defines codes 32 and 33 and reserves 34 and 35. No other protocol may use a context string that starts with `whitespace/posts/`. Storage section 6.5, identity section 7.3 and directory section 5.2 list the other codes.
 
 The signed message, the parsing of the envelope and the order of its checks are those of storage section 6.2. The verifier knows that it expects type 32 or 33 from what it does, never from the message. Signers SHOULD sign in the hedged mode of FIPS 204, and verifiers MUST accept both modes (storage section 6.3).
 
@@ -575,7 +575,7 @@ Rejected alternative: the composer uploads the full photo and signs a crop recta
 
 A viewer MUST obtain the post's receipt time from a signature-authenticated hub or directory statement that binds the exact post id to its first receipt time, and MUST refuse the post if the statement is missing or invalid. Before showing a post as published, a viewer MUST also verify an authenticated hub publication record that binds the exact post id to its publication time and matches any post id or account the viewer requested.
 
-At the signer lookup in steps 1, 4 and 11, the viewer MUST use signature-authenticated key standing within the directory's freshness bound for that signer, including when the hub supplies the answer directly. If it cannot obtain such an answer, it MUST refuse at that step. The directory document will define the bound. Until it exists, the hub supplies these answers.
+At the signer lookup in steps 1, 4 and 11, the viewer MUST use signature-authenticated key standing within the directory's freshness bound for that signer, including when the hub supplies the answer directly. If it cannot obtain such an answer, it MUST refuse at that step. The bound is 86400 seconds after the answer's answered at, plus the skew, and the key directory protocol, `docs/protocol/directory.md`, defines the answers and how a verifier turns them into the answers this section uses (its section 10).
 
 In version 1 that statement and that record are one structure: the publication record of section 12.4, signed by the hub media key. It also carries the receipt time of the post's manifest. A viewer gets it from the hub with the post. A viewer that has no record for a post does not show the post, and reports `publication_mismatch`.
 
@@ -702,7 +702,7 @@ Rejected alternatives:
 - A separate hub publication key. It would add a key to the directory and to every viewer, and would protect little: the media key and a publication key would sit on the same hub and sign statements about the same posts, and a thief of either can show viewers content the hub never approved, through a false derivation or a false record. Storage section 3 separates the grant key from the media key because the grant key faces providers and is used for every upload. That reason does not separate two viewer-facing statements.
 - The hub grant key. Providers trust it for uploads and leases. A leak of it would then also let anyone publish posts to viewers, which undoes the separation of storage section 3.
 - An unsigned answer over TLS, which the plan rules out, and which is the gap this record closes.
-- A statement of the key directory. The directory document does not exist yet, and the receipt time is the hub's fact, not the directory's. A later directory can carry the same signed record.
+- A statement of the key directory. The receipt time is the hub's fact about content, not the directory's, and the directory protocol leaves receipt times to statements about content (its section 12).
 - The creator signs the times. Only the hub knows when it received and published a post, and a thief with the creator's key would sign whatever time helps them.
 
 ### 12.6 Decision: two receipt times and a publication time
@@ -773,7 +773,7 @@ Revocation follows identity section 9.4 and storage section 12, applied to posts
 - A post signed by a device key that was revoked at time R stays valid only if the hub recorded receiving the post before R. R is the time the hub recorded the revocation.
 - The hub MUST NOT publish a post it received at or after R. It MUST stop serving a post signed by a revoked key that it received at or after R. A post it received before R stays valid, also if the thief signed it: the owner deletes such posts through the hub.
 - The created at field cannot decide this, because whoever holds the key can set it to any time.
-- A viewer takes the receipt time only from the publication record of the post, signed by the hub media key (section 12.4), never from an unsigned answer, and refuses the post without one (section 11). It learns R from the directory. At the signer lookup in steps 1, 4 and 11 of section 11, the viewer MUST use signature-authenticated key standing within the directory's freshness bound for that signer, including when the hub supplies the answer directly. If it cannot obtain such an answer, it MUST refuse at that step. Until the directory exists, it learns R from the hub. The hub can still state a false receipt time or a false R, as section 12.7 says, but no one else can.
+- A viewer takes the receipt time only from the publication record of the post, signed by the hub media key (section 12.4), never from an unsigned answer, and refuses the post without one (section 11). It learns R from the directory. At the signer lookup in steps 1, 4 and 11 of section 11, the viewer MUST use signature-authenticated key standing within the directory's freshness bound for that signer, including when the hub supplies the answer directly. If it cannot obtain such an answer, it MUST refuse at that step. It learns R from a key standing answer of the directory, signed by the hub directory key (directory section 7). The hub can still state a false receipt time or a false R, as section 12.7 says, but no one else can.
 
 The manifest of a post follows the same rule on its own, by the manifest's receipt time, which the publication record also carries (storage section 12). A post whose manifest no longer counts fails to verify, with `wrong_signer` (section 10.3).
 
