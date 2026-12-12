@@ -154,7 +154,7 @@ mod tests {
         for base in [
             "https://hub.example",
             "hub.example",
-            "http://u:p@hub.example",
+            "http://someone@hub.example",
             "http://h/?q",
         ] {
             assert!(
