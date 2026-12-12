@@ -613,9 +613,9 @@ async fn delete_post(
 ///
 /// Pages are read with `cursor`. A walk shows each post at most once and
 /// never skips a post that existed when the walk began and still exists
-/// when the walk reaches its place. A page can hold fewer posts than
-/// `limit` while more follow, when the hub may not serve a post it
-/// selected. No answer says how many posts an account has, and the same
+/// when the walk reaches its place. A page holds `limit` posts unless the
+/// list ends, also when the hub withholds posts in between, and the
+/// cursor names only a post the hub served. No answer says how many posts an account has, and the same
 /// answer comes for an account without posts and for an id no account has.
 #[utoipa::path(
     get,

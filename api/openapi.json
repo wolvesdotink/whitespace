@@ -559,7 +559,7 @@
           "posts"
         ],
         "summary": "A creator's posts.",
-        "description": "The posts of one account, newest first by the hub's publication time,\nand by post id, larger first, among posts of the same second. Nothing\nelse decides the order. The answer names the rule in `rule`.\n\nPages are read with `cursor`. A walk shows each post at most once and\nnever skips a post that existed when the walk began and still exists\nwhen the walk reaches its place. A page can hold fewer posts than\n`limit` while more follow, when the hub may not serve a post it\nselected. No answer says how many posts an account has, and the same\nanswer comes for an account without posts and for an id no account has.",
+        "description": "The posts of one account, newest first by the hub's publication time,\nand by post id, larger first, among posts of the same second. Nothing\nelse decides the order. The answer names the rule in `rule`.\n\nPages are read with `cursor`. A walk shows each post at most once and\nnever skips a post that existed when the walk began and still exists\nwhen the walk reaches its place. A page holds `limit` posts unless the\nlist ends, also when the hub withholds posts in between, and the\ncursor names only a post the hub served. No answer says how many posts an account has, and the same\nanswer comes for an account without posts and for an id no account has.",
         "operationId": "list_account_posts",
         "parameters": [
           {

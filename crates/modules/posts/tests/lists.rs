@@ -8,6 +8,7 @@ use std::collections::HashSet;
 use axum::http::StatusCode;
 use common::*;
 use sqlx::PgPool;
+use ws_protocol::AccountId;
 
 /// Publishes a post of `creator` with the clock at `at`, and returns its id.
 async fn publish_at(site: &Site, creator: &Creator, text: &str, at: u64) -> String {
@@ -363,4 +364,107 @@ async fn the_feed_refuses_bad_queries(pool: PgPool) {
     site.call("GET", "/posts/feed", None)
         .await
         .assert_status(StatusCode::UNAUTHORIZED);
+}
+
+/// Every page of a walk, as the bodies the routes answered: a creator's
+/// posts without a signature if `reader` is `None`, else the feed of
+/// `reader`.
+async fn walk_bodies(
+    site: &Site,
+    account: AccountId,
+    reader: Option<AccountId>,
+    limit: u32,
+) -> Vec<serde_json::Value> {
+    let mut bodies = Vec::new();
+    let mut cursor: Option<String> = None;
+    loop {
+        let mut query = format!("limit={limit}");
+        if let Some(cursor) = &cursor {
+            query.push_str(&format!("&cursor={cursor}"));
+        }
+        let reply = match reader {
+            None => site.account_page(account, &query).await,
+            Some(reader) => site.feed(reader, &query).await,
+        };
+        reply.assert_status(StatusCode::OK);
+        cursor = reply.text("next_cursor");
+        bodies.push(reply.body);
+        if cursor.is_none() || bodies.len() > 20 {
+            return bodies;
+        }
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_withheld_post_changes_no_answer(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let everyone = account(90);
+    // Four creators with six posts each, two seconds apart, and one more
+    // post signed by a second key, at a place of its own in each list,
+    // newest first: the first, the third, the fourth (right after a page
+    // of three) and the last.
+    let places: [(u8, u64); 4] = [(1, 13), (2, 9), (3, 7), (4, 1)];
+    let mut withheld = Vec::new();
+    let mut lists = Vec::new();
+    for (seed, offset) in places {
+        let base = START + 100 * u64::from(seed);
+        let creator = site.creator(account(seed), seed).await;
+        for j in 0..6 {
+            publish_at(&site, &creator, &format!("Post {j}."), base + 2 + 2 * j).await;
+        }
+        let second = Creator {
+            account: creator.account,
+            key: device_key(seed + 50),
+        };
+        site.add_key(second.account, second.key.verifying_key())
+            .await;
+        let id = publish_at(&site, &second, "Withheld.", base + offset).await;
+        let reader = account(seed + 20);
+        site.follow(reader, creator.account).await;
+        site.follow(everyone, creator.account).await;
+        withheld.push((second, id, base + offset));
+        lists.push((creator.account, reader));
+    }
+    // While its key stands, each post is served.
+    for ((creator, _), (_, id, _)) in lists.iter().zip(&withheld) {
+        assert!(site.walk_account(*creator, 50).await.contains(id));
+    }
+
+    async fn answers(
+        site: &Site,
+        lists: &[(AccountId, AccountId)],
+        everyone: AccountId,
+    ) -> Vec<Vec<serde_json::Value>> {
+        let mut out = Vec::new();
+        for limit in [1, 2, 3, 6, 7, 50] {
+            for (creator, reader) in lists {
+                out.push(walk_bodies(site, *creator, None, limit).await);
+                out.push(walk_bodies(site, *creator, Some(*reader), limit).await);
+            }
+            out.push(walk_bodies(site, everyone, Some(everyone), limit).await);
+        }
+        out
+    }
+
+    // Revoked at its receipt time, each such post is withheld.
+    for (second, _, at) in &withheld {
+        site.revoke_at(second.key_id(), *at).await;
+    }
+    let with = answers(&site, &lists, everyone).await;
+    for page in with.iter().flatten() {
+        for (_, id, _) in &withheld {
+            assert!(!page.to_string().contains(id.as_str()), "{page:#}");
+        }
+    }
+    // Deleted instead, the answers are the same, byte for byte.
+    for (second, id, _) in &withheld {
+        site.delete(second.account, id)
+            .await
+            .assert_status(StatusCode::NO_CONTENT);
+    }
+    let without = answers(&site, &lists, everyone).await;
+    assert_eq!(with.len(), without.len());
+    for (a, b) in with.iter().zip(&without) {
+        assert_eq!(a, b);
+    }
 }

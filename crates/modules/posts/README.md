@@ -75,6 +75,8 @@ A retry is checked with the receipt time recorded the first time, gets the first
 
 Both lists use one rule, `newest_first`: newest first by publication time, then by post id, larger first, among posts of the same second. The order is total, so a cursor never skips or repeats a post. The rule is a function in `src/ordering.rs` over an `OrderingInput`, which holds only public post attributes (post id, account, publication time), the reader's follow graph and a random seed. It has no member for likes, comments, views or dwell time, and a compile-fail test checks that such a member cannot be added unnoticed. Every page names the rule in `rule`, and the API description of the `posts` tag says "How this is sorted".
 
+A page holds only posts the hub serves, and so do its end and its cursor. It reads on past withheld rows, in batches that double from `limit + 1` up to 1024 rows, until it holds `limit + 1` servable posts or the rows end. A withheld post is rare: its key's revocation must be recorded at or before its receipt time, in the very second it came in. Each one costs a page one row read more, and every 1024 of them in a row one query and one key directory lookup more.
+
 The feed holds the posts of the accounts the caller follows, and nothing else. The caller's own posts are not in it. To know where the new posts end, the app keeps the `mark` of the first post it showed and passes it back as `since`. The page that reaches the mark has `caught_up: true`, and its `next_cursor` leads on to the posts at and below the mark. The hub stores nothing about what anyone has seen.
 
 ## Key standing
@@ -107,7 +109,7 @@ These are the choices of the first version. The project owner may change any of 
 | Own posts in the feed | Left out | Mixing them in: the feed is about others |
 | Collapsing runs of one account | Left to the app | Doing it on the hub: it would be a second rule |
 | Page size | 20 by default, 50 at most | |
-| Short pages | A page can hold fewer posts than `limit` while more follow, when the hub may not serve a post it selected | Filling up pages: a page would read an unknown number of rows |
+| Withheld posts in a list | A page reads on past withheld rows until it holds `limit` servable posts and knows whether one more follows. The answers are the same with or without a withheld row, and a cursor names only a post the hub served | Dropping withheld rows after a fixed `LIMIT`: the cursor named a withheld post and its time, and a withheld row decided whether the page before it advertised a continuation |
 | Counts | None in any answer | A creator's list is public and can be walked, so the number of public posts is not secret |
 
 ## Events
@@ -123,7 +125,7 @@ A retry, a second deletion, and a refused or failed request publish nothing.
 
 - `tests/publish.rs`: every refusal code of a publication, the order of checks when two things are wrong, retries, and a post that verifies with `PublishedPost::verify_bytes`. The post and the record come from the read route, and the directory answers from the hub's own records and the configured hub media key, as a stand-in for the signed key directory.
 - `tests/routes.rs`: reading, deleting, rotating the hub media key, the outbox, the API description, and that no answer holds a count or key standing.
-- `tests/lists.rs`: the order, cursors under inserts and deletes, ties in one second, the feed under follows and unfollows, and `since`.
+- `tests/lists.rs`: the order, cursors under inserts and deletes, ties in one second, the feed under follows and unfollows, `since`, and the same answers with and without a withheld post at the first place, in the middle, at a page boundary and at the end.
 - `src/tests/concurrency.rs`: two copies of one publication, publication against deletion both ways, and publication against revocation both ways, with R at exactly the receipt time.
 - `bins/ws-api/tests/posts.rs`: the routes with real signatures, the real key directory and follow graph.
 

@@ -54,8 +54,10 @@
 //! A read serves a post only while it is not deleted, the identity module
 //! has a record of its signing key for the post's account, and that record
 //! shows no revocation at or before the post's receipt time (section 15).
-//! A page drops the posts it may not serve after it selected them, so a
-//! page can hold fewer posts than its limit while more follow.
+//! A page, its end and its cursor depend on the posts it may serve only:
+//! it reads on past withheld rows until it is full or the rows end, see
+//! [`page`]. So an answer is the same with or without a withheld row, and
+//! a cursor never names a post the hub did not serve.
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{
@@ -119,8 +121,8 @@ pub(crate) struct Served {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Page {
     pub(crate) served: Served,
-    /// The position of the last post selected, if the list goes on after
-    /// it.
+    /// The position of the last post of the page, if the list goes on
+    /// after it with a post the hub serves.
     pub(crate) next: Option<Position>,
 }
 
@@ -457,12 +459,14 @@ pub(crate) fn may_serve(
     })
 }
 
-/// The rows of `rows` the hub may serve, in their order.
-async fn serve(
+/// The rows of `rows` the hub may serve, in their order: the key that
+/// signed each acts for its account and has no revocation recorded at or
+/// before its receipt time (section 15).
+async fn servable(
     conn: &mut PgConnection,
     directory: &dyn KeyDirectory,
     rows: Vec<Row>,
-) -> Result<Served, Failure> {
+) -> Result<Vec<Row>, Failure> {
     let mut signers: Vec<KeyId> = rows.iter().map(|row| row.signer_key_id).collect();
     signers.sort_unstable();
     signers.dedup();
@@ -473,10 +477,16 @@ async fn serve(
             .find(|(key, _)| key == id)
             .map(|(_, record)| record)
     };
-    Ok(Served {
+    Ok(rows
+        .into_iter()
+        .filter(|row| may_serve(standing(&row.signer_key_id), &row.account, row.received_at))
+        .collect())
+}
+
+fn served(rows: Vec<Row>) -> Served {
+    Served {
         posts: rows
             .into_iter()
-            .filter(|row| may_serve(standing(&row.signer_key_id), &row.account, row.received_at))
             .map(|row| ServedPost {
                 post_id: row.post_id,
                 envelope: row.envelope,
@@ -484,7 +494,7 @@ async fn serve(
                 position: row.position,
             })
             .collect(),
-    })
+    }
 }
 
 /// The post `post_id`, or `None` if
@@ -506,9 +516,9 @@ pub(crate) async fn read(
     let Some(found) = found else {
         return Ok(None);
     };
-    let served = serve(&mut tx, directory, vec![row(found)?]).await?;
+    let rows = servable(&mut tx, directory, vec![row(found)?]).await?;
     tx.commit().await?;
-    Ok((!served.posts.is_empty()).then_some(served))
+    Ok((!rows.is_empty()).then(|| served(rows)))
 }
 
 /// The bounds of a page in the order of the rule: the posts strictly below
@@ -531,10 +541,28 @@ const PAGE_SQL: &str = concat!(
      LIMIT $6"
 );
 
-/// Selects at most `limit` posts of `accounts` within `bounds`, in the
-/// order of the rule, orders them with the rule's function, and drops the
-/// ones the hub may not serve. `follows` is the reader's follow graph for
-/// a list built from it.
+/// The most rows one batch of a page reads. See [`page`].
+const MAX_BATCH: i64 = 1024;
+
+/// One page of at most `limit` posts of `accounts` within `bounds`, in
+/// the order of the rule, with only posts the hub may serve. `follows` is
+/// the reader's follow graph for a list built from it.
+///
+/// The page, its end and its cursor depend on servable rows only, so a
+/// withheld row changes nothing in the answer. The page scans the rows
+/// below the cursor in batches, in the order of the rule, drops the
+/// withheld ones by the key directory, and goes on until it holds
+/// `limit + 1` servable rows or the rows end. The first `limit` are the
+/// page. The extra one only tells that the list goes on, and the cursor
+/// names the last post of the page, which the hub serves.
+///
+/// The first batch reads `limit + 1` rows, and each further batch twice as
+/// many as the one before, up to [`MAX_BATCH`]. A page whose rows are all
+/// servable costs one query. Withheld rows are rare: a post is withheld
+/// only when its key's revocation is recorded at or before its receipt
+/// time, which needs a revocation in the very second the post came in.
+/// Each one costs a page one row read more, and every [`MAX_BATCH`] such
+/// rows in a row one query and one key directory lookup more.
 async fn page(
     conn: &mut PgConnection,
     directory: &dyn KeyDirectory,
@@ -544,7 +572,7 @@ async fn page(
     limit: u32,
 ) -> Result<Page, Failure> {
     let ids: Vec<Vec<u8>> = accounts.iter().map(|a| a.as_bytes().to_vec()).collect();
-    let before = bounds.before.unwrap_or(Position {
+    let mut below = bounds.before.unwrap_or(Position {
         published_at: u64::try_from(i64::MAX).unwrap_or(u64::MAX),
         post_id: [0xff; 33],
     });
@@ -555,24 +583,32 @@ async fn page(
         ),
         None => (-1, Vec::new()),
     };
-    // One row more than the page, to know whether the list goes on.
-    let fetch = i64::from(limit) + 1;
-    let rows: Vec<DbRow> = sqlx::query_as(PAGE_SQL)
-        .bind(&ids)
-        .bind(text::time_to_db(before.published_at)?)
-        .bind(&before.post_id[..])
-        .bind(after_time)
-        .bind(after_id)
-        .bind(fetch)
-        .fetch_all(&mut *conn)
-        .await?;
     let take = usize::try_from(limit).unwrap_or(usize::MAX);
+    let mut batch = i64::from(limit) + 1;
+    let mut rows: Vec<Row> = Vec::with_capacity(take + 1);
+    loop {
+        let selected: Vec<DbRow> = sqlx::query_as(PAGE_SQL)
+            .bind(&ids)
+            .bind(text::time_to_db(below.published_at)?)
+            .bind(&below.post_id[..])
+            .bind(after_time)
+            .bind(after_id.clone())
+            .bind(batch)
+            .fetch_all(&mut *conn)
+            .await?;
+        let ended = i64::try_from(selected.len()).unwrap_or(i64::MAX) < batch;
+        let selected: Vec<Row> = selected.into_iter().map(row).collect::<Result<_, _>>()?;
+        if let Some(last) = selected.last() {
+            below = last.position;
+        }
+        rows.extend(servable(conn, directory, selected).await?);
+        if rows.len() > take || ended {
+            break;
+        }
+        batch = (batch * 2).min(MAX_BATCH);
+    }
     let more = rows.len() > take;
-    let mut rows: Vec<Row> = rows
-        .into_iter()
-        .take(take)
-        .map(row)
-        .collect::<Result<_, _>>()?;
+    rows.truncate(take);
     let next = if more {
         rows.last().map(|row| row.position)
     } else {
@@ -601,8 +637,10 @@ async fn page(
             sorted.push(rows.swap_remove(index));
         }
     }
-    let served = serve(conn, directory, sorted).await?;
-    Ok(Page { served, next })
+    Ok(Page {
+        served: served(sorted),
+        next,
+    })
 }
 
 /// One page of the posts of `account`, newest first.
