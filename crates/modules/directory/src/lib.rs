@@ -103,7 +103,10 @@ pub use routes::{
     RootKeyView,
 };
 pub use service::SignedDirectory;
-pub use settings::{DirectoryKey, ProviderError, ProviderSetting, parse_providers, read_providers};
+pub use settings::{
+    DirectoryKey, MAX_PROVIDERS_FILE_LEN, ProviderError, ProviderSetting, parse_providers,
+    read_providers,
+};
 
 /// The directory module.
 #[derive(Debug, Default)]

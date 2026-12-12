@@ -77,8 +77,8 @@ impl HubMediaKey {
     /// The key of a seed written as 64 lowercase hex digits, or `None` if
     /// `text` is not that.
     pub fn from_seed_hex(text: &str) -> Option<Self> {
-        let seed = Zeroizing::new(text::parse_hex::<SIGNING_SEED_LEN>(text.as_bytes())?);
-        Some(Self::from_seed(&seed))
+        let mut seed = Zeroizing::new([0u8; SIGNING_SEED_LEN]);
+        text::parse_hex_into(text.as_bytes(), &mut seed).then(|| Self::from_seed(&seed))
     }
 
     /// A key from a fresh random seed. For tests and local development.

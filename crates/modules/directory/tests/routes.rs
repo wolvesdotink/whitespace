@@ -317,31 +317,70 @@ async fn the_hub_signs_up_to_the_last_second_of_the_directory_key(pool: PgPool) 
     );
 }
 
-#[sqlx::test(migrations = false)]
-async fn a_retired_directory_key_signs_until_its_since(pool: PgPool) {
-    let files = [certificate(
+/// A retirement of the directory key whose since lies 30 seconds ahead
+/// stops the start: a verifier that adds the certificate refuses the
+/// key's answers at once, whatever their answered at, so anything the hub
+/// signed with it would fail with `wrong_signer`.
+#[test]
+fn a_retired_directory_key_stops_the_start_whatever_its_since() {
+    let active = certificate(
+        &DIRECTORY_SEED,
+        HubKeyRole::Directory,
+        START,
+        START + DEFAULT_LIFETIME,
+        HubKeyState::Active,
+    );
+    let retired = certificate(
         &DIRECTORY_SEED,
         HubKeyRole::Directory,
         START,
         START + DEFAULT_LIFETIME,
         HubKeyState::Retired(t(START + 30)),
-    )];
-    let keys = ws_directory::HubKeys::load(
+    );
+    let refused = ws_directory::HubKeys::load(
         hub_root().verifying_key(),
-        &files,
+        &[active.clone(), retired.clone()],
         &[(HubKeyRole::Directory, &directory_key())],
         t(START),
+    );
+    assert!(
+        matches!(
+            refused,
+            Err(ws_directory::KeyError::Unusable {
+                role: HubKeyRole::Directory,
+                why: ws_directory::Unusable::Retired { .. },
+                ..
+            })
+        ),
+        "{refused:?}"
+    );
+
+    // What the hub would have served: a root key statement signed before
+    // the since. A verifier that knows only the active certificate takes
+    // it, and one that adds the retirement refuses it.
+    let account = AccountId::from_bytes([7; 16]);
+    let root = SigningKey::from_random_seed(SignatureAlgorithm::MlDsa87, &[0x21; 32]);
+    let statement = ws_protocol::directory::RootKeyStatement::new(
+        account,
+        root.verifying_key(),
+        t(START),
+        t(START),
     )
+    .and_then(|s| s.sign(&working(&DIRECTORY_SEED)))
     .unwrap_or_else(|err| panic!("{err}"));
-    let site = Site::build(pool, keys, Vec::new(), |d| d).await;
-    let quill = site.account(1).await;
-    let phone = site.device(&quill, 11).await;
-    site.set_clock(START + 29).await;
-    site.standing(&phone).await.ok();
-    site.set_clock(START + 30).await;
-    site.standing(&phone)
-        .await
-        .assert_refused(StatusCode::SERVICE_UNAVAILABLE, "hub_key_unusable");
+    let mut keyring = ws_protocol::directory::HubKeyring::new(hub_root().verifying_key())
+        .unwrap_or_else(|err| panic!("{err}"));
+    keyring
+        .add(&active.bytes, t(START))
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert!(statement.verify(&keyring, t(START)).is_ok());
+    keyring
+        .add(&retired.bytes, t(START))
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(
+        statement.verify(&keyring, t(START)).err(),
+        Some(Error::WrongSigner)
+    );
 }
 
 #[test]

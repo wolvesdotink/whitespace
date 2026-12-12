@@ -37,8 +37,8 @@ impl DirectoryKey {
     /// The key of a seed written as 64 lowercase hex digits, or `None` if
     /// `text` is not that.
     pub fn from_seed_hex(text: &str) -> Option<Self> {
-        let seed = Zeroizing::new(parse_hex::<SIGNING_SEED_LEN>(text.as_bytes())?);
-        Some(Self::from_seed(&seed))
+        let mut seed = Zeroizing::new([0u8; SIGNING_SEED_LEN]);
+        parse_hex_into(text.as_bytes(), &mut seed).then(|| Self::from_seed(&seed))
     }
 
     /// A key from a fresh random seed. For tests and local development.
@@ -76,6 +76,14 @@ impl fmt::Debug for DirectoryKey {
 
 /// Parses exactly `2 * N` lowercase hex digits into `N` bytes.
 pub(crate) fn parse_hex<const N: usize>(text: &[u8]) -> Option<[u8; N]> {
+    let mut out = [0u8; N];
+    parse_hex_into(text, &mut out).then_some(out)
+}
+
+/// Parses exactly `2 * N` lowercase hex digits into `out`, in place, and
+/// returns whether `text` was that. A seed decodes into memory the caller
+/// clears, with no copy on the way, also when the text is malformed.
+pub(crate) fn parse_hex_into<const N: usize>(text: &[u8], out: &mut [u8; N]) -> bool {
     fn digit(c: u8) -> Option<u8> {
         match c {
             b'0'..=b'9' => Some(c - b'0'),
@@ -84,14 +92,16 @@ pub(crate) fn parse_hex<const N: usize>(text: &[u8]) -> Option<[u8; N]> {
         }
     }
     if text.len() != 2 * N {
-        return None;
+        return false;
     }
-    let mut out = [0u8; N];
     let (pairs, _) = text.as_chunks::<2>();
     for (byte, &[high, low]) in out.iter_mut().zip(pairs) {
-        *byte = (digit(high)? << 4) | digit(low)?;
+        match (digit(high), digit(low)) {
+            (Some(high), Some(low)) => *byte = (high << 4) | low,
+            _ => return false,
+        }
     }
-    Some(out)
+    true
 }
 
 /// A storage provider the hub answers for: its identity key and its
@@ -226,14 +236,19 @@ pub fn parse_providers(json: &[u8]) -> Result<Vec<ProviderSetting>, ProviderErro
     Ok(settings)
 }
 
-/// Reads and parses the providers file at `path`, see [`parse_providers`].
+/// The largest providers file the hub reads: 1 MiB, far more than the
+/// entries of many providers take.
+pub const MAX_PROVIDERS_FILE_LEN: usize = 1024 * 1024;
+
+/// Reads and parses the providers file at `path`, a regular file of at
+/// most [`MAX_PROVIDERS_FILE_LEN`] bytes, see [`parse_providers`].
 ///
 /// # Errors
 ///
 /// A [`ProviderError`] that names the file.
 pub fn read_providers(path: &Path) -> Result<Vec<ProviderSetting>, ProviderError> {
-    let bytes = std::fs::read(path)
-        .map_err(|err| ProviderError(format!("cannot read {}: {err}", path.display())))?;
+    let bytes = crate::keys::read_bounded(path, MAX_PROVIDERS_FILE_LEN)
+        .map_err(|err| ProviderError(err.to_string()))?;
     parse_providers(&bytes).map_err(|err| ProviderError(format!("{}: {err}", path.display())))
 }
 

@@ -26,7 +26,10 @@
 //!   sign from then on.
 //! - It closes at the latest valid until, or at the since of a retirement
 //!   if that comes first: the hub stops signing with a key at the time its
-//!   retirement names (section 6.4). A verifier keeps using a key until
+//!   retirement names (section 6.4). This holds for the media and grant
+//!   keys, whose retirement takes effect at its since. A retired directory
+//!   key has no window at all: a verifier refuses its answers as soon as
+//!   it adds the retirement, whatever the since. A verifier keeps using a key until
 //!   the skew after its valid until by its own clock, which can run ahead
 //!   of the hub's, so the hub keeps no such margin and stops at valid
 //!   until itself.
@@ -45,7 +48,7 @@ use std::path::Path;
 
 use ws_crypto::{SignatureAlgorithm, VerifyingKey};
 use ws_protocol::directory::{HubKeyRole, HubKeyState, HubKeyring, SignedHubKeyCertificate};
-use ws_protocol::limits::MAX_CLOCK_SKEW_SECS;
+use ws_protocol::limits::{MAX_CLOCK_SKEW_SECS, MAX_ENVELOPE_LEN};
 use ws_protocol::{KeyId, UnixTime};
 
 /// How long before the end of a working key's window the hub warns at
@@ -145,7 +148,9 @@ pub enum Unusable {
         /// The latest valid until.
         valid_until: UnixTime,
     },
-    /// A certificate retires the key, and its since has passed.
+    /// A certificate retires the key, and its since has passed, or the key
+    /// is the directory key, which signs nothing once a retirement names
+    /// it.
     Retired {
         /// The since of the retirement.
         since: UnixTime,
@@ -175,7 +180,8 @@ impl fmt::Display for Unusable {
             ),
             Self::Retired { since } => write!(
                 f,
-                "a certificate retires it at {}, and the hub stops signing with it then",
+                "a certificate retires it at {}. The hub signs nothing with a retired key after \
+                 its since, and nothing at all with a retired directory key",
                 since.as_secs()
             ),
             Self::NotConfigured => write!(f, "the hub holds no such working key"),
@@ -249,16 +255,67 @@ impl fmt::Display for KeyError {
 
 impl std::error::Error for KeyError {}
 
+/// Opens `path` for reading if it is a regular file, after following
+/// symbolic links, and returns it with its length. Anything else, such as
+/// a FIFO that would block the start, is refused before it is opened.
+fn open_regular(path: &Path) -> Result<std::fs::File, KeyError> {
+    let read_error = |err: std::io::Error| KeyError::Read {
+        path: path.display().to_string(),
+        reason: err.to_string(),
+    };
+    let not_regular = || KeyError::Read {
+        path: path.display().to_string(),
+        reason: "is not a regular file".to_owned(),
+    };
+    if !std::fs::metadata(path).map_err(read_error)?.is_file() {
+        return Err(not_regular());
+    }
+    let file = std::fs::File::open(path).map_err(read_error)?;
+    if !file.metadata().map_err(read_error)?.is_file() {
+        return Err(not_regular());
+    }
+    Ok(file)
+}
+
+/// Reads the regular file `path` if it holds at most `max` bytes, without
+/// reading more than `max` plus one bytes.
+///
+/// # Errors
+///
+/// [`KeyError::Read`] if the file is not a regular file, cannot be read,
+/// or holds more than `max` bytes.
+pub fn read_bounded(path: &Path, max: usize) -> Result<Vec<u8>, KeyError> {
+    use std::io::Read;
+    let file = open_regular(path)?;
+    let mut bytes = Vec::with_capacity(max.min(64 * 1024));
+    file.take(u64::try_from(max).unwrap_or(u64::MAX).saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|err| KeyError::Read {
+            path: path.display().to_string(),
+            reason: err.to_string(),
+        })?;
+    if bytes.len() > max {
+        return Err(KeyError::Read {
+            path: path.display().to_string(),
+            reason: format!("is larger than {max} bytes"),
+        });
+    }
+    Ok(bytes)
+}
+
 /// Reads the hub root public key from `path`: the 2593 bytes of an encoded
-/// ML-DSA-87 verifying key, nothing else.
+/// ML-DSA-87 verifying key, nothing else, from a regular file.
 ///
 /// # Errors
 ///
 /// [`KeyError::Read`] or [`KeyError::RootKey`].
 pub fn read_root_key(path: &Path) -> Result<VerifyingKey, KeyError> {
-    let bytes = std::fs::read(path).map_err(|err| KeyError::Read {
-        path: path.display().to_string(),
-        reason: err.to_string(),
+    let len = SignatureAlgorithm::MlDsa87.verifying_key_len();
+    let bytes = read_bounded(path, len).map_err(|err| match err {
+        KeyError::Read { reason, .. } if reason.starts_with("is larger") => KeyError::RootKey {
+            path: path.display().to_string(),
+        },
+        other => other,
     })?;
     VerifyingKey::from_bytes(&bytes)
         .ok()
@@ -268,11 +325,17 @@ pub fn read_root_key(path: &Path) -> Result<VerifyingKey, KeyError> {
         })
 }
 
-/// Reads hub key certificates from `path`: a file that holds one envelope,
-/// or a directory in which every file whose name does not start with `.`
-/// holds one envelope, read in the order of their names. Subdirectories
-/// are not read. A file that is not a certificate makes [`HubKeys::load`]
-/// refuse, so a stray file is never ignored.
+/// Reads hub key certificates from `path`. Use one regular certificate file or a directory of regular certificate files. The loader skips hidden entries and subdirectories and rejects other non-hidden entries.
+///
+/// In detail: symbolic links are followed, so a link to a regular file is
+/// read as that file and a link to a directory is skipped as a
+/// subdirectory. A hidden entry is one whose name starts with `.`. Any
+/// other entry, such as a FIFO, a socket, a device or a link that leads
+/// nowhere, stops the start with [`KeyError::Read`] that names it, so no
+/// certificate, a retirement or a revocation least of all, is ever left
+/// out unnoticed. Files are read in the order of their names, each with
+/// the envelope length limit as its bound. A file that is not a
+/// certificate makes [`HubKeys::load`] refuse.
 ///
 /// # Errors
 ///
@@ -285,7 +348,7 @@ pub fn read_certificates(path: &Path) -> Result<Vec<CertificateFile>, KeyError> 
     };
     let metadata = std::fs::metadata(path).map_err(|err| read_error(path, err))?;
     if !metadata.is_dir() {
-        let bytes = std::fs::read(path).map_err(|err| read_error(path, err))?;
+        let bytes = read_bounded(path, MAX_ENVELOPE_LEN)?;
         return Ok(vec![CertificateFile {
             name: path.display().to_string(),
             bytes,
@@ -294,14 +357,24 @@ pub fn read_certificates(path: &Path) -> Result<Vec<CertificateFile>, KeyError> 
     let mut paths = Vec::new();
     for entry in std::fs::read_dir(path).map_err(|err| read_error(path, err))? {
         let entry = entry.map_err(|err| read_error(path, err))?;
-        let hidden = entry.file_name().to_string_lossy().starts_with('.');
-        let file = entry
-            .file_type()
-            .map_err(|err| read_error(&entry.path(), err))?
-            .is_file();
-        if file && !hidden {
-            paths.push(entry.path());
+        if entry.file_name().to_string_lossy().starts_with('.') {
+            continue;
         }
+        let file = entry.path();
+        let target = std::fs::metadata(&file).map_err(|err| read_error(&file, err))?;
+        if target.is_dir() {
+            continue;
+        }
+        if !target.is_file() {
+            return Err(KeyError::Read {
+                path: file.display().to_string(),
+                reason: "is neither a regular file nor a directory. A certificate directory \
+                         holds regular certificate files, and hidden entries and \
+                         subdirectories, which the hub skips"
+                    .to_owned(),
+            });
+        }
+        paths.push(file);
     }
     paths.sort();
     if paths.is_empty() {
@@ -312,7 +385,7 @@ pub fn read_certificates(path: &Path) -> Result<Vec<CertificateFile>, KeyError> 
     paths
         .into_iter()
         .map(|file| {
-            let bytes = std::fs::read(&file).map_err(|err| read_error(&file, err))?;
+            let bytes = read_bounded(&file, MAX_ENVELOPE_LEN)?;
             Ok(CertificateFile {
                 name: file.display().to_string(),
                 bytes,
@@ -433,6 +506,10 @@ impl HubKeys {
             );
             let window = match standing.state() {
                 HubKeyState::Revoked(_) => None,
+                // A verifier refuses every answer of a retired directory
+                // key from the moment it adds the retirement, whatever its
+                // since (section 6.4), so the hub never signs with one.
+                HubKeyState::Retired(_) if *role == HubKeyRole::Directory => None,
                 HubKeyState::Active => Some(SigningWindow {
                     from,
                     until: standing.valid_until(),
@@ -531,11 +608,13 @@ impl HubKeys {
             return Err(unusable(Unusable::NotConfigured));
         };
         let Some(window) = working.window else {
-            let since = match working.state {
-                HubKeyState::Revoked(since) => since,
-                _ => UnixTime::from_secs(0),
-            };
-            return Err(unusable(Unusable::Revoked { since }));
+            return Err(unusable(match working.state {
+                HubKeyState::Retired(since) => Unusable::Retired { since },
+                HubKeyState::Revoked(since) => Unusable::Revoked { since },
+                HubKeyState::Active => Unusable::Revoked {
+                    since: UnixTime::from_secs(0),
+                },
+            }));
         };
         if at < window.from {
             return Err(unusable(Unusable::NotYetCertified { from: window.from }));
@@ -747,41 +826,63 @@ mod tests {
         );
     }
 
+    fn media(issued_at: u64, valid_until: u64, state: HubKeyState) -> CertificateFile {
+        file(&root(), 3, HubKeyRole::Media, issued_at, valid_until, state)
+    }
+
+    fn load_media(files: &[CertificateFile], now: u64) -> Result<HubKeys, KeyError> {
+        let k = key(3);
+        HubKeys::load(
+            root().verifying_key(),
+            files,
+            &[(HubKeyRole::Media, k.verifying_key())],
+            t(now),
+        )
+    }
+
+    fn check_media(keys: &HubKeys, at: u64) -> Result<(), Unusable> {
+        keys.check_signing(HubKeyRole::Media, &KeyId::of(key(3).verifying_key()), t(at))
+            .map_err(|err| match err {
+                KeyError::Unusable { why, .. } => why,
+                other => panic!("{other}"),
+            })
+    }
+
     #[test]
-    fn a_retired_key_signs_until_its_since() {
+    fn a_retired_media_key_signs_until_its_since() {
         let since = NOW + 100;
-        let keys = load(
-            &[directory(NOW, NOW + 5000, HubKeyState::Retired(t(since)))],
+        let keys = load_media(
+            &[media(NOW, NOW + 5000, HubKeyState::Retired(t(since)))],
             NOW,
         )
         .unwrap_or_else(|err| panic!("{err}"));
-        assert_eq!(check(&keys, since - 1), Ok(()));
+        assert_eq!(check_media(&keys, since - 1), Ok(()));
         assert_eq!(
-            check(&keys, since),
+            check_media(&keys, since),
             Err(Unusable::Retired { since: t(since) })
         );
         // A since after valid until: valid until ends it.
-        let keys = load(
-            &[directory(NOW, NOW + 50, HubKeyState::Retired(t(NOW + 60)))],
+        let keys = load_media(
+            &[media(NOW, NOW + 50, HubKeyState::Retired(t(NOW + 60)))],
             NOW,
         )
         .unwrap_or_else(|err| panic!("{err}"));
-        assert_eq!(check(&keys, NOW + 49), Ok(()));
+        assert_eq!(check_media(&keys, NOW + 49), Ok(()));
         assert_eq!(
-            check(&keys, NOW + 50),
+            check_media(&keys, NOW + 50),
             Err(Unusable::Expired {
                 valid_until: t(NOW + 50)
             })
         );
         // Equal times: since at valid until.
-        let keys = load(
-            &[directory(NOW, NOW + 50, HubKeyState::Retired(t(NOW + 50)))],
+        let keys = load_media(
+            &[media(NOW, NOW + 50, HubKeyState::Retired(t(NOW + 50)))],
             NOW,
         )
         .unwrap_or_else(|err| panic!("{err}"));
-        assert_eq!(check(&keys, NOW + 49), Ok(()));
+        assert_eq!(check_media(&keys, NOW + 49), Ok(()));
         assert_eq!(
-            check(&keys, NOW + 50),
+            check_media(&keys, NOW + 50),
             Err(Unusable::Retired { since: t(NOW + 50) })
         );
     }
@@ -790,21 +891,47 @@ mod tests {
     fn a_retirement_merges_with_an_active_certificate() {
         // The renewal says retired: the keyring keeps the retirement, so
         // the earlier active certificate does not extend the window.
-        let keys = load(
+        let keys = load_media(
             &[
-                directory(NOW, NOW + 5000, HubKeyState::Active),
-                directory(NOW + 1, NOW + 6000, HubKeyState::Retired(t(NOW + 200))),
+                media(NOW, NOW + 5000, HubKeyState::Active),
+                media(NOW + 1, NOW + 6000, HubKeyState::Retired(t(NOW + 200))),
             ],
             NOW + 1,
         )
         .unwrap_or_else(|err| panic!("{err}"));
-        assert_eq!(check(&keys, NOW + 199), Ok(()));
+        assert_eq!(check_media(&keys, NOW + 199), Ok(()));
         assert_eq!(
-            check(&keys, NOW + 200),
+            check_media(&keys, NOW + 200),
             Err(Unusable::Retired {
                 since: t(NOW + 200)
             })
         );
+    }
+
+    #[test]
+    fn a_retired_directory_key_never_signs_whatever_its_since() {
+        // A verifier refuses a retired directory key's answers as soon as
+        // it adds the retirement, so a since before, at or after now, and
+        // a retirement merged with an active certificate, all stop the
+        // start.
+        for since in [NOW - 1, NOW, NOW + 30, NOW + 4000] {
+            let refused = load(
+                &[
+                    directory(NOW, NOW + 5000, HubKeyState::Active),
+                    directory(NOW, NOW + 5000, HubKeyState::Retired(t(since))),
+                ],
+                NOW,
+            );
+            assert_eq!(
+                refused.err(),
+                Some(KeyError::Unusable {
+                    role: HubKeyRole::Directory,
+                    key_id: KeyId::of(key(3).verifying_key()),
+                    why: Unusable::Retired { since: t(since) },
+                }),
+                "since {since}"
+            );
+        }
     }
 
     #[test]
@@ -960,5 +1087,114 @@ mod tests {
         let warnings = keys.renewal_warnings(t(NOW + 1));
         assert_eq!(warnings.len(), 1);
         assert!(warnings[0].contains("directory key"), "{warnings:?}");
+    }
+
+    /// A directory under the system temp directory, removed on drop.
+    struct Dir(std::path::PathBuf);
+
+    impl Dir {
+        fn new() -> Self {
+            let tag: [u8; 16] = ws_crypto::random_bytes().unwrap_or_else(|e| panic!("{e}"));
+            let path = std::env::temp_dir().join(format!("ws-directory-keys-{}", hex(&tag)));
+            std::fs::create_dir_all(&path).unwrap_or_else(|e| panic!("{e}"));
+            Self(path)
+        }
+
+        fn write(&self, name: &str, bytes: &[u8]) -> std::path::PathBuf {
+            let path = self.0.join(name);
+            std::fs::write(&path, bytes).unwrap_or_else(|e| panic!("{e}"));
+            path
+        }
+    }
+
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_retirement_is_read_and_a_special_file_stops_the_start() {
+        let dir = Dir::new();
+        let active = directory(NOW, NOW + 5000, HubKeyState::Active);
+        let retired = media(NOW, NOW + 5000, HubKeyState::Retired(t(NOW + 10)));
+        let store = Dir::new();
+        dir.write("a.cert", &active.bytes);
+        let target = store.write("retired.cert", &retired.bytes);
+        std::os::unix::fs::symlink(&target, dir.0.join("b.cert")).unwrap_or_else(|e| panic!("{e}"));
+        // Hidden entries and subdirectories, also behind a link, are
+        // skipped.
+        dir.write(".hidden", b"not a certificate");
+        std::fs::create_dir(dir.0.join("sub")).unwrap_or_else(|e| panic!("{e}"));
+        std::os::unix::fs::symlink(&store.0, dir.0.join("linked-dir"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let files = read_certificates(&dir.0).unwrap_or_else(|err| panic!("{err}"));
+        let bytes: Vec<&[u8]> = files.iter().map(|f| &f.bytes[..]).collect();
+        assert_eq!(bytes, [&active.bytes[..], &retired.bytes[..]]);
+
+        // A FIFO in the directory, or named directly, stops the start
+        // before it is opened, so it never blocks.
+        let fifo = dir.0.join("c.cert");
+        let made = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(made.success());
+        let err = read_certificates(&dir.0).err().map(|e| e.to_string());
+        assert!(
+            err.as_deref()
+                .is_some_and(|e| e.contains("c.cert") && e.contains("neither a regular file")),
+            "{err:?}"
+        );
+        let err = read_certificates(&fifo).err().map(|e| e.to_string());
+        assert!(
+            err.as_deref()
+                .is_some_and(|e| e.contains("is not a regular file")),
+            "{err:?}"
+        );
+        assert!(read_root_key(&fifo).is_err());
+        std::fs::remove_file(&fifo).unwrap_or_else(|e| panic!("{e}"));
+        // A link that leads nowhere is not skipped.
+        std::os::unix::fs::symlink(dir.0.join("gone"), dir.0.join("d.cert"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let err = read_certificates(&dir.0).err().map(|e| e.to_string());
+        assert!(
+            err.as_deref().is_some_and(|e| e.contains("d.cert")),
+            "{err:?}"
+        );
+    }
+
+    #[test]
+    fn oversized_inputs_are_refused_without_reading_them_whole() {
+        let dir = Dir::new();
+        let big = dir.write("big.cert", &vec![0u8; MAX_ENVELOPE_LEN + 1]);
+        let err = read_certificates(&big).err().map(|e| e.to_string());
+        assert!(
+            err.as_deref().is_some_and(|e| e.contains("is larger than")),
+            "{err:?}"
+        );
+        let root_len = SignatureAlgorithm::MlDsa87.verifying_key_len();
+        let mut long = root().verifying_key().as_bytes().to_vec();
+        long.push(0);
+        let path = dir.write("root.public", &long);
+        assert!(matches!(
+            read_root_key(&path),
+            Err(KeyError::RootKey { .. })
+        ));
+        let path = dir.write("root.public", &long[..root_len]);
+        assert_eq!(
+            read_root_key(&path).ok().as_ref(),
+            Some(root().verifying_key())
+        );
+        let providers = dir.write(
+            "providers.json",
+            &vec![b' '; crate::settings::MAX_PROVIDERS_FILE_LEN + 1],
+        );
+        let err = crate::read_providers(&providers).err().map(|e| e.0);
+        assert!(
+            err.as_deref().is_some_and(|e| e.contains("is larger than")),
+            "{err:?}"
+        );
     }
 }

@@ -21,7 +21,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use ws_app::config::{CommonConfig, ConfigError, Vars};
-use ws_crypto::{SIGNING_SEED_LEN, SigningKey, VerifyingKey};
+use ws_crypto::{SIGNING_SEED_LEN, SignatureAlgorithm, SigningKey, VerifyingKey};
 use ws_directory::{CertificateFile, DirectoryKey, ProviderSetting};
 use ws_posts::HubMediaKey;
 use ws_protocol::KeyId;
@@ -139,9 +139,9 @@ impl Config {
             common,
             audience: audience(vars, &root_key)?,
             certificates: certificates(vars)?,
-            media_key: media_key(vars)?,
-            directory_key: directory_key(vars)?,
-            grant_key: grant_key(vars)?,
+            media_key: media_key(vars, &root_key)?,
+            directory_key: directory_key(vars, &root_key)?,
+            grant_key: grant_key(vars, &root_key)?,
             providers: providers(vars)?,
             root_key,
             addr: vars.parse("WS_API_ADDR", Self::DEFAULT_ADDR, |value| {
@@ -234,48 +234,83 @@ const DIRECTORY_KEY_SEED: &str = "WS_HUB_DIRECTORY_KEY_SEED";
 const SEED_HINT: &str =
     "a secret seed of 64 lowercase hex digits, such as the output of `openssl rand -hex 32`";
 
-fn directory_key(vars: &Vars<'_>) -> Result<DirectoryKey, ConfigError> {
-    let value = required(vars, DIRECTORY_KEY_SEED, SEED_HINT)?;
-    DirectoryKey::from_seed_hex(&value).ok_or_else(|| ConfigError {
-        var: DIRECTORY_KEY_SEED,
-        reason: "is not 64 lowercase hex digits".to_owned(),
-    })
+fn directory_key(vars: &Vars<'_>, root_key: &VerifyingKey) -> Result<DirectoryKey, ConfigError> {
+    let seed = working_seed(vars, DIRECTORY_KEY_SEED, root_key)?;
+    Ok(DirectoryKey::from_seed(&seed))
 }
 
 const GRANT_KEY_SEED: &str = "WS_HUB_GRANT_KEY_SEED";
 
 /// Reads `WS_HUB_GRANT_KEY_SEED` and keeps only the verifying key. The
 /// error never shows the value, and the seed's memory is cleared.
-fn grant_key(vars: &Vars<'_>) -> Result<Option<VerifyingKey>, ConfigError> {
-    let Some(value) = vars.get(GRANT_KEY_SEED) else {
+fn grant_key(
+    vars: &Vars<'_>,
+    root_key: &VerifyingKey,
+) -> Result<Option<VerifyingKey>, ConfigError> {
+    if vars.get(GRANT_KEY_SEED).is_none() {
         return Ok(None);
-    };
-    let value = Zeroizing::new(value);
-    let seed: Zeroizing<[u8; SIGNING_SEED_LEN]> =
-        Zeroizing::new(parse_seed(&value).ok_or_else(|| ConfigError {
-            var: GRANT_KEY_SEED,
-            reason: "is not 64 lowercase hex digits".to_owned(),
-        })?);
+    }
+    let seed = working_seed(vars, GRANT_KEY_SEED, root_key)?;
     let key = SigningKey::from_random_seed(HUB_WORKING_KEY_ALGORITHM, &seed);
     Ok(Some(key.verifying_key().clone()))
 }
 
-/// 64 lowercase hex digits as 32 bytes.
-fn parse_seed(text: &str) -> Option<[u8; SIGNING_SEED_LEN]> {
-    let digits = text.as_bytes();
-    if digits.len() != 2 * SIGNING_SEED_LEN {
-        return None;
+/// Reads the seed of a working key from `var`, which is required.
+///
+/// The value goes into cleared memory as soon as it is read, and is
+/// decoded in place into cleared memory, also when it is malformed. No
+/// error shows it.
+///
+/// The seed must not be the seed of the hub root key: the root key stays
+/// offline (section 6.3 of `docs/protocol/directory.md`), and a working
+/// key made from the root seed would put that seed on the hub. The root
+/// key is ML-DSA-87 and the working keys ML-DSA-65, so the key ids of the
+/// two never match: the check derives the ML-DSA-87 key of the seed and
+/// compares it with `root_key`.
+fn working_seed(
+    vars: &Vars<'_>,
+    var: &'static str,
+    root_key: &VerifyingKey,
+) -> Result<Zeroizing<[u8; SIGNING_SEED_LEN]>, ConfigError> {
+    let value = Zeroizing::new(required(vars, var, SEED_HINT)?);
+    let mut seed = Zeroizing::new([0u8; SIGNING_SEED_LEN]);
+    if !decode_seed(value.as_bytes(), &mut seed) {
+        return Err(ConfigError {
+            var,
+            reason: "is not 64 lowercase hex digits".to_owned(),
+        });
+    }
+    let as_root = SigningKey::from_random_seed(SignatureAlgorithm::MlDsa87, &seed);
+    if as_root.verifying_key() == root_key {
+        return Err(ConfigError {
+            var,
+            reason: format!(
+                "is the seed of the hub root key in {ROOT_KEY_FILE}. Keep the root seed offline, \
+                 and give each working key a seed of its own"
+            ),
+        });
+    }
+    Ok(seed)
+}
+
+/// Decodes 64 lowercase hex digits into `seed`, in place. Returns whether
+/// `text` was that.
+fn decode_seed(text: &[u8], seed: &mut [u8; SIGNING_SEED_LEN]) -> bool {
+    if text.len() != 2 * SIGNING_SEED_LEN {
+        return false;
     }
     let digit = |c: u8| match c {
         b'0'..=b'9' => Some(c - b'0'),
         b'a'..=b'f' => Some(c - b'a' + 10),
         _ => None,
     };
-    let mut seed = [0u8; SIGNING_SEED_LEN];
-    for (byte, pair) in seed.iter_mut().zip(digits.chunks(2)) {
-        *byte = (digit(pair[0])? << 4) | digit(pair[1])?;
+    for (byte, pair) in seed.iter_mut().zip(text.chunks_exact(2)) {
+        match (digit(pair[0]), digit(pair[1])) {
+            (Some(high), Some(low)) => *byte = (high << 4) | low,
+            _ => return false,
+        }
     }
-    Some(seed)
+    true
 }
 
 const PROVIDERS_FILE: &str = "WS_DIRECTORY_PROVIDERS_FILE";
@@ -294,25 +329,15 @@ const MEDIA_KEY_SEED: &str = "WS_HUB_MEDIA_KEY_SEED";
 
 /// Reads `WS_HUB_MEDIA_KEY_SEED`, which has no default: a hub must not
 /// sign records with a key nobody chose. The error never shows the value.
-fn media_key(vars: &Vars<'_>) -> Result<HubMediaKey, ConfigError> {
-    let value = vars.get(MEDIA_KEY_SEED).ok_or_else(|| ConfigError {
-        var: MEDIA_KEY_SEED,
-        reason: "is not set. Set it to a secret seed of 64 lowercase hex digits, such as the \
-                 output of `openssl rand -hex 32`"
-            .to_owned(),
-    })?;
-    HubMediaKey::from_seed_hex(&value).ok_or_else(|| ConfigError {
-        var: MEDIA_KEY_SEED,
-        reason: "is not 64 lowercase hex digits".to_owned(),
-    })
+fn media_key(vars: &Vars<'_>, root_key: &VerifyingKey) -> Result<HubMediaKey, ConfigError> {
+    let seed = working_seed(vars, MEDIA_KEY_SEED, root_key)?;
+    Ok(HubMediaKey::from_seed(&seed))
 }
 
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
     use std::path::PathBuf;
-
-    use ws_crypto::SignatureAlgorithm;
 
     use super::*;
 
@@ -537,6 +562,28 @@ mod tests {
         for seed in [SEED, DIRECTORY_SEED, GRANT_SEED] {
             assert!(!debug.contains(seed), "{debug}");
             assert!(!debug.contains(&seed[..8]), "{debug}");
+        }
+    }
+
+    #[test]
+    fn the_root_seed_is_refused_in_every_working_key_setting() {
+        // The test root key is the ML-DSA-87 key of 32 bytes of 0x01. As an
+        // ML-DSA-65 seed it gives a key id unlike every other key's, so only
+        // the derived root key shows the reuse.
+        let root_seed = "01".repeat(32);
+        for var in [MEDIA_KEY_SEED, DIRECTORY_KEY_SEED, GRANT_KEY_SEED] {
+            let err = parse(&[("DATABASE_URL", URL), (var, root_seed.as_str())])
+                .err()
+                .map(|err| err.to_string())
+                .unwrap_or_default();
+            assert_eq!(
+                err,
+                format!(
+                    "{var}: is the seed of the hub root key in WS_HUB_ROOT_KEY_FILE. Keep the \
+                     root seed offline, and give each working key a seed of its own"
+                )
+            );
+            assert!(!err.contains(&root_seed[..8]), "{err}");
         }
     }
 
