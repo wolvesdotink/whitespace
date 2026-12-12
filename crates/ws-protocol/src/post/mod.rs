@@ -127,7 +127,9 @@
 //!   looks the key up;
 //! - the manifest envelope the post names, fetched from the hub;
 //! - the post id or account it asked the hub for;
-//! - a current time from its [`TimeFloor`](crate::TimeFloor).
+//! - one reading of its directory time floor, a
+//!   [`TimeFloor`](crate::TimeFloor) it never lowers (section 1 of the key
+//!   directory protocol).
 //!
 //! This module checks everything else, in the order of section 11 of
 //! the specification: the record's signature and times, its binding to

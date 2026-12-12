@@ -245,8 +245,9 @@ impl PublishedPost {
     /// which resolves the answers from signed directory answers at the
     /// same `now` and then calls this method. A key without an answer is
     /// left out of `directory`, and the post is then refused at the step
-    /// that looks the key up. `now` comes from the caller's
-    /// [`TimeFloor`](crate::TimeFloor).
+    /// that looks the key up. For a viewer, `now` is one reading of its
+    /// directory time floor, a [`TimeFloor`](crate::TimeFloor) it never
+    /// lowers, the same reading the answers were resolved at.
     ///
     /// # Errors
     ///
@@ -624,8 +625,9 @@ impl Signed<Post> {
     /// received, or `None` for a post without media. It is compared with
     /// the post's manifest id before it is parsed, and both happen at
     /// step 11, so that the first error is the one the specification
-    /// gives. `now` comes from the caller's
-    /// [`TimeFloor`](crate::TimeFloor).
+    /// gives. For a viewer, `now` is one reading of its directory time
+    /// floor, a [`TimeFloor`](crate::TimeFloor) it never lowers, the same
+    /// reading the answers were resolved at.
     ///
     /// # What the caller must have checked
     ///

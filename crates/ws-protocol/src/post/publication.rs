@@ -246,7 +246,9 @@ impl Signed<Publication> {
     /// names in `directory`, parses the record and checks its publication
     /// time. Step 1 of section 11 of the specification.
     ///
-    /// `now` comes from the caller's [`TimeFloor`](crate::TimeFloor).
+    /// For a viewer, `now` is one reading of its directory time floor, a
+    /// [`TimeFloor`](crate::TimeFloor) it never lowers, the same reading
+    /// the rest of the post's verification uses.
     ///
     /// # What the caller must have checked
     ///

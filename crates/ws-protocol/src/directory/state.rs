@@ -130,13 +130,28 @@ use crate::{
 /// lookup. Evidence for one account never changes the standing of the
 /// same key for another account.
 ///
-/// Every method that takes a `now` refuses one earlier than a `now` the
-/// state was given before, with [`Error::ClockWentBack`], and uses the
-/// same `now` for every check of the call (section 1 of the
-/// specification). The keyring and the pins that
-/// [`keyring_mut`](Self::keyring_mut) and [`pins_mut`](Self::pins_mut)
-/// give out are not covered: pass them the reading of the same
-/// [`TimeFloor`](crate::TimeFloor).
+/// The clock floor (section 1 of the specification):
+///
+/// - Every method that takes a `now` checks it against the floor first,
+///   refuses one earlier than a `now` the state was given before with
+///   [`Error::ClockWentBack`], raises the floor to it, and uses the same
+///   `now` for every check of the call.
+/// - Only a `now` raises the floor. The answered at of an answer, or any
+///   other time an answer or certificate carries, never does.
+/// - The keyring and the pins that [`keyring_mut`](Self::keyring_mut) and
+///   [`pins_mut`](Self::pins_mut) give out do not check the floor: the
+///   caller passes them the reading of the same nondecreasing directory
+///   floor.
+/// - A state built with [`new`](Self::new) starts from a floor of 0. A
+///   caller that builds it again from a stored keyring, pins and evidence
+///   supplies the highest floor it trusts with
+///   [`with_clock_floor`](Self::with_clock_floor) before anything else;
+///   the state cannot know a floor older parts were checked against.
+///
+/// A viewer uses this floor for every time check of a post verification
+/// (posts section 11). It is never lowered, unlike the time floor of
+/// storage section 13, which an app may lower after the user confirms the
+/// system clock.
 #[derive(Debug, Clone)]
 pub struct DirectoryState {
     keyring: HubKeyring,
@@ -657,8 +672,9 @@ impl DirectoryState {
     /// [`PublishedPost::verify_bytes`].
     ///
     /// `requested_post` and `requested_account` are what the viewer asked
-    /// the hub for. `now` is the reading of the viewer's
-    /// [`TimeFloor`](crate::TimeFloor).
+    /// the hub for. `now` is one reading of the viewer's directory time
+    /// floor, a [`TimeFloor`](crate::TimeFloor) it never lowers, and every
+    /// check of the call uses it.
     ///
     /// # Errors
     ///
