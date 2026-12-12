@@ -15,7 +15,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
 use sqlx::PgPool;
-use tokio::sync::Notify;
+use tokio::sync::{Notify, Semaphore, SemaphorePermit};
 
 use crate::hooks::{Hooks, Point};
 use common::{Site, WAIT_LIMIT};
@@ -41,10 +41,19 @@ impl Gate {
     }
 }
 
-/// The test hooks of a site: the points a test armed.
-#[derive(Default)]
+/// How many tests with gates run at once. `sqlx::test` gives each test a
+/// pool of at most 5 connections, all taken from one pool of 20 for the
+/// whole test binary. A test with gates holds connections while an
+/// operation waits at a gate or for a lock, so too many of them at once
+/// can take all 20 and wait for each other until the pool times out.
+/// Three need at most 15.
+static GATED_TESTS: Semaphore = Semaphore::const_new(3);
+
+/// The test hooks of a site: the points a test armed. It holds one of the
+/// places of [`GATED_TESTS`] until the test drops it.
 pub(crate) struct Gates {
     armed: Mutex<HashMap<Point, Arc<Gate>>>,
+    _place: SemaphorePermit<'static>,
 }
 
 impl Gates {
@@ -80,7 +89,14 @@ impl Hooks for Gates {
 
 /// A site whose module stops at the points armed in the returned gates.
 pub(crate) async fn gated_site(pool: PgPool) -> (Site, Arc<Gates>) {
-    let gates = Arc::new(Gates::default());
+    let place = tokio::time::timeout(WAIT_LIMIT * 10, GATED_TESTS.acquire())
+        .await
+        .unwrap_or_else(|_| panic!("no place for a test with gates"))
+        .unwrap_or_else(|err| panic!("{err}"));
+    let gates = Arc::new(Gates {
+        armed: Mutex::new(HashMap::new()),
+        _place: place,
+    });
     let site = Site::start_with(pool, |posts| posts.with_hooks(gates.clone())).await;
     (site, gates)
 }
