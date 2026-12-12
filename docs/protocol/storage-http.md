@@ -130,12 +130,11 @@ Versions do not negotiate inside a request: there is no header that asks for ano
 
 The app also runs in a browser, which uploads to providers and downloads from them across origins. So every provider MUST support cross-origin requests as follows.
 
-Preflights. A provider MUST answer a CORS preflight, an `OPTIONS` request with `Access-Control-Request-Method`, without credentials and without checking any grant:
+Preflights. A provider MUST answer a CORS preflight, an `OPTIONS` request with `Access-Control-Request-Method`. An upload preflight is one for `POST /v1/uploads`. An object preflight is one for `GET` or `HEAD` of `/v1/objects/{content id}`. A browser sends an object preflight for a range that is not a single `bytes=first-` or `bytes=first-last` range, such as a suffix range.
 
-- For `POST /v1/uploads` that asks for the request headers `Whitespace-Grant` and `Content-Type`.
-- For `GET` and `HEAD` of `/v1/objects/{content id}` that asks for the request header `Range`. A browser sends a preflight for a range that is not a single `bytes=first-` or `bytes=first-last` range, such as a suffix range.
+Browser clients MUST use Fetch credentials mode `omit` for provider requests. For an upload preflight, return `Access-Control-Allow-Headers: Whitespace-Grant, Content-Type`. For an object preflight requesting `Range`, return `Access-Control-Allow-Headers: Range` for any syntactically valid content id, regardless of whether it is served. Both preflights return 204 without checking credentials or a grant.
 
-It answers with status 204 and `Access-Control-Allow-Origin: *`, `Access-Control-Allow-Methods` naming the methods of the path, `Access-Control-Allow-Headers` naming those headers, and `Access-Control-Max-Age: 600`.
+Each preflight answer also carries `Access-Control-Allow-Origin: *` and `Access-Control-Allow-Methods` naming the methods of the path. It MAY carry `Access-Control-Max-Age: 600`. That does not conflict with the `Cache-Control: no-store` of the object endpoint (section 8.5): a browser keeps preflight results in its CORS preflight cache, which is separate from the HTTP cache, and `Cache-Control` governs only the HTTP cache.
 
 Answers. A provider MUST send `Access-Control-Allow-Origin: *` on every answer of the upload, object and description endpoints, error answers included, so that the app can read the status and the problem body. On every answer of the object endpoint it also sends `Access-Control-Expose-Headers: Content-Range, Accept-Ranges, ETag, Retry-After`, and on every answer of the upload endpoint `Access-Control-Expose-Headers: Retry-After`. `Content-Length` and `Content-Type` are readable without it.
 
