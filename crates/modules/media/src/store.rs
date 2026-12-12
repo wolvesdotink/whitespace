@@ -183,7 +183,7 @@ pub const MIN_GRANT_LIFETIME_SECS: u64 = 900;
 /// 1 Mbit/s.
 pub const GRANT_UPLOAD_RATE: u64 = 125_000;
 
-/// How many leases one call of [`renew_due`] renews at most.
+/// How many leases one call of [`renew_leases`](crate::renew_leases) renews at most.
 pub const RENEW_BATCH: i64 = 256;
 
 /// Begins a writing transaction at `READ COMMITTED`, see the module docs.
@@ -1003,7 +1003,7 @@ pub(crate) async fn read(
 
 // Renewal.
 
-/// What one call of [`renew_due`] did.
+/// What one call of [`renew_leases`](crate::renew_leases) did.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RenewReport {
     /// Leases renewed, with every object present.
