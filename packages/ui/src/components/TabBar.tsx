@@ -98,9 +98,9 @@ export type TabBarProps = {
   onHeightChange?: (height: number) => void;
   /**
    * Asks for the compact form, such as while the user scrolls down a list.
-   * The bar stays full anyway while a screen reader runs, while Reduce Motion
-   * is on or not yet known, and on the web while the keyboard is in use in
-   * the tab list.
+   * The bar stays full anyway while a screen reader runs on iOS or Android,
+   * while Reduce Motion is on, until the system reports these settings, and
+   * on the web while the keyboard is in use in the tab list.
    */
   compact?: boolean;
   /**
@@ -145,18 +145,23 @@ export type TabBarProps = {
  * it reports, and the room screens reserve, is the full bar's in both forms.
  * The tab layer keeps the full bar's size, and reaches `tabBarCompact.lower`
  * below it, so each tab's target is at least 44 pt in both forms and between
- * them, on Liquid Glass too, and covers the compact capsule. The compact bar
- * has the same tabs, roles, names and selected state as the full one.
+ * them, on Liquid Glass too, and covers the compact capsule. The layer is a
+ * rectangle in both forms, so it also takes touches where no capsule shows:
+ * beside the capsule's rounded ends, in the `tabBarCompact.lower` under it,
+ * and around the smaller compact capsule. The compact bar has the same tabs,
+ * roles, names and selected state as the full one.
  *
  * The bar stays full while a screen reader runs on iOS or Android, so its
  * users always get the full bar, and while Reduce Motion is on, or
  * `prefers-reduced-motion` on the web, so the bar does not move for them at
  * all. Until the system reports these settings, the bar stays full. When one
- * of them changes, the bar takes the full form at once, without motion, and
- * drops the compact request, so only a new scroll makes it compact again.
- * Browsers do not say whether a screen reader runs, so the web relies on the
- * tabs keeping their roles and names in both forms, and grows the bar on any
- * key press in the tab list, until focus leaves it.
+ * of them turns on, the bar takes the full form at once, without motion. When
+ * one changes while `compact` is set, the bar drops that request, so only a
+ * new scroll makes it compact again. The first report is not a change: a
+ * request made before it takes effect once the settings allow it. Browsers
+ * do not say whether a screen reader runs, so the web relies on the tabs
+ * keeping their roles and names in both forms, and grows the bar on any key
+ * press in the tab list, until focus leaves it.
  */
 export function TabBar({
   items,
@@ -248,7 +253,10 @@ export function TabBar({
       testID={testID}
       onLayout={(event) => onHeightChange?.(event.nativeEvent.layout.height)}
       style={{
-        // Touches beside the capsule reach the content under the bar.
+        // Touches outside the tab layer, in the side padding and in the gap
+        // and safe area below, reach the content under the bar. The layer
+        // itself is a rectangle, so it takes touches beside the capsule's
+        // rounded ends and just under it too.
         pointerEvents: "box-none",
         position: "absolute",
         start: 0,
