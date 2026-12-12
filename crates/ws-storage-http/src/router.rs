@@ -596,7 +596,7 @@ where
                 // The transport took no bytes for too long while bytes
                 // waited for it. Time the body spends on storage does not
                 // count.
-                () = abort.write_stalled(write_timeout) => abort.abort(),
+                () = abort.abort_when_stalled(write_timeout) => {}
             }
         });
     }

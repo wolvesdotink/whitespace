@@ -235,23 +235,39 @@ impl ConnectionAbort {
         self.0.abort(gate);
     }
 
-    /// Ends once bytes have waited `limit` for the transport, without the
-    /// transport taking any of them meanwhile. Time in which nothing
-    /// waits for the transport does not count, such as while an answer's
-    /// body waits on storage.
-    pub(crate) async fn write_stalled(&self, limit: Duration) {
+    /// Closes the connection once bytes have waited `limit` for the
+    /// transport, without the transport taking any of them meanwhile, and
+    /// then ends. Time in which nothing waits for the transport does not
+    /// count, such as while an answer's body waits on storage.
+    ///
+    /// A timer only says when to look. The decision reads the current
+    /// blocked interval with the gate held, the same gate under which the
+    /// transport notes its progress, so a deadline that progress made
+    /// obsolete never closes the connection.
+    pub(crate) async fn abort_when_stalled(&self, limit: Duration) {
         let mut progress = self.0.progress.subscribe();
         loop {
+            // Marks the current state seen before reading it, so a change
+            // after the read wakes the wait below.
             progress.borrow_and_update();
-            let since = self.0.lock().blocked_since;
+            let deadline = {
+                let gate = self.0.lock();
+                match gate.blocked_since {
+                    Some(since) if Instant::now() >= since + limit => {
+                        self.0.abort(gate);
+                        return;
+                    }
+                    since => since.map(|since| since + limit),
+                }
+            };
             // The sender lives as long as the link, which `self` holds,
             // so `changed` never fails.
-            match since {
+            match deadline {
                 None => {
                     let _ = progress.changed().await;
                 }
-                Some(since) => tokio::select! {
-                    () = tokio::time::sleep_until(since + limit) => return,
+                Some(deadline) => tokio::select! {
+                    () = tokio::time::sleep_until(deadline) => {}
                     _ = progress.changed() => {}
                 },
             }
@@ -703,5 +719,99 @@ mod tests {
             *seen.lock().unwrap(),
             [Seen::WriteStarted, Seen::WriteEnded, Seen::AbortReturned]
         );
+    }
+
+    /// A transport that takes every byte while open and none while shut.
+    #[derive(Clone, Default)]
+    struct Valve(Arc<std::sync::atomic::AtomicBool>);
+
+    impl Valve {
+        fn set(&self, open: bool) {
+            self.0.store(open, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    impl AsyncWrite for Valve {
+        fn poll_write(
+            self: Pin<&mut Self>,
+            _cx: &mut Context<'_>,
+            buf: &[u8],
+        ) -> Poll<std::io::Result<usize>> {
+            if self.0.load(std::sync::atomic::Ordering::SeqCst) {
+                Poll::Ready(Ok(buf.len()))
+            } else {
+                Poll::Pending
+            }
+        }
+
+        fn poll_flush(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+
+        fn poll_shutdown(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    /// One write of the server, as hyper makes it.
+    fn write_once<I: AsyncWrite + Unpin>(io: &mut TrackedIo<I>) -> Poll<std::io::Result<usize>> {
+        let mut cx = Context::from_waker(std::task::Waker::noop());
+        Pin::new(io).poll_write(&mut cx, b"x")
+    }
+
+    /// Polls `future` once.
+    async fn poll_once<F: Future + Unpin>(future: &mut F) -> Poll<F::Output> {
+        std::future::poll_fn(|cx| Poll::Ready(Pin::new(&mut *future).poll(cx))).await
+    }
+
+    const LIMIT: Duration = Duration::from_secs(10);
+
+    /// The transport takes bytes just before the deadline, and the
+    /// watcher runs only after it, when both its timer and the news of the
+    /// progress are ready. Each round gives its select another chance to
+    /// take the timer first.
+    #[tokio::test(start_paused = true)]
+    async fn progress_just_before_the_write_deadline_keeps_the_connection() {
+        for _ in 0..32 {
+            let valve = Valve::default();
+            let (abort, _aborted, mut io) = ConnectionAbort::new(valve.clone());
+            assert!(write_once(&mut io).is_pending());
+            let mut stalled = Box::pin(abort.abort_when_stalled(LIMIT));
+            assert!(poll_once(&mut stalled).await.is_pending());
+            tokio::time::advance(LIMIT - Duration::from_millis(1)).await;
+            valve.set(true);
+            assert!(write_once(&mut io).is_ready());
+            // Nothing waits for the transport now, as while the body
+            // waits on storage.
+            valve.set(false);
+            tokio::time::advance(Duration::from_millis(2)).await;
+            assert!(
+                poll_once(&mut stalled).await.is_pending(),
+                "an obsolete deadline closed the connection"
+            );
+            assert!(!abort.0.lock().aborted);
+            tokio::time::advance(LIMIT * 3).await;
+            assert!(poll_once(&mut stalled).await.is_pending());
+            assert!(!abort.0.lock().aborted);
+        }
+    }
+
+    /// Bytes that wait the whole deadline without progress close the
+    /// connection, also when the server tries again meanwhile.
+    #[tokio::test(start_paused = true)]
+    async fn bytes_that_wait_the_whole_write_deadline_close_the_connection() {
+        let valve = Valve::default();
+        let (abort, aborted, mut io) = ConnectionAbort::new(valve.clone());
+        assert!(write_once(&mut io).is_pending());
+        let mut stalled = Box::pin(abort.abort_when_stalled(LIMIT));
+        assert!(poll_once(&mut stalled).await.is_pending());
+        tokio::time::advance(LIMIT - Duration::from_millis(1)).await;
+        assert!(write_once(&mut io).is_pending());
+        assert!(poll_once(&mut stalled).await.is_pending());
+        tokio::time::advance(Duration::from_millis(1)).await;
+        assert!(poll_once(&mut stalled).await.is_ready());
+        aborted.wait().await;
+        valve.set(true);
+        assert!(matches!(write_once(&mut io), Poll::Ready(Err(_))));
     }
 }
