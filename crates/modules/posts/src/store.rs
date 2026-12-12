@@ -196,7 +196,7 @@ use ws_core::{
     Caller, DeviceKeyRecord, FollowGraph, KeyDirectory, SignedParts, publish as publish_event,
 };
 use ws_crypto::ContentHash;
-use ws_protocol::post::{Publication, Receipts, SignedPost};
+use ws_protocol::post::{Publication, Receipts, SignedPost, SignedPublication};
 use ws_protocol::{AccountId, ContentId, KeyId, UnixTime};
 
 use crate::check;
@@ -227,13 +227,17 @@ pub(crate) enum Outcome {
 }
 
 /// A post the store may serve: its envelope and record, exactly as stored,
-/// and its sequence number, its place in every list.
+/// its sequence number, its place in every list, and the keys a viewer
+/// needs directory answers for: the device key that signed the post and
+/// the hub media key that signed the record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ServedPost {
     pub(crate) post_id: ContentId,
     pub(crate) envelope: Vec<u8>,
     pub(crate) record: Vec<u8>,
     pub(crate) seq: u64,
+    pub(crate) signer_key_id: KeyId,
+    pub(crate) media_key_id: KeyId,
 }
 
 /// Posts to serve.
@@ -349,7 +353,9 @@ async fn earlier(conn: &mut PgConnection, post_id: &ContentId) -> Result<Option<
 /// 4. Lock the publication counter, then read and store the publication
 ///    time, never before the receipt time.
 /// 5. The checks that need the time ([`check::timed`]).
-/// 6. Sign the record with `media_key`: received at the receipt time and
+/// 6. Check that `media_key` may sign at the publication time, or fail
+///    with [`Failure::HubKeyUnusable`] and store nothing. Sign the record
+///    with it: received at the receipt time and
 ///    published at the publication time. Store the envelope, the record,
 ///    the publication request `request` and the event, take the next
 ///    sequence number, and commit.
@@ -433,6 +439,12 @@ pub(crate) async fn publish(
         tx.commit().await?;
         return Err(failure);
     }
+    // The publication time is the time of the record's signature. A media
+    // key whose certificates do not hold then signs nothing: the request
+    // fails, and nothing of it is stored.
+    media_key
+        .check_signing(now)
+        .map_err(Failure::HubKeyUnusable)?;
 
     let record = Publication::new(post_id, account, Receipts::new(received_at, None), now)
         .and_then(|record| record.sign(media_key.signing_key()))
@@ -673,18 +685,24 @@ async fn servable(
         .collect())
 }
 
-fn served(rows: Vec<Row>) -> Served {
-    Served {
-        posts: rows
-            .into_iter()
-            .map(|row| ServedPost {
+fn served(rows: Vec<Row>) -> Result<Served, Failure> {
+    let posts = rows
+        .into_iter()
+        .map(|row| {
+            let media_key_id = SignedPublication::from_bytes(&row.record)
+                .map_err(|_| Failure::Internal("a stored publication record does not parse"))?
+                .signer_key_id();
+            Ok(ServedPost {
                 post_id: row.post_id,
                 envelope: row.envelope,
                 record: row.record,
                 seq: row.seq,
+                signer_key_id: row.signer_key_id,
+                media_key_id,
             })
-            .collect(),
-    }
+        })
+        .collect::<Result<_, Failure>>()?;
+    Ok(Served { posts })
 }
 
 /// The post `post_id`, or `None` if
@@ -708,7 +726,10 @@ pub(crate) async fn read(
     };
     let rows = servable(&mut tx, directory, vec![row(found)?]).await?;
     tx.commit().await?;
-    Ok((!rows.is_empty()).then(|| served(rows)))
+    if rows.is_empty() {
+        return Ok(None);
+    }
+    served(rows).map(Some)
 }
 
 /// The query of a page of a creator's posts or of the feed. For each
@@ -829,7 +850,7 @@ async fn page(
         }
     }
     Ok(Page {
-        served: served(sorted),
+        served: served(sorted)?,
         following,
     })
 }

@@ -5,11 +5,15 @@
 //! not signed: posts are public in version 1 of the protocol, and an
 //! unsigned read carries no account or device.
 //!
-//! No answer carries key standing: neither the device key that signed a
-//! post nor the hub media key that signed its record. A viewer must take
-//! both from signature-authenticated answers (sections 11 and 15 of
-//! docs/protocol/posts.md), which the key directory will give. Until it
-//! exists, a viewer cannot complete section 11 from these answers alone.
+//! Every answer that serves posts carries, in `directory`, the answers of
+//! the key directory a viewer needs to verify them (section 11 of
+//! docs/protocol/posts.md): the key standing of each device key that
+//! signed a post, signed by the hub directory key, and the hub key
+//! certificates of each hub media key that signed a record and of the
+//! directory key. They come from the [`HubDirectory`] of the app state,
+//! once per answer, whatever the number of posts. Holding only the hub
+//! root key, a viewer verifies a post from these bytes. None of it
+//! depends on the transport: every part is signed.
 
 use axum::extract::rejection::PathRejection;
 use axum::extract::{DefaultBodyLimit, Path, RawQuery, State};
@@ -21,11 +25,11 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
-use ws_core::{AppState, FollowGraph, KeyDirectory, Problem, SignedRequest};
+use ws_core::{AppState, FollowGraph, HubDirectory, KeyDirectory, Problem, SignedRequest};
 use ws_protocol::identity::CanonicalQuery;
 use ws_protocol::limits::MAX_ENVELOPE_LEN;
 use ws_protocol::post::SignedPost;
-use ws_protocol::{AccountId, ContentId};
+use ws_protocol::{AccountId, ContentId, KeyId};
 
 use crate::env::Env;
 use crate::error::{Code, Failure};
@@ -109,11 +113,44 @@ pub struct PostView {
     pub publication: String,
 }
 
+/// The key directory's answers a viewer needs to verify the posts of an
+/// answer (section 11 of docs/protocol/posts.md), each once.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
+pub struct DirectoryAnswers {
+    /// A key standing envelope (structure type 49 of
+    /// docs/protocol/directory.md), signed by the hub directory key, for
+    /// each device key that signed one of the posts, in ascending order of
+    /// key id, each in base64url without padding. Each is at most 43200
+    /// seconds old when the hub sends it.
+    pub key_standings: Vec<String>,
+    /// The hub key certificate envelopes (structure type 48), signed by the
+    /// hub root key, of each hub media key that signed one of the records
+    /// and, when `key_standings` is not empty, of the hub directory key,
+    /// each in base64url without padding.
+    pub hub_key_certificates: Vec<String>,
+}
+
+/// One post with its record and the directory answers that verify it.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct PostAnswer {
+    /// The post id, 66 lowercase hex digits.
+    pub post_id: String,
+    /// The post envelope, in base64url without padding.
+    pub post: String,
+    /// The publication record, in base64url without padding.
+    pub publication: String,
+    /// The directory answers for the post's signing key and the record's
+    /// media key.
+    pub directory: DirectoryAnswers,
+}
+
 /// One page of a creator's posts.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct PostPage {
     /// The posts of this page, in the order of `rule`.
     pub posts: Vec<PostView>,
+    /// The directory answers for every post of the page.
+    pub directory: DirectoryAnswers,
     /// The cursor of the next page, or null on the last page. Treat it as
     /// opaque.
     pub next_cursor: Option<String>,
@@ -126,6 +163,8 @@ pub struct PostPage {
 pub struct FeedPage {
     /// The posts of this page, in the order of `rule`.
     pub posts: Vec<PostView>,
+    /// The directory answers for every post of the page.
+    pub directory: DirectoryAnswers,
     /// The cursor of the next page, or null at the end of the feed. Treat
     /// it as opaque.
     pub next_cursor: Option<String>,
@@ -335,6 +374,36 @@ fn post_views(served: &Served) -> Vec<PostView> {
         .collect()
 }
 
+/// The directory answers for the posts of `served`, from one call into
+/// the [`HubDirectory`]: each signing key and each media key once.
+async fn directory_answers(state: &AppState, served: &Served) -> Result<DirectoryAnswers, Failure> {
+    if served.posts.is_empty() {
+        return Ok(DirectoryAnswers::default());
+    }
+    let hub: &dyn HubDirectory = state
+        .hub_directory()
+        .ok_or(Failure::Internal("the app has no key directory that signs"))?;
+    let mut signers: Vec<KeyId> = served.posts.iter().map(|p| p.signer_key_id).collect();
+    signers.sort_unstable();
+    signers.dedup();
+    let mut media: Vec<KeyId> = served.posts.iter().map(|p| p.media_key_id).collect();
+    media.sort_unstable();
+    media.dedup();
+    let answers = hub.answers(state, &signers, &media).await?;
+    Ok(DirectoryAnswers {
+        key_standings: answers
+            .key_standings
+            .iter()
+            .map(|b| text::base64(b))
+            .collect(),
+        hub_key_certificates: answers
+            .hub_key_certificates
+            .iter()
+            .map(|b| text::base64(b))
+            .collect(),
+    })
+}
+
 fn directory(state: &AppState) -> Result<&dyn KeyDirectory, Failure> {
     state
         .key_directory()
@@ -452,6 +521,14 @@ fn media_key(state: &AppState) -> Result<&HubMediaKey, Failure> {
             body = Problem,
             content_type = "application/problem+json",
         ),
+        (
+            status = 503,
+            description = "`hub_key_unusable`: the certificates of the hub media key do not let \
+                           it sign at the publication time, so the hub signs no record and \
+                           stores nothing. Or the database did not answer.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
     ),
 )]
 async fn put_post(
@@ -504,11 +581,14 @@ async fn put_post(
 
 /// Read a post.
 ///
-/// The exact post envelope and its publication record. The answer holds no
-/// key standing: a viewer takes the standing of the post's device key and
-/// of the hub media key from signature-authenticated answers, as section 11
-/// of docs/protocol/posts.md requires, which the key directory will give.
-/// A post id the hub never published, one that was deleted, and one whose
+/// The exact post envelope and its publication record, with the key
+/// directory's answers a viewer needs to verify them (section 11 of
+/// docs/protocol/posts.md): the key standing of the post's device key,
+/// signed by the hub directory key, and the hub key certificates of the
+/// media key that signed the record and of the directory key. A viewer
+/// that holds only the hub root key verifies the post from this answer.
+/// The directory answers are read after the post: a revocation recorded in
+/// between shows in them. A post id the hub never published, one that was deleted, and one whose
 /// signing key was revoked at or before its receipt time all get the same
 /// 404.
 #[utoipa::path(
@@ -517,7 +597,7 @@ async fn put_post(
     tag = "posts",
     params(("post_id" = String, Path, description = "The post id, 66 lowercase hex digits.")),
     responses(
-        (status = 200, description = "The post and its record.", body = PostView),
+        (status = 200, description = "The post, its record and the directory answers that verify them.", body = PostAnswer),
         (
             status = 400,
             description = "`malformed`: the post id is not 66 lowercase hex digits with a known \
@@ -531,13 +611,20 @@ async fn put_post(
             body = Problem,
             content_type = "application/problem+json",
         ),
+        (
+            status = 503,
+            description = "`hub_key_unusable`: a hub key the answer needs has no certificate \
+                           that lets it sign now. Or the database did not answer.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
     ),
 )]
 async fn get_post(
     State(state): State<AppState>,
     post_id: PathParam,
     query: RawQuery,
-) -> Result<Json<PostView>, Failure> {
+) -> Result<Json<PostAnswer>, Failure> {
     let post_id = path_post_id(post_id)?;
     pick(unsigned_query(&query)?.pairs(), [])?;
     let served = store::read(state.pool(), directory(&state)?, &post_id)
@@ -545,11 +632,17 @@ async fn get_post(
         .ok_or_else(|| {
             Failure::refuse(Code::PostNotFound, "The hub serves no post with this id.")
         })?;
+    let directory = directory_answers(&state, &served).await?;
     let view = post_views(&served)
         .into_iter()
         .next()
         .ok_or(Failure::Internal("a read served no post"))?;
-    Ok(Json(view))
+    Ok(Json(PostAnswer {
+        post_id: view.post_id,
+        post: view.post,
+        publication: view.publication,
+        directory,
+    }))
 }
 
 /// Refuses a body on a signed route that takes none.
@@ -662,6 +755,13 @@ async fn delete_post(
             body = Problem,
             content_type = "application/problem+json",
         ),
+        (
+            status = 503,
+            description = "`hub_key_unusable`: a hub key the answer needs has no certificate \
+                           that lets it sign now. Or the database did not answer.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
     ),
 )]
 async fn list_account_posts(
@@ -676,8 +776,10 @@ async fn list_account_posts(
     let limit = page_limit(limit)?;
     let page =
         store::account_page(state.pool(), directory(&state)?, &account, before, limit).await?;
+    let directory = directory_answers(&state, &page.served).await?;
     Ok(Json(PostPage {
         posts: post_views(&page.served),
+        directory,
         next_cursor: page.next().map(|seq| encode(Kind::Account, seq)),
         rule: Rule::NewestFirst,
     }))
@@ -747,6 +849,13 @@ async fn list_account_posts(
             body = Problem,
             content_type = "application/problem+json",
         ),
+        (
+            status = 503,
+            description = "`hub_key_unusable`: a hub key the answer needs has no certificate \
+                           that lets it sign now. Or the database did not answer.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
     ),
 )]
 async fn get_feed(
@@ -769,8 +878,10 @@ async fn get_feed(
     .await?;
     let seqs: Vec<u64> = page.served.posts.iter().map(|post| post.seq).collect();
     let newness = since.map(|since| newness(since, &seqs, page.following));
+    let directory = directory_answers(&state, &page.served).await?;
     Ok(Json(FeedPage {
         posts: post_views(&page.served),
+        directory,
         next_cursor: page.next().map(|seq| encode(Kind::Feed, seq)),
         mark: before.is_none().then(|| encode(Kind::Mark, mark)),
         new_posts: newness.map(|n| n.new_posts),
@@ -931,6 +1042,8 @@ mod tests {
                                 envelope: Vec::new(),
                                 record: Vec::new(),
                                 seq: *seq,
+                                signer_key_id: KeyId::from_bytes([0; 32]),
+                                media_key_id: KeyId::from_bytes([0; 32]),
                             })
                             .collect(),
                     },

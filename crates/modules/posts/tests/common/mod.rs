@@ -23,11 +23,15 @@
 //!   `FOR NO KEY UPDATE`, then reads the clock, and records that reading
 //!   as R.
 //! - The follow graph is one table of the same schema.
+//! - The signing directory, [`TestHubDirectory`], signs nothing. It records
+//!   every call and answers each key with bytes that name it, so a test
+//!   sees which keys a route asked for, and how often.
 //!
 //! The tests in `bins/ws-api` run the same routes with the real ones.
 
 #![allow(dead_code)]
 
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use axum::Router;
@@ -40,8 +44,9 @@ use sqlx::{PgConnection, PgPool};
 use tower::ServiceExt;
 use utoipa::openapi::OpenApi;
 use ws_core::{
-    AppState, Caller, DeviceKeyRecord, FollowGraph, KeyDirectory, LookupError, LookupFuture,
-    ModuleRegistry, Problem, RequestVerifier, UnverifiedRequest, VerifyFuture,
+    AppState, Caller, DeviceKeyRecord, FollowGraph, HubDirectory, KeyDirectory, LookupError,
+    LookupFuture, ModuleRegistry, Problem, RequestVerifier, SignedAnswers, UnverifiedRequest,
+    VerifyFuture,
 };
 use ws_crypto::{SignatureAlgorithm, SigningKey, VerifyingKey};
 use ws_posts::{HubMediaKey, Posts};
@@ -255,6 +260,53 @@ impl KeyDirectory for TestDirectory {
     }
 }
 
+/// One call into the [`TestHubDirectory`]: the device keys and the hub
+/// keys asked for.
+pub type HubCall = (Vec<KeyId>, Vec<KeyId>);
+
+/// The stand-in signing directory, see the module docs.
+#[derive(Clone, Default)]
+pub struct TestHubDirectory {
+    calls: Arc<Mutex<Vec<HubCall>>>,
+}
+
+impl TestHubDirectory {
+    /// The answer bytes the stand-in gives for the device key `key`.
+    pub fn standing(key: &KeyId) -> Vec<u8> {
+        [&b"standing:"[..], key.as_bytes()].concat()
+    }
+
+    /// The answer bytes the stand-in gives for the hub key `key`.
+    pub fn certificate(key: &KeyId) -> Vec<u8> {
+        [&b"certificate:"[..], key.as_bytes()].concat()
+    }
+
+    /// The calls so far, and forgets them.
+    pub fn take_calls(&self) -> Vec<HubCall> {
+        std::mem::take(&mut *self.calls.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+}
+
+impl HubDirectory for TestHubDirectory {
+    fn answers<'a>(
+        &'a self,
+        _state: &'a AppState,
+        device_keys: &'a [KeyId],
+        hub_keys: &'a [KeyId],
+    ) -> LookupFuture<'a, SignedAnswers> {
+        Box::pin(async move {
+            self.calls
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push((device_keys.to_vec(), hub_keys.to_vec()));
+            Ok(SignedAnswers {
+                key_standings: device_keys.iter().map(Self::standing).collect(),
+                hub_key_certificates: hub_keys.iter().map(Self::certificate).collect(),
+            })
+        })
+    }
+}
+
 /// The stand-in follow graph.
 pub struct TestGraph;
 
@@ -464,6 +516,8 @@ pub struct Site {
     /// The API description of the module's routes, as the registry builds
     /// it: the paths start with `/posts`.
     pub openapi: OpenApi,
+    /// The signing directory of the state.
+    pub hub: TestHubDirectory,
 }
 
 impl Site {
@@ -514,10 +568,12 @@ impl Site {
         .execute(&pool)
         .await
         .unwrap_or_else(|err| panic!("{err}"));
+        let hub = TestHubDirectory::default();
         let mut state = AppState::new(pool.clone())
             .with_request_verifier(TestVerifier)
             .with_key_directory(TestDirectory)
-            .with_follow_graph(TestGraph);
+            .with_follow_graph(TestGraph)
+            .with_hub_directory(hub.clone());
         if let Some(key) = media_key {
             state = state.with_extension(key);
         }
@@ -526,6 +582,7 @@ impl Site {
             router: router.with_state(state),
             pool,
             openapi,
+            hub,
         }
     }
 

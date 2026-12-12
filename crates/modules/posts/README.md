@@ -1,6 +1,6 @@
 # ws-posts
 
-The posts module: publishing, reading and deleting text posts, a creator's posts and the following feed, in the Postgres schema `posts`. A post is the signed envelope of [the post protocol](../../../docs/protocol/posts.md). The hub publishes it by section 12.1, signs a publication record with its media key, and serves both exactly as stored. The module depends on no other module crate and reads no other module's tables. It reads key standing and the hub clock through the `KeyDirectory` of ws-core, which the identity module implements, and the follow graph through the `FollowGraph`, which the social module implements.
+The posts module: publishing, reading and deleting text posts, a creator's posts and the following feed, in the Postgres schema `posts`. A post is the signed envelope of [the post protocol](../../../docs/protocol/posts.md). The hub publishes it by section 12.1, signs a publication record with its media key, and serves both exactly as stored. The module depends on no other module crate and reads no other module's tables. It reads key standing and the hub clock through the `KeyDirectory` of ws-core, which the identity module implements, the follow graph through the `FollowGraph`, which the social module implements, and the signed directory answers it serves next to posts through the `HubDirectory`, which the directory module implements.
 
 The crate docs (`cargo doc -p ws-posts --open`) hold the full rules. This file is the short version.
 
@@ -119,13 +119,17 @@ Cursors and marks are always accepted again: each one the server returns is the 
 
 ## Key standing
 
-The module serves no key standing: not the account and revocation time of the device key that signed a post, and not the hub media keys. Sections 11 and 15 of the protocol require a viewer to use signature-authenticated key standing, also when the hub supplies it, and an unsigned answer would make that depend on TLS. So a viewer cannot complete section 11 from this module's answers alone until the signed key directory exists. That directory, and the hub key that signs its answers, get their own protocol document and module change later.
+Every answer that serves posts carries a `directory` member with the signed answers of the key directory a viewer needs for section 11: a key standing for each device key that signed a post of the answer, signed by the hub directory key, and the hub key certificates of each hub media key that signed a record of the answer and of the directory key. The module gets them through the `HubDirectory` of ws-core, which the directory module implements, in one call per answer, whatever the number of posts: a page of 50 posts by 3 device keys asks for 3 standings. A viewer that holds only the hub root key verifies a post from the answer's bytes with `DirectoryState::verify_published_post`. Nothing of it depends on TLS: every part is signed.
+
+The directory answers are read after the posts, in the directory module's own transaction, because it may sign and store new answers. A revocation recorded in between shows in the answers. It can make a viewer refuse a post the hub still served, never accept one the hub would withhold.
 
 The hub itself still decides by key standing what it serves: a post whose signing key was revoked at or before its receipt time reads as `post_not_found` and is left out of every list.
 
 ## Hub media key
 
-`ws-api` reads the seed of the hub media key from `WS_HUB_MEDIA_KEY_SEED`, 64 lowercase hex digits, and refuses to start without it. The seed is a secret: keep it in a secret store, never in a file in the repository. To rotate the key, start the hub with a new seed. The module keeps the current key and every earlier key that signed a stored record in its table `media_keys`, for later signing and serving decisions. No route reads it yet.
+`ws-api` reads the seed of the hub media key from `WS_HUB_MEDIA_KEY_SEED`, 64 lowercase hex digits, and refuses to start without it, or without a certificate for it from the hub root key that lets it sign now (see the directory module's README). The seed is a secret: keep it in a secret store, never in a file in the repository. To rotate the key, start the hub with a new seed and a certificate for it. The module keeps the current key and every earlier key that signed a stored record in its table `media_keys`, for later signing and serving decisions. No route reads it yet.
+
+`ws-api` gives the key its signing window from its certificates: from 300 seconds before the earliest issued at up to the latest valid until, or the since of a retirement if that comes first. A publication whose publication time falls outside the window is refused with 503 `hub_key_unusable`, and nothing of it is stored, so the hub never signs a record no verifier accepts. A retry of a post published before still gets its record. The window is fixed when the hub starts: a renewed certificate takes effect after a restart.
 
 ## Decisions
 
@@ -135,8 +139,9 @@ These are the choices of the first version. The project owner may change any of 
 |---|---|---|
 | Reading other modules' records | Interfaces in ws-core (`KeyDirectory`, `FollowGraph`) that identity and social implement, wired in by `ws-api` | Events: a revocation must be seen inside the publishing transaction, under a lock |
 | Media | Refused with `media_not_supported` (422), the module's own code | Designing a media interface now: the storage side does not exist yet |
-| Read shape | The envelope and the record, nothing else | |
-| Key standings | Not served until signed directory answers exist | Serving them unsigned: a viewer that trusted them would depend on TLS, which sections 11 and 15 rule out |
+| Read shape | The envelope, the record and the directory's signed answers for them | |
+| Key standings | The directory's signed answers, one set per answer, deduplicated over the posts | Unsigned standings: a viewer that trusted them would depend on TLS, which sections 11 and 15 rule out. One set per post: a list would ask and send the same answer many times |
+| A media key outside its window | 503 `hub_key_unusable`, nothing stored | Signing anyway: no verifier would accept the record, and nobody would notice |
 | Deleted or unknown post | The same 404 `post_not_found` | Telling them apart: it would show that a deleted post existed |
 | Deleting another account's post | 404, like an unknown post | 403: it would confirm the post exists |
 | Second deletion | 204, no event | 404: a retry of a deletion must not fail |
@@ -174,19 +179,20 @@ A retry, a second deletion, and a refused or failed request publish nothing.
 ## Tests
 
 - `tests/publish.rs`: every refusal code of a publication, the order of checks when two things are wrong, also when one of them is checked again under the counter, retries, and a post that verifies with `PublishedPost::verify_bytes`. The post and the record come from the read route, and the directory answers from the hub's own records and the configured hub media key, as a stand-in for the signed key directory.
-- `tests/routes.rs`: reading, deleting, rotating the hub media key, the outbox, the API description, and that no answer holds a count or key standing.
+- `tests/routes.rs`: reading, deleting, rotating the hub media key, the outbox, the API description, and that no answer holds a count or unsigned key standing.
+- `tests/directory.rs`: the directory answers of a read and of both lists, one call per answer with each key once, every media key of a page after a rotation, nothing asked for an empty page, and the media key's signing window pinned at its first and last second and one second either side.
 - `tests/lists.rs`: the mark of an empty feed before any publication and after one that is withheld, deleted or of an account the reader does not follow, the order within one second whatever the post ids, cursors under inserts and deletes, follows and unfollows between pages and between walks with the documented outcome, new posts as a prefix and where the marker falls, deletions between pages and between walks, a mark from the future with a publication during the walk, forged cursors and marks (zero, the future, the largest values, another kind), and the same answers, `new_posts` and `caught_up` included, with a withheld post and with that post deleted, at the first place, in the middle, at a page boundary, at the end and at a mark.
 - `src/tests/feed.rs`: with test hooks, a publication that checked first and commits last reads the later publication time and keeps its earlier receipt time, one that waits for the counter signs the receipt time it read on arrival and reads the publication time after the commit before it, publication times never decrease along the sequence under concurrent publishes, the feed's order agrees with the signed publication times, and no lower number becomes visible after a higher one.
 - `src/tests/plan.rs`: on 400 accounts with 100 posts each and 200 without, a first page (also every refresh), a continuation, a deep continuation and the largest batch each read at most one batch per followed account through `posts_by_account_seq`, under custom and generic plans, by `EXPLAIN (ANALYZE, BUFFERS)` in a transaction that the store's `begin_page` opens, so with the planner setting of a real page.
 - `src/routes.rs`: property tests that every cursor and mark of an answer is accepted again and that each has one encoding, and a unit test of `new_posts` and `caught_up`.
 - `src/tests/concurrency.rs`: two copies of one publication, also one that arrives while the first waits for the counter, publication against deletion both ways, publication against revocation both ways, with R at exactly the receipt time and R later, a revocation between the receipt reading and the publication, and two publications and two revocations through the waits that would deadlock if the receipt reading locked the clock row. The stand-in key directory reads and stores the clock as the identity module does, so those lock waits happen in the tests.
 - `bins/ws-api/tests/posts.rs`: the routes with real signatures, the real key directory and follow graph.
+- `bins/ws-api/tests/viewer.rs`: a viewer that holds only the hub root key verifies a served post with `DirectoryState::verify_published_post`, before and after a revocation.
 
-The tests here use stand-ins for the verifier, the key directory and the follow graph, in `tests/common`.
+The tests here use stand-ins for the verifier, the key directory, the follow graph and the signing directory, in `tests/common`.
 
 ## Not here yet
 
 - Image and video posts, which need the hub side of the storage protocol.
 - Revoking a hub media key, and signing new records for the posts of a revoked one (section 12.5).
-- Signed key directory answers, and the hub key that signs them. Until they exist, a viewer cannot complete section 11 from this module's answers alone.
 - Rate limiting, which belongs in a shared layer of `ws-api`.
