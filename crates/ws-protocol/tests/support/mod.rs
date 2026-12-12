@@ -343,3 +343,7 @@ impl BlockSpec<'_> {
 // Posts protocol helpers.
 
 pub mod posts;
+
+// Directory protocol helpers.
+
+pub mod directory;

@@ -1,0 +1,672 @@
+//! Behaviour of the key directory through the public API: the chain from
+//! the hub root key to a verified post, the keyring after a restart, root
+//! key pins, the constructors, and the rules the vectors only touch.
+
+mod support;
+
+use support::directory::*;
+use support::{DAY, NOW};
+use ws_crypto::SigningKey;
+use ws_protocol::{
+    AccountId, ContentId, Error, KeyId, Manifest, MediaType, ObjectEntry, ObjectRole, ProviderId,
+    StructureType, UnixTime,
+    directory::{
+        HubKeyCertificate, HubKeyRole, HubKeyState, HubKeyring, KeyStanding, ProviderEntry,
+        Revocation, RootKeyPins, RootKeyStatement, SignedKeyStanding, SignedRootKeyStatement,
+        directory_answers,
+    },
+    identity::{DeviceCertificate, DeviceRevocation, SignOut, SignedDeviceCertificate},
+    post::{
+        AspectRatio, Block, ImageBlock, KeyStatus, Post, Publication, PublishedPost, Receipts,
+        SignedPost, TextBlock,
+    },
+};
+
+fn t(secs: u64) -> UnixTime {
+    UnixTime::from_secs(secs)
+}
+
+fn account() -> AccountId {
+    AccountId::from_bytes(ACCOUNT)
+}
+
+fn hub_cert(role: HubKeyRole, key: &str, state: HubKeyState) -> Vec<u8> {
+    HubKeyCertificate::new(
+        role,
+        dkey(key).verifying_key(),
+        t(CERT_ISSUED),
+        t(CERT_UNTIL),
+        state,
+    )
+    .unwrap()
+    .sign(&dkey("hub-root"))
+    .unwrap()
+    .as_bytes()
+    .to_vec()
+}
+
+fn keyring_with(certificates: &[Vec<u8>]) -> HubKeyring {
+    let mut keyring = HubKeyring::new(dkey("hub-root").verifying_key()).unwrap();
+    for c in certificates {
+        keyring.add(c, t(NOW)).unwrap();
+    }
+    keyring
+}
+
+fn base_keyring() -> HubKeyring {
+    keyring_with(&[
+        hub_cert(HubKeyRole::Directory, "hub-directory", HubKeyState::Active),
+        hub_cert(HubKeyRole::Media, "hub-media", HubKeyState::Active),
+    ])
+}
+
+fn pins() -> RootKeyPins {
+    let mut pins = RootKeyPins::new();
+    pins.insert(account(), dkey("root").verifying_key())
+        .unwrap();
+    pins
+}
+
+fn device_certificate(device: &str) -> SignedDeviceCertificate {
+    DeviceCertificate::new(account(), dkey(device).verifying_key(), t(CERTIFIED_AT))
+        .unwrap()
+        .sign(&dkey("root"))
+        .unwrap()
+}
+
+fn standing(device: &str, answered: u64, revocation: Option<(u64, Revocation)>) -> Vec<u8> {
+    KeyStanding::new(
+        account(),
+        t(answered),
+        t(CERTIFIED_AT),
+        device_certificate(device),
+        revocation.map(|(r, rev)| (t(r), rev)),
+    )
+    .unwrap()
+    .sign(&dkey("hub-directory"))
+    .unwrap()
+    .as_bytes()
+    .to_vec()
+}
+
+fn device_revocation(device: &str) -> Revocation {
+    Revocation::Device(
+        DeviceRevocation::new(
+            account(),
+            KeyId::of(dkey(device).verifying_key()),
+            t(R - 10),
+        )
+        .sign(&dkey("root"))
+        .unwrap(),
+    )
+}
+
+fn sign_out(device: &str) -> Revocation {
+    Revocation::SignOut(
+        SignOut::new(account(), t(R - 10))
+            .sign(&dkey(device))
+            .unwrap(),
+    )
+}
+
+/// A post by `device` with one image, its manifest and receipts at
+/// `received`.
+fn post(device: &SigningKey, received: u64) -> (Vec<u8>, Vec<u8>, Receipts) {
+    let photo = b"pretend these are image bytes";
+    let entry = ObjectEntry::new(
+        ContentId::of(photo),
+        photo.len() as u64,
+        MediaType::Avif,
+        ObjectRole::Original,
+        vec![],
+    )
+    .unwrap();
+    let created = t(received - 10);
+    let manifest = Manifest::new(account(), created, vec![entry])
+        .unwrap()
+        .sign(device)
+        .unwrap();
+    let blocks = vec![
+        Block::Image(
+            ImageBlock::new(ContentId::of(photo), AspectRatio::Portrait4x5, "A lake").unwrap(),
+        ),
+        Block::Text(TextBlock::new("Morning light.").unwrap()),
+    ];
+    let post = Post::new(account(), created, Some(manifest.content_id()), blocks)
+        .unwrap()
+        .sign(device)
+        .unwrap();
+    let receipts = Receipts::new(t(received), Some((manifest.content_id(), t(received))));
+    (
+        post.as_bytes().to_vec(),
+        manifest.as_bytes().to_vec(),
+        receipts,
+    )
+}
+
+#[test]
+fn chain_from_hub_root_to_a_published_post() {
+    let keyring = base_keyring();
+    let pins = pins();
+    let bytes = standing("device", NOW - 60, None);
+    let verified = SignedKeyStanding::from_bytes(&bytes)
+        .unwrap()
+        .verify(&keyring, &pins, t(NOW))
+        .unwrap();
+    let answers = directory_answers(&keyring, [&verified], t(NOW));
+
+    let device = dkey("device");
+    let (post_bytes, manifest_bytes, receipts) = post(&device, NOW - 100);
+    let (accepted, _) = SignedPost::from_bytes(&post_bytes)
+        .unwrap()
+        .verify(
+            &answers,
+            &account(),
+            &receipts,
+            Some(&manifest_bytes),
+            t(NOW),
+        )
+        .unwrap();
+    let record = Publication::new(accepted.id(), account(), receipts, t(NOW))
+        .unwrap()
+        .sign(&dkey("hub-media"))
+        .unwrap();
+    let shown = PublishedPost::verify_bytes(
+        record.as_bytes(),
+        &post_bytes,
+        Some(&manifest_bytes),
+        &answers,
+        None,
+        Some(&account()),
+        t(NOW),
+    )
+    .unwrap();
+    assert_eq!(shown.post().contents().blocks().len(), 2);
+
+    // The same answers a day later are stale: the device key is gone and
+    // the post no longer verifies.
+    let later = NOW - 60 + FRESH;
+    let stale = directory_answers(&keyring, [&verified], t(later));
+    assert!(
+        stale
+            .device_key(&KeyId::of(device.verifying_key()))
+            .is_none()
+    );
+    let result = SignedPost::from_bytes(&post_bytes).unwrap().verify(
+        &stale,
+        &account(),
+        &receipts,
+        Some(&manifest_bytes),
+        t(later),
+    );
+    assert_eq!(result.map(|_| ()), Err(Error::WrongSigner));
+}
+
+#[test]
+fn revocation_keeps_what_the_hub_received_before_r() {
+    let keyring = base_keyring();
+    let bytes = standing("device", NOW - 60, Some((R, device_revocation("device"))));
+    let verified = SignedKeyStanding::from_bytes(&bytes)
+        .unwrap()
+        .verify(&keyring, &pins(), t(NOW))
+        .unwrap();
+    assert_eq!(verified.status(), KeyStatus::RevokedAt(t(R)));
+    let answers = directory_answers(&keyring, [&verified], t(NOW));
+    let device = dkey("device");
+
+    let (before, before_manifest, before_receipts) = post(&device, R - 1);
+    assert!(
+        SignedPost::from_bytes(&before)
+            .unwrap()
+            .verify(
+                &answers,
+                &account(),
+                &before_receipts,
+                Some(&before_manifest),
+                t(NOW)
+            )
+            .is_ok()
+    );
+    let (at, at_manifest, at_receipts) = post(&device, R);
+    let result = SignedPost::from_bytes(&at).unwrap().verify(
+        &answers,
+        &account(),
+        &at_receipts,
+        Some(&at_manifest),
+        t(NOW),
+    );
+    assert_eq!(result.map(|_| ()), Err(Error::WrongSigner));
+}
+
+#[test]
+fn a_sign_out_revokes_like_a_device_revocation() {
+    let keyring = base_keyring();
+    let bytes = standing("device", NOW - 60, Some((R, sign_out("device"))));
+    let verified = SignedKeyStanding::from_bytes(&bytes)
+        .unwrap()
+        .verify(&keyring, &pins(), t(NOW))
+        .unwrap();
+    assert_eq!(verified.status(), KeyStatus::RevokedAt(t(R)));
+}
+
+#[test]
+fn a_later_revocation_answer_wins_over_an_earlier_active_one() {
+    let keyring = base_keyring();
+    let active = SignedKeyStanding::from_bytes(&standing("device", NOW - 600, None))
+        .unwrap()
+        .verify(&keyring, &pins(), t(NOW))
+        .unwrap();
+    let revoked = SignedKeyStanding::from_bytes(&standing(
+        "device",
+        NOW - 60,
+        Some((R, device_revocation("device"))),
+    ))
+    .unwrap()
+    .verify(&keyring, &pins(), t(NOW))
+    .unwrap();
+    let id = KeyId::of(dkey("device").verifying_key());
+    for order in [[&active, &revoked], [&revoked, &active]] {
+        let answers = directory_answers(&keyring, order, t(NOW));
+        assert_eq!(
+            answers.device_key(&id).unwrap().status(),
+            KeyStatus::RevokedAt(t(R))
+        );
+    }
+}
+
+#[test]
+fn an_answer_stops_counting_when_its_signer_is_revoked() {
+    let mut keyring = base_keyring();
+    let verified = SignedKeyStanding::from_bytes(&standing("device", NOW - 60, None))
+        .unwrap()
+        .verify(&keyring, &pins(), t(NOW))
+        .unwrap();
+    keyring
+        .add(
+            &hub_cert(
+                HubKeyRole::Directory,
+                "hub-directory",
+                HubKeyState::Revoked(t(NOW - 1)),
+            ),
+            t(NOW),
+        )
+        .unwrap();
+    let answers = directory_answers(&keyring, [&verified], t(NOW));
+    assert!(
+        answers
+            .device_key(&KeyId::of(dkey("device").verifying_key()))
+            .is_none()
+    );
+}
+
+#[test]
+fn keyring_after_a_restart_is_the_same_in_any_order() {
+    let certificates = vec![
+        hub_cert(HubKeyRole::Media, "hub-media", HubKeyState::Active),
+        hub_cert(
+            HubKeyRole::Media,
+            "hub-media",
+            HubKeyState::Retired(t(NOW - 50)),
+        ),
+        hub_cert(
+            HubKeyRole::Media,
+            "hub-media",
+            HubKeyState::Retired(t(NOW - 90)),
+        ),
+        hub_cert(
+            HubKeyRole::Grant,
+            "hub-grant-retired",
+            HubKeyState::Revoked(t(NOW - 5)),
+        ),
+        hub_cert(HubKeyRole::Grant, "hub-grant-retired", HubKeyState::Active),
+    ];
+    let forward = keyring_with(&certificates);
+    let mut reversed = certificates.clone();
+    reversed.reverse();
+    let backward = keyring_with(&reversed);
+    let summary = |k: &HubKeyring| {
+        k.keys()
+            .map(|(id, s)| (*id, s.role(), s.state(), s.valid_until()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(summary(&forward), summary(&backward));
+    let media = forward
+        .standing(&KeyId::of(dkey("hub-media").verifying_key()))
+        .unwrap();
+    assert_eq!(media.state(), HubKeyState::Retired(t(NOW - 90)));
+    let grant = forward
+        .standing(&KeyId::of(dkey("hub-grant-retired").verifying_key()))
+        .unwrap();
+    assert_eq!(grant.state(), HubKeyState::Revoked(t(NOW - 5)));
+    let cutoffs = grant.grant_cutoffs().unwrap();
+    assert_eq!(
+        (cutoffs.grants, cutoffs.leases, cutoffs.delist_pages),
+        (t(NOW - 5), t(NOW - 5), t(NOW - 5))
+    );
+}
+
+#[test]
+fn a_keyring_refuses_certificates_from_another_hub_root() {
+    let mut keyring = base_keyring();
+    let foreign = HubKeyCertificate::new(
+        HubKeyRole::Directory,
+        dkey("unknown").verifying_key(),
+        t(CERT_ISSUED),
+        t(CERT_UNTIL),
+        HubKeyState::Active,
+    )
+    .unwrap()
+    .sign(&dkey("other-hub-root"))
+    .unwrap();
+    assert_eq!(
+        keyring.add(foreign.as_bytes(), t(NOW)),
+        Err(Error::WrongSigner)
+    );
+    assert!(
+        keyring
+            .standing(&KeyId::of(dkey("unknown").verifying_key()))
+            .is_none()
+    );
+    // An answer signed by the key that the other hub certified does not
+    // verify.
+    let answer = KeyStanding::new(
+        account(),
+        t(NOW - 60),
+        t(CERTIFIED_AT),
+        device_certificate("device"),
+        None,
+    )
+    .unwrap()
+    .sign(&dkey("unknown"))
+    .unwrap();
+    assert_eq!(
+        answer.verify(&keyring, &pins(), t(NOW)).map(|_| ()),
+        Err(Error::WrongSigner)
+    );
+}
+
+#[test]
+fn a_keyring_needs_an_ml_dsa_87_root() {
+    assert_eq!(
+        HubKeyring::new(dkey("hub-directory").verifying_key()).map(|_| ()),
+        Err(Error::UnsupportedAlgorithm)
+    );
+}
+
+#[test]
+fn a_role_conflict_leaves_the_keyring_unchanged() {
+    let mut keyring = base_keyring();
+    let id = KeyId::of(dkey("hub-media").verifying_key());
+    let before = keyring.standing(&id).unwrap().clone();
+    let conflicting = hub_cert(
+        HubKeyRole::Grant,
+        "hub-media",
+        HubKeyState::Revoked(t(NOW - 1)),
+    );
+    assert_eq!(keyring.add(&conflicting, t(NOW)), Err(Error::RoleConflict));
+    assert_eq!(keyring.standing(&id).unwrap(), &before);
+}
+
+#[test]
+fn retired_directory_key_keeps_answers_from_before_its_retirement() {
+    let keyring = keyring_with(&[hub_cert(
+        HubKeyRole::Directory,
+        "hub-directory",
+        HubKeyState::Retired(t(NOW - 100)),
+    )]);
+    let before = standing("device", NOW - 101, None);
+    let at = standing("device", NOW - 100, None);
+    assert!(
+        SignedKeyStanding::from_bytes(&before)
+            .unwrap()
+            .verify(&keyring, &pins(), t(NOW))
+            .is_ok()
+    );
+    assert_eq!(
+        SignedKeyStanding::from_bytes(&at)
+            .unwrap()
+            .verify(&keyring, &pins(), t(NOW))
+            .map(|_| ()),
+        Err(Error::WrongSigner)
+    );
+}
+
+#[test]
+fn root_key_pin_on_first_use_then_refuse_a_change() {
+    let keyring = base_keyring();
+    let statement = |root: &str| {
+        let signed = RootKeyStatement::new(
+            account(),
+            dkey(root).verifying_key(),
+            t(CERTIFIED_AT),
+            t(NOW - 60),
+        )
+        .unwrap()
+        .sign(&dkey("hub-directory"))
+        .unwrap();
+        SignedRootKeyStatement::from_bytes(signed.as_bytes())
+            .unwrap()
+            .verify(&keyring, t(NOW))
+            .unwrap()
+    };
+    let mut pins = RootKeyPins::new();
+    pins.pin(&statement("root"), t(NOW)).unwrap();
+    pins.pin(&statement("root"), t(NOW)).unwrap();
+    assert_eq!(
+        pins.pin(&statement("other-root"), t(NOW)),
+        Err(Error::RootKeyChanged)
+    );
+    assert_eq!(
+        pins.root_key(&account()),
+        Some(dkey("root").verifying_key())
+    );
+    // A stale statement pins nothing.
+    let mut fresh_pins = RootKeyPins::new();
+    assert_eq!(
+        fresh_pins.pin(&statement("root"), t(NOW - 60 + FRESH)),
+        Err(Error::Expired)
+    );
+    assert_eq!(fresh_pins.root_key(&account()), None);
+}
+
+#[test]
+fn pins_take_only_ml_dsa_87_root_keys() {
+    let mut pins = RootKeyPins::new();
+    assert_eq!(
+        pins.insert(account(), dkey("device").verifying_key()),
+        Err(Error::UnsupportedAlgorithm)
+    );
+}
+
+#[test]
+fn constructors_refuse_what_the_parser_refuses() {
+    let key = dkey("hub-media");
+    let new = |until: u64, state| {
+        HubKeyCertificate::new(
+            HubKeyRole::Media,
+            key.verifying_key(),
+            t(CERT_ISSUED),
+            t(until),
+            state,
+        )
+        .map(|_| ())
+    };
+    assert_eq!(new(CERT_ISSUED, HubKeyState::Active), Err(Error::Malformed));
+    assert_eq!(
+        new(CERT_UNTIL + 1, HubKeyState::Active),
+        Err(Error::OverLimit)
+    );
+    assert_eq!(
+        new(CERT_UNTIL, HubKeyState::Retired(t(0))),
+        Err(Error::Malformed)
+    );
+    assert_eq!(
+        new(CERT_UNTIL, HubKeyState::Revoked(t(0))),
+        Err(Error::Malformed)
+    );
+    assert_eq!(
+        HubKeyCertificate::new(
+            HubKeyRole::Media,
+            dkey("root").verifying_key(),
+            t(CERT_ISSUED),
+            t(CERT_UNTIL),
+            HubKeyState::Active,
+        )
+        .map(|_| ()),
+        Err(Error::UnsupportedAlgorithm)
+    );
+
+    let cert = device_certificate("device");
+    assert_eq!(
+        KeyStanding::new(account(), t(NOW), t(NOW + 1), cert.clone(), None).map(|_| ()),
+        Err(Error::Malformed)
+    );
+    assert_eq!(
+        KeyStanding::new(
+            account(),
+            t(NOW),
+            t(CERTIFIED_AT),
+            cert.clone(),
+            Some((t(NOW + 1), device_revocation("device"))),
+        )
+        .map(|_| ()),
+        Err(Error::Malformed)
+    );
+    assert_eq!(
+        KeyStanding::new(
+            account(),
+            t(NOW),
+            t(CERTIFIED_AT),
+            cert,
+            Some((t(CERTIFIED_AT - 1), device_revocation("device"))),
+        )
+        .map(|_| ()),
+        Err(Error::Malformed)
+    );
+
+    assert_eq!(
+        RootKeyStatement::new(account(), dkey("device").verifying_key(), t(0), t(NOW)).map(|_| ()),
+        Err(Error::UnsupportedAlgorithm)
+    );
+    assert_eq!(
+        RootKeyStatement::new(account(), dkey("root").verifying_key(), t(NOW + 1), t(NOW))
+            .map(|_| ()),
+        Err(Error::Malformed)
+    );
+
+    let provider = dkey("provider");
+    let entry = |addresses: &[&str]| {
+        ProviderEntry::new(
+            provider.verifying_key(),
+            t(NOW),
+            addresses.iter().map(|a| a.to_string()).collect(),
+        )
+        .map(|_| ())
+    };
+    assert_eq!(entry(&["https://a.example"]), Ok(()));
+    assert_eq!(entry(&[]), Err(Error::Malformed));
+    assert_eq!(entry(&["https://user@a.example"]), Err(Error::Malformed));
+    assert_eq!(entry(&["https://a.example#x"]), Err(Error::Malformed));
+    assert_eq!(entry(&["https://"]), Err(Error::Malformed));
+    assert_eq!(entry(&["https://a.example/ü"]), Err(Error::Malformed));
+    assert_eq!(
+        entry(&[
+            "https://a",
+            "https://b",
+            "https://c",
+            "https://d",
+            "https://e"
+        ]),
+        Err(Error::OverLimit)
+    );
+    assert_eq!(
+        ProviderEntry::new(
+            dkey("root").verifying_key(),
+            t(NOW),
+            vec!["https://a".into()]
+        )
+        .map(|_| ()),
+        Err(Error::UnsupportedAlgorithm)
+    );
+}
+
+#[test]
+fn provider_entry_names_its_identity_key() {
+    let keyring = base_keyring();
+    let entry = ProviderEntry::new(
+        dkey("provider").verifying_key(),
+        t(NOW - 60),
+        vec!["https://media.example.org".into()],
+    )
+    .unwrap();
+    assert_eq!(
+        entry.provider(),
+        ProviderId::of(dkey("provider").verifying_key())
+    );
+    let signed = entry.sign(&dkey("hub-directory")).unwrap();
+    let verified = signed.verify(&keyring, &entry.provider(), t(NOW)).unwrap();
+    assert_eq!(
+        verified.contents().identity_key(),
+        dkey("provider").verifying_key()
+    );
+    assert_eq!(
+        signed
+            .verify(&keyring, &entry.provider(), t(NOW - 60 + FRESH))
+            .map(|_| ()),
+        Err(Error::Expired)
+    );
+}
+
+#[test]
+fn media_key_answers_follow_the_keyring() {
+    let keyring = keyring_with(&[
+        hub_cert(
+            HubKeyRole::Media,
+            "hub-media",
+            HubKeyState::Retired(t(NOW - 10)),
+        ),
+        hub_cert(
+            HubKeyRole::Media,
+            "hub-media-revoked",
+            HubKeyState::Revoked(t(NOW - 10)),
+        ),
+        hub_cert(HubKeyRole::Grant, "hub-grant-retired", HubKeyState::Active),
+    ]);
+    let answers = directory_answers(&keyring, [], t(NOW));
+    // A retired media key still verifies the records it signed.
+    assert!(
+        answers
+            .hub_media_key(&KeyId::of(dkey("hub-media").verifying_key()))
+            .is_ok()
+    );
+    for name in ["hub-media-revoked", "hub-grant-retired"] {
+        assert_eq!(
+            answers
+                .hub_media_key(&KeyId::of(dkey(name).verifying_key()))
+                .map(|_| ()),
+            Err(Error::WrongSigner)
+        );
+    }
+    // Past the certificate's validity the key is gone.
+    let ended = directory_answers(&keyring, [], t(CERT_UNTIL + 300));
+    assert!(
+        ended
+            .hub_media_key(&KeyId::of(dkey("hub-media").verifying_key()))
+            .is_err()
+    );
+}
+
+#[test]
+fn support_constants_match_the_crate() {
+    // The freshness bound and skew in the support module match the crate.
+    assert_eq!(
+        FRESH,
+        ws_protocol::limits::MAX_DIRECTORY_ANSWER_AGE_SECS + 300
+    );
+    assert_eq!(DAY, ws_protocol::limits::MAX_DIRECTORY_ANSWER_AGE_SECS);
+    assert_eq!(
+        ws_protocol::limits::MAX_SERVED_ANSWER_AGE_SECS * 2,
+        ws_protocol::limits::MAX_DIRECTORY_ANSWER_AGE_SECS
+    );
+    assert_eq!(StructureType::KeyStanding.code(), 49);
+}
