@@ -2461,7 +2461,7 @@
           },
           "publication": {
             "type": "string",
-            "description": "The publication record the hub media key signed, structure type 33,\nin base64url without padding. It states when the hub received and\npublished the post. A retry of the same post gets the same record."
+            "description": "The publication record the hub media key signed, structure type 33,\nin base64url without padding. It states when the hub received and\npublished the post. A successful retry of the same post gets the\noriginal record."
           }
         }
       },

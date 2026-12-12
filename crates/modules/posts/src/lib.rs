@@ -66,7 +66,8 @@
 //! verification against the original receipt time, of a post that is still
 //! published, gets the original record with both timestamps intact. A
 //! revocation recorded at the original receipt time makes the retry fail
-//! with `wrong_signer`. No time ever changes.
+//! with `wrong_signer`. A retry leaves the original record's timestamps
+//! unchanged.
 //!
 //! # The publication request
 //!

@@ -1032,7 +1032,8 @@ export interface components {
             /**
              * @description The publication record the hub media key signed, structure type 33,
              *     in base64url without padding. It states when the hub received and
-             *     published the post. A retry of the same post gets the same record.
+             *     published the post. A successful retry of the same post gets the
+             *     original record.
              */
             publication: string;
         };

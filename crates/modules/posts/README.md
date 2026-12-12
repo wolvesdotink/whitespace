@@ -76,7 +76,7 @@ The receipt reading must not lock the clock row. A reading that moves the clock 
 
 A revocation of the signing key locks the key's row first. So it either commits before the publication takes its shared lock, and the publication sees an R at or before the receipt time and refuses the post, or it waits until the publication commits and then reads the clock, so R is at or after the publication time. R is never before the receipt time of a post the hub accepted before the revocation. If R equals the receipt time, the post was published, and the hub stops serving it, as section 15 says.
 
-A copy that reaches the publication transaction while the first holds the post id lock waits for that lock. If the retry passes verification against the original receipt time and the post is still published, the hub returns the original record with both timestamps intact. A revocation recorded at the original receipt time makes the retry fail with `wrong_signer`. A retry changes no time. A refused envelope leaves nothing behind, not even a receipt time.
+A copy that reaches the publication transaction while the first holds the post id lock waits for that lock. If the retry passes verification against the original receipt time and the post is still published, the hub returns the original record with both timestamps intact. A revocation recorded at the original receipt time makes the retry fail with `wrong_signer`. A retry leaves the original record's timestamps unchanged. A refused envelope leaves nothing behind, not even a receipt time.
 
 ## Order
 
@@ -142,7 +142,7 @@ These are the choices of the first version. The project owner may change any of 
 | Second deletion | 204, no event | 404: a retry of a deletion must not fail |
 | What a deletion keeps | The post id, the account, the times and the publication request without its body. The envelope, the record and the request body are cleared | Removing the row: the id must stay refused for ever |
 | Stored publication request | The header value as received, the method, the path, the raw query, the body hash and the body | Only the signer's key id: the request could not be verified again. Storing the audience too: it is the hub's own and never travels |
-| Status of a retry | 200 with the first record | 201 again: the client could not tell it changed nothing |
+| Status of a successful retry | 200 with the first record | 201 again: the client could not tell it changed nothing |
 | Unsigned reads | One post and a creator's posts | Signed reads: posts are public in version 1 |
 | Own posts in the feed | Left out | Mixing them in: the feed is about others |
 | Collapsing runs of one account | Left to the app | Doing it on the hub: it would be a second rule |
