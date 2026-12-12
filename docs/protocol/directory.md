@@ -185,7 +185,7 @@ Codes 4 to 255 are not assigned. A certificate with such a role parses, and its 
 The directory key is a key of its own because:
 
 - Its statements are timed and short-lived. It signs every answer again at least twice a day (section 13), so it is used far more often than the media key, on the servers that answer lookups.
-- It rotates on a routine schedule without touching records or grants that must stay valid: an answer stops counting a day after its answered at anyway, so after the hub has signed every answer again with the successor for a day, retiring the old key costs nothing (section 6.4).
+- It rotates on a routine schedule without touching records or grants that must stay valid: an answer stops counting a day after its answered at anyway, so once the hub has signed every answer again with the successor and 87000 seconds have passed, retiring the old key costs nothing (section 6.4).
 - A leak has a different reach. A stolen directory key hides revocations and misleads unpinned verifiers. A stolen media key forges what viewers see. A stolen grant key makes providers store bytes. Keeping them apart means a revocation of one leaves the others in place.
 
 Rejected alternatives:
@@ -251,7 +251,7 @@ A rotation of the directory key goes in this order, so that no verifier is left 
 
 1. The root certifies the successor as active. The hub publishes the certificate with the others (section 13). A verifier that meets the successor's key id before it has the certificate fetches the certificates (section 6.3).
 2. The hub signs every answer it serves again under the successor and from then on serves and signs only with the successor. Both keys are certified as active during the overlap, but the hub signs with the old key no longer.
-3. At least 86700 seconds after step 2, the freshness bound plus the skew, when no answer the old key signed is still fresh, the root certifies the old key as retired, with since set to the time of step 2. Retiring earlier is allowed, and makes every verifier fetch new answers at once, because a retired directory key's answers stop counting when the verifier adds the retirement.
+3. For a routine rotation, the root certifies the old key as retired no earlier than 87000 seconds after step 2, allowing for the answer freshness bound and the 300 seconds by which a verifier can accept the retirement certificate early, and sets since to the time of step 2. The certificate's issued at is that time or later. An answer the old key signed at step 2 counts until 86700 seconds after it, and a verifier adds a certificate from 300 seconds before its issued at (section 11.1), so a certificate issued 87000 seconds after step 2 reaches no verifier while such an answer is still fresh. Retiring earlier is allowed, and makes every verifier fetch new answers at once, because a retired directory key's answers stop counting when the verifier adds the retirement.
 
 A leaked directory key is revoked at once instead, with no overlap. The hub signs every answer again under a successor certified at the same time.
 
@@ -590,6 +590,7 @@ A parser MUST check each limit as soon as it has read the value the limit applie
 | embedded envelope | 1 byte to the envelope length limit |
 | hub key certificate validity | 1 to 7776000 seconds (90 days) |
 | root signing cadence | at least every 30 days (section 6.3) |
+| routine retirement of a directory key | issued at least 87000 seconds after the hub stopped signing with it (section 6.4) |
 | freshness bound | 86400 seconds after answered at, plus the skew |
 | age of a served answer | at most 43200 seconds |
 | provider addresses | 1 to 4 |

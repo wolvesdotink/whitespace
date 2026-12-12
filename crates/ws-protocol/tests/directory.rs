@@ -1432,3 +1432,44 @@ fn the_state_refuses_a_clock_that_went_back() {
     let restarted = restarted.with_clock_floor(t(NOW));
     assert_eq!(restarted.clock_floor(), t(stale_at));
 }
+
+#[test]
+fn a_routine_directory_rotation_retires_the_old_key_after_its_answers_expire() {
+    use ws_protocol::limits::MIN_DIRECTORY_KEY_RETIREMENT_DELAY_SECS as DELAY;
+    assert_eq!(DELAY, 87_000);
+    // The hub switches to the successor at T. The old key's last answer
+    // has answered at T.
+    let switch = NOW;
+    let last = standing("device", switch, None);
+    let retirement = HubKeyCertificate::new(
+        HubKeyRole::Directory,
+        dkey("hub-directory").verifying_key(),
+        t(switch + DELAY),
+        t(switch + DELAY + 30 * DAY),
+        HubKeyState::Retired(t(switch)),
+    )
+    .unwrap()
+    .sign(&dkey("hub-root"))
+    .unwrap();
+    let verify = |keyring: &HubKeyring, now: u64| {
+        SignedKeyStanding::from_bytes(&last)
+            .unwrap()
+            .verify(keyring, &pins(), t(now))
+            .map(|_| ())
+    };
+    // One second before a verifier can add the retirement, the answer
+    // still counts, and the certificate is not yet valid.
+    let before = switch + DELAY - 300 - 1;
+    let mut keyring = base_keyring();
+    assert_eq!(verify(&keyring, before), Ok(()));
+    assert_eq!(
+        keyring.add(retirement.as_bytes(), t(before)),
+        Err(Error::NotYetValid)
+    );
+    // At the earliest time a verifier adds it, the answer has expired
+    // anyway: the retirement takes nothing that was still fresh.
+    let earliest = switch + DELAY - 300;
+    assert_eq!(verify(&keyring, earliest), Err(Error::Expired));
+    keyring.add(retirement.as_bytes(), t(earliest)).unwrap();
+    assert_eq!(verify(&keyring, earliest), Err(Error::WrongSigner));
+}

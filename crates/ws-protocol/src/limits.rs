@@ -184,6 +184,16 @@ pub const MAX_DIRECTORY_ANSWER_AGE_SECS: u64 = 86_400;
 /// for at least 12 hours. Not a parser limit.
 pub const MAX_SERVED_ANSWER_AGE_SECS: u64 = 43_200;
 
+/// How long after the hub stops signing with a directory key, at the
+/// least, the hub root key may issue the certificate that retires it in a
+/// routine rotation, in seconds. Not a parser limit. An answer the old key
+/// signed at the switch counts until the freshness bound plus the clock
+/// skew after it, and a verifier accepts a certificate up to the clock
+/// skew before its issued at. So the certificate waits for both. Section
+/// 6.4 of `docs/protocol/directory.md`.
+pub const MIN_DIRECTORY_KEY_RETIREMENT_DELAY_SECS: u64 =
+    MAX_DIRECTORY_ANSWER_AGE_SECS + 2 * MAX_CLOCK_SKEW_SECS;
+
 /// Most answers with a revocation that a verifier of the key directory
 /// keeps for one account and device key as candidates for R. Not a parser
 /// limit. Section 10.4 of `docs/protocol/directory.md` says which ones it
