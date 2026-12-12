@@ -200,11 +200,17 @@ pub(crate) async fn export(
     };
 
     // Pool acquisition, the locks and the clock reading count against the
-    // deadline. A timeout drops the connection, which closes it.
+    // deadline. A timeout drops the connection, which closes it. The
+    // server's own timers can also end preparation first, and their
+    // errors mean the same.
     let prepared =
         tokio::time::timeout_at(deadline, prepare(&state, &account, &shared.env, deadline))
             .await
-            .unwrap_or_else(|_| Err(busy()))?;
+            .unwrap_or_else(|_| Err(busy()))
+            .map_err(|failure| match failure {
+                Failure::Database(err) if store::is_export_timeout(&err) => busy(),
+                other => other,
+            })?;
     let Prepared {
         conn,
         pid,
@@ -323,9 +329,12 @@ async fn prepare(
 }
 
 /// Takes the export's locks on `conn`, which then holds the open export
-/// transaction. On every other outcome the transaction is rolled back
-/// first, and only then does the route look at the account's standing, on
-/// a new snapshot of the same connection.
+/// transaction. When the outcome is a refusal or an error, the caller
+/// drops the connection, which ends the transaction, and nothing on the
+/// connection can replace that outcome. When the account's row is missing
+/// or changed, the transaction is rolled back first, and only then does
+/// the route look at the account's standing, on a new snapshot of the same
+/// connection.
 async fn lock(
     conn: &mut PoolConnection<Postgres>,
     account: &AccountId,
@@ -333,12 +342,7 @@ async fn lock(
     deadline: Instant,
 ) -> Result<(), Failure> {
     for _ in 0..LOCK_ATTEMPTS {
-        let outcome = store::lock_for_export(conn, account, env, deadline).await;
-        if matches!(outcome, Ok(ExportLock::Held)) {
-            return Ok(());
-        }
-        store::end_export(conn).await?;
-        match outcome? {
+        match store::lock_for_export(conn, account, env, deadline).await? {
             ExportLock::Held => return Ok(()),
             ExportLock::InProgress => {
                 return Err(Failure::refuse(
@@ -349,6 +353,7 @@ async fn lock(
             }
             ExportLock::Busy => return Err(busy()),
             ExportLock::Missing => {
+                store::end_export(conn).await?;
                 return Err(match store::deleted_at(conn, account).await? {
                     Some(_) => store::account_deleted(),
                     None => Failure::refuse(
@@ -361,6 +366,7 @@ async fn lock(
             ExportLock::Conflict => {
                 // A deletion that committed after the snapshot, or another
                 // change of a locked row. Only a deletion is final.
+                store::end_export(conn).await?;
                 if store::deleted_at(conn, account).await?.is_some() {
                     return Err(store::account_deleted());
                 }

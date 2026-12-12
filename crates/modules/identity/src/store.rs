@@ -1040,10 +1040,11 @@ fn busy() -> Failure {
     )
 }
 
-/// A database error, or `account_busy` if it is a lock timeout or a
-/// serialization failure.
+/// A database error, or `account_busy` if it is a serialization failure
+/// or a server-side timeout: the lock timeout, or a statement, idle or
+/// transaction timeout the session inherited.
 fn busy_or_database(error: sqlx::Error) -> Failure {
-    if sqlstate_is(&error, LOCK_NOT_AVAILABLE) || sqlstate_is(&error, SERIALIZATION_FAILURE) {
+    if is_export_timeout(&error) || sqlstate_is(&error, SERIALIZATION_FAILURE) {
         busy()
     } else {
         Failure::Database(error)
@@ -1229,12 +1230,19 @@ async fn delete_locked(
     Ok(Deletion::Recorded(clock.as_secs()))
 }
 
-/// Sets the deletion's lock timeout for the rest of the transaction.
+/// Sets the deletion's lock timeout for the rest of the transaction: its
+/// own, or a shorter one the session inherited.
 async fn set_deletion_lock_timeout(conn: &mut PgConnection, env: &Env) -> Result<(), Failure> {
-    sqlx::query("SELECT set_config('lock_timeout', $1, true)")
-        .bind(env.deletion_lock_timeout())
-        .execute(&mut *conn)
-        .await?;
+    sqlx::query(
+        "SELECT set_config('lock_timeout',
+                           CASE WHEN setting::bigint = 0 THEN $1
+                                ELSE least(setting::bigint, $1)
+                           END::text, true)
+         FROM pg_settings WHERE name = 'lock_timeout'",
+    )
+    .bind(env.deletion_lock_timeout_ms())
+    .execute(&mut *conn)
+    .await?;
     Ok(())
 }
 

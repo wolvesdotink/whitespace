@@ -78,11 +78,11 @@ impl Env {
         self
     }
 
-    /// The deletion's lock timeout as a value of the `lock_timeout`
-    /// setting. At least one millisecond: zero would mean no timeout.
-    pub(crate) fn deletion_lock_timeout(&self) -> String {
+    /// The deletion's lock timeout in milliseconds. At least one: zero
+    /// would mean no timeout.
+    pub(crate) fn deletion_lock_timeout_ms(&self) -> i64 {
         let millis = self.deletion_lock_timeout.as_millis().clamp(1, 3_600_000);
-        format!("{millis}ms")
+        i64::try_from(millis).unwrap_or(3_600_000)
     }
 
     /// The system time. Not the hub clock, see `store::hub_clock`.

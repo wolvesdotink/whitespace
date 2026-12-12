@@ -649,6 +649,97 @@ async fn an_inherited_longer_idle_timeout_does_not_outlast_the_deadline(pool: Pg
     ));
 }
 
+#[sqlx::test(migrations = false)]
+async fn a_server_timeout_while_preparing_answers_export_busy(pool: PgPool) {
+    // The server's transaction timer ends preparation long before the
+    // export's own deadline, while the export waits for the account's
+    // row. The session is gone, and the route answers busy all the same.
+    let options = (*pool.connect_options()).clone();
+    let (hub, _gates) = hub_with_session_defaults(
+        pool.clone(),
+        options,
+        &[("transaction_timeout", "1s")],
+        patient_locks(),
+    )
+    .await;
+    let account = hub.create_account().await;
+    let mut holder = connection(&pool).await;
+    let mut tx = holder.begin().await.unwrap_or_else(|err| panic!("{err}"));
+    sqlx::query("SELECT 1 FROM identity.accounts WHERE account = $1 FOR UPDATE")
+        .bind(&account.id.as_bytes()[..])
+        .execute(&mut *tx)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let reply = tokio::time::timeout(
+        WAIT_LIMIT,
+        hub.send(hub.export_request(account.id, &account.device, account.id)),
+    )
+    .await
+    .unwrap_or_else(|_| panic!("the export did not answer"));
+    reply.assert_refused(StatusCode::TOO_MANY_REQUESTS, "export_busy");
+    tx.rollback().await.unwrap_or_else(|err| panic!("{err}"));
+    holder.close().await.unwrap_or_else(|err| panic!("{err}"));
+    wait_until_released(&pool).await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_server_timeout_during_a_deletion_answers_account_busy(pool: PgPool) {
+    // The deletion's session inherits a statement timeout shorter than
+    // the deletion's lock timeout. Waiting behind an export, the
+    // deletion's statement is cancelled by that timer.
+    let options = (*pool.connect_options()).clone();
+    let (hub, gates) = hub_with_session_defaults(
+        pool.clone(),
+        options,
+        &[("statement_timeout", "1s")],
+        ExportLimits::default(),
+    )
+    .await;
+    let account = hub.create_account().await;
+    let writing = gates.arm(Point::ExportWriting);
+    let (_, export) = spawn_export(&hub, &account);
+    writing.reached().await;
+    tokio::time::timeout(WAIT_LIMIT, hub.delete_account(&account))
+        .await
+        .unwrap_or_else(|_| panic!("the deletion did not answer"))
+        .assert_refused(StatusCode::CONFLICT, "account_busy");
+    writing.release();
+    let (status, _, _, failed) = joined(export).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!failed);
+    assert_eq!(deleted_rows(&pool).await, 0);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_deletion_keeps_a_shorter_inherited_lock_timeout(pool: PgPool) {
+    // The deletion's own lock timeout is five seconds. The session
+    // inherits 200 ms, and the deletion does not lift it.
+    let options = (*pool.connect_options()).clone();
+    let (hub, gates) = hub_with_session_defaults(
+        pool.clone(),
+        options,
+        &[("lock_timeout", "200ms")],
+        ExportLimits::default(),
+    )
+    .await;
+    let account = hub.create_account().await;
+    let writing = gates.arm(Point::ExportWriting);
+    let (_, export) = spawn_export(&hub, &account);
+    writing.reached().await;
+    let started = Instant::now();
+    hub.delete_account(&account)
+        .await
+        .assert_refused(StatusCode::CONFLICT, "account_busy");
+    let took = started.elapsed();
+    assert!(
+        took < Duration::from_secs(3),
+        "the deletion waited {took:?}"
+    );
+    writing.release();
+    let (status, _, _, _) = joined(export).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
 // The deletion's own checks.
 
 #[sqlx::test(migrations = false)]
