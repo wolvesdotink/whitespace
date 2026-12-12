@@ -516,6 +516,7 @@ mod limits {
         assert_eq!((head.status, code_of(&body).as_str()), (503, "unavailable"));
         assert_eq!(head.header("retry-after"), Some("5"));
         assert_eq!(head.header("connection"), Some("close"));
+        assert_eq!(head.header("access-control-allow-origin"), Some("*"));
         assert_eq!(second.read_to_close().await, 0);
         // The first connection is served.
         first.send(&get_head("/provider", "")).await;

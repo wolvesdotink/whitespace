@@ -1,7 +1,8 @@
 //! Wire-level conformance through a real socket: `HEAD` answers with the
 //! headers of the `GET`, `If-Range`, repeated header fields, entity-tag
 //! lists read as bytes, the order of the lease checks for both framings,
-//! and how the server reads framing headers and `Expect: 100-continue`.
+//! how the server reads framing headers and `Expect: 100-continue`, and
+//! the answers to requests it rejects before dispatch.
 
 #![cfg(unix)]
 
@@ -391,4 +392,47 @@ async fn expect_100_continue_on_an_upload(pool: PgPool) {
     assert_eq!((head.status, code_of(&body).as_str()), (403, "expired"));
     assert_eq!(head.header("connection"), Some("close"));
     wait_for_record(&f, &late_grant, None).await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn requests_rejected_before_dispatch(pool: PgPool) {
+    let f = fixture(pool).await;
+    let server = Server::start(
+        api(&f, limits()).router(),
+        std::time::Duration::from_millis(100),
+    )
+    .await;
+    // Section 9: HTTP the server cannot parse gets the HTTP server's own
+    // 4xx answer, without a problem body and without CORS headers, and
+    // the connection closes.
+    let too_large = format!(
+        "GET /provider HTTP/1.1\r\nHost: provider\r\nX-Padding: {}\r\n\r\n",
+        "a".repeat(ws_storage_http::MAX_CONNECTION_BUFFER + 1)
+    );
+    for (request, status) in [
+        (
+            b"GET /provider HTTP/1.1\r\nHost: provider\r\nno colon\r\n\r\n".to_vec(),
+            400,
+        ),
+        (
+            b"GET /provider HTTP/1.1 extra\r\nHost: provider\r\n\r\n".to_vec(),
+            400,
+        ),
+        (too_large.into_bytes(), 431),
+    ] {
+        let mut conn = server.connect().await;
+        // A server that answers early may close before it took every byte.
+        let _ = conn.try_send(&request).await;
+        let (head, body) = conn.answer().await;
+        assert_eq!(head.status, status);
+        assert!(body.is_empty());
+        assert_eq!(head.header("access-control-allow-origin"), None);
+        assert_eq!(conn.read_to_close().await, 0);
+    }
+    // A client that does not finish its header section in time loses its
+    // connection without an answer.
+    let mut conn = server.connect().await;
+    conn.send(b"GET /provider HTTP/1.1\r\nHost: provider\r\n")
+        .await;
+    assert_eq!(conn.read_to_close().await, 0);
 }

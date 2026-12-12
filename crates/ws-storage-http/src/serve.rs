@@ -40,9 +40,11 @@ use tower::ServiceExt;
 
 use crate::Limits;
 
-/// The most bytes hyper buffers for a connection, in each direction. It
-/// holds a request head with the largest grant header, 7700 bytes, with
-/// room to spare. It is below one chunk of a download,
+/// The most bytes hyper buffers for a connection, in each direction, and
+/// the largest request head, start line included, that [`serve`] reads.
+/// It holds a request head with the largest grant header, 7700 bytes,
+/// with room to spare; a larger head gets hyper's empty `431` (section 9
+/// of the binding). It is below one chunk of a download,
 /// [`CHUNK_LEN`](ws_storage::CHUNK_LEN), so a connection whose client
 /// stops reading holds at most one chunk beyond what the transport took,
 /// and polls the body no more until the transport takes bytes again.
@@ -171,6 +173,7 @@ where
         .timer(TokioTimer::new())
         .header_read_timeout(header_read_timeout)
         .max_buf_size(MAX_CONNECTION_BUFFER)
+        .max_header_size(MAX_CONNECTION_BUFFER)
         .serve_connection(TokioIo::new(io), TowerToHyperService::new(service));
     tokio::select! {
         result = connection => {

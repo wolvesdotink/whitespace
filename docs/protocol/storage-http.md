@@ -136,7 +136,7 @@ Browser clients MUST use Fetch credentials mode `omit` for provider requests. Fo
 
 Each preflight answer also carries `Access-Control-Allow-Origin: *` and `Access-Control-Allow-Methods` naming the methods of the path. It MAY carry `Access-Control-Max-Age: 600`. That does not conflict with the `Cache-Control: no-store` of the object endpoint (section 8.5): a browser keeps preflight results in its CORS preflight cache, which is separate from the HTTP cache, and `Cache-Control` governs only the HTTP cache.
 
-Answers. A provider MUST send `Access-Control-Allow-Origin: *` on every answer of the upload, object and description endpoints, error answers included, so that the app can read the status and the problem body. On every answer of the object endpoint it also sends `Access-Control-Expose-Headers: Content-Range, Accept-Ranges, ETag, Retry-After`, and on every answer of the upload endpoint `Access-Control-Expose-Headers: Retry-After`. `Content-Length` and `Content-Type` are readable without it.
+Answers. A provider MUST send `Access-Control-Allow-Origin: *` on every answer of the upload, object and description endpoints, error answers included, so that the app can read the status and the problem body. This holds for every request the server dispatches to one of these endpoints. An answer to malformed HTTP that the server rejects before dispatch need not carry these headers (section 9); a browser does not send such requests, and sees a network error if it gets such an answer. On every answer of the object endpoint it also sends `Access-Control-Expose-Headers: Content-Range, Accept-Ranges, ETag, Retry-After`, and on every answer of the upload endpoint `Access-Control-Expose-Headers: Retry-After`. `Content-Length` and `Content-Type` are readable without it.
 
 Uploads from a browser. A browser client sends the object as a body of fixed size, such as a `Blob`, and lets the user agent write the framing headers: the user agent sets `Content-Length` from the body, and a browser cannot send `Expect`. So a provider MUST NOT require `Expect: 100-continue` of any client, and a browser client does not set `Content-Length` itself: the header the user agent writes meets section 5.2.
 
@@ -587,7 +587,7 @@ The same holds for the hub when it fetches an object for the publish gate (stora
 
 ## 9. Errors
 
-Error responses carry a problem details body except on `HEAD`, which sends no body. The body is problem details of RFC 9457, media type `application/problem+json`, with these members:
+Error responses carry a problem details body, except on `HEAD`, which sends no body, and except for the answers to requests rejected before dispatch, below. The body is problem details of RFC 9457, media type `application/problem+json`, with these members:
 
 - `type`: `about:blank`.
 - `title`: the reason phrase of the status.
@@ -596,6 +596,8 @@ Error responses carry a problem details body except on `HEAD`, which sends no bo
 - `detail`: optional, text for a human.
 
 A client decides by the status and the `code` only. It reads at most 4 KiB of an error body, and treats an error body it cannot parse, or a `code` it does not know, as a failure of the status alone. Error answers are not signed: a network attacker can change any of them (section 4.1).
+
+Requests rejected before dispatch. A server can reject malformed HTTP before it dispatches the request to an endpoint: framing it does not accept, such as conflicting `Content-Length` values, a request line or header section it cannot parse, or a header section over its size limit. Such an answer MAY have any 4xx status the HTTP implementation gives, such as 400, 414 or 431, MAY have no body, and need not carry the CORS headers of section 3.4. The server closes the connection after it. A client handles such an answer by its status alone. A server MAY also close a connection without any answer when the client does not send a complete header section in time (section 5.6), or when it is too loaded to answer at all (section 10).
 
 Codes of storage section 18, as a provider sends them:
 
@@ -732,6 +734,7 @@ What the adapter adds:
 - Ending an active download when its object stops being live, also while its client reads nothing: its connection loop drops the connection. A host that runs the router in a server of its own must do the same, as the crate documentation says.
 - Limits on connections, uploads, downloads and lease batches at once, a total deadline for a lease body, and a write-idle deadline for downloads (section 10). Each overload answers `unavailable` with `Retry-After` where an answer is still possible.
 - A deadline for each delist poll, whatever the source of pages, and the alert of storage section 16.3 also while a poll is outstanding.
+- Answers before dispatch, as section 9 allows: HTTP that the connection loop cannot parse gets the empty `400`, `414` or `431` of the HTTP server, without CORS headers, and the connection closes. A client that does not send its header section within the header read timeout loses its connection without an answer. A connection over the connection limit gets `503 unavailable` with a problem body, `Retry-After` and `Access-Control-Allow-Origin: *`, unless 64 such refusals already wait for their clients; it is then closed without an answer.
 
 What is still open:
 
@@ -739,7 +742,6 @@ What is still open:
 - HTTP/2, which section 1 recommends. The connection loop speaks HTTP/1.1 only.
 - TLS termination. A host puts a proxy in front; no security property depends on it.
 - Limits per client address and per device key (section 10). A proxy in front can apply the per-address ones.
-- A problem body for requests the HTTP server refuses before the router sees them, such as conflicting `Content-Length` values. They get `400` without a body.
 
 ## 14. Open questions
 

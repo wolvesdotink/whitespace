@@ -63,6 +63,13 @@
 //!   line with the object's strong entity tag. Objects have no
 //!   modification date, so an `If-Range` with a date never holds, and the
 //!   whole object is served.
+//! - Requests that [`serve`] rejects before dispatch, as section 9
+//!   allows: HTTP it cannot parse gets hyper's `400`, `414` or `431`
+//!   without a body or CORS headers, and the connection closes. A client
+//!   that sends no complete header section within
+//!   [`Limits::header_read_timeout`] loses its connection without an
+//!   answer. A connection over [`Limits::max_connections`] gets
+//!   `503 unavailable` with a problem body.
 //! - [`serve`] speaks HTTP/1.1 only.
 //! - Per-address and per-device-key rate limits (section 10, MAY) are left
 //!   to a proxy in front.
