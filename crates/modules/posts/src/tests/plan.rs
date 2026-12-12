@@ -18,7 +18,7 @@ use sqlx::postgres::PgRow;
 use sqlx::{AssertSqlSafe, PgConnection, PgPool, Row};
 
 use super::common::{START, Site};
-use crate::store::{PAGE_PLANNER, PAGE_SQL};
+use crate::store::{PAGE_SQL, begin_page};
 
 /// The hub's table, filled with `posts` posts of the first `active`
 /// accounts, one account after the other in turn, numbered and timed in
@@ -86,15 +86,15 @@ impl Batch {
 const TOP: u64 = i64::MAX.unsigned_abs();
 
 /// The rows of `EXPLAIN (ANALYZE, BUFFERS)` of `sql` run with `batch`,
-/// in `format`, with the plan cache mode `mode`, in a transaction with
-/// the planner setting of a page.
+/// in `format`, with the plan cache mode `mode`, in a transaction that
+/// the store's `begin_page` opens, as for every list page.
 async fn explain(pool: &PgPool, sql: &str, batch: &Batch, mode: &str, format: &str) -> Vec<PgRow> {
-    let mut conn = pool.acquire().await.unwrap_or_else(|err| panic!("{err}"));
-    let conn: &mut PgConnection = &mut conn;
+    let mut tx = begin_page(pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err:?}"));
+    let conn: &mut PgConnection = &mut tx;
     sqlx::raw_sql(AssertSqlSafe(format!(
-        "BEGIN;
-         SET LOCAL plan_cache_mode = {mode};
-         {PAGE_PLANNER};
+        "SET LOCAL plan_cache_mode = {mode};
          PREPARE page (bytea[], bigint, bigint) AS {sql}"
     )))
     .execute(&mut *conn)
@@ -109,10 +109,11 @@ async fn explain(pool: &PgPool, sql: &str, batch: &Batch, mode: &str, format: &s
         .fetch_all(&mut *conn)
         .await
         .unwrap_or_else(|err| panic!("{err}"));
-    sqlx::raw_sql("DEALLOCATE page; COMMIT;")
+    sqlx::raw_sql("DEALLOCATE page")
         .execute(&mut *conn)
         .await
         .unwrap_or_else(|err| panic!("{err}"));
+    tx.commit().await.unwrap_or_else(|err| panic!("{err}"));
     rows
 }
 

@@ -281,12 +281,13 @@ async fn begin_read(pool: &PgPool) -> Result<Transaction<'static, Postgres>, Fai
 /// and Postgres picks it when it expects few rows, as for an account whose
 /// history it underestimates. Without it the only plan for each account's
 /// read is the ordered scan of `posts_by_account_seq` that stops after the
-/// batch. `tests::plan` runs the page query with the same setting.
-pub(crate) const PAGE_PLANNER: &str = "SET LOCAL enable_bitmapscan = off";
+/// batch.
+const PAGE_PLANNER: &str = "SET LOCAL enable_bitmapscan = off";
 
 /// Begins the reading transaction of a list page: one snapshot, and
-/// [`PAGE_PLANNER`].
-async fn begin_page(pool: &PgPool) -> Result<Transaction<'static, Postgres>, Failure> {
+/// [`PAGE_PLANNER`]. `tests::plan` explains the page query in a
+/// transaction from here, so it plans under the setting a page runs with.
+pub(crate) async fn begin_page(pool: &PgPool) -> Result<Transaction<'static, Postgres>, Failure> {
     let mut tx = begin_read(pool).await?;
     sqlx::query(PAGE_PLANNER).execute(&mut *tx).await?;
     Ok(tx)
