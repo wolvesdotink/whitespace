@@ -1,9 +1,13 @@
 // Where the device keeps its keys and its viewer state.
 
-import type { RootKey, Session, ViewerState, WhitespaceCrypto } from "./core.ts";
+import type { Clock, RootKey, Session, ViewerState, WhitespaceCrypto } from "./core.ts";
 
-/** The names this package stores under. */
-export type StoreName = "root-key" | "session" | "viewer-state";
+/**
+ * The names this package stores under. `pending-account` holds the keys and
+ * the enrolment body of an account creation whose outcome is not known yet
+ * (see `createAccount`).
+ */
+export type StoreName = "root-key" | "session" | "viewer-state" | "pending-account";
 
 /**
  * Storage for secret bytes on this device. The app implements it over the
@@ -30,12 +34,16 @@ export class MemorySecretStore implements SecretStore {
 
   async get(name: StoreName): Promise<Uint8Array | null> {
     const value = this.#values.get(name);
-    return value === undefined ? null : value.slice();
+    // `new Uint8Array(value)` copies. `slice` would not for a Node Buffer,
+    // whose `slice` returns a view of the same memory.
+    return value === undefined ? null : new Uint8Array(value);
   }
 
   async set(name: StoreName, value: Uint8Array): Promise<void> {
+    // The copy comes first, so a copy that fails leaves the old value.
+    const copy = new Uint8Array(value);
     this.#values.get(name)?.fill(0);
-    this.#values.set(name, value.slice());
+    this.#values.set(name, copy);
   }
 
   async delete(name: StoreName): Promise<void> {
@@ -48,7 +56,8 @@ export class MemorySecretStore implements SecretStore {
   }
 }
 
-async function put(store: SecretStore, name: StoreName, bytes: Uint8Array): Promise<void> {
+/** @internal Stores `bytes` and wipes them, also when storing fails. */
+export async function put(store: SecretStore, name: StoreName, bytes: Uint8Array): Promise<void> {
   try {
     await store.set(name, bytes);
   } finally {
@@ -56,7 +65,8 @@ async function put(store: SecretStore, name: StoreName, bytes: Uint8Array): Prom
   }
 }
 
-async function take<T>(
+/** @internal Reads `name`, passes it to `load` and wipes the bytes read. */
+export async function take<T>(
   store: SecretStore,
   name: StoreName,
   load: (bytes: Uint8Array) => T,
@@ -95,13 +105,14 @@ export function saveViewerState(store: SecretStore, state: ViewerState): Promise
   return put(store, "viewer-state", state.exportForDeviceStorage());
 }
 
+/** Loads the viewer state. It reads `clock`, the device's system clock. */
 export function loadViewerState(
   crypto: WhitespaceCrypto,
   store: SecretStore,
   hubRootKey: Uint8Array,
-  systemTime: number,
+  clock?: Clock,
 ): Promise<ViewerState | null> {
   return take(store, "viewer-state", (bytes) =>
-    crypto.restoreViewerState(hubRootKey, bytes, systemTime),
+    crypto.restoreViewerState(hubRootKey, bytes, clock),
   );
 }

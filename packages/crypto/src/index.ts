@@ -1,7 +1,17 @@
-export { type CreateAccountOptions, type CreateAccountResult, createAccount } from "./account.ts";
+export {
+  type AccountOutcome,
+  type CreateAccountOptions,
+  type CreateAccountResult,
+  createAccount,
+  discardPendingAccount,
+  hasPendingAccount,
+  resumeAccount,
+  StoreOccupiedError,
+} from "./account.ts";
 export { fromBase64, fromHex, toBase64Url, toHex } from "./bytes.ts";
 export {
   type Clock,
+  maxUnixSeconds,
   type NewAccountBody,
   type NewCertificateBody,
   type NewPostBody,
@@ -15,6 +25,9 @@ export {
   type SignedPost,
   type SignedStatement,
   systemClock,
+  type UnixSeconds,
+  unixSeconds,
+  unixSecondsFromMillis,
   type VerifiedPost,
   ViewerState,
   WhitespaceCrypto,

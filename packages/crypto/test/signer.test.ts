@@ -1,8 +1,13 @@
 // The signer against the typed client with a fake transport. The hub tests
 // verify the same signatures with the hub's own verifier.
 
-import { createApiClient, type FetchFunction } from "@whitespace/api-client";
-import { fromBase64, loadCrypto, type WhitespaceCrypto } from "../src/index.ts";
+import {
+  createApiClient,
+  type FetchFunction,
+  type SignatureInput,
+  type Signer,
+} from "@whitespace/api-client";
+import { fromBase64, loadCrypto, unixSeconds, type WhitespaceCrypto } from "../src/index.ts";
 import { hexOf, loadFixture } from "./helpers.ts";
 
 const fixture = loadFixture();
@@ -17,6 +22,7 @@ interface Sent {
   method: string;
   header: string | null;
   body: string | null;
+  bytes: Uint8Array;
 }
 
 function recorder(): { fetch: FetchFunction; sent: Sent[] } {
@@ -29,6 +35,7 @@ function recorder(): { fetch: FetchFunction; sent: Sent[] } {
       method: init?.method ?? "GET",
       header: headers.get("Whitespace-Signature"),
       body: body instanceof Uint8Array ? new TextDecoder().decode(body) : null,
+      bytes: body instanceof Uint8Array ? new Uint8Array(body) : new Uint8Array(),
     });
     return new Response(JSON.stringify({ items: [], next_cursor: null }), {
       status: 200,
@@ -55,7 +62,7 @@ function fields(header: string) {
 
 test("the signer signs what the client sends, at the clock's time", async () => {
   const session = crypto.generateSession(fixture.account, fixture.hubRootKey);
-  let time = 1_800_000_123;
+  let time = unixSeconds(1_800_000_123);
   const { fetch, sent } = recorder();
   const client = createApiClient({
     baseUrl: "https://hub.example",
@@ -64,7 +71,7 @@ test("the signer signs what the client sends, at the clock's time", async () => 
   });
 
   await client.get("/social/following", { query: { limit: 5 } });
-  time += 7;
+  time = unixSeconds(time + 7);
   await client.get("/social/following", { query: { limit: 5 } });
 
   expect(sent).toHaveLength(2);
@@ -80,6 +87,67 @@ test("the signer signs what the client sends, at the clock's time", async () => 
   expect(second?.time).toBe(1_800_000_130);
   // Every request draws a new nonce.
   expect(second?.nonce).not.toBe(first?.nonce);
+});
+
+/**
+ * A signer that records what it was asked to sign. The hub tests verify the
+ * same signatures over the same kinds of request with the hub's verifier.
+ */
+function recordingSigner(sign: Signer): { signer: Signer; inputs: SignatureInput[] } {
+  const inputs: SignatureInput[] = [];
+  return {
+    inputs,
+    signer: async (input) => {
+      inputs.push({ ...input, body: input.body.slice() });
+      return sign(input);
+    },
+  };
+}
+
+test.each([
+  ["a query that needs percent-encoding", "get"],
+  ["an empty body", "put-empty"],
+  ["a JSON body", "put"],
+] as const)("the signer signs the bytes the client sends: %s", async (_, kind) => {
+  const session = crypto.generateSession(fixture.account, fixture.hubRootKey);
+  const time = unixSeconds(1_800_000_123);
+  const { fetch, sent } = recorder();
+  const { signer, inputs } = recordingSigner(session.signer(() => time));
+  const client = createApiClient({ baseUrl: "https://hub.example", signer, fetch });
+
+  if (kind === "get") {
+    await client.get("/social/following", {
+      query: { limit: 5, cursor: "a b/c?d=e&f+g%h\u00e9" },
+    });
+  } else if (kind === "put-empty") {
+    await client.put("/social/following/{account}", { path: { account: "ab".repeat(16) } });
+  } else {
+    await client.put("/profiles/me", {
+      body: { handle: "someone", display_name: "Some \u00f6ne" },
+    });
+  }
+
+  expect(sent).toHaveLength(1);
+  expect(inputs).toHaveLength(1);
+  const [wire] = sent;
+  const [input] = inputs;
+  if (wire === undefined || input === undefined) throw new Error("nothing sent");
+  // What was signed is what went on the wire: method, path, raw query, body.
+  const url = new URL(wire.url);
+  expect(input.method).toBe(wire.method);
+  expect(input.path).toBe(url.pathname);
+  expect(input.rawQuery).toBe(url.search.replace(/^\?/, ""));
+  expect(hexOf(input.body)).toBe(hexOf(wire.bytes));
+  expect(input.body.length === 0).toBe(kind !== "put");
+  if (kind === "get") {
+    expect(input.rawQuery).toContain("%");
+    expect(url.searchParams.get("cursor")).toBe("a b/c?d=e&f+g%h\u00e9");
+  }
+  // The header is a signature over that input at the clock's time.
+  expect(fields(wire.header ?? "")).toMatchObject({
+    time: 1_800_000_123,
+    account: session.accountText,
+  });
 });
 
 test("the default clock is the device clock in seconds", async () => {

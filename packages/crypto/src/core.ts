@@ -9,7 +9,7 @@
 
 import type { components, SignatureInput, Signer } from "@whitespace/api-client";
 import { toHex } from "./bytes.ts";
-import { call, type ErrorCode, errorCodes } from "./errors.ts";
+import { CryptoError, call, type ErrorCode, errorCodes } from "./errors.ts";
 import type * as wasm from "./generated/ws_ffi.js";
 
 type Schemas = components["schemas"];
@@ -23,16 +23,91 @@ export type NewSignOutBody = Schemas["NewSignOut"];
 /** The module's exports that this file uses. */
 export type Module = typeof wasm;
 
+declare const unixSecondsBrand: unique symbol;
+
+/**
+ * Whole seconds since the Unix epoch. A plain number does not fit where this
+ * type is asked for: make one with `unixSeconds` or `unixSecondsFromMillis`,
+ * so a reading of `Date.now()` in milliseconds cannot pass for seconds.
+ */
+export type UnixSeconds = number & { readonly [unixSecondsBrand]: true };
+
+/**
+ * The latest time the client core takes: 9999-12-31T23:59:59Z. Every reading
+ * of `Date.now()` since 1978 is above it, so milliseconds given as seconds
+ * fail instead of being signed.
+ */
+export const maxUnixSeconds = 253_402_300_799;
+
+/**
+ * Checks that `value` is whole seconds from 0 to `maxUnixSeconds` and marks
+ * it as such. Anything else, such as `1.5`, `NaN` or a millisecond reading,
+ * fails with `invalid_input`.
+ */
+export function unixSeconds(value: number): UnixSeconds {
+  if (!Number.isInteger(value) || value < 0 || value > maxUnixSeconds) {
+    throw new CryptoError("invalid_input");
+  }
+  return value as UnixSeconds;
+}
+
+/** Milliseconds since the Unix epoch, such as `Date.now()`, rounded down to seconds. */
+export function unixSecondsFromMillis(millis: number): UnixSeconds {
+  if (!Number.isFinite(millis)) throw new CryptoError("invalid_input");
+  return unixSeconds(Math.floor(millis / 1000));
+}
+
 /**
  * Reads a clock in whole seconds since the Unix epoch. The functions that
  * sign take the time as an argument, so a caller that corrects its device
  * clock against the hub's `Date` header (identity protocol section 13)
  * passes the corrected time.
  */
-export type Clock = () => number;
+export type Clock = () => UnixSeconds;
 
 /** The device clock, rounded down to whole seconds. */
-export const systemClock: Clock = () => Math.floor(Date.now() / 1000);
+export const systemClock: Clock = () => unixSecondsFromMillis(Date.now());
+
+/**
+ * Checks that `text` is well-formed UTF-16 before it goes to the module. The
+ * glue encodes strings with `TextEncoder`, which would turn a lone surrogate
+ * into U+FFFD, so the module would sign another text than the caller gave.
+ */
+function wellFormed(text: string): string {
+  if (typeof text !== "string") throw new CryptoError("invalid_input");
+  for (let i = 0; i < text.length; i++) {
+    const unit = text.charCodeAt(i);
+    if (unit >= 0xd800 && unit <= 0xdbff) {
+      const next = text.charCodeAt(i + 1);
+      if (!(next >= 0xdc00 && next <= 0xdfff)) throw new CryptoError("invalid_input");
+      i++;
+    } else if (unit >= 0xdc00 && unit <= 0xdfff) {
+      throw new CryptoError("invalid_input");
+    }
+  }
+  return text;
+}
+
+/**
+ * A plain copy of `value` in the JavaScript heap. The glue copies its
+ * arguments into WebAssembly memory one after another, and a conversion that
+ * throws there can leave an unwiped copy behind. A plain `Uint8Array` made
+ * here cannot throw in that conversion, whatever the caller passed.
+ */
+function plainCopy(value: Uint8Array): Uint8Array {
+  if (!(value instanceof Uint8Array)) throw new CryptoError("invalid_input");
+  return new Uint8Array(value);
+}
+
+/** Runs `use` with a plain copy of the secret `stored` and wipes the copy. */
+function withSecret<T>(stored: Uint8Array, use: (copy: Uint8Array) => T): T {
+  const copy = plainCopy(stored);
+  try {
+    return use(copy);
+  } finally {
+    copy.fill(0);
+  }
+}
 
 const inspect = Symbol.for("nodejs.util.inspect.custom");
 
@@ -89,12 +164,12 @@ export interface VerifiedPost {
   readonly account: Uint8Array;
   readonly accountText: string;
   readonly signerKeyId: Uint8Array;
-  /** What the creator's device says. Seconds since the Unix epoch. */
-  readonly createdAt: number;
+  /** What the creator's device says. */
+  readonly createdAt: UnixSeconds;
   /** When the hub first received the post. */
-  readonly receivedAt: number;
+  readonly receivedAt: UnixSeconds;
   /** When the hub published the post. */
-  readonly publishedAt: number;
+  readonly publishedAt: UnixSeconds;
   readonly language: string | null;
   readonly paidPartnership: boolean;
   readonly blocks: readonly PostBlock[];
@@ -166,9 +241,9 @@ function verifiedPost(made: wasm.VerifiedPost): VerifiedPost {
       account: made.account,
       accountText: made.accountText,
       signerKeyId: made.signerKeyId,
-      createdAt: made.createdAt,
-      receivedAt: made.receivedAt,
-      publishedAt: made.publishedAt,
+      createdAt: made.createdAt as UnixSeconds,
+      receivedAt: made.receivedAt as UnixSeconds,
+      publishedAt: made.publishedAt as UnixSeconds,
       language: made.language ?? null,
       paidPartnership: made.paidPartnership,
       blocks: Object.freeze(blocks),
@@ -220,7 +295,7 @@ export class RootKey {
   }
 
   /** Certifies `deviceKey` (from `Session.deviceKey`) for `account`. */
-  certifyDevice(account: Uint8Array, deviceKey: Uint8Array, issuedAt: number): Uint8Array {
+  certifyDevice(account: Uint8Array, deviceKey: Uint8Array, issuedAt: UnixSeconds): Uint8Array {
     return call(() => this.#key.certifyDevice(account, deviceKey, issuedAt));
   }
 
@@ -228,7 +303,7 @@ export class RootKey {
   revokeDevice(
     account: Uint8Array,
     deviceKeyId: Uint8Array,
-    signedAt: number,
+    signedAt: UnixSeconds,
   ): SignedStatement<NewRevocationBody> {
     const made = call(() => this.#key.revokeDevice(account, deviceKeyId, signedAt));
     return statement<NewRevocationBody>(made, ["revocation"]);
@@ -285,7 +360,7 @@ export class Session {
     return call(() => this.#session.deviceKeyId());
   }
 
-  /** True after `signOut`: the device key is gone. */
+  /** True after a successful `signOut`: this handle's device key is gone. */
   get isSignedOut(): boolean {
     return call(() => this.#session.isSignedOut());
   }
@@ -299,10 +374,11 @@ export class Session {
   }
 
   /** The value of the `Whitespace-Signature` header for one request. */
-  signRequest(input: SignatureInput, deviceTime: number): string {
-    return call(() =>
-      this.#session.signRequest(input.method, input.path, input.rawQuery, input.body, deviceTime),
-    );
+  signRequest(input: SignatureInput, deviceTime: UnixSeconds): string {
+    const method = wellFormed(input.method);
+    const path = wellFormed(input.path);
+    const rawQuery = wellFormed(input.rawQuery);
+    return call(() => this.#session.signRequest(method, path, rawQuery, input.body, deviceTime));
   }
 
   /**
@@ -321,7 +397,7 @@ export class Session {
   createAccountBody(
     certificate: Uint8Array,
     rootKey: Uint8Array,
-    deviceTime: number,
+    deviceTime: UnixSeconds,
   ): NewAccountBody {
     return parse<NewAccountBody>(
       call(() => this.#session.createAccountBody(certificate, rootKey, deviceTime)),
@@ -333,7 +409,7 @@ export class Session {
   addDeviceBody(
     certificate: Uint8Array,
     rootKey: Uint8Array,
-    deviceTime: number,
+    deviceTime: UnixSeconds,
   ): NewCertificateBody {
     return parse<NewCertificateBody>(
       call(() => this.#session.addDeviceBody(certificate, rootKey, deviceTime)),
@@ -343,20 +419,22 @@ export class Session {
 
   /**
    * Signs a post of one text block. The text must pass the publish rule of
-   * posts protocol section 18, or this fails with that code.
+   * posts protocol section 18, or this fails with that code. A text or
+   * language with a lone surrogate fails with `invalid_input`.
    */
-  signTextPost(text: string, options: { language?: string; createdAt: number }): SignedPost {
-    return signedPost(
-      call(() => this.#session.signTextPost(text, options.language, options.createdAt)),
-    );
+  signTextPost(text: string, options: { language?: string; createdAt: UnixSeconds }): SignedPost {
+    const checked = wellFormed(text);
+    const language = options.language === undefined ? undefined : wellFormed(options.language);
+    return signedPost(call(() => this.#session.signTextPost(checked, language, options.createdAt)));
   }
 
   /**
-   * Signs the sign-out statement and drops the device key. The result is the
-   * body of `POST /identity/accounts/{account}/sign-outs`. Every later call
-   * that signs fails with `signed_out`.
+   * Signs the sign-out statement. The result is the body of
+   * `POST /identity/accounts/{account}/sign-outs`. A successful sign-out
+   * drops this handle's device key. Later calls cannot sign with that
+   * handle. Delete any stored session copy.
    */
-  signOut(deviceTime: number): SignedStatement<NewSignOutBody> {
+  signOut(deviceTime: UnixSeconds): SignedStatement<NewSignOutBody> {
     const made = call(() => this.#session.signOut(deviceTime));
     return statement<NewSignOutBody>(made, ["sign_out"]);
   }
@@ -381,34 +459,44 @@ export class Session {
  * `exportForDeviceStorage` and restore it only from storage this device
  * trusts (directory protocol section 10.4).
  *
- * Every method that takes `systemTime` reads it as the device clock in
- * seconds. The state never moves its floor back, so a clock set back cannot
- * make an old answer look fresh.
+ * The state reads the clock it was made with, the device's system clock in
+ * whole Unix seconds, once per call. No method takes a time, so a call
+ * cannot pass another clock by mistake. The state uses the greater of that
+ * reading and its stored floor, so a clock set back cannot make an old
+ * answer look fresh.
  */
 export class ViewerState {
   #state: wasm.ViewerState;
+  #clock: Clock;
 
   /** @internal */
-  constructor(given: symbol, state: wasm.ViewerState) {
+  constructor(given: symbol, state: wasm.ViewerState, clock: Clock) {
     check(given);
     this.#state = state;
+    this.#clock = clock;
+  }
+
+  #now(): UnixSeconds {
+    return unixSeconds(this.#clock());
   }
 
   exportForDeviceStorage(): Uint8Array {
     return call(() => this.#state.exportForDeviceStorage());
   }
 
-  get clockFloor(): number {
-    return call(() => this.#state.clockFloor());
+  get clockFloor(): UnixSeconds {
+    return call(() => this.#state.clockFloor()) as UnixSeconds;
   }
 
-  addHubKeyCertificate(envelope: Uint8Array, systemTime: number): void {
-    call(() => this.#state.addHubKeyCertificate(envelope, systemTime));
+  addHubKeyCertificate(envelope: Uint8Array): void {
+    const now = this.#now();
+    call(() => this.#state.addHubKeyCertificate(envelope, now));
   }
 
   /** Pins the root key of `account` from a root key statement. */
-  pinRootKey(account: Uint8Array, envelope: Uint8Array, systemTime: number): void {
-    call(() => this.#state.pinRootKey(account, envelope, systemTime));
+  pinRootKey(account: Uint8Array, envelope: Uint8Array): void {
+    const now = this.#now();
+    call(() => this.#state.pinRootKey(account, envelope, now));
   }
 
   /** Pins the viewer's own root key, which it knows first hand. */
@@ -421,8 +509,9 @@ export class ViewerState {
   }
 
   /** Checks a key standing answer and keeps any revocation it carries. */
-  verifyStanding(envelope: Uint8Array, systemTime: number): void {
-    call(() => this.#state.verifyStanding(envelope, systemTime));
+  verifyStanding(envelope: Uint8Array): void {
+    const now = this.#now();
+    call(() => this.#state.verifyStanding(envelope, now));
   }
 
   knowsRevocation(account: Uint8Array, deviceKeyId: Uint8Array): boolean {
@@ -430,7 +519,8 @@ export class ViewerState {
   }
 
   /** Verifies a published post (posts protocol section 11). */
-  verifyPost(input: PostToVerify, systemTime: number): VerifiedPost {
+  verifyPost(input: PostToVerify): VerifiedPost {
+    const now = this.#now();
     const made = call(() =>
       this.#state.verifyPost(
         input.record,
@@ -439,7 +529,7 @@ export class ViewerState {
         [...input.standings],
         input.requestedPost,
         input.requestedAccount,
-        systemTime,
+        now,
       ),
     );
     return verifiedPost(made);
@@ -449,7 +539,7 @@ export class ViewerState {
     this.#state.free();
   }
 
-  toJSON(): { readonly type: "ViewerState"; readonly clockFloor: number } {
+  toJSON(): { readonly type: "ViewerState"; readonly clockFloor: UnixSeconds } {
     return { type: "ViewerState", clockFloor: this.clockFloor };
   }
 }
@@ -474,10 +564,10 @@ export class WhitespaceCrypto {
 
   /** Loads a root key from `RootKey.exportForDeviceStorage`. The array is not changed. */
   restoreRootKey(stored: Uint8Array): RootKey {
-    // The module wipes the copy it gets.
+    // The module wipes the copy it gets, and this wipes the plain copy.
     return new RootKey(
       token,
-      call(() => this.#module.RootKey.restore(stored)),
+      withSecret(stored, (copy) => call(() => this.#module.RootKey.restore(copy))),
     );
   }
 
@@ -497,28 +587,42 @@ export class WhitespaceCrypto {
    * `wrong_hub` if it was made for another hub. The array is not changed.
    */
   restoreSession(stored: Uint8Array, hubRootKey: Uint8Array): Session {
+    // The module takes the public hub key first, so the secret is the last
+    // argument the glue copies in.
+    const hub = plainCopy(hubRootKey);
     return new Session(
       token,
-      call(() => this.#module.Session.restore(stored, hubRootKey)),
+      withSecret(stored, (copy) => call(() => this.#module.Session.restore(hub, copy))),
     );
   }
 
-  /** An empty viewer state for the hub `hubRootKey`. */
-  createViewerState(hubRootKey: Uint8Array): ViewerState {
+  /**
+   * An empty viewer state for the hub `hubRootKey`. It reads `clock`, the
+   * device's system clock, once per call.
+   */
+  createViewerState(hubRootKey: Uint8Array, clock: Clock = systemClock): ViewerState {
     return new ViewerState(
       token,
       call(() => new this.#module.ViewerState(hubRootKey)),
+      clock,
     );
   }
 
   /**
    * Loads a viewer state from `ViewerState.exportForDeviceStorage`. Only pass
-   * bytes from storage this device trusts.
+   * bytes from storage this device trusts. It reads `clock`, the device's
+   * system clock, now and once per later call.
    */
-  restoreViewerState(hubRootKey: Uint8Array, stored: Uint8Array, systemTime: number): ViewerState {
+  restoreViewerState(
+    hubRootKey: Uint8Array,
+    stored: Uint8Array,
+    clock: Clock = systemClock,
+  ): ViewerState {
+    const now = unixSeconds(clock());
     return new ViewerState(
       token,
-      call(() => this.#module.ViewerState.restore(hubRootKey, stored, systemTime)),
+      call(() => this.#module.ViewerState.restore(hubRootKey, stored, now)),
+      clock,
     );
   }
 

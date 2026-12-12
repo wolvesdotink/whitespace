@@ -18,9 +18,13 @@ beforeAll(async () => {
   crypto = await loadCrypto();
 });
 
-test("the memory store keeps copies", async () => {
+test.each([
+  ["a Uint8Array", (bytes: number[]) => new Uint8Array(bytes)],
+  // `Buffer.slice` returns a view of the same memory, not a copy.
+  ["a Node Buffer", (bytes: number[]) => Buffer.from(bytes)],
+])("the memory store keeps copies of %s", async (_, make) => {
   const store = new MemorySecretStore();
-  const value = new Uint8Array([1, 2, 3]);
+  const value = make([1, 2, 3]);
   await store.set("session", value);
   value.fill(9);
   const read = await store.get("session");
@@ -32,14 +36,27 @@ test("the memory store keeps copies", async () => {
   expect(JSON.stringify(store)).toBe('{"type":"MemorySecretStore"}');
 });
 
+test("a set that fails to copy keeps the old value", async () => {
+  const store = new MemorySecretStore();
+  await store.set("session", new Uint8Array([1, 2, 3]));
+  const broken = new Proxy(new Uint8Array([4, 5, 6]), {
+    get(target, key, receiver) {
+      if (key === "length") throw new Error("no length");
+      return Reflect.get(target, key, receiver) as unknown;
+    },
+  });
+  await expect(store.set("session", broken)).rejects.toThrow();
+  expect([...((await store.get("session")) ?? [])]).toEqual([1, 2, 3]);
+});
+
 test("keys and the viewer state round trip through a store", async () => {
   const store = new MemorySecretStore();
   expect(await loadSession(crypto, store, f.hubRootKey)).toBeNull();
 
   const root = crypto.generateRootKey();
   const session = crypto.generateSession(f.account, f.hubRootKey);
-  const state = crypto.createViewerState(f.hubRootKey);
-  for (const certificate of f.hubKeyCertificates) state.addHubKeyCertificate(certificate, f.now);
+  const state = crypto.createViewerState(f.hubRootKey, () => f.now);
+  for (const certificate of f.hubKeyCertificates) state.addHubKeyCertificate(certificate);
   await saveRootKey(store, root);
   await saveSession(store, session);
   await saveViewerState(store, state);
@@ -49,7 +66,7 @@ test("keys and the viewer state round trip through a store", async () => {
   );
   const loaded = await loadSession(crypto, store, f.hubRootKey);
   expect(hexOf(loaded?.deviceKeyId ?? new Uint8Array())).toBe(hexOf(session.deviceKeyId));
-  const restored = await loadViewerState(crypto, store, f.hubRootKey, f.now);
+  const restored = await loadViewerState(crypto, store, f.hubRootKey, () => f.now);
   expect(restored?.clockFloor).toBe(f.now);
 });
 

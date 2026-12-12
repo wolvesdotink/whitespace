@@ -1,7 +1,15 @@
 // The viewer state against the fixture that crates/ws-ffi/tests/viewer.rs
 // builds from test seeds and checks against its own expectations.
 
-import { CryptoError, loadCrypto, type ViewerState, type WhitespaceCrypto } from "../src/index.ts";
+import {
+  type Clock,
+  CryptoError,
+  loadCrypto,
+  type UnixSeconds,
+  unixSeconds,
+  type ViewerState,
+  type WhitespaceCrypto,
+} from "../src/index.ts";
 import { hexOf, loadFixture, type Published } from "./helpers.ts";
 
 const f = loadFixture();
@@ -11,23 +19,22 @@ beforeAll(async () => {
   crypto = await loadCrypto();
 });
 
-function ready(): ViewerState {
-  const state = crypto.createViewerState(f.hubRootKey);
-  for (const certificate of f.hubKeyCertificates) state.addHubKeyCertificate(certificate, f.now);
-  state.pinRootKey(f.account, f.rootKeyStatement, f.now);
+const fixed: Clock = () => f.now;
+
+function ready(clock: Clock = fixed): ViewerState {
+  const state = crypto.createViewerState(f.hubRootKey, clock);
+  for (const certificate of f.hubKeyCertificates) state.addHubKeyCertificate(certificate);
+  state.pinRootKey(f.account, f.rootKeyStatement);
   return state;
 }
 
-function verify(state: ViewerState, published: Published, time = f.now) {
-  return state.verifyPost(
-    {
-      record: published.record,
-      post: published.post,
-      standings: [published.standing],
-      requestedPost: published.postId,
-    },
-    time,
-  );
+function verify(state: ViewerState, published: Published) {
+  return state.verifyPost({
+    record: published.record,
+    post: published.post,
+    standings: [published.standing],
+    requestedPost: published.postId,
+  });
 }
 
 function codeOf(run: () => unknown): string {
@@ -78,15 +85,12 @@ test("what does not check out is refused", () => {
   );
   expect(
     codeOf(() =>
-      state.verifyPost(
-        {
-          record: f.active.record,
-          post: f.active.post,
-          standings: [],
-          requestedPost: f.active.postId,
-        },
-        f.now,
-      ),
+      state.verifyPost({
+        record: f.active.record,
+        post: f.active.post,
+        standings: [],
+        requestedPost: f.active.postId,
+      }),
     ),
   ).toBe("wrong_signer");
 });
@@ -97,19 +101,36 @@ test("a post by a revoked key is refused and the revocation survives a restart",
   expect(codeOf(() => verify(state, f.revoked))).toBe("wrong_signer");
   expect(state.knowsRevocation(f.account, f.revoked.deviceKeyId)).toBe(true);
 
-  const restored = crypto.restoreViewerState(f.hubRootKey, state.exportForDeviceStorage(), f.now);
+  const restored = crypto.restoreViewerState(f.hubRootKey, state.exportForDeviceStorage(), fixed);
   expect(restored.knowsRevocation(f.account, f.revoked.deviceKeyId)).toBe(true);
   expect(verify(restored, f.active).postIdText).toBe(f.active.postIdText);
 });
 
 test("the clock floor never goes back", () => {
-  const state = ready();
+  let time: UnixSeconds = f.now;
+  const state = ready(() => time);
   expect(state.clockFloor).toBe(f.now);
   // A clock set back reads as the floor.
-  expect(verify(state, f.active, f.now - 10_000).postIdText).toBe(f.active.postIdText);
+  time = unixSeconds(f.now - 10_000);
+  expect(verify(state, f.active).postIdText).toBe(f.active.postIdText);
   expect(state.clockFloor).toBe(f.now);
-  const restored = crypto.restoreViewerState(f.hubRootKey, state.exportForDeviceStorage(), 0);
+  const restored = crypto.restoreViewerState(f.hubRootKey, state.exportForDeviceStorage(), () =>
+    unixSeconds(0),
+  );
   expect(restored.clockFloor).toBe(f.now);
+});
+
+test("a clock that reads milliseconds raises no floor", () => {
+  const millis = (() => Date.now()) as unknown as Clock;
+  const state = crypto.createViewerState(f.hubRootKey, millis);
+  expect(
+    codeOf(() => state.addHubKeyCertificate(f.hubKeyCertificates[0] ?? new Uint8Array())),
+  ).toBe("invalid_input");
+  expect(state.clockFloor).toBe(0);
+  const stored = ready().exportForDeviceStorage();
+  expect(codeOf(() => crypto.restoreViewerState(f.hubRootKey, stored, millis))).toBe(
+    "invalid_input",
+  );
 });
 
 test("pins come from the directory or from the account itself", () => {
@@ -124,9 +145,9 @@ test("stored state refuses damage and another hub", () => {
   const stored = ready().exportForDeviceStorage();
   const damaged = stored.slice();
   damaged[20] = (damaged[20] ?? 0) ^ 1;
-  expect(codeOf(() => crypto.restoreViewerState(f.hubRootKey, damaged, f.now))).toBe(
+  expect(codeOf(() => crypto.restoreViewerState(f.hubRootKey, damaged, fixed))).toBe(
     "state_corrupt",
   );
   const otherHub = crypto.generateRootKey().verifyingKey;
-  expect(codeOf(() => crypto.restoreViewerState(otherHub, stored, f.now))).toBe("wrong_hub");
+  expect(codeOf(() => crypto.restoreViewerState(otherHub, stored, fixed))).toBe("wrong_hub");
 });

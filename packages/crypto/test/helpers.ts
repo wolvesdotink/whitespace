@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { fromHex } from "../src/index.ts";
+import { fromHex, type UnixSeconds, unixSeconds } from "../src/index.ts";
 
 interface PublishedJson {
   post: string;
@@ -31,7 +31,7 @@ export interface Published {
 }
 
 export interface Fixture {
-  now: number;
+  now: UnixSeconds;
   hubRootKey: Uint8Array;
   hubKeyCertificates: Uint8Array[];
   account: Uint8Array;
@@ -61,7 +61,7 @@ export function loadFixture(): Fixture {
     readFileSync(join(__dirname, "fixtures", "viewer.json"), "utf8"),
   ) as FixtureJson;
   return {
-    now: json.now,
+    now: unixSeconds(json.now),
     hubRootKey: fromHex(json.hub_root_key),
     hubKeyCertificates: json.hub_key_certificates.map(fromHex),
     account: fromHex(json.account),
@@ -77,16 +77,37 @@ export function hexOf(bytes: Uint8Array): string {
   return Buffer.from(bytes).toString("hex");
 }
 
-/** Whether `haystack` holds `needle` in hex, base64 or base64url. */
+/**
+ * Every form in which ordinary output could show `secret`: hex in either
+ * case, base64 and base64url, decimal numbers as JSON and Node's inspection
+ * write them, and Node's `<Buffer 0c 22 ...>` (found as hex once whitespace
+ * is removed). Each is made from 24-byte windows at three offsets, so a
+ * secret inside longer bytes is found at any base64 alignment, and 24 bytes
+ * are too many to match by chance.
+ */
+function forms(secret: Uint8Array): { plain: string[]; squashed: RegExp[] } {
+  const plain: string[] = [];
+  const squashed: RegExp[] = [];
+  for (const offset of [0, 1, 2]) {
+    const w = Buffer.from(secret.subarray(offset, offset + 24));
+    const hex = w.toString("hex");
+    plain.push(hex, hex.toUpperCase());
+    // The middle of an encoding does not depend on what comes before.
+    plain.push(w.toString("base64").slice(4, 28), w.toString("base64url").slice(4, 28));
+    const numbers = [...w];
+    // `[12,34]` from JSON, `[ 12, 34 ]` or columns from inspection.
+    squashed.push(new RegExp(`(^|\\D)${numbers.join(",")}(\\D|$)`));
+    // `{"0":12,"1":34}`, JSON of a typed array, at any index.
+    squashed.push(new RegExp(numbers.map((n) => `"?\\d+"?:${n}`).join(",")));
+    // Hex with any separators removed, such as `<Buffer 0c 22>`.
+    squashed.push(new RegExp(hex, "i"));
+  }
+  return { plain, squashed };
+}
+
+/** Whether `haystack` shows `secret` in any form of `forms`. */
 export function contains(haystack: string, needle: Uint8Array): boolean {
-  const buffer = Buffer.from(needle);
-  // A 24-byte window is enough to find the secret and too long to match by chance.
-  const windows = [buffer.subarray(4, 28), buffer.subarray(buffer.length - 24)];
-  return windows.some(
-    (w) =>
-      haystack.includes(w.toString("hex")) ||
-      haystack.toLowerCase().includes(w.toString("hex")) ||
-      haystack.includes(w.toString("base64").slice(4, 28)) ||
-      haystack.includes(w.toString("base64url").slice(4, 28)),
-  );
+  const { plain, squashed } = forms(needle);
+  const compact = haystack.replace(/\s+/g, "");
+  return plain.some((form) => haystack.includes(form)) || squashed.some((re) => re.test(compact));
 }
