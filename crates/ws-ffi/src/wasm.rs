@@ -1,0 +1,560 @@
+//! The `wasm-bindgen` adapter that `packages/crypto` builds and wraps.
+//!
+//! It adds nothing to the interface. It renames to JavaScript conventions,
+//! turns times into JavaScript numbers, and turns errors into a JavaScript
+//! `Error` whose message is the error code and nothing else.
+//!
+//! Secret bytes. A secret that goes out ([`RootKey::export`],
+//! [`Session::export`]) is copied into a new JavaScript `Uint8Array` and the
+//! copy in WebAssembly memory is wiped. A secret that comes in
+//! ([`RootKey::restore`], [`Session::restore`]) arrives as an owned buffer
+//! in WebAssembly memory, which is wiped after use. The key itself lives in
+//! WebAssembly memory while its handle lives: script on the same origin can
+//! read that memory, as it can read any JavaScript value.
+
+use js_sys::Uint8Array;
+use wasm_bindgen::prelude::*;
+use zeroize::Zeroize;
+
+use crate::{BlockKind, ClientError, ErrorCode};
+
+/// The largest integer a JavaScript number holds exactly.
+const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
+
+fn js_error(error: ClientError) -> JsError {
+    JsError::new(error.code().as_str())
+}
+
+type JsResult<T> = core::result::Result<T, JsError>;
+
+fn wrap<T>(result: crate::Result<T>) -> JsResult<T> {
+    result.map_err(js_error)
+}
+
+/// A time from JavaScript: a whole number of seconds from 0 to 2^53 - 1.
+fn time(value: f64) -> JsResult<u64> {
+    if (0.0..=MAX_SAFE_INTEGER).contains(&value) && value.fract() == 0.0 {
+        // The checks above make the cast exact.
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        Ok(value as u64)
+    } else {
+        Err(js_error(ErrorCode::InvalidInput.into()))
+    }
+}
+
+/// A time for JavaScript. Every time this adapter returns is a reading of
+/// a floor raised only by [`time`] inputs, or was checked against such a
+/// reading plus the clock skew, so it is far below 2^53.
+#[allow(clippy::cast_precision_loss)]
+fn number(value: u64) -> f64 {
+    value as f64
+}
+
+/// Copies a secret into a new JavaScript array and wipes the original.
+fn secret_out(mut bytes: Vec<u8>) -> Uint8Array {
+    let out = Uint8Array::from(bytes.as_slice());
+    bytes.zeroize();
+    out
+}
+
+/// The content id of `data`, 33 bytes.
+#[wasm_bindgen(js_name = contentId)]
+pub fn content_id(data: &[u8]) -> Vec<u8> {
+    crate::content_id(data)
+}
+
+/// The content id of `data`, 66 lowercase hex digits.
+#[wasm_bindgen(js_name = contentIdText)]
+pub fn content_id_text(data: &[u8]) -> String {
+    crate::content_id_text(data)
+}
+
+/// The post id of a post envelope, 66 lowercase hex digits.
+#[wasm_bindgen(js_name = postIdText)]
+pub fn post_id_text(envelope: &[u8]) -> JsResult<String> {
+    wrap(crate::post_id_text(envelope))
+}
+
+/// The audience of the hub whose root key is `hub_root_key`.
+#[wasm_bindgen(js_name = hubAudience)]
+pub fn hub_audience(hub_root_key: &[u8]) -> JsResult<Vec<u8>> {
+    wrap(crate::hub_audience(hub_root_key))
+}
+
+/// Every error code, so the TypeScript side can check its list.
+#[wasm_bindgen(js_name = errorCodes)]
+pub fn error_codes() -> Vec<String> {
+    ErrorCode::ALL
+        .iter()
+        .map(|c| c.as_str().to_owned())
+        .collect()
+}
+
+/// An account root key.
+#[wasm_bindgen]
+pub struct RootKey(crate::RootKey);
+
+#[wasm_bindgen]
+impl RootKey {
+    /// Generates a new root key.
+    pub fn generate() -> JsResult<RootKey> {
+        wrap(crate::RootKey::generate()).map(Self)
+    }
+
+    /// Loads a root key from its stored form. The buffer is wiped.
+    pub fn restore(mut stored: Vec<u8>) -> JsResult<RootKey> {
+        let result = crate::RootKey::restore(&stored);
+        stored.zeroize();
+        wrap(result).map(Self)
+    }
+
+    /// The stored form of the secret key.
+    #[wasm_bindgen(js_name = exportForDeviceStorage)]
+    pub fn export(&self) -> Uint8Array {
+        secret_out(self.0.export_for_device_storage())
+    }
+
+    /// The encoded verifying key.
+    #[wasm_bindgen(js_name = verifyingKey)]
+    pub fn verifying_key(&self) -> Vec<u8> {
+        self.0.verifying_key()
+    }
+
+    /// The key id.
+    #[wasm_bindgen(js_name = keyId)]
+    pub fn key_id(&self) -> Vec<u8> {
+        self.0.key_id()
+    }
+
+    /// The body of `POST /identity/reservations`.
+    #[wasm_bindgen(js_name = reservationBody)]
+    pub fn reservation_body(&self) -> String {
+        self.0.reservation_body()
+    }
+
+    /// Signs a device certificate.
+    #[wasm_bindgen(js_name = certifyDevice)]
+    pub fn certify_device(
+        &self,
+        account: &[u8],
+        device_key: &[u8],
+        issued_at: f64,
+    ) -> JsResult<Vec<u8>> {
+        wrap(self.0.certify_device(account, device_key, time(issued_at)?))
+    }
+
+    /// Signs a device revocation.
+    #[wasm_bindgen(js_name = revokeDevice)]
+    pub fn revoke_device(
+        &self,
+        account: &[u8],
+        device_key_id: &[u8],
+        signed_at: f64,
+    ) -> JsResult<SignedStatement> {
+        wrap(
+            self.0
+                .revoke_device(account, device_key_id, time(signed_at)?),
+        )
+        .map(SignedStatement::from)
+    }
+}
+
+/// A device key fixed to one account and hub.
+#[wasm_bindgen]
+pub struct Session(crate::Session);
+
+#[wasm_bindgen]
+impl Session {
+    /// Generates a device key for `account` on the hub `hub_root_key`.
+    pub fn generate(account: &[u8], hub_root_key: &[u8]) -> JsResult<Session> {
+        wrap(crate::Session::generate(account, hub_root_key)).map(Self)
+    }
+
+    /// Loads a session from its stored form. The buffer is wiped.
+    pub fn restore(mut stored: Vec<u8>, hub_root_key: &[u8]) -> JsResult<Session> {
+        let result = crate::Session::restore(&stored, hub_root_key);
+        stored.zeroize();
+        wrap(result).map(Self)
+    }
+
+    /// The stored form of the session.
+    #[wasm_bindgen(js_name = exportForDeviceStorage)]
+    pub fn export(&self) -> JsResult<Uint8Array> {
+        wrap(self.0.export_for_device_storage()).map(secret_out)
+    }
+
+    /// The account id.
+    pub fn account(&self) -> Vec<u8> {
+        self.0.account()
+    }
+
+    /// The account id in hex.
+    #[wasm_bindgen(js_name = accountText)]
+    pub fn account_text(&self) -> String {
+        self.0.account_text()
+    }
+
+    /// The audience.
+    pub fn audience(&self) -> Vec<u8> {
+        self.0.audience()
+    }
+
+    /// The encoded device verifying key.
+    #[wasm_bindgen(js_name = deviceKey)]
+    pub fn device_key(&self) -> Vec<u8> {
+        self.0.device_key()
+    }
+
+    /// The key id of the device key.
+    #[wasm_bindgen(js_name = deviceKeyId)]
+    pub fn device_key_id(&self) -> Vec<u8> {
+        self.0.device_key_id()
+    }
+
+    /// Whether the session signed out.
+    #[wasm_bindgen(js_name = isSignedOut)]
+    pub fn is_signed_out(&self) -> bool {
+        self.0.is_signed_out()
+    }
+
+    /// The value of the `Whitespace-Signature` header for one request.
+    #[wasm_bindgen(js_name = signRequest)]
+    pub fn sign_request(
+        &self,
+        method: &str,
+        path: &str,
+        query: &str,
+        body: &[u8],
+        device_time: f64,
+    ) -> JsResult<String> {
+        wrap(
+            self.0
+                .sign_request(method, path, query, body, time(device_time)?),
+        )
+    }
+
+    /// The body of `POST /identity/accounts`.
+    #[wasm_bindgen(js_name = createAccountBody)]
+    pub fn create_account_body(
+        &self,
+        certificate: &[u8],
+        root_key: &[u8],
+        device_time: f64,
+    ) -> JsResult<String> {
+        wrap(
+            self.0
+                .create_account_body(certificate, root_key, time(device_time)?),
+        )
+    }
+
+    /// The body of `POST /identity/accounts/{account}/certificates`.
+    #[wasm_bindgen(js_name = addDeviceBody)]
+    pub fn add_device_body(
+        &self,
+        certificate: &[u8],
+        root_key: &[u8],
+        device_time: f64,
+    ) -> JsResult<String> {
+        wrap(
+            self.0
+                .add_device_body(certificate, root_key, time(device_time)?),
+        )
+    }
+
+    /// Signs a post of one text block.
+    #[wasm_bindgen(js_name = signTextPost)]
+    pub fn sign_text_post(
+        &self,
+        text: &str,
+        language: Option<String>,
+        created_at: f64,
+    ) -> JsResult<SignedPost> {
+        wrap(self.0.sign_text_post(text, language, time(created_at)?)).map(SignedPost::from)
+    }
+
+    /// Signs out and drops the device key.
+    #[wasm_bindgen(js_name = signOut)]
+    pub fn sign_out(&self, device_time: f64) -> JsResult<SignedStatement> {
+        wrap(self.0.sign_out(time(device_time)?)).map(SignedStatement::from)
+    }
+}
+
+/// The directory state of one viewer.
+#[wasm_bindgen]
+pub struct ViewerState(crate::ViewerState);
+
+#[wasm_bindgen]
+impl ViewerState {
+    /// A new state for the hub `hub_root_key`.
+    #[wasm_bindgen(constructor)]
+    pub fn new(hub_root_key: &[u8]) -> JsResult<ViewerState> {
+        wrap(crate::ViewerState::new(hub_root_key)).map(Self)
+    }
+
+    /// Loads a stored state.
+    pub fn restore(hub_root_key: &[u8], stored: &[u8], system_time: f64) -> JsResult<ViewerState> {
+        wrap(crate::ViewerState::restore(
+            hub_root_key,
+            stored,
+            time(system_time)?,
+        ))
+        .map(Self)
+    }
+
+    /// The stored form of the state.
+    #[wasm_bindgen(js_name = exportForDeviceStorage)]
+    pub fn export(&self) -> Vec<u8> {
+        self.0.export_for_device_storage()
+    }
+
+    /// The directory time floor.
+    #[wasm_bindgen(js_name = clockFloor)]
+    pub fn clock_floor(&self) -> f64 {
+        number(self.0.clock_floor())
+    }
+
+    /// Adds a hub key certificate.
+    #[wasm_bindgen(js_name = addHubKeyCertificate)]
+    pub fn add_hub_key_certificate(&self, envelope: &[u8], system_time: f64) -> JsResult<()> {
+        wrap(self.0.add_hub_key_certificate(envelope, time(system_time)?))
+    }
+
+    /// Pins a root key from a root key statement.
+    #[wasm_bindgen(js_name = pinRootKey)]
+    pub fn pin_root_key(&self, account: &[u8], envelope: &[u8], system_time: f64) -> JsResult<()> {
+        wrap(self.0.pin_root_key(account, envelope, time(system_time)?))
+    }
+
+    /// Pins the account's own root key.
+    #[wasm_bindgen(js_name = pinOwnRootKey)]
+    pub fn pin_own_root_key(&self, account: &[u8], root_key: &[u8]) -> JsResult<()> {
+        wrap(self.0.pin_own_root_key(account, root_key))
+    }
+
+    /// The pinned root key of `account`, if any.
+    #[wasm_bindgen(js_name = pinnedRootKey)]
+    pub fn pinned_root_key(&self, account: &[u8]) -> JsResult<Option<Vec<u8>>> {
+        wrap(self.0.pinned_root_key(account))
+    }
+
+    /// Verifies a key standing answer.
+    #[wasm_bindgen(js_name = verifyStanding)]
+    pub fn verify_standing(&self, envelope: &[u8], system_time: f64) -> JsResult<()> {
+        wrap(self.0.verify_standing(envelope, time(system_time)?))
+    }
+
+    /// Whether the state knows a revocation of the device key.
+    #[wasm_bindgen(js_name = knowsRevocation)]
+    pub fn knows_revocation(&self, account: &[u8], device_key_id: &[u8]) -> JsResult<bool> {
+        wrap(self.0.knows_revocation(account, device_key_id))
+    }
+
+    /// Verifies a published post.
+    #[wasm_bindgen(js_name = verifyPost)]
+    #[allow(clippy::too_many_arguments)] // The inputs of posts section 11.
+    pub fn verify_post(
+        &self,
+        record: &[u8],
+        post: &[u8],
+        manifest: Option<Vec<u8>>,
+        standings: Vec<Uint8Array>,
+        requested_post: Option<Vec<u8>>,
+        requested_account: Option<Vec<u8>>,
+        system_time: f64,
+    ) -> JsResult<VerifiedPost> {
+        let standings = standings.iter().map(Uint8Array::to_vec).collect();
+        wrap(self.0.verify_post(
+            record,
+            post,
+            manifest,
+            standings,
+            requested_post,
+            requested_account,
+            time(system_time)?,
+        ))
+        .map(VerifiedPost)
+    }
+}
+
+/// An envelope and the JSON body that carries it.
+#[wasm_bindgen]
+pub struct SignedStatement(crate::SignedStatement);
+
+impl From<crate::SignedStatement> for SignedStatement {
+    fn from(value: crate::SignedStatement) -> Self {
+        Self(value)
+    }
+}
+
+#[wasm_bindgen]
+impl SignedStatement {
+    /// The envelope.
+    #[wasm_bindgen(getter)]
+    pub fn envelope(&self) -> Vec<u8> {
+        self.0.envelope.clone()
+    }
+
+    /// The JSON body.
+    #[wasm_bindgen(getter)]
+    pub fn body(&self) -> String {
+        self.0.body.clone()
+    }
+}
+
+/// A signed post.
+#[wasm_bindgen]
+pub struct SignedPost(crate::SignedPost);
+
+impl From<crate::SignedPost> for SignedPost {
+    fn from(value: crate::SignedPost) -> Self {
+        Self(value)
+    }
+}
+
+#[wasm_bindgen]
+impl SignedPost {
+    /// The envelope.
+    #[wasm_bindgen(getter)]
+    pub fn envelope(&self) -> Vec<u8> {
+        self.0.envelope.clone()
+    }
+
+    /// The post id, 33 bytes.
+    #[wasm_bindgen(getter, js_name = postId)]
+    pub fn post_id(&self) -> Vec<u8> {
+        self.0.post_id.clone()
+    }
+
+    /// The post id in hex.
+    #[wasm_bindgen(getter, js_name = postIdText)]
+    pub fn post_id_text(&self) -> String {
+        self.0.post_id_text.clone()
+    }
+
+    /// The JSON body.
+    #[wasm_bindgen(getter)]
+    pub fn body(&self) -> String {
+        self.0.body.clone()
+    }
+}
+
+/// A verified post.
+#[wasm_bindgen]
+pub struct VerifiedPost(crate::VerifiedPost);
+
+#[wasm_bindgen]
+impl VerifiedPost {
+    /// The post id, 33 bytes.
+    #[wasm_bindgen(getter, js_name = postId)]
+    pub fn post_id(&self) -> Vec<u8> {
+        self.0.post_id.clone()
+    }
+
+    /// The post id in hex.
+    #[wasm_bindgen(getter, js_name = postIdText)]
+    pub fn post_id_text(&self) -> String {
+        self.0.post_id_text.clone()
+    }
+
+    /// The creator's account id.
+    #[wasm_bindgen(getter)]
+    pub fn account(&self) -> Vec<u8> {
+        self.0.account.clone()
+    }
+
+    /// The creator's account id in hex.
+    #[wasm_bindgen(getter, js_name = accountText)]
+    pub fn account_text(&self) -> String {
+        self.0.account_text.clone()
+    }
+
+    /// The key id of the signing device key.
+    #[wasm_bindgen(getter, js_name = signerKeyId)]
+    pub fn signer_key_id(&self) -> Vec<u8> {
+        self.0.signer_key_id.clone()
+    }
+
+    /// When the creator's device says it made the post.
+    #[wasm_bindgen(getter, js_name = createdAt)]
+    pub fn created_at(&self) -> f64 {
+        number(self.0.created_at)
+    }
+
+    /// When the hub first received the post.
+    #[wasm_bindgen(getter, js_name = receivedAt)]
+    pub fn received_at(&self) -> f64 {
+        number(self.0.received_at)
+    }
+
+    /// When the hub published the post.
+    #[wasm_bindgen(getter, js_name = publishedAt)]
+    pub fn published_at(&self) -> f64 {
+        number(self.0.published_at)
+    }
+
+    /// The language tag, if any.
+    #[wasm_bindgen(getter)]
+    pub fn language(&self) -> Option<String> {
+        self.0.language.clone()
+    }
+
+    /// Whether the post carries the paid-partnership label.
+    #[wasm_bindgen(getter, js_name = paidPartnership)]
+    pub fn paid_partnership(&self) -> bool {
+        self.0.paid_partnership
+    }
+
+    /// The blocks, in order.
+    #[wasm_bindgen(getter)]
+    pub fn blocks(&self) -> Vec<PostBlock> {
+        self.0.blocks.iter().cloned().map(PostBlock).collect()
+    }
+}
+
+/// One block of a verified post.
+#[wasm_bindgen]
+pub struct PostBlock(crate::PostBlock);
+
+#[wasm_bindgen]
+impl PostBlock {
+    /// `"text"`, `"image"` or `"unsupported"`.
+    #[wasm_bindgen(getter)]
+    pub fn kind(&self) -> String {
+        match self.0.kind {
+            BlockKind::Text => "text",
+            BlockKind::Image => "image",
+            BlockKind::Unsupported => "unsupported",
+        }
+        .to_owned()
+    }
+
+    /// The block type code.
+    #[wasm_bindgen(getter, js_name = typeCode)]
+    pub fn type_code(&self) -> u16 {
+        self.0.type_code
+    }
+
+    /// The text of a text block.
+    #[wasm_bindgen(getter)]
+    pub fn text(&self) -> Option<String> {
+        self.0.text.clone()
+    }
+
+    /// The content id of an image's original.
+    #[wasm_bindgen(getter, js_name = imageOriginal)]
+    pub fn image_original(&self) -> Option<String> {
+        self.0.image_original.clone()
+    }
+
+    /// The aspect ratio code of an image.
+    #[wasm_bindgen(getter, js_name = aspectRatio)]
+    pub fn aspect_ratio(&self) -> Option<u8> {
+        self.0.aspect_ratio
+    }
+
+    /// The alt text of an image.
+    #[wasm_bindgen(getter, js_name = altText)]
+    pub fn alt_text(&self) -> Option<String> {
+        self.0.alt_text.clone()
+    }
+}

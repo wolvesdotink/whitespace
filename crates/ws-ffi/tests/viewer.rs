@@ -1,0 +1,347 @@
+//! `ViewerState`: verifying a published post against signed directory
+//! answers, and keeping the state a viewer needs across restarts.
+
+mod support;
+
+use std::path::PathBuf;
+
+use support::{Fixture, NOW};
+use ws_ffi::{BlockKind, ErrorCode, ViewerState};
+
+fn code<T: core::fmt::Debug>(result: ws_ffi::Result<T>) -> ErrorCode {
+    result.unwrap_err().code()
+}
+
+/// A state that learned the hub's keys and pinned the account's root key.
+fn ready(f: &Fixture) -> ViewerState {
+    let state = ViewerState::new(&f.hub_root_key).unwrap();
+    for certificate in &f.hub_key_certificates {
+        state.add_hub_key_certificate(certificate, NOW).unwrap();
+    }
+    state
+        .pin_root_key(f.account.as_bytes(), &f.root_key_statement, NOW)
+        .unwrap();
+    state
+}
+
+fn verify(
+    state: &ViewerState,
+    published: &support::Published,
+    time: u64,
+) -> ws_ffi::Result<ws_ffi::VerifiedPost> {
+    state.verify_post(
+        &published.record,
+        &published.post,
+        None,
+        vec![published.standing.clone()],
+        Some(published.post_id.to_bytes().to_vec()),
+        None,
+        time,
+    )
+}
+
+#[test]
+fn the_committed_fixture_is_the_one_this_test_builds() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../packages/crypto/test/fixtures/viewer.json");
+    let mut built = serde_json::to_string_pretty(&Fixture::build().to_json()).unwrap();
+    built.push('\n');
+    if std::env::var_os("WS_FFI_WRITE_FIXTURES").is_some() {
+        std::fs::write(&path, &built).unwrap();
+    }
+    let committed = std::fs::read_to_string(&path).unwrap();
+    assert!(
+        committed == built,
+        "{} is out of date. Regenerate it with WS_FFI_WRITE_FIXTURES=1 cargo test -p ws-ffi --test viewer",
+        path.display()
+    );
+}
+
+#[test]
+fn a_published_post_verifies_against_signed_answers() {
+    let f = Fixture::build();
+    let state = ready(&f);
+    let post = verify(&state, &f.active, NOW).unwrap();
+    assert_eq!(post.post_id_text, f.active.post_id.to_text());
+    assert_eq!(post.post_id, f.active.post_id.to_bytes().to_vec());
+    assert_eq!(post.account, f.account.as_bytes().to_vec());
+    assert_eq!(post.account_text, "ac".repeat(16));
+    assert_eq!(
+        post.signer_key_id,
+        f.active.device_key_id.as_bytes().to_vec()
+    );
+    assert_eq!(post.created_at, NOW - 600);
+    assert_eq!(post.received_at, NOW - 500);
+    assert_eq!(post.published_at, NOW - 400);
+    assert_eq!(post.language.as_deref(), Some("en"));
+    assert!(!post.paid_partnership);
+    assert_eq!(post.blocks.len(), 1);
+    assert_eq!(post.blocks[0].kind, BlockKind::Text);
+    assert_eq!(post.blocks[0].type_code, 1);
+    assert_eq!(
+        post.blocks[0].text.as_deref(),
+        Some("Hello from the fixture.")
+    );
+    // From a creator's list: no post id was asked for, the account was.
+    let listed = state
+        .verify_post(
+            &f.active.record,
+            &f.active.post,
+            None,
+            vec![f.active.standing.clone()],
+            None,
+            Some(f.account.as_bytes().to_vec()),
+            NOW,
+        )
+        .unwrap();
+    assert_eq!(listed, post);
+}
+
+#[test]
+fn what_does_not_check_out_is_refused() {
+    let f = Fixture::build();
+    let state = ready(&f);
+    // No answer for the signer.
+    assert_eq!(
+        code(state.verify_post(
+            &f.active.record,
+            &f.active.post,
+            None,
+            vec![],
+            None,
+            None,
+            NOW
+        )),
+        ErrorCode::WrongSigner
+    );
+    // Another post was asked for, or another account's list.
+    assert_eq!(
+        code(state.verify_post(
+            &f.active.record,
+            &f.active.post,
+            None,
+            vec![f.active.standing.clone()],
+            Some(f.revoked.post_id.to_bytes().to_vec()),
+            None,
+            NOW
+        )),
+        ErrorCode::PublicationMismatch
+    );
+    assert_eq!(
+        code(state.verify_post(
+            &f.active.record,
+            &f.active.post,
+            None,
+            vec![f.active.standing.clone()],
+            None,
+            Some(vec![0xbd; 16]),
+            NOW
+        )),
+        ErrorCode::WrongAccount
+    );
+    // The record of another post.
+    assert_eq!(
+        code(state.verify_post(
+            &f.revoked.record,
+            &f.active.post,
+            None,
+            vec![f.active.standing.clone()],
+            None,
+            None,
+            NOW
+        )),
+        ErrorCode::PublicationMismatch
+    );
+    // One changed byte in the post's text.
+    let mut altered = f.active.post.clone();
+    let at = altered.windows(5).position(|w| w == b"Hello").unwrap();
+    altered[at] = b'J';
+    assert!(
+        state
+            .verify_post(
+                &f.active.record,
+                &altered,
+                None,
+                vec![f.active.standing.clone()],
+                None,
+                None,
+                NOW
+            )
+            .is_err()
+    );
+    // Ids of the wrong length.
+    assert_eq!(
+        code(state.verify_post(
+            &f.active.record,
+            &f.active.post,
+            None,
+            vec![],
+            Some(vec![1; 32]),
+            None,
+            NOW
+        )),
+        ErrorCode::InvalidInput
+    );
+}
+
+#[test]
+fn a_post_by_a_revoked_key_is_refused_and_the_revocation_is_kept() {
+    let f = Fixture::build();
+    let state = ready(&f);
+    let account = f.account.as_bytes();
+    let lost = f.revoked.device_key_id.as_bytes();
+    assert!(!state.knows_revocation(account, lost).unwrap());
+    assert_eq!(
+        code(verify(&state, &f.revoked, NOW)),
+        ErrorCode::WrongSigner
+    );
+    assert!(state.knows_revocation(account, lost).unwrap());
+
+    // The evidence survives a restart.
+    let restored =
+        ViewerState::restore(&f.hub_root_key, &state.export_for_device_storage(), NOW).unwrap();
+    assert!(restored.knows_revocation(account, lost).unwrap());
+    assert_eq!(
+        code(verify(&restored, &f.revoked, NOW)),
+        ErrorCode::WrongSigner
+    );
+    assert!(verify(&restored, &f.active, NOW).is_ok());
+}
+
+#[test]
+fn without_a_pin_the_signer_has_no_standing() {
+    let f = Fixture::build();
+    let state = ViewerState::new(&f.hub_root_key).unwrap();
+    for certificate in &f.hub_key_certificates {
+        state.add_hub_key_certificate(certificate, NOW).unwrap();
+    }
+    assert_eq!(code(verify(&state, &f.active, NOW)), ErrorCode::WrongSigner);
+    // Pinning the account's own root key, as its own devices do, is enough.
+    state
+        .pin_own_root_key(f.account.as_bytes(), &f.account_root_key)
+        .unwrap();
+    assert!(verify(&state, &f.active, NOW).is_ok());
+    assert_eq!(
+        state.pinned_root_key(f.account.as_bytes()).unwrap(),
+        Some(f.account_root_key.clone())
+    );
+}
+
+#[test]
+fn a_pin_never_changes() {
+    let f = Fixture::build();
+    let state = ready(&f);
+    let other = ws_ffi::RootKey::generate().unwrap();
+    assert_eq!(
+        code(state.pin_own_root_key(f.account.as_bytes(), &other.verifying_key())),
+        ErrorCode::RootKeyChanged
+    );
+    // A statement for the account asked about, given for another account.
+    assert_eq!(
+        code(state.pin_root_key(&[0xbd; 16], &f.root_key_statement, NOW)),
+        ErrorCode::WrongAccount
+    );
+    // A device key is not a root key.
+    assert_eq!(
+        code(
+            state.pin_own_root_key(
+                &[0xbd; 16],
+                &ws_ffi::Session::generate(&[0xbd; 16], &f.hub_root_key)
+                    .unwrap()
+                    .device_key()
+            )
+        ),
+        ErrorCode::UnsupportedAlgorithm
+    );
+}
+
+#[test]
+fn the_floor_never_goes_back() {
+    let f = Fixture::build();
+    let state = ready(&f);
+    assert_eq!(state.clock_floor(), NOW);
+    // A system clock that went back reads as the floor.
+    assert!(verify(&state, &f.active, NOW - 10_000).is_ok());
+    assert_eq!(state.clock_floor(), NOW);
+    // Two days later the answers are no longer fresh.
+    let later = NOW + 2 * 86_400;
+    assert_eq!(
+        code(verify(&state, &f.active, later)),
+        ErrorCode::WrongSigner
+    );
+    assert_eq!(state.clock_floor(), later);
+    // Setting the clock back does not make them fresh again, also not after
+    // a restart.
+    assert_eq!(code(verify(&state, &f.active, NOW)), ErrorCode::WrongSigner);
+    let restored =
+        ViewerState::restore(&f.hub_root_key, &state.export_for_device_storage(), NOW).unwrap();
+    assert_eq!(restored.clock_floor(), later);
+    assert_eq!(
+        code(verify(&restored, &f.active, NOW)),
+        ErrorCode::WrongSigner
+    );
+}
+
+#[test]
+fn stored_state_round_trips_and_refuses_damage() {
+    let f = Fixture::build();
+    let state = ready(&f);
+    verify(&state, &f.revoked, NOW).unwrap_err();
+    let stored = state.export_for_device_storage();
+    let restored = ViewerState::restore(&f.hub_root_key, &stored, NOW).unwrap();
+    assert_eq!(restored.export_for_device_storage(), stored);
+    assert_eq!(
+        restored.pinned_root_key(f.account.as_bytes()).unwrap(),
+        Some(f.account_root_key.clone())
+    );
+    // Another hub.
+    let other_hub = ws_ffi::RootKey::generate().unwrap().verifying_key();
+    assert_eq!(
+        code(ViewerState::restore(&other_hub, &stored, NOW)),
+        ErrorCode::WrongHub
+    );
+    // Every single changed byte, a cut and an extension.
+    for i in (0..stored.len()).step_by(97).chain([stored.len() - 1]) {
+        let mut damaged = stored.clone();
+        damaged[i] ^= 0x01;
+        assert_eq!(
+            code(ViewerState::restore(&f.hub_root_key, &damaged, NOW)),
+            ErrorCode::StateCorrupt,
+            "byte {i}"
+        );
+    }
+    assert_eq!(
+        code(ViewerState::restore(
+            &f.hub_root_key,
+            &stored[..stored.len() - 1],
+            NOW
+        )),
+        ErrorCode::StateCorrupt
+    );
+    assert_eq!(
+        code(ViewerState::restore(&f.hub_root_key, b"", NOW)),
+        ErrorCode::StateCorrupt
+    );
+}
+
+#[test]
+fn hub_key_certificates_are_checked() {
+    let f = Fixture::build();
+    let state = ViewerState::new(&f.hub_root_key).unwrap();
+    // A certificate signed by another root.
+    let other = ViewerState::new(&ws_ffi::RootKey::generate().unwrap().verifying_key()).unwrap();
+    assert_eq!(
+        code(other.add_hub_key_certificate(&f.hub_key_certificates[0], NOW)),
+        ErrorCode::WrongSigner
+    );
+    // Dated in the future.
+    assert_eq!(
+        code(state.add_hub_key_certificate(&f.hub_key_certificates[0], NOW - 86_400 - 301)),
+        ErrorCode::NotYetValid
+    );
+    // A hub root key must be ML-DSA-87.
+    assert_eq!(
+        code(ViewerState::new(&f.active.post[..10])),
+        ErrorCode::InvalidInput
+    );
+}

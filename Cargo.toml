@@ -29,6 +29,9 @@ getrandom = "0.4.4"
 # Display names and bios: Unicode properties for the character rules. Already
 # in the tree through url and idna, so it adds no crate.
 icu_properties = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
+# The WebAssembly adapter of ws-ffi. Already in the tree through
+# getrandom's wasm_js backend.
+js-sys = "0.3.107"
 libcrux-ml-dsa = { version = "0.0.13", default-features = false, features = ["mldsa65", "mldsa87"] }
 libcrux-ml-kem = { version = "0.0.13", default-features = false, features = ["mlkem768", "mlkem1024"] }
 # OpenMLS and its libcrux provider are release candidates, so they are pinned
@@ -70,6 +73,8 @@ unicode-segmentation = "1.14.0"
 utoipa = "6.0.0"
 utoipa-axum = "0.3.0"
 uuid = { version = "1.29.3", features = ["serde", "v7"] }
+# Exact: the wasm-bindgen CLI that builds packages/crypto must match it.
+wasm-bindgen = "=0.2.130"
 ws-app = { path = "crates/ws-app" }
 ws-core = { path = "crates/ws-core" }
 ws-crypto = { path = "crates/ws-crypto" }

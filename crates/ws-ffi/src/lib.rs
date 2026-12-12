@@ -1,0 +1,193 @@
+//! The client core of Whitespace: everything a device computes to hold an
+//! account and talk to the hub, behind one small interface that binding
+//! generators can wrap.
+//!
+//! The interface has three handles and a few plain functions:
+//!
+//! - [`RootKey`]: the account root key. Reserves and creates accounts,
+//!   certifies and revokes device keys.
+//! - [`Session`]: one device key, fixed to one account and one hub. Signs
+//!   API requests, posts and its own sign-out.
+//! - [`ViewerState`]: what a viewer keeps across restarts to verify what
+//!   the hub serves: hub keys, root key pins, revocation evidence and a
+//!   time floor.
+//! - [`content_id`], [`content_id_text`] and [`post_id_text`].
+//!
+//! Every input is a byte slice, a string or an integer, and every output
+//! is bytes, a string, an integer or one of the plain records of this
+//! module. Errors are a [`ClientError`] that carries one [`ErrorCode`] out
+//! of a closed set and nothing else. There is no async code, no I/O and no
+//! global state: the caller passes the time and stores the bytes. The only
+//! outside resource is the platform's secure random source, which
+//! `ws-crypto` reads (on WebAssembly through Web Crypto, see the
+//! `ws-crypto` docs).
+//!
+//! # Secret keys
+//!
+//! A private key never leaves its handle except through an
+//! `export_for_device_storage` method, which returns it in a stored form
+//! with a kind tag (see `stored.rs`), so a root key cannot be loaded as a
+//! session or the reverse. Handles print only public data through `Debug`,
+//! and no error carries an argument. Keys are wiped from this crate's
+//! memory when their handle is dropped; copies the platform makes outside
+//! this crate are not. The package README of `packages/crypto` says what
+//! each platform can and cannot protect.
+//!
+//! # Times
+//!
+//! Signing takes the device's clock: `device_time`, `issued_at`,
+//! `signed_at` and `created_at` are seconds since the Unix epoch. The hub
+//! accepts them within 300 seconds of its own clock. Verification takes
+//! the raw system time, and [`ViewerState`] turns it into a reading of its
+//! own directory time floor, which never goes back.
+//!
+//! # Bindings
+//!
+//! On `wasm32-unknown-unknown` the module `wasm` adds a `wasm-bindgen`
+//! adapter, which `packages/crypto` builds and wraps in TypeScript. The
+//! native bindings for iOS and Android are meant to wrap the same items:
+//! the handles take `&self` and lock inside, the records own their fields,
+//! and the error is one flat enum, which is what UniFFI asks for.
+
+mod encoding;
+mod error;
+mod root;
+mod session;
+mod stored;
+mod viewer;
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+mod wasm;
+
+pub use error::{ClientError, ErrorCode, Result};
+pub use root::RootKey;
+pub use session::Session;
+pub use viewer::ViewerState;
+
+use ws_crypto::VerifyingKey;
+use ws_protocol::ContentId;
+
+/// A signed statement for an unsigned route: the envelope, and the JSON
+/// body that carries it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignedStatement {
+    /// The envelope bytes.
+    pub envelope: Vec<u8>,
+    /// The JSON body of the route.
+    pub body: String,
+}
+
+/// A signed post: the envelope, its post id and the JSON body of
+/// `PUT /posts/{post_id}`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignedPost {
+    /// The envelope bytes.
+    pub envelope: Vec<u8>,
+    /// The post id: the content id of the envelope, 33 bytes.
+    pub post_id: Vec<u8>,
+    /// The post id as the hub's paths write it: 66 lowercase hex digits.
+    pub post_id_text: String,
+    /// The JSON body: `{"post":"<base64url>"}`.
+    pub body: String,
+}
+
+/// What a block of a verified post is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum BlockKind {
+    /// Plain text.
+    Text,
+    /// One original of the post's media manifest.
+    Image,
+    /// A block this version cannot show. The app draws a neutral fallback
+    /// card.
+    Unsupported,
+}
+
+/// One block of a verified post. Which fields are set depends on `kind`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PostBlock {
+    /// What the block is.
+    pub kind: BlockKind,
+    /// The block type code of posts section 7.
+    pub type_code: u16,
+    /// The text of a text block.
+    pub text: Option<String>,
+    /// The content id of an image block's original, 66 hex digits.
+    pub image_original: Option<String>,
+    /// The aspect ratio code of an image block (posts section 7.3).
+    pub aspect_ratio: Option<u8>,
+    /// The alt text of an image block, if it has one.
+    pub alt_text: Option<String>,
+}
+
+/// A post that passed every check of posts section 11, with what a viewer
+/// shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifiedPost {
+    /// The post id, 33 bytes.
+    pub post_id: Vec<u8>,
+    /// The post id, 66 lowercase hex digits.
+    pub post_id_text: String,
+    /// The creator's account id, 16 bytes.
+    pub account: Vec<u8>,
+    /// The creator's account id, 32 lowercase hex digits.
+    pub account_text: String,
+    /// The key id of the device key that signed the post.
+    pub signer_key_id: Vec<u8>,
+    /// When the creator's device says it made the post.
+    pub created_at: u64,
+    /// When the hub first received the post, from the signed record.
+    pub received_at: u64,
+    /// When the hub published the post, from the signed record.
+    pub published_at: u64,
+    /// The language of the text, a lowercase BCP 47 tag.
+    pub language: Option<String>,
+    /// Whether the post carries the paid-partnership label.
+    pub paid_partnership: bool,
+    /// The blocks, in order.
+    pub blocks: Vec<PostBlock>,
+}
+
+/// The content id of `data` (storage section 6.4): a hash algorithm byte
+/// and the BLAKE3 hash, 33 bytes.
+pub fn content_id(data: &[u8]) -> Vec<u8> {
+    ContentId::of(data).to_bytes().to_vec()
+}
+
+/// The content id of `data` as text: 66 lowercase hex digits.
+pub fn content_id_text(data: &[u8]) -> String {
+    ContentId::of(data).to_text()
+}
+
+/// The post id of a post envelope, as the hub's paths write it: 66
+/// lowercase hex digits. The envelope is not verified: only its layout and
+/// structure type are checked.
+///
+/// # Errors
+///
+/// The envelope layout errors, and
+/// [`WrongStructureType`](ErrorCode::WrongStructureType) for an envelope
+/// that does not hold a post.
+pub fn post_id_text(envelope: &[u8]) -> Result<String> {
+    Ok(session::post_id_of(envelope)?.to_text())
+}
+
+/// The audience of the hub whose root key is `hub_root_key`: its key id,
+/// 32 bytes, as the hub's `WS_API_AUDIENCE` names it in hex.
+///
+/// # Errors
+///
+/// [`InvalidInput`](ErrorCode::InvalidInput) or
+/// [`UnsupportedAlgorithm`](ErrorCode::UnsupportedAlgorithm) for a key that
+/// is not an ML-DSA-87 verifying key.
+pub fn hub_audience(hub_root_key: &[u8]) -> Result<Vec<u8>> {
+    Ok(encoding::hub_audience(hub_root_key)?.as_bytes().to_vec())
+}
+
+/// A device key as the identity protocol takes it: an encoded ML-DSA-65
+/// verifying key.
+fn identity_device_key(bytes: &[u8]) -> Result<VerifyingKey> {
+    encoding::verifying_key(bytes, ws_protocol::identity::DEVICE_KEY_ALGORITHM)
+}
+
+#[cfg(test)]
+mod tests;
