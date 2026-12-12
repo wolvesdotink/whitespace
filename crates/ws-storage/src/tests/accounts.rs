@@ -335,3 +335,66 @@ async fn a_lease_that_waits_for_the_removal_records_a_new_hold(pool: PgPool) {
         .unwrap();
     assert_eq!(usage.stored_bytes, 100);
 }
+
+/// A full account whose reservation waits for the account lock while the
+/// grant stops being valid: the provider clock passes the deadline, or
+/// the signer's cutoff, between the envelope check and the locked reading.
+/// The reservation refuses the grant as invalid, not as over the quota,
+/// and stores the reading it refused on (section 10.3 step 4).
+/// The signer may sign grants until `cutoff`.
+async fn validity_before_quota(pool: PgPool, cutoff: u64, later: u64, expected: ReserveOutcome) {
+    let f = Hooked::new(pool).await;
+    let limits = AccountLimits {
+        max_uploads: None,
+        max_bytes: Some(15),
+    };
+    let store = f.provider.state().clone();
+    // The account is full: a reservation of 10 bytes under a limit of 15.
+    assert_eq!(
+        store
+            .reserve(&reservation(1, limits), &|_| true, &f.clock)
+            .await
+            .unwrap(),
+        ReserveOutcome::Reserved
+    );
+    let locked = Pause::install(&f.hooks, HookPoint::AccountLocked, 1);
+    let (s, clock) = (store.clone(), f.clock.clone());
+    let second = tokio::spawn(async move {
+        let eligible = move |now: ws_protocol::UnixTime| now < t(cutoff);
+        s.reserve(&reservation(2, limits), &eligible, &clock)
+            .await
+            .unwrap()
+    });
+    locked.reached(1).await;
+    f.clock.set(t(later));
+    locked.release(1);
+    let outcome = tokio::time::timeout(WAIT_LIMIT, join(second))
+        .await
+        .expect("the reservation ended");
+    assert_eq!(outcome, expected);
+    assert_eq!(f.stored_clock().await, later);
+    assert_eq!(
+        f.sql_count("SELECT count(*) FROM storage.grant_records")
+            .await,
+        1
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_signer_cutoff_passed_under_the_lock_is_refused_before_the_quota(pool: PgPool) {
+    validity_before_quota(pool, T0 + 50, T0 + 100, ReserveOutcome::KeyRetired).await;
+}
+
+/// The signer check comes first, so this test keeps the signer eligible
+/// past the deadline.
+#[sqlx::test(migrations = false)]
+async fn a_deadline_passed_under_the_lock_is_refused_before_the_quota(pool: PgPool) {
+    let deadline = crate::rules::completion_deadline(t(T0 + GRANT_LIFETIME)).as_secs();
+    validity_before_quota(
+        pool,
+        T0 + 10 * GRANT_LIFETIME,
+        deadline,
+        ReserveOutcome::Expired,
+    )
+    .await;
+}

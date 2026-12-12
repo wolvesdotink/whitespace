@@ -2,15 +2,22 @@
 //!
 //! # Transactions and locks
 //!
-//! Every transaction starts with `SET TRANSACTION ISOLATION LEVEL READ
-//! COMMITTED` and `SET LOCAL synchronous_commit TO on`, whatever the
-//! server or pool defaults are. Read committed is the level the lock rule
-//! of section 10.3 needs: each statement sees what other transactions
-//! committed before it started, so a statement that runs after a lock was
-//! granted sees every change the previous holder of the lock made,
-//! including its provider clock reading. Synchronous commit makes each
-//! step durable before it returns, as section 10.3 requires before the
-//! next step.
+//! Every transaction but a usage read starts with `SET TRANSACTION
+//! ISOLATION LEVEL READ COMMITTED` and `SET LOCAL synchronous_commit TO
+//! on`, whatever the server or pool defaults are. Read committed is the
+//! level the lock rule of section 10.3 needs: each statement sees what
+//! other transactions committed before it started, so a statement that
+//! runs after a lock was granted sees every change the previous holder of
+//! the lock made, including its provider clock reading. Synchronous commit
+//! makes each step durable before it returns, as section 10.3 requires
+//! before the next step.
+//!
+//! A usage read ([`StateStore::account_usage`],
+//! [`StateStore::upload_usage`]) starts with `SET TRANSACTION ISOLATION
+//! LEVEL REPEATABLE READ` instead, so that its clock reading and its count
+//! come from one snapshot. It changes nothing. Every transaction, usage
+//! reads included, takes the ownership fence first: the owner row of a
+//! claimed store or the shared-mode lock of a shared one, see below.
 //!
 //! The locks:
 //!
@@ -38,7 +45,10 @@
 //!   of the staged generation: both steps change it in the same
 //!   transaction as the attach or the listing, and change nothing once
 //!   it is false. So two sequences that handle the same pending record
-//!   decide its generation once.
+//!   decide its generation once. The reservation inserts the record of
+//!   its grant id in its last statement, after the clock row; the insert
+//!   of a new row waits only for an insert of the same grant id, and every
+//!   such insert holds the grant id lock, so it waits for nothing.
 //!
 //! - The account lock is a transaction-scoped advisory lock keyed by the
 //!   account, see [`lock_account`]. The three steps that admit bytes for
@@ -52,7 +62,8 @@
 //!   waits for no other lock but the grant record row it names and the
 //!   clock row.
 //!
-//! - The owner row and the shared-mode lock. A store that holds a claim
+//! - The owner row and the shared-mode lock, together the ownership
+//!   fence. A store that holds a claim
 //!   (see [`PgStateStore::claim`]) locks the row of `provider_owner` in
 //!   share mode in the first statement of every transaction, before any
 //!   lock below. A store in shared mode takes the shared-mode lock, a
@@ -991,24 +1002,16 @@ impl StateStore for PgStateStore {
         lock_grant(&mut tx, reservation.grant_id).await?;
         let grant_id = reservation.grant_id.as_bytes().to_vec();
         // A record that exists refuses the grant before any clock reading,
-        // section 10.3 step 4.
-        let inserted: Option<bool> = sqlx::query_scalar(
-            "INSERT INTO storage.grant_records \
-             (grant_id, state, grant_expires_at, upload_id, generation, account, upload_size, \
-              upload_content_id) \
-             VALUES ($1, 'reserved', $2, $3, $4, $5, $6, $7) \
-             ON CONFLICT (grant_id) DO NOTHING RETURNING true",
+        // section 10.3 step 4. Every step that creates a record of this
+        // grant id holds the grant id lock, so none appears before this
+        // step commits.
+        let exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM storage.grant_records WHERE grant_id = $1)",
         )
         .bind(&grant_id)
-        .bind(encode_time(reservation.grant_expires_at))
-        .bind(reservation.upload_id.as_bytes().to_vec())
-        .bind(reservation.generation.as_bytes().to_vec())
-        .bind(reservation.account.as_bytes().to_vec())
-        .bind(encode_size(reservation.size)?)
-        .bind(reservation.content_id.to_bytes().to_vec())
-        .fetch_optional(&mut *tx)
+        .fetch_one(&mut *tx)
         .await?;
-        if inserted.is_none() {
+        if exists {
             tx.commit().await?;
             return Ok(ReserveOutcome::InUse);
         }
@@ -1019,9 +1022,24 @@ impl StateStore for PgStateStore {
             hook!(self.hooks, AccountLocked);
         }
         hook!(self.hooks, ReserveLocked);
-        // One reading, under the clock row lock, for the quota and for the
-        // grant's checks (rule 2 of the module docs).
+        // One reading, under the clock row lock, for the grant's checks
+        // and for the quota (rule 2 of the module docs).
         let clock = read_clock(&mut tx, system).await?;
+        // The grant's checks come first, section 10.3 step 4: a grant that
+        // is no longer valid at the reading is refused as such, whatever
+        // the account uses. The refusal keeps the clock reading it acted
+        // on.
+        let refusal = if !signer_eligible(clock) {
+            Some(ReserveOutcome::KeyRetired)
+        } else if !rules::before_deadline(reservation.grant_expires_at, clock) {
+            Some(ReserveOutcome::Expired)
+        } else {
+            None
+        };
+        if let Some(refusal) = refusal {
+            tx.commit().await?;
+            return Ok(refusal);
+        }
         if reservation.limits.any() {
             // An upload of an object that a live hold of the account with
             // the same size charges already adds no bytes: the hold
@@ -1045,22 +1063,25 @@ impl StateStore for PgStateStore {
                 return Ok(ReserveOutcome::Limited);
             }
         }
-        let refusal = if !signer_eligible(clock) {
-            Some(ReserveOutcome::KeyRetired)
-        } else if !rules::before_deadline(reservation.grant_expires_at, clock) {
-            Some(ReserveOutcome::Expired)
-        } else {
-            None
-        };
-        if let Some(refusal) = refusal {
-            // Keep the clock reading the refusal acted on, drop the record.
-            sqlx::query("DELETE FROM storage.grant_records WHERE grant_id = $1")
-                .bind(&grant_id)
-                .execute(&mut *tx)
-                .await?;
-            tx.commit().await?;
-            return Ok(refusal);
-        }
+        // The record goes in last, after the admission. The insert of a
+        // new row waits only for another insert of the same grant id, and
+        // every such insert holds the grant id lock that this step holds,
+        // so it waits for nothing while this step holds the clock row.
+        sqlx::query(
+            "INSERT INTO storage.grant_records \
+             (grant_id, state, grant_expires_at, upload_id, generation, account, upload_size, \
+              upload_content_id) \
+             VALUES ($1, 'reserved', $2, $3, $4, $5, $6, $7)",
+        )
+        .bind(&grant_id)
+        .bind(encode_time(reservation.grant_expires_at))
+        .bind(reservation.upload_id.as_bytes().to_vec())
+        .bind(reservation.generation.as_bytes().to_vec())
+        .bind(reservation.account.as_bytes().to_vec())
+        .bind(encode_size(reservation.size)?)
+        .bind(reservation.content_id.to_bytes().to_vec())
+        .execute(&mut *tx)
+        .await?;
         tx.commit().await?;
         Ok(ReserveOutcome::Reserved)
     }
