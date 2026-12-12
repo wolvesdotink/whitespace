@@ -100,9 +100,12 @@
 //! which every other module locks an account before it writes and asks
 //! whether it was deleted before it serves.
 //!
-//! The export streams one bundle in JSON Lines with a section from every
-//! module, through [`ws_core::write_bundle`]. The crate README describes
-//! the format, the limits and the snapshot rule.
+//! The export writes one bundle in JSON Lines with a section from every
+//! module, through [`ws_core::write_bundle`], and seals it for the
+//! requesting device as section 10.9 of the identity protocol says: an
+//! export header signed through the app's [`ws_core::ExportHeaderSigner`],
+//! then sealed chunks. The crate README describes the bundle format, the
+//! limits and the snapshot rule.
 //!
 //! # Concurrency
 //!

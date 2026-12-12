@@ -40,24 +40,38 @@
 //!
 //! # Account deletion
 //!
-//! [`delete_account`] takes, in this order: the account row `FOR UPDATE`,
-//! every device key row of the account `FOR UPDATE` in key id order, and
-//! the clock row. Who else takes these locks, and in which order:
+//! [`delete_account`] first reads the root key and peeks at the hub clock
+//! without any lock, and verifies the deletion. A deletion that does not
+//! verify takes no lock, so it neither waits behind an export nor queues
+//! ahead of a valid deletion. A verified deletion that expired stores the
+//! peeked reading with [`hub_clock_at_least`] and ends. Otherwise it takes,
+//! in this order: the account row `FOR UPDATE`, where it confirms the root
+//! key it verified with, every device key row of the account `FOR UPDATE`
+//! in key id order, the clock row, and last its row of `account_ids`,
+//! which it updates. Who else takes these locks, and in which order:
 //!
-//! | Transaction | Account row | Device key rows | Clock row |
-//! |---|---|---|---|
-//! | [`create_account`] | inserts it | inserts one | last |
-//! | [`add_device`] | `FOR SHARE` first | inserts one, or one `FOR NO KEY UPDATE` | last |
-//! | [`accept_request`], [`record_revocation`] | | one `FOR NO KEY UPDATE` | last |
-//! | [`lock_key_standing`], for another module | | one `FOR SHARE` | the caller's, last |
-//! | [`lock_standing`], for another module | `FOR SHARE`, in id order, before any lock of the caller | | the caller's, last |
-//! | [`lock_for_export`] | `FOR SHARE` | | |
+//! | Transaction | Export slot | Account row | Device key rows | Clock row | `account_ids` row |
+//! |---|---|---|---|---|---|
+//! | [`create_account`] | | inserts it | inserts one | last | |
+//! | [`add_device`] | | `FOR SHARE` first | inserts one, or one `FOR NO KEY UPDATE` | last | |
+//! | [`accept_request`], [`record_revocation`] | | | one `FOR NO KEY UPDATE` | last | |
+//! | [`lock_key_standing`], for another module | | | one `FOR SHARE` | the caller's, last | |
+//! | [`lock_standing`], for another module | | `FOR SHARE`, in id order, before any lock of the caller | | the caller's, last | |
+//! | [`delete_account`] | | `FOR UPDATE` | `FOR UPDATE`, in key id order | yes | updates it, last |
+//! | [`lock_for_export`] | first, an advisory lock | `FOR SHARE` | | | `FOR NO KEY UPDATE NOWAIT`, last |
 //!
 //! Every transaction takes these locks in the order of the columns, so no
 //! two wait for each other in a cycle. Another module takes its own locks
 //! after [`lock_standing`] and before the clock, and never waits for an
 //! account or device key row while it holds one of its own that the
-//! deletion needs: the deletion needs none.
+//! deletion needs: the deletion needs none. An export waits for no lock
+//! after its account row: its `account_ids` lock is `NOWAIT`, and it takes
+//! its time with [`peek_hub_clock`] instead of the clock row.
+//!
+//! The export slots are transaction advisory locks `(EXPORT_SLOT_CLASS,
+//! n)` for `n` below [`MAX_EXPORTS`], tried without waiting. Every process
+//! of the hub shares the database, so the bound holds across processes,
+//! and the lock ends with the export's transaction or connection.
 //!
 //! Why nothing lands after a deletion:
 //!
@@ -74,13 +88,15 @@
 //! - What committed before the deletion, the deletion event's handlers see
 //!   and remove, because they start after the deletion committed.
 //!
-//! The deletion sets `lock_timeout`, so a lock held for long, by an export
-//! in particular, gives `account_busy` instead of a wait without end.
+//! The deletion sets `lock_timeout` (5 seconds by default), so a lock held
+//! for long, by an export in particular, gives `account_busy` instead of a
+//! wait without end. A serialization failure maps to `account_busy` too.
 //!
 //! [`peek_hub_clock`] reads the clock without the row lock, for a caller
 //! that must take a time before it waits for a lock of its own and must
 //! not hold the clock row while it waits. It stores the reading later with
-//! [`hub_clock_at_least`]. This module never peeks.
+//! [`hub_clock_at_least`]. The deletion peeks to verify before it locks,
+//! and the export peeks for the time of its header.
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_protocol::{AccountId, KeyId, UnixTime, identity::VerifiedRequest};

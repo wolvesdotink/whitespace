@@ -10,7 +10,7 @@ The crate docs (`cargo doc -p ws-identity --open`) hold the full rules, the erro
 |---|---|---|
 | `POST /identity/accounts/{account}/deletion` | no, the body holds a deletion signed by the root key | 202 recorded, 200 deleted before, 400, 403, 404, 409, 422 |
 | `GET /identity/accounts/{account}/deletion` | no | 200 deleted, 400, 404 `not_deleted` |
-| `GET /identity/accounts/{account}/export` | yes, by a device key of this account | 200 bundle, 400, 401, 403, 409, 410, 429 |
+| `POST /identity/accounts/{account}/export` | yes, by a device key of this account | 200 sealed export, 400, 401, 403, 409, 410, 429, 503 |
 
 The routes for an account's keys, certificates, revocations and sign-outs answer 410 `account_deleted` for a deleted account. A request signed by a key of a deleted account gets 401 `wrong_signer`, like a key the hub never knew.
 
@@ -22,7 +22,7 @@ The routes for an account's keys, certificates, revocations and sign-outs answer
 
 **A retry.** A deletion for an account the hub already deleted answers 200 with the same `deleted_at`, whoever signed it, because the hub no longer has the root key to check it. The body says whether the cleanup is `complete`.
 
-**What happens.** One transaction locks the account, then its device keys, then reads the hub clock, and:
+**What happens.** The hub first reads the account's root key and the hub clock without locks and verifies the deletion. A deletion that does not verify is refused without taking or waiting for any lock. A deletion that verified but expired stores the clock reading it acted on, so a clock set back cannot accept it later. Then one transaction, under a lock timeout of 5 seconds, locks the account, confirms that the root key is still the one it verified with, locks the device keys, reads the hub clock, and:
 
 1. records the account in `deleted_accounts` with the clock reading;
 2. copies the key ids into `retired_keys`, without the account;
@@ -46,13 +46,20 @@ Post ids are not kept, deleted ones included: a publication needs an accepted re
 
 ## The account export
 
-**Who and how often.** The account itself, with a request signed by any of its device keys for its own account id. One export per account runs at a time (409 `export_in_progress`), and the hub runs at most four at once (429 `export_busy`). There is no other limit: each export costs a signed request and runs with bounded memory.
+**Who and how often.** The account itself, with a request signed by any of its device keys for its own account id. One export per account runs at a time (409 `export_in_progress`), and the hub runs at most four at once in all its processes (429 `export_busy`). The four slots are Postgres advisory locks of class `0x69646578`, and the account's own lock is a `FOR NO KEY UPDATE NOWAIT` lock on its row of `identity.account_ids`, so neither can collide with another account. When every slot is taken, the slots decide first: a second export of the same account then also gets 429. There is no daily limit: each export costs a signed request and runs with bounded memory.
 
-**Delivery.** The answer to the request is the bundle, streamed as JSON Lines (`application/x-ndjson`), with `Cache-Control: no-store`. It is never stored on the hub. An export may run for 15 minutes; one that takes longer ends without its end line.
+**Delivery.** The hub encrypts the bundle for the requesting device and binds it to the signed export request. The request body names a fresh ML-KEM-1024 encapsulation key, `{"recipient_key": "<base64url>"}`. The answer is a sealed export (`application/vnd.whitespace.sealed-export`, `Cache-Control: no-store`), laid out in section 10.9 of the identity protocol: an export header signed by the hub directory key, the certificate of that key by the hub root key, and the bundle in chunks of at most 32 KiB sealed with XChaCha20-Poly1305. The device verifies and decrypts it with `open_sealed_export` of `ws-protocol`, then checks the bundle with `check_bundle` of `ws-core`. It is never stored on the hub. Without a configured directory key (`WS_HUB_ROOT_KEY`, `WS_HUB_DIRECTORY_KEY_SEED`, `WS_HUB_DIRECTORY_KEY_CERTIFICATE` in `ws-api`), the route answers 503 `export_unavailable`.
 
-**Snapshot.** The bundle shows the hub's records as they were when the export started: one `REPEATABLE READ` transaction reads every section. A change made during the export is not in the bundle. A deletion of the account waits while an export runs and gives 409 `account_busy` after 5 seconds; sign a new deletion and send it when the export ended.
+**Deadline and ending.** An export may take 15 minutes from the moment the route accepted the request: that covers taking the locks and writing the whole bundle. The stream ends with the chunk marked last only when the bundle is complete. When a module fails, the deadline passes or the reader goes away, the hub ends the stream without that chunk, cancels the running query and releases its slot and locks. A device that sees the stream end early knows the export is incomplete.
 
-**Memory and locks.** Each module reads its rows in pages of at most 100, and the lines pass through a channel of 64 lines, so a slow reader slows the export down instead of filling memory. The export holds a shared lock on the account row, which only a deletion waits for, and takes no other row locks. Plain reads in Postgres wait for no writer.
+**Snapshot.** The bundle shows the hub's records as they were when the export started: one `REPEATABLE READ`, read-only transaction reads every section. A change made during the export is not in the bundle. When a row the export locks changed after its snapshot, the hub rolls back and looks again on a new snapshot: a committed deletion answers 410 `account_deleted`, and any other change makes it try again, three tries in all, then 429 `export_busy`. A deletion of the account waits while an export runs and gives 409 `account_busy` after its lock timeout of 5 seconds; sign a new deletion and send it when the export ended. An export holds the account for at most its deadline.
+
+**Memory and locks.** Each module reads its rows in pages of at most 100, and sealed chunks pass through a channel of 8 chunks, so a slow reader slows the export down instead of filling memory. The export holds a slot, its account's export lock and a shared lock on the account row, which only a deletion waits for, and takes no other row locks. Plain reads in Postgres wait for no writer.
+
+**What is in it, and what is not.** The bundle holds the records each module lists in its section: the identity records below, the profile and handles, both follow lists, and every post with its record and request. It leaves out:
+
+- The outbox history: past event payloads in `ws_core.events` and their deliveries. They are internal messages between modules, each one repeats a change the bundle already shows as a record, and the dispatcher deletes them once delivered for a deleted account.
+- The follower and following counts, and the positions that order each follow list. The counts are the lengths of the two lists in the bundle. The positions are ordering numbers the hub gives out, which mean nothing outside its tables; the lists come newest first instead.
 
 ### Bundle format, version 1
 

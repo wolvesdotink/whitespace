@@ -124,8 +124,8 @@ pub struct DeletionView {
     /// The account id, 32 lowercase hex digits.
     pub account: String,
     /// When the hub recorded the deletion, by the hub clock, in seconds
-    /// since the Unix epoch. From then on the hub serves nothing of the
-    /// account and accepts no request of its keys.
+    /// since the Unix epoch. From then on the hub refuses new requests by
+    /// the account and withholds its data from new origin reads.
     pub deleted_at: u64,
     /// Whether every module has removed its data about the account and the
     /// outbox holds no event that names it. Until then the data is hidden
