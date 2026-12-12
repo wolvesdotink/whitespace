@@ -123,8 +123,9 @@
 //!   Tokio runtime, see [`Upload`], and deletes the bytes of every
 //!   generation whose deletion failed before, such as one a delisting
 //!   detached. A step that stops serving an object sets the end signal
-//!   of its open downloads at once, before it deletes any bytes, so a
-//!   deletion that blocks or fails never keeps an object served.
+//!   of the object's open downloads in its own provider instance, after
+//!   the step is durable and before it deletes any bytes, so a deletion
+//!   that blocks or fails never keeps an object served.
 //! - Keep each callback of [`Download::on_end`] short: it must not block,
 //!   panic or call back into the provider or the download. It runs inside
 //!   the task of the step that detached the object, after that step is
