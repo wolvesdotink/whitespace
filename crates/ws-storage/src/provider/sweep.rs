@@ -18,6 +18,8 @@ pub struct SweepReport {
     pub generations_deleted: usize,
     /// Grant records removed.
     pub records_removed: usize,
+    /// Account holds removed because they passed.
+    pub holds_reclaimed: u64,
 }
 
 impl<B, S, K, C> Provider<B, S, K, C>
@@ -28,8 +30,9 @@ where
     C: SystemClock,
 {
     /// Runs the deletion decision for every object that is no longer live,
-    /// deletes the bytes of every generation on the list, and removes the
-    /// grant records whose grants have expired.
+    /// deletes the bytes of every generation on the list, removes the
+    /// grant records whose grants have expired, and removes the account
+    /// holds that passed.
     ///
     /// Section 10.4 asks a provider to delete bytes within one hour of the
     /// object's end. Call this at least every few minutes.
@@ -68,8 +71,33 @@ where
         let (deleted, cleaned) = self.cleanup().await;
         report.generations_deleted += deleted;
         self.remove_records(&mut report).await?;
+        self.reclaim_holds(&mut report).await?;
         cleaned?;
         Ok(report)
+    }
+
+    /// Removes the account holds that passed, in batches of [`BATCH`]
+    /// content ids. Each removal takes the content id lock and checks the
+    /// provider clock and each retain until again, so it never removes a
+    /// hold that a lease or an upload extended meanwhile. A shared object
+    /// that a live hold of another account keeps is not touched; only the
+    /// rows of the holds that passed go.
+    async fn reclaim_holds(&self, report: &mut SweepReport) -> Result<(), ProviderError> {
+        let state = &self.inner.state;
+        loop {
+            let clock = self.provider_clock().await?;
+            let batch = state.expired_holds(clock, BATCH).await?;
+            hook!(self.inner.hooks, HoldsListed);
+            let mut progress = 0;
+            for content_id in &batch {
+                let removed = state.reclaim_holds(*content_id, &self.inner.clock).await?;
+                report.holds_reclaimed += removed;
+                progress += removed;
+            }
+            if batch.len() < BATCH as usize || progress == 0 {
+                return Ok(());
+            }
+        }
     }
 
     /// The deletion decision of section 10.4 for every candidate. A failed

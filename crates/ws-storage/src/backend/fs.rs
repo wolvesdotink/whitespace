@@ -12,6 +12,7 @@ use tokio::fs::File;
 use tokio::io::AsyncWriteExt;
 
 use super::{ClaimReleased, ClaimSignal, StagedWriter, StorageBackend};
+use crate::state::{BackendBinding, Inventory};
 use crate::{BackendId, GenerationId, StorageError};
 
 const STAGING_DIR: &str = "staging";
@@ -281,16 +282,19 @@ impl FsBackend {
         .await
     }
 
-    /// Gives this directory a new random instance id, durably, and
-    /// returns it.
+    /// Writes `id` as this directory's instance id, durably.
+    ///
+    /// The id is written to a temporary file and synced. The final
+    /// instance name is installed atomically only if it does not already exist.
+    /// That is a hard link from the temporary name, which fails if the
+    /// final name exists, so it works on every Unix filesystem with hard
+    /// links. Then the temporary name is removed and the root synced.
     ///
     /// # Errors
     ///
     /// [`StorageError::Io`] if the directory has an instance id already or
-    /// a file operation fails, and [`StorageError::Randomness`] if the
-    /// random source fails.
-    pub async fn create_instance_id(&self) -> Result<BackendId, StorageError> {
-        let id = BackendId::random()?;
+    /// a file operation fails.
+    pub async fn write_instance_id(&self, id: BackendId) -> Result<(), StorageError> {
         let dirs = Arc::clone(&self.dirs);
         blocking(None, move || {
             match rustix::fs::unlinkat(&dirs.root, INSTANCE_TEMP, AtFlags::empty()) {
@@ -309,19 +313,85 @@ impl FsBackend {
                 .map_err(StorageError::io("write backend instance id"))?;
             file.sync_all()
                 .map_err(StorageError::io("sync backend instance id"))?;
-            // Never replaces an instance id the directory has.
-            rustix::fs::renameat_with(
+            // The final instance name is installed atomically only if it does not already exist.
+            rustix::fs::linkat(
                 &dirs.root,
                 INSTANCE_TEMP,
                 &dirs.root,
                 INSTANCE_FILE,
-                rustix::fs::RenameFlags::NOREPLACE,
+                AtFlags::empty(),
             )
             .map_err(io("name backend instance id"))?;
+            rustix::fs::unlinkat(&dirs.root, INSTANCE_TEMP, AtFlags::empty())
+                .map_err(io("remove backend instance id"))?;
             rustix::fs::fsync(&dirs.root).map_err(io("sync backend root"))?;
-            Ok(id)
+            Ok(())
         })
         .await
+    }
+
+    /// Gives this directory a new random instance id, durably, and
+    /// returns it.
+    ///
+    /// # Errors
+    ///
+    /// As [`write_instance_id`](Self::write_instance_id), and
+    /// [`StorageError::Randomness`] if the random source fails.
+    pub async fn create_instance_id(&self) -> Result<BackendId, StorageError> {
+        let id = BackendId::random()?;
+        self.write_instance_id(id).await?;
+        Ok(id)
+    }
+
+    /// The generations this directory holds: those published under their
+    /// final name in `objects`, and those that only have a staged copy in
+    /// `staging`.
+    ///
+    /// # Errors
+    ///
+    /// [`StorageError::Io`] if a directory cannot be read.
+    pub async fn inventory(&self) -> Result<Inventory, StorageError> {
+        let dirs = Arc::clone(&self.dirs);
+        blocking(None, move || {
+            let read = |dir: &OwnedFd, suffix: &str| -> Result<Vec<GenerationId>, StorageError> {
+                let mut out = Vec::new();
+                let entries = Dir::read_from(dir).map_err(io("list generations"))?;
+                for entry in entries {
+                    let entry = entry.map_err(io("list generations"))?;
+                    let Ok(name) = entry.file_name().to_str() else {
+                        continue;
+                    };
+                    if let Some(generation) =
+                        name.strip_suffix(suffix).and_then(GenerationId::from_text)
+                    {
+                        out.push(generation);
+                    }
+                }
+                out.sort_unstable();
+                Ok(out)
+            };
+            let published = read(&dirs.objects, "")?;
+            let staged = read(&dirs.staging, STAGING_SUFFIX)?
+                .into_iter()
+                .filter(|g| published.binary_search(g).is_err())
+                .collect();
+            Ok(Inventory { published, staged })
+        })
+        .await
+    }
+}
+
+impl BackendBinding for FsBackend {
+    async fn instance_id(&self) -> Result<Option<BackendId>, StorageError> {
+        FsBackend::instance_id(self).await
+    }
+
+    async fn write_instance_id(&self, id: BackendId) -> Result<(), StorageError> {
+        FsBackend::write_instance_id(self, id).await
+    }
+
+    async fn inventory(&self) -> Result<Inventory, StorageError> {
+        FsBackend::inventory(self).await
     }
 }
 

@@ -42,7 +42,9 @@
 //! - More connections, uploads, downloads or lease batches than [`Limits`]
 //!   allows at once give `503 unavailable` with `Retry-After`. Per-account
 //!   limits come from the provider's [`ws_storage::UploadPolicy`] and give
-//!   `429 rate_limited`.
+//!   `429 rate_limited` for an upload. A lease that would add a hold over
+//!   the account's byte limit is refused inside the batch answer with
+//!   `storage_full`.
 //! - A lease batch body that takes longer than
 //!   [`Limits::lease_body_timeout`] in all gives `408 request_timeout`. A
 //!   download whose bytes wait for the transport for

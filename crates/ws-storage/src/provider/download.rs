@@ -418,6 +418,22 @@ where
             Err(StorageError::MissingGeneration(_)) => {
                 self.next = self.end;
                 self.signal.set();
+                // The attached generation has no bytes: detach it, so that
+                // leases report the object absent and an upload replaces
+                // it. A failure here leaves that to the next lease.
+                let (content_id, generation) = (self.content_id, self.served.generation);
+                let reconciled = self
+                    .provider
+                    .detached(
+                        move |p| async move { p.reconcile_missing(content_id, generation).await },
+                    )
+                    .await;
+                match reconciled {
+                    Ok(Ok(_)) => {}
+                    Ok(Err(error)) | Err(error) => {
+                        tracing::warn!(%error, %content_id, "could not detach a generation without bytes");
+                    }
+                }
                 return Err(Refusal::NotFound.into());
             }
             Err(error) => return Err(error.into()),

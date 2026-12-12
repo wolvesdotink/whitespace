@@ -137,6 +137,15 @@ mod imp {
         CompleteLocked,
         /// Step 2 of section 10.3 holds the content id lock.
         ServableLocked,
+        /// The reconciliation of a generation without bytes holds the
+        /// content id lock and has not yet waited for the fence.
+        MissingLocked,
+        /// A sweep listed content ids with holds that passed, and has not
+        /// yet taken the lock of the first.
+        HoldsListed,
+        /// The removal of passed holds holds the content id lock and has
+        /// not yet read the provider clock.
+        HoldsLocked,
         /// Lease acceptance holds every content id lock of the lease.
         LeaseLocked,
         /// The deletion decision holds the content id lock.

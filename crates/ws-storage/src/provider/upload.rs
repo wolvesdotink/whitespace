@@ -220,6 +220,7 @@ where
             generation: held.generation,
             grant_expires_at: grant.expires_at,
             account: grant.account,
+            content_id: grant.object,
             size: grant.size,
             limits: policy.limits(),
         };
@@ -379,7 +380,10 @@ where
         guard.disarm();
         hook!(self.inner.hooks, Completed);
 
-        // Step 2.
+        // Step 2. An attached generation whose bytes are gone does not
+        // keep this verified upload out.
+        self.reconcile_attached(staged.content_id, staged.generation)
+            .await?;
         let outcome = state.make_servable(&staged, &self.inner.clock).await?;
         // An object that was no longer live and that the step deleted
         // first: this task sets the end signals of its open downloads in

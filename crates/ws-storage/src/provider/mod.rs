@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use tracing::warn;
-use ws_protocol::{GrantId, KeyId, ProviderId, StructureType, UnixTime};
+use ws_protocol::{ContentId, GrantId, KeyId, ProviderId, StructureType, UnixTime};
 
 pub use delist::{DelistApplied, DelistStatus};
 pub use download::{ByteRange, Download, RangeRequest};
@@ -27,7 +27,7 @@ pub use upload::{Upload, UploadReceipt};
 
 #[cfg(test)]
 use crate::hooks::Hooks;
-use crate::state::{Fencer, HeldFence, TryFencer};
+use crate::state::{Fencer, HeldFence, MissingCheck, MissingOutcome, TryFencer};
 use crate::{
     ClaimReleased, GenerationId, KeySource, ProviderError, ProviderOptions, StateStore,
     StorageBackend, StorageError, SystemClock, UploadId,
@@ -38,7 +38,7 @@ use crate::{
 pub const CHUNK_LEN: usize = 256 * 1024;
 
 /// How many rows a sweep or recovery fetches per query.
-const BATCH: u32 = 256;
+pub(crate) const BATCH: u32 = 256;
 
 /// A storage provider of protocol version 1, built from a byte store, a
 /// state store, the hub keys and the system clock.
@@ -540,6 +540,65 @@ where
                 Ok(Box::new(fence) as HeldFence)
             })
         })
+    }
+
+    /// Detaches `generation` from `content_id` if the backend does not have
+    /// its bytes, with [`StateStore::detach_missing`], which checks again
+    /// under the content id lock and the generation's fence. Returns
+    /// whether it detached. The open downloads of the generation hear of
+    /// the end at once.
+    pub(crate) async fn reconcile_missing(
+        &self,
+        content_id: ContentId,
+        generation: GenerationId,
+    ) -> Result<bool, StorageError> {
+        let provider = self.clone();
+        let missing: Box<MissingCheck> = Box::new(move |generation| {
+            let provider = provider.clone();
+            Box::pin(async move {
+                match provider.inner.backend.size(generation).await {
+                    Ok(_) => Ok(false),
+                    Err(StorageError::MissingGeneration(_)) => Ok(true),
+                    Err(error) => Err(error),
+                }
+            })
+        });
+        let outcome = self
+            .inner
+            .state
+            .detach_missing(content_id, generation, &*self.fencer(), &*missing)
+            .await?;
+        if outcome == MissingOutcome::Detached {
+            warn!(%content_id, %generation, "an attached generation has no bytes; detached");
+            self.objects_ended(generation);
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    /// Before an upload attaches `ours` to `content_id`: if another
+    /// generation is attached and the backend does not have its bytes, it
+    /// is detached first, so that the verified upload replaces it instead
+    /// of being discarded as a copy of bytes the provider holds.
+    pub(crate) async fn reconcile_attached(
+        &self,
+        content_id: ContentId,
+        ours: GenerationId,
+    ) -> Result<(), StorageError> {
+        let Some(attached) = self.inner.state.attached_generation(content_id).await? else {
+            return Ok(());
+        };
+        if attached == ours {
+            return Ok(());
+        }
+        match self.inner.backend.size(attached).await {
+            Ok(_) => Ok(()),
+            Err(StorageError::MissingGeneration(_)) => {
+                self.reconcile_missing(content_id, attached).await?;
+                Ok(())
+            }
+            Err(error) => Err(error),
+        }
     }
 
     /// Deletes the bytes of a generation on the list of generations to

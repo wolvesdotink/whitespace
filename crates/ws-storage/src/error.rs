@@ -49,13 +49,21 @@ pub enum Refusal {
     /// nothing.
     #[error("rate limited")]
     RateLimited,
+    /// A lease whose new holds would take its account above the byte
+    /// limit, counting pending uploads and the capacity the account's holds
+    /// reserve for absent objects (sections 10 and 13 of the HTTP
+    /// binding). Checked in the step that applies the lease, which then
+    /// changes nothing.
+    #[error("storage full")]
+    StorageFull,
 }
 
 impl Refusal {
     /// The error code of section 18 of the specification: for
     /// [`Refusal::Protocol`] a code of its first table, for the others a
     /// provider refusal code of its second, or for
-    /// [`Refusal::AccountNotServed`] and [`Refusal::RateLimited`] a code of
+    /// [`Refusal::AccountNotServed`], [`Refusal::RateLimited`] and
+    /// [`Refusal::StorageFull`] a code of
     /// section 9 of the HTTP binding. Section 9 of
     /// `docs/protocol/storage-http.md` maps each code to a status code.
     pub const fn code(self) -> &'static str {
@@ -68,6 +76,7 @@ impl Refusal {
             Self::RangeNotSatisfiable => "range_not_satisfiable",
             Self::AccountNotServed => "account_not_served",
             Self::RateLimited => "rate_limited",
+            Self::StorageFull => "storage_full",
         }
     }
 }
@@ -124,6 +133,25 @@ pub enum StorageError {
     /// which.
     #[error("{0}")]
     StateMismatch(&'static str),
+    /// The provider state has an owner row, and this store does not hold
+    /// its claim: a store in shared mode never changes state that a
+    /// claimed process owns, see
+    /// [`PgStateStore`](crate::PgStateStore).
+    #[error("the provider state is owned by a claimed process; this store holds no claim")]
+    StateOwned,
+    /// An adoption found that the provider state and the backend directory
+    /// do not belong together, see
+    /// [`ClaimMode::Adopt`](crate::ClaimMode::Adopt). Nothing was bound.
+    #[error(
+        "adoption refused: {missing} attached generations have no file in the backend \
+         directory, and {unnamed} files of the directory are named by no record"
+    )]
+    AdoptionRefused {
+        /// Attached generations without a file.
+        missing: usize,
+        /// Published files that nothing in the state names.
+        unnamed: usize,
+    },
     /// This process lost its claim on the provider state: its claim
     /// connection ended, or another process claimed the state since. The
     /// store changes nothing more.

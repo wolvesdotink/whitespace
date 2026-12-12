@@ -226,6 +226,8 @@ where
             && self.verify_staged(staged).await?;
         hook!(self.inner.hooks, PendingVerified);
         let outcome = if verified {
+            self.reconcile_attached(staged.content_id, staged.generation)
+                .await?;
             state.make_servable(staged, &self.inner.clock).await?
         } else {
             state.discard_generation(staged).await?
