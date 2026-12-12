@@ -31,8 +31,8 @@ use crate::{BlockKind, PostBlock, VerifiedPost};
 ///   greater of that reading and the stored floor. So the floor never goes
 ///   back, and the protocol's `clock_went_back` error never reaches the
 ///   caller. A system clock that is behind cannot make an expired answer fresh
-///   again; a system clock that runs ahead raises the floor for good,
-///   which can only make answers expire early.
+///   again. A clock set ahead can make existing answers expire early and
+///   future-dated answers pass their time checks earlier.
 ///
 /// The stored bytes are not signed. Directory section 10.4 allows
 /// restoring them only from local state the device trusts to be intact:
@@ -152,7 +152,7 @@ impl ViewerState {
 
     /// The state as one byte string, for the device's protected storage.
     /// Store it again after every call that changed it: each method that
-    /// takes a time raises the floor, and verification can add evidence.
+    /// takes a time can raise the floor, and verification can add evidence.
     pub fn export_for_device_storage(&self) -> Vec<u8> {
         let inner = self.lock();
         let evidence: Vec<Vec<u8>> = inner.state.revocation_evidence().collect();
@@ -297,8 +297,8 @@ impl ViewerState {
     /// `None` for a post from a list. `requested_account` is the account
     /// whose list the viewer asked for, or `None` for a feed.
     ///
-    /// Only what this returns may be shown. Store the state again
-    /// afterwards: the call raised the floor and may have added evidence.
+    /// Only what this returns may be shown. Persist the state afterwards
+    /// because the call may have advanced the floor or added evidence.
     ///
     /// # Errors
     ///

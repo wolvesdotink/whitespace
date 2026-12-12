@@ -1,8 +1,8 @@
 # @whitespace/crypto
 
-The client core for the web and for Node: account keys, signed requests, posts and post verification. It is `crates/ws-ffi` built to WebAssembly, with a typed TypeScript API over it. The protocol code and the signatures are the hub's own Rust code (`ws-protocol`, `ws-crypto`), so the client and the hub cannot disagree about a format.
+The client core for the web and for Node: account keys, signed requests, posts and post verification. It is `crates/ws-ffi` built to WebAssembly, with a typed TypeScript API over it. The client and hub share protocol and signature primitives from `ws-protocol` and `ws-crypto`.
 
-The package is TypeScript source with no build step, like `@whitespace/api-client`. The WebAssembly module is committed in `src/generated`, so neither the app nor the tests need Rust.
+The package is TypeScript source with no build step, like `@whitespace/api-client`, and its WebAssembly module is in `src/generated`. The committed WebAssembly module lets the app and JavaScript unit tests run without Rust.
 
 React Native's engine, Hermes, has no WebAssembly. On iOS and Android the same Rust crate is meant to come in as a native module (see "The native binding" below). Until then `loadCrypto()` fails there with "this platform has no WebAssembly".
 
@@ -22,14 +22,20 @@ if (!created.ok) {
   // Step "reservation": nothing was kept, start again.
   // Outcome "not_sent" or "unknown": the record keeps the keys, and
   // created.error says what went wrong or what the hub answered. Call
-  // resumeAccount later, or ask the person and call
-  // discardPendingAccount(store, created.record).
+  // resumeAccount later, or read the current record with
+  // readAccountRecord(store), ask the person, and discard that version
+  // with discardPendingAccount(store, record).
   throw new Error(created.step);
 }
 
 // The hub acknowledged the account. Once the app decides the account is
 // established, it finalizes the record.
-await finalizeAccount(store, created.record);
+const finalized = await finalizeAccount(crypto, store, hubRootKey, created.record);
+if (finalized === null) {
+  // Another call changed the record since this one read it. Read it again
+  // before deciding.
+  throw new Error("the account record changed");
+}
 
 // created.client signs with the new device key.
 await created.client.put("/profiles/me", {
@@ -41,24 +47,33 @@ await created.client.put("/profiles/me", {
 
 ### Creating an account safely
 
-The hub can create the account even when its answer never arrives: a timeout, a dropped connection or an unreadable body can all come after the commit. The keys of that account exist only on this device. So the account helpers keep them in one account record, under the name `account`, from before the creation request is sent. Once the record exists, only the application's own call to `discardPendingAccount` removes it.
+The hub can create the account even when its answer never arrives: a timeout, a dropped connection or an unreadable body can all come after the commit. The keys of that account exist only on this device. Before the creation request is sent, the account helpers store both keys together under `account`. Once the record exists, only the app's own call to `discardPendingAccount` or `discardDamagedAccountRecord` removes it.
 
 1. `createAccount` reserves an account, then makes the device key, the certificate and the enrolment body.
-2. It creates the account record in the `pending` state with the root key, the session and the body. It writes with `replace("account", null, record)`, so it never overwrites another record: if one exists, it fails with `StoreOccupiedError` and sends nothing. If saving the pending record rejects, the creation request has yet to be sent. A store that wrote the record before reporting failure can leave it available for `resumeAccount`.
-3. It sends the creation request. Success means an answer with status 200 or 201 whose body names this account, its root key id and its device key id. The record moves to `acknowledged` and the result is `ok: true`. `createAccount` and `resumeAccount` report the hub's HTTP acknowledgement, which provides no cryptographic proof that the hub committed the account. So the record keeps the enrolment body, `resumeAccount` can still send it, and the app calls `finalizeAccount` once it decides the account is established. A later branch can make that decision from a hub-signed directory answer that lists the account's keys.
-4. If the client could not build or sign the request, this call sent none: the outcome is `not_sent`. The record stays, because a `resumeAccount` that read the record in the meantime may have sent its own copy. If none did, no account exists for the record, and the app can resume or discard it.
-5. Anything else is the outcome `unknown` and leaves the record as it is: no answer, an unusable answer, an answer that does not match (an `AcknowledgementError`), a server error, a redirect, and every refusal. A refusal describes only the copy of the request that received it, and HTTP answers are unsigned (identity protocol section 18). The result carries the error, so the app can tell the person that the hub refused and offer to discard the record.
+2. It creates the account record in the `pending` state with no recorded attempts, with `replace("account", null, record)`. If another call claims the slot first, `createAccount` throws `StoreOccupiedError` before sending an enrolment request. If saving the record rejects, no enrolment request has been sent. A store that wrote the record before reporting failure leaves it available for `resumeAccount`.
+3. After the client has built and signed the request, and before it sends it, the call records its attempt: it replaces the version it holds with one whose `revision` and `attempts` are one higher. If the record was discarded or replaced, that write fails, the call sends nothing, and it throws `AccountRecordChangedError`.
+4. Success means an answer with status 200 or 201 whose body names this account, its root key id and its device key id, with a nonnegative integer `recorded_at`. A matching acknowledgement moves a pending record to `acknowledged`, or returns the same record if another call already acknowledged or finalized it. The result is `ok: true`. The acknowledgement is an unsigned HTTP answer (identity protocol section 18) and proves nothing by itself, so the record keeps the enrolment body, `resumeAccount` can still send it, and the app calls `finalizeAccount` once it decides the account is established. A later branch can make that decision from a hub-signed directory answer that lists the account's keys.
+5. If the client could not build or sign the request, this call sent none and recorded no attempt: the outcome is `not_sent`.
+6. If the transport or response cannot confirm creation, the outcome is `unknown` and this call makes no acknowledgement write. That covers no answer, an unusable answer, an answer that does not match (an `AcknowledgementError`), a server error, a redirect, and every refusal, because a refusal describes only the copy of the request that received it. The result carries the error so the app can explain the failure, retry, or ask the person whether to discard the record.
 
-`resumeAccount` sends the stored body of a `pending` or `acknowledged` record again under a new signature and finishes the same way, except that a failure to build or sign is the outcome `unknown`, because an earlier copy was sent. Neither helper deletes the record. The hub accepts the same certificate again once the account exists and answers 200 (identity protocol section 10.8), so a lost or replaced answer is recoverable. `discardPendingAccount(store, record)` deletes the record that `record` names, if it has not been finalized. If the hub created the account and the record holds the only copies of its keys, access to that account is lost.
+A failure result carries the record as the call last read it, and a later write can change it. Read the current record before asking the app to finalize or discard it.
 
-Every write of the record goes through `replace` with the value the call read, and every update raises the record's `revision`:
+`resumeAccount` sends the stored body of a `pending` or `acknowledged` record again under a new signature. It records its attempt first in the same way and finishes as `createAccount` does. A resume that cannot build or sign its request returns `unknown` because an earlier copy may have reached the hub. A fresh retry of the same certificate can return 200 if it passes the enrolment checks and the device key has no recorded revocation (identity protocol section 10.8), so a lost or replaced answer is recoverable.
 
-- Two `createAccount` calls on one store cannot both claim it. The one that loses fails with `StoreOccupiedError` before it sends anything.
-- `finalizeAccount` and `discardPendingAccount` take the `AccountRecord` the app read, and change nothing (they return `null` or `false`) if the record has another id or revision by then.
-- A discard while `createAccount` or `resumeAccount` waits for the hub makes that call fail with `AccountRecordChangedError`, and it writes nothing.
-- Two `resumeAccount` calls that both get an acknowledgement both return `ok: true`.
+Creation compares against an empty slot, and later writes compare against the bytes read by the caller. Every write raises the record's `revision`:
 
-The root key and the session are only ever stored together, in the one record, so no reader sees one without the other. Bytes under `account` that are not an account record fail `resumeAccount`, `readAccountRecord`, `finalizeAccount`, `discardPendingAccount`, `loadRootKey` and `loadSession` with the same `AccountRecordDamagedError`. A stored key in the record that does not load fails `resumeAccount`, `loadRootKey` and `loadSession` with it too, except a session made for another hub, which fails with `wrong_hub`. No helper deletes a damaged record.
+- Two `createAccount` calls on one store cannot both claim it. The losing create call may have sent a reservation, and it sends no enrolment request.
+- `finalizeAccount`, `discardPendingAccount` and `markSignedOut` take the `AccountRecord` the app read and act only on that version. A resume that records its attempt makes an earlier read stale.
+- Discard returns `false` for a stale version, an absent record, or a finalized record.
+- Finalize returns a same-ID finalized record as it is, and otherwise returns `null` if the requested version is gone or changed.
+- A discard that succeeds before a call records its attempt stops that call: it sends nothing and throws `AccountRecordChangedError`. So if the discarded version has `attempts` 0, no helper sent its enrolment request and none can send it later. If it has more, a request may already have reached the hub, and discard cannot retract it. A call that is waiting for the hub when the record goes throws `AccountRecordChangedError` and writes nothing.
+- Concurrent resumes with matching acknowledgements can both succeed while the same record remains stored. Each records its own attempt, and writes again on the current version if another call wrote first.
+
+The root key and the session are only ever stored together, in the one record, so no reader sees one without the other. The record ends in a CRC-32 checksum of its bytes, which finds accidental damage such as a changed seed byte. A record whose structure or checksum fails throws `AccountRecordDamagedError` from every helper that reads it. The helpers that load keys also throw it when a stored key does not load: `loadRootKey` loads the root key, and `resumeAccount`, `finalizeAccount` and `loadSession` load both keys and check that the session is for the record's account and that the enrolment body is the one this session builds from its certificate. That check verifies that the certificate is signed by this root key for this account and this device key. A session made for another hub fails with `wrong_hub`, and an invalid `hubRootKey` fails with its own `CryptoError` code.
+
+No helper deletes a damaged record on its own. A record that does not read still occupies the slot, so `createAccount` throws `StoreOccupiedError`. To remove it, the app reads the bytes with `store.get("account")`, keeps any it wants, and passes them to `discardDamagedAccountRecord`, which deletes them only if they fail the checks above and are still the stored value.
+
+After the hub accepts this device's sign-out, `markSignedOut(store, record)` removes the device key from the `finalized` record and keeps the root key. `loadSession` then returns `null`, and `loadRootKey` still returns the root key.
 
 A session after a restart:
 
@@ -70,7 +85,7 @@ const hub = createApiClient({ baseUrl, signer: session.signer() });
 
 ## The API
 
-`loadCrypto()` compiles the module the first time and returns the same promise on every later call. If compiling fails, the next call tries again. It returns a `WhitespaceCrypto`:
+`loadCrypto()` caches the in-flight or successful load and retries on the next call after a failure. It returns a `WhitespaceCrypto`:
 
 | Method | What it does |
 |---|---|
@@ -100,12 +115,12 @@ const hub = createApiClient({ baseUrl, signer: session.signer() });
 | Member | What it does |
 |---|---|
 | `account`, `accountText`, `audience`, `deviceKey`, `deviceKeyId`, `isSignedOut` | What the session is for. |
-| `signer(clock?)` | A `Signer` for `createApiClient`. It reads the clock once per request. |
+| `signer(clock?)` | A `Signer` for `createApiClient`. When the API client invokes the signer, it reads the clock once. |
 | `signRequest(input, deviceTime)` | The `Whitespace-Signature` header for one request. |
 | `createAccountBody(certificate, rootKey, deviceTime)` | The body of `POST /identity/accounts`. It checks the certificate first. |
 | `addDeviceBody(certificate, rootKey, deviceTime)` | The body of `POST /identity/accounts/{account}/certificates`. |
 | `signTextPost(text, { language?, createdAt })` | A post of one text block, with its id and the body of `PUT /posts/{post_id}`. Text the hub would refuse fails here with the publish code. |
-| `signOut(deviceTime)` | The body of `POST /identity/accounts/{account}/sign-outs`. A successful sign-out drops this handle's device key. Later calls cannot sign with that handle. Delete any stored session copy. |
+| `signOut(deviceTime)` | The body of `POST /identity/accounts/{account}/sign-outs`. A successful sign-out drops this handle's device key. Later calls cannot sign with that handle. Delete any stored session copy: for the account record, `markSignedOut` removes it. |
 | `exportForDeviceStorage()` | The secret key with its account and hub, in its stored form. |
 | `dispose()` | Frees the key. |
 
@@ -119,36 +134,39 @@ The account helpers:
 |---|---|
 | `createAccount(crypto, options)` | Creates an account and its record, see "Creating an account safely". |
 | `resumeAccount(crypto, options)` | Sends the enrolment of a `pending` or `acknowledged` record again. `null` without such a record. |
-| `finalizeAccount(store, record)` | Marks the record `finalized` and drops the enrolment body. `null` if the record changed since it was read. |
-| `discardPendingAccount(store, record)` | Deletes a record that is not finalized. `false` if the record changed since it was read. |
-| `readAccountRecord(store)` | The record's id, revision, state and account, without its keys. |
-| `loadRootKey(crypto, store)`, `loadSession(crypto, store, hubRootKey)` | The keys of a `finalized` record, otherwise `null`. `loadSession` fails with `wrong_hub` for another hub. |
+| `finalizeAccount(crypto, store, hubRootKey, record)` | Checks the keys, marks a `pending` or `acknowledged` record `finalized` and drops the enrolment body. Returns the finalized record, including an already finalized record with the same ID, or `null` if the requested version is unavailable. |
+| `discardPendingAccount(store, record)` | Returns `true` if the supplied unfinalized version was deleted and `false` otherwise. |
+| `markSignedOut(store, record)` | Removes the device key from a `finalized` record and keeps the root key. Returns the `signed_out` record, including an already signed out record with the same ID, or `null` if the requested version is unavailable. |
+| `discardDamagedAccountRecord(crypto, store, hubRootKey, snapshot)` | Deletes the stored bytes `snapshot` if they fail the record checks. Returns whether it deleted. |
+| `readAccountRecord(store)` | Returns the record's ID, revision, attempts, state and account, or `null` if the slot is empty. |
+| `loadRootKey(crypto, store)` | The root key of a `finalized` or `signed_out` record, otherwise `null`. |
+| `loadSession(crypto, store, hubRootKey)` | The session of a `finalized` record, otherwise `null`. Fails with `wrong_hub` for another hub. |
 
 Bodies come back as the types of the API spec (`components["schemas"]["NewAccount"]` and so on), so TypeScript checks that they fit the route.
 
 ### Errors
 
-The cryptographic wrappers report `CryptoError` with a code from `ErrorCode`. Account helpers can also return API errors and `AcknowledgementError`, or throw `StoreOccupiedError`, `AccountRecordChangedError`, `AccountRecordDamagedError` and errors from the supplied store or clock.
+The cryptographic wrappers report `CryptoError` with a code from `ErrorCode`. Account helpers can also return API errors and `AcknowledgementError`. The errors they throw include `StoreOccupiedError`, `AccountRecordChangedError`, `AccountRecordDamagedError`, a `CryptoError` for an invalid argument or a session of another hub, a `RangeError` if a record's revision or attempt count would pass 2^32 - 1, and errors from the supplied store or clock.
 
 `ErrorCode` is one closed set. The codes of the protocol documents keep their names and meanings; the rest are listed in `crates/ws-ffi/src/error.rs`. The message of a `CryptoError` is the code and nothing else, and it has no `cause`, so a log of it shows no input. A test checks the list in `src/errors.ts` against the Rust source and against the loaded module.
 
 ### Times
 
-Every time is a `UnixSeconds`: whole seconds since the Unix epoch, from 0 to `maxUnixSeconds` (9999-12-31T23:59:59Z). It is a branded number, so a plain number does not type-check where one is asked for. Make one with `unixSeconds(value)`, which checks it, or `unixSecondsFromMillis(Date.now())`. Values outside that range and values that are not numbers fail with `invalid_input`. A `Clock` returns one, and `systemClock` reads the device clock. Every method that signs checks its time with `unixSeconds` before the module sees it, and the module checks again, so a value cast past the type, such as `"1700000000"`, `1.5` or a reading of `Date.now()` in milliseconds, is never signed.
+Every time is a `UnixSeconds`: whole seconds since the Unix epoch, from 0 to `maxUnixSeconds` (9999-12-31T23:59:59Z). It is a branded number, so a plain number does not type-check where one is asked for. Make one with `unixSeconds(value)`, which checks it, or `unixSecondsFromMillis(Date.now())`. Values outside that range and values that are not numbers fail with `invalid_input`. A `Clock` returns one, and `systemClock` reads the device clock. The cryptographic TypeScript API takes and returns branded `UnixSeconds`; the typed HTTP client exposes response fields such as `recorded_at` as numbers. On the TypeScript signing methods, nonnumeric or out-of-range time arguments fail before entering WebAssembly. The adapter checks again, so a value cast past the type, such as `"1700000000"`, `1.5` or a reading of `Date.now()` in milliseconds, is not signed.
 
 Times that come out are checked against the same range before they get the brand. A signed answer can carry a time up to the allowed clock skew past the viewer's reading, and a post's creation time is its author's claim. If such a time is past `maxUnixSeconds`, `verifyPost` fails with `invalid_input`. A stored floor past it fails `restoreViewerState` the same way.
 
-- `deviceTime`, `issuedAt`, `signedAt`, `createdAt`: the device clock, which the hub compares with its own within the allowed skew. `signer(clock)` takes the clock as a function, so an app that corrects its clock against the hub's `Date` header (identity protocol section 13) passes the corrected one.
+- `deviceTime`, `issuedAt`, `signedAt`, `createdAt`: the device clock. Request signatures have a two-sided clock-skew window, while certificate, revocation and sign-out times are checked for being too far in the future. `signer(clock)` takes the clock as a function, so an app that corrects its clock against the hub's `Date` header (identity protocol section 13) passes the corrected one.
 - The viewer state takes no time per call. The viewer reads its configured clock once per time-dependent operation. Restore reads it once to load the stored state, and reading `clockFloor` or exporting the state leaves the floor unchanged. The state uses the greater of each reading and its floor, so the floor never goes back, and a clock set back cannot make an old answer look fresh.
 
 ### Storage
 
 `SecretStore` is the interface for storing the account record and the viewer state on the device, under the names `account` and `viewer-state`: `get`, `set` and `delete` of bytes, and `replace(name, expected, next)`, which writes `next` only if the current value is byte for byte `expected` (`null` for no value) and resolves whether it did. The account helpers use only `get` and `replace`. An implementation must guarantee:
 
-- Atomicity: each call acts on one name in one step, and `replace` compares and writes in that step, also across tabs or processes that share the storage.
-- Durability: a change is stored when its promise resolves, and a later `get` returns it, also after a restart.
+- Atomicity: each call acts on one name in one step, also across tabs or processes that share the storage. Each `replace` compares against the value present at its own atomic write point.
+- Durability: a persistent implementation must retain a completed change across restart and return it on a later read unless another operation has changed the value.
 - Failure: a call that rejects changed nothing or made its whole change, never part of one. Callers read again before they rely on either.
-- Copies: `get` returns a new array, and `set` and `replace` copy their arguments before they resolve.
+- Copies: `get` returns a new array. The store must finish using caller-owned buffers before the operation settles, including on rejection.
 
 The account helpers and `saveViewerState` and `loadViewerState` wipe the bytes they read or wrote once the store is done with them.
 
@@ -156,7 +174,7 @@ The account helpers and `saveViewerState` and `loadViewerState` wipe the bytes t
 
 ## Keys and what each platform protects
 
-The secret keys live in Rust objects behind opaque handles. The TypeScript classes keep the module's object in a private field and show only the key id and the account in `toJSON` and Node's `inspect`. The one way out is `exportForDeviceStorage()`, which the caller calls on purpose to store the key. Signing keys zeroize when dropped. The wrapper wipes its temporary JavaScript copy in `finally`. Rust wipes the temporary storage buffers it receives or exports when the call reaches cleanup. The restore glue copies the public hub key first, so a failure converting that argument occurs before the secret is copied into WebAssembly memory. Key derivation can leave seed copies on the WebAssembly stack, and a trap can bypass Rust cleanup.
+The secret keys live in Rust objects behind opaque handles. The TypeScript classes keep the module's object in a private field and show only the key id and the account in `toJSON` and Node's `inspect`. The one way out is `exportForDeviceStorage()`, which the caller calls on purpose to store the key. Dropping a signing key wipes its owned seed and expanded key; temporary copies can remain. The wrapper wipes its temporary JavaScript copy in `finally`. Rust wipes the temporary storage buffers it receives or exports when the call reaches cleanup. The restore glue copies the public hub key first, so a failure converting that argument occurs before the secret is copied into WebAssembly memory. Key derivation can leave seed copies on the WebAssembly stack, and a trap can bypass Rust cleanup.
 
 What that protects, per platform:
 
@@ -209,17 +227,18 @@ The `wasm-bindgen` crate in `Cargo.toml` is pinned to exactly the same version, 
 
 - The viewer tests use `test/fixtures/viewer.json`, a post and the directory answers a viewer needs, signed deterministically from test seeds. `crates/ws-ffi/tests/viewer.rs` builds it and fails if the committed copy differs. Regenerate it with `WS_FFI_WRITE_FIXTURES=1 cargo test -p ws-ffi --test viewer`.
 - The signer tests run the signer through `createApiClient` with a fake transport. They check that the method, path, raw query and body it signed are the bytes the transport sent (a percent-encoded query, an empty body and a JSON body), and read the fields of the header.
-- The account tests run the account helpers against a fake transport and `MemorySecretStore`: matching and mismatched acknowledgements, finalizing, lost answers and refusals that keep the record, a request that was never sent (also while a resume of the same record waits for the hub), discarding by record version, concurrent creates, resumes, finalizes and discards ordered with promises, a store that rejects at each write and deletion (before and after it wrote), and damaged records.
+- The account tests run the account helpers against a fake transport and `MemorySecretStore`: matching and mismatched acknowledgements (negative, fractional and unsafe `recorded_at` included), finalizing, signing out, lost answers and refusals that keep the record, a request that was never sent (also while a resume of the same record waits for the hub), discarding by record version, a discard that stops a create or a resume before it sends, concurrent creates, resumes, finalizes and discards ordered with promises, a store that rejects at each write (before and after it wrote), damaged records with and without a valid checksum, removing a damaged record, and an invalid hub key.
+- The launcher tests run `test/hub.ts` with small Node scripts in place of the hub and short injected limits: a command that cannot be spawned, an early exit, a malformed readiness line, the startup deadline, and a hub that ignores the closing of stdin and has started a child of its own.
 - The key tests check that no secret shows in JSON, strings, Node's inspection (with and without the classes' own) or errors, in hex, base64, JSON number arrays or Buffer form, with a positive control for each form. They also check that a failed argument conversion copies no secret into WebAssembly memory.
 - A test imports the package in a plain Node process without Jest or Babel.
 
-`pnpm --filter @whitespace/crypto test:hub` runs the end-to-end tests. They start the hub of `bins/ws-api/examples/test_hub.rs`, which needs Rust and `DATABASE_URL` naming a Postgres server where it may create and drop a database. They create accounts, update a profile, publish and read a post, restore a session from a store, and sign out, all through the real routes and the hub's own verifier. They recover an account whose creation answer was lost or replaced with a 404 `unknown_account`, a 400 problem or a `null` body after the hub created it. They sign a percent-encoded query, an empty body and a JSON body, and check that changing the query, the body or the path after signing fails with `bad_signature`. They also check that the hub refuses a clock an hour behind and a session made for another hub. CI runs them in the `client-e2e` job.
+`pnpm --filter @whitespace/crypto test:hub` runs the end-to-end tests. They start the hub of `bins/ws-api/examples/test_hub.rs`, which needs Rust and `DATABASE_URL` naming a Postgres server where it may create and drop a database. The launcher names the database, starts the hub in its own process group, and drops the database itself after the hub has stopped, so a hub it had to kill leaves no database behind. They create accounts, update a profile, publish and read a post, restore a session from a store, and sign out and mark the record signed out, all through the real routes and the hub's own verifier. They recover an account whose creation answer was lost or replaced with a 404 `unknown_account`, a 400 problem or a `null` body after the hub created it. They sign a percent-encoded query, an empty body and a JSON body, and check that changing the query, the body or the path after signing fails with `bad_signature`. They also check that the hub refuses a clock an hour behind and a session made for another hub. CI runs them in the `client-e2e` job.
 
 The Rust side is tested in `crates/ws-ffi`: against the protocol's test vectors with the reference verifiers of `ws-protocol`, on the host and on `wasm32-wasip1`, and against the real hub routes in `bins/ws-api/tests/client_core.rs`.
 
 ## The interface of ws-ffi
 
-`crates/ws-ffi` is written for binding generators. Its interface uses byte slices, strings, integers, `Option` and plain records; there is no async, no I/O and no global state. Every method takes `&self`. `RootKey` is immutable, `Session` and `ViewerState` protect mutable state with a `Mutex`, and all three are `Send + Sync`. Rust exposes `ClientError`, which carries one `ErrorCode`. The callers do all I/O: the hub requests, the clock and the storage.
+`crates/ws-ffi` is written for binding generators. The binding interface uses byte slices, strings, integers, options, booleans, collections, handles and plain records; there is no async, no I/O and no global state. The Rust handles expose synchronous instance methods taking `&self`, with the platform's secure random source used by cryptographic operations. `RootKey` is immutable, `Session` and `ViewerState` protect mutable state with a `Mutex`, and all three are `Send + Sync`. Rust exposes `ClientError`, which carries one `ErrorCode`. The callers do all I/O: the hub requests, the clock and the storage.
 
 The crate refuses the unsafe-by-accident cases itself:
 

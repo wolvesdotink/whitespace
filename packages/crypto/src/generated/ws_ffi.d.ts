@@ -279,9 +279,10 @@ export class ViewerState {
      */
     pinnedRootKey(account: Uint8Array | number[]): Uint8Array | undefined;
     /**
-     * Loads a stored state. A stored floor past [`MAX_TIME`] fails with
-     * [`InvalidInput`](ErrorCode::InvalidInput), so every later reading
-     * of the floor fits a JavaScript time.
+     * Loads a stored state. A state that restores in the Rust core must
+     * also have a floor at or below [`MAX_TIME`] to restore through this
+     * adapter; a higher floor fails with
+     * [`InvalidInput`](ErrorCode::InvalidInput).
      */
     static restore(hub_root_key: Uint8Array | number[], stored: Uint8Array | number[], system_time: number): ViewerState;
     /**

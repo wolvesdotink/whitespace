@@ -57,7 +57,8 @@ fn time(value: f64) -> JsResult<u64> {
     }
 }
 
-/// Converts a protocol timestamp to a JavaScript number after checking that it fits the JavaScript timestamp range.
+/// Converts a protocol timestamp after checking it against the adapter's
+/// year-9999 ceiling.
 fn number(value: u64) -> JsResult<f64> {
     // `MAX_TIME` is below 2^53, so every value it lets through converts
     // exactly.
@@ -316,9 +317,10 @@ impl ViewerState {
         wrap(crate::ViewerState::new(hub_root_key)).map(Self)
     }
 
-    /// Loads a stored state. A stored floor past [`MAX_TIME`] fails with
-    /// [`InvalidInput`](ErrorCode::InvalidInput), so every later reading
-    /// of the floor fits a JavaScript time.
+    /// Loads a stored state. A state that restores in the Rust core must
+    /// also have a floor at or below [`MAX_TIME`] to restore through this
+    /// adapter; a higher floor fails with
+    /// [`InvalidInput`](ErrorCode::InvalidInput).
     pub fn restore(hub_root_key: &[u8], stored: &[u8], system_time: f64) -> JsResult<ViewerState> {
         let state = wrap(crate::ViewerState::restore(
             hub_root_key,

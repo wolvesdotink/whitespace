@@ -180,8 +180,9 @@ impl Session {
     /// the `?`, empty if there is none. `body` is the body bytes as sent,
     /// empty if there is none. `device_time` is the device's clock in
     /// seconds since the Unix epoch, possibly corrected by the offset to
-    /// the hub's `Date` header (identity section 13). The hub accepts the
-    /// request while its own clock is within 300 seconds of that time.
+    /// the hub's `Date` header (identity section 13). Request acceptance
+    /// includes the system-time window and the applicable replay,
+    /// key-standing and signature checks.
     ///
     /// Each call draws a new nonce from the platform's secure random
     /// source, so a retry must call this again.
@@ -295,8 +296,9 @@ impl Session {
 
     /// The JSON body of `POST /identity/accounts/{account}/certificates`,
     /// which enrols this session's device key in an existing account:
-    /// `{"certificate":"<base64url>"}`. Checked and signed as for
-    /// [`create_account_body`](Self::create_account_body).
+    /// `{"certificate":"<base64url>"}`. The method verifies the certificate
+    /// before returning the body, and the caller signs the request
+    /// separately with this session.
     ///
     /// # Errors
     ///

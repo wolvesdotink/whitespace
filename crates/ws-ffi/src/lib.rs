@@ -4,8 +4,8 @@
 //!
 //! The interface has three handles and a few plain functions:
 //!
-//! - [`RootKey`]: the account root key. Reserves and creates accounts,
-//!   certifies and revokes device keys.
+//! - [`RootKey`]: the account root key. `RootKey` builds the reservation
+//!   body and signs device certificates and revocations.
 //! - [`Session`]: one device key, fixed to one account and one hub. Signs
 //!   API requests, posts and its own sign-out.
 //! - [`ViewerState`]: what a viewer keeps across restarts to verify what
@@ -13,9 +13,8 @@
 //!   time floor.
 //! - [`content_id`], [`content_id_text`] and [`post_id_text`].
 //!
-//! Every input is a byte slice, a string or an integer, and every output
-//! is bytes, a string, an integer or one of the plain records of this
-//! module. Errors are a [`ClientError`] that carries one [`ErrorCode`] out
+//! The binding interface uses byte slices, strings, integers, options,
+//! booleans, collections, handles and plain records. Errors are a [`ClientError`] that carries one [`ErrorCode`] out
 //! of a closed set and nothing else. There is no async code, no I/O and no
 //! global state: the caller passes the time and stores the bytes. The only
 //! outside resource is the platform's secure random source, which
@@ -28,16 +27,17 @@
 //! `export_for_device_storage` method, which returns it in a stored form
 //! with a kind tag (see `stored.rs`), so a root key cannot be loaded as a
 //! session or the reverse. Handles print only public data through `Debug`,
-//! and no error carries an argument. Keys are wiped from this crate's
-//! memory when their handle is dropped; copies the platform makes outside
-//! this crate are not. The package README of `packages/crypto` says what
+//! and no error carries an argument. Dropping a signing key wipes its
+//! owned seed and expanded key; temporary copies can remain. The package README of `packages/crypto` says what
 //! each platform can and cannot protect.
 //!
 //! # Times
 //!
 //! Signing takes the device's clock: `device_time`, `issued_at`,
-//! `signed_at` and `created_at` are seconds since the Unix epoch. The hub
-//! accepts them within 300 seconds of its own clock. Verification takes
+//! `signed_at` and `created_at` are seconds since the Unix epoch. Request
+//! signatures have a two-sided window of 300 seconds around the hub's
+//! clock, while certificate, revocation and sign-out times are checked for
+//! being too far in the future. Verification takes
 //! the raw system time, and [`ViewerState`] turns it into a reading of its
 //! own directory time floor, which never goes back.
 //!

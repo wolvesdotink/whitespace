@@ -5,10 +5,11 @@ import type { Clock, ViewerState, WhitespaceCrypto } from "./core.ts";
 /**
  * The names this package stores under.
  *
- * - `account` holds the account record: the root key, the session and a
- *   state. It holds the enrolment body too until account creation has been
- *   finalized locally, and it is gone once the record has been discarded.
- *   Only the account helpers write it (see `createAccount`).
+ * - `account` holds the account record: the root key, the session until
+ *   `markSignedOut`, a state and an attempt count. It holds the enrolment
+ *   body too until account creation has been finalized locally, and it is
+ *   gone once the record has been discarded. Only the account helpers
+ *   write it (see `createAccount`).
  * - `viewer-state` holds the stored `ViewerState`.
  */
 export type StoreName = "account" | "viewer-state";
@@ -22,20 +23,19 @@ export type StoreName = "account" | "viewer-state";
  * An implementation must guarantee:
  *
  * - Atomicity. Each call acts on one name in one step. A reader sees the
- *   value before a change or the value after it, never part of one.
- *   `replace` compares and writes in that same step, so of two calls that
- *   expect the same value at most one resolves `true`. This must hold for
- *   every caller that shares the storage, such as two tabs or two
- *   processes, not only within one JavaScript realm.
- * - Durability. When a call that changes a value resolves, the change is
- *   stored as durably as the platform's storage allows, and a later `get`
- *   returns it, also after a restart.
+ *   value before a change or the value after it, never part of one. Each
+ *   `replace` compares against the value present at its own atomic write
+ *   point. This must hold for every caller that shares the storage, such
+ *   as two tabs or two processes, not only within one JavaScript realm.
+ * - Durability. A persistent implementation must retain a completed change
+ *   across restart and return it on a later read unless another operation
+ *   has changed the value.
  * - Failure. A call that rejects has either changed nothing or made its
  *   whole change. It never leaves part of a value. The caller cannot tell
  *   which, so it reads the value again before it relies on either.
- * - Copies. `get` returns a new array the caller may wipe. `set` and
- *   `replace` copy their arguments before they resolve, so the caller can
- *   wipe what it passed in.
+ * - Copies. `get` returns a new array the caller may wipe. The store must
+ *   finish using caller-owned buffers before the operation settles,
+ *   including on rejection.
  */
 export interface SecretStore {
   /** The value under `name`, or `null` if there is none. */

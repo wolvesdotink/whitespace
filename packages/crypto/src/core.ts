@@ -33,7 +33,8 @@ declare const unixSecondsBrand: unique symbol;
 export type UnixSeconds = number & { readonly [unixSecondsBrand]: true };
 
 /**
- * The latest time the client core takes: 9999-12-31T23:59:59Z. Every reading
+ * The latest time the TypeScript cryptographic API and WebAssembly adapter
+ * accept is 9999-12-31T23:59:59Z. Every reading
  * of `Date.now()` since 1978 is above it, so milliseconds given as seconds
  * fail instead of being signed.
  */
@@ -93,10 +94,8 @@ function wellFormed(text: string): string {
 }
 
 /**
- * A plain copy of `value` in the JavaScript heap. The glue copies its
- * arguments into WebAssembly memory one after another, and a conversion that
- * throws there can leave an unwiped copy behind. A plain `Uint8Array` made
- * here cannot throw in that conversion, whatever the caller passed.
+ * A plain copy of `value` in the JavaScript heap. A plain copy avoids
+ * caller-supplied conversions in the generated glue.
  */
 function plainCopy(value: Uint8Array): Uint8Array {
   if (!(value instanceof Uint8Array)) throw new CryptoError("invalid_input");
@@ -317,7 +316,7 @@ export class RootKey {
     return statement<NewRevocationBody>(made, ["revocation"]);
   }
 
-  /** Frees the key in WebAssembly memory. Later calls fail. */
+  /** Disposal frees the underlying handle, after which operations that require it fail. */
   dispose(): void {
     this.#key.free();
   }
@@ -392,8 +391,9 @@ export class Session {
   }
 
   /**
-   * A signer for `createApiClient`. It reads `clock` once per request. The
-   * session must stay alive as long as the client uses it.
+   * A signer for `createApiClient`. The signer reads `clock` once each time
+   * it is invoked. The session must stay alive as long as the client uses
+   * it.
    */
   signer(clock: Clock = systemClock): Signer {
     return (input) => this.signRequest(input, clock());
@@ -443,7 +443,8 @@ export class Session {
    * Signs the sign-out statement. The result is the body of
    * `POST /identity/accounts/{account}/sign-outs`. A successful sign-out
    * drops this handle's device key. Later calls cannot sign with that
-   * handle. Delete any stored session copy.
+   * handle. Delete any stored session copy: for the account record,
+   * `markSignedOut` removes it.
    */
   signOut(deviceTime: UnixSeconds): SignedStatement<NewSignOutBody> {
     const time = unixSeconds(deviceTime);
@@ -451,7 +452,7 @@ export class Session {
     return statement<NewSignOutBody>(made, ["sign_out"]);
   }
 
-  /** Frees the key in WebAssembly memory. Later calls fail. */
+  /** Disposal frees the underlying handle, after which operations that require it fail. */
   dispose(): void {
     this.#session.free();
   }
@@ -549,6 +550,7 @@ export class ViewerState {
     return verifiedPost(made);
   }
 
+  /** Disposal frees the underlying handle, after which operations that require it fail. */
   dispose(): void {
     this.#state.free();
   }
