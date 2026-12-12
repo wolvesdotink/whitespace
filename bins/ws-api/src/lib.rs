@@ -96,9 +96,9 @@ const POOL_CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
             name = "posts",
             description = "Text posts: publishing, reading, deleting, a creator's posts and the \
                            following feed. See docs/protocol/posts.md. How this is sorted: every \
-                           list is newest first by the hub's publication time, and by post id, \
-                           larger first, among posts of the same second. Nothing else counts and \
-                           nothing is inserted. Each page names this rule in `rule` as \
+                           list is newest first by the hub's publication time, and among posts of \
+                           the same second the one the hub published later first. Nothing else \
+                           counts and nothing is inserted. Each page names this rule in `rule` as \
                            `newest_first`. Posts with images are refused with \
                            `media_not_supported` for now.",
         ),

@@ -214,15 +214,20 @@ export interface paths {
         /**
          * A creator's posts.
          * @description The posts of one account, newest first by the hub's publication time,
-         *     and by post id, larger first, among posts of the same second. Nothing
-         *     else decides the order. The answer names the rule in `rule`.
+         *     and among posts of the same second the one the hub published later
+         *     first. Nothing else decides the order. The answer names the rule in
+         *     `rule`.
          *
          *     Pages are read with `cursor`. A walk shows each post at most once and
          *     never skips a post that existed when the walk began and still exists
-         *     when the walk reaches its place. A page holds `limit` posts unless the
-         *     list ends, also when the hub withholds posts in between, and the
-         *     cursor names only a post the hub served. No answer says how many posts an account has, and the same
-         *     answer comes for an account without posts and for an id no account has.
+         *     when the walk reaches its place. A post published during the walk comes
+         *     above its place and is not on the walk. A page holds `limit` posts
+         *     unless the list ends, also when the hub withholds posts in between, and
+         *     the cursor names only a post the hub served. The cursor holds the
+         *     hub's publication sequence number of that post, so two cursors show how
+         *     many posts the whole hub published between two posts of the list. No
+         *     answer says how many posts an account has, and the same answer comes
+         *     for an account without posts and for an id no account has.
          */
         get: operations["list_account_posts"];
         put?: never;
@@ -242,33 +247,35 @@ export interface paths {
         };
         /**
          * Your following feed.
-         * @description The posts of the accounts the caller follows, strictly newest first by
-         *     the hub's publication time, and by post id, larger first, among posts
-         *     of the same second. Nothing is inserted: no recommendation, no paid
+         * @description The posts of the accounts the caller follows, newest first by the hub's
+         *     publication time, and among posts of the same second the one the hub
+         *     published later first. Nothing is inserted: no recommendation, no paid
          *     placement. The caller's own posts are not in it. The answer names the
          *     rule in `rule`.
          *
          *     A page read without `cursor` starts a walk and carries a `mark`. Pages
          *     are then read with `cursor`, as for a creator's posts. A walk shows
          *     only posts published before its first page was read: a post published
-         *     during the walk is in the next refresh instead.
+         *     during the walk comes above the walk's place.
          *
-         *     To refresh, the app passes the `mark` it kept as `since`. That walk
-         *     holds exactly the posts of followed accounts published after the mark,
-         *     newest first by the same rule, wherever they land in that order: also
-         *     a post of the same second with a smaller post id, and a post whose
-         *     publication read the clock earlier but committed later. The page with
-         *     the last of them has `caught_up` true, and its `next_cursor` starts the
-         *     walk of the older posts, all posts published up to the mark, from the
-         *     top. The two walks together show every post of the feed once, so the
-         *     app can show the new posts, then a marker, then the older posts. The
-         *     new mark comes with the first page of the walk of new posts. Without
-         *     `since`, `caught_up` is true at the end of the feed. The hub stores
-         *     nothing about what the caller has seen.
+         *     New posts: the app passes the `mark` it kept as `since`, on the first
+         *     page of a walk and on every page after it. A post is new if the hub
+         *     published it after the mark. `since` changes no post of a page, only
+         *     `new_posts` and `caught_up`. The order is the hub's publication order,
+         *     so the new posts of a walk all come before the others: `new_posts` says
+         *     how many of this page's posts are new, and `caught_up` turns true on
+         *     the first page after which no new post follows. The app draws "you
+         *     have seen everything new" there, after the last new post, and keeps
+         *     scrolling into older posts with the same cursor. It keeps the new
+         *     `mark` of the walk's first page for the next walk. A mark from the
+         *     future makes nothing new, and a mark of zero everything.
          *
-         *     Following or unfollowing an account changes the pages read after it.
-         *     The posts an account published before the mark, followed after it, are
-         *     not new: they are in the walk of the older posts.
+         *     Following or unfollowing an account changes the pages read after it:
+         *     each page shows the posts of the accounts followed when it is read, at
+         *     their places. Posts of a newly followed account above the walk's place
+         *     are not on this walk, and they are not new on a later walk if they came
+         *     before the mark it uses. To see them, start a new walk. So every new
+         *     post is shown as new when the accounts followed stay the same.
          */
         get: operations["get_feed"];
         put?: never;
@@ -707,23 +714,30 @@ export interface components {
         /** @description One page of the following feed. */
         FeedPage: {
             /**
-             * @description True on the page that ends the walk: with `since`, the page with
-             *     the last new post, or the first page if there is none; without it,
-             *     the last page of the feed.
+             * @description With `since`: true when no post newer than the mark follows this
+             *     page, so the last new post is on this page or an earlier one. The
+             *     app draws "you have seen everything new" after post `new_posts` of
+             *     the first page where this is true. Null without `since`.
              */
-            caught_up: boolean;
+            caught_up?: boolean | null;
             /**
-             * @description On a page read without `cursor`: the mark to pass as `since` next
-             *     time, to get exactly the posts published after this page was read.
-             *     Null on a page read with `cursor`. The app keeps it on the phone,
-             *     and the hub stores nothing about what an account has seen. Treat it
-             *     as opaque.
+             * @description On a page read without `cursor`: the mark to pass as `since` on a
+             *     later walk. Every post published after this page was read is new
+             *     against it. Null on a page read with `cursor`. The app keeps it on
+             *     the phone, and the hub stores nothing about what an account has
+             *     seen.
              */
             mark?: string | null;
             /**
-             * @description The cursor of the next page, or null at the end of the feed. After
-             *     the last new post of a walk that began with `since`, it starts the
-             *     walk of the older posts. Treat it as opaque.
+             * Format: int32
+             * @description With `since`: how many posts at the start of `posts` are new, that
+             *     is, were published after the mark. The new posts of a walk always
+             *     come before the others. Null without `since`.
+             */
+            new_posts?: number | null;
+            /**
+             * @description The cursor of the next page, or null at the end of the feed. Treat
+             *     it as opaque.
              */
             next_cursor?: string | null;
             /** @description The posts of this page, in the order of `rule`. */
@@ -1566,7 +1580,7 @@ export interface operations {
             query?: {
                 /** @description The `next_cursor` of the page before. Without it, a new walk from the newest posts. */
                 cursor?: string;
-                /** @description The `mark` of an earlier first page. The walk then holds the posts published after it. Only without `cursor`. */
+                /** @description The `mark` of an earlier first page. The answer then says which of its posts the hub published after it. On every page of a walk, with or without `cursor`. */
                 since?: string;
                 /** @description How many posts a page holds at most: 1 to 50, by default 20. */
                 limit?: number;
@@ -1586,7 +1600,7 @@ export interface operations {
                     "application/json": components["schemas"]["FeedPage"];
                 };
             };
-            /** @description `malformed`: the query has another parameter, or one twice, or both `cursor` and `since`, or the request has a body. `invalid_cursor`: the cursor or the mark is malformed or of another kind. `invalid_limit`: the limit is not a whole number from 1 to 50. Or the signature header does not parse. */
+            /** @description `malformed`: the query has another parameter, or one twice, or the request has a body. `invalid_cursor`: the cursor or the mark is malformed or of another kind. `invalid_limit`: the limit is not a whole number from 1 to 50. Or the signature header does not parse. */
             400: {
                 headers: {
                     [name: string]: unknown;
