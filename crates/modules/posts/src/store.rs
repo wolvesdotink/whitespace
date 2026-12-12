@@ -754,11 +754,14 @@ fn served(rows: Vec<Row>) -> Served {
 }
 
 /// The post `post_id`, or `None` if
-/// the hub may not serve it: never published, deleted, or signed by a key
-/// revoked at or before its receipt time. The three are not told apart.
+/// the hub may not serve it: never published, deleted, signed by a key
+/// revoked at or before its receipt time, or of an account the hub
+/// deleted, in the read's snapshot, before the erasure removed the row.
+/// The four are not told apart.
 pub(crate) async fn read(
     pool: &PgPool,
     directory: &dyn KeyDirectory,
+    standing: &dyn AccountStanding,
     post_id: &ContentId,
 ) -> Result<Option<Served>, Failure> {
     let mut tx = begin_read(pool).await?;
@@ -772,7 +775,15 @@ pub(crate) async fn read(
     let Some(found) = found else {
         return Ok(None);
     };
-    let rows = servable(&mut tx, directory, vec![row(found)?]).await?;
+    let found = row(found)?;
+    let deleted = standing
+        .deleted(&mut tx, std::slice::from_ref(&found.account))
+        .await
+        .map_err(lookup_failure)?;
+    if !deleted.is_empty() {
+        return Ok(None);
+    }
+    let rows = servable(&mut tx, directory, vec![found]).await?;
     tx.commit().await?;
     Ok((!rows.is_empty()).then(|| served(rows)))
 }
@@ -901,15 +912,28 @@ async fn page(
 }
 
 /// One page of the posts of `account`, newest first, below the sequence
-/// number `before`.
+/// number `before`. Empty, as for an account without posts, when the hub
+/// deleted the account, in the page's snapshot.
 pub(crate) async fn account_page(
     pool: &PgPool,
     directory: &dyn KeyDirectory,
+    standing: &dyn AccountStanding,
     account: &AccountId,
     before: Option<u64>,
     limit: u32,
 ) -> Result<Page, Failure> {
     let mut tx = begin_page(pool).await?;
+    let deleted = standing
+        .deleted(&mut tx, std::slice::from_ref(account))
+        .await
+        .map_err(lookup_failure)?;
+    if !deleted.is_empty() {
+        tx.commit().await?;
+        return Ok(Page {
+            served: Served { posts: Vec::new() },
+            following: None,
+        });
+    }
     let page = page(&mut tx, directory, &[*account], None, before, limit).await?;
     tx.commit().await?;
     Ok(page)
@@ -923,7 +947,8 @@ pub(crate) async fn account_page(
 /// that publication is withheld, deleted or of an account the reader does
 /// not follow.
 ///
-/// Refuses a reader the hub deleted, in the page's snapshot.
+/// Refuses a reader the hub deleted, and leaves out the posts of followed
+/// accounts the hub deleted, both in the page's snapshot.
 pub(crate) async fn feed_page(
     pool: &PgPool,
     directory: &dyn KeyDirectory,
@@ -941,7 +966,18 @@ pub(crate) async fn feed_page(
     if !deleted.is_empty() {
         return Err(account_deleted());
     }
+    // The follow graph keeps the edges of a deleted account until the
+    // social module's erasure removes them. The page leaves out every
+    // account deleted in its own snapshot, before it reads any post.
     let follows = graph.following(&mut tx, reader).await?;
+    let gone = standing
+        .deleted(&mut tx, &follows)
+        .await
+        .map_err(lookup_failure)?;
+    let follows: Vec<AccountId> = follows
+        .into_iter()
+        .filter(|account| !gone.contains(account))
+        .collect();
     let mark: i64 = sqlx::query_scalar("SELECT value FROM posts.publication_counter")
         .fetch_one(&mut *tx)
         .await?;

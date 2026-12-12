@@ -188,3 +188,85 @@ async fn a_handler_stopped_between_batches_goes_on_where_it_stopped(pool: PgPool
         .unwrap_or_else(|err| panic!("{err:?}"));
     assert_eq!(site.rows_naming(gone).await, (0, 0));
 }
+
+/// One batch of the erasure reads a bounded number of edges, whatever the
+/// degree of the deleted account and however many unrelated edges the
+/// table holds: the plan reads each side through an index that starts
+/// with the account and stops after the batch.
+#[sqlx::test(migrations = false)]
+async fn an_erasure_batch_reads_a_bounded_number_of_edges(pool: PgPool) {
+    let site = Site::start(pool.clone()).await;
+    let _ = &site;
+    // Account 1 follows 300 accounts and is followed by 3000. 30000 more
+    // edges join other accounts. The ids are 16-byte big-endian numbers.
+    sqlx::query(
+        "INSERT INTO social.accounts (account, following_issued, follower_issued)
+         SELECT decode(lpad(to_hex(n), 32, '0'), 'hex'), 1000000, 1000000
+         FROM generate_series(1, 40000) AS n",
+    )
+    .execute(&pool)
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
+    sqlx::query(
+        "INSERT INTO social.follows (follower, followee, following_position, follower_position)
+         SELECT decode(lpad(to_hex(a), 32, '0'), 'hex'), decode(lpad(to_hex(b), 32, '0'), 'hex'),
+                row_number() OVER (PARTITION BY a ORDER BY b),
+                row_number() OVER (PARTITION BY b ORDER BY a)
+         FROM (
+             SELECT 1 AS a, n AS b FROM generate_series(2, 301) AS n
+             UNION ALL SELECT n, 1 FROM generate_series(1001, 4000) AS n
+             UNION ALL SELECT n, n + 1 FROM generate_series(5000, 34999) AS n
+         ) AS edges",
+    )
+    .execute(&pool)
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
+    sqlx::query("ANALYZE social.follows")
+        .execute(&pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+
+    let mut me = [0u8; 16];
+    me[15] = 1;
+    let plan: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF, SUMMARY OFF) {}",
+        store::ERASE_ENDS
+    )))
+    .bind(&me[..])
+    .bind(store::ERASE_BATCH)
+    .fetch_all(&pool)
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
+    let text = plan.join("\n");
+
+    // Both sides read through an index that starts with the account.
+    assert!(
+        text.contains("using follows_by_followee_follower on follows"),
+        "{text}"
+    );
+    assert!(text.contains("using follows_pkey on follows"), "{text}");
+    // Nothing is read and thrown away, and no scan of follows returns more
+    // rows than a batch.
+    assert!(!text.contains("Rows Removed by Filter"), "{text}");
+    assert!(!text.contains("Seq Scan"), "{text}");
+    for line in text.lines().filter(|line| line.contains(" on follows")) {
+        let rows = actual(line, "rows=") * actual(line, "loops=");
+        assert!(
+            rows <= f64::from(u32::try_from(store::ERASE_BATCH).unwrap_or(0)),
+            "{line}\n{text}"
+        );
+    }
+}
+
+/// The number after `key` in a line of a plan, such as `rows=100.00`.
+fn actual(line: &str, key: &str) -> f64 {
+    let from = line
+        .rfind(key)
+        .unwrap_or_else(|| panic!("no {key} in {line}"))
+        + key.len();
+    line[from..]
+        .split(|c: char| !(c.is_ascii_digit() || c == '.'))
+        .next()
+        .and_then(|number| number.parse().ok())
+        .unwrap_or_else(|| panic!("no number after {key} in {line}"))
+}

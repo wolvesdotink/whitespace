@@ -656,6 +656,19 @@ pub(crate) async fn counts(
 /// How many other accounts one batch of [`erase`] handles at most.
 pub(crate) const ERASE_BATCH: i64 = 100;
 
+/// The accounts at the other end of up to `$2` edges of `$1`, in the order
+/// of their ids. Each side reads at most `$2` rows of an index that starts
+/// with `$1` and is ordered by the other end: the primary key for the
+/// accounts `$1` follows, `follows_by_followee_follower` for its followers.
+/// So a batch costs the same for an account with millions of followers.
+pub(crate) const ERASE_ENDS: &str = "SELECT other FROM (
+         (SELECT followee AS other FROM social.follows WHERE follower = $1
+          ORDER BY followee LIMIT $2)
+         UNION
+         (SELECT follower FROM social.follows WHERE followee = $1
+          ORDER BY follower LIMIT $2)
+     ) AS ends ORDER BY other LIMIT $2";
+
 /// Removes every follow of and to `account`, which the hub deleted, and
 /// then its row in `accounts`. Publishes nothing.
 ///
@@ -672,19 +685,11 @@ pub(crate) async fn erase(pool: &PgPool, account: &AccountId, env: &Env) -> Resu
     let me = id(account);
     loop {
         let mut tx = begin(pool).await?;
-        let others: Vec<Vec<u8>> = sqlx::query_scalar(
-            "SELECT other FROM (
-                 (SELECT followee AS other FROM social.follows WHERE follower = $1
-                  ORDER BY followee LIMIT $2)
-                 UNION
-                 (SELECT follower FROM social.follows WHERE followee = $1
-                  ORDER BY follower LIMIT $2)
-             ) AS ends ORDER BY other LIMIT $2",
-        )
-        .bind(me)
-        .bind(ERASE_BATCH)
-        .fetch_all(&mut *tx)
-        .await?;
+        let others: Vec<Vec<u8>> = sqlx::query_scalar(ERASE_ENDS)
+            .bind(me)
+            .bind(ERASE_BATCH)
+            .fetch_all(&mut *tx)
+            .await?;
         let mut rows = others.clone();
         rows.push(me.to_vec());
         rows.sort_unstable();

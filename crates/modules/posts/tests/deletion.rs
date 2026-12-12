@@ -83,6 +83,51 @@ async fn a_deleted_account_is_hidden_at_once_and_erased_by_its_handler(pool: sql
     assert_eq!(topics, ["posts.post_published"]);
 }
 
+/// The reads check the author's standing themselves, in their own
+/// snapshot: a post of a deleted account is not served even while the key
+/// directory still has its keys and the follow graph still has its edges,
+/// as before the other modules' handlers ran.
+#[sqlx::test(migrations = false)]
+async fn every_read_leaves_out_a_deleted_author_by_its_standing(pool: sqlx::PgPool) {
+    let site = Site::start(pool.clone()).await;
+    let quill = site.creator(account(1), 1).await;
+    let fern = site.creator(account(2), 2).await;
+    let mut quills = Vec::new();
+    for text in ["One.", "Two."] {
+        let envelope = quill.post(text);
+        site.publish(&quill, &envelope)
+            .await
+            .assert_status(StatusCode::CREATED);
+        quills.push(post_id(&envelope));
+    }
+    let kept = fern.post("Fern stays.");
+    site.publish(&fern, &kept)
+        .await
+        .assert_status(StatusCode::CREATED);
+    site.follow(fern.account, quill.account).await;
+    site.follow(fern.account, fern.account).await;
+    let before = site.walk_feed(fern.account, 10).await;
+    assert_eq!(before.len(), 3);
+
+    // Only the standing changes: no key goes, no edge goes.
+    sqlx::query("INSERT INTO test_identity.deleted (account) VALUES ($1)")
+        .bind(&quill.account.as_bytes()[..])
+        .execute(&pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+
+    for id in &quills {
+        site.read(id)
+            .await
+            .assert_refused(StatusCode::NOT_FOUND, "post_not_found");
+    }
+    assert!(site.walk_account(quill.account, 10).await.is_empty());
+    assert_eq!(site.walk_feed(fern.account, 10).await, [post_id(&kept)]);
+    site.read(&post_id(&kept))
+        .await
+        .assert_status(StatusCode::OK);
+}
+
 /// Publishes `live` posts of `creator` and then `deleted` more that it
 /// deletes. Returns the post ids of both, in publication order.
 async fn fill(
