@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
-use ws_core::{AppState, Problem, SignedRequest};
+use ws_core::{AccountStanding, AppState, Problem, SignedRequest};
 
 use crate::env::Env;
 use crate::error::{Code, Failure, Refused};
@@ -52,6 +52,14 @@ pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
         .routes(routes!(by_account))
         .layer(map_response(public_cache));
     own.merge(public).layer(Extension(Shared { env }))
+}
+
+/// The account standing of the app. A missing one is a wiring mistake,
+/// and the route fails closed.
+fn standing(state: &AppState) -> Result<&dyn AccountStanding, Failure> {
+    state
+        .account_standing()
+        .ok_or(Failure::Internal("the app has no account standing"))
 }
 
 async fn private_cache(mut response: Response) -> Response {
@@ -290,6 +298,12 @@ type PathParam = Result<Path<String>, PathRejection>;
                       only: the time the handle can change again, as an HTTP-date.")),
         ),
         (
+            status = 410,
+            description = "`account_deleted`: the hub deleted the caller's account.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
             status = 413,
             description = "The body is larger than 96 KiB.",
             body = Problem,
@@ -313,7 +327,8 @@ async fn put_own(
 ) -> Result<Response, Failure> {
     let new = new_profile(signed.body())?;
     let account = signed.caller().account();
-    let (saved, own) = store::put(state.pool(), &account, &new, &shared.env).await?;
+    let (saved, own) =
+        store::put(state.pool(), standing(&state)?, &account, &new, &shared.env).await?;
     let view = own_view(own);
     Ok(match saved {
         Saved::Created => {
@@ -367,7 +382,7 @@ async fn get_own(
     signed: SignedRequest,
 ) -> Result<Json<OwnProfileView>, Failure> {
     let account = signed.caller().account();
-    store::own(state.pool(), &account, &shared.env)
+    store::own(state.pool(), standing(&state)?, &account, &shared.env)
         .await?
         .map(|own| Json(own_view(own)))
         .ok_or_else(Failure::not_found)
@@ -404,6 +419,12 @@ async fn get_own(
             body = Problem,
             content_type = "application/problem+json",
         ),
+        (
+            status = 410,
+            description = "`account_deleted`: the hub deleted the caller's account.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
     ),
 )]
 async fn delete_own(
@@ -412,7 +433,7 @@ async fn delete_own(
     signed: SignedRequest,
 ) -> Result<StatusCode, Failure> {
     let account = signed.caller().account();
-    if store::delete(state.pool(), &account, &shared.env).await? {
+    if store::delete(state.pool(), standing(&state)?, &account, &shared.env).await? {
         Ok(StatusCode::NO_CONTENT)
     } else {
         Err(Failure::not_found())
@@ -455,7 +476,7 @@ async fn by_handle(
     let Ok(handle) = Handle::parse(&handle) else {
         return Err(Failure::not_found());
     };
-    store::by_handle(state.pool(), &handle)
+    store::by_handle(state.pool(), standing(&state)?, &handle)
         .await?
         .map(|profile| Json(profile_view(profile)))
         .ok_or_else(Failure::not_found)
@@ -499,7 +520,7 @@ async fn by_account(
     let refused = || Failure::refuse(Code::Malformed, "An account id is 32 lowercase hex digits.");
     let account = path_text(account, refused)?;
     let account = text::parse_account(&account).ok_or_else(refused)?;
-    store::by_account(state.pool(), &account)
+    store::by_account(state.pool(), standing(&state)?, &account)
         .await?
         .map(|profile| Json(profile_view(profile)))
         .ok_or_else(Failure::not_found)
