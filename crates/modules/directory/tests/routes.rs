@@ -420,6 +420,16 @@ fn every_route_is_described() {
             "{path}"
         );
         assert!(operation["security"].is_null(), "{path} is signed");
+        // Every route can answer `busy`, so every 503 declares
+        // `Retry-After`.
+        let unavailable = &operation["responses"]["503"];
+        assert!(
+            unavailable["description"]
+                .as_str()
+                .is_some_and(|d| d.contains("`busy`")),
+            "{path}"
+        );
+        assert!(unavailable["headers"]["Retry-After"].is_object(), "{path}");
     }
     let text = doc.to_string();
     for code in ws_directory::Code::ALL {
