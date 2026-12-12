@@ -81,6 +81,19 @@ pub fn passed_bound(clock: UnixTime) -> Option<UnixTime> {
         .map(UnixTime::from_secs)
 }
 
+/// How long a provider may go without a fresh delist page before it
+/// alerts its operator, in seconds of its provider clock: six poll
+/// intervals, section 16.3. Not a parser limit.
+pub const DELIST_ALERT_SECS: u64 = 1800;
+
+/// Whether a provider that last verified a fresh delist page at
+/// `fresh_since` should alert its operator at `clock`, section 16.3: once
+/// the clock is at or after `fresh_since` plus [`DELIST_ALERT_SECS`]. The
+/// sum saturates.
+pub fn delist_feed_stale(fresh_since: UnixTime, clock: UnixTime) -> bool {
+    clock >= fresh_since.saturating_add(DELIST_ALERT_SECS)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -156,6 +169,14 @@ mod tests {
         assert!(!is_live(t(u64::MAX - 301), t(u64::MAX - 1)));
         assert_eq!(passed_bound(t(299)), None);
         assert_eq!(passed_bound(t(300)), Some(t(0)));
+    }
+
+    #[test]
+    fn the_delist_alert_comes_after_half_an_hour() {
+        assert!(!delist_feed_stale(t(1000), t(2799)));
+        assert!(delist_feed_stale(t(1000), t(2800)));
+        assert!(!delist_feed_stale(UnixTime::NEVER, t(u64::MAX - 1)));
+        assert!(delist_feed_stale(UnixTime::NEVER, UnixTime::NEVER));
     }
 
     proptest! {

@@ -51,11 +51,21 @@ where
     /// [`Upload`](crate::Upload). The sweep runs in a task of its own,
     /// which finishes even if this future is dropped.
     pub async fn sweep(&self) -> Result<SweepReport, ProviderError> {
-        self.detached(|p| async move {
-            p.drain().await;
-            p.sweep_now().await
-        })
-        .await?
+        let result = self
+            .detached(|p| async move {
+                p.drain().await;
+                p.sweep_now().await
+            })
+            .await?;
+        // Downloads check at once whether their object ended. A failed
+        // sweep may have detached objects too.
+        if result
+            .as_ref()
+            .map_or(true, |report| report.objects_deleted > 0)
+        {
+            self.objects_ended();
+        }
+        result
     }
 
     async fn sweep_now(&self) -> Result<SweepReport, ProviderError> {

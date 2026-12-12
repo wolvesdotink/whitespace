@@ -17,8 +17,8 @@ use std::time::Duration;
 use sqlx::PgPool;
 use ws_crypto::{SignatureAlgorithm, SigningKey};
 use ws_protocol::{
-    AccountId, ContentId, GrantId, KeyId, Lease, LeaseAcknowledgement, MediaType, ObjectState,
-    ProviderId, UnixTime, UploadGrant, UploadGrantFields,
+    AccountId, ContentId, DelistPage, GrantId, KeyId, Lease, LeaseAcknowledgement, MediaType,
+    ObjectState, ProviderId, UnixTime, UploadGrant, UploadGrantFields,
 };
 use ws_storage::{
     ByteRange, FsBackend, HubKeys, KeySource, ManualClock, PgStateStore, Provider, ProviderError,
@@ -253,6 +253,40 @@ impl Fixture {
         .unwrap()
         .as_bytes()
         .to_vec()
+    }
+
+    /// A delist page for this provider, signed by the fixture's hub key and
+    /// issued now, that answers `after` and lists `ids`. Its next is
+    /// `after` plus the number of ids.
+    pub fn page(&self, after: u64, ids: &[ContentId], more: bool) -> Vec<u8> {
+        self.page_with(
+            self.provider_id,
+            after,
+            after + ids.len() as u64,
+            self.now(),
+            more,
+            ids,
+            &self.hub,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn page_with(
+        &self,
+        provider: ProviderId,
+        after: u64,
+        next: u64,
+        issued_at: UnixTime,
+        more: bool,
+        ids: &[ContentId],
+        key: &SigningKey,
+    ) -> Vec<u8> {
+        DelistPage::new(provider, after, next, issued_at, more, ids.to_vec())
+            .unwrap()
+            .sign(key)
+            .unwrap()
+            .as_bytes()
+            .to_vec()
     }
 
     /// Uploads `bytes` under `grant` in pieces.

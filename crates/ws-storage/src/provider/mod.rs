@@ -18,6 +18,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use tracing::warn;
 use ws_protocol::{GrantId, KeyId, ProviderId, StructureType, UnixTime};
 
+pub use delist::{DelistApplied, DelistStatus};
 pub use download::{ByteRange, Download};
 pub use recovery::RecoveryReport;
 pub use sweep::SweepReport;
@@ -52,8 +53,11 @@ const BATCH: u32 = 256;
 /// - [`open`](Self::open), then [`Download::next_chunk`] (section 11);
 /// - [`sweep`](Self::sweep) regularly, at least every few minutes, so that
 ///   bytes are deleted within the hour section 10.4 allows;
-/// - [`delist`](Self::delist) when the hub delists a content id
-///   (section 16).
+/// - [`delist_status`](Self::delist_status) for the cursor to ask the
+///   hub with, then [`apply_delist_page`](Self::apply_delist_page) with the
+///   page the hub sent (section 16.3 and section 7.1 of the HTTP binding);
+/// - [`delist`](Self::delist), only in the hub's own hosted provider, when
+///   the hub delists a content id (section 16).
 ///
 /// Clones share everything.
 ///
@@ -98,6 +102,10 @@ struct Inner<B, S, K, C> {
     /// Held while a drain runs, so that an operation that drains waits for
     /// a drain that already took the queue.
     draining: tokio::sync::Mutex<()>,
+    /// Counts the steps of this provider that stopped serving objects: a
+    /// delisting or a deletion decision. A download watches it to notice
+    /// soon that its object may have ended.
+    ended: tokio::sync::watch::Sender<u64>,
     #[cfg(test)]
     hooks: Hooks,
     /// The claim on the backend. The last field, so that it is released
@@ -269,6 +277,7 @@ where
                 recovery: tokio::sync::Mutex::new(None),
                 abandoned: Mutex::new(VecDeque::new()),
                 draining: tokio::sync::Mutex::new(()),
+                ended: tokio::sync::watch::Sender::new(0),
                 #[cfg(test)]
                 hooks: Hooks::new(),
                 claim,
@@ -298,6 +307,7 @@ where
                 recovery: tokio::sync::Mutex::new(None),
                 abandoned: Mutex::new(VecDeque::new()),
                 draining: tokio::sync::Mutex::new(()),
+                ended: tokio::sync::watch::Sender::new(0),
                 hooks,
                 claim,
             }),
@@ -317,6 +327,14 @@ where
     /// The state store.
     pub fn state(&self) -> &S {
         &self.inner.state
+    }
+
+    /// Tells every download of this provider that an object may have
+    /// stopped being served, so that each checks its own.
+    fn objects_ended(&self) {
+        self.inner
+            .ended
+            .send_modify(|count| *count = count.wrapping_add(1));
     }
 
     /// The provider clock, read and stored durably, section 10.3.

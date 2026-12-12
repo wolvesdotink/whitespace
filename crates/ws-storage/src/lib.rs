@@ -16,8 +16,8 @@
 //!   only: it needs directory-relative file operations and hard links to
 //!   be safe against links planted in its directories.
 //! - [`StateStore`]: grant records, retain untils, attached generations,
-//!   the list of generations to delete, the delist list and the provider
-//!   clock. Each method is one atomic step of the specification.
+//!   the list of generations to delete, the delist list, the delist
+//!   cursor and the provider clock. Each method is one atomic step of the specification.
 //!   [`PgStateStore`] keeps them in Postgres.
 //! - [`KeySource`]: the hub grant key, standing in for the key directory
 //!   of section 12. [`HubKeys`] takes it from configuration.
@@ -143,7 +143,8 @@ pub use error::{ProviderError, Refusal, StorageError};
 pub use ids::{GenerationId, UploadId};
 pub use keys::{Cutoffs, HubGrantKey, HubKeys, KeySource};
 pub use provider::{
-    ByteRange, CHUNK_LEN, Download, Provider, RecoveryReport, SweepReport, Upload, UploadReceipt,
+    ByteRange, CHUNK_LEN, DelistApplied, DelistStatus, Download, Provider, RecoveryReport,
+    SweepReport, Upload, UploadReceipt,
 };
 #[cfg(all(test, unix))]
 mod tests;
@@ -155,7 +156,7 @@ mod tests;
 extern crate self as ws_storage;
 
 pub use state::{
-    CompleteOutcome, Decision, Fencer, HeldFence, LeaseOutcome, MIGRATIONS, PgStateStore,
-    RemovalOutcome, Reservation, ReserveOutcome, SCHEMA, ServableOutcome, Served, StagedObject,
-    StateStore, TryFencer,
+    CompleteOutcome, Decision, DelistFeed, Fencer, HeldFence, LeaseOutcome, MIGRATIONS,
+    PgStateStore, RemovalOutcome, Reservation, ReserveOutcome, SCHEMA, ServableOutcome, Served,
+    StagedObject, StateStore, TryFencer,
 };

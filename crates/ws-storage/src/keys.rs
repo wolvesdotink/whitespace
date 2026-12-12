@@ -1,9 +1,7 @@
 //! The keys a provider needs, standing in for the key directory.
 
 use ws_crypto::VerifyingKey;
-use ws_protocol::limits::{
-    MAX_CLOCK_SKEW_SECS, MAX_DELIST_PAGE_AGE_SECS, MAX_LEASE_DELIVERY_SECS,
-};
+use ws_protocol::limits::{MAX_CLOCK_SKEW_SECS, MAX_DELIST_PAGE_AGE_SECS, MAX_LEASE_DELIVERY_SECS};
 use ws_protocol::{KeyId, StructureType, UnixTime};
 
 /// A hub grant key to check an envelope against, with its cut-off for
@@ -78,8 +76,7 @@ impl Cutoffs {
         Self {
             grants: last_grant_expires_at.saturating_add(MAX_CLOCK_SKEW_SECS),
             leases: rotated_at.saturating_add(MAX_LEASE_DELIVERY_SECS + MAX_CLOCK_SKEW_SECS),
-            delist_pages: rotated_at
-                .saturating_add(MAX_DELIST_PAGE_AGE_SECS + MAX_CLOCK_SKEW_SECS),
+            delist_pages: rotated_at.saturating_add(MAX_DELIST_PAGE_AGE_SECS + MAX_CLOCK_SKEW_SECS),
         }
     }
 

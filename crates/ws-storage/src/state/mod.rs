@@ -215,6 +215,18 @@ pub struct Served {
     pub media_type: MediaType,
 }
 
+/// The delist feed of section 7.1 of the HTTP binding, as stored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DelistFeed {
+    /// The cursor to ask the hub with next: 0, or the next of the last
+    /// page whose delistings are all durable.
+    pub cursor: u64,
+    /// The provider clock value from which the alert of section 16.3
+    /// counts: when the provider last verified a fresh page, or when it
+    /// first stored the feed.
+    pub fresh_since: UnixTime,
+}
+
 /// The provider's durable state. See the module documentation for the
 /// rules every implementation follows.
 pub trait StateStore: Send + Sync + 'static {
@@ -473,6 +485,31 @@ pub trait StateStore: Send + Sync + 'static {
         &self,
         content_id: ContentId,
     ) -> impl Future<Output = Result<Option<GenerationId>, StorageError>> + Send;
+
+    /// The stored delist feed. If none is stored, because the cursor was
+    /// lost or never stored, stores and returns cursor 0, with the provider
+    /// clock as the time the alert counts from.
+    fn delist_feed(
+        &self,
+        system: &dyn SystemClock,
+    ) -> impl Future<Output = Result<DelistFeed, StorageError>> + Send;
+
+    /// Stores the cursor of a verified page, section 16.3, after every
+    /// delisting of the page is durable. Moves the cursor from `after` to
+    /// `next` only if it still is `after`, so a cursor that another
+    /// process moved on, or that an operator reset, is kept. Raises the
+    /// time the alert counts from to `fresh_at` in any case. Returns
+    /// whether the stored cursor is `next` now.
+    fn advance_delist_cursor(
+        &self,
+        after: u64,
+        next: u64,
+        fresh_at: UnixTime,
+    ) -> impl Future<Output = Result<bool, StorageError>> + Send;
+
+    /// Sets the stored cursor to 0, when an operator orders recovery
+    /// (section 7.1 of the HTTP binding).
+    fn reset_delist_cursor(&self) -> impl Future<Output = Result<(), StorageError>> + Send;
 
     /// Whether the content id is on the delist list, section 10.3 step 3.
     fn is_delisted(

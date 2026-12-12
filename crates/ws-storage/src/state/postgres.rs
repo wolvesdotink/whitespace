@@ -142,8 +142,8 @@ use crate::hooks::Hooks;
 use crate::hooks::hook;
 use crate::rules;
 use crate::state::{
-    CompleteOutcome, Decision, Fencer, LeaseOutcome, RemovalOutcome, Reservation, ReserveOutcome,
-    ServableOutcome, Served, StagedObject, StateStore, TryFencer,
+    CompleteOutcome, Decision, DelistFeed, Fencer, LeaseOutcome, RemovalOutcome, Reservation,
+    ReserveOutcome, ServableOutcome, Served, StagedObject, StateStore, TryFencer,
 };
 use crate::{GenerationId, StorageError, SystemClock, UploadId};
 
@@ -151,11 +151,18 @@ use crate::{GenerationId, StorageError, SystemClock, UploadId};
 pub const SCHEMA: &str = "storage";
 
 /// The migrations of the `storage` schema, in order.
-pub const MIGRATIONS: &[Migration] = &[Migration::new(
-    1,
-    "provider_state",
-    include_str!("../../migrations/0001_provider_state.sql"),
-)];
+pub const MIGRATIONS: &[Migration] = &[
+    Migration::new(
+        1,
+        "provider_state",
+        include_str!("../../migrations/0001_provider_state.sql"),
+    ),
+    Migration::new(
+        2,
+        "delist_feed",
+        include_str!("../../migrations/0002_delist_feed.sql"),
+    ),
+];
 
 /// A [`StateStore`] in the `storage` schema of a Postgres database.
 ///
@@ -1163,6 +1170,71 @@ impl StateStore for PgStateStore {
         delete_object_row(&mut tx, content_id).await?;
         tx.commit().await?;
         Ok(detached)
+    }
+
+    async fn delist_feed(&self, system: &dyn SystemClock) -> Result<DelistFeed, StorageError> {
+        let row: Option<(i64, i64)> =
+            sqlx::query_as("SELECT next_cursor, fresh_since FROM storage.delist_feed")
+                .fetch_optional(&self.pool)
+                .await?;
+        let (cursor, fresh_since) = match row {
+            Some(row) => row,
+            None => {
+                // The cursor is lost or was never stored: start at 0, and
+                // count the alert time from now. The clock reading is
+                // stored in a step of its own first, so that this step
+                // locks no row after the clock row.
+                let clock = self.clock(system).await?;
+                let mut tx = self.begin().await?;
+                let row: (i64, i64) = sqlx::query_as(
+                    "INSERT INTO storage.delist_feed (next_cursor, fresh_since) VALUES ($1, $2) \
+                     ON CONFLICT (id) DO UPDATE SET next_cursor = storage.delist_feed.next_cursor \
+                     RETURNING next_cursor, fresh_since",
+                )
+                .bind(encode_time(UnixTime::from_secs(0)))
+                .bind(encode_time(clock))
+                .fetch_one(&mut *tx)
+                .await?;
+                tx.commit().await?;
+                row
+            }
+        };
+        Ok(DelistFeed {
+            cursor: decode_time(cursor).as_secs(),
+            fresh_since: decode_time(fresh_since),
+        })
+    }
+
+    async fn advance_delist_cursor(
+        &self,
+        after: u64,
+        next: u64,
+        fresh_at: UnixTime,
+    ) -> Result<bool, StorageError> {
+        let mut tx = self.begin().await?;
+        let moved: Option<bool> = sqlx::query_scalar(
+            "UPDATE storage.delist_feed \
+             SET fresh_since = GREATEST(fresh_since, $3), \
+                 next_cursor = CASE WHEN next_cursor = $1 THEN $2 ELSE next_cursor END \
+             RETURNING next_cursor = $2",
+        )
+        .bind(encode_time(UnixTime::from_secs(after)))
+        .bind(encode_time(UnixTime::from_secs(next)))
+        .bind(encode_time(fresh_at))
+        .fetch_optional(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(moved.unwrap_or(false))
+    }
+
+    async fn reset_delist_cursor(&self) -> Result<(), StorageError> {
+        let mut tx = self.begin().await?;
+        sqlx::query("UPDATE storage.delist_feed SET next_cursor = $1")
+            .bind(encode_time(UnixTime::from_secs(0)))
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(())
     }
 
     async fn is_delisted(&self, content_id: ContentId) -> Result<bool, StorageError> {
