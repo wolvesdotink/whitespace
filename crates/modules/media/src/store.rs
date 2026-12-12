@@ -203,15 +203,14 @@
 //! transaction ends before recording its outcome, a later failure update
 //! applies only if the attempt counter still matches.
 //!
-//! A renewal at a shorter term than the stored lease, after the operator
-//! lowered the term, would not extend the retain until. If no object of
-//! the manifest is lost, it delivers nothing and schedules its next
-//! attempt from the stored retain until. While a manifest has a lost
-//! object, renewal remains eligible even if the current term would leave
-//! retention unchanged. The worker schedules retries with a backoff
-//! capped at one hour ([`RENEW_RETRY_MAX_SECS`]). Polling, backlog,
-//! downtime, and unsuccessful deliveries can delay the next successful
-//! presence check.
+//! After an operator lowers the term, the new deadline may be at or
+//! before the stored deadline. In that case, if no object of the manifest
+//! is lost, the hub delivers nothing and schedules its next attempt from
+//! the stored retain until. While a manifest has a lost object, renewal
+//! remains eligible even if the current term would leave retention
+//! unchanged. The worker schedules retries with a backoff capped at one
+//! hour ([`RENEW_RETRY_MAX_SECS`]). Polling, backlog, downtime, and
+//! unsuccessful deliveries can delay the next successful presence check.
 //!
 //! The stored retain until is the greatest lease deadline whose
 //! acknowledgement the hub successfully stored for the manifest. `lost`

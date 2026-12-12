@@ -36,8 +36,11 @@ where
     ///    is durable when it returns.
     /// 3. For each object decided present, checks again that the backend
     ///    has a file of the recorded length for its generation, for a loss
-    ///    after the step. One whose file is missing or has another length
-    ///    is detached under its fence and reported absent.
+    ///    after the step. If the file is missing or has the wrong length,
+    ///    the provider reconciles that generation under its fence and
+    ///    reports the object absent. Reconciliation detaches the
+    ///    generation only if it is still attached and the file still fails
+    ///    the check.
     /// 4. Returns the acknowledgement of section 10.5 with those states.
     ///    Encode it with [`LeaseAcknowledgement::to_bytes`].
     ///
@@ -81,9 +84,10 @@ where
     /// It runs the steps of [`accept_lease`](Self::accept_lease), with one
     /// more check in the atomic step, before anything changes: each object
     /// must be attached, live and not delisted, and the backend must have
-    /// a file of its recorded length. If one is not, the step changes
-    /// nothing but the stored clock reading, detaches any generation whose
-    /// file is missing or has another length, and returns
+    /// a file of its recorded length. If any object fails the check, the
+    /// atomic step records only the clock reading. Afterward, the provider
+    /// reconciles the missing or wrong-length files of live, non-delisted
+    /// candidates under their generation fences, then returns
     /// [`Conditional::NotApplied`] with the absent content ids. Otherwise
     /// the lease is applied as `accept_lease` applies it and its
     /// acknowledgement reports every object present: the decision the
@@ -159,11 +163,12 @@ where
                 // committed: every object was present at that decision. A
                 // loss after it is found by the next lease or download.
                 if !require_present {
-                    // Present was decided from the attached generation. A
-                    // generation whose file is missing or has another
-                    // length is detached here, under its fence, and its
-                    // object reported absent, so that the hub asks for it
-                    // again and a new upload replaces it.
+                    // Present was decided from the attached generation. If
+                    // the file is missing or has the wrong length, the
+                    // provider reconciles that generation under its fence
+                    // and reports the object absent. Reconciliation
+                    // detaches the generation only if it is still attached
+                    // and the file still fails the check.
                     for (i, generation) in attached.iter().enumerate() {
                         let Some((generation, size)) = *generation else {
                             continue;

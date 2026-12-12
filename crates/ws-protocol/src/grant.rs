@@ -43,10 +43,10 @@ pub struct UploadGrantFields {
     pub object: ContentId,
     /// The exact size of the bytes.
     pub size: u64,
-    /// The media type the provider stores the object with, if it does not
-    /// hold the object yet. A provider never changes the stored media type
-    /// of an object it holds. Viewers decode by the signed object entry,
-    /// never by what a provider serves.
+    /// The media type the provider stores with the staged generation if it
+    /// attaches that generation. Reusing an attached generation leaves its
+    /// stored media type unchanged. Viewers decode by the signed object
+    /// entry.
     pub media_type: MediaType,
     /// When the hub issued the grant. The grant is valid from then on.
     pub issued_at: UnixTime,

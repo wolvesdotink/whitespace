@@ -231,11 +231,11 @@ where
     /// file of the recorded length for the generation it selected, before
     /// anything is sent: a transport answers `HEAD`, a conditional request
     /// and the start of a `GET` from what this returns. A generation whose
-    /// file is missing or has another length is detached under its fence,
-    /// as a lease does, and the serving step runs once more, since a
-    /// replacement upload may have attached new bytes in between. If the
-    /// generation it selects then fails the check too, the object is not
-    /// served.
+    /// file is missing or has another length is reconciled under its fence,
+    /// as a lease's check after commit does, and the serving step runs
+    /// once more, since a replacement upload may have attached new bytes
+    /// in between. If the generation it selects then fails the check too,
+    /// the object is not served.
     async fn serving_with_bytes(
         &self,
         content_id: ContentId,
