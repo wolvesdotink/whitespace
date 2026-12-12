@@ -7,7 +7,8 @@
 //! neither. It writes a secret only to the place the operator names, and
 //! never replaces an existing path.
 //!
-//! Each command stages its output in a hidden sibling directory that it
+//! Each command stages its output in a hidden sibling directory with a
+//! random name of fixed length, which it
 //! creates with owner-only permissions. `public-key` and `certify` publish
 //! their one file with a hard link, which fails if the destination exists.
 //! `generate` publishes its whole staging directory under the destination
@@ -151,19 +152,16 @@ struct Staging {
 }
 
 impl Staging {
-    /// Creates the staging directory for `dest`. It fails if a path of its
+    /// Creates the staging directory for `dest`, with a random name of a
+    /// fixed length, so a destination name near the length limit of a
+    /// path component still leaves room for it. It fails if a path of its
     /// name exists, so the directory is this command's own.
     fn new(dest: &Path) -> Result<Self, Failure> {
-        let name = dest
-            .file_name()
+        dest.file_name()
             .ok_or_else(|| refused(dest, "names no file"))?;
-        let tag: [u8; 8] = ws_crypto::random_bytes()
+        let tag: [u8; 16] = ws_crypto::random_bytes()
             .map_err(|err| Failure::Refused(format!("the random source failed: {err}")))?;
-        let dir = parent(dest).join(format!(
-            ".{}.ws-rootkey-{}",
-            name.to_string_lossy(),
-            hex(&tag)
-        ));
+        let dir = parent(dest).join(format!(".ws-rootkey-{}", hex(&tag)));
         let mut builder = std::fs::DirBuilder::new();
         #[cfg(unix)]
         {
@@ -719,6 +717,29 @@ mod tests {
                 ),
             }
         }
+    }
+
+    /// A destination whose name is 255 bytes long, the limit of a path
+    /// component on common filesystems: the staging name does not grow
+    /// with it, so both outputs are written and published.
+    #[test]
+    fn a_destination_name_at_the_component_limit_is_staged_and_published() {
+        let dir = Dir::new();
+        let file = dir.0.join("f".repeat(255));
+        publish_file(&file, b"bytes").unwrap_or_else(|f| panic!("{}", message(f)));
+        assert_eq!(
+            std::fs::read(&file).unwrap_or_else(|e| panic!("{e}")),
+            b"bytes"
+        );
+        let root = dir.0.join("r".repeat(255));
+        let mut staging = Staging::new(&root).unwrap_or_else(|f| panic!("{}", message(f)));
+        staging
+            .write(ROOT_SECRET_NAME, b"secret", true)
+            .unwrap_or_else(|f| panic!("{}", message(f)));
+        staging
+            .publish_directory(&root)
+            .unwrap_or_else(|f| panic!("{}", message(f)));
+        assert_eq!(dir.entries(), ["f".repeat(255), "r".repeat(255)]);
     }
 
     #[cfg(unix)]
