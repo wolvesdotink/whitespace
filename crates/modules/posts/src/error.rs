@@ -214,6 +214,11 @@ pub(crate) enum Failure {
     /// [`HUB_KEY_UNUSABLE`], which is not a [`Code`]: those are refusals of
     /// the request, and this is the hub's own fault.
     HubKeyUnusable(String),
+    /// The answer could not be put together now: the key directory stored
+    /// part of its work, or revocations kept changing what the hub may
+    /// serve while the answer was read. The client gets 503 with
+    /// `Retry-After`.
+    Busy,
     /// The module's own records, or another module's, are inconsistent, or
     /// the app is wired wrong.
     Internal(&'static str),
@@ -276,6 +281,7 @@ impl From<LookupError> for Failure {
         match error {
             LookupError::Database(err) => Self::Database(err),
             LookupError::HubKeyUnusable(why) => Self::HubKeyUnusable(why),
+            LookupError::Busy => Self::Busy,
             LookupError::Internal(what) => Self::Internal(what),
         }
     }
@@ -309,6 +315,17 @@ impl IntoResponse for Failure {
                     .with_code(HUB_KEY_UNUSABLE)
                     .with_detail("A hub key this answer needs has no usable certificate.")
                     .into_response()
+            }
+            Self::Busy => {
+                let mut response = Problem::new(StatusCode::SERVICE_UNAVAILABLE)
+                    .with_code(ws_core::BUSY)
+                    .with_detail("The hub could not put this answer together now. Ask again.")
+                    .into_response();
+                response.headers_mut().insert(
+                    axum::http::header::RETRY_AFTER,
+                    axum::http::HeaderValue::from_static("1"),
+                );
+                response
             }
             Self::Internal(what) => {
                 error!(what, "posts: internal error");

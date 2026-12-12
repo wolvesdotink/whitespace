@@ -420,3 +420,253 @@ fn every_route_is_described() {
         assert!(text.contains(&format!("`{}`", code.as_str())), "{code:?}");
     }
 }
+
+/// Every route refuses a query, a bare `?` included, before anything else.
+#[sqlx::test(migrations = false)]
+async fn every_route_refuses_any_query(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let quill = site.account(1).await;
+    let phone = site.device(&quill, 11).await;
+    let account = hex(quill.id.as_bytes());
+    for path in [
+        "/directory/hub-keys".to_owned(),
+        format!(
+            "/directory/key-standings/{}",
+            hex(phone.key_id().as_bytes())
+        ),
+        format!("/directory/accounts/{account}/key-standings"),
+        format!("/directory/accounts/{account}/root-key"),
+        format!("/directory/providers/{}", hex(&[0x01; 32])),
+    ] {
+        for query in ["?", "?a=b", "?a"] {
+            site.get(&format!("{path}{query}"))
+                .await
+                .assert_refused(StatusCode::BAD_REQUEST, "malformed");
+        }
+    }
+    assert_eq!(site.stored_standings().await, 0);
+}
+
+/// An unknown key and an account without keys need nothing signed, so
+/// they are answered after the directory key's certificates ran out too.
+#[sqlx::test(migrations = false)]
+async fn nothing_to_sign_is_answered_after_the_directory_key_ran_out(pool: PgPool) {
+    let site = short_lived(pool).await;
+    let quill = site.account(1).await;
+    let phone = site.device(&quill, 11).await;
+    let empty = site.account(2).await;
+    site.set_clock(START + 200).await;
+
+    site.get(&format!("/directory/key-standings/{}", hex(&[0xab; 32])))
+        .await
+        .assert_refused(StatusCode::NOT_FOUND, "unknown_key");
+    let reply = site
+        .get(&format!(
+            "/directory/accounts/{}/key-standings",
+            hex(empty.id.as_bytes())
+        ))
+        .await;
+    assert!(reply.list("answers").is_empty());
+    assert_eq!(reply.cache_control(), "no-store");
+    site.get(&format!(
+        "/directory/accounts/{}/key-standings",
+        hex(&[0x77; 16])
+    ))
+    .await
+    .assert_refused(StatusCode::NOT_FOUND, "unknown_account");
+    // A key with a record still needs a signed answer.
+    site.standing(&phone)
+        .await
+        .assert_refused(StatusCode::SERVICE_UNAVAILABLE, "hub_key_unusable");
+}
+
+/// The cache lifetime is the smaller of the remaining signing window and
+/// 43200 seconds minus the age of the oldest answer.
+#[sqlx::test(migrations = false)]
+async fn a_cache_keeps_no_answer_past_the_signing_window(pool: PgPool) {
+    let site = Site::build(pool, hub_keys(30_000), Vec::new(), |d| d).await;
+    let quill = site.account(1).await;
+    let phone = site.device(&quill, 11).await;
+    let laptop = site.device(&quill, 12).await;
+    let list = format!(
+        "/directory/accounts/{}/key-standings",
+        hex(quill.id.as_bytes())
+    );
+
+    // Far from the end of the window, the age decides.
+    assert_eq!(
+        site.standing(&phone).await.cache_control(),
+        "public, max-age=30000"
+    );
+    site.set_clock(START + 100).await;
+    assert_eq!(
+        site.standing(&phone).await.cache_control(),
+        "public, max-age=29900"
+    );
+
+    // A new answer 1000 seconds before the end: the window decides.
+    site.set_clock(START + 29_000).await;
+    let fresh = site.standing(&phone).await;
+    assert_eq!(fresh.cache_control(), "public, max-age=1000");
+    let verified = verify_standing(&site, &quill, &fresh.bytes("answer"), START + 29_000)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(verified.answered_at(), t(START + 29_000));
+    // The same answer, reused 500 seconds later.
+    site.set_clock(START + 29_500).await;
+    let reused = site.standing(&phone).await;
+    assert_eq!(reused.bytes("answer"), fresh.bytes("answer"));
+    assert_eq!(reused.cache_control(), "public, max-age=500");
+    // A list with one reused and one new answer.
+    site.set_clock(START + 29_600).await;
+    let reply = site.get(&list).await;
+    assert_eq!(reply.list("answers").len(), 2);
+    assert_eq!(reply.cache_control(), "public, max-age=400");
+    // At the last second, one second.
+    site.set_clock(START + 29_999).await;
+    assert_eq!(
+        site.standing(&laptop).await.cache_control(),
+        "public, max-age=1"
+    );
+}
+
+/// An account with more keys than one request signs: the first request
+/// signs and stores the bound, says `busy`, and the next one finishes.
+#[sqlx::test(migrations = false)]
+async fn a_large_account_is_answered_over_several_requests(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let quill = site.account(1).await;
+    let count = ws_directory::MAX_SIGNED_PER_REQUEST + 44;
+    for i in 0..count {
+        let mut seed = [0xd0; 32];
+        seed[..2].copy_from_slice(&u16::try_from(i).unwrap_or(0).to_be_bytes());
+        site.device_of_seed(&quill, &seed).await;
+    }
+    let path = format!(
+        "/directory/accounts/{}/key-standings",
+        hex(quill.id.as_bytes())
+    );
+    let busy = site.get(&path).await;
+    busy.assert_refused(StatusCode::SERVICE_UNAVAILABLE, "busy");
+    assert_eq!(
+        busy.headers
+            .get("retry-after")
+            .and_then(|v| v.to_str().ok()),
+        Some("1")
+    );
+    assert_eq!(
+        site.stored_standings().await,
+        i64::try_from(ws_directory::MAX_SIGNED_PER_REQUEST).unwrap_or(0)
+    );
+    let reply = site.get(&path).await;
+    assert_eq!(reply.list("answers").len(), count);
+    assert_eq!(
+        site.stored_standings().await,
+        i64::try_from(count).unwrap_or(0)
+    );
+}
+
+/// A record from before the identity module checked inner times, whose
+/// certificate was issued more than the skew after the hub recorded it,
+/// or whose revocation was signed more than the skew after R. A verifier
+/// would refuse its answer, so the hub signs none.
+#[sqlx::test(migrations = false)]
+async fn a_record_a_verifier_would_refuse_is_not_signed(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let quill = site.account(1).await;
+    let early = site
+        .device_issued_at(&quill, &[0x21; 32], START + 301)
+        .await;
+    assert_eq!(
+        site.standing(&early).await.status,
+        StatusCode::INTERNAL_SERVER_ERROR
+    );
+    // At the skew it is still in time.
+    let edge = site
+        .device_issued_at(&quill, &[0x22; 32], START + 300)
+        .await;
+    assert_eq!(site.standing(&edge).await.status, StatusCode::OK);
+
+    let phone = site.device(&quill, 23).await;
+    let envelope =
+        ws_protocol::identity::DeviceRevocation::new(quill.id, phone.key_id(), t(START + 301))
+            .sign(&quill.root)
+            .unwrap_or_else(|err| panic!("{err}"));
+    sqlx::query(
+        "UPDATE test_identity.devices SET revocation = $2, revoked_at = $3 WHERE key_id = $1",
+    )
+    .bind(&phone.key_id().as_bytes()[..])
+    .bind(envelope.as_bytes())
+    .bind(i64::try_from(START).unwrap_or(0))
+    .execute(&site.pool)
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(
+        site.standing(&phone).await.status,
+        StatusCode::INTERNAL_SERVER_ERROR
+    );
+    assert_eq!(site.stored_standings().await, 1);
+}
+
+fn provider(seed: u8) -> ProviderSetting {
+    let identity = SigningKey::from_random_seed(SignatureAlgorithm::MlDsa65, &[seed; 32]);
+    ProviderSetting::new(
+        identity.verifying_key().clone(),
+        vec![format!("https://media{seed}.example")],
+    )
+    .unwrap_or_else(|err| panic!("{err}"))
+}
+
+async fn provider_entries(site: &Site) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM directory.provider_entries")
+        .fetch_one(&site.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"))
+}
+
+/// Two processes of one hub with different settings: the one that
+/// activated last serves, the other refuses everything it would sign or
+/// reuse, and the answers of a removed provider are deleted.
+#[sqlx::test(migrations = false)]
+async fn a_new_configuration_stops_the_old_one_from_serving(pool: PgPool) {
+    let (first, second) = (provider(0x61), provider(0x62));
+    let removed = first.provider();
+    let old = Site::build(
+        pool.clone(),
+        hub_keys(DEFAULT_LIFETIME),
+        vec![first.clone(), second.clone()],
+        |d| d,
+    )
+    .await;
+    let quill = old.account(1).await;
+    let phone = old.device(&quill, 11).await;
+    assert_eq!(old.standing(&phone).await.status, StatusCode::OK);
+    let entry = format!("/directory/providers/{}", hex(removed.as_bytes()));
+    assert_eq!(old.get(&entry).await.status, StatusCode::OK);
+    assert_eq!(provider_entries(&old).await, 1);
+
+    // The new configuration drops the first provider.
+    let new = Site::build(pool, hub_keys(DEFAULT_LIFETIME), vec![second], |d| d).await;
+    assert_eq!(provider_entries(&new).await, 0);
+    for path in [
+        format!(
+            "/directory/key-standings/{}",
+            hex(phone.key_id().as_bytes())
+        ),
+        format!(
+            "/directory/accounts/{}/key-standings",
+            hex(quill.id.as_bytes())
+        ),
+        format!("/directory/accounts/{}/root-key", hex(quill.id.as_bytes())),
+        entry.clone(),
+    ] {
+        old.get(&path)
+            .await
+            .assert_refused(StatusCode::SERVICE_UNAVAILABLE, "hub_key_unusable");
+    }
+    assert_eq!(new.standing(&phone).await.status, StatusCode::OK);
+    new.get(&entry)
+        .await
+        .assert_refused(StatusCode::NOT_FOUND, "unknown_provider");
+    assert_eq!(provider_entries(&new).await, 0);
+}

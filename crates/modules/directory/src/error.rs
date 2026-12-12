@@ -20,16 +20,20 @@ pub enum Code {
     /// `hub_key_unusable`: the hub may not sign with its directory key
     /// now, for example because its certificate ran out (503).
     HubKeyUnusable,
+    /// `busy`: the hub signed part of the answers and stored them, and the
+    /// rest needs another request (503 with `Retry-After`).
+    Busy,
 }
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Malformed,
         Self::UnknownKey,
         Self::UnknownAccount,
         Self::UnknownProvider,
         Self::HubKeyUnusable,
+        Self::Busy,
     ];
 
     /// The code as it appears in the `code` member of a problem.
@@ -40,6 +44,7 @@ impl Code {
             Self::UnknownAccount => "unknown_account",
             Self::UnknownProvider => "unknown_provider",
             Self::HubKeyUnusable => ws_core::HUB_KEY_UNUSABLE,
+            Self::Busy => ws_core::BUSY,
         }
     }
 
@@ -50,7 +55,7 @@ impl Code {
             Self::UnknownKey | Self::UnknownAccount | Self::UnknownProvider => {
                 StatusCode::NOT_FOUND
             }
-            Self::HubKeyUnusable => StatusCode::SERVICE_UNAVAILABLE,
+            Self::HubKeyUnusable | Self::Busy => StatusCode::SERVICE_UNAVAILABLE,
         }
     }
 }
@@ -63,6 +68,9 @@ pub(crate) enum Failure {
     /// The hub may not sign with its directory key now. The text says why,
     /// for the log.
     HubKeyUnusable(String),
+    /// The lookup signed as much as one request may, or started too many
+    /// transactions, and stored what it signed. Another request goes on.
+    Busy,
     /// The database failed.
     Database(sqlx::Error),
     /// The records are inconsistent, or the app is wired wrong.
@@ -87,6 +95,7 @@ impl From<LookupError> for Failure {
             LookupError::Database(err) => Self::Database(err),
             LookupError::Internal(what) => Self::Internal(what),
             LookupError::HubKeyUnusable(why) => Self::HubKeyUnusable(why),
+            LookupError::Busy => Self::Busy,
         }
     }
 }
@@ -97,6 +106,7 @@ impl From<Failure> for LookupError {
             Failure::Database(err) => Self::Database(err),
             Failure::Internal(what) => Self::Internal(what),
             Failure::HubKeyUnusable(why) => Self::HubKeyUnusable(why),
+            Failure::Busy => Self::Busy,
             Failure::Refused { .. } => Self::Internal("a directory lookup was refused"),
         }
     }
@@ -122,6 +132,21 @@ impl IntoResponse for Failure {
                          a new hub key certificate.",
                     )
                     .into_response()
+            }
+            Self::Busy => {
+                let code = Code::Busy;
+                let mut response = Problem::new(code.status())
+                    .with_code(code.as_str())
+                    .with_detail(
+                        "The hub signed part of these answers and stored them. Ask again for \
+                         the rest.",
+                    )
+                    .into_response();
+                response.headers_mut().insert(
+                    axum::http::header::RETRY_AFTER,
+                    axum::http::HeaderValue::from_static("1"),
+                );
+                response
             }
             Self::Database(err) => {
                 error!(error = %err, "directory: database error");

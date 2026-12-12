@@ -44,9 +44,9 @@ use sqlx::{PgConnection, PgPool};
 use tower::ServiceExt;
 use utoipa::openapi::OpenApi;
 use ws_core::{
-    AppState, Caller, DeviceKeyRecord, FollowGraph, HubDirectory, KeyDirectory, LookupError,
-    LookupFuture, ModuleRegistry, Problem, RequestVerifier, SignedAnswers, UnverifiedRequest,
-    VerifyFuture,
+    AnsweredStanding, AppState, Caller, DeviceKeyRecord, FollowGraph, HubDirectory, KeyDirectory,
+    LookupError, LookupFuture, ModuleRegistry, Problem, RequestVerifier, SignedAnswers,
+    UnverifiedRequest, VerifyFuture,
 };
 use ws_crypto::{SignatureAlgorithm, SigningKey, VerifyingKey};
 use ws_posts::{HubMediaKey, Posts};
@@ -290,7 +290,7 @@ impl TestHubDirectory {
 impl HubDirectory for TestHubDirectory {
     fn answers<'a>(
         &'a self,
-        _state: &'a AppState,
+        state: &'a AppState,
         device_keys: &'a [KeyId],
         hub_keys: &'a [KeyId],
     ) -> LookupFuture<'a, SignedAnswers> {
@@ -299,7 +299,30 @@ impl HubDirectory for TestHubDirectory {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .push((device_keys.to_vec(), hub_keys.to_vec()));
+            // The standings come from the stand-in device table, read now,
+            // as the real directory reads them after the posts.
+            let mut standings = Vec::with_capacity(device_keys.len());
+            for key_id in device_keys {
+                let row: Option<DeviceRow> = sqlx::query_as(
+                    "SELECT key_id, account, device_key, revoked_at FROM test_directory.devices
+                     WHERE key_id = $1",
+                )
+                .bind(&key_id.as_bytes()[..])
+                .fetch_optional(state.pool())
+                .await
+                .map_err(lookup)?;
+                let Some(row) = row else {
+                    return Err(LookupError::Internal("no record for a device key"));
+                };
+                let (key_id, record) = device_record(row);
+                standings.push(AnsweredStanding {
+                    key_id,
+                    account: record.account,
+                    revoked_at: record.revoked_at,
+                });
+            }
             Ok(SignedAnswers {
+                standings,
                 key_standings: device_keys.iter().map(Self::standing).collect(),
                 hub_key_certificates: hub_keys.iter().map(Self::certificate).collect(),
             })

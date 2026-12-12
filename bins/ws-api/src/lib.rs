@@ -29,6 +29,10 @@
 //! names the key or the file and the reason. It logs a warning for each
 //! key whose certificates end within 60 days.
 //!
+//! The hub stores every certificate it accepted and loads the stored ones
+//! with the configured files at each start, so a certificate stays in
+//! force when a later deployment leaves its file out.
+//!
 //! The certificates are read once. When one runs out while the server
 //! runs, the hub stops signing with that key: a publication gets 503
 //! `hub_key_unusable` and stores nothing, and so does a directory lookup
@@ -241,8 +245,13 @@ pub struct HubKeySettings {
 }
 
 /// Checks the hub's keys at the current hub clock, read from `pool` through
-/// the identity module, see [`HubKeys::load`]. Returns the media key with
-/// its signing window and the signing directory.
+/// the identity module, see [`HubKeys::load`]. The certificates are the
+/// configured ones together with every certificate the hub accepted at an
+/// earlier start, see [`ws_directory::stored_certificates`], so removing a
+/// retirement or revocation from the files does not undo it. Then it
+/// activates the directory's configuration, see
+/// [`SignedDirectory::activate`]. Returns the media key with its signing
+/// window and the signing directory.
 ///
 /// Logs a warning for each working key whose window ends within
 /// [`ws_directory::RENEWAL_MARGIN_SECS`].
@@ -266,7 +275,7 @@ pub async fn load_hub_keys(
     drop(conn);
     let HubKeySettings {
         root_key,
-        certificates,
+        certificates: configured,
         media_key,
         directory_key,
         grant_key,
@@ -278,6 +287,14 @@ pub async fn load_hub_keys(
     ];
     if let Some(grant) = &grant_key {
         working.push((HubKeyRole::Grant, grant));
+    }
+    // The certificates accepted at earlier starts come first, then each
+    // configured file the hub has not accepted yet.
+    let mut certificates = ws_directory::stored_certificates(pool).await?;
+    for file in configured {
+        if !certificates.iter().any(|stored| stored.bytes == file.bytes) {
+            certificates.push(file);
+        }
     }
     let keys = HubKeys::load(&root_key, &certificates, &working, now)?;
     for warning in keys.renewal_warnings(now) {
@@ -292,6 +309,7 @@ pub async fn load_hub_keys(
         }))?;
     let media_key = media_key.with_signing_window(window.from, window.until);
     let directory = SignedDirectory::new(keys, directory_key, providers)?;
+    directory.activate(pool, now).await?;
     info!(media_key_until = window.until.as_secs(), "hub keys checked");
     Ok((media_key, directory))
 }

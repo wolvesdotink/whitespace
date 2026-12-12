@@ -4,26 +4,66 @@
 use std::any::Any;
 use std::collections::BTreeMap;
 
-use ws_core::{AppState, HubDirectory, LookupFuture, SignedAnswers};
-use ws_protocol::directory::HubKeyRole;
-use ws_protocol::{KeyId, ProviderId};
+use sqlx::PgPool;
+use tokio::sync::Semaphore;
+use ws_core::{AnsweredStanding, AppState, HubDirectory, LookupError, LookupFuture, SignedAnswers};
+use ws_crypto::ContentHash;
+use ws_protocol::directory::{HubKeyRole, HubKeyState};
+use ws_protocol::{KeyId, ProviderId, UnixTime};
 
 use crate::env::Env;
 use crate::error::Failure;
-use crate::keys::{HubKeys, KeyError, Unusable};
+use crate::keys::{CertificateFile, HubKeys, KeyError, Unusable};
 use crate::settings::{DirectoryKey, ProviderSetting};
-use crate::store::{self, Context};
+use crate::store::{self, Context, Keys};
+use crate::text;
 
 /// The hub's keys, its directory key and the providers it answers for.
-/// The binary builds it from its settings and puts it into the app state
-/// with [`AppState::with_hub_directory`]. The module's routes find it
-/// there, and other modules ask it for answers through
-/// [`HubDirectory`].
+/// The binary builds it from its settings, calls
+/// [`activate`](Self::activate), and puts it into the app state with
+/// [`AppState::with_hub_directory`]. The module's routes find it there,
+/// and other modules ask it for answers through [`HubDirectory`].
 pub struct SignedDirectory {
     keys: HubKeys,
     signer: DirectoryKey,
     providers: BTreeMap<ProviderId, ProviderSetting>,
+    fingerprint: [u8; 32],
+    permits: Semaphore,
     env: Env,
+}
+
+/// The hub key certificates the hub accepted at earlier starts, as files
+/// for [`HubKeys::load`], in the order the hub first accepted them. The
+/// binary loads them with the certificate files it is configured with, so
+/// no deployment drops a retirement or revocation the hub once served.
+///
+/// # Errors
+///
+/// If the database fails.
+pub async fn stored_certificates(pool: &PgPool) -> Result<Vec<CertificateFile>, sqlx::Error> {
+    Ok(store::stored_certificates(pool)
+        .await?
+        .into_iter()
+        .map(|bytes| CertificateFile {
+            name: format!(
+                "the certificate the hub accepted at an earlier start (BLAKE3 {})",
+                text::hex(ContentHash::of(&bytes).as_bytes())
+            ),
+            bytes,
+        })
+        .collect())
+}
+
+/// The fingerprint of a configuration: the directory key id and every
+/// provider setting, in order of provider id.
+fn fingerprint(signer: &KeyId, providers: &BTreeMap<ProviderId, ProviderSetting>) -> [u8; 32] {
+    let mut bytes = b"whitespace directory configuration v1".to_vec();
+    bytes.extend_from_slice(signer.as_bytes());
+    for (id, setting) in providers {
+        bytes.extend_from_slice(id.as_bytes());
+        bytes.extend_from_slice(setting.digest());
+    }
+    *ContentHash::of(&bytes).as_bytes()
 }
 
 impl SignedDirectory {
@@ -50,15 +90,74 @@ impl SignedDirectory {
                 why: Unusable::NotConfigured,
             });
         }
+        let providers: BTreeMap<ProviderId, ProviderSetting> = providers
+            .into_iter()
+            .map(|setting| (setting.provider(), setting))
+            .collect();
         Ok(Self {
+            fingerprint: fingerprint(&signer.key_id(), &providers),
             keys,
             signer,
-            providers: providers
-                .into_iter()
-                .map(|setting| (setting.provider(), setting))
-                .collect(),
+            providers,
+            permits: Semaphore::new(store::SIGNING_PERMITS),
             env: Env::default(),
         })
+    }
+
+    /// Makes this directory's configuration the one that serves, at `now`,
+    /// a reading of the hub clock. Stores every certificate of its keys
+    /// that the database does not hold yet, and deletes the stored entries
+    /// of providers it does not answer for.
+    ///
+    /// All serving processes for one hub must use the same directory key and provider settings, and a change to either requires a cutover that stops the old configuration from serving.
+    ///
+    /// Once a process with another configuration activated its own, this
+    /// one refuses every answer with `hub_key_unusable`, so two processes
+    /// with different settings never replace each other's answers. A
+    /// process that never activated serves nothing.
+    ///
+    /// # Errors
+    ///
+    /// If the database fails.
+    pub async fn activate(&self, pool: &PgPool, now: UnixTime) -> Result<(), sqlx::Error> {
+        let certificates: Vec<&[u8]> = self.keys.certificates().collect();
+        let providers: Vec<ProviderId> = self.providers.keys().copied().collect();
+        store::activate(pool, &self.fingerprint, &certificates, &providers, now).await
+    }
+
+    /// Checks that a verifier uses each hub key of `hub_keys` at `now`,
+    /// with the certificates the hub serves: one names it, none revokes
+    /// it, and `now` is within its certificates' time. Otherwise what the
+    /// key signed would not verify, and the hub says so instead of serving
+    /// it as if it did.
+    fn check_hub_keys(&self, hub_keys: &[KeyId], now: UnixTime) -> Result<(), LookupError> {
+        for id in hub_keys {
+            let keyring = self.keys.keyring();
+            let why = match keyring.standing(id) {
+                None => Some("no certificate the hub holds names it".to_owned()),
+                Some(standing) => match standing.state() {
+                    HubKeyState::Revoked(since) => Some(format!(
+                        "a certificate revokes it since {}",
+                        since.as_secs()
+                    )),
+                    _ if now >= standing.valid_until() => Some(format!(
+                        "its certificates ran out at {}",
+                        standing.valid_until().as_secs()
+                    )),
+                    _ => keyring
+                        .usable(standing.role(), id, now)
+                        .err()
+                        .map(|err| format!("a verifier refuses it with {}", err.code())),
+                },
+            };
+            if let Some(why) = why {
+                return Err(LookupError::HubKeyUnusable(format!(
+                    "what the hub key {} signed does not verify: {why}",
+                    text::hex(id.as_bytes())
+                )));
+            }
+        }
+        Ok(())
     }
 
     /// The same directory, pausing at the points `hooks` asks for. Only in
@@ -106,6 +205,8 @@ impl SignedDirectory {
                 .ok_or(Failure::Internal("the app has no key directory"))?,
             keys: &self.keys,
             signer: &self.signer,
+            fingerprint: &self.fingerprint,
+            permits: &self.permits,
             env: &self.env,
         })
     }
@@ -128,26 +229,33 @@ impl HubDirectory for SignedDirectory {
         hub_keys: &'a [KeyId],
     ) -> LookupFuture<'a, SignedAnswers> {
         Box::pin(async move {
-            let key_standings = if device_keys.is_empty() {
-                Vec::new()
+            let cx = self.context(state)?;
+            let (standings, now) = if device_keys.is_empty() {
+                (Vec::new(), store::current_clock(&cx).await?)
             } else {
-                let cx = self.context(state)?;
-                store::key_standings(&cx, device_keys)
+                let served = store::key_standings(&cx, Keys::Listed(device_keys))
                     .await?
-                    .answers
-                    .into_iter()
-                    .map(|(_, answer)| answer.envelope)
-                    .collect()
+                    .ok_or(Failure::Internal("a key list without an answer"))?;
+                (served.answers, served.now)
             };
+            self.check_hub_keys(hub_keys, now)?;
             // The standings are signed by the directory key: a viewer needs
             // its certificates to verify them.
             let mut wanted = hub_keys.to_vec();
-            if !key_standings.is_empty() {
+            if !standings.is_empty() {
                 wanted.push(self.signer.key_id());
             }
             let hub_key_certificates = self.keys.certificates_for(&wanted);
             Ok(SignedAnswers {
-                key_standings,
+                standings: standings
+                    .iter()
+                    .map(|s| AnsweredStanding {
+                        key_id: s.key_id,
+                        account: s.account,
+                        revoked_at: s.revoked_at,
+                    })
+                    .collect(),
+                key_standings: standings.into_iter().map(|s| s.answer.envelope).collect(),
                 hub_key_certificates,
             })
         })

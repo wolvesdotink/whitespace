@@ -1,6 +1,7 @@
-//! The module's records: the signed answers it serves. Every query of the
-//! schema `directory` lives here. The identity module's records are read
-//! only through [`KeyRecords`] and the hub clock only through
+//! The module's records: the signed answers it serves, the configuration
+//! that serves them, and the hub key certificates it accepted. Every query
+//! of the schema `directory` lives here. The identity module's records are
+//! read only through [`KeyRecords`] and the hub clock only through
 //! [`KeyDirectory`], on the same connection.
 //!
 //! # What a stored answer is
@@ -14,50 +15,98 @@
 //!    that transaction, or the provider settings of the process;
 //! 2. the directory key the process signs with signed it;
 //! 3. it is younger than [`REFRESH_AGE_SECS`](crate::fresh::REFRESH_AGE_SECS)
-//!    by the hub clock, read in that transaction;
-//! 4. the hub may sign with that directory key at that reading
-//!    ([`HubKeys::check_signing`]).
+//!    at the final hub clock reading of the transaction, the one it
+//!    stores before it commits;
+//! 4. the hub may sign with that directory key at every reading the
+//!    transaction took ([`HubKeys::check_signing`]).
 //!
 //! Otherwise it signs a new answer, stores it and serves it. A failed
 //! check 4 refuses the request instead. So the hub never needs to learn
 //! of a change to invalidate a stored answer: every request compares.
 //!
+//! # The hub clock
+//!
+//! Every transaction here that reads the hub clock stores its final
+//! reading with [`KeyDirectory::hub_clock_at_least`] before it commits,
+//! also one that refuses because the directory key's window closed, and
+//! keeps the largest reading it took: a later peek never lowers it. So a
+//! decision taken at a reading, that an answer is too old or that the
+//! window closed, is never undone by a system clock that steps back: the
+//! stored clock is at least that reading from then on. Answers carry a
+//! reading taken before the final one, and are checked again at the final
+//! one, after they were signed, so a signing that takes long never serves
+//! an answer that is too old or signed after the window closed.
+//!
 //! # Isolation
 //!
 //! Every transaction runs at `READ COMMITTED`, set explicitly by
 //! [`begin`]. After a statement waited for a lock, the next statement must
-//! see what the lock holder committed: a revocation, or an answer another
-//! request signed.
+//! see what the lock holder committed: a revocation, an enrollment, or an
+//! answer another request signed.
+//!
+//! # Configuration
+//!
+//! All serving processes for one hub must use the same directory key and provider settings, and a change to either requires a cutover that stops the old configuration from serving.
+//!
+//! The row of `configuration` names the fingerprint of the configuration
+//! that serves: the directory key id and every provider setting.
+//! [`activate`] stores the fingerprint of a process at its start. Every
+//! transaction that serves an answer first takes that row `FOR SHARE` and
+//! refuses with `hub_key_unusable` unless it names its own process's
+//! configuration. So once a process with other settings started, a process
+//! with the old ones serves nothing more, and the two never replace each
+//! other's answers. Processes with the same settings serve side by side.
+//! [`activate`] takes the row exclusively, so it waits for every serving
+//! transaction that read the old fingerprint.
 //!
 //! # Locking
 //!
 //! A key standing lookup for a set of device keys takes, in this order:
 //!
-//! 1. the shared lock on each key's row in the identity module, through
+//! 0. a signing permit of the process ([`Context::permits`]), only when
+//!    it must sign, and before any lock of the database: a lookup that
+//!    finds an answer to sign without a permit rolls back, waits for a
+//!    permit and starts again. It keeps the permit until it returns;
+//! 1. the row of `configuration`, `FOR SHARE`;
+//! 2. the shared lock on each key's row in the identity module, through
 //!    [`KeyRecords::lock_recorded_device`], in ascending order of key id,
 //!    each held until the commit. The recording of a revocation takes the
 //!    same row exclusively before it reads the hub clock for R;
-//! 2. no lock: it reads the stored answers and peeks at the hub clock with
-//!    [`KeyDirectory::peek_hub_clock`], which takes no lock and waits for
-//!    none;
-//! 3. only if an answer must be signed again: the signing lock of each
-//!    such key, a transaction-scoped advisory lock of class
+//! 3. no lock: it reads the stored answers, keyed by key id, and peeks at
+//!    the hub clock with [`KeyDirectory::peek_hub_clock`], which takes no
+//!    lock and waits for none;
+//! 4. only if an answer must be signed again: the signing locks of at most
+//!    [`SIGN_CHUNK`] such keys, transaction-scoped advisory locks of class
 //!    [`STANDING_LOCK_CLASS`], in ascending order of the lock's key. Then
 //!    it reads the stored answers and peeks at the clock again, since
-//!    another lookup may have signed while it waited;
-//! 4. only if an answer must still be signed: the hub clock row, through
-//!    [`KeyDirectory::hub_clock_at_least`], which locks the row until the
-//!    commit when it moves the stored clock forward;
-//! 5. the rows of `key_standings` it writes, which only a holder of the
+//!    another lookup may have signed while it waited, reads the root key
+//!    of each account it signs for, which takes no lock, to check the
+//!    records as a verifier would ([`check_evidence`]), and signs what is
+//!    still stale, holding no clock lock;
+//! 5. the hub clock row, through [`KeyDirectory::hub_clock_at_least`],
+//!    which locks the row until the commit when it moves the stored clock
+//!    forward;
+//! 6. the rows of `key_standings` it writes, which only a holder of the
 //!    key's signing lock writes.
 //!
-//! A root key statement takes the signing lock of its account (class
-//! [`ROOT_LOCK_CLASS`]), the clock row and its row, in that order, and a
-//! provider entry the signing lock of its provider (class
-//! [`PROVIDER_LOCK_CLASS`]), the clock row and its row. Neither takes a
-//! row lock of the identity module: version 1 has no operation that
-//! changes a recorded root key, and the provider settings are the
-//! process's own.
+//! Then it checks every answer of the lookup at the stored reading. If one
+//! is stale and its signing lock is not held, it commits what it signed
+//! and starts again, so it never takes a signing lock out of order and
+//! every committed transaction is progress that a cancelled request keeps.
+//! A lookup of the keys of an account reads the account's key ids before
+//! step 2 and again after it, and starts again if they changed: then the
+//! keys it locked, the revocations it read and the account's key ids are
+//! the state at one moment, the second reading.
+//!
+//! A root key statement takes a permit if it must sign, the configuration
+//! row, the signing lock of its account (class [`ROOT_LOCK_CLASS`]), the
+//! clock row and its row, in that order, and a provider entry the same
+//! with the signing lock of its provider (class [`PROVIDER_LOCK_CLASS`]).
+//! Neither takes a row lock of the identity module: version 1 has no
+//! operation that changes a recorded root key, and the provider settings
+//! are the process's own. [`activate`] takes the configuration row, then
+//! rows of `hub_key_certificates` and `provider_entries`, and nothing
+//! else.
 //!
 //! The other transactions that take these locks:
 //!
@@ -67,35 +116,51 @@
 //! - The posts module takes a post id lock, a device key row shared, the
 //!   publication counter, the clock row, then its media key row and the
 //!   outbox.
-//! - Neither takes a signing lock of this module or a row of its tables.
+//! - Neither takes a permit, the configuration row, a signing lock of
+//!   this module or a row of its tables.
 //!
-//! So there is one order: reservation rows and post id locks, device key
-//! rows, the publication counter and this module's signing locks (no
-//! transaction takes both), the clock row, then the rows each module
-//! writes last. Each transaction takes its locks in that order and holds
-//! them until it commits, so it waits only for a lock later in the order
-//! than every lock it holds, and no chain of waits closes into a cycle.
-//! Shared locks on one device key do not conflict with each other, so
-//! lookups never wait for each other at step 1.
+//! So there is one order: signing permits, then reservation rows, post id
+//! locks and the configuration row, device key rows, the publication
+//! counter and this module's signing locks (no transaction takes both),
+//! the clock row, then the rows each module writes last. Each transaction
+//! takes its locks in that order and holds them until it commits, so it
+//! waits only for a lock later in the order than every lock it holds, and
+//! no chain of waits closes into a cycle. A permit is taken only while no
+//! database lock is held, so a permit holder never waits for a lookup
+//! that waits for a permit. Shared locks on one device key do not
+//! conflict with each other, so lookups never wait for each other at
+//! step 2.
 //!
 //! The signing locks are keyed by four bytes of the key id, account or
 //! provider id, so two subjects can share a lock. A lookup sorts and
 //! dedupes the lock keys, not the subjects, so sharing makes lookups wait
 //! for each other, never in a cycle.
 //!
+//! # The work of a lookup
+//!
+//! One transaction signs at most [`SIGN_CHUNK`] answers and commits them,
+//! and a request signs at most [`MAX_SIGNED_PER_REQUEST`] before it
+//! answers 503 `busy`: the answers it signed are stored, so the next
+//! request continues where it stopped. A process signs in at most
+//! [`SIGNING_PERMITS`] requests at once. The protocol sets no limit on the
+//! device keys of an account, so an account with many keys takes several
+//! requests to answer in full the first time, and one afterwards, while
+//! its answers are fresh.
+//!
 //! # No stale "active" answer
 //!
 //! An answer without a revocation is signed and stored by a transaction
-//! that holds the shared lock on the key from step 1 until it commits, and
+//! that holds the shared lock on the key from step 2 until it commits, and
 //! that read the key's revocation, in a statement after the lock was
 //! granted, as absent. Its answered at A is a reading of the hub clock
-//! taken after that. A revocation of the key is one of two things:
+//! taken after that, and the transaction stores a reading at least A
+//! before it commits. A revocation of the key is one of two things:
 //!
 //! - Committed before the lookup's shared lock was granted. Then the
 //!   lookup reads it, and its answer carries it with R.
 //! - Waiting for the lookup to commit. Then it reads the hub clock after
-//!   the lookup committed its reading A, so R is at or after A: the
-//!   answer was true when the hub signed it.
+//!   the lookup committed its reading, so R is at or after A: the answer
+//!   was true when the hub signed it.
 //!
 //! A lookup that serves a stored answer holds the same lock and reads the
 //! revocation the same way. It serves an answer without a revocation only
@@ -116,13 +181,17 @@
 //! after the other. The second reads the answer the first stored and
 //! serves it, unless it became stale in between. So at any time one
 //! answer per subject is stored, and every lookup that reuses it serves
-//! the same bytes. A process with another directory key signs its own:
-//! run every process of a hub with the same keys.
+//! the same bytes.
+
+use std::collections::{BTreeMap, BTreeSet};
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
+use tokio::sync::{Semaphore, SemaphorePermit};
 use ws_core::{KeyDirectory, KeyRecords, RecordedDevice};
 use ws_crypto::{ContentHash, VerifyingKey};
-use ws_protocol::directory::{KeyStanding, ProviderEntry, Revocation, RootKeyStatement};
+use ws_protocol::directory::{
+    HubKeyRole, KeyStanding, ProviderEntry, Revocation, RootKeyStatement,
+};
 use ws_protocol::identity::{SignedDeviceCertificate, SignedDeviceRevocation, SignedSignOut};
 use ws_protocol::{AccountId, KeyId, ProviderId, StructureType, UnixTime};
 
@@ -141,6 +210,15 @@ pub(crate) const ROOT_LOCK_CLASS: i32 = 0x6469_7202;
 /// The advisory lock class of the signing lock of a provider.
 pub(crate) const PROVIDER_LOCK_CLASS: i32 = 0x6469_7203;
 
+/// The most key standing answers one transaction signs.
+pub const SIGN_CHUNK: usize = 32;
+/// The most answers one request signs before it answers 503 `busy`.
+pub const MAX_SIGNED_PER_REQUEST: usize = 256;
+/// The most requests of one process that sign at once.
+pub const SIGNING_PERMITS: usize = 4;
+/// The most transactions one lookup starts before it answers 503 `busy`.
+const MAX_ATTEMPTS: usize = 16;
+
 /// What a lookup needs besides its subject.
 pub(crate) struct Context<'a> {
     pub(crate) pool: &'a PgPool,
@@ -148,6 +226,8 @@ pub(crate) struct Context<'a> {
     pub(crate) clock: &'a dyn KeyDirectory,
     pub(crate) keys: &'a HubKeys,
     pub(crate) signer: &'a DirectoryKey,
+    pub(crate) fingerprint: &'a [u8; 32],
+    pub(crate) permits: &'a Semaphore,
     pub(crate) env: &'a Env,
 }
 
@@ -156,12 +236,34 @@ impl Context<'_> {
     /// directory key at `at`.
     fn check_signing(&self, at: UnixTime) -> Result<(), Failure> {
         self.keys
-            .check_signing(
-                ws_protocol::directory::HubKeyRole::Directory,
-                &self.signer.key_id(),
-                at,
-            )
+            .check_signing(HubKeyRole::Directory, &self.signer.key_id(), at)
             .map_err(|err| Failure::HubKeyUnusable(err.to_string()))
+    }
+
+    /// How long a cache may keep `answers` served at `now`, see
+    /// [`fresh::cache_seconds`].
+    fn cache_seconds<'b>(
+        &self,
+        answers: impl IntoIterator<Item = &'b Answer>,
+        now: UnixTime,
+    ) -> u64 {
+        let until = self
+            .keys
+            .window(&self.signer.key_id())
+            .map_or(now, |window| window.until);
+        answers
+            .into_iter()
+            .map(|answer| fresh::cache_seconds(answer.answered_at, now, until))
+            .min()
+            .unwrap_or(0)
+    }
+
+    /// A signing permit, taken while the caller holds no database lock.
+    async fn permit(&self) -> Result<SemaphorePermit<'_>, Failure> {
+        self.permits
+            .acquire()
+            .await
+            .map_err(|_| Failure::Internal("the signing permits are closed"))
     }
 }
 
@@ -172,20 +274,69 @@ pub(crate) struct Answer {
     pub(crate) answered_at: UnixTime,
 }
 
-/// Answers and the hub clock reading they are served at.
+/// Answers, the stored hub clock reading they are served at, and how long
+/// a cache may keep them, in seconds: 0 for none.
 #[derive(Debug, Clone)]
 pub(crate) struct Served<T> {
     pub(crate) answers: T,
     pub(crate) now: UnixTime,
+    pub(crate) cache_seconds: u64,
 }
 
-/// Begins a transaction at `READ COMMITTED`, see the module docs.
-async fn begin(pool: &PgPool) -> Result<Transaction<'static, Postgres>, Failure> {
-    let mut tx = pool.begin().await?;
+/// A key standing answer and what it states about the key.
+#[derive(Debug, Clone)]
+pub(crate) struct Standing {
+    pub(crate) key_id: KeyId,
+    pub(crate) account: AccountId,
+    pub(crate) revoked_at: Option<UnixTime>,
+    pub(crate) answer: Answer,
+}
+
+/// Begins a transaction at `READ COMMITTED`, see the module docs, and
+/// takes the configuration row: it refuses unless the row names the
+/// configuration of this process.
+async fn begin(cx: &Context<'_>) -> Result<Transaction<'static, Postgres>, Failure> {
+    let mut tx = cx.pool.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
         .execute(&mut *tx)
         .await?;
-    Ok(tx)
+    let current: Option<Vec<u8>> = sqlx::query_scalar(
+        "SELECT fingerprint FROM directory.configuration WHERE singleton FOR SHARE",
+    )
+    .fetch_optional(&mut *tx)
+    .await?;
+    match current {
+        Some(fingerprint) if fingerprint == cx.fingerprint[..] => Ok(tx),
+        Some(_) => Err(Failure::HubKeyUnusable(
+            "a process with another directory key or other provider settings started, and \
+             this process serves no more directory answers. Stop it"
+                .to_owned(),
+        )),
+        None => Err(Failure::HubKeyUnusable(
+            "the directory configuration was never activated".to_owned(),
+        )),
+    }
+}
+
+/// Stores `now`, the latest reading a transaction took, commits, and
+/// returns the refusal: the hub may not sign at `now`. So a closed window
+/// stays closed after the system clock steps back.
+async fn refuse_at(
+    mut tx: Transaction<'static, Postgres>,
+    cx: &Context<'_>,
+    now: UnixTime,
+) -> Failure {
+    let stored = match cx.clock.hub_clock_at_least(&mut tx, now).await {
+        Ok(stored) => stored,
+        Err(err) => return err.into(),
+    };
+    if let Err(err) = tx.commit().await {
+        return err.into();
+    }
+    match cx.check_signing(stored) {
+        Err(failure) => failure,
+        Ok(()) => Failure::Internal("a refusal at a time the hub may sign"),
+    }
 }
 
 /// The second key of a signing lock: four bytes of the subject.
@@ -277,10 +428,11 @@ type StandingRow = (
     Vec<u8>,
 );
 
+/// The stored answers of `ids`, keyed by key id.
 async fn stored_standings(
     conn: &mut PgConnection,
     ids: &[KeyId],
-) -> Result<Vec<(KeyId, StoredStanding)>, Failure> {
+) -> Result<BTreeMap<KeyId, StoredStanding>, Failure> {
     let keys: Vec<Vec<u8>> = ids.iter().map(|id| id.as_bytes().to_vec()).collect();
     let rows: Vec<StandingRow> = sqlx::query_as(
         "SELECT key_id, account, signer_key_id, answered_at, certified_at, certificate_hash,
@@ -337,6 +489,39 @@ fn revocation(envelope: &[u8]) -> Result<Revocation, Failure> {
             "a recorded revocation of another structure type",
         )),
     }
+}
+
+/// Checks the evidence of `device` as a verifier checks it in a key
+/// standing (steps 7 and 8 of section 11.3 of the directory protocol):
+/// the certificate verifies with the account's `root` key and is issued no
+/// more than the clock skew after the hub recorded it, and a revocation or
+/// sign-out verifies and is signed no more than the skew after R.
+///
+/// The identity module refuses such records since it checks those times
+/// in the transaction that records them. A record from before that check
+/// can still fail it, and its times are not rewritten. The hub signs no
+/// answer for it, because no verifier would accept the answer: the lookup
+/// fails with an internal error that names the reason, for an operator to
+/// look into.
+fn check_evidence(device: &RecordedDevice, root: &VerifyingKey) -> Result<(), Failure> {
+    let certificate = SignedDeviceCertificate::from_bytes(&device.certificate)
+        .and_then(|signed| signed.verify(root, &device.account, device.certified_at))
+        .map_err(|_| {
+            Failure::Internal(
+                "a recorded device certificate does not verify at the time the hub recorded it",
+            )
+        })?;
+    if let Some(recorded) = &device.revocation {
+        let at = recorded.revoked_at;
+        let checked = match revocation(&recorded.envelope)? {
+            Revocation::Device(signed) => signed.verify(root, &device.account, at).map(|_| ()),
+            Revocation::SignOut(signed) => signed
+                .verify(certificate.contents().device_key(), &device.account, at)
+                .map(|_| ()),
+        };
+        checked.map_err(|_| Failure::Internal("a recorded revocation does not verify at its R"))?;
+    }
+    Ok(())
 }
 
 /// Signs the key standing answer of `device` at `at`.
@@ -404,118 +589,218 @@ async fn store_standing(
     Ok(())
 }
 
-/// The key standing answers of `ids`, sorted and deduplicated, in the
-/// transaction `tx`, by the steps of the module docs. A key the identity
-/// module has no record of gets no answer.
-async fn standings_in(
-    tx: &mut PgConnection,
+/// Which keys a key standing lookup answers for.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Keys<'a> {
+    /// These device keys, each once.
+    Listed(&'a [KeyId]),
+    /// Every device key of the account.
+    Account(&'a AccountId),
+}
+
+/// How one transaction of a lookup ended.
+enum Attempt {
+    /// The answers, or `None` for an account that does not exist.
+    Done(Option<Served<Vec<Standing>>>),
+    /// An answer must be signed, and the lookup holds no permit.
+    NeedPermit,
+    /// The transaction committed this many new answers, and the lookup
+    /// must go on.
+    Progress(usize),
+    /// The account's keys changed while the transaction locked them.
+    Changed,
+}
+
+/// The key standing answers of `keys`, in ascending order of key id, by
+/// the steps of the module docs. A key the identity module has no record
+/// of gets no answer. `None` for an account that does not exist.
+pub(crate) async fn key_standings(
     cx: &Context<'_>,
-    mut ids: Vec<KeyId>,
-) -> Result<Served<Vec<(KeyId, Answer)>>, Failure> {
-    ids.sort_unstable();
-    ids.dedup();
-    // Step 1: the shared locks, in ascending order of key id.
-    let mut recorded: Vec<(KeyId, RecordedDevice, Expected)> = Vec::with_capacity(ids.len());
+    keys: Keys<'_>,
+) -> Result<Option<Served<Vec<Standing>>>, Failure> {
+    let mut permit = None;
+    let mut signed = 0;
+    for _ in 0..MAX_ATTEMPTS {
+        match standings_attempt(cx, keys, permit.is_some()).await? {
+            Attempt::Done(served) => return Ok(served),
+            Attempt::NeedPermit => permit = Some(cx.permit().await?),
+            Attempt::Progress(count) => {
+                signed += count;
+                if signed >= MAX_SIGNED_PER_REQUEST {
+                    return Err(Failure::Busy);
+                }
+            }
+            Attempt::Changed => {}
+        }
+    }
+    Err(Failure::Busy)
+}
+
+/// One transaction of a key standing lookup.
+async fn standings_attempt(
+    cx: &Context<'_>,
+    keys: Keys<'_>,
+    may_sign: bool,
+) -> Result<Attempt, Failure> {
+    let mut tx = begin(cx).await?;
+    let ids = match keys {
+        Keys::Listed(ids) => {
+            let mut ids = ids.to_vec();
+            ids.sort_unstable();
+            ids.dedup();
+            ids
+        }
+        Keys::Account(account) => match cx.records.account_device_keys(&mut tx, account).await? {
+            Some(ids) => ids,
+            None => return Ok(Attempt::Done(None)),
+        },
+    };
+    // Step 2: the shared locks, in ascending order of key id.
+    let mut recorded: BTreeMap<KeyId, (RecordedDevice, Expected)> = BTreeMap::new();
     for id in &ids {
-        if let Some(device) = cx.records.lock_recorded_device(&mut *tx, id).await? {
+        if let Some(device) = cx.records.lock_recorded_device(&mut tx, id).await? {
             let expected = Expected::of(&device);
-            recorded.push((*id, device, expected));
+            recorded.insert(*id, (device, expected));
+        }
+    }
+    if let Keys::Account(account) = keys {
+        // The key ids again, after every lock: an enrollment that
+        // committed in between shows here, and the lookup starts again.
+        let again = cx.records.account_device_keys(&mut tx, account).await?;
+        if again.as_ref() != Some(&ids) {
+            tx.rollback().await?;
+            return Ok(Attempt::Changed);
         }
     }
     hook!(cx.env, StandingsLocked);
+    if recorded.is_empty() {
+        // Nothing to answer, and nothing to sign: no signing check.
+        let now = cx.clock.hub_clock(&mut tx).await?;
+        tx.commit().await?;
+        return Ok(Attempt::Done(Some(Served {
+            answers: Vec::new(),
+            now,
+            cache_seconds: 0,
+        })));
+    }
     let signer = cx.signer.key_id();
-    let present: Vec<KeyId> = recorded.iter().map(|(id, _, _)| *id).collect();
+    let present: Vec<KeyId> = recorded.keys().copied().collect();
 
-    // Step 2: what is stored, at a peeked time.
-    let mut now = cx.clock.peek_hub_clock(&mut *tx).await?;
-    cx.check_signing(now)?;
-    let mut stored = stored_standings(&mut *tx, &present).await?;
-    let find = |stored: &[(KeyId, StoredStanding)], id: &KeyId| {
-        stored
+    // Step 3: what is stored, at a peeked time.
+    let mut now = cx.clock.peek_hub_clock(&mut tx).await?;
+    if cx.check_signing(now).is_err() {
+        return Err(refuse_at(tx, cx, now).await);
+    }
+    let mut stored = stored_standings(&mut tx, &present).await?;
+    let stale_at = |stored: &BTreeMap<KeyId, StoredStanding>, at: UnixTime| -> Vec<KeyId> {
+        recorded
             .iter()
-            .find(|(key, _)| key == id)
-            .map(|(_, s)| s.clone())
+            .filter(|(id, (_, expected))| !standing_reusable(stored.get(id), expected, &signer, at))
+            .map(|(id, _)| *id)
+            .collect()
     };
-    let mut stale: Vec<usize> = (0..recorded.len())
-        .filter(|&i| {
-            let (id, _, expected) = &recorded[i];
-            !standing_reusable(find(&stored, id).as_ref(), expected, &signer, now)
-        })
-        .collect();
+    let stale = stale_at(&stored, now);
 
+    let mut signed: Vec<(KeyId, Answer)> = Vec::new();
     if !stale.is_empty() {
-        // Step 3: the signing locks, then look again.
-        let locks = stale
-            .iter()
-            .map(|&i| lock_key(recorded[i].0.as_bytes()))
+        if !may_sign {
+            tx.rollback().await?;
+            return Ok(Attempt::NeedPermit);
+        }
+        // Step 4: the signing locks of a chunk, then look again.
+        let locked: BTreeSet<KeyId> = stale.into_iter().take(SIGN_CHUNK).collect();
+        let locks = locked.iter().map(|id| lock_key(id.as_bytes())).collect();
+        lock_signing(&mut tx, STANDING_LOCK_CLASS, locks).await?;
+        stored = stored_standings(&mut tx, &present).await?;
+        now = now.max(cx.clock.peek_hub_clock(&mut tx).await?);
+        if cx.check_signing(now).is_err() {
+            return Err(refuse_at(tx, cx, now).await);
+        }
+        let to_sign: Vec<KeyId> = stale_at(&stored, now)
+            .into_iter()
+            .filter(|id| locked.contains(id))
             .collect();
-        lock_signing(&mut *tx, STANDING_LOCK_CLASS, locks).await?;
-        let stale_ids: Vec<KeyId> = stale.iter().map(|&i| recorded[i].0).collect();
-        let fresh_rows = stored_standings(&mut *tx, &stale_ids).await?;
-        now = cx.clock.peek_hub_clock(&mut *tx).await?;
-        cx.check_signing(now)?;
-        stored.retain(|(id, _)| !stale_ids.contains(id));
-        stored.extend(fresh_rows);
-        stale.retain(|&i| {
-            let (id, _, expected) = &recorded[i];
-            !standing_reusable(find(&stored, id).as_ref(), expected, &signer, now)
-        });
-        if !stale.is_empty() {
-            // Step 4: the stored clock reading the answers carry.
-            let at = cx.clock.hub_clock_at_least(&mut *tx, now).await?;
-            cx.check_signing(at)?;
-            now = at;
+        if !to_sign.is_empty() {
             hook!(cx.env, StandingsSigning);
-            for &i in &stale {
-                let (id, device, expected) = &recorded[i];
-                let answer = sign_standing(device, at, cx.signer)?;
-                // Step 5.
-                store_standing(&mut *tx, id, expected, &signer, &answer).await?;
-                stored.retain(|(key, _)| key != id);
-                stored.push((
-                    *id,
-                    StoredStanding {
-                        states: expected.clone(),
-                        signer,
-                        answer,
-                    },
-                ));
-            }
-            hook!(cx.env, StandingsStored);
+        }
+        let mut roots: BTreeMap<AccountId, VerifyingKey> = BTreeMap::new();
+        for id in to_sign {
+            let (device, _) = &recorded[&id];
+            let root = match roots.get(&device.account) {
+                Some(root) => root.clone(),
+                None => {
+                    let recorded = cx.records.root_key(&mut tx, &device.account).await?.ok_or(
+                        Failure::Internal("a device key of an account without a root key"),
+                    )?;
+                    let root = VerifyingKey::from_bytes(&recorded.root_key).map_err(|_| {
+                        Failure::Internal("a recorded root key that does not parse")
+                    })?;
+                    roots.insert(device.account, root.clone());
+                    root
+                }
+            };
+            check_evidence(device, &root)?;
+            signed.push((id, sign_standing(device, now, cx.signer)?));
         }
     }
-    let answers = present
-        .iter()
-        .filter_map(|id| find(&stored, id).map(|s| (*id, s.answer)))
-        .collect();
-    Ok(Served { answers, now })
+
+    // Step 5: the final reading, stored, after the signing.
+    let at = cx.clock.hub_clock_at_least(&mut tx, now).await?;
+    if cx.check_signing(at).is_err() {
+        // Nothing is stored but the clock.
+        return Err(refuse_at(tx, cx, at).await);
+    }
+    // Step 6, for the answers that still hold at the final reading.
+    let count = signed.len();
+    for (id, answer) in signed {
+        let (_, expected) = &recorded[&id];
+        let fresh = StoredStanding {
+            states: expected.clone(),
+            signer,
+            answer,
+        };
+        if standing_reusable(Some(&fresh), expected, &signer, at) {
+            store_standing(&mut tx, &id, expected, &signer, &fresh.answer).await?;
+            stored.insert(id, fresh);
+        }
+    }
+    if count > 0 {
+        hook!(cx.env, StandingsStored);
+    }
+    // Every answer of the lookup at the final reading.
+    if !stale_at(&stored, at).is_empty() {
+        tx.commit().await?;
+        return Ok(Attempt::Progress(count));
+    }
+    tx.commit().await?;
+    let mut answers = Vec::with_capacity(recorded.len());
+    for (id, (device, _)) in &recorded {
+        let answer = stored
+            .remove(id)
+            .ok_or(Failure::Internal("a key standing answer went missing"))?
+            .answer;
+        answers.push(Standing {
+            key_id: *id,
+            account: device.account,
+            revoked_at: device.revocation.as_ref().map(|r| r.revoked_at),
+            answer,
+        });
+    }
+    let cache_seconds = cx.cache_seconds(answers.iter().map(|s| &s.answer), at);
+    Ok(Attempt::Done(Some(Served {
+        answers,
+        now: at,
+        cache_seconds,
+    })))
 }
 
-/// The key standing answers of the device keys `ids`, each once, in
-/// ascending order of key id. A key the hub has no record of gets none.
-pub(crate) async fn key_standings(
-    cx: &Context<'_>,
-    ids: &[KeyId],
-) -> Result<Served<Vec<(KeyId, Answer)>>, Failure> {
-    let mut tx = begin(cx.pool).await?;
-    let served = standings_in(&mut tx, cx, ids.to_vec()).await?;
+/// The stored hub clock, read and stored in a transaction of its own, for
+/// a check that signs nothing.
+pub(crate) async fn current_clock(cx: &Context<'_>) -> Result<UnixTime, Failure> {
+    let mut tx = begin(cx).await?;
+    let now = cx.clock.hub_clock(&mut tx).await?;
     tx.commit().await?;
-    Ok(served)
-}
-
-/// The key standing answers of every device key of `account`, in
-/// ascending order of key id, or `None` if the account does not exist.
-pub(crate) async fn account_standings(
-    cx: &Context<'_>,
-    account: &AccountId,
-) -> Result<Option<Served<Vec<(KeyId, Answer)>>>, Failure> {
-    let mut tx = begin(cx.pool).await?;
-    let Some(ids) = cx.records.account_device_keys(&mut tx, account).await? else {
-        return Ok(None);
-    };
-    let served = standings_in(&mut tx, cx, ids).await?;
-    tx.commit().await?;
-    Ok(Some(served))
+    Ok(now)
 }
 
 /// A stored root key statement: its signer, the recorded at and root key
@@ -589,69 +874,103 @@ pub(crate) async fn root_key_statement(
     cx: &Context<'_>,
     account: &AccountId,
 ) -> Result<Option<Served<Answer>>, Failure> {
-    let mut tx = begin(cx.pool).await?;
-    let Some(recorded) = cx.records.root_key(&mut tx, account).await? else {
-        return Ok(None);
-    };
-    let root_hash = hash(&recorded.root_key);
     let signer = cx.signer.key_id();
-    let reusable = |stored: &Option<StoredRoot>, now| {
-        stored
-            .as_ref()
-            .is_some_and(|(by, recorded_at, hash, answer)| {
-                *by == signer
-                    && *recorded_at == recorded.recorded_at
-                    && hash.as_slice() == root_hash
-                    && fresh::reusable(answer.answered_at, now)
-            })
-    };
-    let mut now = cx.clock.peek_hub_clock(&mut tx).await?;
-    cx.check_signing(now)?;
-    let mut stored = stored_root(&mut tx, account).await?;
-    if !reusable(&stored, now) {
-        lock_signing(&mut tx, ROOT_LOCK_CLASS, vec![lock_key(account.as_bytes())]).await?;
-        stored = stored_root(&mut tx, account).await?;
-        now = cx.clock.peek_hub_clock(&mut tx).await?;
-        cx.check_signing(now)?;
-        if !reusable(&stored, now) {
-            let at = cx.clock.hub_clock_at_least(&mut tx, now).await?;
-            cx.check_signing(at)?;
-            now = at;
-            let root_key = VerifyingKey::from_bytes(&recorded.root_key)
-                .map_err(|_| Failure::Internal("a recorded root key that does not parse"))?;
-            let envelope = RootKeyStatement::new(*account, &root_key, recorded.recorded_at, at)
-                .and_then(|statement| statement.sign(cx.signer.signing_key()))
-                .map_err(|_| Failure::Internal("signing a root key statement failed"))?;
-            let answer = Answer {
-                envelope: envelope.as_bytes().to_vec(),
-                answered_at: at,
-            };
-            sqlx::query(
-                "INSERT INTO directory.root_key_statements
-                     (account, signer_key_id, answered_at, recorded_at, root_key_hash, answer)
-                 VALUES ($1, $2, $3, $4, $5, $6)
-                 ON CONFLICT (account) DO UPDATE SET
-                     signer_key_id = EXCLUDED.signer_key_id, answered_at = EXCLUDED.answered_at,
-                     recorded_at = EXCLUDED.recorded_at, root_key_hash = EXCLUDED.root_key_hash,
-                     answer = EXCLUDED.answer",
-            )
-            .bind(&account.as_bytes()[..])
-            .bind(&signer.as_bytes()[..])
-            .bind(text::time_to_db(at)?)
-            .bind(text::time_to_db(recorded.recorded_at)?)
-            .bind(&root_hash[..])
-            .bind(&answer.envelope)
-            .execute(&mut *tx)
-            .await?;
-            stored = Some((signer, recorded.recorded_at, root_hash.to_vec(), answer));
+    let mut permit = None;
+    for _ in 0..MAX_ATTEMPTS {
+        let mut tx = begin(cx).await?;
+        let Some(recorded) = cx.records.root_key(&mut tx, account).await? else {
+            return Ok(None);
+        };
+        let root_hash = hash(&recorded.root_key);
+        let reusable = |stored: &Option<StoredRoot>, now| {
+            stored
+                .as_ref()
+                .is_some_and(|(by, recorded_at, hash, answer)| {
+                    *by == signer
+                        && *recorded_at == recorded.recorded_at
+                        && hash.as_slice() == root_hash
+                        && fresh::reusable(answer.answered_at, now)
+                })
+        };
+        let mut now = cx.clock.peek_hub_clock(&mut tx).await?;
+        if cx.check_signing(now).is_err() {
+            return Err(refuse_at(tx, cx, now).await);
         }
+        let mut stored = stored_root(&mut tx, account).await?;
+        let mut signed = None;
+        if !reusable(&stored, now) {
+            if permit.is_none() {
+                tx.rollback().await?;
+                permit = Some(cx.permit().await?);
+                continue;
+            }
+            lock_signing(&mut tx, ROOT_LOCK_CLASS, vec![lock_key(account.as_bytes())]).await?;
+            stored = stored_root(&mut tx, account).await?;
+            now = now.max(cx.clock.peek_hub_clock(&mut tx).await?);
+            if cx.check_signing(now).is_err() {
+                return Err(refuse_at(tx, cx, now).await);
+            }
+            if !reusable(&stored, now) {
+                let root_key = VerifyingKey::from_bytes(&recorded.root_key)
+                    .map_err(|_| Failure::Internal("a recorded root key that does not parse"))?;
+                let envelope =
+                    RootKeyStatement::new(*account, &root_key, recorded.recorded_at, now)
+                        .and_then(|statement| statement.sign(cx.signer.signing_key()))
+                        .map_err(|_| Failure::Internal("signing a root key statement failed"))?;
+                signed = Some(Answer {
+                    envelope: envelope.as_bytes().to_vec(),
+                    answered_at: now,
+                });
+            }
+        }
+        let at = cx.clock.hub_clock_at_least(&mut tx, now).await?;
+        if cx.check_signing(at).is_err() {
+            return Err(refuse_at(tx, cx, at).await);
+        }
+        if let Some(answer) = signed {
+            let fresh = Some((signer, recorded.recorded_at, root_hash.to_vec(), answer));
+            if reusable(&fresh, at) {
+                let Some((_, _, _, answer)) = &fresh else {
+                    return Err(Failure::Internal(
+                        "a signed root key statement went missing",
+                    ));
+                };
+                sqlx::query(
+                    "INSERT INTO directory.root_key_statements
+                         (account, signer_key_id, answered_at, recorded_at, root_key_hash, answer)
+                     VALUES ($1, $2, $3, $4, $5, $6)
+                     ON CONFLICT (account) DO UPDATE SET
+                         signer_key_id = EXCLUDED.signer_key_id,
+                         answered_at = EXCLUDED.answered_at,
+                         recorded_at = EXCLUDED.recorded_at,
+                         root_key_hash = EXCLUDED.root_key_hash, answer = EXCLUDED.answer",
+                )
+                .bind(&account.as_bytes()[..])
+                .bind(&signer.as_bytes()[..])
+                .bind(text::time_to_db(answer.answered_at)?)
+                .bind(text::time_to_db(recorded.recorded_at)?)
+                .bind(&root_hash[..])
+                .bind(&answer.envelope)
+                .execute(&mut *tx)
+                .await?;
+                stored = fresh;
+            }
+        }
+        tx.commit().await?;
+        if reusable(&stored, at) {
+            let (_, _, _, answer) =
+                stored.ok_or(Failure::Internal("no root key statement to serve"))?;
+            let cache_seconds = cx.cache_seconds([&answer], at);
+            return Ok(Some(Served {
+                answers: answer,
+                now: at,
+                cache_seconds,
+            }));
+        }
+        // Stale at the final reading: the next transaction signs, with
+        // the lock this one did not hold, or again after a long signing.
     }
-    tx.commit().await?;
-    let (_, _, _, answer) = stored.ok_or(Failure::Internal("no root key statement to serve"))?;
-    Ok(Some(Served {
-        answers: answer,
-        now,
-    }))
+    Err(Failure::Busy)
 }
 
 // Provider entries.
@@ -663,7 +982,6 @@ pub(crate) async fn provider_entry(
 ) -> Result<Served<Answer>, Failure> {
     let provider: ProviderId = setting.provider();
     let signer = cx.signer.key_id();
-    let mut tx = begin(cx.pool).await?;
     let reusable = |stored: &Option<StoredProvider>, now| {
         stored.as_ref().is_some_and(|(by, digest, answer)| {
             *by == signer
@@ -671,55 +989,144 @@ pub(crate) async fn provider_entry(
                 && fresh::reusable(answer.answered_at, now)
         })
     };
-    let mut now = cx.clock.peek_hub_clock(&mut tx).await?;
-    cx.check_signing(now)?;
-    let mut stored = stored_provider(&mut tx, &provider).await?;
-    if !reusable(&stored, now) {
-        lock_signing(
-            &mut tx,
-            PROVIDER_LOCK_CLASS,
-            vec![lock_key(provider.as_bytes())],
-        )
-        .await?;
-        stored = stored_provider(&mut tx, &provider).await?;
-        now = cx.clock.peek_hub_clock(&mut tx).await?;
-        cx.check_signing(now)?;
+    let mut permit = None;
+    for _ in 0..MAX_ATTEMPTS {
+        let mut tx = begin(cx).await?;
+        let mut now = cx.clock.peek_hub_clock(&mut tx).await?;
+        if cx.check_signing(now).is_err() {
+            return Err(refuse_at(tx, cx, now).await);
+        }
+        let mut stored = stored_provider(&mut tx, &provider).await?;
+        let mut signed = None;
         if !reusable(&stored, now) {
-            let at = cx.clock.hub_clock_at_least(&mut tx, now).await?;
-            cx.check_signing(at)?;
-            now = at;
-            let envelope =
-                ProviderEntry::new(setting.identity_key(), at, setting.addresses().to_vec())
-                    .and_then(|entry| entry.sign(cx.signer.signing_key()))
-                    .map_err(|_| Failure::Internal("signing a provider entry failed"))?;
-            let answer = Answer {
-                envelope: envelope.as_bytes().to_vec(),
-                answered_at: at,
-            };
-            sqlx::query(
-                "INSERT INTO directory.provider_entries
-                     (provider, signer_key_id, answered_at, entry_hash, answer)
-                 VALUES ($1, $2, $3, $4, $5)
-                 ON CONFLICT (provider) DO UPDATE SET
-                     signer_key_id = EXCLUDED.signer_key_id, answered_at = EXCLUDED.answered_at,
-                     entry_hash = EXCLUDED.entry_hash, answer = EXCLUDED.answer",
+            if permit.is_none() {
+                tx.rollback().await?;
+                permit = Some(cx.permit().await?);
+                continue;
+            }
+            lock_signing(
+                &mut tx,
+                PROVIDER_LOCK_CLASS,
+                vec![lock_key(provider.as_bytes())],
             )
-            .bind(&provider.as_bytes()[..])
-            .bind(&signer.as_bytes()[..])
-            .bind(text::time_to_db(at)?)
-            .bind(&setting.digest()[..])
-            .bind(&answer.envelope)
-            .execute(&mut *tx)
             .await?;
-            stored = Some((signer, setting.digest().to_vec(), answer));
+            stored = stored_provider(&mut tx, &provider).await?;
+            now = now.max(cx.clock.peek_hub_clock(&mut tx).await?);
+            if cx.check_signing(now).is_err() {
+                return Err(refuse_at(tx, cx, now).await);
+            }
+            if !reusable(&stored, now) {
+                let envelope =
+                    ProviderEntry::new(setting.identity_key(), now, setting.addresses().to_vec())
+                        .and_then(|entry| entry.sign(cx.signer.signing_key()))
+                        .map_err(|_| Failure::Internal("signing a provider entry failed"))?;
+                signed = Some(Answer {
+                    envelope: envelope.as_bytes().to_vec(),
+                    answered_at: now,
+                });
+            }
+        }
+        let at = cx.clock.hub_clock_at_least(&mut tx, now).await?;
+        if cx.check_signing(at).is_err() {
+            return Err(refuse_at(tx, cx, at).await);
+        }
+        if let Some(answer) = signed {
+            let fresh = Some((signer, setting.digest().to_vec(), answer));
+            if reusable(&fresh, at) {
+                let Some((_, _, answer)) = &fresh else {
+                    return Err(Failure::Internal("a signed provider entry went missing"));
+                };
+                sqlx::query(
+                    "INSERT INTO directory.provider_entries
+                         (provider, signer_key_id, answered_at, entry_hash, answer)
+                     VALUES ($1, $2, $3, $4, $5)
+                     ON CONFLICT (provider) DO UPDATE SET
+                         signer_key_id = EXCLUDED.signer_key_id,
+                         answered_at = EXCLUDED.answered_at,
+                         entry_hash = EXCLUDED.entry_hash, answer = EXCLUDED.answer",
+                )
+                .bind(&provider.as_bytes()[..])
+                .bind(&signer.as_bytes()[..])
+                .bind(text::time_to_db(answer.answered_at)?)
+                .bind(&setting.digest()[..])
+                .bind(&answer.envelope)
+                .execute(&mut *tx)
+                .await?;
+                stored = fresh;
+            }
+        }
+        tx.commit().await?;
+        if reusable(&stored, at) {
+            let (_, _, answer) = stored.ok_or(Failure::Internal("no provider entry to serve"))?;
+            let cache_seconds = cx.cache_seconds([&answer], at);
+            return Ok(Served {
+                answers: answer,
+                now: at,
+                cache_seconds,
+            });
         }
     }
-    tx.commit().await?;
-    let (_, _, answer) = stored.ok_or(Failure::Internal("no provider entry to serve"))?;
-    Ok(Served {
-        answers: answer,
-        now,
-    })
+    Err(Failure::Busy)
+}
+
+// The configuration and the certificates.
+
+/// The hub key certificates the hub accepted at earlier starts, in the
+/// order it first accepted them.
+///
+/// # Errors
+///
+/// If the database fails.
+pub(crate) async fn stored_certificates(pool: &PgPool) -> Result<Vec<Vec<u8>>, sqlx::Error> {
+    sqlx::query_scalar("SELECT certificate FROM directory.hub_key_certificates ORDER BY seq")
+        .fetch_all(pool)
+        .await
+}
+
+/// Makes `fingerprint` the configuration that serves, stores every
+/// certificate of `certificates` the database does not hold yet, and
+/// deletes the stored entries of providers not in `providers`. See the
+/// module docs.
+pub(crate) async fn activate(
+    pool: &PgPool,
+    fingerprint: &[u8; 32],
+    certificates: &[&[u8]],
+    providers: &[ProviderId],
+    now: UnixTime,
+) -> Result<(), sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+        .execute(&mut *tx)
+        .await?;
+    let at = i64::try_from(now.as_secs()).unwrap_or(i64::MAX);
+    sqlx::query(
+        "INSERT INTO directory.configuration (singleton, fingerprint, activated_at)
+         VALUES (true, $1, $2)
+         ON CONFLICT (singleton) DO UPDATE SET
+             fingerprint = EXCLUDED.fingerprint, activated_at = EXCLUDED.activated_at
+         WHERE directory.configuration.fingerprint <> EXCLUDED.fingerprint",
+    )
+    .bind(&fingerprint[..])
+    .bind(at)
+    .execute(&mut *tx)
+    .await?;
+    for certificate in certificates {
+        sqlx::query(
+            "INSERT INTO directory.hub_key_certificates (certificate_hash, certificate, stored_at)
+             VALUES ($1, $2, $3) ON CONFLICT (certificate_hash) DO NOTHING",
+        )
+        .bind(&hash(certificate)[..])
+        .bind(*certificate)
+        .bind(at)
+        .execute(&mut *tx)
+        .await?;
+    }
+    let kept: Vec<Vec<u8>> = providers.iter().map(|p| p.as_bytes().to_vec()).collect();
+    sqlx::query("DELETE FROM directory.provider_entries WHERE NOT (provider = ANY($1))")
+        .bind(&kept)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await
 }
 
 #[cfg(test)]

@@ -458,12 +458,17 @@ impl Site {
                 .unwrap_or_else(|err| panic!("{err}"));
         }
         let signer = DirectoryKey::from_seed(&DIRECTORY_SEED);
-        let directory =
-            SignedDirectory::new(keys, signer, providers).unwrap_or_else(|err| panic!("{err}"));
+        let directory = configure(
+            SignedDirectory::new(keys, signer, providers).unwrap_or_else(|err| panic!("{err}")),
+        );
+        directory
+            .activate(&pool, t(START))
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
         let state = AppState::new(pool.clone())
             .with_key_directory(TestIdentity)
             .with_key_records(TestIdentity)
-            .with_hub_directory(configure(directory));
+            .with_hub_directory(directory);
         let (router, openapi) = registry.router().split_for_parts();
         Self {
             router: router.with_state(state.clone()),
@@ -522,9 +527,28 @@ impl Site {
     /// Records a device key of seed `seed` for `account`, certified by its
     /// root key at the hub clock.
     pub async fn device(&self, account: &Account, seed: u8) -> Device {
-        let key = SigningKey::from_random_seed(SignatureAlgorithm::MlDsa65, &[seed; 32]);
+        self.device_of_seed(account, &[seed; 32]).await
+    }
+
+    /// As [`device`](Self::device), with a full seed.
+    pub async fn device_of_seed(&self, account: &Account, seed: &[u8; 32]) -> Device {
         let at = self.clock().await;
-        let certificate = DeviceCertificate::new(account.id, key.verifying_key(), t(at))
+        self.device_issued_at(account, seed, at).await
+    }
+
+    /// Records a device key of `seed` for `account` at the hub clock, with
+    /// a certificate issued at `issued_at`. Only the stand-in records a
+    /// certificate issued more than the skew after the hub clock: the
+    /// identity module refuses one.
+    pub async fn device_issued_at(
+        &self,
+        account: &Account,
+        seed: &[u8; 32],
+        issued_at: u64,
+    ) -> Device {
+        let key = SigningKey::from_random_seed(SignatureAlgorithm::MlDsa65, seed);
+        let at = self.clock().await;
+        let certificate = DeviceCertificate::new(account.id, key.verifying_key(), t(issued_at))
             .and_then(|c| c.sign(&account.root))
             .unwrap_or_else(|err| panic!("{err}"));
         sqlx::query(

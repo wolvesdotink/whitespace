@@ -47,7 +47,10 @@ struct Setup {
 
 async fn setup(pool: PgPool, limits: Limits) -> Setup {
     let registry = registry_with_identity();
-    registry
+    // Every module's schema, as `ws-api` migrates it, because the hub key
+    // check stores into the directory module's tables.
+    ws_app::registry()
+        .unwrap_or_else(|err| panic!("{err}"))
         .migrate(&pool)
         .await
         .unwrap_or_else(|err| panic!("{err}"));

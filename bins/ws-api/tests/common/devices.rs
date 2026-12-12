@@ -19,6 +19,11 @@ use ws_protocol::identity::{
 };
 use ws_protocol::{AccountId, KeyId, UnixTime};
 
+use ws_api::HubKeySettings;
+use ws_core::{HubDirectory, KeyRecords, ModuleRegistry};
+use ws_directory::SignedDirectory;
+use ws_identity::{Clock, ManualClock};
+
 use super::{Reply, send};
 
 pub fn now() -> UnixTime {
@@ -50,6 +55,22 @@ pub struct Setup {
     /// The state the app serves from, for tests that read the hub's own
     /// records through its interfaces.
     pub state: ws_core::AppState,
+    /// The system time of the hub, if a test sets it.
+    pub clock: Option<Arc<ManualClock>>,
+}
+
+/// Every module of `ws_app::registry`, in its order, with the identity
+/// module on `clock`. The profiles module is left out: these tests do not
+/// use it.
+pub fn manual_registry(clock: &Arc<ManualClock>) -> ModuleRegistry {
+    let mut registry = ModuleRegistry::new();
+    registry
+        .register(ws_identity::Identity::with_clock(clock.clone()))
+        .and_then(|r| r.register(ws_social::Social::new()))
+        .and_then(|r| r.register(ws_posts::Posts::new()))
+        .and_then(|r| r.register(ws_directory::Directory::new()))
+        .unwrap_or_else(|err| panic!("{err}"));
+    registry
 }
 
 impl Setup {
@@ -78,7 +99,65 @@ impl Setup {
             audience,
             media_key,
             state,
+            clock: None,
         }
+    }
+
+    /// A hub whose system time is `clock`, as `ws-api` starts it, with
+    /// `settings`. The stored hub clock is moved to the clock's time first,
+    /// so the start check reads it: the test clock is ahead of the real
+    /// time.
+    pub async fn start_manual(
+        pool: PgPool,
+        clock: Arc<ManualClock>,
+        settings: HubKeySettings,
+    ) -> Result<Self, ws_api::RunError> {
+        let records = ws_identity::IdentityDirectory::with_clock(clock.clone());
+        Self::start_manual_with(pool, clock, settings, |d| d, records).await
+    }
+
+    /// As [`start_manual`](Self::start_manual), and `wrap` turns the
+    /// directory into the hub directory the posts module uses, and the
+    /// directory module reads the identity module's records through
+    /// `records`.
+    pub async fn start_manual_with<D: HubDirectory, R: KeyRecords>(
+        pool: PgPool,
+        clock: Arc<ManualClock>,
+        settings: HubKeySettings,
+        wrap: impl FnOnce(SignedDirectory) -> D,
+        records: R,
+    ) -> Result<Self, ws_api::RunError> {
+        let registry = manual_registry(&clock);
+        registry.migrate(&pool).await?;
+        sqlx::query("UPDATE identity.clock SET value = GREATEST(value, $1)")
+            .bind(i64::try_from(clock.now().as_secs()).unwrap_or(i64::MAX))
+            .execute(&pool)
+            .await?;
+        let audience = Audience::of(super::hub::root().verifying_key());
+        let (media_key, directory) = ws_api::load_hub_keys(&pool, settings).await?;
+        let state = ws_core::AppState::new(pool)
+            .with_request_verifier(ws_identity::IdentityVerifier::with_clock(
+                audience,
+                clock.clone(),
+            ))
+            .with_key_directory(ws_identity::IdentityDirectory::with_clock(clock.clone()))
+            .with_key_records(records)
+            .with_follow_graph(ws_social::SocialGraph::new())
+            .with_hub_directory(wrap(directory))
+            .with_extension(media_key.clone());
+        let app = ws_api::app(&registry, state.clone(), Limits::default())?;
+        Ok(Self {
+            app,
+            audience,
+            media_key,
+            state,
+            clock: Some(clock),
+        })
+    }
+
+    /// The hub's system time: the test clock, or the real time.
+    pub fn now(&self) -> UnixTime {
+        self.clock.as_ref().map_or_else(now, |clock| clock.now())
     }
 
     /// Creates an account with one device through the identity routes.
@@ -105,7 +184,7 @@ impl Setup {
             .map(|i| u8::from_str_radix(&text[2 * i..2 * i + 2], 16).unwrap_or_default())
             .collect();
         let account = AccountId::from_bytes(bytes.try_into().unwrap_or_else(|_| panic!("{text}")));
-        let certificate = DeviceCertificate::new(account, key.verifying_key(), now())
+        let certificate = DeviceCertificate::new(account, key.verifying_key(), self.now())
             .and_then(|c| c.sign(&root))
             .unwrap_or_else(|err| panic!("{err}"));
         let body = json!({
@@ -137,7 +216,7 @@ impl Setup {
     pub async fn second_device(&self, device: &Device) -> Device {
         let key =
             SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap_or_else(|e| panic!("{e}"));
-        let certificate = DeviceCertificate::new(device.account, key.verifying_key(), now())
+        let certificate = DeviceCertificate::new(device.account, key.verifying_key(), self.now())
             .and_then(|c| c.sign(&device.root))
             .unwrap_or_else(|err| panic!("{err}"));
         let path = format!(
@@ -158,10 +237,13 @@ impl Setup {
 
     /// Revokes `device`'s key through the identity routes, and returns R.
     pub async fn revoke(&self, device: &Device) -> u64 {
-        let revocation =
-            DeviceRevocation::new(device.account, KeyId::of(device.key.verifying_key()), now())
-                .sign(&device.root)
-                .unwrap_or_else(|err| panic!("{err}"));
+        let revocation = DeviceRevocation::new(
+            device.account,
+            KeyId::of(device.key.verifying_key()),
+            self.now(),
+        )
+        .sign(&device.root)
+        .unwrap_or_else(|err| panic!("{err}"));
         let path = format!(
             "/identity/accounts/{}/revocations",
             hex(device.account.as_bytes())
@@ -182,7 +264,7 @@ impl Setup {
         target: &str,
         body: &str,
     ) -> String {
-        self.sign_at(device, account, method, target, body, now())
+        self.sign_at(device, account, method, target, body, self.now())
     }
 
     /// As [`sign`](Self::sign), with the signature's time `at`.

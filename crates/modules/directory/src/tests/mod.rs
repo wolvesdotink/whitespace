@@ -102,6 +102,11 @@ impl Hooks for Gates {
 
 /// A site whose directory stops at the points armed in the returned gates.
 pub(crate) async fn gated_site(pool: PgPool) -> (Site, Arc<Gates>) {
+    gated_site_with(pool, common::hub_keys(common::DEFAULT_LIFETIME)).await
+}
+
+/// As [`gated_site`], with the hub keys `keys`.
+pub(crate) async fn gated_site_with(pool: PgPool, keys: crate::HubKeys) -> (Site, Arc<Gates>) {
     let place = tokio::time::timeout(WAIT_LIMIT * 10, GATED_TESTS.acquire())
         .await
         .unwrap_or_else(|_| panic!("no place for a test with gates"))
@@ -111,6 +116,9 @@ pub(crate) async fn gated_site(pool: PgPool) -> (Site, Arc<Gates>) {
         counts: Mutex::new(HashMap::new()),
         _place: place,
     });
-    let site = Site::start_with(pool, |directory| directory.with_hooks(gates.clone())).await;
+    let site = Site::build(pool, keys, Vec::new(), |directory| {
+        directory.with_hooks(gates.clone())
+    })
+    .await;
     (site, gates)
 }

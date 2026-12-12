@@ -102,11 +102,12 @@ pub use routes::{
     HUB_KEYS_MAX_AGE_SECS, HubKeysView, KeyStandingView, KeyStandingsView, NO_STORE, ProviderView,
     RootKeyView,
 };
-pub use service::SignedDirectory;
+pub use service::{SignedDirectory, stored_certificates};
 pub use settings::{
     DirectoryKey, MAX_PROVIDERS_FILE_LEN, ProviderError, ProviderSetting, parse_providers,
     read_providers,
 };
+pub use store::{MAX_SIGNED_PER_REQUEST, SIGN_CHUNK, SIGNING_PERMITS};
 
 /// The directory module.
 #[derive(Debug, Default)]

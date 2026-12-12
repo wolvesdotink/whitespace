@@ -10,8 +10,11 @@
 //!   [`REFRESH_AGE_SECS`], 21600 seconds, at the hub clock reading it
 //!   decides by, and signs a new one otherwise.
 //! - It sends `Cache-Control: public, max-age=N` with N = 43200 minus the
-//!   answer's age at the latest hub clock reading of the request, by
-//!   `cache_seconds`, and the oldest answer of a response decides N. A
+//!   answer's age at the stored final hub clock reading of the request, by
+//!   `cache_seconds`, and the oldest answer of a response decides N. N is
+//!   never more than the rest of the directory key's signing window: a
+//!   cache does not keep an answer after the hub itself stopped serving.
+//!   A
 //!   cache that adds its own time to the age, as HTTP caches do with
 //!   `Age`, never serves the answer later than 43200 seconds after its
 //!   answered at by the hub clock. A request reads the clock at most a few
@@ -39,13 +42,16 @@ pub(crate) fn reusable(answered_at: UnixTime, now: UnixTime) -> bool {
 }
 
 /// How long a cache may keep an answer with `answered_at` that the hub
-/// serves at `now`: 43200 seconds minus its age, and 0 for an answer at
-/// least that old or dated after `now`.
-pub(crate) fn cache_seconds(answered_at: UnixTime, now: UnixTime) -> u64 {
+/// serves at `now`, while the hub may sign with its directory key until
+/// `until`: 43200 seconds minus its age, but no longer than the rest of
+/// the signing window, and 0 for an answer at least that old, dated after
+/// `now`, or served at or after `until`.
+pub(crate) fn cache_seconds(answered_at: UnixTime, now: UnixTime, until: UnixTime) -> u64 {
     if answered_at > now {
         return 0;
     }
-    MAX_SERVED_ANSWER_AGE_SECS.saturating_sub(now.as_secs() - answered_at.as_secs())
+    let age_left = MAX_SERVED_ANSWER_AGE_SECS.saturating_sub(now.as_secs() - answered_at.as_secs());
+    age_left.min(until.as_secs().saturating_sub(now.as_secs()))
 }
 
 #[cfg(test)]
@@ -54,6 +60,24 @@ mod tests {
 
     fn t(secs: u64) -> UnixTime {
         UnixTime::from_secs(secs)
+    }
+
+    /// The end of a signing window that ends after every time here.
+    fn far() -> UnixTime {
+        UnixTime::NEVER
+    }
+
+    #[test]
+    fn a_cache_keeps_an_answer_no_longer_than_the_signing_window() {
+        let at = 1_800_000_000;
+        // 100 seconds of the window left: a fresh answer gets 100, not
+        // 43200, and a reused one the smaller of the two.
+        assert_eq!(cache_seconds(t(at), t(at), t(at + 100)), 100);
+        assert_eq!(cache_seconds(t(at), t(at + 21_599), t(at + 21_699)), 100);
+        assert_eq!(cache_seconds(t(at), t(at + 21_599), t(at + 50_000)), 21_601);
+        assert_eq!(cache_seconds(t(at), t(at + 99), t(at + 100)), 1);
+        assert_eq!(cache_seconds(t(at), t(at + 100), t(at + 100)), 0);
+        assert_eq!(cache_seconds(t(at), t(at + 101), t(at + 100)), 0);
     }
 
     #[test]
@@ -76,18 +100,21 @@ mod tests {
     #[test]
     fn a_cache_keeps_an_answer_until_43200_seconds_after_its_answered_at() {
         let at = 1_800_000_000;
-        assert_eq!(cache_seconds(t(at), t(at)), 43_200);
-        assert_eq!(cache_seconds(t(at), t(at + 1)), 43_199);
+        assert_eq!(cache_seconds(t(at), t(at), far()), 43_200);
+        assert_eq!(cache_seconds(t(at), t(at + 1), far()), 43_199);
         // The oldest answer the hub serves: the cache keeps it 21601 more.
-        assert_eq!(cache_seconds(t(at), t(at + REFRESH_AGE_SECS - 1)), 21_601);
-        assert_eq!(cache_seconds(t(at), t(at + 43_199)), 1);
-        assert_eq!(cache_seconds(t(at), t(at + 43_200)), 0);
-        assert_eq!(cache_seconds(t(at), t(at + 43_201)), 0);
-        assert_eq!(cache_seconds(t(at + 1), t(at)), 0);
+        assert_eq!(
+            cache_seconds(t(at), t(at + REFRESH_AGE_SECS - 1), far()),
+            21_601
+        );
+        assert_eq!(cache_seconds(t(at), t(at + 43_199), far()), 1);
+        assert_eq!(cache_seconds(t(at), t(at + 43_200), far()), 0);
+        assert_eq!(cache_seconds(t(at), t(at + 43_201), far()), 0);
+        assert_eq!(cache_seconds(t(at + 1), t(at), far()), 0);
         // Every age the hub serves, plus what the cache may keep, is
         // exactly the bound.
         for age in [0, 1, 21_599] {
-            assert_eq!(age + cache_seconds(t(at), t(at + age)), 43_200);
+            assert_eq!(age + cache_seconds(t(at), t(at + age), far()), 43_200);
         }
     }
 
@@ -97,8 +124,11 @@ mod tests {
         assert!(reusable(t(max), t(max)));
         assert!(reusable(t(max - REFRESH_AGE_SECS + 1), t(max)));
         assert!(!reusable(t(max - REFRESH_AGE_SECS), t(max)));
-        assert_eq!(cache_seconds(t(max), t(max)), 43_200);
-        assert_eq!(cache_seconds(t(0), t(max)), 0);
+        // No window reaches past the top of `u64`, so nothing is left of
+        // it there.
+        assert_eq!(cache_seconds(t(max), t(max), far()), 0);
+        assert_eq!(cache_seconds(t(max - 1), t(max - 1), far()), 1);
+        assert_eq!(cache_seconds(t(0), t(max), far()), 0);
         assert!(!reusable(t(0), t(max)));
     }
 }

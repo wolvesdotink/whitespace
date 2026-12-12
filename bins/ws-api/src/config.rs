@@ -5,7 +5,7 @@
 //! | Variable | Default | Meaning |
 //! |---|---|---|
 //! | `WS_HUB_ROOT_KEY_FILE` | required | The file with the hub root public key, 2593 bytes as `ws-rootkey generate` writes it. See [`Config::root_key`] |
-//! | `WS_HUB_KEY_CERTIFICATES` | required | A hub key certificate file, or a directory of them. See [`Config::certificates`] |
+//! | `WS_HUB_KEY_CERTIFICATES` | required | One regular certificate file or a directory of regular certificate files. See [`Config::certificates`] |
 //! | `WS_HUB_MEDIA_KEY_SEED` | required | The secret seed of the hub media key, 64 lowercase hex digits. See [`Config::media_key`] |
 //! | `WS_HUB_DIRECTORY_KEY_SEED` | required | The secret seed of the hub directory key, 64 lowercase hex digits. See [`Config::directory_key`] |
 //! | `WS_HUB_GRANT_KEY_SEED` | unset | The secret seed of the hub grant key, 64 lowercase hex digits. See [`Config::grant_key`] |
@@ -75,10 +75,12 @@ pub struct Config {
     /// `docs/protocol/directory.md`).
     pub root_key: VerifyingKey,
     /// `WS_HUB_KEY_CERTIFICATES`: the hub key certificates the root key
-    /// signed, as envelope files. A path to one file, or to a directory in
-    /// which every file whose name does not start with `.` is one
-    /// certificate. Required. They are checked at start, see
-    /// [`ws_directory::HubKeys::load`], and served at `/directory/hub-keys`.
+    /// signed, as envelope files. Use one regular certificate file or a directory of regular certificate files. The loader skips hidden entries and subdirectories and rejects other non-hidden entries.
+    /// Symbolic links are followed. Each file is at most
+    /// [`ws_protocol::limits::MAX_ENVELOPE_LEN`] bytes. Required. They are
+    /// checked at start with the certificates the hub accepted at earlier
+    /// starts, see [`crate::load_hub_keys`], and served at
+    /// `/directory/hub-keys`.
     pub certificates: Vec<CertificateFile>,
     /// `WS_HUB_MEDIA_KEY_SEED`: the 32-byte seed of the hub media key, the
     /// ML-DSA-65 key that signs publication records (section 12.5 of
@@ -304,7 +306,7 @@ fn decode_seed(text: &[u8], seed: &mut [u8; SIGNING_SEED_LEN]) -> bool {
         b'a'..=b'f' => Some(c - b'a' + 10),
         _ => None,
     };
-    for (byte, pair) in seed.iter_mut().zip(text.chunks_exact(2)) {
+    for (byte, pair) in seed.iter_mut().zip(text.as_chunks::<2>().0) {
         match (digit(pair[0]), digit(pair[1])) {
             (Some(high), Some(low)) => *byte = (high << 4) | low,
             _ => return false,

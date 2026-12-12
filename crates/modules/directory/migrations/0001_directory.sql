@@ -7,7 +7,8 @@
 -- A row is a cache: the hub serves it only after it compared it with the
 -- identity module's records in the serving transaction (src/store.rs). A
 -- row that disagrees with them, that another directory key signed, or that
--- is too old is signed again. Deleting every row is always safe.
+-- is too old is signed again. Deleting every row of these three tables
+-- is always safe.
 
 -- The latest key standing answer of each device key, with what it states:
 -- the account, when the hub recorded the certificate, the BLAKE3 hash of
@@ -45,4 +46,28 @@ CREATE TABLE provider_entries (
     answered_at bigint NOT NULL CHECK (answered_at >= 0),
     entry_hash bytea NOT NULL CHECK (octet_length(entry_hash) = 32),
     answer bytea NOT NULL
+);
+
+-- The configuration that serves: the BLAKE3 fingerprint of the directory
+-- key id and the provider settings of the processes that may serve
+-- answers. A process stores its own at start, and every serving
+-- transaction checks it, so a process with an older configuration stops
+-- serving once a process with a newer one started (src/store.rs). One row.
+CREATE TABLE configuration (
+    singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+    fingerprint bytea NOT NULL CHECK (octet_length(fingerprint) = 32),
+    activated_at bigint NOT NULL CHECK (activated_at >= 0)
+);
+
+-- Every hub key certificate the hub accepted at a start, as the root
+-- signed it, in the order the hub first accepted it. A later start reads
+-- them with the certificate files, so a retirement or revocation the hub
+-- once served is never dropped by a deployment that leaves its file out
+-- (section 13 of docs/protocol/directory.md). Unlike the answers, these
+-- rows are not a cache: never delete them.
+CREATE TABLE hub_key_certificates (
+    seq bigint GENERATED ALWAYS AS IDENTITY UNIQUE,
+    certificate_hash bytea PRIMARY KEY CHECK (octet_length(certificate_hash) = 32),
+    certificate bytea NOT NULL,
+    stored_at bigint NOT NULL CHECK (stored_at >= 0)
 );

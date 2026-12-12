@@ -42,11 +42,20 @@ pub enum LookupError {
     /// A route answers it with 503 and the code [`HUB_KEY_UNUSABLE`].
     #[error("hub key unusable: {0}")]
     HubKeyUnusable(String),
+    /// The other module did part of the work and stored it, and the rest
+    /// needs another request. A route answers it with 503 and
+    /// `Retry-After`.
+    #[error("busy: ask again")]
+    Busy,
 }
 
 /// The problem code of a 503 answer for [`LookupError::HubKeyUnusable`],
 /// the same in every module.
 pub const HUB_KEY_UNUSABLE: &str = "hub_key_unusable";
+
+/// The problem code of a 503 answer for [`LookupError::Busy`], the same in
+/// every module. The answer carries `Retry-After`.
+pub const BUSY: &str = "busy";
 
 /// A future returned by the methods of the traits of this module.
 pub type LookupFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, LookupError>> + Send + 'a>>;
@@ -227,6 +236,19 @@ pub trait KeyRecords: Any + Send + Sync + 'static {
     ) -> LookupFuture<'a, Option<RecordedRootKey>>;
 }
 
+/// What a key standing answer states about its device key, as the
+/// directory read it from the identity module's records under the key's
+/// lock in the transaction that served the answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AnsweredStanding {
+    /// The device key.
+    pub key_id: KeyId,
+    /// The account the key acts for.
+    pub account: AccountId,
+    /// R, if a revocation or sign-out is recorded.
+    pub revoked_at: Option<UnixTime>,
+}
+
 /// Signed answers of the key directory that a viewer needs next to what
 /// the hub serves.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -234,6 +256,10 @@ pub struct SignedAnswers {
     /// Key standing envelopes (structure type 49), one for each asked
     /// device key the hub has a record of, in ascending order of key id.
     pub key_standings: Vec<Vec<u8>>,
+    /// What each of `key_standings` states, in the same order. A caller
+    /// that served content before it asked decides with these whether it
+    /// may still serve it: they are at least as new as its own reading.
+    pub standings: Vec<AnsweredStanding>,
     /// Hub key certificate envelopes (structure type 48), every one the hub
     /// has for each asked hub working key and, when `key_standings` is not
     /// empty, for the directory key that signed them, each once, in the
@@ -246,12 +272,13 @@ pub struct SignedAnswers {
 /// (section 11 of `docs/protocol/posts.md`).
 ///
 /// The directory module implements it. Unlike the other traits here, it
-/// runs its own transaction on the pool of `state`, after the caller's
+/// runs its own transactions on the pool of `state`, after the caller's
 /// read: it may sign new answers and store them, which a reading
 /// transaction cannot do. So its answers can come from a later moment than
-/// the caller's records. A revocation recorded in between shows in the
-/// answers, which can then make a viewer refuse a post the caller still
-/// served. It never makes a viewer accept a post the hub would withhold.
+/// the caller's records, and a revocation recorded in between shows in
+/// them. The caller decides finally by [`SignedAnswers::standings`]: it
+/// serves nothing they withhold, so it never serves content next to an
+/// answer that refuses it.
 pub trait HubDirectory: Any + Send + Sync + 'static {
     /// The key standing answers of the device keys `device_keys` and the
     /// certificates of the hub working keys `hub_keys`. Each device key is
@@ -261,7 +288,10 @@ pub trait HubDirectory: Any + Send + Sync + 'static {
     /// # Errors
     ///
     /// [`LookupError::HubKeyUnusable`] when the hub may not sign with its
-    /// directory key now and a key needs a new answer.
+    /// directory key now, or a hub key of `hub_keys` has no certificate
+    /// under which a verifier uses it now, so that what it signed would
+    /// not verify. [`LookupError::Busy`] when the directory stored part of
+    /// the answers and the rest needs another request.
     fn answers<'a>(
         &'a self,
         state: &'a AppState,

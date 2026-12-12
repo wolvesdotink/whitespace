@@ -80,8 +80,9 @@ pub use module::{AppState, Module, ModuleRegistry};
 pub use name::{validate_handler_name, validate_module_name, validate_topic};
 pub use problem::{PROBLEM_JSON, Problem};
 pub use records::{
-    DeviceKeyRecord, FollowGraph, HUB_KEY_UNUSABLE, HubDirectory, KeyDirectory, KeyRecords,
-    LookupError, LookupFuture, RecordedDevice, RecordedRevocation, RecordedRootKey, SignedAnswers,
+    AnsweredStanding, BUSY, DeviceKeyRecord, FollowGraph, HUB_KEY_UNUSABLE, HubDirectory,
+    KeyDirectory, KeyRecords, LookupError, LookupFuture, RecordedDevice, RecordedRevocation,
+    RecordedRootKey, SignedAnswers,
 };
 
 /// Re-exported so modules can name the cancellation type that

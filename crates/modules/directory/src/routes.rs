@@ -17,12 +17,10 @@ use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{AppState, Problem};
-use ws_protocol::UnixTime;
 
 use crate::error::{Code, Failure};
-use crate::fresh::cache_seconds;
 use crate::service::SignedDirectory;
-use crate::store::{self, Answer};
+use crate::store::{self, Keys};
 use crate::text;
 
 /// How long a cache may keep the list of hub key certificates: one hour.
@@ -108,9 +106,10 @@ fn malformed(detail: &'static str) -> Failure {
     Failure::refuse(Code::Malformed, detail)
 }
 
+/// Refuses any query, also an empty one: a bare `?` is a query too.
 fn no_query(query: &RawQuery) -> Result<(), Failure> {
-    match query.0.as_deref() {
-        None | Some("") => Ok(()),
+    match query.0 {
+        None => Ok(()),
         Some(_) => Err(malformed("This route takes no query.")),
     }
 }
@@ -119,14 +118,10 @@ fn path_text(path: PathParam) -> Option<String> {
     path.ok().map(|Path(text)| text)
 }
 
-/// `Cache-Control` for answers served at `now`: a cache may keep them
-/// until the oldest is 43200 seconds old.
-fn cached<'a>(answers: impl IntoIterator<Item = &'a Answer>, now: UnixTime) -> HeaderValue {
-    let seconds = answers
-        .into_iter()
-        .map(|answer| cache_seconds(answer.answered_at, now))
-        .min()
-        .unwrap_or(0);
+/// `Cache-Control` for answers a cache may keep `seconds` more: see
+/// [`crate::fresh::cache_seconds`]. The smallest of the answers of a
+/// response, and `no-store` for 0.
+fn cached(seconds: u64) -> HeaderValue {
     let value = if seconds == 0 {
         NO_STORE.to_owned()
     } else {
@@ -183,7 +178,9 @@ async fn hub_keys(State(state): State<AppState>, query: RawQuery) -> Result<Resp
 /// answer is signed at most 21600 seconds before the hub serves it, and
 /// again whenever the hub's records of the key change, so no answer the
 /// hub serves leaves out a revocation it recorded before the request.
-/// `max-age` lets a cache keep it until it is 43200 seconds old. A key the
+/// `max-age` lets a cache keep it until it is 43200 seconds old, or until
+/// the hub may no longer sign with its directory key if that comes first.
+/// A key the
 /// hub has no record of gets 404 and no signed answer: a verifier treats
 /// that as no answer (section 7.1).
 #[utoipa::path(
@@ -194,7 +191,9 @@ async fn hub_keys(State(state): State<AppState>, query: RawQuery) -> Result<Resp
     responses(
         (
             status = 200,
-            description = "The answer. `Cache-Control: public, max-age=N`, N from 1 to 43200.",
+            description = "The answer. `Cache-Control: public, max-age=N`: N is the smaller of the \
+                           rest of the directory signing window and 43200 minus the age of the \
+                           answer, or `no-store` if that is 0.",
             body = KeyStandingView,
         ),
         (
@@ -212,8 +211,11 @@ async fn hub_keys(State(state): State<AppState>, query: RawQuery) -> Result<Resp
         ),
         (
             status = 503,
-            description = "`hub_key_unusable`: the hub may not sign with its directory key now. \
-                           Or the database did not answer.",
+            description = "`hub_key_unusable`: the hub may not sign with its directory key now, \
+                           or a process with other directory settings took over. Or `busy`, \
+                           with `Retry-After`: the hub signed part of the answers and stored \
+                           them, and another request gets the rest. Or the database did not \
+                           answer.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -229,16 +231,18 @@ async fn key_standing(
         .ok_or_else(|| malformed("A key id is 64 lowercase hex digits."))?;
     no_query(&query)?;
     let directory = SignedDirectory::of(&state)?;
-    let served = store::key_standings(&directory.context(&state)?, &[key_id]).await?;
-    let Some((_, answer)) = served.answers.first() else {
+    let served = store::key_standings(&directory.context(&state)?, Keys::Listed(&[key_id]))
+        .await?
+        .ok_or(Failure::Internal("a key list without an answer"))?;
+    let Some(standing) = served.answers.first() else {
         return Err(Failure::refuse(
             Code::UnknownKey,
             "The hub has no record of this device key.",
         ));
     };
-    let cache = cached([answer], served.now);
+    let cache = cached(served.cache_seconds);
     let view = KeyStandingView {
-        answer: text::base64(&answer.envelope),
+        answer: text::base64(&standing.answer.envelope),
     };
     Ok(([(header::CACHE_CONTROL, cache)], Json(view)).into_response())
 }
@@ -249,7 +253,9 @@ async fn key_standing(
 /// ones included, each as `GET /directory/key-standings/{key_id}` gives
 /// it. The account's own devices use it to find device keys the user did
 /// not add (section 8.3 of docs/protocol/directory.md). `max-age` follows
-/// the oldest answer.
+/// the oldest answer. The keys, their revocations and the account's list
+/// of keys are read at one moment, so an answer never leaves out a key the
+/// account had when another key's revocation was recorded.
 #[utoipa::path(
     get,
     path = "/accounts/{account}/key-standings",
@@ -258,7 +264,9 @@ async fn key_standing(
     responses(
         (
             status = 200,
-            description = "The answers. `Cache-Control: public, max-age=N`, N from 1 to 43200.",
+            description = "The answers. `Cache-Control: public, max-age=N`: N is the smaller of \
+                           the rest of the directory signing window and 43200 minus the age of \
+                           the oldest answer, or `no-store` for an empty list or if that is 0.",
             body = KeyStandingsView,
         ),
         (
@@ -276,8 +284,11 @@ async fn key_standing(
         ),
         (
             status = 503,
-            description = "`hub_key_unusable`: the hub may not sign with its directory key now. \
-                           Or the database did not answer.",
+            description = "`hub_key_unusable`: the hub may not sign with its directory key now, \
+                           or a process with other directory settings took over. Or `busy`, \
+                           with `Retry-After`: the hub signed part of the answers and stored \
+                           them, and another request gets the rest. Or the database did not \
+                           answer.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -293,15 +304,15 @@ async fn account_key_standings(
         .ok_or_else(|| malformed("An account id is 32 lowercase hex digits."))?;
     no_query(&query)?;
     let directory = SignedDirectory::of(&state)?;
-    let served = store::account_standings(&directory.context(&state)?, &account)
+    let served = store::key_standings(&directory.context(&state)?, Keys::Account(&account))
         .await?
         .ok_or_else(|| Failure::refuse(Code::UnknownAccount, "The account does not exist."))?;
-    let cache = cached(served.answers.iter().map(|(_, a)| a), served.now);
+    let cache = cached(served.cache_seconds);
     let view = KeyStandingsView {
         answers: served
             .answers
             .iter()
-            .map(|(_, answer)| text::base64(&answer.envelope))
+            .map(|standing| text::base64(&standing.answer.envelope))
             .collect(),
     };
     Ok(([(header::CACHE_CONTROL, cache)], Json(view)).into_response())
@@ -321,7 +332,9 @@ async fn account_key_standings(
     responses(
         (
             status = 200,
-            description = "The statement. `Cache-Control: public, max-age=N`, N from 1 to 43200.",
+            description = "The statement. `Cache-Control: public, max-age=N`: N is the smaller of the \
+                           rest of the directory signing window and 43200 minus the age of the \
+                           answer, or `no-store` if that is 0.",
             body = RootKeyView,
         ),
         (
@@ -339,8 +352,11 @@ async fn account_key_standings(
         ),
         (
             status = 503,
-            description = "`hub_key_unusable`: the hub may not sign with its directory key now. \
-                           Or the database did not answer.",
+            description = "`hub_key_unusable`: the hub may not sign with its directory key now, \
+                           or a process with other directory settings took over. Or `busy`, \
+                           with `Retry-After`: the hub signed part of the answers and stored \
+                           them, and another request gets the rest. Or the database did not \
+                           answer.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -359,7 +375,7 @@ async fn root_key(
     let served = store::root_key_statement(&directory.context(&state)?, &account)
         .await?
         .ok_or_else(|| Failure::refuse(Code::UnknownAccount, "The account does not exist."))?;
-    let cache = cached([&served.answers], served.now);
+    let cache = cached(served.cache_seconds);
     let view = RootKeyView {
         statement: text::base64(&served.answers.envelope),
     };
@@ -380,7 +396,9 @@ async fn root_key(
     responses(
         (
             status = 200,
-            description = "The entry. `Cache-Control: public, max-age=N`, N from 1 to 43200.",
+            description = "The entry. `Cache-Control: public, max-age=N`: N is the smaller of the \
+                           rest of the directory signing window and 43200 minus the age of the \
+                           answer, or `no-store` if that is 0.",
             body = ProviderView,
         ),
         (
@@ -398,8 +416,11 @@ async fn root_key(
         ),
         (
             status = 503,
-            description = "`hub_key_unusable`: the hub may not sign with its directory key now. \
-                           Or the database did not answer.",
+            description = "`hub_key_unusable`: the hub may not sign with its directory key now, \
+                           or a process with other directory settings took over. Or `busy`, \
+                           with `Retry-After`: the hub signed part of the answers and stored \
+                           them, and another request gets the rest. Or the database did not \
+                           answer.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -422,7 +443,7 @@ async fn provider(
         )
     })?;
     let served = store::provider_entry(&directory.context(&state)?, setting).await?;
-    let cache = cached([&served.answers], served.now);
+    let cache = cached(served.cache_seconds);
     let view = ProviderView {
         entry: text::base64(&served.answers.envelope),
     };
