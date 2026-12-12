@@ -1,0 +1,401 @@
+//! Account deletion and the account export across every module, with the
+//! real identity module, signatures and outbox.
+//!
+//! The scan test fills every module with data of one account, deletes the
+//! account, works off the outbox, and then searches every column of every
+//! table in the database for the account's id, key ids, keys, handle and
+//! post ids. It takes the tables and columns from `information_schema`, so
+//! a column a module adds later is searched too, without a list kept by
+//! hand. The only places it accepts are the ones the account deletion
+//! keeps on purpose, which `crates/modules/identity/README.md` lists.
+
+mod common;
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use axum::http::StatusCode;
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use common::devices::{Device, Setup, hex, now, request};
+use common::{Reply, get};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use ws_core::{AppState, Dispatcher, DispatcherConfig};
+use ws_protocol::identity::AccountDeletion;
+use ws_protocol::post::{Block, Post, TextBlock};
+use ws_protocol::{ContentId, KeyId};
+
+/// The handle of the deleted account. No other account's data contains it.
+const HANDLE: &str = "gone.account";
+
+fn post(device: &Device, text: &str) -> Vec<u8> {
+    let block = Block::Text(TextBlock::new(text).unwrap_or_else(|err| panic!("{err}")));
+    Post::new(device.account, now(), None, vec![block])
+        .and_then(|post| post.sign(&device.key))
+        .unwrap_or_else(|err| panic!("{err}"))
+        .as_bytes()
+        .to_vec()
+}
+
+async fn publish(setup: &Setup, device: &Device, envelope: &[u8]) -> String {
+    let id = ContentId::of(envelope).to_text();
+    let body = json!({ "post": URL_SAFE_NO_PAD.encode(envelope) }).to_string();
+    let reply = setup
+        .send(setup.signed(device, "PUT", &format!("/posts/{id}"), &body))
+        .await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
+    id
+}
+
+#[track_caller]
+fn assert_status(reply: &Reply, status: StatusCode) {
+    assert_eq!(reply.status, status, "{:?}", reply.body);
+}
+
+/// What the deleted account leaves in every module before the deletion.
+struct Filled {
+    gone: Device,
+    other: Device,
+    /// Every needle the scan searches for, by what it is.
+    needles: BTreeMap<String, String>,
+    post_ids: Vec<String>,
+}
+
+/// Fills every module with data of one account, and some of another
+/// account that refers to it.
+async fn fill(setup: &Setup) -> Filled {
+    let gone = setup.device().await;
+    let other = setup.device().await;
+    let second = setup.second_device(&gone).await;
+    setup.revoke(&second).await;
+    let path = format!("/social/following/{}", hex(other.account.as_bytes()));
+    assert_status(&setup.call(&gone, "PUT", &path).await, StatusCode::CREATED);
+    let path = format!("/social/following/{}", hex(gone.account.as_bytes()));
+    assert_status(&setup.call(&other, "PUT", &path).await, StatusCode::CREATED);
+    let profile = json!({"handle": HANDLE, "display_name": "Gone", "bio": "Here a while."});
+    let reply = setup
+        .send(setup.signed(&gone, "PUT", "/profiles/me", &profile.to_string()))
+        .await;
+    assert_status(&reply, StatusCode::CREATED);
+    let profile = json!({"handle": "stays.here", "display_name": "Stays"});
+    let reply = setup
+        .send(setup.signed(&other, "PUT", "/profiles/me", &profile.to_string()))
+        .await;
+    assert_status(&reply, StatusCode::CREATED);
+    let kept = publish(setup, &gone, &post(&gone, "Kept until the end.")).await;
+    let deleted = publish(setup, &gone, &post(&gone, "Deleted before.")).await;
+    let reply = setup
+        .call(&gone, "DELETE", &format!("/posts/{deleted}"))
+        .await;
+    assert_status(&reply, StatusCode::NO_CONTENT);
+    publish(setup, &other, &post(&other, "Not the deleted account's.")).await;
+
+    let mut needles = BTreeMap::new();
+    needles.insert("account id".to_owned(), hex(gone.account.as_bytes()));
+    needles.insert(
+        "root key id".to_owned(),
+        hex(KeyId::of(gone.root.verifying_key()).as_bytes()),
+    );
+    // The first 32 bytes of a key are enough to find it anywhere.
+    needles.insert(
+        "root key".to_owned(),
+        hex(&gone.root.verifying_key().as_bytes()[..32]),
+    );
+    for (name, device) in [("first device", &gone), ("second device", &second)] {
+        let key = device.key.verifying_key();
+        needles.insert(format!("{name} key id"), hex(KeyId::of(key).as_bytes()));
+        needles.insert(format!("{name} key"), hex(&key.as_bytes()[..32]));
+    }
+    needles.insert("handle".to_owned(), HANDLE.to_owned());
+    needles.insert("kept post id".to_owned(), kept.clone());
+    needles.insert("deleted post id".to_owned(), deleted.clone());
+    Filled {
+        gone,
+        other,
+        needles,
+        post_ids: vec![kept, deleted],
+    }
+}
+
+fn deletion_body(setup: &Setup, device: &Device) -> String {
+    let envelope = AccountDeletion::new(device.account, setup.audience, now())
+        .sign(&device.root)
+        .unwrap_or_else(|err| panic!("{err}"));
+    json!({ "deletion": URL_SAFE_NO_PAD.encode(envelope.as_bytes()) }).to_string()
+}
+
+fn deletion_path(device: &Device) -> String {
+    format!(
+        "/identity/accounts/{}/deletion",
+        hex(device.account.as_bytes())
+    )
+}
+
+async fn run_outbox(pool: &PgPool) {
+    let registry = ws_app::registry().unwrap_or_else(|err| panic!("{err}"));
+    let dispatcher = Dispatcher::new(
+        AppState::new(pool.clone()),
+        &registry,
+        DispatcherConfig::default(),
+    )
+    .unwrap_or_else(|err| panic!("{err}"));
+    dispatcher
+        .run_until_idle()
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+}
+
+/// Every column of every table outside the system schemas, as a quoted
+/// table name and a quoted column name.
+async fn every_column(pool: &PgPool) -> Vec<(String, String, String)> {
+    sqlx::query_as(
+        "SELECT c.table_schema || '.' || c.table_name,
+                quote_ident(c.table_schema) || '.' || quote_ident(c.table_name),
+                quote_ident(c.column_name)
+         FROM information_schema.columns c
+         JOIN information_schema.tables t
+           ON t.table_schema = c.table_schema AND t.table_name = c.table_name
+         WHERE t.table_type = 'BASE TABLE'
+           AND c.table_schema NOT IN ('pg_catalog', 'information_schema')
+           AND c.table_schema NOT LIKE 'pg\\_%'
+         ORDER BY 1, c.ordinal_position",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap_or_else(|err| panic!("{err}"))
+}
+
+/// Where each needle occurs: for every column, the names of the needles
+/// some row of it holds in its text form. A `bytea` column reads as hex
+/// in its text form, so a needle in hex finds bytes anywhere in it, also
+/// inside an envelope or a JSON payload.
+async fn scan(
+    pool: &PgPool,
+    needles: &BTreeMap<String, String>,
+) -> BTreeMap<String, BTreeSet<String>> {
+    let columns = every_column(pool).await;
+    assert!(
+        columns.iter().any(|(name, _, _)| name == "posts.posts"),
+        "the scan sees the module schemas"
+    );
+    let names: Vec<String> = needles.keys().cloned().collect();
+    let values: Vec<String> = needles.values().cloned().collect();
+    let mut found = BTreeMap::new();
+    for (name, table, column) in columns {
+        let sql = format!(
+            "SELECT coalesce(array_agg(n.name ORDER BY n.name), '{{}}')
+             FROM unnest($1::text[], $2::text[]) AS n (name, value)
+             WHERE EXISTS (SELECT 1 FROM {table} WHERE position(n.value IN {column}::text) > 0)"
+        );
+        let hits: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+            .bind(&names)
+            .bind(&values)
+            .fetch_one(pool)
+            .await
+            .unwrap_or_else(|err| panic!("{name}.{column}: {err}"));
+        if !hits.is_empty() {
+            found.insert(
+                format!("{name}.{}", column.trim_matches('"')),
+                hits.into_iter().collect(),
+            );
+        }
+    }
+    found
+}
+
+fn places(entries: &[(&str, &[&str])]) -> BTreeMap<String, BTreeSet<String>> {
+    entries
+        .iter()
+        .map(|(place, names)| {
+            (
+                (*place).to_owned(),
+                names.iter().map(|name| (*name).to_owned()).collect(),
+            )
+        })
+        .collect()
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_deleted_account_leaves_only_what_the_deletion_keeps(pool: PgPool) {
+    let setup = Setup::start(pool.clone()).await;
+    let filled = fill(&setup).await;
+    let Filled {
+        gone,
+        other,
+        needles,
+        post_ids,
+    } = &filled;
+    // The scan finds the data before the deletion: it is not blind.
+    let before = scan(&pool, needles).await;
+    for needle in needles.keys() {
+        assert!(
+            before.values().any(|names| names.contains(needle)),
+            "the scan does not find the {needle} before the deletion: {before:#?}"
+        );
+    }
+
+    let reply = setup
+        .send(request(
+            "POST",
+            &deletion_path(gone),
+            deletion_body(&setup, gone),
+            None,
+        ))
+        .await;
+    assert_status(&reply, StatusCode::ACCEPTED);
+
+    // From the moment the hub accepted it, before any handler ran.
+    let status = setup.send(get(&deletion_path(gone))).await;
+    assert_status(&status, StatusCode::OK);
+    assert_eq!(status.json()["complete"], false);
+    assert_status(
+        &setup.send(get(&format!("/profiles/{HANDLE}"))).await,
+        StatusCode::NOT_FOUND,
+    );
+    for id in post_ids {
+        assert_status(
+            &setup.send(get(&format!("/posts/{id}"))).await,
+            StatusCode::NOT_FOUND,
+        );
+    }
+    let followers = setup.call(other, "GET", "/social/followers").await;
+    assert_status(&followers, StatusCode::OK);
+    assert_eq!(followers.json()["accounts"], json!([]));
+    let following = setup.call(other, "GET", "/social/following").await;
+    assert_eq!(following.json()["accounts"], json!([]));
+    assert_status(
+        &setup.call(gone, "GET", "/profiles/me").await,
+        StatusCode::UNAUTHORIZED,
+    );
+    let export = format!("/identity/accounts/{}/export", hex(gone.account.as_bytes()));
+    assert_status(
+        &setup.call(gone, "GET", &export).await,
+        StatusCode::UNAUTHORIZED,
+    );
+
+    run_outbox(&pool).await;
+    let status = setup.send(get(&deletion_path(gone))).await;
+    assert_eq!(status.json()["complete"], true, "{:?}", status.body);
+
+    let kept = places(&[
+        ("identity.account_ids.account", &["account id"]),
+        ("identity.deleted_accounts.account", &["account id"]),
+        (
+            "identity.retired_keys.key_id",
+            &["first device key id", "second device key id"],
+        ),
+        ("profiles.handles.handle", &["handle"]),
+    ]);
+    assert_eq!(scan(&pool, needles).await, kept);
+    let account: Option<Vec<u8>> =
+        sqlx::query_scalar("SELECT account FROM profiles.handles WHERE handle = $1")
+            .bind(HANDLE)
+            .fetch_one(&pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(account, None, "the held handle names no account");
+
+    // At the end of the hold, the next profile change removes the handle.
+    // The profiles module's clock never goes back, so moving its stored
+    // value forward is what a later system time would do.
+    sqlx::query(
+        "UPDATE profiles.clock
+         SET value = (SELECT held_until FROM profiles.handles WHERE handle = $1)",
+    )
+    .bind(HANDLE)
+    .execute(&pool)
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
+    let profile = json!({"handle": "stays.here", "display_name": "Stays on"});
+    let reply = setup
+        .send(setup.signed(other, "PUT", "/profiles/me", &profile.to_string()))
+        .await;
+    assert_status(&reply, StatusCode::OK);
+    let kept = places(&[
+        ("identity.account_ids.account", &["account id"]),
+        ("identity.deleted_accounts.account", &["account id"]),
+        (
+            "identity.retired_keys.key_id",
+            &["first device key id", "second device key id"],
+        ),
+    ]);
+    assert_eq!(scan(&pool, needles).await, kept);
+}
+
+/// The bundle of one account: a header naming every module, records of
+/// each, and an end line that counts them.
+#[sqlx::test(migrations = false)]
+async fn the_export_bundles_every_module(pool: PgPool) {
+    let setup = Setup::start(pool.clone()).await;
+    let filled = fill(&setup).await;
+    let gone = &filled.gone;
+    let path = format!("/identity/accounts/{}/export", hex(gone.account.as_bytes()));
+    let reply = setup.call(gone, "GET", &path).await;
+    assert_status(&reply, StatusCode::OK);
+    assert_eq!(reply.header("content-type"), "application/x-ndjson");
+    assert_eq!(reply.header("cache-control"), "no-store");
+    assert_eq!(reply.body.last(), Some(&b'\n'));
+    let lines: Vec<Value> = reply.body[..reply.body.len() - 1]
+        .split(|&b| b == b'\n')
+        .map(|line| serde_json::from_slice(line).unwrap_or_else(|err| panic!("{err}")))
+        .collect();
+    let header = &lines[0];
+    assert_eq!(header["type"], "header");
+    assert_eq!(header["format"], "whitespace-account-export");
+    assert_eq!(header["version"], 1);
+    assert_eq!(header["account"], json!(hex(gone.account.as_bytes())));
+    assert_eq!(header["hub"], json!(hex(setup.audience.as_bytes())));
+    assert_eq!(
+        header["sections"],
+        json!(["identity", "profiles", "social", "posts"])
+    );
+    let end = &lines[lines.len() - 1];
+    assert_eq!(end["type"], "end");
+    let records = &lines[1..lines.len() - 1];
+    assert_eq!(end["records"], json!(records.len()));
+    let kinds: BTreeSet<(String, String)> = records
+        .iter()
+        .map(|record| {
+            assert_eq!(record["type"], "record");
+            (
+                record["section"].as_str().unwrap_or_default().to_owned(),
+                record["kind"].as_str().unwrap_or_default().to_owned(),
+            )
+        })
+        .collect();
+    let expected: BTreeSet<(String, String)> = [
+        ("identity", "account"),
+        ("identity", "device"),
+        ("identity", "replay_record"),
+        ("profiles", "account"),
+        ("profiles", "profile"),
+        ("social", "following"),
+        ("social", "follower"),
+        ("posts", "post"),
+        ("posts", "deleted_post"),
+    ]
+    .into_iter()
+    .map(|(section, kind)| (section.to_owned(), kind.to_owned()))
+    .collect();
+    assert_eq!(kinds, expected);
+    // The sections come in the header's order.
+    let order: Vec<&str> = records
+        .iter()
+        .map(|record| record["section"].as_str().unwrap_or_default())
+        .collect();
+    let mut sorted = order.clone();
+    let rank = |section: &str| {
+        ["identity", "profiles", "social", "posts"]
+            .iter()
+            .position(|s| *s == section)
+    };
+    sorted.sort_by_key(|section| rank(section));
+    assert_eq!(order, sorted);
+    // Another account appears only as the other end of a follow.
+    let other = hex(filled.other.account.as_bytes());
+    for record in records {
+        if record["data"].to_string().contains(&other) {
+            assert_eq!(record["section"], "social", "{record}");
+        }
+    }
+}

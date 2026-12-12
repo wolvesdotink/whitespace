@@ -56,7 +56,7 @@ async fn setup(pool: PgPool, limits: Limits) -> Setup {
     let audience = Audience::of(hub_key.verifying_key());
     let media_key = ws_posts::HubMediaKey::generate().unwrap_or_else(|e| panic!("{e}"));
     let app = |limits| {
-        let state = ws_api::state(pool.clone(), audience, media_key.clone());
+        let state = ws_api::state(&registry, pool.clone(), audience, media_key.clone());
         ws_api::app(&registry, state, limits).unwrap_or_else(|err| panic!("{err}"))
     };
     // The account is created with the default limits, because a

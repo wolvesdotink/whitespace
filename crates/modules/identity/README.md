@@ -38,9 +38,9 @@ From the commit on, no route serves the account's data and no request of its key
 | The account id | `identity.account_ids`, `identity.deleted_accounts` | The hub must never hand the id out again (section 5.1), and answers 410 and the deletion status from it | For good |
 | When the hub deleted it | `identity.deleted_accounts` | The deletion status and its retry answer | For good |
 | The key ids of its device keys, without the account | `identity.retired_keys` | A key id is never certified again (section 6) | For good |
-| Its old handle, held for nobody | `profiles.handles` | No one else can take the handle at once and pass for the person | Until the hold ends, at most 30 days after the deletion |
+| Its handles, held for nobody: the handle in use and any it gave up less than 30 days before | `profiles.handles`, the handle text without the account | No one else can take the handle at once and pass for the person | The hold ends 30 days after the profiles handler ran, or sooner for a handle given up before. The next profile change after that removes the row |
 
-Post ids are not kept: the posts protocol lets only a key of the post's account publish a post again, and no key of a deleted account ever acts again.
+Post ids are not kept, deleted ones included: a publication needs an accepted request of the post's account, and the hub accepts no request of a deleted account again (posts section 12.1, identity section 9.5).
 
 **A crash.** The deletion is one transaction: before it commits nothing changed, after it the account is deleted for every route, and the outbox holds the event and the erasure row, so the handlers run after a restart. A handler that crashes is retried. One that fails 20 times (about 9 hours) is marked `dead`; the data stays hidden but stored, and the deletion stays not `complete`, until an operator fixes the handler and sets the delivery back to `pending`.
 

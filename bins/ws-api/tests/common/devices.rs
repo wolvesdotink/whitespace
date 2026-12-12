@@ -66,7 +66,7 @@ impl Setup {
             SigningKey::generate(SignatureAlgorithm::MlDsa87).unwrap_or_else(|e| panic!("{e}"));
         let audience = Audience::of(hub.verifying_key());
         let media_key = HubMediaKey::generate().unwrap_or_else(|err| panic!("{err}"));
-        let state = ws_api::state(pool, audience, media_key.clone());
+        let state = ws_api::state(&registry, pool, audience, media_key.clone());
         let app =
             ws_api::app(&registry, state.clone(), limits).unwrap_or_else(|err| panic!("{err}"));
         Self {

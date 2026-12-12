@@ -177,14 +177,22 @@ pub fn openapi_json(
 }
 
 /// The state the routes share: the pool, the identity module's verifier
-/// of signed requests for `audience`, the identity module's key directory,
-/// the social module's follow graph, and the hub media key that signs
-/// publication records.
-pub fn state(pool: PgPool, audience: Audience, media_key: HubMediaKey) -> AppState {
+/// of signed requests for `audience`, the identity module's key directory
+/// and account standing, the social module's follow graph, the sections
+/// of the account export of the modules in `registry`, and the hub media
+/// key that signs publication records.
+pub fn state(
+    registry: &ModuleRegistry,
+    pool: PgPool,
+    audience: Audience,
+    media_key: HubMediaKey,
+) -> AppState {
     AppState::new(pool)
         .with_request_verifier(IdentityVerifier::new(audience))
         .with_key_directory(IdentityDirectory::new())
+        .with_account_standing(IdentityDirectory::new())
         .with_follow_graph(SocialGraph::new())
+        .with_account_exports(registry.account_exports())
         .with_extension(media_key)
 }
 
@@ -322,7 +330,7 @@ pub async fn run(config: Config) -> Result<(), RunError> {
 
     let app = app(
         &registry,
-        state(pool.clone(), config.audience, config.media_key),
+        state(&registry, pool.clone(), config.audience, config.media_key),
         config.limits,
     )?;
     let server = axum::serve(listener, app)
