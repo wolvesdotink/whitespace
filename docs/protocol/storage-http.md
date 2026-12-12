@@ -86,7 +86,7 @@ A provider is reached at a base URL. The syntax of a base URL is the address syn
 
 A client learns a provider's base URL from the key directory, which maps a provider id to its current addresses (storage section 12) in a provider entry signed by the hub directory key (section 9 of `docs/protocol/directory.md`). The hub's operator configures the base URLs of each provider the hub works with, and the hub signs them into that entry. A provider SHOULD keep its base URL stable. A client MAY use `http` only for a provider on a loopback address, during development.
 
-TLS keeps the content of requests and the identity of objects from the network. No security property of the storage protocol or of this binding depends on it. A provider SHOULD serve only over HTTPS.
+TLS hides the content of requests and the identity of objects from a passive observer of the path, as long as it holds. No security property of the storage protocol or of this binding depends on it, so neither promises that unpublished media stays confidential (section 4.3). A provider SHOULD serve only over HTTPS.
 
 ### 3.2 Provider description
 
@@ -177,7 +177,7 @@ Anyone can send any request to a provider. A provider is protected as follows:
 - Timely delisting, against an attacker that blocks or delays a provider's requests to the hub. See section 7.3.
 - The authenticity of the provider description. See section 3.2.
 - Viewer privacy from the provider and the network. See section 11.
-- Unpublished media from the network, without TLS.
+- The confidentiality of unpublished media. An observer of the creator's traffic can read a grant, an upload and the content ids they name, and a provider serves an object to anyone who presents its content id (section 4.1). TLS can hide this from a passive observer, but no property of this binding depends on it. Application-layer confidentiality for unpublished media is future work (storage section 4).
 - The secrecy of delisted content ids, including ids that were granted but never published. See section 7.4.
 
 ## 5. Upload
@@ -623,6 +623,7 @@ Codes of storage section 18, as a provider sends them:
 | `not_found` | 404 | an object the provider does not serve (section 8.4), or a path it does not know |
 | `grant_in_use` | 409 | an upload whose grant id has a record (storage section 10.3, step 4) |
 | `reservation_lost` | 409 | an upload whose reservation was removed while it ran |
+| `storage_full` | 409 | a lease that would give its account new holds over the provider's byte limit for that account (storage section 10.4, section 10); inside a lease batch answer, a refusal of that lease without a status |
 | `range_not_satisfiable` | 416 | on `GET` only, after the object was found servable: a range that starts at or after the end of the object, or `bytes=-0` at a provider that implements suffix ranges (section 8.2) |
 | `size_mismatch` | 422 | a `Content-Length` other than the grant's size, or uploaded bytes of another size |
 | `hash_mismatch` | 422 | uploaded bytes with another hash than the grant's content id |
@@ -661,6 +662,8 @@ A provider MAY limit:
 - lease batches per client address.
 
 It answers a request over a limit with `rate_limited` and a `Retry-After` header, and an overload with `unavailable`. A provider MAY refuse uploads for accounts it does not store for, for example a self-hosted provider that serves only its operator's accounts, with `account_not_served`. Its operator then tells the hub, which stops issuing grants for other accounts to it.
+
+A provider that limits the bytes stored per account counts every hold of that account, lease or upload hold, as section 13 describes for the reference provider. It MAY refuse a lease that would add a hold over the account's limit with `storage_full` (storage section 10.4), and changes nothing for that lease. Unlike `rate_limited`, the refusal lasts until the account's other holds end or are deleted, so the hub does not retry it with backoff alone: it tells the account that its storage is full. `storage_full` is unsigned like every refusal, so the hub treats it as a hint (section 6.4).
 
 A provider MUST apply its limits only by refusing, and never by a false protocol answer:
 
@@ -728,9 +731,11 @@ What the provider does that this binding relies on:
 2. It verifies each delist page by storage section 16.2 before it records a delisting. The page's own deletion of bytes starts only after every entry of the page is recorded and next is stored, so a deletion of its own that blocks or fails holds up no entry; the sweep retries a failed deletion. A sweep that runs at the same time can already delete a generation the page listed while later entries are still being recorded. That is safe, because the object stopped being served before its generation was listed.
 3. It keeps a third cut-off per retired hub grant key for delist pages (storage section 12).
 4. It checks the grant's account before the reservation, so `account_not_served` costs no reservation (section 10).
-5. It counts stored and pending bytes and concurrent uploads per account, in the state store, so the limits hold across processes (section 10). An account pays for a stored object while one of its own holds keeps it: the upload hold of an upload under its grant, or a lease that names it. A hold ends at its retain until plus the clock skew, as an object does, so an uploader stops paying once only another account's lease keeps the bytes. Objects and records from before this accounting count for no account until a new upload or lease of that account holds them.
+5. It counts stored and pending bytes and concurrent uploads per account, in the state store, so the limits hold across processes (section 10). The provider admits a new account hold only if it fits within the account's byte limit, including pending uploads and reserved capacity for absent objects. An account pays for a stored object while one of its own holds keeps it: the upload hold of an upload under its grant, or a lease that names it. A hold keeps charging its size while its object is absent, for example after the provider found the file missing, so the capacity stays reserved for a new upload of the same bytes, which adds nothing. A lease that names an object the provider does not hold records a hold without a size, and the upload that attaches the bytes makes every such hold charge them; that can put an account over its limit, and its next new hold is then refused. A lease over the limit gets `storage_full` and changes nothing. A hold ends at its retain until plus the clock skew, as an object does, so an uploader stops paying once only another account's lease keeps the bytes, and the sweep removes ended holds in batches. Legacy retain-until values lack account provenance. These objects remain unattributed until a new per-account hold is recorded.
 6. It opens an object for an open-ended or suffix range without knowing the size first (section 8.2).
 7. A provider instance sets the end signals of its registered downloads after its own delisting or deletion decision becomes durable. Before deleting a generation's bytes, it also sets any end signals for that generation in its own registry. A download observes expiry or a delisting by another process when a fresh check finds that the object is no longer served, as described in section 8.3. Setting a signal runs the transport callback before the setter proceeds.
+8. A lease or a download that finds the file of an attached object missing detaches the object under the backend fence of its generation, and the lease reports it absent. A new upload of the same bytes under a new grant attaches the replacement.
+9. One process at a time owns the provider state and its backend directory, through a claim on the state database. Startup automatically binds an empty database to an empty backend, and existing unbound storage requires validated adoption before recovery. A lost claim stops new provider state steps.
 
 What the adapter adds:
 
@@ -742,7 +747,7 @@ What the adapter adds:
 
 What is still open:
 
-- Mounting the router in the hub's hosted storage, and the `ws-node` binary.
+- The `ws-node` binary. The hub's hosted storage mounts the router in `bins/ws-api`.
 - Reading hub key certificates (directory section 6.4). The operator still configures the hub grant keys and the cut-offs of retired ones, and removes a revoked key.
 - HTTP/2, which section 1 recommends. The connection loop speaks HTTP/1.1 only.
 - TLS termination. A host puts a proxy in front; no security property depends on it.

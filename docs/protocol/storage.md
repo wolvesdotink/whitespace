@@ -164,7 +164,7 @@ The protocol makes no security property depend on TLS. An attacker who can read 
 
 It can:
 
-- see which objects each address fetches, and the contents of public media, unless the transport hides them. Media is public in this version.
+- see which objects each address fetches, and read media in transit, published or not, unless the transport hides it. Media is public once published, and nothing in this protocol keeps unpublished media confidential: the upload, its grant and the registration show the content ids, and a provider serves the bytes to anyone who presents a content id.
 - block, delay or drop any message, and replay old manifests and derivations to a viewer. A replayed story stops verifying at its expiry time like the original, and a viewer that has seen it expire refuses it also after its clock went back.
 - drop or delay leases, so that a provider deletes objects when the last lease it accepted ends. It cannot make a provider keep an object longer: a replayed lease sets no later time than the hub signed, and a provider refuses a lease after its delivery window.
 - record traffic now and read it later if the transport encryption is broken later. For public media that reveals who looked at what.
@@ -186,7 +186,7 @@ The time bounds above hold by the clock of the party that checks. They match rea
 
 ### What this design does not protect
 
-- Confidentiality of media. Posts are public. Private media is future work.
+- Confidentiality of media, also before publication. Posts are public once published. Before that, an observer of the creator's traffic can read the bytes and their content ids, and fetch the bytes from the provider by content id, whatever the transport (section 8, "What the gate governs"). Private media, and application-layer confidentiality for unpublished media, are future work.
 - Viewer privacy from providers and from the network. The app plans a proxy option, outside this protocol.
 - Availability. A provider or the hub can make content unavailable.
 - Freshness. A replayed old manifest verifies until its expiry time, if it has one. Deletion and delisting are enforced by the hub and by honest providers, not by cryptography.
@@ -480,6 +480,8 @@ The publish gate. The hub MUST NOT publish a manifest before it has done all of 
 4. Sent each provider listed as a location of the entry a lease that lists the object and keeps it at least until the manifest's expiry time, or, for a manifest that does not expire, without end or until a time the hub renews while it keeps the manifest (section 10.4), and received from that provider an acknowledgement of that lease that reports the object present (section 10.5).
 
 Steps 1 to 3 MAY happen before the manifest exists: when the app reports that an upload completed, the hub fetches the object from the provider the grant names, verifies it against the grant's content id and size, and scans it. A content id names exact bytes, so the result holds for every entry with that content id and size. This needs no new format: the grant already names the content id, the size and the provider. Nothing that the hub checks this way is shown to anyone. A viewer still shows only objects of a published manifest or of a verified derivation of one (section 11). Step 4 needs the manifest id, so it always comes after the manifest.
+
+What the gate governs. The gate governs what the hub shows, not what an on-path observer of the creator can learn. Before the gate passes, an observer of the creator's own traffic can read the upload, its grant and the registration, and so learn the envelope, the manifest id and the content ids it lists. A provider serves an object's bytes to anyone who presents its content id (HTTP binding, section 4.1). No security property depends on TLS, so this protocol does not keep unpublished media confidential (section 4, "What this design does not protect").
 
 Step 4 comes after steps 1 to 3 for each object. So an acknowledgement of present tells the hub that the provider holds the bytes it checked, under a lease that keeps them long enough, decided after any deletion that happened while the hub fetched and scanned. If the provider deleted the object in the meantime, its answer is absent.
 
@@ -781,6 +783,8 @@ Accepting a lease. A provider MUST, in this order:
 1. Verify the lease envelope by section 6.2, with the hub grant key from the directory, and the checks above.
 2. In one atomic step: take the locks of all content ids the lease lists, in ascending order of content id, then read the provider clock. If a retired hub grant key signed the lease and the reading has reached that key's cut-off for leases (section 12), refuse with `wrong_signer`. Check the lease again by checks 3 and 4. For each content id whose object is no longer live by the reading, delete the object first, as the deletion decision below does, even if no decision has run for it yet. Then, for each content id the lease lists, raise its retain until to the lease's retain until if it is earlier, creating the retain until if none exists. This covers content ids the provider does not hold yet, so that a later upload is covered too. After the raise, in the same step, decide the state of each content id for the acknowledgement: present if a storage generation is attached to the content id and the provider serves it, absent otherwise. So an object whose retain until has passed but that is still live by the clock skew is present, and the lease keeps it. An object that was no longer live is absent: a lease never brings back an object that ended. An object that is delisted (section 16) is absent. The step MUST be durable before the next one.
 3. Send the acknowledgement of section 10.5, with the states decided in step 2, and only after step 2 is durable.
+
+A provider that limits the bytes it stores per account MAY refuse a lease in step 2, under the same locks and before it raises anything, if the lease would give the lease's account new holds over that limit. The refusal changes nothing, like the other refusals of step 2, and its code is `storage_full` of the HTTP binding (sections 9 and 10). A provider MUST NOT report an object absent instead.
 
 Because the states are decided under the same locks and at the same clock reading as the raise, an object reported present cannot be deleted for retention between the decision and the raise: a deletion either came before, or this step took it, and the object is absent, or it comes after, and finds the object live until the lease's retain until. Because the answer is sent only after step 2 is durable, no crash can lose a raise that a present answer relied on. A crash before step 2 completes changes nothing, and the hub sends the lease again. A crash after it changes nothing that a repeat would not. A repeated lease gets a new acknowledgement, with the states decided at the repeat.
 
@@ -1172,7 +1176,7 @@ What the manifest does not cover: text, the mention, the paid-partnership label,
 | give a story a life longer than 24 hours | the creator | prevented by the limit of section 8. |
 | keep a story's bytes on providers after it expired, without the creator | the hub, or anyone who holds the hub grant key | named, and detectable by audit. Each lease names its reference, so anyone who holds the leases and the manifests can see a story's lease that outlives the story. Only the archive or a collaboration record explains such a lease, and the hub's records of those are not signed by the creator in this version. Providers cannot check it. |
 | keep bytes longer by replaying an old lease | a network attacker | prevented. A lease raises a time to no later than the hub signed, and is refused after its delivery window. |
-| make bytes go early by dropping or delaying leases | a network attacker, or a hub that withholds them | fails toward deletion. The object goes when the last accepted lease or upload hold ends. A post or highlight is never published before its providers acknowledged its objects present under its leases, so only a renewal can be lost. The hub sends renewals a day ahead, but renewals that keep failing until a finite lease ends make the object unavailable. |
+| make bytes go early by dropping or delaying leases | a network attacker, or a hub that withholds them | A lost initial lease prevents publication until the provider acknowledges the objects present. The hub should send renewals at least a day before the old lease ends. If a finite lease ends without a successful renewal, the object becomes unavailable unless another hold keeps it. |
 | shorten how long bytes live through retention | anyone, the hub included | prevented for retention: no lease, upload or message moves a retain until earlier. The exception is delisting: a provider stops serving a delisted object and may delete it whatever its leases say (sections 10.4 and 16). |
 | read an archived story or a collaboration record | anyone who saw the story | not prevented in this version, section 17.3. |
 
@@ -1209,6 +1213,7 @@ A provider also refuses requests for reasons outside format verification. It rep
 | `reservation_lost`      | while setting up staging before the first byte or in step 1 after the bytes verify (section 10.3): no reserved record holds this upload's upload id |
 | `delisted`              | step 3 before the first byte, or step 2 after the bytes verify (section 10.3): the content id is on the delist list |
 | `not_found`             | a download: no live object that is not delisted has a storage generation attached under the content id (sections 10.4, 11) |
+| `storage_full`          | step 2 of accepting a lease (section 10.4): the lease would give its account new holds over the provider's byte limit for that account |
 | `range_not_satisfiable` | a download: the requested byte range is empty or reaches past the end of the object. Over HTTP, a range that ends past the end is first shortened, so only a range that starts at or after the end, or a suffix range of 0 bytes at a provider that implements suffix ranges, gives this code. A `HEAD` request never gives it, and a `GET` gives it only after the provider has found the object servable (HTTP binding, section 8.2) |
 
 ## 19. Test vectors
