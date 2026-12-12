@@ -176,9 +176,11 @@ impl SignedDirectory {
     ///    ([`VerifiedCertificates::verify`]). If one fails, it stores the
     ///    reading and commits, then fails: it stores no certificate.
     /// 4. It stores every certificate the database does not hold yet. If
-    ///    the stored set now revokes a working key of the active
-    ///    configuration, it marks that configuration unusable, so every
-    ///    process refuses until a start activates again. Both stay when the
+    ///    the stored set now retires or revokes a working key of the
+    ///    active configuration, it marks that configuration unusable, so
+    ///    every process refuses until a start activates again. A running
+    ///    process does not learn the since of a retirement, so a
+    ///    retirement stops it as a revocation does. Both stay when the
     ///    start refuses after this step.
     /// 5. It refuses a working key that an earlier activation replaced
     ///    with another key of the same role, then checks the working keys
@@ -251,11 +253,11 @@ impl SignedDirectory {
         };
         store::store_certificates(&mut tx, verified.certificates(), peeked).await?;
         let active = store::active_working_keys(&mut tx).await?;
-        let revoked = active.iter().any(|(_, id)| {
+        let ended = active.iter().any(|(_, id)| {
             <[u8; 32]>::try_from(id.as_slice())
-                .is_ok_and(|id| verified.revokes(&KeyId::from_bytes(id)))
+                .is_ok_and(|id| verified.retires_or_revokes(&KeyId::from_bytes(id)))
         });
-        if revoked {
+        if ended {
             store::mark_unusable(&mut tx).await?;
         }
         let refs: Vec<(HubKeyRole, &VerifyingKey)> =

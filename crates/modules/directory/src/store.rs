@@ -62,7 +62,7 @@
 //! committed certificates with [`stored_certificates`], verifies them with
 //! the configured files and stores the new ones with
 //! [`store_certificates`], also if it then refuses. If the stored set
-//! revokes a working key of the active configuration
+//! retires or revokes a working key of the active configuration
 //! ([`active_working_keys`]), [`mark_unusable`] sets a fingerprint no
 //! process has. Then it refuses a working key an earlier activation
 //! replaced ([`is_superseded`]), checks its keys, and [`write_activation`]
@@ -279,10 +279,10 @@ const MAX_ATTEMPTS: usize = 16;
 /// anyone can find.
 const NEVER_ACTIVATED: [u8; 32] = [0; 32];
 
-/// The fingerprint a start sets when it stores a revocation of a working
-/// key of the active configuration. No configuration has it, so every
-/// process refuses until a start activates again.
-const REVOKED_WORKING_KEY: [u8; 32] = [0xff; 32];
+/// The fingerprint a start sets when it stores a retirement or revocation
+/// of a working key of the active configuration. No configuration has it,
+/// so every process refuses until a start activates again.
+const ENDED_WORKING_KEY: [u8; 32] = [0xff; 32];
 
 /// The work limits of a directory. Tests use smaller ones.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -395,9 +395,10 @@ pub(crate) async fn check_fingerprint(
     .await?;
     match current {
         Some(active) if active == fingerprint[..] => Ok(()),
-        Some(active) if active == REVOKED_WORKING_KEY[..] => Err(Failure::HubKeyUnusable(
-            "a start stored a revocation of a working key of the active hub key configuration, \
-             and no process serves or signs until a start with usable keys activates"
+        Some(active) if active == ENDED_WORKING_KEY[..] => Err(Failure::HubKeyUnusable(
+            "a start stored a retirement or revocation of a working key of the active hub key \
+             configuration, and no process serves or signs until a start with usable keys \
+             activates"
                 .to_owned(),
         )),
         Some(active) if active != NEVER_ACTIVATED[..] => Err(Failure::HubKeyUnusable(
@@ -1315,7 +1316,7 @@ pub(crate) async fn is_superseded(
 /// docs.
 pub(crate) async fn mark_unusable(conn: &mut PgConnection) -> Result<(), sqlx::Error> {
     sqlx::query("UPDATE directory.configuration SET fingerprint = $1 WHERE singleton")
-        .bind(&REVOKED_WORKING_KEY[..])
+        .bind(&ENDED_WORKING_KEY[..])
         .execute(&mut *conn)
         .await?;
     Ok(())

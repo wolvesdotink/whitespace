@@ -917,6 +917,78 @@ async fn a_refused_start_keeps_the_revocation_it_carried(pool: PgPool) {
     assert_fenced(&a, &quill).await;
 }
 
+/// A runs. A replacement start carries a retirement of A's directory key
+/// and configures a new directory key without a certificate, so it
+/// refuses. The retirement is stored anyway. A never learns its since, so
+/// A stops at once, as it does for a revocation, and a restart of A's
+/// settings refuses.
+#[sqlx::test(migrations = false)]
+async fn a_refused_start_keeps_the_retirement_it_carried(pool: PgPool) {
+    let start = ahead();
+    let clock = Arc::new(ManualClock::new(start));
+    let a_files = settings(start - 60, start + 86_400, start + 86_400).certificates;
+    let a_settings = || hub::settings(a_files.clone());
+    let a = Setup::start_manual(pool.clone(), clock.clone(), a_settings())
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let quill = a.device().await;
+    assert_serves(&a, &quill, "Before the retirement.").await;
+
+    let (_, new_directory_seed) = successor_seeds(HubKeyRole::Directory);
+    let mut replacement = hub::settings(vec![
+        file(
+            "media.cert",
+            &MEDIA_SEED,
+            HubKeyRole::Media,
+            start - 60,
+            start + 86_400,
+        ),
+        CertificateFile {
+            name: "old-directory-retired.cert".to_owned(),
+            bytes: hub::certificate(
+                &DIRECTORY_SEED,
+                HubKeyRole::Directory,
+                start - 60,
+                start + 86_400,
+                HubKeyState::Retired(ws_protocol::UnixTime::from_secs(start)),
+            ),
+        },
+    ]);
+    replacement.directory_key = ws_directory::DirectoryKey::from_seed(&new_directory_seed);
+    let refused = Setup::start_manual(pool.clone(), clock.clone(), replacement).await;
+    assert!(
+        matches!(
+            assert_keys_error(&refused),
+            ws_directory::KeyError::Uncertified {
+                role: HubKeyRole::Directory,
+                ..
+            }
+        ),
+        "{:?}",
+        refused.err()
+    );
+
+    // A, still running, stops at once.
+    assert_fenced(&a, &quill).await;
+    assert_eq!(posts_count(&pool).await, 1);
+
+    // A again, without the retirement's file: the stored one applies.
+    let restarted = Setup::start_manual(pool.clone(), clock.clone(), a_settings()).await;
+    assert!(
+        matches!(
+            assert_keys_error(&restarted),
+            ws_directory::KeyError::Unusable {
+                role: HubKeyRole::Directory,
+                why: ws_directory::Unusable::Retired { .. },
+                ..
+            }
+        ),
+        "{:?}",
+        restarted.err()
+    );
+    assert_fenced(&a, &quill).await;
+}
+
 /// A refused start that carries only a renewal of A's media key stores the
 /// renewal and leaves A serving: the active configuration is untouched.
 #[sqlx::test(migrations = false)]

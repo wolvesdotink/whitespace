@@ -547,11 +547,14 @@ impl VerifiedCertificates {
             .map(|(id, bytes)| (id, bytes.as_slice()))
     }
 
-    /// Whether a certificate revokes the hub key `key_id`.
-    pub fn revokes(&self, key_id: &KeyId) -> bool {
-        self.keyring
-            .standing(key_id)
-            .is_some_and(|standing| matches!(standing.state(), HubKeyState::Revoked(_)))
+    /// Whether a certificate retires or revokes the hub key `key_id`.
+    pub fn retires_or_revokes(&self, key_id: &KeyId) -> bool {
+        self.keyring.standing(key_id).is_some_and(|standing| {
+            matches!(
+                standing.state(),
+                HubKeyState::Retired(_) | HubKeyState::Revoked(_)
+            )
+        })
     }
 }
 
