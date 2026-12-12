@@ -174,7 +174,7 @@ A retry, a second deletion, and a refused or failed request publish nothing. The
 
 ## Account deletion
 
-From the moment the hub accepts a deletion, no route serves a post of the account: the identity module deletes the account's device keys in the same transaction, and the hub serves a post only while it has a record of the post's signing key. A publication of the account is refused with `wrong_signer`, because its key is gone, and a deletion of one of its posts and its feed with `account_deleted`.
+A post read whose snapshot begins after account deletion commits withholds the account's posts. A read already using an earlier snapshot can still finish delivery. A publication of the account is refused with `wrong_signer`, because its key is gone, and a deletion of one of its posts and its feed with `account_deleted`.
 
 The handler `posts.erase_account` removes every row of the account: its posts with their envelopes, publication records and publication requests, and its deleted post ids. It deletes in batches of 100 rows, each its own transaction, so it is idempotent and goes on after a crash with the rows that are left. It keeps the hub media keys, which belong to the hub, not to the account.
 

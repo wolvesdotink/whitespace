@@ -205,8 +205,9 @@ pub trait Module: Send + Sync + 'static {
 
     /// The module's section of the account export. Defaults to none.
     ///
-    /// A module that keeps data about accounts returns one, so that the
-    /// export holds everything the hub keeps about an account.
+    /// A module that keeps data about accounts returns one. The account
+    /// export combines the records listed in each participating module's
+    /// export inventory.
     fn account_export(&self) -> Option<Arc<dyn AccountExport>> {
         None
     }

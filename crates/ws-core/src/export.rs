@@ -1,5 +1,6 @@
-//! The account export: one bundle with everything the hub holds about an
-//! account, to which every module contributes a section.
+//! The account export: one bundle to which every module that keeps data
+//! about accounts contributes a section. The account export combines the
+//! records listed in each participating module's export inventory.
 //!
 //! A module that keeps data about accounts implements [`AccountExport`]
 //! and returns it from [`Module::account_export`](crate::Module). The
@@ -31,7 +32,8 @@
 //!
 //! The caller runs every section in one `REPEATABLE READ`, read-only
 //! transaction, so the bundle shows the hub's records as of one moment.
-//! Plain reads take no row locks and wait for no writer.
+//! Plain reads take no row locks. They can still wait on conflicting table
+//! locks.
 
 use std::future::Future;
 use std::pin::Pin;
