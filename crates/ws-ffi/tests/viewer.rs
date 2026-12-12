@@ -42,18 +42,19 @@ fn verify(
 
 #[test]
 fn the_committed_fixture_is_the_one_this_test_builds() {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../packages/crypto/test/fixtures/viewer.json");
+    // Compiled in, so the test also runs on wasm32-wasip1 without file access.
+    const COMMITTED: &str = include_str!("../../../packages/crypto/test/fixtures/viewer.json");
     let mut built = serde_json::to_string_pretty(&Fixture::build().to_json()).unwrap();
     built.push('\n');
     if std::env::var_os("WS_FFI_WRITE_FIXTURES").is_some() {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../packages/crypto/test/fixtures/viewer.json");
         std::fs::write(&path, &built).unwrap();
+        return;
     }
-    let committed = std::fs::read_to_string(&path).unwrap();
     assert!(
-        committed == built,
-        "{} is out of date. Regenerate it with WS_FFI_WRITE_FIXTURES=1 cargo test -p ws-ffi --test viewer",
-        path.display()
+        COMMITTED == built,
+        "packages/crypto/test/fixtures/viewer.json is out of date. Regenerate it with WS_FFI_WRITE_FIXTURES=1 cargo test -p ws-ffi --test viewer"
     );
 }
 
