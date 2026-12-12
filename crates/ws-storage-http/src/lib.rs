@@ -106,8 +106,8 @@ pub use poller::{DelistPoller, DelistSource, FetchError, PollOutcome, PollStep};
 pub use problem::status_of;
 pub use range::parse_range;
 pub use serve::{
-    ConnectionAbort, ConnectionAborted, MAX_CONNECTION_BUFFER, TrackedIo, serve, serve_connection,
-    serve_connection_until,
+    ConnectionAbort, ConnectionAborted, ConnectionAdmission, ConnectionPermit,
+    MAX_CONNECTION_BUFFER, TrackedIo, serve, serve_connection, serve_connection_until,
 };
 
 /// The protocol versions the adapter speaks.

@@ -246,7 +246,7 @@ fn startup_fails_clearly_without_a_valid_audience() {
         ),
         (
             Some("hub.example"),
-            "ws-api: invalid configuration: WS_API_AUDIENCE: \"hub.example\" is not a key id: \
+            "ws-api: invalid configuration: WS_API_AUDIENCE: is not a key id: \
              use 64 lowercase hex digits",
         ),
     ] {

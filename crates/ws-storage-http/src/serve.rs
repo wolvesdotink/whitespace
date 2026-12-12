@@ -618,14 +618,74 @@ impl<I: AsyncWrite + Unpin> AsyncWrite for TrackedIo<I> {
     }
 }
 
+/// The connection limit of [`serve`], for a host that runs its own accept
+/// loop: at most [`Limits::max_connections`] connections at once, and
+/// bounded refusals of the ones over it. Clones share the limit.
+///
+/// [`admit`](Self::admit) takes a connection's permit, or refuses the
+/// connection: it answers `503 unavailable` with `Retry-After` and closes
+/// it, without reading its request. At most 64 such refusals run at once,
+/// each for up to 5 seconds; while they all run, a further connection over
+/// the limit is closed without an answer. A connection holds its
+/// [`ConnectionPermit`] until it ends; dropping the permit frees its
+/// place.
+#[derive(Debug, Clone)]
+pub struct ConnectionAdmission {
+    connections: Arc<Semaphore>,
+    refusals: Arc<Semaphore>,
+    retry_after: Duration,
+}
+
+/// A connection's place under [`ConnectionAdmission`]. Dropping it frees
+/// the place.
+#[derive(Debug)]
+pub struct ConnectionPermit(#[allow(dead_code)] tokio::sync::OwnedSemaphorePermit);
+
+impl ConnectionAdmission {
+    /// The admission of [`Limits::max_connections`] connections, refused
+    /// with [`Limits::retry_after`].
+    pub fn new(limits: &Limits) -> Self {
+        Self {
+            connections: Arc::new(Semaphore::new(limits.max_connections)),
+            refusals: Arc::new(Semaphore::new(MAX_REFUSALS)),
+            retry_after: limits.retry_after,
+        }
+    }
+
+    /// The permit of `stream`, if a place is free. Otherwise refuses the
+    /// connection in a task of its own, or closes it at once while 64
+    /// refusals run, and returns `None`.
+    pub fn admit(&self, stream: TcpStream) -> Option<(TcpStream, ConnectionPermit)> {
+        match Arc::clone(&self.connections).try_acquire_owned() {
+            Ok(permit) => Some((stream, ConnectionPermit(permit))),
+            Err(_) => {
+                if let Ok(permit) = Arc::clone(&self.refusals).try_acquire_owned() {
+                    let retry_after = self.retry_after;
+                    tokio::spawn(async move {
+                        refuse(stream, retry_after).await;
+                        drop(permit);
+                    });
+                }
+                None
+            }
+        }
+    }
+
+    /// How many connections may still be admitted now.
+    pub fn available(&self) -> usize {
+        self.connections.available_permits()
+    }
+}
+
 /// Serves `router` on `listener` over HTTP/1.1 until `shutdown` ends, with
 /// the limits of `limits` that belong to connections.
 ///
-/// - At most [`Limits::max_connections`] connections at once. One more
-///   gets `503 unavailable` with `Retry-After` and is closed, without its
-///   request being read. At most 64 such refusals run at once, each for
-///   up to 5 seconds; while they all run, a further connection over the
-///   limit is closed without an answer.
+/// - At most [`Limits::max_connections`] connections at once, by
+///   [`ConnectionAdmission`]. One more gets `503 unavailable` with
+///   `Retry-After` and is closed, without its request being read. At most
+///   64 such refusals run at once, each for up to 5 seconds; while they
+///   all run, a further connection over the limit is closed without an
+///   answer.
 /// - Each connection gets [`Limits::header_read_timeout`] to send its
 ///   request headers (section 5.6 of the binding asks for at least 30
 ///   seconds), and a [`ConnectionAbort`], see [`serve_connection`].
@@ -643,9 +703,7 @@ pub async fn serve(
     shutdown: impl Future<Output = ()> + Send,
 ) {
     let header_read_timeout = limits.header_read_timeout;
-    let retry_after = limits.retry_after;
-    let connections = Arc::new(Semaphore::new(limits.max_connections));
-    let refusals = Arc::new(Semaphore::new(MAX_REFUSALS));
+    let admission = ConnectionAdmission::new(&limits);
     let mut shutdown = std::pin::pin!(shutdown);
     loop {
         let (stream, _) = tokio::select! {
@@ -658,22 +716,12 @@ pub async fn serve(
             },
             () = &mut shutdown => return,
         };
-        match Arc::clone(&connections).try_acquire_owned() {
-            Ok(permit) => {
-                let router = router.clone();
-                tokio::spawn(async move {
-                    serve_connection(stream, router, header_read_timeout).await;
-                    drop(permit);
-                });
-            }
-            Err(_) => {
-                if let Ok(permit) = Arc::clone(&refusals).try_acquire_owned() {
-                    tokio::spawn(async move {
-                        refuse(stream, retry_after).await;
-                        drop(permit);
-                    });
-                }
-            }
+        if let Some((stream, permit)) = admission.admit(stream) {
+            let router = router.clone();
+            tokio::spawn(async move {
+                serve_connection(stream, router, header_read_timeout).await;
+                drop(permit);
+            });
         }
     }
 }

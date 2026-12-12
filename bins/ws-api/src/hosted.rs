@@ -2,8 +2,8 @@
 //! process, and the media module's view of it.
 //!
 //! [`start`] opens the provider's state store on a pool of its own, opens
-//! the filesystem backend, runs restart recovery, and starts the provider's
-//! sweep. The provider serves nothing before recovery succeeded: the API
+//! the filesystem backend, claims the state for this process, runs restart
+//! recovery, and starts the provider's sweep. The provider serves nothing before recovery succeeded: the API
 //! binds its socket only after [`start`] returned.
 //!
 //! # Why the sweep runs here and not in the worker
@@ -25,15 +25,16 @@
 //! the provider from answering a request that holds a hub connection.
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use axum::Router;
 use sqlx::PgPool;
 use tracing::info;
 use ws_app::config::CommonConfig;
 use ws_media::{HostedMedia, ProviderStorage};
+use ws_protocol::UnixTime;
 use ws_storage::{
-    FsBackend, HubKeys, OsClock, PgStateStore, Provider, ProviderOptions, UploadPolicy,
+    Cutoffs, FsBackend, HubKeys, OsClock, PgStateStore, Provider, ProviderOptions, StateClaim,
+    SystemClock, UploadPolicy,
 };
 use ws_storage_http::{Background, StorageHttp};
 
@@ -46,12 +47,16 @@ pub struct Hosted {
     pub router: Router,
     /// What the media module needs, for the app state.
     pub media: HostedMedia,
-    /// How long a connection may take to send a request's headers.
-    pub header_read_timeout: Duration,
+    /// The provider's connection limits: how many connections the API
+    /// admits at once, how it refuses one more, and how long a connection
+    /// may take to send a request's headers.
+    pub connection_limits: ws_storage_http::Limits,
     /// The provider's pool, to close on shutdown.
     pub pool: PgPool,
     /// The sweep. Dropping it stops the sweep.
     background: Background,
+    /// This process's claim on the provider state.
+    claim: StateClaim,
 }
 
 impl Hosted {
@@ -59,6 +64,31 @@ impl Hosted {
     /// panic.
     pub fn stopped(&self) -> bool {
         self.background.is_finished()
+    }
+
+    /// Whether this process still holds its claim on the provider state.
+    /// Once it lost it, every request to the provider fails.
+    pub fn holds_claim(&self) -> bool {
+        self.claim.holds()
+    }
+
+    /// Stops the sweep, releases the claim on the provider state and
+    /// closes the provider's pool, waiting at most `limit` for each of the
+    /// last two. Requests still running fail at their next storage step.
+    pub async fn shut_down(self, limit: std::time::Duration) {
+        let Self {
+            claim,
+            pool,
+            background,
+            ..
+        } = self;
+        drop(background);
+        if tokio::time::timeout(limit, claim.release()).await.is_err() {
+            tracing::warn!("releasing the hosted storage claim did not finish in time");
+        }
+        if tokio::time::timeout(limit, pool.close()).await.is_err() {
+            tracing::warn!("hosted storage database pool did not close in time");
+        }
     }
 }
 
@@ -82,7 +112,12 @@ pub enum HostedError {
 }
 
 /// Starts hosted storage by `config`: the provider pool, the migrations of
-/// the provider's schema, the backend, restart recovery, and the sweep.
+/// the provider's schema, the backend, the claim on the state, restart
+/// recovery, and the sweep.
+///
+/// The claim binds the state to the provider id and to the backend
+/// directory's instance id. Startup fails if another process holds the
+/// state, or if the state and the directory were not kept together.
 ///
 /// # Errors
 ///
@@ -100,10 +135,57 @@ pub async fn start(config: &HostedConfig, common: &CommonConfig) -> Result<Hoste
 ///
 /// A [`HostedError`] if any step fails.
 pub async fn start_on(config: &HostedConfig, pool: PgPool) -> Result<Hosted, HostedError> {
+    start_with_clock(config, pool, OsClock).await
+}
+
+/// The hub grant keys the provider verifies with: the current key, and the
+/// retired one of `config`, if any, through the cut-offs of section 12 of
+/// `docs/protocol/storage.md` from its rotation time. The hub does not know
+/// when the last grant of the retired key expires, so the grant cut-off is
+/// the bound of section 12, 3900 seconds after the rotation.
+///
+/// # Errors
+///
+/// A [`HostedError`] if the retired key is the current key.
+pub fn hub_keys(config: &HostedConfig) -> Result<HubKeys, HostedError> {
+    let keys = HubKeys::new(config.grant_key.verifying_key().clone());
+    match &config.retired_grant_key {
+        None => Ok(keys),
+        Some(retired) => keys
+            .with_retired(
+                retired.key.verifying_key().clone(),
+                retired.rotated_at,
+                Cutoffs::after_rotation(retired.rotated_at, UnixTime::NEVER),
+            )
+            .map_err(|err| HostedError::Storage(err.to_string())),
+    }
+}
+
+/// [`start_on`] with the provider on `clock`. Tests use a manual clock.
+///
+/// # Errors
+///
+/// A [`HostedError`] if any step fails.
+pub async fn start_with_clock<C: SystemClock>(
+    config: &HostedConfig,
+    pool: PgPool,
+    clock: C,
+) -> Result<Hosted, HostedError> {
     let storage = |err: &dyn std::fmt::Display| HostedError::Storage(err.to_string());
     let state = PgStateStore::new(pool.clone());
     state.migrate().await.map_err(|err| storage(&err))?;
     let backend = FsBackend::open(&config.dir)
+        .await
+        .map_err(|err| storage(&err))?;
+    // One process per state and directory: the claim refuses a second
+    // process and a directory that is not the state's, before recovery
+    // could touch what another process holds.
+    let instance = backend.instance_id().await.map_err(|err| storage(&err))?;
+    let creator = backend.clone();
+    let (state, claim) = state
+        .claim(config.provider_id, instance, || async move {
+            creator.create_instance_id().await
+        })
         .await
         .map_err(|err| storage(&err))?;
     let options = ProviderOptions {
@@ -116,8 +198,8 @@ pub async fn start_on(config: &HostedConfig, pool: PgPool) -> Result<Hosted, Hos
         config.provider_id,
         backend,
         state,
-        HubKeys::new(config.grant_key.verifying_key().clone()),
-        OsClock,
+        hub_keys(config)?,
+        clock,
         options,
     )
     .map_err(|err| storage(&err))?;
@@ -128,7 +210,7 @@ pub async fn start_on(config: &HostedConfig, pool: PgPool) -> Result<Hosted, Hos
         sweep_interval: config.sweep_interval,
         ..ws_storage_http::Config::new()
     };
-    let header_read_timeout = http_config.limits.header_read_timeout;
+    let connection_limits = http_config.limits;
     let http = StorageHttp::new(provider.clone(), http_config).map_err(|err| storage(&err))?;
     // Recovery succeeded above, so the background task's recovery returns
     // at once and the sweep starts.
@@ -143,8 +225,9 @@ pub async fn start_on(config: &HostedConfig, pool: PgPool) -> Result<Hosted, Hos
     Ok(Hosted {
         router: http.router(),
         media,
-        header_read_timeout,
+        connection_limits,
         pool,
         background,
+        claim,
     })
 }

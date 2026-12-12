@@ -12,7 +12,7 @@
 //! | `WS_API_SHUTDOWN_TIMEOUT_SECS` | 20 | Time in-flight requests get to finish on shutdown, 1 to 3600 |
 //!
 //! Hosted storage, see [`HostedConfig`]. The first four turn it on and
-//! have no default. With none of the eight set, hosted storage is off.
+//! have no default. With none of the ten set, hosted storage is off.
 //! With some set and one of the first four missing, the server refuses to
 //! start and names the missing ones.
 //!
@@ -20,8 +20,10 @@
 //! |---|---|---|
 //! | `WS_STORAGE_DIR` | none | The directory of the provider's filesystem backend |
 //! | `WS_STORAGE_PROVIDER_ID` | none | The provider id, 64 lowercase hex digits |
-//! | `WS_STORAGE_BASE_URL` | none | The provider's public base URL, ending in `/hosted-storage` |
+//! | `WS_STORAGE_BASE_URL` | none | The provider's public base URL. Must be an HTTP or HTTPS base URL ending in `/hosted-storage`, without credentials, a query, a fragment or a trailing slash |
 //! | `WS_HUB_GRANT_KEY_SEED` | none | The secret seed of the hub grant key, 64 lowercase hex digits |
+//! | `WS_HUB_RETIRED_GRANT_KEY_SEED` | none | The secret seed of the hub grant key before the last rotation, 64 lowercase hex digits. With `WS_HUB_GRANT_KEY_ROTATED_AT`, or neither |
+//! | `WS_HUB_GRANT_KEY_ROTATED_AT` | none | When the retired grant key stopped signing, seconds since the Unix epoch, not in the future |
 //! | `WS_STORAGE_MAX_ACCOUNT_BYTES` | 10737418240 (10 GiB) | The most bytes one account may store, 1 to 2^50 |
 //! | `WS_STORAGE_MAX_UPLOADS` | 8 | The most uploads one account may run at once, 1 to 1024 |
 //! | `WS_STORAGE_SWEEP_INTERVAL_SECS` | 300 | How often the provider sweeps, 1 to 600 |
@@ -35,7 +37,7 @@ use ws_app::config::{CommonConfig, ConfigError, Vars};
 use ws_media::GrantKey;
 use ws_posts::HubMediaKey;
 use ws_protocol::identity::Audience;
-use ws_protocol::{ProviderId, check_base_url};
+use ws_protocol::{ProviderId, UnixTime, check_base_url};
 
 /// Limits applied to every request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -121,6 +123,11 @@ pub struct HostedConfig {
     /// keep bytes, so keep it in a secret store. It must differ from the
     /// hub media key's seed. `Debug` shows only the key id.
     pub grant_key: GrantKey,
+    /// `WS_HUB_RETIRED_GRANT_KEY_SEED` and `WS_HUB_GRANT_KEY_ROTATED_AT`:
+    /// the hub grant key before the last rotation and when it stopped
+    /// signing, or `None`. The provider keeps accepting what it signed
+    /// through the cut-offs of section 12 of `docs/protocol/storage.md`.
+    pub retired_grant_key: Option<RetiredGrantKey>,
     /// `WS_STORAGE_MAX_ACCOUNT_BYTES`, `WS_STORAGE_MAX_UPLOADS` and
     /// `WS_MEDIA_LEASE_DAYS`.
     pub limits: ws_media::Limits,
@@ -128,6 +135,18 @@ pub struct HostedConfig {
     /// the bytes of objects that ended. Section 10.4 asks for deletion
     /// within an hour, so at most ten minutes.
     pub sweep_interval: Duration,
+}
+
+/// A hub grant key after a rotation: the key and when it stopped signing.
+#[derive(Debug, Clone)]
+pub struct RetiredGrantKey {
+    /// The key. The hub signs nothing with it; the provider only verifies
+    /// with its verifying key. `Debug` shows only the key id.
+    pub key: GrantKey,
+    /// The retirement time T of section 12: the provider refuses grants
+    /// and leases it signed from T plus 3900 seconds, and delist pages
+    /// from T plus 900 seconds.
+    pub rotated_at: UnixTime,
 }
 
 impl Config {
@@ -176,6 +195,8 @@ const STORAGE_DIR: &str = "WS_STORAGE_DIR";
 const PROVIDER_ID: &str = "WS_STORAGE_PROVIDER_ID";
 const BASE_URL: &str = "WS_STORAGE_BASE_URL";
 const GRANT_KEY_SEED: &str = "WS_HUB_GRANT_KEY_SEED";
+const RETIRED_GRANT_KEY_SEED: &str = "WS_HUB_RETIRED_GRANT_KEY_SEED";
+const GRANT_KEY_ROTATED_AT: &str = "WS_HUB_GRANT_KEY_ROTATED_AT";
 const MAX_ACCOUNT_BYTES: &str = "WS_STORAGE_MAX_ACCOUNT_BYTES";
 const MAX_UPLOADS: &str = "WS_STORAGE_MAX_UPLOADS";
 const SWEEP_INTERVAL: &str = "WS_STORAGE_SWEEP_INTERVAL_SECS";
@@ -185,16 +206,23 @@ const LEASE_DAYS: &str = "WS_MEDIA_LEASE_DAYS";
 const REQUIRED: [&str; 4] = [STORAGE_DIR, PROVIDER_ID, BASE_URL, GRANT_KEY_SEED];
 
 /// Every setting of hosted storage.
-const HOSTED: [&str; 8] = [
+const HOSTED: [&str; 10] = [
     STORAGE_DIR,
     PROVIDER_ID,
     BASE_URL,
     GRANT_KEY_SEED,
+    RETIRED_GRANT_KEY_SEED,
+    GRANT_KEY_ROTATED_AT,
     MAX_ACCOUNT_BYTES,
     MAX_UPLOADS,
     SWEEP_INTERVAL,
     LEASE_DAYS,
 ];
+
+/// The reason given for a base URL that breaks the rules. It never echoes
+/// the value, which could hold credentials.
+const BASE_URL_RULE: &str = "Must be an HTTP or HTTPS base URL ending in `/hosted-storage`, \
+                             without credentials, a query, a fragment or a trailing slash.";
 
 /// Reads the hosted storage settings: `None` when none is set, an error
 /// naming the missing ones when some are set and one that turns it on is
@@ -236,10 +264,7 @@ fn hosted(vars: &Vars<'_>) -> Result<Option<HostedConfig>, ConfigError> {
     if check_base_url(base_url.as_bytes()).is_err() || !base_url.ends_with(STORAGE_PATH) {
         return Err(ConfigError {
             var: BASE_URL,
-            reason: format!(
-                "{base_url:?} is not a base URL by section 3 of docs/protocol/storage-http.md \
-                 that ends in {STORAGE_PATH}, such as https://hub.example{STORAGE_PATH}"
-            ),
+            reason: BASE_URL_RULE.to_owned(),
         });
     }
     let grant_seed = required(GRANT_KEY_SEED);
@@ -253,6 +278,7 @@ fn hosted(vars: &Vars<'_>) -> Result<Option<HostedConfig>, ConfigError> {
             reason: format!("is the same seed as {MEDIA_KEY_SEED}. Use a key of its own"),
         });
     }
+    let retired_grant_key = retired_grant_key(vars, &grant_key)?;
     let defaults = ws_media::Limits::default();
     let limits = ws_media::Limits {
         max_stored_bytes: vars.integer(
@@ -278,8 +304,70 @@ fn hosted(vars: &Vars<'_>) -> Result<Option<HostedConfig>, ConfigError> {
         provider_id,
         base_url,
         grant_key,
+        retired_grant_key,
         limits,
         sweep_interval: Duration::from_secs(vars.integer(SWEEP_INTERVAL, 300, 1..=600)?),
+    }))
+}
+
+/// Reads the retired hub grant key: both settings or neither. The retired
+/// key must differ from the current one and from the hub media key, and
+/// its rotation time may not lie in the future, which would stretch the
+/// cut-offs of section 12. No error shows a seed.
+fn retired_grant_key(
+    vars: &Vars<'_>,
+    current: &GrantKey,
+) -> Result<Option<RetiredGrantKey>, ConfigError> {
+    let seed = vars.get(RETIRED_GRANT_KEY_SEED);
+    let rotated_at = vars.get(GRANT_KEY_ROTATED_AT);
+    let (seed, rotated_at) = match (seed, rotated_at) {
+        (None, None) => return Ok(None),
+        (Some(seed), Some(rotated_at)) => (seed, rotated_at),
+        (Some(_), None) => {
+            return Err(ConfigError {
+                var: GRANT_KEY_ROTATED_AT,
+                reason: format!("is not set, but {RETIRED_GRANT_KEY_SEED} is. Set both or neither"),
+            });
+        }
+        (None, Some(_)) => {
+            return Err(ConfigError {
+                var: RETIRED_GRANT_KEY_SEED,
+                reason: format!("is not set, but {GRANT_KEY_ROTATED_AT} is. Set both or neither"),
+            });
+        }
+    };
+    let key = GrantKey::from_seed_hex(&seed).ok_or_else(|| ConfigError {
+        var: RETIRED_GRANT_KEY_SEED,
+        reason: "is not 64 lowercase hex digits".to_owned(),
+    })?;
+    if key.key_id() == current.key_id() {
+        return Err(ConfigError {
+            var: RETIRED_GRANT_KEY_SEED,
+            reason: format!(
+                "is the same key as {GRANT_KEY_SEED}. Give the key before the rotation"
+            ),
+        });
+    }
+    if vars.get(MEDIA_KEY_SEED).as_deref() == Some(seed.as_str()) {
+        return Err(ConfigError {
+            var: RETIRED_GRANT_KEY_SEED,
+            reason: format!("is the same seed as {MEDIA_KEY_SEED}"),
+        });
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
+    let rotated_at = rotated_at
+        .parse::<u64>()
+        .ok()
+        .filter(|at| *at <= now)
+        .ok_or_else(|| ConfigError {
+            var: GRANT_KEY_ROTATED_AT,
+            reason: "is not a time in seconds since the Unix epoch that has passed".to_owned(),
+        })?;
+    Ok(Some(RetiredGrantKey {
+        key,
+        rotated_at: UnixTime::from_secs(rotated_at),
     }))
 }
 
@@ -294,11 +382,13 @@ fn audience(vars: &Vars<'_>) -> Result<Audience, ConfigError> {
         reason: "is not set. Set it to the key id of the hub root key, 64 lowercase hex digits"
             .to_owned(),
     })?;
+    // The error does not echo the value: a seed set here by mistake must
+    // not reach the logs.
     ws_identity::parse_key_id(&value)
         .map(|key_id| Audience::from_bytes(*key_id.as_bytes()))
         .ok_or_else(|| ConfigError {
             var: AUDIENCE,
-            reason: format!("{value:?} is not a key id: use 64 lowercase hex digits"),
+            reason: "is not a key id: use 64 lowercase hex digits".to_owned(),
         })
 }
 
@@ -371,10 +461,8 @@ mod tests {
         let short = &KEY_ID[..62];
         for bad in [upper.as_str(), short, "hub", &format!("{KEY_ID}00")] {
             assert_eq!(
-                message(bad),
-                Some(format!(
-                    "WS_API_AUDIENCE: {bad:?} is not a key id: use 64 lowercase hex digits"
-                )),
+                message(bad).as_deref(),
+                Some("WS_API_AUDIENCE: is not a key id: use 64 lowercase hex digits"),
             );
         }
     }
@@ -593,6 +681,7 @@ mod tests {
                  are set. Hosted storage needs all of WS_STORAGE_DIR, WS_STORAGE_PROVIDER_ID, \
                  WS_STORAGE_BASE_URL, WS_HUB_GRANT_KEY_SEED, or none of WS_STORAGE_DIR, \
                  WS_STORAGE_PROVIDER_ID, WS_STORAGE_BASE_URL, WS_HUB_GRANT_KEY_SEED, \
+                 WS_HUB_RETIRED_GRANT_KEY_SEED, WS_HUB_GRANT_KEY_ROTATED_AT, \
                  WS_STORAGE_MAX_ACCOUNT_BYTES, WS_STORAGE_MAX_UPLOADS, \
                  WS_STORAGE_SWEEP_INTERVAL_SECS, WS_MEDIA_LEASE_DAYS"
             )
@@ -615,10 +704,21 @@ mod tests {
             "https://hub.example/storage",
             "ftp://hub.example/hosted-storage",
             "hub.example/hosted-storage",
+            "https://hub.example/hosted-storage?x=1",
+            "https://hub.example/hosted-storage#x",
         ] {
-            let got = message(BASE_URL, url).unwrap_or_default();
-            assert!(got.starts_with("WS_STORAGE_BASE_URL: "), "{url}: {got}");
+            assert_eq!(
+                message(BASE_URL, url).as_deref(),
+                Some(
+                    "WS_STORAGE_BASE_URL: Must be an HTTP or HTTPS base URL ending in \
+                     `/hosted-storage`, without credentials, a query, a fragment or a \
+                     trailing slash."
+                ),
+                "{url}"
+            );
         }
+        // Plain HTTP passes; TLS carries no security property here.
+        assert!(message(BASE_URL, "http://hub.example/hosted-storage").is_none());
         assert_eq!(
             message(PROVIDER_ID, "70").as_deref(),
             Some("WS_STORAGE_PROVIDER_ID: is not 64 lowercase hex digits")
@@ -633,6 +733,121 @@ mod tests {
                 "WS_HUB_GRANT_KEY_SEED: is the same seed as WS_HUB_MEDIA_KEY_SEED. Use a key of \
                  its own"
             )
+        );
+    }
+
+    /// A base URL with credentials is refused, and neither the error nor
+    /// any debug output shows the password. The URL is built at run time,
+    /// so no file holds a literal URL with credentials.
+    #[test]
+    fn a_base_url_with_credentials_never_shows_them() {
+        let password = ["s3ntinel", "Pa55"].concat();
+        let user = ["https", "://", "op"].concat();
+        let url = format!("{user}:{password}@hub.example/hosted-storage");
+        let mut map: HashMap<&str, String> = HashMap::from([
+            (AUDIENCE, KEY_ID.to_owned()),
+            (MEDIA_KEY_SEED, SEED.to_owned()),
+            ("DATABASE_URL", URL.to_owned()),
+            (STORAGE_DIR, DIR.to_owned()),
+            (PROVIDER_ID, PROVIDER.to_owned()),
+            (GRANT_KEY_SEED, GRANT_SEED.to_owned()),
+        ]);
+        map.insert(BASE_URL, url);
+        let result = Config::from_vars(&Vars::new(|name| map.get(name).cloned()));
+        let Err(err) = result else {
+            panic!("a base URL with credentials was accepted");
+        };
+        let shown = format!("{err} {err:?}");
+        assert!(!shown.contains(&password), "{shown}");
+        assert!(shown.contains("without credentials"), "{shown}");
+    }
+
+    const RETIRED_SEED: &str = "4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b";
+
+    #[test]
+    fn a_retired_grant_key_is_read_and_checked() {
+        let config = with_storage(&[
+            (RETIRED_GRANT_KEY_SEED, RETIRED_SEED),
+            (GRANT_KEY_ROTATED_AT, "1700000000"),
+        ])
+        .unwrap_or_else(|err| panic!("{err}"));
+        let hosted = config
+            .hosted
+            .unwrap_or_else(|| panic!("hosted storage is off"));
+        let retired = hosted
+            .retired_grant_key
+            .clone()
+            .unwrap_or_else(|| panic!("no retired key"));
+        let expected = GrantKey::from_seed_hex(RETIRED_SEED).unwrap_or_else(|| panic!("seed"));
+        assert_eq!(retired.key.key_id(), expected.key_id());
+        assert_eq!(retired.rotated_at, UnixTime::from_secs(1_700_000_000));
+        let debug = format!("{hosted:?}");
+        assert!(!debug.contains("4b4b4b4b"), "{debug}");
+        assert!(
+            with_storage(&[])
+                .unwrap_or_else(|err| panic!("{err}"))
+                .hosted
+                .is_some_and(|hosted| hosted.retired_grant_key.is_none())
+        );
+
+        let message = |pairs: &[(&'static str, &'static str)]| {
+            with_storage(pairs).err().map(|err| err.to_string())
+        };
+        assert_eq!(
+            message(&[(RETIRED_GRANT_KEY_SEED, RETIRED_SEED)]).as_deref(),
+            Some(
+                "WS_HUB_GRANT_KEY_ROTATED_AT: is not set, but WS_HUB_RETIRED_GRANT_KEY_SEED is. \
+                 Set both or neither"
+            )
+        );
+        assert_eq!(
+            message(&[(GRANT_KEY_ROTATED_AT, "1700000000")]).as_deref(),
+            Some(
+                "WS_HUB_RETIRED_GRANT_KEY_SEED: is not set, but WS_HUB_GRANT_KEY_ROTATED_AT is. \
+                 Set both or neither"
+            )
+        );
+        assert_eq!(
+            message(&[
+                (RETIRED_GRANT_KEY_SEED, GRANT_SEED),
+                (GRANT_KEY_ROTATED_AT, "1700000000")
+            ])
+            .as_deref(),
+            Some(
+                "WS_HUB_RETIRED_GRANT_KEY_SEED: is the same key as WS_HUB_GRANT_KEY_SEED. Give \
+                 the key before the rotation"
+            )
+        );
+        assert_eq!(
+            message(&[
+                (RETIRED_GRANT_KEY_SEED, SEED),
+                (GRANT_KEY_ROTATED_AT, "1700000000")
+            ])
+            .as_deref(),
+            Some("WS_HUB_RETIRED_GRANT_KEY_SEED: is the same seed as WS_HUB_MEDIA_KEY_SEED")
+        );
+        for bad_time in ["soon", "-1", "18446744073709551615"] {
+            assert_eq!(
+                message(&[
+                    (RETIRED_GRANT_KEY_SEED, RETIRED_SEED),
+                    (GRANT_KEY_ROTATED_AT, bad_time)
+                ])
+                .as_deref(),
+                Some(
+                    "WS_HUB_GRANT_KEY_ROTATED_AT: is not a time in seconds since the Unix epoch \
+                     that has passed"
+                ),
+                "{bad_time}"
+            );
+        }
+        let shown = message(&[
+            (RETIRED_GRANT_KEY_SEED, "4b4b"),
+            (GRANT_KEY_ROTATED_AT, "1700000000"),
+        ])
+        .unwrap_or_default();
+        assert_eq!(
+            shown,
+            "WS_HUB_RETIRED_GRANT_KEY_SEED: is not 64 lowercase hex digits"
         );
     }
 

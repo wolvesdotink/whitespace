@@ -68,6 +68,7 @@ impl World {
             provider_id: ProviderId::from_bytes(PROVIDER),
             base_url: BASE_URL.to_owned(),
             grant_key: GrantKey::from_seed(&GRANT_SEED),
+            retired_grant_key: None,
             limits: ws_media::Limits::default(),
             sweep_interval: std::time::Duration::from_secs(60),
         };
@@ -187,9 +188,25 @@ async fn an_image_is_granted_uploaded_registered_read_and_deleted(pool: PgPool) 
     assert_eq!(again.status, StatusCode::OK, "{:?}", again.body);
     assert_eq!(again.json(), receipt);
 
-    let read = world
+    // Only the creator reads the registration: anonymous and another
+    // account learn nothing.
+    let anonymous = world
         .setup
         .send(get(&format!("/media/manifests/{id}")))
+        .await;
+    assert_eq!(anonymous.status, StatusCode::UNAUTHORIZED);
+    let wren = world.setup.device().await;
+    assert_refused(
+        &world
+            .setup
+            .call(&wren, "GET", &format!("/media/manifests/{id}"))
+            .await,
+        StatusCode::NOT_FOUND,
+        "manifest_not_found",
+    );
+    let read = world
+        .setup
+        .call(&quill, "GET", &format!("/media/manifests/{id}"))
         .await;
     assert_eq!(read.status, StatusCode::OK, "{:?}", read.body);
     let view = read.json();
@@ -211,7 +228,7 @@ async fn an_image_is_granted_uploaded_registered_read_and_deleted(pool: PgPool) 
     assert_refused(
         &world
             .setup
-            .send(get(&format!("/media/manifests/{id}")))
+            .call(&quill, "GET", &format!("/media/manifests/{id}"))
             .await,
         StatusCode::NOT_FOUND,
         "manifest_not_found",

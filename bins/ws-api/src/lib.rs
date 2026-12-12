@@ -30,10 +30,13 @@
 //! into the state, and renews the media module's leases every ten
 //! minutes. Without the settings the hub runs with hosted storage off.
 //!
-//! Every connection is served with
-//! [`ws_storage_http::serve_connection_until`], which puts the abort that
-//! section 8.3 of `docs/protocol/storage-http.md` needs into each request
-//! and shuts the connection down gracefully on a shutdown signal.
+//! Every connection is admitted by the provider's
+//! [`ws_storage_http::ConnectionAdmission`], so the connection limit and
+//! the bounded overload refusals of the standalone provider hold here too,
+//! and served with [`ws_storage_http::serve_connection_until`], which puts
+//! the abort that section 8.3 of `docs/protocol/storage-http.md` needs into
+//! each request and shuts the connection down gracefully on a shutdown
+//! signal.
 //!
 //! # OpenAPI
 //!
@@ -238,12 +241,21 @@ pub fn mount_storage(app: Router, storage: Router) -> Router {
 }
 
 /// Serves `app` on `listener` until `shutdown` is cancelled, each
-/// connection with [`ws_storage_http::serve_connection_until`]. On
-/// shutdown it stops accepting, lets every connection finish the request
-/// in progress, and returns once every connection ended.
+/// connection with [`ws_storage_http::serve_connection_until`].
+///
+/// Every accepted connection passes `admission` first: at most its
+/// connection limit run at once, and one more gets `503 unavailable` with
+/// `Retry-After` and is closed before its request is read, with the
+/// refusals bounded as in the standalone provider. A connection holds its
+/// place until it ends. Each connection gets `header_read_timeout` to send
+/// a request's headers.
+///
+/// On shutdown it stops accepting, lets every connection finish the
+/// request in progress, and returns once every connection ended.
 pub async fn serve(
     listener: TcpListener,
     app: Router,
+    admission: ws_storage_http::ConnectionAdmission,
     header_read_timeout: Duration,
     shutdown: CancellationToken,
 ) {
@@ -262,14 +274,15 @@ pub async fn serve(
                 }
             },
         };
+        let Some((stream, permit)) = admission.admit(stream) else {
+            continue;
+        };
         let app = app.clone();
         let stop = shutdown.clone().cancelled_owned();
-        connections.spawn(ws_storage_http::serve_connection_until(
-            stream,
-            app,
-            header_read_timeout,
-            stop,
-        ));
+        connections.spawn(async move {
+            ws_storage_http::serve_connection_until(stream, app, header_read_timeout, stop).await;
+            drop(permit);
+        });
     }
     connections.close();
     connections.wait().await;
@@ -376,8 +389,8 @@ pub enum RunError {
 /// connections and waits up to `config.shutdown_timeout` for in-flight
 /// requests. Then it closes the pool, which takes at most 5 seconds. So
 /// `run` returns at most `config.shutdown_timeout` plus 5 seconds after
-/// the signal, plus 5 seconds more for the provider's pool with hosted
-/// storage on. The tasks of requests still running at the deadline keep
+/// the signal, plus 10 seconds more with hosted storage on: 5 for the
+/// release of its claim on the provider state and 5 for its pool. The tasks of requests still running at the deadline keep
 /// running while the pool closes, so some of them may still finish and
 /// answer in that window. When `run` returns, the process exits and the
 /// runtime drops the rest, which closes their connections without a
@@ -443,16 +456,22 @@ pub async fn run(config: Config) -> Result<(), RunError> {
         state = with_hosted_media(state, hosted.media.clone());
     }
     let mut router = app(&registry, state.clone(), config.limits)?;
-    let header_read_timeout = match &hosted {
+    let connection_limits = match &hosted {
         Some(hosted) => {
             router = mount_storage(router, hosted.router.clone());
-            hosted.header_read_timeout
+            hosted.connection_limits
         }
-        None => ws_storage_http::Limits::default().header_read_timeout,
+        None => ws_storage_http::Limits::default(),
     };
     let renewal = hosted.as_ref().map(|_| tokio::spawn(renew_leases(state)));
 
-    let server = serve(listener, router, header_read_timeout, shutdown.clone());
+    let server = serve(
+        listener,
+        router,
+        ws_storage_http::ConnectionAdmission::new(&connection_limits),
+        connection_limits.header_read_timeout,
+        shutdown.clone(),
+    );
     let deadline = async {
         shutdown.cancelled().await;
         tokio::time::sleep(config.shutdown_timeout).await;
@@ -461,7 +480,7 @@ pub async fn run(config: Config) -> Result<(), RunError> {
         () = server => {}
         () = deadline => warn!(
             timeout_secs = config.shutdown_timeout.as_secs(),
-            "in-flight requests did not finish in time and were dropped",
+            "The graceful shutdown deadline elapsed with requests still in flight.",
         ),
     }
 
@@ -469,10 +488,7 @@ pub async fn run(config: Config) -> Result<(), RunError> {
         renewal.abort();
     }
     if let Some(hosted) = hosted {
-        let provider_pool = hosted.pool.clone();
-        // Dropping it stops the sweep.
-        drop(hosted);
-        close_pool(&provider_pool).await;
+        hosted.shut_down(POOL_CLOSE_TIMEOUT).await;
     }
     close_pool(&pool).await;
     info!("stopped");

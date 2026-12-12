@@ -1,0 +1,503 @@
+//! Hosted storage in the API process, below the routes: the connection
+//! admission of the API's accept loop over real sockets, a graceful
+//! shutdown with an upload in progress, and the rotation of the hub grant
+//! key on a manual provider clock.
+
+mod common;
+
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use axum::Router;
+use axum::body::{Body, to_bytes};
+use axum::http::{Request, StatusCode, header};
+use sqlx::PgPool;
+use sqlx::postgres::PgPoolOptions;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+use tower::ServiceExt;
+use ws_api::config::{HostedConfig, RetiredGrantKey};
+use ws_api::hosted::{self, Hosted};
+use ws_core::CancellationToken;
+use ws_crypto::{SignatureAlgorithm, SigningKey};
+use ws_media::{GrantKey, LeaseAnswer};
+use ws_protocol::http::{GRANT_HEADER, encode_grant_header};
+use ws_protocol::{
+    AccountId, ContentId, GrantId, KeyId, Lease, MediaType, ProviderId, UnixTime, UploadGrant,
+    UploadGrantFields,
+};
+use ws_storage::ManualClock;
+use ws_storage_http::ConnectionAdmission;
+
+use common::devices::hex;
+
+/// Upper bound for any wait. Tests that pass never wait this long.
+const WAIT_LIMIT: Duration = Duration::from_secs(30);
+/// The provider id of the test provider. A test value.
+const PROVIDER: [u8; 32] = [0x70; 32];
+/// The seed of the current test hub grant key. A test value.
+const NEW_SEED: [u8; 32] = [0x67; 32];
+/// The seed of the retired test hub grant key. A test value.
+const OLD_SEED: [u8; 32] = [0x4b; 32];
+const BASE_URL: &str = "https://hub.example/hosted-storage";
+/// The rotation time of the tests.
+const ROTATED_AT: u64 = 1_800_000_000;
+
+/// A directory under the system temp directory, removed on drop.
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new() -> Self {
+        let name: [u8; 16] = ws_crypto::random_bytes().unwrap_or_else(|err| panic!("{err}"));
+        let path = std::env::temp_dir().join(format!("ws-api-hosted-{}", hex(&name)));
+        std::fs::create_dir_all(&path).unwrap_or_else(|err| panic!("{err}"));
+        Self(path)
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn config(dir: &TempDir, retired: Option<RetiredGrantKey>) -> HostedConfig {
+    HostedConfig {
+        dir: dir.0.clone(),
+        provider_id: ProviderId::from_bytes(PROVIDER),
+        base_url: BASE_URL.to_owned(),
+        grant_key: GrantKey::from_seed(&NEW_SEED),
+        retired_grant_key: retired,
+        limits: ws_media::Limits::default(),
+        sweep_interval: Duration::from_secs(60),
+    }
+}
+
+async fn provider_pool(pool: &PgPool) -> PgPool {
+    PgPoolOptions::new()
+        .max_connections(2)
+        .connect_with((*pool.connect_options()).clone())
+        .await
+        .unwrap_or_else(|err| panic!("{err}"))
+}
+
+async fn start(pool: &PgPool, config: &HostedConfig, clock: &ManualClock) -> Hosted {
+    hosted::start_with_clock(config, provider_pool(pool).await, clock.clone())
+        .await
+        .unwrap_or_else(|err| panic!("{err}"))
+}
+
+/// The signing key of a hub grant key seed.
+fn signer(seed: &[u8; 32]) -> SigningKey {
+    SigningKey::from_random_seed(SignatureAlgorithm::MlDsa65, seed)
+}
+
+/// A grant for `bytes` signed by `key`, issued at `issued_at` and valid
+/// for the protocol's longest lifetime.
+fn grant(key: &SigningKey, bytes: &[u8], issued_at: u64) -> Vec<u8> {
+    let fields = UploadGrantFields {
+        id: GrantId::from_bytes(ws_crypto::random_bytes().unwrap_or_else(|err| panic!("{err}"))),
+        account: AccountId::from_bytes([1; 16]),
+        device_key: KeyId::from_bytes([2; 32]),
+        provider: ProviderId::from_bytes(PROVIDER),
+        object: ContentId::of(bytes),
+        size: u64::try_from(bytes.len()).unwrap_or(0),
+        media_type: MediaType::Jpeg,
+        issued_at: UnixTime::from_secs(issued_at),
+        expires_at: UnixTime::from_secs(issued_at + 3600),
+    };
+    UploadGrant::new(fields)
+        .and_then(|grant| grant.sign(key))
+        .unwrap_or_else(|err| panic!("{err}"))
+        .as_bytes()
+        .to_vec()
+}
+
+/// A lease of `objects` signed by `key`, issued at `issued_at`.
+fn lease(key: &SigningKey, objects: Vec<ContentId>, issued_at: u64) -> Vec<u8> {
+    Lease::new(
+        AccountId::from_bytes([1; 16]),
+        ProviderId::from_bytes(PROVIDER),
+        ContentId::of(b"a manifest"),
+        UnixTime::from_secs(issued_at),
+        UnixTime::from_secs(issued_at + 7 * 86_400),
+        objects,
+    )
+    .and_then(|lease| lease.sign(key))
+    .unwrap_or_else(|err| panic!("{err}"))
+    .as_bytes()
+    .to_vec()
+}
+
+/// Uploads `bytes` with `grant` through the provider's router, and returns
+/// the status and the problem code, if any.
+async fn upload(router: &Router, grant: &[u8], bytes: &[u8]) -> (StatusCode, String) {
+    let request = Request::post("/v1/uploads")
+        .header(
+            GRANT_HEADER,
+            encode_grant_header(grant).unwrap_or_else(|err| panic!("{err}")),
+        )
+        .header(header::CONTENT_TYPE, "application/octet-stream")
+        .header(header::CONTENT_LENGTH, bytes.len())
+        .body(Body::from(bytes.to_vec()))
+        .unwrap_or_else(|err| panic!("{err}"));
+    let response = router
+        .clone()
+        .oneshot(request)
+        .await
+        .unwrap_or_else(|err| match err {});
+    let status = response.status();
+    let body = to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let code = serde_json::from_slice::<serde_json::Value>(&body)
+        .ok()
+        .and_then(|value| value["code"].as_str().map(str::to_owned))
+        .unwrap_or_default();
+    (status, code)
+}
+
+async fn deliver(hosted: &Hosted, lease: Vec<u8>) -> LeaseAnswer {
+    hosted
+        .media
+        .storage()
+        .deliver_lease(lease)
+        .await
+        .unwrap_or_else(|err| panic!("{err:?}"))
+}
+
+/// After a rotation, a grant and a lease that the retired key signed
+/// before the rotation stay valid until the cut-off of section 12: 3900
+/// seconds after the rotation. One second before it they pass; at it they
+/// are refused.
+#[sqlx::test(migrations = false)]
+async fn a_retired_grant_key_counts_until_its_cutoff(pool: PgPool) {
+    let dir = TempDir::new();
+    let old = signer(&OLD_SEED);
+    let retired = RetiredGrantKey {
+        key: GrantKey::from_seed(&OLD_SEED),
+        rotated_at: UnixTime::from_secs(ROTATED_AT),
+    };
+    let clock = ManualClock::new(UnixTime::from_secs(ROTATED_AT));
+    let hosted = start(&pool, &config(&dir, Some(retired)), &clock).await;
+    let cutoff = ROTATED_AT + 3900;
+    let (a, b) = (b"before the cut-off".to_vec(), b"at the cut-off".to_vec());
+    let (grant_a, grant_b) = (grant(&old, &a, ROTATED_AT), grant(&old, &b, ROTATED_AT));
+
+    // Right after the restart with the new key, the old grant works.
+    clock.set(UnixTime::from_secs(cutoff - 1));
+    assert_eq!(
+        upload(&hosted.router, &grant_a, &a).await,
+        (StatusCode::NO_CONTENT, String::new())
+    );
+    let answer = deliver(&hosted, lease(&old, vec![ContentId::of(&a)], ROTATED_AT)).await;
+    assert!(matches!(answer, LeaseAnswer::Acknowledged(_)), "{answer:?}");
+
+    clock.set(UnixTime::from_secs(cutoff));
+    let (status, _) = upload(&hosted.router, &grant_b, &b).await;
+    assert!(status.is_client_error(), "{status}");
+    let answer = deliver(&hosted, lease(&old, vec![ContentId::of(&a)], ROTATED_AT)).await;
+    assert!(matches!(answer, LeaseAnswer::Refused(_)), "{answer:?}");
+
+    // The current key signs on.
+    let new = signer(&NEW_SEED);
+    let answer = deliver(&hosted, lease(&new, vec![ContentId::of(&a)], cutoff)).await;
+    assert!(matches!(answer, LeaseAnswer::Acknowledged(_)), "{answer:?}");
+}
+
+/// Without the retired key in the settings, the provider refuses the old
+/// key at once: the situation the settings exist for.
+#[sqlx::test(migrations = false)]
+async fn without_the_retired_key_an_old_grant_is_refused_at_once(pool: PgPool) {
+    let dir = TempDir::new();
+    let old = signer(&OLD_SEED);
+    let clock = ManualClock::new(UnixTime::from_secs(ROTATED_AT));
+    let hosted = start(&pool, &config(&dir, None), &clock).await;
+    let bytes = b"signed before the restart".to_vec();
+    let (status, code) = upload(&hosted.router, &grant(&old, &bytes, ROTATED_AT), &bytes).await;
+    assert_eq!(
+        (status, code.as_str()),
+        (StatusCode::FORBIDDEN, "wrong_signer")
+    );
+}
+
+/// Serves `router` on a loopback socket with `admission`, until the
+/// returned token is cancelled.
+async fn serve(
+    router: Router,
+    admission: ConnectionAdmission,
+) -> (
+    std::net::SocketAddr,
+    CancellationToken,
+    tokio::task::JoinHandle<()>,
+) {
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let addr = listener.local_addr().unwrap_or_else(|err| panic!("{err}"));
+    let token = CancellationToken::new();
+    let server = tokio::spawn(ws_api::serve(
+        listener,
+        router,
+        admission,
+        Duration::from_secs(30),
+        token.clone(),
+    ));
+    (addr, token, server)
+}
+
+async fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
+    let deadline = Instant::now() + WAIT_LIMIT;
+    while !done() {
+        assert!(Instant::now() < deadline, "never: {what}");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+async fn read_all(stream: &mut TcpStream) -> String {
+    let mut got = Vec::new();
+    tokio::time::timeout(WAIT_LIMIT, stream.read_to_end(&mut got))
+        .await
+        .unwrap_or_else(|_| panic!("the connection did not close"))
+        .unwrap_or_else(|err| panic!("{err}"));
+    String::from_utf8_lossy(&got).into_owned()
+}
+
+/// The API's accept loop admits as many connections as the provider's
+/// limit allows, refuses one more with `503 unavailable` and
+/// `Retry-After`, and admits again once a connection closed.
+#[tokio::test]
+async fn the_api_admits_connections_up_to_the_provider_limit() {
+    let limits = ws_storage_http::Limits {
+        max_connections: 1,
+        ..ws_storage_http::Limits::default()
+    };
+    let admission = ConnectionAdmission::new(&limits);
+    let router = Router::new().route("/ping", axum::routing::get(|| async { "pong" }));
+    let (addr, token, server) = serve(router, admission.clone()).await;
+
+    let first = TcpStream::connect(addr)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    wait_until("the first connection holds the place", || {
+        admission.available() == 0
+    })
+    .await;
+    let mut second = TcpStream::connect(addr)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let refused = read_all(&mut second).await;
+    assert!(refused.starts_with("HTTP/1.1 503"), "{refused}");
+    assert!(refused.contains("Retry-After: 5"), "{refused}");
+    assert!(refused.contains("\"unavailable\""), "{refused}");
+    assert_eq!(admission.available(), 0);
+
+    drop(first);
+    wait_until("the closed connection frees its place", || {
+        admission.available() == 1
+    })
+    .await;
+    let mut third = TcpStream::connect(addr)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    third
+        .write_all(b"GET /ping HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n")
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let answer = read_all(&mut third).await;
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    assert!(answer.ends_with("pong"), "{answer}");
+
+    token.cancel();
+    tokio::time::timeout(WAIT_LIMIT, server)
+        .await
+        .unwrap_or_else(|_| panic!("the server did not stop"))
+        .unwrap_or_else(|err| panic!("{err}"));
+}
+
+/// A shutdown while an upload's body is still arriving lets the upload
+/// finish and answer, then the server stops. The connection holds its
+/// place under the limit until then.
+#[sqlx::test(migrations = false)]
+async fn a_shutdown_lets_an_upload_in_progress_finish(pool: PgPool) {
+    let dir = TempDir::new();
+    let clock = ManualClock::new(UnixTime::from_secs(ROTATED_AT));
+    let hosted = start(&pool, &config(&dir, None), &clock).await;
+    let limits = ws_storage_http::Limits {
+        max_connections: 1,
+        ..ws_storage_http::Limits::default()
+    };
+    let admission = ConnectionAdmission::new(&limits);
+    let app = ws_api::mount_storage(Router::new(), hosted.router.clone());
+    let (addr, token, server) = serve(app, admission.clone()).await;
+
+    let bytes = vec![0x5a; 200_000];
+    let key = signer(&NEW_SEED);
+    let grant = grant(&key, &bytes, ROTATED_AT);
+    let header_value = encode_grant_header(&grant).unwrap_or_else(|err| panic!("{err}"));
+    let mut stream = TcpStream::connect(addr)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let head = format!(
+        "POST /hosted-storage/v1/uploads HTTP/1.1\r\nhost: x\r\n{GRANT_HEADER}: {}\r\n\
+         content-type: application/octet-stream\r\ncontent-length: {}\r\n\r\n",
+        header_value,
+        bytes.len()
+    );
+    stream
+        .write_all(head.as_bytes())
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    stream
+        .write_all(&bytes[..100_000])
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    // The upload holds its reservation at the provider.
+    let account = AccountId::from_bytes([1; 16]);
+    let deadline = Instant::now() + WAIT_LIMIT;
+    loop {
+        let usage = hosted
+            .media
+            .storage()
+            .account_usage(account)
+            .await
+            .unwrap_or_else(|err| panic!("{err:?}"));
+        if usage.uploads == 1 {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the upload never started");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+
+    token.cancel();
+    stream
+        .write_all(&bytes[100_000..])
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let answer = read_all(&mut stream).await;
+    assert!(answer.starts_with("HTTP/1.1 204"), "{answer}");
+    tokio::time::timeout(WAIT_LIMIT, server)
+        .await
+        .unwrap_or_else(|_| panic!("the server did not stop"))
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(admission.available(), 1);
+    assert!(TcpStream::connect(addr).await.is_err());
+}
+
+/// Sends the headers and the first half of an upload of `bytes` with
+/// `grant` to the API at `addr`, and waits until the provider holds the
+/// upload's reservation.
+async fn begin_upload(
+    addr: std::net::SocketAddr,
+    hosted: &Hosted,
+    grant: &[u8],
+    bytes: &[u8],
+) -> TcpStream {
+    let header_value = encode_grant_header(grant).unwrap_or_else(|err| panic!("{err}"));
+    let mut stream = TcpStream::connect(addr)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let head = format!(
+        "POST /hosted-storage/v1/uploads HTTP/1.1\r\nhost: x\r\n{GRANT_HEADER}: {header_value}\r\n\
+         content-type: application/octet-stream\r\ncontent-length: {}\r\n\r\n",
+        bytes.len()
+    );
+    stream
+        .write_all(head.as_bytes())
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    stream
+        .write_all(&bytes[..bytes.len() / 2])
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let account = AccountId::from_bytes([1; 16]);
+    let deadline = Instant::now() + WAIT_LIMIT;
+    loop {
+        let usage = hosted
+            .media
+            .storage()
+            .account_usage(account)
+            .await
+            .unwrap_or_else(|err| panic!("{err:?}"));
+        if usage.uploads == 1 {
+            return stream;
+        }
+        assert!(Instant::now() < deadline, "the upload never started");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+/// Downloads `id` through `router` and returns the status.
+async fn download_status(router: &Router, id: ContentId) -> StatusCode {
+    let request = Request::get(format!("/v1/objects/{}", id.to_text()))
+        .body(Body::empty())
+        .unwrap_or_else(|err| panic!("{err}"));
+    router
+        .clone()
+        .oneshot(request)
+        .await
+        .unwrap_or_else(|err| match err {})
+        .status()
+}
+
+async fn start_error(pool: &PgPool, config: &HostedConfig, clock: &ManualClock) -> String {
+    match hosted::start_with_clock(config, provider_pool(pool).await, clock.clone()).await {
+        Ok(_) => panic!("a second hosted provider started"),
+        Err(err) => err.to_string(),
+    }
+}
+
+/// Two hosted processes with one storage database and two directories:
+/// the second is refused while the first runs, and its startup touches no
+/// upload of the first, which finishes. Once the first stopped, the
+/// second is still refused, because the state belongs to the first
+/// directory, which starts again and serves what it stored.
+#[sqlx::test(migrations = false)]
+async fn one_storage_database_admits_one_hosted_process_and_its_directory(pool: PgPool) {
+    let (dir_a, dir_b) = (TempDir::new(), TempDir::new());
+    let clock = ManualClock::new(UnixTime::from_secs(ROTATED_AT));
+    let first = start(&pool, &config(&dir_a, None), &clock).await;
+    let app = ws_api::mount_storage(Router::new(), first.router.clone());
+    let admission = ConnectionAdmission::new(&ws_storage_http::Limits::default());
+    let (addr, token, server) = serve(app, admission).await;
+    let bytes = vec![0x3c; 200_000];
+    let grant = grant(&signer(&NEW_SEED), &bytes, ROTATED_AT);
+    let mut stream = begin_upload(addr, &first, &grant, &bytes).await;
+
+    let refused = start_error(&pool, &config(&dir_b, None), &clock).await;
+    assert!(
+        refused.ends_with("another process holds this provider state"),
+        "{refused}"
+    );
+    assert!(!dir_b.0.join("instance").exists());
+
+    stream
+        .write_all(&bytes[bytes.len() / 2..])
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let mut answer = vec![0u8; 12];
+    tokio::time::timeout(WAIT_LIMIT, stream.read_exact(&mut answer))
+        .await
+        .unwrap_or_else(|_| panic!("no answer"))
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(&answer, b"HTTP/1.1 204");
+    let id = ContentId::of(&bytes);
+    assert_eq!(download_status(&first.router, id).await, StatusCode::OK);
+
+    drop(stream);
+    token.cancel();
+    tokio::time::timeout(WAIT_LIMIT, server)
+        .await
+        .unwrap_or_else(|_| panic!("the server did not stop"))
+        .unwrap_or_else(|err| panic!("{err}"));
+    first.shut_down(Duration::from_secs(5)).await;
+
+    let refused = start_error(&pool, &config(&dir_b, None), &clock).await;
+    assert!(
+        refused.ends_with("the provider state belongs to another backend directory"),
+        "{refused}"
+    );
+    let again = start(&pool, &config(&dir_a, None), &clock).await;
+    assert_eq!(download_status(&again.router, id).await, StatusCode::OK);
+    again.shut_down(Duration::from_secs(5)).await;
+}
