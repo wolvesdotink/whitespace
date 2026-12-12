@@ -190,7 +190,7 @@ Codes 4 to 255 are not assigned. A certificate with such a role parses, and its 
 The directory key is a key of its own because:
 
 - Its statements are timed and short-lived. It signs every answer again at least twice a day (section 13), so it is used far more often than the media key, on the servers that answer lookups.
-- It rotates on a routine schedule without touching records or grants that must stay valid: an answer stops counting a day after its answered at anyway, so once the hub has signed every answer again with the successor and 87000 seconds have passed, retiring the old key costs nothing (section 6.4).
+- It rotates on a routine schedule without touching records or grants that must stay valid: an answer stops counting 86700 seconds after its answered at anyway, the freshness bound plus the skew, so once the hub has signed every answer again with the successor and 87000 seconds have passed, retiring the old key costs nothing (section 6.4).
 - A leak has a different reach. A stolen directory key hides revocations and misleads unpinned verifiers. A stolen media key forges what viewers see. A stolen grant key makes providers store bytes. Keeping them apart means a revocation of one leaves the others in place.
 
 Rejected alternatives:
