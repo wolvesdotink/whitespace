@@ -344,7 +344,19 @@ async fn send_then_set_clock(
     request: Request<Body>,
     later: u64,
 ) -> Reply {
-    let verified = gates.arm(Point::RequestVerified);
+    send_then_set_clock_at(hub, gates, Point::RequestVerified, request, later).await
+}
+
+/// Sends `request`, stops it at `point`, sets the system time to `later`
+/// and lets it go on.
+async fn send_then_set_clock_at(
+    hub: &Hub,
+    gates: &super::Gates,
+    point: Point,
+    request: Request<Body>,
+    later: u64,
+) -> Reply {
+    let verified = gates.arm(point);
     let task = tokio::spawn({
         let hub = hub.clone();
         async move { hub.send(request).await }
@@ -662,6 +674,108 @@ async fn the_hub_clock_does_not_go_back_with_the_system_time(pool: PgPool) {
         reply.assert_status(StatusCode::CREATED)["recorded_at"],
         T0 + 50
     );
+}
+
+async fn revocation_count(pool: &PgPool) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM identity.revocations")
+        .fetch_one(pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"))
+}
+
+/// Each statement passes its check against the system time, which is
+/// ahead of the stored hub clock, and stops before the transaction that
+/// records it. Then the system time goes back. The reading that would
+/// record it is the stored clock, more than the skew before the
+/// statement's own date, so the hub refuses it, records nothing of it
+/// and keeps the clock: a key standing with that record would not
+/// verify (section 11.3 of the directory protocol).
+#[sqlx::test(migrations = false)]
+async fn a_statement_dated_past_the_recording_clock_is_refused(pool: PgPool) {
+    let (hub, gates) = gated_hub(pool.clone()).await;
+    let account = hub.create_account().await;
+    let root = root_key();
+    let reserved = hub.reserve(&root).await;
+    let before = row_counts(&pool).await;
+    assert_eq!(stored_clock(&pool).await, T0);
+    let ahead = T0 + 301;
+
+    // Account creation.
+    hub.clock.set(ahead);
+    let phone = device_key();
+    let creation = hub.creation(
+        reserved,
+        &certificate(&root, reserved, &phone, ahead),
+        &phone,
+    );
+    send_then_set_clock(&hub, &gates, creation, T0)
+        .await
+        .assert_refused(StatusCode::UNPROCESSABLE_ENTITY, "not_yet_valid");
+    assert_eq!(row_counts(&pool).await, before);
+    assert_eq!(stored_clock(&pool).await, T0);
+
+    // Device enrollment.
+    hub.clock.set(ahead);
+    let laptop = device_key();
+    let enrolment = hub.signed_post(
+        &format!("/identity/accounts/{}/certificates", account.hex()),
+        &serde_json::json!({
+            "certificate": b64(&certificate(&account.root, account.id, &laptop, ahead)),
+        }),
+        &laptop,
+        account.id,
+    );
+    send_then_set_clock(&hub, &gates, enrolment, T0)
+        .await
+        .assert_refused(StatusCode::UNPROCESSABLE_ENTITY, "not_yet_valid");
+    assert_eq!(row_counts(&pool).await, before);
+    assert_eq!(stored_clock(&pool).await, T0);
+
+    // Revocation.
+    hub.clock.set(ahead);
+    let envelope = revocation(&account.root, account.id, key_id(&account.device), ahead);
+    let request = post_request(
+        &format!("/identity/accounts/{}/revocations", account.hex()),
+        &serde_json::json!({"revocation": b64(&envelope)}).to_string(),
+    );
+    send_then_set_clock_at(&hub, &gates, Point::RevocationVerified, request, T0)
+        .await
+        .assert_refused(StatusCode::UNPROCESSABLE_ENTITY, "not_yet_valid");
+    assert_eq!(revocation_count(&pool).await, 0);
+    assert_eq!(stored_clock(&pool).await, T0);
+
+    // Sign-out.
+    hub.clock.set(ahead);
+    let envelope = sign_out(&account.device, account.id, ahead);
+    let request = post_request(
+        &format!("/identity/accounts/{}/sign-outs", account.hex()),
+        &serde_json::json!({"sign_out": b64(&envelope)}).to_string(),
+    );
+    send_then_set_clock_at(&hub, &gates, Point::RevocationVerified, request, T0)
+        .await
+        .assert_refused(StatusCode::UNPROCESSABLE_ENTITY, "not_yet_valid");
+    assert_eq!(revocation_count(&pool).await, 0);
+    assert_eq!(stored_clock(&pool).await, T0);
+
+    // At the last second the skew allows, each is recorded, at T0.
+    let edge = T0 + 300;
+    hub.clock.set(edge);
+    let creation = hub.creation(
+        reserved,
+        &certificate(&root, reserved, &phone, edge),
+        &phone,
+    );
+    let reply = send_then_set_clock(&hub, &gates, creation, T0).await;
+    reply.assert_status(StatusCode::CREATED);
+    hub.clock.set(edge);
+    let envelope = sign_out(&account.device, account.id, edge);
+    let request = post_request(
+        &format!("/identity/accounts/{}/sign-outs", account.hex()),
+        &serde_json::json!({"sign_out": b64(&envelope)}).to_string(),
+    );
+    let reply = send_then_set_clock_at(&hub, &gates, Point::RevocationVerified, request, T0).await;
+    assert_eq!(reply.assert_status(StatusCode::CREATED)["recorded_at"], T0);
+    assert_eq!(stored_clock(&pool).await, T0);
 }
 
 fn certificate_at(account: &Account, device: &ws_crypto::SigningKey, at: u64) -> Vec<u8> {
