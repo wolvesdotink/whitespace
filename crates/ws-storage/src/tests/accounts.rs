@@ -11,9 +11,14 @@ use crate::{
     AccountLimits, GenerationId, PgStateStore, Reservation, ReserveOutcome, StateStore, UploadId,
 };
 
+/// A reservation under a grant id whose lock key is `grant`: the grant id
+/// locks of two reservations differ, so only the account lock can order
+/// them. (Sixteen equal bytes would fold to the same key for every value.)
 fn reservation(grant: u8, limits: AccountLimits) -> Reservation {
+    let mut id = [0; 16];
+    id[0] = grant;
     Reservation {
-        grant_id: GrantId::from_bytes([grant; 16]),
+        grant_id: GrantId::from_bytes(id),
         upload_id: UploadId::random().unwrap(),
         generation: GenerationId::random().unwrap(),
         grant_expires_at: t(T0 + GRANT_LIFETIME),
