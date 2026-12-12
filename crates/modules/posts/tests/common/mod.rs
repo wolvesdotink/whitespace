@@ -337,12 +337,8 @@ impl HubDirectory for TestHubDirectory {
         Ok(())
     }
 
-    fn certified_hub_keys<'a>(
-        &'a self,
-        _conn: &'a mut PgConnection,
-        _ids: &'a [KeyId],
-    ) -> LookupFuture<'a, Vec<KeyId>> {
-        Box::pin(async { Ok(Vec::new()) })
+    fn certified_hub_keys(&self, _ids: &[KeyId]) -> Vec<KeyId> {
+        Vec::new()
     }
 }
 

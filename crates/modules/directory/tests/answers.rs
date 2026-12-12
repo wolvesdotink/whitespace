@@ -10,7 +10,7 @@ use common::*;
 use sqlx::PgPool;
 use ws_core::SignedAnswers;
 use ws_protocol::KeyId;
-use ws_protocol::directory::HubKeyring;
+use ws_protocol::directory::{HubKeyRole, HubKeyState, HubKeyring};
 
 fn media_key_id() -> KeyId {
     KeyId::of(working(&MEDIA_SEED).verifying_key())
@@ -70,4 +70,44 @@ async fn answers_with_standings_carry_the_directory_key_certificate(pool: PgPool
         .await
         .unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(verified.device_key_id(), phone.key_id());
+}
+
+/// A device key that a hub key certificate the directory loaded also
+/// names, here as a grant key. A verifier leaves it out of a post's
+/// answers (section 10.3, step 5), so the directory answers no standing
+/// for it, and a caller that needs one reads again. The directory names it
+/// among the certified hub keys.
+#[sqlx::test(migrations = false)]
+async fn answers_leave_out_a_device_key_that_is_also_a_hub_key(pool: PgPool) {
+    let seed = [21u8; 32];
+    let mut certificates = hub_certificates(DEFAULT_LIFETIME);
+    certificates.push(certificate(
+        &seed,
+        HubKeyRole::Grant,
+        START,
+        START + DEFAULT_LIFETIME,
+        HubKeyState::Active,
+    ));
+    let site = Site::build(pool, certificates, Vec::new(), |d| d).await;
+    let quill = site.account(1).await;
+    let phone = site.device_of_seed(&quill, &seed).await;
+    let tablet = site.device(&quill, 12).await;
+    let hub = site
+        .state
+        .hub_directory()
+        .unwrap_or_else(|| panic!("no hub directory"));
+    assert_eq!(
+        hub.certified_hub_keys(&[tablet.key_id(), phone.key_id(), phone.key_id()]),
+        vec![phone.key_id()]
+    );
+
+    let answers = answers(&site, &[phone.key_id(), tablet.key_id()], &[]).await;
+    let answered: Vec<KeyId> = answers.standings.iter().map(|s| s.key_id).collect();
+    assert_eq!(answered, vec![tablet.key_id()]);
+    assert_eq!(answers.key_standings.len(), 1);
+
+    let alone = self::answers(&site, &[phone.key_id()], &[]).await;
+    assert!(alone.standings.is_empty());
+    assert!(alone.key_standings.is_empty());
+    assert!(alone.hub_key_certificates.is_empty());
 }

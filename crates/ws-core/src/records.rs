@@ -328,20 +328,19 @@ pub trait HubDirectory: Any + Send + Sync + 'static {
     /// the reason.
     fn check_hub_keys(&self, hub_keys: &[KeyId], now: UnixTime) -> Result<(), LookupError>;
 
-    /// The key ids of `ids` that a hub key certificate the hub retained
-    /// names, for any role and in any state, in ascending order, read in
-    /// the caller's transaction on `conn`. A verifier leaves a device key
-    /// whose key id its keyring holds as a hub working key out of a post's
-    /// directory answers (section 10.3 of `docs/protocol/directory.md`,
-    /// step 5), so the hub neither publishes nor serves a post such a key
-    /// signed. Takes no lock.
+    /// The key ids of `ids` that a hub key certificate this process loaded
+    /// at start names, for any role and in any state, in ascending order.
+    /// A verifier leaves a device key whose key id its keyring holds as a
+    /// hub working key out of a post's directory answers (section 10.3 of
+    /// `docs/protocol/directory.md`, step 5), so the hub neither publishes
+    /// nor serves a post such a key signed. Reads nothing from the
+    /// database.
     ///
-    /// # Errors
-    ///
-    /// [`LookupError::Database`] if the read fails.
-    fn certified_hub_keys<'a>(
-        &'a self,
-        conn: &'a mut PgConnection,
-        ids: &'a [KeyId],
-    ) -> LookupFuture<'a, Vec<KeyId>>;
+    /// Whenever a process passes the configuration check
+    /// ([`check_configuration`](Self::check_configuration), or the check
+    /// inside [`answers`](Self::answers)), the certificates it loaded at
+    /// start are the certificates the hub retained. So a caller that holds
+    /// the configuration row, or that decides again by the answers of a
+    /// later call that passed the check, gets the retained set.
+    fn certified_hub_keys(&self, ids: &[KeyId]) -> Vec<KeyId>;
 }

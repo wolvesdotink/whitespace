@@ -55,7 +55,7 @@ CREATE TABLE provider_entries (
 -- transaction and every publication takes it shared and refuses unless it
 -- names the process's own, so a process with another configuration stops
 -- serving and publishing once a newer one started (src/store.rs). A start
--- that stores a revocation of a working key of the active configuration
+-- that stores a certificate the database did not hold and then refuses
 -- sets a fingerprint no process has, so every process refuses until a
 -- start activates again. One row.
 CREATE TABLE configuration (
@@ -64,9 +64,11 @@ CREATE TABLE configuration (
     activated_at bigint NOT NULL CHECK (activated_at >= 0)
 );
 
--- The working keys of the configuration activated last, by role code of
--- section 6.2 of docs/protocol/directory.md. A start that activates
--- replaces them.
+-- The last working key of each role that a start activated, by role code
+-- of section 6.2 of docs/protocol/directory.md. Only startup writes
+-- hub_key_certificates, working_keys and superseded_keys. Omitting a role
+-- deactivates it and preserves the identity of its last working key.
+-- Activating a different key for that role supersedes the previous key.
 CREATE TABLE working_keys (
     role smallint PRIMARY KEY CHECK (role >= 0 AND role <= 255),
     key_id bytea NOT NULL CHECK (octet_length(key_id) = 32)
@@ -86,7 +88,7 @@ CREATE TABLE superseded_keys (
 -- Every hub key certificate that verified under the hub root key at a
 -- start, as the root signed it, with the key id it names, in the order the
 -- hub first stored it. A start stores them also when it then refuses its
--- working keys. Startup loads the certificates already committed to the
+-- working keys, and then marks the active configuration unusable. Startup loads the certificates already committed to the
 -- database when it reads them, then adds the configured files. Omitting a
 -- file from a sequential restart preserves its stored certificate. Unlike
 -- the answers, these rows are not a cache: never delete them.

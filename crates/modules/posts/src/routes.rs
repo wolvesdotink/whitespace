@@ -405,10 +405,14 @@ fn eligible(standings: &[AnsweredStanding], post: &Eligibility) -> bool {
 /// lookahead needs a device standing for eligibility and contributes no
 /// media certificate to the response.
 ///
-/// The directory reads standings after the post snapshot. `None` if a
-/// standing is missing, names a different account, or records R at or
-/// before the receipt time of a post of `served` or `extra`: then the
-/// caller reads the posts again.
+/// The directory reads standings after the post snapshot. If a standing
+/// is missing, names a different account, or records R at or before a
+/// post's receipt time, or if a retained hub certificate names the device
+/// key, the posts module retries the read. The check includes the post
+/// that determines whether another page exists. Here that is `None`, for
+/// a post of `served` or `extra`. The directory leaves out the standing of
+/// a device key that a retained hub key certificate names, after its
+/// configuration check, so such a key reads as a missing standing.
 async fn directory_answers(
     state: &AppState,
     served: &Served,

@@ -152,6 +152,24 @@ async fn superseded(
     Ok(None)
 }
 
+/// Commits the activation transaction `tx` of a start that refuses with
+/// `err`, and returns the refusal. If the start stored a certificate the
+/// database did not hold (`stored_new`), it first marks the active
+/// configuration unusable: no running process loaded that certificate.
+async fn refuse(
+    mut tx: sqlx::Transaction<'static, sqlx::Postgres>,
+    stored_new: bool,
+    err: KeyError,
+) -> StartError {
+    if stored_new && let Err(db) = store::mark_unusable(&mut tx).await {
+        return db.into();
+    }
+    match tx.commit().await {
+        Ok(()) => err.into(),
+        Err(db) => db.into(),
+    }
+}
+
 /// Which signing permits a lookup uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Class {
@@ -175,13 +193,7 @@ impl SignedDirectory {
     ///    certificate under the hub root key at that reading
     ///    ([`VerifiedCertificates::verify`]). If one fails, it stores the
     ///    reading and commits, then fails: it stores no certificate.
-    /// 4. It stores every certificate the database does not hold yet. If
-    ///    the stored set now retires or revokes a working key of the
-    ///    active configuration, it marks that configuration unusable, so
-    ///    every process refuses until a start activates again. A running
-    ///    process does not learn the since of a retirement, so a
-    ///    retirement stops it as a revocation does. Both stay when the
-    ///    start refuses after this step.
+    /// 4. It stores every certificate the database does not hold yet.
     /// 5. It refuses a working key that an earlier activation replaced
     ///    with another key of the same role, then checks the working keys
     ///    at the peeked reading with [`HubKeys::with_working`]. If either
@@ -189,11 +201,25 @@ impl SignedDirectory {
     /// 6. It takes and stores a final reading, at least the peeked one,
     ///    and checks again that the hub may sign with each working key at
     ///    it. If not, it commits the reading and fails.
-    /// 7. It stores the configuration's fingerprint and working keys,
-    ///    records each working key of the configuration before it that
-    ///    this one replaces with another key of the same role as
+    /// 7. It stores the configuration's fingerprint, records each working
+    ///    key as the last working key of its role, records the last
+    ///    working key of a role that this start gives another key as
     ///    superseded, and deletes the stored entries of providers it does
     ///    not answer for. Then it commits.
+    ///
+    /// A start that stores at least one certificate the database did not
+    /// hold, and then refuses at step 5, 6 or 7, marks the active
+    /// configuration unusable in the same transaction. A start that stores
+    /// no new certificate and refuses changes nothing but the clock
+    /// reading. A start that accepts writes its fingerprint, which covers
+    /// the certificate set. So whenever a process passes the configuration
+    /// check, the certificate set it loaded at start equals the set the
+    /// database retains, and every check under the configuration row may
+    /// rely on the process's keyring as the retained set.
+    ///
+    /// Omitting a role deactivates it and preserves the identity of its
+    /// last working key. Activating a different key for that role
+    /// supersedes the previous key.
     ///
     /// So a clock reading that decided a start, either way, is stored, and
     /// a later start reads the hub clock at least there. Returns the
@@ -251,15 +277,8 @@ impl SignedDirectory {
                 return Err(err.into());
             }
         };
-        store::store_certificates(&mut tx, verified.certificates(), peeked).await?;
-        let active = store::active_working_keys(&mut tx).await?;
-        let ended = active.iter().any(|(_, id)| {
-            <[u8; 32]>::try_from(id.as_slice())
-                .is_ok_and(|id| verified.retires_or_revokes(&KeyId::from_bytes(id)))
-        });
-        if ended {
-            store::mark_unusable(&mut tx).await?;
-        }
+        let stored_new =
+            store::store_certificates(&mut tx, verified.certificates(), peeked).await? > 0;
         let refs: Vec<(HubKeyRole, &VerifyingKey)> =
             working.iter().map(|(role, key)| (*role, key)).collect();
         let checked = match superseded(&mut tx, &refs).await? {
@@ -270,23 +289,18 @@ impl SignedDirectory {
             Ok(keys) => keys,
             Err(err) => {
                 clock.hub_clock_at_least(&mut tx, peeked).await?;
-                tx.commit().await?;
-                return Err(err.into());
+                return Err(refuse(tx, stored_new, err).await);
             }
         };
         let now = clock.hub_clock_at_least(&mut tx, peeked).await?;
         for (role, key) in &refs {
             if let Err(err) = keys.check_signing(*role, &KeyId::of(key), now) {
-                tx.commit().await?;
-                return Err(err.into());
+                return Err(refuse(tx, stored_new, err).await);
             }
         }
         let directory = match Self::new(keys, directory_key, providers) {
             Ok(directory) => directory,
-            Err(err) => {
-                tx.commit().await?;
-                return Err(err.into());
-            }
+            Err(err) => return Err(refuse(tx, stored_new, err).await),
         };
         let roles: Vec<(i16, KeyId)> = directory
             .keys
@@ -474,6 +488,16 @@ impl HubDirectory for SignedDirectory {
                     .ok_or(Failure::Internal("a key list without an answer"))?;
                 (served.answers, served.now)
             };
+            // The lookup passed the configuration check, so the keyring
+            // holds every certificate the hub retains. A verifier leaves a
+            // device key that the keyring holds as a hub key out (section
+            // 10.3, step 5): its standing is left out too, and a caller
+            // that needs it reads again.
+            let keyring = self.keys.keyring();
+            let standings: Vec<_> = standings
+                .into_iter()
+                .filter(|s| keyring.standing(&s.key_id).is_none())
+                .collect();
             self.check_hub_keys(hub_keys, now)?;
             // The standings are signed by the directory key: a viewer needs
             // its certificates to verify them.
@@ -509,15 +533,15 @@ impl HubDirectory for SignedDirectory {
         SignedDirectory::check_hub_keys(self, hub_keys, now)
     }
 
-    fn certified_hub_keys<'a>(
-        &'a self,
-        conn: &'a mut PgConnection,
-        ids: &'a [KeyId],
-    ) -> LookupFuture<'a, Vec<KeyId>> {
-        Box::pin(async move {
-            store::certified_hub_keys(conn, ids)
-                .await
-                .map_err(LookupError::from)
-        })
+    fn certified_hub_keys(&self, ids: &[KeyId]) -> Vec<KeyId> {
+        let keyring = self.keys.keyring();
+        let mut found: Vec<KeyId> = ids
+            .iter()
+            .filter(|id| keyring.standing(id).is_some())
+            .copied()
+            .collect();
+        found.sort_unstable();
+        found.dedup();
+        found
     }
 }

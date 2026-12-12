@@ -3,10 +3,14 @@
 //! in front of the interface the read crosses: it lets the read reach the
 //! boundary, then records an enrollment or a revocation through a second
 //! app on the same database, then lets the read go on. So the change
-//! commits exactly between the two sides of the read, with no sleep.
+//! commits exactly between the two sides of the read, with no sleep. Two
+//! tests run a start there instead, which stores a hub key certificate
+//! naming the post's device key.
 
 mod common;
 
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
 use axum::Router;
@@ -27,24 +31,38 @@ use ws_identity::{IdentityDirectory, ManualClock};
 use ws_protocol::post::{Block, Post, TextBlock};
 use ws_protocol::{AccountId, ContentId, KeyId};
 
-/// A request to send through another app the first time a read reaches
-/// the boundary, and nothing after.
+/// Something to do the first time a read reaches the boundary, and
+/// nothing after: a request to send through another app, or a start.
 #[derive(Clone, Default)]
 struct Interjection(Arc<Mutex<Option<Pending>>>);
 
-/// The app to send to and the request.
-type Pending = (Router, Request<Body>);
+/// What to run.
+type Pending = Box<dyn FnOnce() -> Pin<Box<dyn Future<Output = ()> + Send>> + Send>;
 
 impl Interjection {
+    /// Sends `request` through `app`, which must answer 201.
     fn set(&self, app: &Router, request: Request<Body>) {
-        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some((app.clone(), request));
+        let app = app.clone();
+        self.set_action(move || async move {
+            let reply = send(&app, request).await;
+            assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
+        });
+    }
+
+    /// Runs `action`.
+    fn set_action<F, Fut>(&self, action: F)
+    where
+        F: FnOnce() -> Fut + Send + 'static,
+        Fut: Future<Output = ()> + Send + 'static,
+    {
+        let pending: Pending = Box::new(move || Box::pin(action()));
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(pending);
     }
 
     async fn run(&self) {
         let next = self.0.lock().unwrap_or_else(|e| e.into_inner()).take();
-        if let Some((app, request)) = next {
-            let reply = send(&app, request).await;
-            assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
+        if let Some(action) = next {
+            action().await;
         }
     }
 
@@ -85,12 +103,8 @@ impl HubDirectory for InterjectingHub {
         self.inner.check_hub_keys(hub_keys, now)
     }
 
-    fn certified_hub_keys<'a>(
-        &'a self,
-        conn: &'a mut PgConnection,
-        ids: &'a [KeyId],
-    ) -> LookupFuture<'a, Vec<KeyId>> {
-        self.inner.certified_hub_keys(conn, ids)
+    fn certified_hub_keys(&self, ids: &[KeyId]) -> Vec<KeyId> {
+        self.inner.certified_hub_keys(ids)
     }
 }
 
@@ -149,7 +163,16 @@ fn settings(certificates: &[ws_directory::CertificateFile]) -> ws_api::HubKeySet
 async fn hubs(pool: PgPool, clock: &Arc<ManualClock>) -> (Setup, Setup, Interjection) {
     let at = ahead();
     clock.set(at);
-    let certificates = common::hub::certificates(at);
+    hubs_with(pool, clock, &common::hub::certificates(at)).await
+}
+
+/// As [`hubs`], with the certificate files `certificates`.
+async fn hubs_with(
+    pool: PgPool,
+    clock: &Arc<ManualClock>,
+    certificates: &[ws_directory::CertificateFile],
+) -> (Setup, Setup, Interjection) {
+    let certificates = certificates.to_vec();
     let plain = Setup::start_manual(pool.clone(), clock.clone(), settings(&certificates))
         .await
         .unwrap_or_else(|err| panic!("{err}"));
@@ -420,4 +443,117 @@ async fn an_account_list_sees_an_enrollment_and_a_revocation_made_during_it(pool
         status(&KeyId::of(device.key.verifying_key())),
         Some(ws_protocol::post::KeyStatus::Active)
     );
+}
+
+/// A hub key certificate for the verifying key of `device` as a grant key,
+/// signed by the test root.
+fn grant_certificate(device: &Device, from: u64, until: u64) -> Vec<u8> {
+    ws_protocol::directory::HubKeyCertificate::new(
+        ws_protocol::directory::HubKeyRole::Grant,
+        device.key.verifying_key(),
+        ws_protocol::UnixTime::from_secs(from),
+        ws_protocol::UnixTime::from_secs(until),
+        ws_protocol::directory::HubKeyState::Active,
+    )
+    .and_then(|c| c.sign(&common::hub::root()))
+    .unwrap_or_else(|err| panic!("{err}"))
+    .as_bytes()
+    .to_vec()
+}
+
+/// What a start inside the interjection ended with: the app, or why it
+/// refused.
+type Started = Arc<Mutex<Option<Result<Setup, String>>>>;
+
+/// Quill publishes. A read of the post through `gated` reads it from the
+/// snapshot, where no hub key certificate names quill's device key. Then,
+/// between the post snapshot and the directory's transaction, a start
+/// stores a certificate that names that key as a grant key. With
+/// `grant_key` set, that start configures a grant key without a
+/// certificate and refuses; without it, it activates. Returns the read's
+/// answer, the start's outcome and the post's path.
+async fn a_hub_certificate_during_a_read(
+    pool: PgPool,
+    grant_key: bool,
+) -> (Reply, Result<Setup, String>, String) {
+    let at = ahead();
+    let clock = Arc::new(ManualClock::new(at));
+    let certificates = common::hub::certificates(at);
+    let (plain, gated, interjection) = hubs_with(pool.clone(), &clock, &certificates).await;
+    let quill = plain.device().await;
+    let envelope = post(&plain, &quill, "Before the hub certificate.");
+    publish(&plain, &quill, &envelope).await;
+    let path = format!("/posts/{}", ContentId::of(&envelope).to_text());
+    let reply = gated.send(get(&path)).await;
+    assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.body);
+
+    let mut next = settings(&certificates);
+    next.certificates.push(ws_directory::CertificateFile {
+        name: "grant.cert".to_owned(),
+        bytes: grant_certificate(&quill, at - 60, at + 86_400),
+    });
+    if grant_key {
+        next.grant_key = Some(
+            common::hub::working(&common::hub::GRANT_SEED)
+                .verifying_key()
+                .clone(),
+        );
+    }
+    let started: Started = Arc::default();
+    {
+        let (pool, clock, started) = (pool, clock.clone(), started.clone());
+        interjection.set_action(move || async move {
+            let outcome = Setup::start_manual(pool, clock, next)
+                .await
+                .map_err(|err| err.to_string());
+            *started.lock().unwrap_or_else(|e| e.into_inner()) = Some(outcome);
+        });
+    }
+    let reply = gated.send(get(&path)).await;
+    assert!(interjection.is_spent());
+    let outcome = started
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take()
+        .unwrap_or_else(|| panic!("the start did not run"));
+    (reply, outcome, path)
+}
+
+/// A refused start commits the certificate between the read's two
+/// transactions. It stored a certificate `gated` has not loaded, so it
+/// marked the configuration unusable, and the directory's transaction
+/// fails the configuration check: 503 `hub_key_unusable` is the expected
+/// answer. The read never returns the post next to answers a verifier
+/// refuses (section 10.3, step 5).
+#[sqlx::test(migrations = false)]
+async fn a_read_never_serves_a_post_whose_signer_a_refused_start_certified_during_it(pool: PgPool) {
+    let (reply, outcome, _) = a_hub_certificate_during_a_read(pool, true).await;
+    assert!(
+        outcome
+            .as_ref()
+            .err()
+            .is_some_and(|err| err.contains("grant")),
+        "{:?}",
+        outcome.err()
+    );
+    let problem = reply.assert_problem(StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(problem["code"], "hub_key_unusable", "{problem}");
+}
+
+/// The same with a start that activates: `gated` no longer has the active
+/// configuration and answers 503 `hub_key_unusable`, and the new
+/// deployment withholds the post.
+#[sqlx::test(migrations = false)]
+async fn a_read_never_serves_a_post_whose_signer_an_accepted_start_certified_during_it(
+    pool: PgPool,
+) {
+    let (reply, outcome, path) = a_hub_certificate_during_a_read(pool, false).await;
+    let problem = reply.assert_problem(StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(problem["code"], "hub_key_unusable", "{problem}");
+    let next = outcome.unwrap_or_else(|err| panic!("{err}"));
+    let problem = next
+        .send(get(&path))
+        .await
+        .assert_problem(StatusCode::NOT_FOUND);
+    assert_eq!(problem["code"], "post_not_found", "{problem}");
 }

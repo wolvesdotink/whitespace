@@ -61,14 +61,25 @@
 //! and every other activation waits for it. Then the process reads the
 //! committed certificates with [`stored_certificates`], verifies them with
 //! the configured files and stores the new ones with
-//! [`store_certificates`], also if it then refuses. If the stored set
-//! retires or revokes a working key of the active configuration
-//! ([`active_working_keys`]), [`mark_unusable`] sets a fingerprint no
-//! process has. Then it refuses a working key an earlier activation
-//! replaced ([`is_superseded`]), checks its keys, and [`write_activation`]
-//! stores the fingerprint and the working keys, records the working keys
-//! it replaces as superseded, and removes the entries of providers no
-//! longer in the settings, in the same transaction.
+//! [`store_certificates`], also if it then refuses. Then it refuses a
+//! working key an earlier activation replaced ([`is_superseded`]), checks
+//! its keys, and [`write_activation`] stores the fingerprint, records each
+//! working key as the last working key of its role, records the last
+//! working key of a role that it gives another key as superseded, and
+//! removes the entries of providers no longer in the settings, in the same
+//! transaction. Omitting a role deactivates it and preserves the identity
+//! of its last working key. Activating a different key for that role
+//! supersedes the previous key.
+//!
+//! A start that stores at least one certificate the database did not hold,
+//! and then refuses, marks the active configuration unusable in the same
+//! transaction ([`mark_unusable`]). A start that stores no new certificate
+//! and refuses changes nothing but the clock reading. A start that accepts
+//! writes its fingerprint, which covers the certificate set. So whenever a
+//! process passes the configuration check, the certificate set it loaded
+//! at start equals the set the database retains, and every operation under
+//! the configuration row can rely on the process's loaded keyring as the
+//! retained set.
 //!
 //! Every directory transaction takes the row `FOR SHARE` first, through
 //! [`begin`] or [`check_fingerprint`], and refuses with `hub_key_unusable`
@@ -82,8 +93,10 @@
 //! key, provider setting or certificate set, a renewal included, changes
 //! the fingerprint and stops every older process from serving and
 //! publishing. A response whose transaction finished before that start
-//! can arrive after it. A working key that a start replaced never
-//! activates again. Provider settings follow the last successful start.
+//! can arrive after it. A later start that configures a superseded key for
+//! that role refuses and stores its clock reading. The retained
+//! certificates can still make the active configuration unusable.
+//! Provider settings follow the last successful start.
 //!
 //! # Locking
 //!
@@ -144,9 +157,10 @@
 //! the rows of `hub_key_certificates` it inserts, then the clock row
 //! through [`KeyDirectory::hub_clock_at_least`], then rows of
 //! `working_keys`, `superseded_keys` and `provider_entries`, and nothing
-//! else. Only a start writes these tables, and every start holds the
-//! configuration row exclusively while it does, so no transaction waits
-//! for one of their rows.
+//! else. Only startup writes `hub_key_certificates`, `working_keys` and
+//! `superseded_keys`. Provider lookups write `provider_entries` while
+//! holding the configuration row shared, so activation obtains its
+//! exclusive configuration lock before it reaches any provider rows.
 //!
 //! The other transactions that take these locks:
 //!
@@ -179,13 +193,12 @@
 //!
 //! # The work of a lookup
 //!
-//! A key standing lookup signs at most [`MAX_SIGNED_PER_REQUEST`] answers.
-//! Each transaction gets the signatures that are left and signs at most
-//! [`SIGN_CHUNK`] of them, and every signature counts, also one that a
-//! later check discards. Once the signature budget is exhausted,
-//! remaining attempts can only reuse stored answers. The lookup returns
-//! 503 `busy` if it finds an answer that needs signing. A lookup of any kind starts at most 16 transactions before it
-//! answers `busy`, so one can answer `busy` without storing anything when
+//! A lookup can make at most 256 signatures
+//! ([`MAX_SIGNED_PER_REQUEST`]), including at most 32 per transaction
+//! ([`SIGN_CHUNK`]). Once it spends the budget, it returns 503 `busy` if it
+//! finds an answer that still needs signing. Every signature counts, also
+//! one that a later check discards. A lookup of any kind starts at most 16
+//! transactions before it answers `busy`, so one can answer `busy` without storing anything when
 //! the account's keys or the answers keep changing under it. A process
 //! runs at most [`ROUTE_SIGNING_PERMITS`] signing transactions of route
 //! requests and [`POST_SIGNING_PERMITS`] of post reads at once. The
@@ -279,10 +292,11 @@ const MAX_ATTEMPTS: usize = 16;
 /// anyone can find.
 const NEVER_ACTIVATED: [u8; 32] = [0; 32];
 
-/// The fingerprint a start sets when it stores a retirement or revocation
-/// of a working key of the active configuration. No configuration has it,
-/// so every process refuses until a start activates again.
-const ENDED_WORKING_KEY: [u8; 32] = [0xff; 32];
+/// The fingerprint a start sets when it stores a certificate the database
+/// did not hold and then refuses. No configuration has it, so every
+/// process refuses until a start activates again: no running process
+/// loaded that certificate.
+const CERTIFICATES_CHANGED: [u8; 32] = [0xff; 32];
 
 /// The work limits of a directory. Tests use smaller ones.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -395,10 +409,9 @@ pub(crate) async fn check_fingerprint(
     .await?;
     match current {
         Some(active) if active == fingerprint[..] => Ok(()),
-        Some(active) if active == ENDED_WORKING_KEY[..] => Err(Failure::HubKeyUnusable(
-            "a start stored a retirement or revocation of a working key of the active hub key \
-             configuration, and no process serves or signs until a start with usable keys \
-             activates"
+        Some(active) if active == CERTIFICATES_CHANGED[..] => Err(Failure::HubKeyUnusable(
+            "a start stored hub key certificates this process has not loaded, and no process \
+             serves or signs until a start activates"
                 .to_owned(),
         )),
         Some(active) if active != NEVER_ACTIVATED[..] => Err(Failure::HubKeyUnusable(
@@ -735,9 +748,8 @@ enum Attempt {
 ///
 /// Every signature counts against [`Limits::max_signed`], also one that
 /// a later check discards, and no transaction signs more than is left.
-/// Once the signature budget is exhausted, remaining attempts can only
-/// reuse stored answers. The lookup returns 503 `busy` if it finds an
-/// answer that needs signing. The lookup holds a
+/// Once it spends the budget, it returns 503 `busy` if it finds an answer
+/// that still needs signing. The lookup holds a
 /// signing permit only from a transaction that must sign until it
 /// commits, and queues for it again behind other lookups before the next.
 pub(crate) async fn key_standings(
@@ -1261,16 +1273,18 @@ pub(crate) async fn stored_certificates(
 }
 
 /// Stores every certificate of `certificates` the database does not hold
-/// yet, with the key id it names, in the activation transaction. The
-/// caller verified them under the hub root key.
+/// yet, with the key id it names, in the activation transaction, and
+/// returns how many it stored. The caller verified them under the hub root
+/// key.
 pub(crate) async fn store_certificates<'a>(
     conn: &mut PgConnection,
     certificates: impl Iterator<Item = (&'a KeyId, &'a [u8])>,
     now: UnixTime,
-) -> Result<(), sqlx::Error> {
+) -> Result<u64, sqlx::Error> {
     let at = i64::try_from(now.as_secs()).unwrap_or(i64::MAX);
+    let mut stored = 0;
     for (key_id, certificate) in certificates {
-        sqlx::query(
+        stored += sqlx::query(
             "INSERT INTO directory.hub_key_certificates
                  (certificate_hash, key_id, certificate, stored_at)
              VALUES ($1, $2, $3, $4) ON CONFLICT (certificate_hash) DO NOTHING",
@@ -1280,19 +1294,10 @@ pub(crate) async fn store_certificates<'a>(
         .bind(certificate)
         .bind(at)
         .execute(&mut *conn)
-        .await?;
+        .await?
+        .rows_affected();
     }
-    Ok(())
-}
-
-/// The working keys of the configuration activated last, as role codes
-/// and key ids.
-pub(crate) async fn active_working_keys(
-    conn: &mut PgConnection,
-) -> Result<Vec<(i16, Vec<u8>)>, sqlx::Error> {
-    sqlx::query_as("SELECT role, key_id FROM directory.working_keys ORDER BY role")
-        .fetch_all(&mut *conn)
-        .await
+    Ok(stored)
 }
 
 /// Whether an activation replaced the key `key_id` as the working key of
@@ -1311,23 +1316,31 @@ pub(crate) async fn is_superseded(
     .await
 }
 
-/// Sets a fingerprint no process has, in the activation transaction, so
-/// every process refuses until a start activates again. See the module
-/// docs.
+/// Sets a fingerprint no process has, in the activation transaction of a
+/// start that stored a new certificate and then refuses, so every process
+/// refuses until a start activates again. A configuration row that was
+/// never activated stays as it is: no process serves under it anyway. See
+/// the module docs.
 pub(crate) async fn mark_unusable(conn: &mut PgConnection) -> Result<(), sqlx::Error> {
-    sqlx::query("UPDATE directory.configuration SET fingerprint = $1 WHERE singleton")
-        .bind(&ENDED_WORKING_KEY[..])
-        .execute(&mut *conn)
-        .await?;
+    sqlx::query(
+        "UPDATE directory.configuration SET fingerprint = $1
+         WHERE singleton AND fingerprint <> $2",
+    )
+    .bind(&CERTIFICATES_CHANGED[..])
+    .bind(&NEVER_ACTIVATED[..])
+    .execute(&mut *conn)
+    .await?;
     Ok(())
 }
 
-/// Makes `fingerprint` the configuration that serves, with the working
-/// keys `working` as role codes and key ids, and deletes the stored
-/// entries of providers not in `providers`, in the activation transaction.
-/// A working key of the configuration before it that `working` replaces
-/// with another key of the same role is recorded as superseded. See the
-/// module docs.
+/// Makes `fingerprint` the configuration that serves, records the working
+/// keys `working`, as role codes and key ids, as the last working key of
+/// their roles, and deletes the stored entries of providers not in
+/// `providers`, in the activation transaction. The last working key of a
+/// role that `working` gives another key is recorded as superseded. A
+/// role that `working` leaves out keeps its last working key, so the next
+/// start that activates a different key for it supersedes that key. See
+/// the module docs.
 pub(crate) async fn write_activation(
     conn: &mut PgConnection,
     fingerprint: &[u8; 32],
@@ -1344,12 +1357,13 @@ pub(crate) async fn write_activation(
     .bind(at)
     .execute(&mut *conn)
     .await?;
-    let before = active_working_keys(conn).await?;
     for (role, key_id) in working {
-        let replaced = before
-            .iter()
-            .find(|(held, id)| held == role && id.as_slice() != key_id.as_bytes());
-        if let Some((_, old)) = replaced {
+        let last: Option<Vec<u8>> =
+            sqlx::query_scalar("SELECT key_id FROM directory.working_keys WHERE role = $1")
+                .bind(role)
+                .fetch_optional(&mut *conn)
+                .await?;
+        if let Some(old) = last.filter(|old| old.as_slice() != key_id.as_bytes()) {
             sqlx::query(
                 "INSERT INTO directory.superseded_keys (role, key_id, superseded_at)
                  VALUES ($1, $2, $3) ON CONFLICT (role, key_id) DO NOTHING",
@@ -1360,16 +1374,14 @@ pub(crate) async fn write_activation(
             .execute(&mut *conn)
             .await?;
         }
-    }
-    sqlx::query("DELETE FROM directory.working_keys")
+        sqlx::query(
+            "INSERT INTO directory.working_keys (role, key_id) VALUES ($1, $2)
+             ON CONFLICT (role) DO UPDATE SET key_id = EXCLUDED.key_id",
+        )
+        .bind(role)
+        .bind(&key_id.as_bytes()[..])
         .execute(&mut *conn)
         .await?;
-    for (role, key_id) in working {
-        sqlx::query("INSERT INTO directory.working_keys (role, key_id) VALUES ($1, $2)")
-            .bind(role)
-            .bind(&key_id.as_bytes()[..])
-            .execute(&mut *conn)
-            .await?;
     }
     let kept: Vec<Vec<u8>> = providers.iter().map(|p| p.as_bytes().to_vec()).collect();
     sqlx::query("DELETE FROM directory.provider_entries WHERE NOT (provider = ANY($1))")
@@ -1377,25 +1389,6 @@ pub(crate) async fn write_activation(
         .execute(&mut *conn)
         .await?;
     Ok(())
-}
-
-/// The key ids of `ids` that a stored hub key certificate names, for any
-/// role and in any state, in ascending order. Reads without a lock, in the
-/// caller's transaction: every start that stores a certificate holds the
-/// configuration row exclusively.
-pub(crate) async fn certified_hub_keys(
-    conn: &mut PgConnection,
-    ids: &[KeyId],
-) -> Result<Vec<KeyId>, Failure> {
-    let keys: Vec<Vec<u8>> = ids.iter().map(|id| id.as_bytes().to_vec()).collect();
-    let found: Vec<Vec<u8>> = sqlx::query_scalar(
-        "SELECT DISTINCT key_id FROM directory.hub_key_certificates
-         WHERE key_id = ANY($1) ORDER BY key_id",
-    )
-    .bind(&keys)
-    .fetch_all(&mut *conn)
-    .await?;
-    found.iter().map(|id| text::key_id_from_db(id)).collect()
 }
 
 #[cfg(test)]

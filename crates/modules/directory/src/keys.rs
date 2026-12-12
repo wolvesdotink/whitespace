@@ -10,8 +10,10 @@
 //!
 //! The start checks them once, with the hub clock, in two steps.
 //! [`VerifiedCertificates::verify`] checks that every certificate verifies
-//! under the root key and that no key is certified for two roles: the
-//! start stores what passes, also if the next step refuses.
+//! under the root key and that no key is certified for two roles. Startup
+//! verifies the entire combined certificate set before storing any new
+//! certificate. Once the set passes, a working-key refusal still commits
+//! the new certificates and the deciding clock reading.
 //! [`HubKeys::with_working`] checks that each working key the hub holds has
 //! a certificate for its role under which the hub may sign at that time.
 //! [`HubKeys::load`] runs both. Anything else is an error that names the
@@ -545,16 +547,6 @@ impl VerifiedCertificates {
         self.certificates
             .iter()
             .map(|(id, bytes)| (id, bytes.as_slice()))
-    }
-
-    /// Whether a certificate retires or revokes the hub key `key_id`.
-    pub fn retires_or_revokes(&self, key_id: &KeyId) -> bool {
-        self.keyring.standing(key_id).is_some_and(|standing| {
-            matches!(
-                standing.state(),
-                HubKeyState::Retired(_) | HubKeyState::Revoked(_)
-            )
-        })
     }
 }
 

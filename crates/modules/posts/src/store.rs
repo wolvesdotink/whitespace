@@ -28,12 +28,12 @@
 //!    to commit;
 //! 2. the shared lock on the post's signing key, through
 //!    [`KeyDirectory::lock_device_key`], which a revocation of that key
-//!    waits for. Then, without a lock, whether a hub key certificate the
-//!    hub retained names that key, through
-//!    [`HubDirectory::certified_hub_keys`]: a start stores certificates
-//!    only while it holds the configuration row exclusively, so this
-//!    reading cannot miss one that a start commits before the
-//!    publication does;
+//!    waits for. Then whether a hub key certificate the hub retained
+//!    names that key, through [`HubDirectory::certified_hub_keys`], which
+//!    reads the certificates this process loaded: under the configuration
+//!    row they are the retained ones, because a start that stores a
+//!    certificate holds that row exclusively and either activates a
+//!    configuration that loaded it or marks the active one unusable;
 //! 3. no lock: it reads the receipt time with
 //!    [`KeyDirectory::peek_hub_clock`], a plain read of the stored clock
 //!    that takes no lock, waits for none and stores nothing;
@@ -433,7 +433,7 @@ pub(crate) async fn publish(
     // A device key that a retained hub key certificate also names is left
     // out by a verifier (section 10.3 of docs/protocol/directory.md, step
     // 5), so the hub treats it as a key it has no record of.
-    let standing = signer_standing(&mut tx, hub, &signed.signer_key_id(), standing).await?;
+    let standing = signer_standing(hub, &signed.signer_key_id(), standing);
     let checked = match &earlier {
         None => check::untimed(signed, standing.as_ref(), &account)
             .and_then(|post| check::publishable(&post).map(|()| post))
@@ -564,17 +564,16 @@ pub(crate) async fn publish(
 /// or `None` if a hub key certificate the hub retained names that key id:
 /// a verifier leaves such a device key out (section 10.3 of
 /// `docs/protocol/directory.md`, step 5), so the post fails with
-/// `wrong_signer` as for a key the hub has no record of.
-async fn signer_standing(
-    conn: &mut PgConnection,
+/// `wrong_signer` as for a key the hub has no record of. The caller holds
+/// the configuration row, so the certificates this process loaded are the
+/// retained ones.
+fn signer_standing(
     hub: &dyn HubDirectory,
     signer: &KeyId,
     standing: Option<DeviceKeyRecord>,
-) -> Result<Option<DeviceKeyRecord>, Failure> {
-    let hub_keys = hub
-        .certified_hub_keys(conn, std::slice::from_ref(signer))
-        .await?;
-    Ok(standing.filter(|_| hub_keys.is_empty()))
+) -> Option<DeviceKeyRecord> {
+    let hub_keys = hub.certified_hub_keys(std::slice::from_ref(signer));
+    standing.filter(|_| hub_keys.is_empty())
 }
 
 /// Checks that a verifier can use the media key that signed the stored
@@ -751,9 +750,12 @@ pub(crate) fn may_serve(
 
 /// The rows of `rows` the hub may serve, in their order: the key that
 /// signed each acts for its account and has no revocation recorded at or
-/// before its receipt time (section 15), and no hub key certificate the
-/// hub retained names it (section 10.3 of `docs/protocol/directory.md`,
-/// step 5).
+/// before its receipt time (section 15), and no hub key certificate this
+/// process loaded names it (section 10.3 of `docs/protocol/directory.md`,
+/// step 5). The directory answers decide again after the snapshot, under
+/// the configuration check, where the loaded certificates are the
+/// retained ones. Leaving such rows out here keeps the page and its
+/// lookahead the same across read attempts.
 async fn servable(
     conn: &mut PgConnection,
     directory: &dyn KeyDirectory,
@@ -764,7 +766,7 @@ async fn servable(
     signers.sort_unstable();
     signers.dedup();
     let standings = directory.device_keys(conn, &signers).await?;
-    let hub_keys = hub.certified_hub_keys(conn, &signers).await?;
+    let hub_keys = hub.certified_hub_keys(&signers);
     let standing = |id: &KeyId| {
         standings
             .iter()

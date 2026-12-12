@@ -40,8 +40,11 @@
 //!
 //! The hub root key stays offline. The binary reads the hub root public
 //! key, every certificate the root signed and the seeds of the working
-//! keys from its settings, and [`SignedDirectory::start`] checks them with
-//! [`HubKeys::load`] at the hub clock before the hub serves anything: a working key without a
+//! keys from its settings. At startup, [`SignedDirectory::start`] verifies
+//! the combined retained and configured certificate set with
+//! [`VerifiedCertificates::verify`] before checking the configured working
+//! keys with [`HubKeys::with_working`], at the hub clock, before the hub
+//! serves anything: a working key without a
 //! certificate for its role under which the hub may sign now stops the
 //! process with a message that names the key and says why. When a window
 //! closes while the hub runs, the module refuses to sign and answers
