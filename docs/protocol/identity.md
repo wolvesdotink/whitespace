@@ -588,7 +588,7 @@ The byte layout of the answer. All integers are big-endian.
 | certificates | a `u8` count of at most 8, then each hub key certificate envelope (directory section 6.2) as a `u32` length and the envelope |
 | chunks | one or more chunks, each a `u8` last flag (0, or 1 for the last chunk), a `u32` length, and that many sealed bytes |
 
-An envelope length is 1 to 16384. A sealed chunk is 40 to 65576 bytes: XChaCha20-Poly1305 under the chunk key, with a random 24-byte nonce in front, the ciphertext of 0 to 65536 plaintext bytes, and the 16-byte tag. The associated data of chunk `i`, counting from 0, is the ASCII `wsxc`, then `i` as a `u64`, then the last flag as a `u8`. The stream ends right after the chunk whose last flag is 1. The plaintext of the chunks, in order, is the bundle, which the identity module's README describes.
+An envelope length is 1 to 16384. A sealed chunk is 40 to 65576 bytes: XChaCha20-Poly1305 under the chunk key, with a random 24-byte nonce in front, the ciphertext of 0 to 65536 plaintext bytes, and the 16-byte tag. The associated data of chunk `i`, counting from 0, is the ASCII `wsxc`, then `i` as a `u64`, then the last flag as a `u8`. The stream ends right after the chunk whose last flag is 1. A chunk at index `2^64 - 1` must be final. The plaintext of the chunks, in order, is the bundle, which the identity module's README describes.
 
 Opening, by the device. It holds the hub root key, the decapsulation key, the account and the request id. It checks, in this order, and refuses the export at the first failure:
 
@@ -734,6 +734,8 @@ The file is JSON with these members:
 - `requests`: signed request cases. Each has `headers` (every value of the `Whitespace-Signature` header the request carries, so none or two are possible), `method`, `path`, `query` (raw, without the `?`), `body` (hex), `audience_key` (the name of the key whose key id is the server's audience), `key` (the name of the device key the server looked up), `account` (by name), `now`, and `expected`: either `{"result": "error", "code": ...}`, or `{"result": "ok", ...}` with the account, key id, time, nonce and the canonical form in hex.
 
 The signatures were made in the deterministic mode of FIPS 204, so an implementation can reproduce every envelope and header byte for byte from the seeds.
+
+The file `crates/ws-protocol/tests/vectors/identity-export-v1.json` holds a stored sealed export (section 10.9) for an independent opener: the hub root key, the directory key and its certified time, the recipient's ML-KEM-1024 seed and encapsulation key, the expected account and request id, the export time, the sealed bytes, and cases that each give a prefix length of the sealed bytes, a verification time and the expected outcome: the plaintext, or the error. Its keys are test-only values generated for the vector. Sealing is randomized, so the sealed bytes cannot be reproduced; the reference tests open them and keep them while they still open as the cases say.
 
 The command that regenerates the file is in its `regenerate` member:
 

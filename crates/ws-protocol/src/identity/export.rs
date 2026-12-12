@@ -376,13 +376,14 @@ impl ExportSealer {
     /// # Errors
     ///
     /// [`Error::OverLimit`] if `plaintext` is longer than
-    /// [`MAX_EXPORT_CHUNK_LEN`], [`Error::Malformed`] after the last chunk,
+    /// [`MAX_EXPORT_CHUNK_LEN`], or if the chunk would be the one at index
+    /// 2^64 − 1 and not `last`; [`Error::Malformed`] after the last chunk;
     /// and [`Error::Signing`] if the random source fails.
     pub fn seal(&mut self, plaintext: &[u8], last: bool) -> Result<Vec<u8>, Error> {
         if self.finished {
             return Err(Error::Malformed);
         }
-        if plaintext.len() > MAX_EXPORT_CHUNK_LEN {
+        if plaintext.len() > MAX_EXPORT_CHUNK_LEN || (self.next == u64::MAX && !last) {
             return Err(Error::OverLimit);
         }
         let sealed = self
@@ -420,6 +421,15 @@ enum Stage {
 /// ended exactly after the last chunk. Plaintext returned before
 /// [`finish`](Self::finish) succeeded is authentic but may be the start of
 /// an export that never completes: keep it apart until then.
+///
+/// The opener keeps at most one incomplete frame between calls. It reads
+/// complete frames in place, from the input or from that one frame, and
+/// moves the rest of its buffer at most once per call, so the work is
+/// linear in the length of the stream however it is split.
+///
+/// The verification time is the `now` given to [`new`](Self::new), taken
+/// once when the device starts to read the response, also for a download
+/// that lasts past the end of a certificate.
 pub struct ExportOpener<'a> {
     recipient: &'a DecapsulationKey,
     keyring: HubKeyring,
@@ -430,6 +440,10 @@ pub struct ExportOpener<'a> {
     key: Option<SymmetricKey>,
     next: u64,
     failed: Option<ExportOpenError>,
+    /// Bytes copied into or moved within `buffer`, for the test that
+    /// bounds the work.
+    #[cfg(test)]
+    copied: usize,
 }
 
 impl<'a> ExportOpener<'a> {
@@ -453,6 +467,8 @@ impl<'a> ExportOpener<'a> {
             key: None,
             next: 0,
             failed: None,
+            #[cfg(test)]
+            copied: 0,
         }
     }
 
@@ -471,9 +487,34 @@ impl<'a> ExportOpener<'a> {
         if let Some(failed) = self.failed {
             return Err(failed);
         }
-        self.buffer.extend_from_slice(bytes);
         let mut plaintext = Vec::new();
-        match self.drain(&mut plaintext) {
+        let consumed = if self.buffer.is_empty() {
+            // Read the complete items of the input in place and keep only
+            // the incomplete rest.
+            self.consume(bytes, &mut plaintext).map(|used| {
+                self.keep(&bytes[used..]);
+            })
+        } else {
+            // Complete the incomplete item first, then read on. The rest
+            // moves to the front of the buffer once.
+            let mut buffer = std::mem::take(&mut self.buffer);
+            buffer.extend_from_slice(bytes);
+            #[cfg(test)]
+            {
+                self.copied += bytes.len();
+            }
+            self.consume(&buffer, &mut plaintext).map(|used| {
+                if used > 0 {
+                    #[cfg(test)]
+                    {
+                        self.copied += buffer.len() - used;
+                    }
+                    buffer.drain(..used);
+                }
+                self.buffer = buffer;
+            })
+        };
+        match consumed {
             Ok(()) => Ok(plaintext),
             Err(err) => {
                 self.failed = Some(err);
@@ -481,6 +522,15 @@ impl<'a> ExportOpener<'a> {
                 Err(err)
             }
         }
+    }
+
+    /// Keeps `rest`, the incomplete end of an input, for the next call.
+    fn keep(&mut self, rest: &[u8]) {
+        #[cfg(test)]
+        {
+            self.copied += rest.len();
+        }
+        self.buffer.extend_from_slice(rest);
     }
 
     /// Ends the stream.
@@ -499,28 +549,29 @@ impl<'a> ExportOpener<'a> {
         }
     }
 
-    /// Consumes every complete item at the start of the buffer.
-    fn drain(&mut self, plaintext: &mut Vec<u8>) -> Result<(), ExportOpenError> {
+    /// Reads every complete item at the start of `input` and returns how
+    /// many bytes they took.
+    fn consume(&mut self, input: &[u8], plaintext: &mut Vec<u8>) -> Result<usize, ExportOpenError> {
+        let mut pos = 0;
         loop {
-            let consumed = match &mut self.stage {
+            let rest = &input[pos..];
+            let used = match &mut self.stage {
                 Stage::Preamble => {
-                    if self.buffer.len() < 5 {
-                        return Ok(());
+                    if rest.len() < 5 {
+                        return Ok(pos);
                     }
-                    if self.buffer[..4] != SEALED_EXPORT_MAGIC
-                        || self.buffer[4] != SEALED_EXPORT_VERSION
-                    {
+                    if rest[..4] != SEALED_EXPORT_MAGIC || rest[4] != SEALED_EXPORT_VERSION {
                         return Err(ExportOpenError::Malformed);
                     }
                     self.stage = Stage::Header;
                     5
                 }
                 Stage::Header => {
-                    let Some((envelope, used)) = framed(&self.buffer)? else {
-                        return Ok(());
+                    let Some((envelope, used)) = framed(rest)? else {
+                        return Ok(pos);
                     };
-                    let Some(&count) = self.buffer.get(used) else {
-                        return Ok(());
+                    let Some(&count) = rest.get(used) else {
+                        return Ok(pos);
                     };
                     if usize::from(count) > MAX_EXPORT_CERTIFICATES {
                         return Err(ExportOpenError::Malformed);
@@ -535,8 +586,8 @@ impl<'a> ExportOpener<'a> {
                 }
                 Stage::Certificates { header, left } => {
                     if *left > 0 {
-                        let Some((certificate, used)) = framed(&self.buffer)? else {
-                            return Ok(());
+                        let Some((certificate, used)) = framed(rest)? else {
+                            return Ok(pos);
                         };
                         self.keyring
                             .add(certificate, self.now)
@@ -551,26 +602,25 @@ impl<'a> ExportOpener<'a> {
                     }
                 }
                 Stage::Chunks => {
-                    if self.buffer.len() < 5 {
-                        return Ok(());
+                    if rest.len() < 5 {
+                        return Ok(pos);
                     }
-                    let last = match self.buffer[0] {
+                    let last = match rest[0] {
                         0 => false,
                         1 => true,
                         _ => return Err(ExportOpenError::Malformed),
                     };
-                    let len = u32::from_be_bytes([
-                        self.buffer[1],
-                        self.buffer[2],
-                        self.buffer[3],
-                        self.buffer[4],
-                    ]);
+                    // The chunk at the last index ends the stream.
+                    if self.next == u64::MAX && !last {
+                        return Err(ExportOpenError::Malformed);
+                    }
+                    let len = u32::from_be_bytes([rest[1], rest[2], rest[3], rest[4]]);
                     let len = usize::try_from(len).map_err(|_| ExportOpenError::Malformed)?;
                     if !(SEAL_OVERHEAD..=MAX_EXPORT_CHUNK_LEN + SEAL_OVERHEAD).contains(&len) {
                         return Err(ExportOpenError::Malformed);
                     }
-                    let Some(sealed) = self.buffer.get(5..5 + len) else {
-                        return Ok(());
+                    let Some(sealed) = rest.get(5..5 + len) else {
+                        return Ok(pos);
                     };
                     let key = self.key.as_ref().ok_or(ExportOpenError::Malformed)?;
                     let opened = key
@@ -584,13 +634,13 @@ impl<'a> ExportOpener<'a> {
                     5 + len
                 }
                 Stage::Done => {
-                    if self.buffer.is_empty() {
-                        return Ok(());
+                    if rest.is_empty() {
+                        return Ok(pos);
                     }
                     return Err(ExportOpenError::TrailingBytes);
                 }
             };
-            self.buffer.drain(..consumed);
+            pos += used;
         }
     }
 
@@ -704,4 +754,151 @@ pub fn open_sealed_export(
     let plaintext = opener.push(bytes)?;
     opener.finish()?;
     Ok(plaintext)
+}
+
+#[cfg(test)]
+mod tests {
+    use ws_crypto::{KemAlgorithm, SignatureAlgorithm};
+
+    use super::*;
+    use crate::directory::{HubKeyCertificate, HubKeyState};
+
+    const NOW: u64 = 1_800_000_000;
+
+    /// The start of a sealed export: what the device holds and expects,
+    /// the sealer for its chunks, and the bytes that open the stream.
+    struct Sealed {
+        recipient: DecapsulationKey,
+        keyring: HubKeyring,
+        account: AccountId,
+        request: ContentHash,
+        sealer: ExportSealer,
+        opening: Vec<u8>,
+    }
+
+    fn start() -> Sealed {
+        let root =
+            SigningKey::generate(SignatureAlgorithm::MlDsa87).unwrap_or_else(|e| panic!("{e}"));
+        let directory =
+            SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap_or_else(|e| panic!("{e}"));
+        let certificate = HubKeyCertificate::new(
+            HubKeyRole::Directory,
+            directory.verifying_key(),
+            UnixTime::from_secs(NOW - 10),
+            UnixTime::from_secs(NOW + 86_400),
+            HubKeyState::Active,
+        )
+        .and_then(|c| c.sign(&root))
+        .unwrap_or_else(|e| panic!("{e}"))
+        .as_bytes()
+        .to_vec();
+        let recipient =
+            DecapsulationKey::generate(KemAlgorithm::MlKem1024).unwrap_or_else(|e| panic!("{e}"));
+        let account = AccountId::from_bytes([3; 16]);
+        let request = ContentHash::of(b"a request");
+        let (ciphertext, shared) = ExportSealer::encapsulate(recipient.encapsulation_key())
+            .unwrap_or_else(|e| panic!("{e}"));
+        let header = ExportHeader::new(
+            Audience::of(root.verifying_key()),
+            account,
+            request,
+            recipient.encapsulation_key(),
+            ciphertext,
+            UnixTime::from_secs(NOW),
+        )
+        .and_then(|h| h.sign(&directory))
+        .unwrap_or_else(|e| panic!("{e}"));
+        let (sealer, opening) =
+            ExportSealer::start(&header, &shared, &[certificate]).unwrap_or_else(|e| panic!("{e}"));
+        let keyring = HubKeyring::new(root.verifying_key()).unwrap_or_else(|e| panic!("{e}"));
+        Sealed {
+            recipient,
+            keyring,
+            account,
+            request,
+            sealer,
+            opening,
+        }
+    }
+
+    fn opener(sealed: &Sealed) -> ExportOpener<'_> {
+        ExportOpener::new(
+            &sealed.recipient,
+            sealed.keyring.clone(),
+            ExpectedExport {
+                account: sealed.account,
+                request: sealed.request,
+                recipient: sealed.recipient.encapsulation_key(),
+            },
+            UnixTime::from_secs(NOW),
+        )
+    }
+
+    #[test]
+    fn opening_copies_each_byte_a_bounded_number_of_times() {
+        let mut sealed = start();
+        let mut stream = sealed.opening.clone();
+        let chunks = 256;
+        let piece = vec![0x5a; 4096];
+        for i in 0..chunks {
+            let frame = sealed
+                .sealer
+                .seal(&piece, i + 1 == chunks)
+                .unwrap_or_else(|e| panic!("{e}"));
+            stream.extend_from_slice(&frame);
+        }
+
+        // The whole stream at once: nothing is copied into the buffer.
+        let mut whole = opener(&sealed);
+        let plaintext = whole.push(&stream).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(plaintext.len(), chunks * piece.len());
+        assert_eq!(whole.copied, 0);
+        assert_eq!(whole.finish(), Ok(()));
+
+        // In pieces that split every frame: each byte enters the buffer
+        // once and moves within it at most once.
+        for split in [1000, 7, 65_000] {
+            let mut pieces = opener(&sealed);
+            let mut opened = 0;
+            for part in stream.chunks(split) {
+                opened += pieces.push(part).unwrap_or_else(|e| panic!("{e}")).len();
+            }
+            assert_eq!(opened, chunks * piece.len());
+            assert!(
+                pieces.copied <= 2 * stream.len(),
+                "{} bytes copied for {} bytes in pieces of {split}",
+                pieces.copied,
+                stream.len()
+            );
+            assert_eq!(pieces.finish(), Ok(()));
+        }
+    }
+
+    #[test]
+    fn the_chunk_at_the_last_index_must_be_last() {
+        let mut sealed = start();
+        sealed.sealer.next = u64::MAX;
+        assert_eq!(sealed.sealer.seal(b"more", false), Err(Error::OverLimit));
+        assert!(sealed.sealer.seal(b"end", true).is_ok());
+
+        // A frame at that index that claims more follows, sealed with the
+        // right key: the opener refuses it before it decrypts.
+        let sealed = start();
+        let frame = {
+            let mut w = Writer::new();
+            let body = sealed
+                .sealer
+                .key
+                .seal(b"more", &chunk_ad(u64::MAX, false))
+                .unwrap_or_else(|e| panic!("{e}"));
+            w.u8(0);
+            w.u32(narrow(body.len()).unwrap_or_else(|e| panic!("{e}")));
+            w.bytes(&body);
+            w.into_vec()
+        };
+        let mut opener = opener(&sealed);
+        assert_eq!(opener.push(&sealed.opening), Ok(Vec::new()));
+        opener.next = u64::MAX;
+        assert_eq!(opener.push(&frame), Err(ExportOpenError::Malformed));
+    }
 }
