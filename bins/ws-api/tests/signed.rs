@@ -56,9 +56,13 @@ async fn setup(pool: PgPool, limits: Limits) -> Setup {
         .unwrap_or_else(|err| panic!("{err}"));
     let audience = Audience::of(common::hub::root().verifying_key());
     let mut apps = Vec::new();
+    // One set of certificates for both apps, so they share one hub key
+    // configuration and both serve.
+    let certificates = common::hub::certificates(now().as_secs());
     for limits in [Limits::default(), limits] {
-        let settings = common::hub::settings(common::hub::certificates(now().as_secs()));
-        let (media_key, directory) = ws_api::load_hub_keys(&pool, settings)
+        let settings = common::hub::settings(certificates.clone());
+        let clock = ws_identity::IdentityDirectory::new();
+        let (media_key, directory) = ws_api::load_hub_keys(&pool, &clock, settings)
             .await
             .unwrap_or_else(|err| panic!("{err}"));
         let state = ws_api::state(pool.clone(), audience, media_key, directory);

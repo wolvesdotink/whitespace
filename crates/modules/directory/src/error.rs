@@ -17,11 +17,11 @@ pub enum Code {
     UnknownAccount,
     /// `unknown_provider`: the hub answers for no provider with this id.
     UnknownProvider,
-    /// `hub_key_unusable`: the hub may not sign with its directory key
-    /// now, for example because its certificate ran out (503).
+    /// `hub_key_unusable`: this process cannot serve directory answers
+    /// with its current configuration or key (503).
     HubKeyUnusable,
-    /// `busy`: the hub signed part of the answers and stored them, and the
-    /// rest needs another request (503 with `Retry-After`).
+    /// `busy`: the hub could not finish this lookup within its work limit
+    /// (503 with `Retry-After`).
     Busy,
 }
 
@@ -65,11 +65,11 @@ impl Code {
 pub(crate) enum Failure {
     /// The request asks for something the hub cannot answer.
     Refused { code: Code, detail: &'static str },
-    /// The hub may not sign with its directory key now. The text says why,
-    /// for the log.
+    /// This process cannot serve with its current configuration or key.
+    /// The text says why, for the log.
     HubKeyUnusable(String),
-    /// The lookup signed as much as one request may, or started too many
-    /// transactions, and stored what it signed. Another request goes on.
+    /// The hub could not finish this lookup within its work limit. Ask
+    /// again.
     Busy,
     /// The database failed.
     Database(sqlx::Error),
@@ -122,14 +122,14 @@ impl IntoResponse for Failure {
             Self::HubKeyUnusable(why) => {
                 error!(
                     why,
-                    "directory: the hub may not sign with its directory key"
+                    "directory: this process cannot serve with its configuration or key"
                 );
                 let code = Code::HubKeyUnusable;
                 Problem::new(code.status())
                     .with_code(code.as_str())
                     .with_detail(
-                        "The hub may not sign directory answers now. The operator must install \
-                         a new hub key certificate.",
+                        "This process cannot serve directory answers with its current \
+                         configuration or key.",
                     )
                     .into_response()
             }
@@ -138,8 +138,7 @@ impl IntoResponse for Failure {
                 let mut response = Problem::new(code.status())
                     .with_code(code.as_str())
                     .with_detail(
-                        "The hub signed part of these answers and stored them. Ask again for \
-                         the rest.",
+                        "The hub could not finish this lookup within its work limit. Ask again.",
                     )
                     .into_response();
                 response.headers_mut().insert(

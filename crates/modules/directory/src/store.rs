@@ -212,12 +212,47 @@ pub(crate) const PROVIDER_LOCK_CLASS: i32 = 0x6469_7203;
 
 /// The most key standing answers one transaction signs.
 pub const SIGN_CHUNK: usize = 32;
-/// The most answers one request signs before it answers 503 `busy`.
+/// The most signatures one key standing lookup makes before it answers
+/// 503 `busy`.
 pub const MAX_SIGNED_PER_REQUEST: usize = 256;
-/// The most requests of one process that sign at once.
-pub const SIGNING_PERMITS: usize = 4;
+/// The most directory route requests of one process that run at once. One
+/// more gets 503 `busy` at once, before it reads anything.
+pub const ROUTE_LOOKUPS: usize = 4;
+/// The most signing transactions of directory route requests that run at
+/// once in one process.
+pub const ROUTE_SIGNING_PERMITS: usize = 2;
+/// The most signing transactions of lookups for post reads that run at
+/// once in one process. Route requests never use these.
+pub const POST_SIGNING_PERMITS: usize = 2;
 /// The most transactions one lookup starts before it answers 503 `busy`.
 const MAX_ATTEMPTS: usize = 16;
+
+/// The fingerprint the configuration row holds before any process
+/// activated one. No configuration has it: it is not a BLAKE3 output
+/// anyone can find.
+const NEVER_ACTIVATED: [u8; 32] = [0; 32];
+
+/// The work limits of a directory. Tests use smaller ones.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Limits {
+    pub(crate) sign_chunk: usize,
+    pub(crate) max_signed: usize,
+    pub(crate) route_lookups: usize,
+    pub(crate) route_signing: usize,
+    pub(crate) post_signing: usize,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            sign_chunk: SIGN_CHUNK,
+            max_signed: MAX_SIGNED_PER_REQUEST,
+            route_lookups: ROUTE_LOOKUPS,
+            route_signing: ROUTE_SIGNING_PERMITS,
+            post_signing: POST_SIGNING_PERMITS,
+        }
+    }
+}
 
 /// What a lookup needs besides its subject.
 pub(crate) struct Context<'a> {
@@ -227,7 +262,10 @@ pub(crate) struct Context<'a> {
     pub(crate) keys: &'a HubKeys,
     pub(crate) signer: &'a DirectoryKey,
     pub(crate) fingerprint: &'a [u8; 32],
+    /// The signing permits of the lookup's class: route requests or post
+    /// reads.
     pub(crate) permits: &'a Semaphore,
+    pub(crate) limits: Limits,
     pub(crate) env: &'a Env,
 }
 
@@ -292,6 +330,31 @@ pub(crate) struct Standing {
     pub(crate) answer: Answer,
 }
 
+/// Takes the configuration row shared on `conn` and refuses with
+/// `hub_key_unusable` unless it names `fingerprint`. See the module docs.
+pub(crate) async fn check_fingerprint(
+    conn: &mut PgConnection,
+    fingerprint: &[u8; 32],
+) -> Result<(), Failure> {
+    let current: Option<Vec<u8>> = sqlx::query_scalar(
+        "SELECT fingerprint FROM directory.configuration WHERE singleton FOR SHARE",
+    )
+    .fetch_optional(&mut *conn)
+    .await?;
+    match current {
+        Some(active) if active == fingerprint[..] => Ok(()),
+        Some(active) if active != NEVER_ACTIVATED[..] => Err(Failure::HubKeyUnusable(
+            "another process activated a different hub key configuration (working keys, \
+             certificates, root key or providers), and this process serves and signs nothing \
+             more. Stop it"
+                .to_owned(),
+        )),
+        _ => Err(Failure::HubKeyUnusable(
+            "the hub key configuration was never activated".to_owned(),
+        )),
+    }
+}
+
 /// Begins a transaction at `READ COMMITTED`, see the module docs, and
 /// takes the configuration row: it refuses unless the row names the
 /// configuration of this process.
@@ -300,22 +363,17 @@ async fn begin(cx: &Context<'_>) -> Result<Transaction<'static, Postgres>, Failu
     sqlx::query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
         .execute(&mut *tx)
         .await?;
-    let current: Option<Vec<u8>> = sqlx::query_scalar(
-        "SELECT fingerprint FROM directory.configuration WHERE singleton FOR SHARE",
-    )
-    .fetch_optional(&mut *tx)
-    .await?;
-    match current {
-        Some(fingerprint) if fingerprint == cx.fingerprint[..] => Ok(tx),
-        Some(_) => Err(Failure::HubKeyUnusable(
-            "a process with another directory key or other provider settings started, and \
-             this process serves no more directory answers. Stop it"
-                .to_owned(),
-        )),
-        None => Err(Failure::HubKeyUnusable(
-            "the directory configuration was never activated".to_owned(),
-        )),
-    }
+    check_fingerprint(&mut tx, cx.fingerprint).await?;
+    Ok(tx)
+}
+
+/// Checks in a transaction of its own that this process's configuration
+/// is the active one, for an answer that reads nothing else from the
+/// database.
+pub(crate) async fn check_active(cx: &Context<'_>) -> Result<(), Failure> {
+    let tx = begin(cx).await?;
+    tx.commit().await?;
+    Ok(())
 }
 
 /// Stores `now`, the latest reading a transaction took, commits, and
@@ -604,16 +662,25 @@ enum Attempt {
     Done(Option<Served<Vec<Standing>>>),
     /// An answer must be signed, and the lookup holds no permit.
     NeedPermit,
-    /// The transaction committed this many new answers, and the lookup
-    /// must go on.
-    Progress(usize),
+    /// The transaction committed what it signed, and the lookup must go
+    /// on.
+    Progress,
     /// The account's keys changed while the transaction locked them.
     Changed,
+    /// An answer must be signed, and the lookup has no signatures left.
+    OverBudget,
 }
 
 /// The key standing answers of `keys`, in ascending order of key id, by
 /// the steps of the module docs. A key the identity module has no record
 /// of gets no answer. `None` for an account that does not exist.
+///
+/// Every signature counts against [`Limits::max_signed`], also one that
+/// a later check discards, and no transaction signs more than is left.
+/// Once nothing is left, one more transaction may serve stored answers,
+/// and answers 503 `busy` if one must be signed. The lookup holds a
+/// signing permit only from a transaction that must sign until it
+/// commits, and queues for it again behind other lookups before the next.
 pub(crate) async fn key_standings(
     cx: &Context<'_>,
     keys: Keys<'_>,
@@ -621,27 +688,35 @@ pub(crate) async fn key_standings(
     let mut permit = None;
     let mut signed = 0;
     for _ in 0..MAX_ATTEMPTS {
-        match standings_attempt(cx, keys, permit.is_some()).await? {
+        let budget = cx.limits.max_signed.saturating_sub(signed);
+        let (attempt, count) = standings_attempt(cx, keys, permit.is_some(), budget).await?;
+        signed += count;
+        match attempt {
             Attempt::Done(served) => return Ok(served),
             Attempt::NeedPermit => permit = Some(cx.permit().await?),
-            Attempt::Progress(count) => {
-                signed += count;
-                if signed >= MAX_SIGNED_PER_REQUEST {
-                    return Err(Failure::Busy);
+            Attempt::Progress => {
+                // Back in the queue, behind the lookups that wait.
+                permit = None;
+                hook!(cx.env, StandingsCommitted);
+                if signed < cx.limits.max_signed {
+                    permit = Some(cx.permit().await?);
                 }
             }
             Attempt::Changed => {}
+            Attempt::OverBudget => return Err(Failure::Busy),
         }
     }
     Err(Failure::Busy)
 }
 
-/// One transaction of a key standing lookup.
+/// One transaction of a key standing lookup, which signs at most `budget`
+/// answers. Returns how it ended and how many signatures it made.
 async fn standings_attempt(
     cx: &Context<'_>,
     keys: Keys<'_>,
     may_sign: bool,
-) -> Result<Attempt, Failure> {
+    budget: usize,
+) -> Result<(Attempt, usize), Failure> {
     let mut tx = begin(cx).await?;
     let ids = match keys {
         Keys::Listed(ids) => {
@@ -652,7 +727,7 @@ async fn standings_attempt(
         }
         Keys::Account(account) => match cx.records.account_device_keys(&mut tx, account).await? {
             Some(ids) => ids,
-            None => return Ok(Attempt::Done(None)),
+            None => return Ok((Attempt::Done(None), 0)),
         },
     };
     // Step 2: the shared locks, in ascending order of key id.
@@ -669,7 +744,7 @@ async fn standings_attempt(
         let again = cx.records.account_device_keys(&mut tx, account).await?;
         if again.as_ref() != Some(&ids) {
             tx.rollback().await?;
-            return Ok(Attempt::Changed);
+            return Ok((Attempt::Changed, 0));
         }
     }
     hook!(cx.env, StandingsLocked);
@@ -677,11 +752,12 @@ async fn standings_attempt(
         // Nothing to answer, and nothing to sign: no signing check.
         let now = cx.clock.hub_clock(&mut tx).await?;
         tx.commit().await?;
-        return Ok(Attempt::Done(Some(Served {
+        let served = Served {
             answers: Vec::new(),
             now,
             cache_seconds: 0,
-        })));
+        };
+        return Ok((Attempt::Done(Some(served)), 0));
     }
     let signer = cx.signer.key_id();
     let present: Vec<KeyId> = recorded.keys().copied().collect();
@@ -703,12 +779,17 @@ async fn standings_attempt(
 
     let mut signed: Vec<(KeyId, Answer)> = Vec::new();
     if !stale.is_empty() {
+        if budget == 0 {
+            tx.rollback().await?;
+            return Ok((Attempt::OverBudget, 0));
+        }
         if !may_sign {
             tx.rollback().await?;
-            return Ok(Attempt::NeedPermit);
+            return Ok((Attempt::NeedPermit, 0));
         }
         // Step 4: the signing locks of a chunk, then look again.
-        let locked: BTreeSet<KeyId> = stale.into_iter().take(SIGN_CHUNK).collect();
+        let chunk = cx.limits.sign_chunk.min(budget);
+        let locked: BTreeSet<KeyId> = stale.into_iter().take(chunk).collect();
         let locks = locked.iter().map(|id| lock_key(id.as_bytes())).collect();
         lock_signing(&mut tx, STANDING_LOCK_CLASS, locks).await?;
         stored = stored_standings(&mut tx, &present).await?;
@@ -750,7 +831,8 @@ async fn standings_attempt(
         // Nothing is stored but the clock.
         return Err(refuse_at(tx, cx, at).await);
     }
-    // Step 6, for the answers that still hold at the final reading.
+    // Step 6, for the answers that still hold at the final reading. Every
+    // signature counts, also one discarded here.
     let count = signed.len();
     for (id, answer) in signed {
         let (_, expected) = &recorded[&id];
@@ -770,7 +852,7 @@ async fn standings_attempt(
     // Every answer of the lookup at the final reading.
     if !stale_at(&stored, at).is_empty() {
         tx.commit().await?;
-        return Ok(Attempt::Progress(count));
+        return Ok((Attempt::Progress, count));
     }
     tx.commit().await?;
     let mut answers = Vec::with_capacity(recorded.len());
@@ -787,11 +869,12 @@ async fn standings_attempt(
         });
     }
     let cache_seconds = cx.cache_seconds(answers.iter().map(|s| &s.answer), at);
-    Ok(Attempt::Done(Some(Served {
+    let served = Served {
         answers,
         now: at,
         cache_seconds,
-    })))
+    };
+    Ok((Attempt::Done(Some(served)), count))
 }
 
 /// The stored hub clock, read and stored in a transaction of its own, for
@@ -927,6 +1010,7 @@ pub(crate) async fn root_key_statement(
         if cx.check_signing(at).is_err() {
             return Err(refuse_at(tx, cx, at).await);
         }
+        let signed_now = signed.is_some();
         if let Some(answer) = signed {
             let fresh = Some((signer, recorded.recorded_at, root_hash.to_vec(), answer));
             if reusable(&fresh, at) {
@@ -957,6 +1041,11 @@ pub(crate) async fn root_key_statement(
             }
         }
         tx.commit().await?;
+        // A signing transaction gives its permit back: the next one queues
+        // for it again.
+        if signed_now {
+            permit = None;
+        }
         if reusable(&stored, at) {
             let (_, _, _, answer) =
                 stored.ok_or(Failure::Internal("no root key statement to serve"))?;
@@ -1030,6 +1119,7 @@ pub(crate) async fn provider_entry(
         if cx.check_signing(at).is_err() {
             return Err(refuse_at(tx, cx, at).await);
         }
+        let signed_now = signed.is_some();
         if let Some(answer) = signed {
             let fresh = Some((signer, setting.digest().to_vec(), answer));
             if reusable(&fresh, at) {
@@ -1056,6 +1146,9 @@ pub(crate) async fn provider_entry(
             }
         }
         tx.commit().await?;
+        if signed_now {
+            permit = None;
+        }
         if reusable(&stored, at) {
             let (_, _, answer) = stored.ok_or(Failure::Internal("no provider entry to serve"))?;
             let cache_seconds = cx.cache_seconds([&answer], at);
@@ -1071,44 +1164,61 @@ pub(crate) async fn provider_entry(
 
 // The configuration and the certificates.
 
-/// The hub key certificates the hub accepted at earlier starts, in the
-/// order it first accepted them.
-///
-/// # Errors
-///
-/// If the database fails.
-pub(crate) async fn stored_certificates(pool: &PgPool) -> Result<Vec<Vec<u8>>, sqlx::Error> {
+/// Begins the transaction that activates a configuration at start, and
+/// takes the configuration row exclusively. It waits for every
+/// transaction that holds the row shared, and every other activation
+/// waits for it. See the module docs.
+pub(crate) async fn begin_activation(
+    pool: &PgPool,
+) -> Result<Transaction<'static, Postgres>, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "INSERT INTO directory.configuration (singleton, fingerprint, activated_at)
+         VALUES (true, $1, 0) ON CONFLICT (singleton) DO NOTHING",
+    )
+    .bind(&NEVER_ACTIVATED[..])
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("SELECT 1 FROM directory.configuration WHERE singleton FOR UPDATE")
+        .execute(&mut *tx)
+        .await?;
+    Ok(tx)
+}
+
+/// The hub key certificates committed to the database, in the order the
+/// hub first accepted them. Read in the activation transaction, after it
+/// took the configuration row, so no other activation commits one before
+/// this one commits.
+pub(crate) async fn stored_certificates(
+    conn: &mut PgConnection,
+) -> Result<Vec<Vec<u8>>, sqlx::Error> {
     sqlx::query_scalar("SELECT certificate FROM directory.hub_key_certificates ORDER BY seq")
-        .fetch_all(pool)
+        .fetch_all(&mut *conn)
         .await
 }
 
 /// Makes `fingerprint` the configuration that serves, stores every
 /// certificate of `certificates` the database does not hold yet, and
-/// deletes the stored entries of providers not in `providers`. See the
-/// module docs.
-pub(crate) async fn activate(
-    pool: &PgPool,
+/// deletes the stored entries of providers not in `providers`, in the
+/// activation transaction. See the module docs.
+pub(crate) async fn write_activation(
+    conn: &mut PgConnection,
     fingerprint: &[u8; 32],
     certificates: &[&[u8]],
     providers: &[ProviderId],
     now: UnixTime,
 ) -> Result<(), sqlx::Error> {
-    let mut tx = pool.begin().await?;
-    sqlx::query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
-        .execute(&mut *tx)
-        .await?;
     let at = i64::try_from(now.as_secs()).unwrap_or(i64::MAX);
     sqlx::query(
-        "INSERT INTO directory.configuration (singleton, fingerprint, activated_at)
-         VALUES (true, $1, $2)
-         ON CONFLICT (singleton) DO UPDATE SET
-             fingerprint = EXCLUDED.fingerprint, activated_at = EXCLUDED.activated_at
-         WHERE directory.configuration.fingerprint <> EXCLUDED.fingerprint",
+        "UPDATE directory.configuration SET fingerprint = $1, activated_at = $2
+         WHERE singleton AND fingerprint <> $1",
     )
     .bind(&fingerprint[..])
     .bind(at)
-    .execute(&mut *tx)
+    .execute(&mut *conn)
     .await?;
     for certificate in certificates {
         sqlx::query(
@@ -1118,15 +1228,15 @@ pub(crate) async fn activate(
         .bind(&hash(certificate)[..])
         .bind(*certificate)
         .bind(at)
-        .execute(&mut *tx)
+        .execute(&mut *conn)
         .await?;
     }
     let kept: Vec<Vec<u8>> = providers.iter().map(|p| p.as_bytes().to_vec()).collect();
     sqlx::query("DELETE FROM directory.provider_entries WHERE NOT (provider = ANY($1))")
         .bind(&kept)
-        .execute(&mut *tx)
+        .execute(&mut *conn)
         .await?;
-    tx.commit().await
+    Ok(())
 }
 
 #[cfg(test)]

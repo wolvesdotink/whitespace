@@ -5,6 +5,7 @@
 #[path = "../../tests/common/mod.rs"]
 mod common;
 
+mod limits;
 mod races;
 
 use std::collections::HashMap;
@@ -102,11 +103,35 @@ impl Hooks for Gates {
 
 /// A site whose directory stops at the points armed in the returned gates.
 pub(crate) async fn gated_site(pool: PgPool) -> (Site, Arc<Gates>) {
-    gated_site_with(pool, common::hub_keys(common::DEFAULT_LIFETIME)).await
+    gated_site_with(pool, common::hub_certificates(common::DEFAULT_LIFETIME)).await
 }
 
-/// As [`gated_site`], with the hub keys `keys`.
-pub(crate) async fn gated_site_with(pool: PgPool, keys: crate::HubKeys) -> (Site, Arc<Gates>) {
+/// As [`gated_site`], with the work limits `limits`.
+pub(crate) async fn gated_site_with_limits(
+    pool: PgPool,
+    limits: crate::store::Limits,
+) -> (Site, Arc<Gates>) {
+    gated_site_configured(
+        pool,
+        common::hub_certificates(common::DEFAULT_LIFETIME),
+        limits,
+    )
+    .await
+}
+
+/// As [`gated_site`], with the certificate files `certificates`.
+pub(crate) async fn gated_site_with(
+    pool: PgPool,
+    certificates: Vec<crate::CertificateFile>,
+) -> (Site, Arc<Gates>) {
+    gated_site_configured(pool, certificates, crate::store::Limits::default()).await
+}
+
+async fn gated_site_configured(
+    pool: PgPool,
+    certificates: Vec<crate::CertificateFile>,
+    limits: crate::store::Limits,
+) -> (Site, Arc<Gates>) {
     let place = tokio::time::timeout(WAIT_LIMIT * 10, GATED_TESTS.acquire())
         .await
         .unwrap_or_else(|_| panic!("no place for a test with gates"))
@@ -116,8 +141,8 @@ pub(crate) async fn gated_site_with(pool: PgPool, keys: crate::HubKeys) -> (Site
         counts: Mutex::new(HashMap::new()),
         _place: place,
     });
-    let site = Site::build(pool, keys, Vec::new(), |directory| {
-        directory.with_hooks(gates.clone())
+    let site = Site::build(pool, certificates, Vec::new(), |directory| {
+        directory.with_hooks(gates.clone()).with_limits(limits)
     })
     .await;
     (site, gates)

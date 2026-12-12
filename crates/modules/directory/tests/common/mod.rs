@@ -39,7 +39,8 @@ use ws_core::{
 };
 use ws_crypto::{SignatureAlgorithm, SigningKey, VerifyingKey};
 use ws_directory::{
-    CertificateFile, Directory, DirectoryKey, HubKeys, ProviderSetting, SignedDirectory,
+    CertificateFile, Directory, DirectoryKey, ProviderSetting, SignedDirectory, StartError,
+    StartSettings,
 };
 use ws_protocol::directory::{
     DirectoryState, HubKeyCertificate, HubKeyRole, HubKeyState, HubKeyring, RootKeyPins,
@@ -110,10 +111,10 @@ pub fn certificate(
     }
 }
 
-/// The hub's keys: the directory key certified from [`START`] for
+/// The hub's certificates: the directory key certified from [`START`] for
 /// `lifetime` seconds, and the media key for 30 days.
-pub fn hub_keys(lifetime: u64) -> HubKeys {
-    let files = [
+pub fn hub_certificates(lifetime: u64) -> Vec<CertificateFile> {
+    vec![
         certificate(
             &DIRECTORY_SEED,
             HubKeyRole::Directory,
@@ -128,15 +129,7 @@ pub fn hub_keys(lifetime: u64) -> HubKeys {
             START + DEFAULT_LIFETIME,
             HubKeyState::Active,
         ),
-    ];
-    let directory = working(&DIRECTORY_SEED);
-    HubKeys::load(
-        hub_root().verifying_key(),
-        &files,
-        &[(HubKeyRole::Directory, directory.verifying_key())],
-        t(START),
-    )
-    .unwrap_or_else(|err| panic!("{err}"))
+    ]
 }
 
 /// An account of the stand-in: its id and root key.
@@ -414,7 +407,7 @@ pub struct Site {
 
 impl Site {
     pub async fn start(pool: PgPool) -> Self {
-        Self::build(pool, hub_keys(DEFAULT_LIFETIME), Vec::new(), |d| d).await
+        Self::build(pool, hub_certificates(DEFAULT_LIFETIME), Vec::new(), |d| d).await
     }
 
     /// A site whose directory `configure` may change first, for example
@@ -423,13 +416,21 @@ impl Site {
         pool: PgPool,
         configure: impl FnOnce(SignedDirectory) -> SignedDirectory,
     ) -> Self {
-        Self::build(pool, hub_keys(DEFAULT_LIFETIME), Vec::new(), configure).await
+        Self::build(
+            pool,
+            hub_certificates(DEFAULT_LIFETIME),
+            Vec::new(),
+            configure,
+        )
+        .await
     }
 
-    /// A site with `keys` and `providers`.
+    /// A site whose directory starts with the certificate files
+    /// `certificates`, the test directory key as its only working key, and
+    /// `providers`.
     pub async fn build(
         pool: PgPool,
-        keys: HubKeys,
+        certificates: Vec<CertificateFile>,
         providers: Vec<ProviderSetting>,
         configure: impl FnOnce(SignedDirectory) -> SignedDirectory,
     ) -> Self {
@@ -457,14 +458,10 @@ impl Site {
                 .await
                 .unwrap_or_else(|err| panic!("{err}"));
         }
-        let signer = DirectoryKey::from_seed(&DIRECTORY_SEED);
-        let directory = configure(
-            SignedDirectory::new(keys, signer, providers).unwrap_or_else(|err| panic!("{err}")),
-        );
-        directory
-            .activate(&pool, t(START))
+        let (directory, _) = Self::start_directory(&pool, certificates, providers)
             .await
             .unwrap_or_else(|err| panic!("{err}"));
+        let directory = configure(directory);
         let state = AppState::new(pool.clone())
             .with_key_directory(TestIdentity)
             .with_key_records(TestIdentity)
@@ -476,6 +473,25 @@ impl Site {
             state,
             openapi,
         }
+    }
+
+    /// Starts a directory as the binary does, with the stand-in's clock:
+    /// the certificate files `certificates`, the test directory key as its
+    /// only working key, and `providers`.
+    pub async fn start_directory(
+        pool: &PgPool,
+        certificates: Vec<CertificateFile>,
+        providers: Vec<ProviderSetting>,
+    ) -> Result<(SignedDirectory, UnixTime), StartError> {
+        let signer = DirectoryKey::from_seed(&DIRECTORY_SEED);
+        let settings = StartSettings {
+            root_key: hub_root().verifying_key().clone(),
+            certificates,
+            working: vec![(HubKeyRole::Directory, signer.verifying_key().clone())],
+            directory_key: signer,
+            providers,
+        };
+        SignedDirectory::start(pool, &TestIdentity, settings).await
     }
 
     // The stand-in.

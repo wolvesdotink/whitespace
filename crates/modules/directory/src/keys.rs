@@ -256,29 +256,65 @@ impl fmt::Display for KeyError {
 impl std::error::Error for KeyError {}
 
 /// Opens `path` for reading if it is a regular file, after following
-/// symbolic links, and returns it with its length. Anything else, such as
-/// a FIFO that would block the start, is refused before it is opened.
+/// symbolic links. Anything else, such as a FIFO that would block the
+/// start, is refused.
+///
+/// It checks the path's metadata first, so it opens no device or FIFO
+/// that is there from the start. A path replaced after that check is
+/// opened without blocking, see [`open_validated`], and the opened
+/// descriptor decides.
 fn open_regular(path: &Path) -> Result<std::fs::File, KeyError> {
     let read_error = |err: std::io::Error| KeyError::Read {
         path: path.display().to_string(),
         reason: err.to_string(),
     };
-    let not_regular = || KeyError::Read {
-        path: path.display().to_string(),
-        reason: "is not a regular file".to_owned(),
-    };
     if !std::fs::metadata(path).map_err(read_error)?.is_file() {
-        return Err(not_regular());
+        return Err(KeyError::Read {
+            path: path.display().to_string(),
+            reason: "is not a regular file".to_owned(),
+        });
     }
-    let file = std::fs::File::open(path).map_err(read_error)?;
+    open_validated(path)
+}
+
+/// Opens `path` for reading without blocking and returns it only if the
+/// opened descriptor is a regular file. On Unix the open uses `O_NONBLOCK`,
+/// so a FIFO without a writer does not block it, and `O_NOCTTY`, so a
+/// terminal never becomes the process's controlling terminal.
+fn open_validated(path: &Path) -> Result<std::fs::File, KeyError> {
+    let read_error = |err: std::io::Error| KeyError::Read {
+        path: path.display().to_string(),
+        reason: err.to_string(),
+    };
+    let file = open_nonblocking(path).map_err(read_error)?;
     if !file.metadata().map_err(read_error)?.is_file() {
-        return Err(not_regular());
+        return Err(KeyError::Read {
+            path: path.display().to_string(),
+            reason: "is not a regular file".to_owned(),
+        });
     }
     Ok(file)
 }
 
-/// Reads the regular file `path` if it holds at most `max` bytes, without
-/// reading more than `max` plus one bytes.
+#[cfg(unix)]
+fn open_nonblocking(path: &Path) -> std::io::Result<std::fs::File> {
+    use rustix::fs::{Mode, OFlags};
+    let fd = rustix::fs::open(
+        path,
+        OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?;
+    Ok(std::fs::File::from(fd))
+}
+
+#[cfg(not(unix))]
+fn open_nonblocking(path: &Path) -> std::io::Result<std::fs::File> {
+    std::fs::File::open(path)
+}
+
+/// Reads the regular file `path` if it holds at most `max` bytes. It
+/// accepts a symbolic link to a regular file, verifies the opened
+/// descriptor, and reads at most `max` plus one bytes.
 ///
 /// # Errors
 ///
@@ -325,16 +361,20 @@ pub fn read_root_key(path: &Path) -> Result<VerifyingKey, KeyError> {
         })
 }
 
-/// Reads hub key certificates from `path`. Use one regular certificate file or a directory of regular certificate files. The loader skips hidden entries and subdirectories and rejects other non-hidden entries.
+/// Reads hub key certificates from `path`: one regular certificate file,
+/// or a directory of them.
 ///
-/// In detail: symbolic links are followed, so a link to a regular file is
-/// read as that file and a link to a directory is skipped as a
-/// subdirectory. A hidden entry is one whose name starts with `.`. Any
-/// other entry, such as a FIFO, a socket, a device or a link that leads
-/// nowhere, stops the start with [`KeyError::Read`] that names it, so no
-/// certificate, a retirement or a revocation least of all, is ever left
+/// The loader accepts symbolic links to regular files and skips hidden
+/// entries and subdirectories when reading a certificate directory. It
+/// verifies the opened descriptor and reads at most the configured size
+/// limit plus one byte.
+///
+/// In detail: a link to a directory is skipped as a subdirectory, and a
+/// hidden entry is one whose name starts with `.`. Any other entry, such
+/// as a FIFO, a socket, a device or a link that leads nowhere, stops the
+/// start with [`KeyError::Read`] that names it, so no certificate is left
 /// out unnoticed. Files are read in the order of their names, each with
-/// the envelope length limit as its bound. A file that is not a
+/// the envelope length limit as its size limit. A file that is not a
 /// certificate makes [`HubKeys::load`] refuse.
 ///
 /// # Errors
@@ -573,6 +613,12 @@ impl HubKeys {
             .filter(|(id, _)| wanted.contains(id))
             .map(|(_, bytes)| bytes.clone())
             .collect()
+    }
+
+    /// Every working key the hub holds, with its role, in ascending order
+    /// of key id.
+    pub fn working_keys(&self) -> impl Iterator<Item = (HubKeyRole, KeyId)> + '_ {
+        self.working.iter().map(|(id, working)| (working.role, *id))
     }
 
     /// Whether the hub holds a working key with key id `key_id` for
@@ -1163,6 +1209,38 @@ mod tests {
             err.as_deref().is_some_and(|e| e.contains("d.cert")),
             "{err:?}"
         );
+    }
+
+    /// A path that passed the metadata check and was then replaced with a
+    /// FIFO: the open returns at once, without a writer on the FIFO, and
+    /// the opened descriptor is refused. The open runs on a thread of its
+    /// own, so a blocking open fails the test instead of hanging it.
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_behind_a_checked_path_is_opened_without_blocking_and_refused() {
+        let dir = Dir::new();
+        let fifo = dir.0.join("replaced.cert");
+        let made = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(made.success());
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let path = fifo.clone();
+        std::thread::spawn(move || {
+            let _ = sender.send(open_validated(&path).err().map(|e| e.to_string()));
+        });
+        let err = receiver
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .unwrap_or_else(|_| panic!("opening a FIFO blocked"));
+        assert!(
+            err.as_deref()
+                .is_some_and(|e| e.contains("is not a regular file")),
+            "{err:?}"
+        );
+        // A regular file passes the same open.
+        let file = dir.write("regular.cert", b"bytes");
+        assert!(open_validated(&file).is_ok());
     }
 
     #[test]

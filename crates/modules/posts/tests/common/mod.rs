@@ -328,6 +328,10 @@ impl HubDirectory for TestHubDirectory {
             })
         })
     }
+
+    fn check_configuration<'a>(&'a self, _conn: &'a mut PgConnection) -> LookupFuture<'a, ()> {
+        Box::pin(async { Ok(()) })
+    }
 }
 
 /// The stand-in follow graph.

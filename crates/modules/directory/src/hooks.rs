@@ -48,6 +48,9 @@ mod points {
         /// A key standing lookup stored the answers it signed and is about
         /// to commit. It holds every lock it took.
         StandingsStored,
+        /// A key standing lookup committed a chunk it signed, must go on,
+        /// and gave its signing permit back. It holds no lock and no permit.
+        StandingsCommitted,
     }
 
     /// Receives the points the code reaches.

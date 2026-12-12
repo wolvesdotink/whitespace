@@ -415,9 +415,7 @@ async fn directory_answers(
     if served.posts.is_empty() && extra.is_none() {
         return Ok(Some(DirectoryAnswers::default()));
     }
-    let hub: &dyn HubDirectory = state
-        .hub_directory()
-        .ok_or(Failure::Internal("the app has no key directory that signs"))?;
+    let hub = hub(state)?;
     let posts: Vec<Eligibility> = served
         .posts
         .iter()
@@ -474,6 +472,12 @@ fn directory(state: &AppState) -> Result<&dyn KeyDirectory, Failure> {
     state
         .key_directory()
         .ok_or(Failure::Internal("the app has no key directory"))
+}
+
+fn hub(state: &AppState) -> Result<&dyn HubDirectory, Failure> {
+    state
+        .hub_directory()
+        .ok_or(Failure::Internal("the app has no key directory that signs"))
 }
 
 fn graph(state: &AppState) -> Result<&dyn FollowGraph, Failure> {
@@ -619,6 +623,7 @@ async fn put_post(
     let outcome = store::publish(
         state.pool(),
         directory(&state)?,
+        hub(&state)?,
         media_key(&state)?,
         &signed.caller(),
         &signed.signed_parts(),

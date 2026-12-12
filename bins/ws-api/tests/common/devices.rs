@@ -88,7 +88,8 @@ impl Setup {
         // hub clock before it serves.
         let audience = Audience::of(super::hub::root().verifying_key());
         let settings = super::hub::settings(super::hub::certificates(now().as_secs()));
-        let (media_key, directory) = ws_api::load_hub_keys(&pool, settings)
+        let clock = ws_identity::IdentityDirectory::new();
+        let (media_key, directory) = ws_api::load_hub_keys(&pool, &clock, settings)
             .await
             .unwrap_or_else(|err| panic!("{err}"));
         let state = ws_api::state(pool, audience, media_key.clone(), directory);
@@ -104,9 +105,7 @@ impl Setup {
     }
 
     /// A hub whose system time is `clock`, as `ws-api` starts it, with
-    /// `settings`. The stored hub clock is moved to the clock's time first,
-    /// so the start check reads it: the test clock is ahead of the real
-    /// time.
+    /// `settings`. The start reads the hub clock through `clock` too.
     pub async fn start_manual(
         pool: PgPool,
         clock: Arc<ManualClock>,
@@ -129,12 +128,9 @@ impl Setup {
     ) -> Result<Self, ws_api::RunError> {
         let registry = manual_registry(&clock);
         registry.migrate(&pool).await?;
-        sqlx::query("UPDATE identity.clock SET value = GREATEST(value, $1)")
-            .bind(i64::try_from(clock.now().as_secs()).unwrap_or(i64::MAX))
-            .execute(&pool)
-            .await?;
         let audience = Audience::of(super::hub::root().verifying_key());
-        let (media_key, directory) = ws_api::load_hub_keys(&pool, settings).await?;
+        let start_clock = ws_identity::IdentityDirectory::with_clock(clock.clone());
+        let (media_key, directory) = ws_api::load_hub_keys(&pool, &start_clock, settings).await?;
         let state = ws_core::AppState::new(pool)
             .with_request_verifier(ws_identity::IdentityVerifier::with_clock(
                 audience,

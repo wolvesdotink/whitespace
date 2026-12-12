@@ -36,15 +36,15 @@ pub enum LookupError {
     /// The other module's records are inconsistent.
     #[error("{0}")]
     Internal(&'static str),
-    /// The hub holds no working key it may sign with now, for example
-    /// because the certificate of its directory key ran out. The operator
-    /// has to install a new certificate. The detail says which key and why.
-    /// A route answers it with 503 and the code [`HUB_KEY_UNUSABLE`].
+    /// The process cannot serve with its current hub key configuration or
+    /// key: a working key's certificates do not let it sign now, a hub key
+    /// has no certificate a verifier accepts, or another process activated
+    /// a different configuration. The detail says why, for the log. A route
+    /// answers it with 503 and the code [`HUB_KEY_UNUSABLE`].
     #[error("hub key unusable: {0}")]
     HubKeyUnusable(String),
-    /// The other module did part of the work and stored it, and the rest
-    /// needs another request. A route answers it with 503 and
-    /// `Retry-After`.
+    /// The hub could not finish this lookup within its work limit. Ask
+    /// again. A route answers it with 503 and `Retry-After`.
     #[error("busy: ask again")]
     Busy,
 }
@@ -287,15 +287,30 @@ pub trait HubDirectory: Any + Send + Sync + 'static {
     ///
     /// # Errors
     ///
-    /// [`LookupError::HubKeyUnusable`] when the hub may not sign with its
-    /// directory key now, or a hub key of `hub_keys` has no certificate
-    /// under which a verifier uses it now, so that what it signed would
-    /// not verify. [`LookupError::Busy`] when the directory stored part of
-    /// the answers and the rest needs another request.
+    /// [`LookupError::HubKeyUnusable`] when the directory cannot serve with
+    /// its current configuration or key, or a hub key of `hub_keys` has no
+    /// certificate under which a verifier uses it now, so that what it
+    /// signed would not verify. [`LookupError::Busy`] when the lookup
+    /// reached the directory's work limit.
     fn answers<'a>(
         &'a self,
         state: &'a AppState,
         device_keys: &'a [KeyId],
         hub_keys: &'a [KeyId],
     ) -> LookupFuture<'a, SignedAnswers>;
+
+    /// Checks, in the caller's transaction on `conn`, that this process's
+    /// hub key configuration is the active one: its working keys, the
+    /// certificates it holds, the hub root key and the providers it answers
+    /// for. Takes the configuration row shared until the caller's
+    /// transaction ends, so no other process activates a different
+    /// configuration before the caller commits. Take it before any device
+    /// key lock. A module that signs with a hub key, as the posts module
+    /// does with the media key, calls it in the transaction that signs.
+    ///
+    /// # Errors
+    ///
+    /// [`LookupError::HubKeyUnusable`] when another configuration is
+    /// active, or none was activated.
+    fn check_configuration<'a>(&'a self, conn: &'a mut PgConnection) -> LookupFuture<'a, ()>;
 }

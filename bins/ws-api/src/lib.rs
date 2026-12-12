@@ -78,7 +78,8 @@ use utoipa_axum::routes;
 use ws_core::{AppState, KeyDirectory, ModuleRegistry, Problem, SIGNATURE_SECURITY_SCHEME};
 use ws_crypto::VerifyingKey;
 use ws_directory::{
-    CertificateFile, DirectoryKey, HubKeys, KeyError, ProviderSetting, SignedDirectory,
+    CertificateFile, DirectoryKey, KeyError, ProviderSetting, SignedDirectory, StartError,
+    StartSettings,
 };
 use ws_identity::{IdentityDirectory, IdentityVerifier};
 use ws_posts::HubMediaKey;
@@ -244,63 +245,62 @@ pub struct HubKeySettings {
     pub providers: Vec<ProviderSetting>,
 }
 
-/// Checks the hub's keys at the current hub clock, read from `pool` through
-/// the identity module, see [`HubKeys::load`]. The certificates are the
-/// configured ones together with every certificate the hub accepted at an
-/// earlier start, see [`ws_directory::stored_certificates`], so removing a
-/// retirement or revocation from the files does not undo it. Then it
-/// activates the directory's configuration, see
-/// [`SignedDirectory::activate`]. Returns the media key with its signing
-/// window and the signing directory.
+/// Checks the hub's keys and activates this process's hub key
+/// configuration, see [`SignedDirectory::start`]: in one transaction it
+/// reads the certificates already committed to the database, adds the
+/// configured files, checks the keys at a reading of the hub clock from
+/// `clock` and stores every reading it acts on, also when it refuses.
+/// Returns the media key with its signing window and the signing
+/// directory.
 ///
 /// Logs a warning for each working key whose window ends within
 /// [`ws_directory::RENEWAL_MARGIN_SECS`].
 ///
 /// # Errors
 ///
-/// [`RunError::Database`] if the clock cannot be read, and
-/// [`RunError::Keys`] with the first problem of the keys.
+/// [`RunError::Database`] if the database fails, [`RunError::Clock`] if
+/// the clock cannot be read, and [`RunError::Keys`] with the first problem
+/// of the keys.
 pub async fn load_hub_keys(
     pool: &PgPool,
+    clock: &dyn KeyDirectory,
     settings: HubKeySettings,
 ) -> Result<(HubMediaKey, SignedDirectory), RunError> {
-    let mut conn = pool.acquire().await?;
-    let now = IdentityDirectory::new()
-        .peek_hub_clock(&mut conn)
-        .await
-        .map_err(|err| match err {
-            ws_core::LookupError::Database(err) => RunError::Database(err),
-            other => RunError::Clock(other.to_string()),
-        })?;
-    drop(conn);
     let HubKeySettings {
         root_key,
-        certificates: configured,
+        certificates,
         media_key,
         directory_key,
         grant_key,
         providers,
     } = settings;
     let mut working = vec![
-        (HubKeyRole::Media, media_key.verifying_key()),
-        (HubKeyRole::Directory, directory_key.verifying_key()),
+        (HubKeyRole::Media, media_key.verifying_key().clone()),
+        (HubKeyRole::Directory, directory_key.verifying_key().clone()),
     ];
-    if let Some(grant) = &grant_key {
+    if let Some(grant) = grant_key {
         working.push((HubKeyRole::Grant, grant));
     }
-    // The certificates accepted at earlier starts come first, then each
-    // configured file the hub has not accepted yet.
-    let mut certificates = ws_directory::stored_certificates(pool).await?;
-    for file in configured {
-        if !certificates.iter().any(|stored| stored.bytes == file.bytes) {
-            certificates.push(file);
-        }
-    }
-    let keys = HubKeys::load(&root_key, &certificates, &working, now)?;
-    for warning in keys.renewal_warnings(now) {
+    let start = StartSettings {
+        root_key,
+        certificates,
+        working,
+        directory_key,
+        providers,
+    };
+    let (directory, now) =
+        SignedDirectory::start(pool, clock, start)
+            .await
+            .map_err(|err| match err {
+                StartError::Database(err) => RunError::Database(err),
+                StartError::Clock(err) => RunError::Clock(err.to_string()),
+                StartError::Keys(err) => RunError::Keys(err),
+            })?;
+    for warning in directory.keys().renewal_warnings(now) {
         warn!("{warning}");
     }
-    let window = keys
+    let window = directory
+        .keys()
         .window(&media_key.key_id())
         .ok_or(RunError::Keys(KeyError::Unusable {
             role: HubKeyRole::Media,
@@ -308,8 +308,6 @@ pub async fn load_hub_keys(
             why: ws_directory::Unusable::NotConfigured,
         }))?;
     let media_key = media_key.with_signing_window(window.from, window.until);
-    let directory = SignedDirectory::new(keys, directory_key, providers)?;
-    directory.activate(pool, now).await?;
     info!(media_key_until = window.until.as_secs(), "hub keys checked");
     Ok((media_key, directory))
 }
@@ -457,13 +455,14 @@ pub async fn run(config: Config) -> Result<(), RunError> {
         grant_key: config.grant_key,
         providers: config.providers,
     };
-    let (media_key, directory) = match load_hub_keys(&pool, settings).await {
-        Ok(checked) => checked,
-        Err(err) => {
-            close_pool(&pool).await;
-            return Err(err);
-        }
-    };
+    let (media_key, directory) =
+        match load_hub_keys(&pool, &IdentityDirectory::new(), settings).await {
+            Ok(checked) => checked,
+            Err(err) => {
+                close_pool(&pool).await;
+                return Err(err);
+            }
+        };
 
     let listener = TcpListener::bind(config.addr).await?;
     info!(addr = %listener.local_addr()?, "listening");

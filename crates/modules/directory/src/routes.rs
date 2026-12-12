@@ -19,7 +19,7 @@ use utoipa_axum::routes;
 use ws_core::{AppState, Problem};
 
 use crate::error::{Code, Failure};
-use crate::service::SignedDirectory;
+use crate::service::{Class, SignedDirectory};
 use crate::store::{self, Keys};
 use crate::text;
 
@@ -156,11 +156,23 @@ fn cached(seconds: u64) -> HeaderValue {
             body = Problem,
             content_type = "application/problem+json",
         ),
+        (
+            status = 503,
+            description = "`hub_key_unusable`: the process cannot serve with its current \
+                           directory configuration or key. `busy`: the lookup reached its work \
+                           limit. Retry after the number of seconds in `Retry-After`. A database \
+                           failure can also return 503.",
+            body = Problem,
+            content_type = "application/problem+json",
+            headers(("Retry-After" = u32, description = "Seconds to wait before asking again. Sent with `busy` only.")),
+        ),
     ),
 )]
 async fn hub_keys(State(state): State<AppState>, query: RawQuery) -> Result<Response, Failure> {
     no_query(&query)?;
     let directory = SignedDirectory::of(&state)?;
+    let _admitted = directory.admit()?;
+    store::check_active(&directory.context(&state, Class::Route)?).await?;
     let view = HubKeysView {
         certificates: directory.keys().certificates().map(text::base64).collect(),
     };
@@ -210,14 +222,23 @@ async fn hub_keys(State(state): State<AppState>, query: RawQuery) -> Result<Resp
             content_type = "application/problem+json",
         ),
         (
-            status = 503,
-            description = "`hub_key_unusable`: the hub may not sign with its directory key now, \
-                           or a process with other directory settings took over. Or `busy`, \
-                           with `Retry-After`: the hub signed part of the answers and stored \
-                           them, and another request gets the rest. Or the database did not \
-                           answer.",
+            status = 500,
+            description = "Internal error. The hub also answers 500 when a recorded device \
+                           certificate, revocation or sign-out of a key does not verify at the \
+                           time the hub recorded it: it signs no key standing for that key and \
+                           logs the evidence failure.",
             body = Problem,
             content_type = "application/problem+json",
+        ),
+        (
+            status = 503,
+            description = "`hub_key_unusable`: the process cannot serve with its current \
+                           directory configuration or key. `busy`: the lookup reached its work \
+                           limit. Retry after the number of seconds in `Retry-After`. A database \
+                           failure can also return 503.",
+            body = Problem,
+            content_type = "application/problem+json",
+            headers(("Retry-After" = u32, description = "Seconds to wait before asking again. Sent with `busy` only.")),
         ),
     ),
 )]
@@ -231,9 +252,13 @@ async fn key_standing(
         .ok_or_else(|| malformed("A key id is 64 lowercase hex digits."))?;
     no_query(&query)?;
     let directory = SignedDirectory::of(&state)?;
-    let served = store::key_standings(&directory.context(&state)?, Keys::Listed(&[key_id]))
-        .await?
-        .ok_or(Failure::Internal("a key list without an answer"))?;
+    let _admitted = directory.admit()?;
+    let served = store::key_standings(
+        &directory.context(&state, Class::Route)?,
+        Keys::Listed(&[key_id]),
+    )
+    .await?
+    .ok_or(Failure::Internal("a key list without an answer"))?;
     let Some(standing) = served.answers.first() else {
         return Err(Failure::refuse(
             Code::UnknownKey,
@@ -283,14 +308,23 @@ async fn key_standing(
             content_type = "application/problem+json",
         ),
         (
-            status = 503,
-            description = "`hub_key_unusable`: the hub may not sign with its directory key now, \
-                           or a process with other directory settings took over. Or `busy`, \
-                           with `Retry-After`: the hub signed part of the answers and stored \
-                           them, and another request gets the rest. Or the database did not \
-                           answer.",
+            status = 500,
+            description = "Internal error. The hub also answers 500 when a recorded device \
+                           certificate, revocation or sign-out of a key does not verify at the \
+                           time the hub recorded it: it signs no key standing for that key and \
+                           logs the evidence failure.",
             body = Problem,
             content_type = "application/problem+json",
+        ),
+        (
+            status = 503,
+            description = "`hub_key_unusable`: the process cannot serve with its current \
+                           directory configuration or key. `busy`: the lookup reached its work \
+                           limit. Retry after the number of seconds in `Retry-After`. A database \
+                           failure can also return 503.",
+            body = Problem,
+            content_type = "application/problem+json",
+            headers(("Retry-After" = u32, description = "Seconds to wait before asking again. Sent with `busy` only.")),
         ),
     ),
 )]
@@ -304,9 +338,13 @@ async fn account_key_standings(
         .ok_or_else(|| malformed("An account id is 32 lowercase hex digits."))?;
     no_query(&query)?;
     let directory = SignedDirectory::of(&state)?;
-    let served = store::key_standings(&directory.context(&state)?, Keys::Account(&account))
-        .await?
-        .ok_or_else(|| Failure::refuse(Code::UnknownAccount, "The account does not exist."))?;
+    let _admitted = directory.admit()?;
+    let served = store::key_standings(
+        &directory.context(&state, Class::Route)?,
+        Keys::Account(&account),
+    )
+    .await?
+    .ok_or_else(|| Failure::refuse(Code::UnknownAccount, "The account does not exist."))?;
     let cache = cached(served.cache_seconds);
     let view = KeyStandingsView {
         answers: served
@@ -352,13 +390,13 @@ async fn account_key_standings(
         ),
         (
             status = 503,
-            description = "`hub_key_unusable`: the hub may not sign with its directory key now, \
-                           or a process with other directory settings took over. Or `busy`, \
-                           with `Retry-After`: the hub signed part of the answers and stored \
-                           them, and another request gets the rest. Or the database did not \
-                           answer.",
+            description = "`hub_key_unusable`: the process cannot serve with its current \
+                           directory configuration or key. `busy`: the lookup reached its work \
+                           limit. Retry after the number of seconds in `Retry-After`. A database \
+                           failure can also return 503.",
             body = Problem,
             content_type = "application/problem+json",
+            headers(("Retry-After" = u32, description = "Seconds to wait before asking again. Sent with `busy` only.")),
         ),
     ),
 )]
@@ -372,7 +410,8 @@ async fn root_key(
         .ok_or_else(|| malformed("An account id is 32 lowercase hex digits."))?;
     no_query(&query)?;
     let directory = SignedDirectory::of(&state)?;
-    let served = store::root_key_statement(&directory.context(&state)?, &account)
+    let _admitted = directory.admit()?;
+    let served = store::root_key_statement(&directory.context(&state, Class::Route)?, &account)
         .await?
         .ok_or_else(|| Failure::refuse(Code::UnknownAccount, "The account does not exist."))?;
     let cache = cached(served.cache_seconds);
@@ -416,13 +455,13 @@ async fn root_key(
         ),
         (
             status = 503,
-            description = "`hub_key_unusable`: the hub may not sign with its directory key now, \
-                           or a process with other directory settings took over. Or `busy`, \
-                           with `Retry-After`: the hub signed part of the answers and stored \
-                           them, and another request gets the rest. Or the database did not \
-                           answer.",
+            description = "`hub_key_unusable`: the process cannot serve with its current \
+                           directory configuration or key. `busy`: the lookup reached its work \
+                           limit. Retry after the number of seconds in `Retry-After`. A database \
+                           failure can also return 503.",
             body = Problem,
             content_type = "application/problem+json",
+            headers(("Retry-After" = u32, description = "Seconds to wait before asking again. Sent with `busy` only.")),
         ),
     ),
 )]
@@ -436,13 +475,18 @@ async fn provider(
         .ok_or_else(|| malformed("A provider id is 64 lowercase hex digits."))?;
     no_query(&query)?;
     let directory = SignedDirectory::of(&state)?;
-    let setting = directory.provider(&provider_id).ok_or_else(|| {
-        Failure::refuse(
+    let _admitted = directory.admit()?;
+    let cx = directory.context(&state, Class::Route)?;
+    let Some(setting) = directory.provider(&provider_id) else {
+        // The provider settings are part of the configuration: a process
+        // whose configuration is not the active one says so instead.
+        store::check_active(&cx).await?;
+        return Err(Failure::refuse(
             Code::UnknownProvider,
             "The hub answers for no provider with this id.",
-        )
-    })?;
-    let served = store::provider_entry(&directory.context(&state)?, setting).await?;
+        ));
+    };
+    let served = store::provider_entry(&cx, setting).await?;
     let cache = cached(served.cache_seconds);
     let view = ProviderView {
         entry: text::base64(&served.answers.envelope),

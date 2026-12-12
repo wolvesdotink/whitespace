@@ -72,6 +72,10 @@ impl HubDirectory for InterjectingHub {
             self.inner.answers(state, device_keys, hub_keys).await
         })
     }
+
+    fn check_configuration<'a>(&'a self, conn: &'a mut PgConnection) -> LookupFuture<'a, ()> {
+        self.inner.check_configuration(conn)
+    }
 }
 
 /// The identity module's records, which run the interjection after the
@@ -116,8 +120,12 @@ fn ahead() -> u64 {
     now().as_secs() + 100_000
 }
 
-fn settings(at: u64) -> ws_api::HubKeySettings {
-    common::hub::settings(common::hub::certificates(at))
+/// The settings of a hub with the test keys and `certificates`. Two apps
+/// with the same certificate bytes share one hub key configuration and
+/// both serve: signatures are randomized, so each test makes its
+/// certificates once.
+fn settings(certificates: &[ws_directory::CertificateFile]) -> ws_api::HubKeySettings {
+    common::hub::settings(certificates.to_vec())
 }
 
 /// Two apps on one database and one clock: `plain`, and `gated`, whose
@@ -125,14 +133,15 @@ fn settings(at: u64) -> ws_api::HubKeySettings {
 async fn hubs(pool: PgPool, clock: &Arc<ManualClock>) -> (Setup, Setup, Interjection) {
     let at = ahead();
     clock.set(at);
-    let plain = Setup::start_manual(pool.clone(), clock.clone(), settings(at))
+    let certificates = common::hub::certificates(at);
+    let plain = Setup::start_manual(pool.clone(), clock.clone(), settings(&certificates))
         .await
         .unwrap_or_else(|err| panic!("{err}"));
     let interjection = Interjection::default();
     let gated = Setup::start_manual_with(
         pool,
         clock.clone(),
-        settings(at),
+        settings(&certificates),
         {
             let interjection = interjection.clone();
             move |inner| InterjectingHub {
@@ -296,14 +305,15 @@ async fn the_feed_reads_again_when_the_directory_withholds_a_post(pool: PgPool) 
 async fn an_account_list_sees_an_enrollment_and_a_revocation_made_during_it(pool: PgPool) {
     let at = ahead();
     let clock = Arc::new(ManualClock::new(at));
-    let plain = Setup::start_manual(pool.clone(), clock.clone(), settings(at))
+    let certificates = common::hub::certificates(at);
+    let plain = Setup::start_manual(pool.clone(), clock.clone(), settings(&certificates))
         .await
         .unwrap_or_else(|err| panic!("{err}"));
     let interjection = Interjection::default();
     let gated = Setup::start_manual_with(
         pool,
         clock.clone(),
-        settings(at),
+        settings(&certificates),
         |d| d,
         InterjectingRecords {
             inner: IdentityDirectory::with_clock(clock.clone()),

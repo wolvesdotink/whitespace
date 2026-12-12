@@ -13,5 +13,10 @@ ws-crypto.workspace = true
 ws-protocol.workspace = true
 zeroize.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+# Opens input files without blocking on a FIFO, and publishes outputs
+# relative to a directory it created.
+rustix.workspace = true
+
 [lints]
 workspace = true

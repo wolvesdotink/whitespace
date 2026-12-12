@@ -193,7 +193,8 @@
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{
-    Caller, DeviceKeyRecord, FollowGraph, KeyDirectory, SignedParts, publish as publish_event,
+    Caller, DeviceKeyRecord, FollowGraph, HubDirectory, KeyDirectory, SignedParts,
+    publish as publish_event,
 };
 use ws_crypto::ContentHash;
 use ws_protocol::post::{Publication, Receipts, SignedPost, SignedPublication};
@@ -390,9 +391,11 @@ async fn earlier(conn: &mut PgConnection, post_id: &ContentId) -> Result<Option<
 ///
 /// The caller compared the post id in the request with the envelope's
 /// content id and parsed the envelope before.
+#[allow(clippy::too_many_arguments)] // One per collaborator: pool, records, keys, request, post.
 pub(crate) async fn publish(
     pool: &PgPool,
     directory: &dyn KeyDirectory,
+    hub: &dyn HubDirectory,
     media_key: &HubMediaKey,
     caller: &Caller,
     request: &SignedParts<'_>,
@@ -403,6 +406,10 @@ pub(crate) async fn publish(
     let account = caller.account();
     let mut tx = begin(pool).await?;
     lock_post(&mut tx, &post_id).await?;
+    // The hub key configuration this process signs with must be the active
+    // one, until the commit: another process may have started with other
+    // keys or certificates, such as a revocation of this media key.
+    hub.check_configuration(&mut tx).await?;
     let earlier = earlier(&mut tx, &post_id).await?;
     let standing = directory
         .lock_device_key(&mut tx, &signed.signer_key_id())

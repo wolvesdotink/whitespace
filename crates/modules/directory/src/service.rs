@@ -1,13 +1,16 @@
-//! [`SignedDirectory`]: the directory's keys and settings, and the
-//! [`HubDirectory`] that other modules ask for signed answers.
+//! [`SignedDirectory`]: the directory's keys and settings, its start, and
+//! the [`HubDirectory`] that other modules ask for signed answers.
 
 use std::any::Any;
 use std::collections::BTreeMap;
 
-use sqlx::PgPool;
-use tokio::sync::Semaphore;
-use ws_core::{AnsweredStanding, AppState, HubDirectory, LookupError, LookupFuture, SignedAnswers};
-use ws_crypto::ContentHash;
+use sqlx::{PgConnection, PgPool};
+use tokio::sync::{Semaphore, SemaphorePermit};
+use ws_core::{
+    AnsweredStanding, AppState, HubDirectory, KeyDirectory, LookupError, LookupFuture,
+    SignedAnswers,
+};
+use ws_crypto::{ContentHash, VerifyingKey};
 use ws_protocol::directory::{HubKeyRole, HubKeyState};
 use ws_protocol::{KeyId, ProviderId, UnixTime};
 
@@ -15,70 +18,232 @@ use crate::env::Env;
 use crate::error::Failure;
 use crate::keys::{CertificateFile, HubKeys, KeyError, Unusable};
 use crate::settings::{DirectoryKey, ProviderSetting};
-use crate::store::{self, Context, Keys};
+use crate::store::{self, Context, Keys, Limits};
 use crate::text;
 
 /// The hub's keys, its directory key and the providers it answers for.
-/// The binary builds it from its settings, calls
-/// [`activate`](Self::activate), and puts it into the app state with
-/// [`AppState::with_hub_directory`]. The module's routes find it there,
-/// and other modules ask it for answers through [`HubDirectory`].
+/// The binary builds it with [`start`](Self::start) and puts it into the
+/// app state with [`AppState::with_hub_directory`]. The module's routes
+/// find it there, and other modules ask it for answers through
+/// [`HubDirectory`].
 pub struct SignedDirectory {
     keys: HubKeys,
     signer: DirectoryKey,
     providers: BTreeMap<ProviderId, ProviderSetting>,
     fingerprint: [u8; 32],
-    permits: Semaphore,
+    limits: Limits,
+    admission: Semaphore,
+    route_signing: Semaphore,
+    post_signing: Semaphore,
     env: Env,
 }
 
-/// The hub key certificates the hub accepted at earlier starts, as files
-/// for [`HubKeys::load`], in the order the hub first accepted them. The
-/// binary loads them with the certificate files it is configured with, so
-/// no deployment drops a retirement or revocation the hub once served.
-///
-/// # Errors
-///
-/// If the database fails.
-pub async fn stored_certificates(pool: &PgPool) -> Result<Vec<CertificateFile>, sqlx::Error> {
-    Ok(store::stored_certificates(pool)
-        .await?
-        .into_iter()
-        .map(|bytes| CertificateFile {
-            name: format!(
-                "the certificate the hub accepted at an earlier start (BLAKE3 {})",
-                text::hex(ContentHash::of(&bytes).as_bytes())
-            ),
-            bytes,
-        })
-        .collect())
+/// The hub key settings of a process, before they are checked.
+#[derive(Debug)]
+pub struct StartSettings {
+    /// The hub root public key.
+    pub root_key: VerifyingKey,
+    /// The configured certificate files, in their order.
+    pub certificates: Vec<CertificateFile>,
+    /// The working keys the process signs with, with their roles: the
+    /// media key, the directory key and, if configured, the grant key.
+    pub working: Vec<(HubKeyRole, VerifyingKey)>,
+    /// The directory key. Its verifying key must be in `working` for the
+    /// directory role.
+    pub directory_key: DirectoryKey,
+    /// The providers the directory answers for.
+    pub providers: Vec<ProviderSetting>,
 }
 
-/// The fingerprint of a configuration: the directory key id and every
-/// provider setting, in order of provider id.
-fn fingerprint(signer: &KeyId, providers: &BTreeMap<ProviderId, ProviderSetting>) -> [u8; 32] {
-    let mut bytes = b"whitespace directory configuration v1".to_vec();
+/// Why the directory did not start.
+#[derive(Debug)]
+pub enum StartError {
+    /// The database failed.
+    Database(sqlx::Error),
+    /// The hub clock could not be read.
+    Clock(LookupError),
+    /// The hub's keys do not hold up.
+    Keys(KeyError),
+}
+
+impl std::fmt::Display for StartError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Database(err) => write!(f, "database: {err}"),
+            Self::Clock(err) => write!(f, "hub clock: {err}"),
+            Self::Keys(err) => write!(f, "hub keys: {err}"),
+        }
+    }
+}
+
+impl std::error::Error for StartError {}
+
+impl From<sqlx::Error> for StartError {
+    fn from(err: sqlx::Error) -> Self {
+        Self::Database(err)
+    }
+}
+
+impl From<LookupError> for StartError {
+    fn from(err: LookupError) -> Self {
+        match err {
+            LookupError::Database(err) => Self::Database(err),
+            other => Self::Clock(other),
+        }
+    }
+}
+
+impl From<KeyError> for StartError {
+    fn from(err: KeyError) -> Self {
+        Self::Keys(err)
+    }
+}
+
+/// The fingerprint of a configuration: the hub root key, every working key
+/// with its role, the directory key, every provider setting and the set of
+/// certificates the process holds.
+fn fingerprint(
+    keys: &HubKeys,
+    signer: &KeyId,
+    providers: &BTreeMap<ProviderId, ProviderSetting>,
+) -> [u8; 32] {
+    let count = |n: usize| u64::try_from(n).unwrap_or(u64::MAX).to_be_bytes();
+    let mut bytes = b"whitespace hub key configuration v2".to_vec();
+    bytes.extend_from_slice(KeyId::of(keys.root_key()).as_bytes());
     bytes.extend_from_slice(signer.as_bytes());
+    let working: Vec<(HubKeyRole, KeyId)> = keys.working_keys().collect();
+    bytes.extend_from_slice(&count(working.len()));
+    for (role, id) in working {
+        bytes.push(role.code());
+        bytes.extend_from_slice(id.as_bytes());
+    }
+    bytes.extend_from_slice(&count(providers.len()));
     for (id, setting) in providers {
         bytes.extend_from_slice(id.as_bytes());
         bytes.extend_from_slice(setting.digest());
     }
+    let mut certificates: Vec<[u8; 32]> = keys
+        .certificates()
+        .map(|c| *ContentHash::of(c).as_bytes())
+        .collect();
+    certificates.sort_unstable();
+    bytes.extend_from_slice(&count(certificates.len()));
+    for hash in certificates {
+        bytes.extend_from_slice(&hash);
+    }
     *ContentHash::of(&bytes).as_bytes()
 }
 
+/// Which signing permits a lookup uses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Class {
+    /// A request to a directory route.
+    Route,
+    /// A lookup for a post read, through [`HubDirectory`].
+    Posts,
+}
+
 impl SignedDirectory {
-    /// The directory that signs with `signer`, a working key of `keys`,
-    /// and answers for `providers`.
+    /// Checks the hub's keys and activates this process's configuration,
+    /// in one transaction:
+    ///
+    /// 1. It takes the configuration row exclusively, so it waits for every
+    ///    transaction that serves or signs under the configuration row, and
+    ///    for every other start.
+    /// 2. It reads the certificates committed to the database and adds
+    ///    each configured file it does not hold yet, in file order.
+    /// 3. It peeks at the hub clock through `clock` and checks the keys at
+    ///    that reading with [`HubKeys::load`]. If they do not hold up, it
+    ///    stores that reading and commits, then fails.
+    /// 4. It takes and stores a final reading, at least the peeked one,
+    ///    and checks again that the hub may sign with each working key at
+    ///    it. If not, it commits the reading and fails.
+    /// 5. It stores the configuration's fingerprint, every certificate the
+    ///    database does not hold yet, and deletes the stored entries of
+    ///    providers it does not answer for. Then it commits.
+    ///
+    /// So a clock reading that decided a start, either way, is stored, and
+    /// a later start reads the hub clock at least there. Returns the
+    /// directory and the final reading.
+    ///
+    /// The fingerprint covers the hub root key, every working key and its
+    /// role, the directory key, the provider settings and the certificate
+    /// set. Once another process activates a different fingerprint, this
+    /// one refuses every directory answer, the certificate list and every
+    /// publication with `hub_key_unusable`. Processes with the same
+    /// fingerprint serve side by side.
     ///
     /// # Errors
     ///
-    /// [`KeyError::Unusable`] with [`Unusable::NotConfigured`] if `keys`
-    /// does not hold `signer` as its directory key: [`HubKeys::load`]
-    /// must have checked it.
+    /// [`StartError`] with the first problem.
+    pub async fn start(
+        pool: &PgPool,
+        clock: &dyn KeyDirectory,
+        settings: StartSettings,
+    ) -> Result<(Self, UnixTime), StartError> {
+        let StartSettings {
+            root_key,
+            certificates: configured,
+            working,
+            directory_key,
+            providers,
+        } = settings;
+        let mut tx = store::begin_activation(pool).await?;
+        let mut certificates: Vec<CertificateFile> = store::stored_certificates(&mut tx)
+            .await?
+            .into_iter()
+            .map(|bytes| CertificateFile {
+                name: format!(
+                    "the certificate the hub accepted at an earlier start (BLAKE3 {})",
+                    text::hex(ContentHash::of(&bytes).as_bytes())
+                ),
+                bytes,
+            })
+            .collect();
+        for file in configured {
+            if !certificates.iter().any(|held| held.bytes == file.bytes) {
+                certificates.push(file);
+            }
+        }
+        let peeked = clock.peek_hub_clock(&mut tx).await?;
+        let refs: Vec<(HubKeyRole, &VerifyingKey)> =
+            working.iter().map(|(role, key)| (*role, key)).collect();
+        let keys = match HubKeys::load(&root_key, &certificates, &refs, peeked) {
+            Ok(keys) => keys,
+            Err(err) => {
+                clock.hub_clock_at_least(&mut tx, peeked).await?;
+                tx.commit().await?;
+                return Err(err.into());
+            }
+        };
+        let now = clock.hub_clock_at_least(&mut tx, peeked).await?;
+        for (role, key) in &refs {
+            if let Err(err) = keys.check_signing(*role, &KeyId::of(key), now) {
+                tx.commit().await?;
+                return Err(err.into());
+            }
+        }
+        let directory = match Self::new(keys, directory_key, providers) {
+            Ok(directory) => directory,
+            Err(err) => {
+                tx.commit().await?;
+                return Err(err.into());
+            }
+        };
+        let held: Vec<&[u8]> = directory.keys.certificates().collect();
+        let answered: Vec<ProviderId> = directory.providers.keys().copied().collect();
+        store::write_activation(&mut tx, &directory.fingerprint, &held, &answered, now).await?;
+        tx.commit().await?;
+        Ok((directory, now))
+    }
+
+    /// The directory that signs with `signer`, a working key of `keys`,
+    /// and answers for `providers`. It serves nothing until
+    /// [`start`](Self::start) activated its configuration.
     ///
     /// [`crate::parse_providers`] refuses a provider listed twice. Here a
     /// later setting with the same provider id replaces an earlier one.
-    pub fn new(
+    fn new(
         keys: HubKeys,
         signer: DirectoryKey,
         providers: Vec<ProviderSetting>,
@@ -94,35 +259,18 @@ impl SignedDirectory {
             .into_iter()
             .map(|setting| (setting.provider(), setting))
             .collect();
+        let limits = Limits::default();
         Ok(Self {
-            fingerprint: fingerprint(&signer.key_id(), &providers),
+            fingerprint: fingerprint(&keys, &signer.key_id(), &providers),
             keys,
             signer,
             providers,
-            permits: Semaphore::new(store::SIGNING_PERMITS),
+            admission: Semaphore::new(limits.route_lookups),
+            route_signing: Semaphore::new(limits.route_signing),
+            post_signing: Semaphore::new(limits.post_signing),
+            limits,
             env: Env::default(),
         })
-    }
-
-    /// Makes this directory's configuration the one that serves, at `now`,
-    /// a reading of the hub clock. Stores every certificate of its keys
-    /// that the database does not hold yet, and deletes the stored entries
-    /// of providers it does not answer for.
-    ///
-    /// All serving processes for one hub must use the same directory key and provider settings, and a change to either requires a cutover that stops the old configuration from serving.
-    ///
-    /// Once a process with another configuration activated its own, this
-    /// one refuses every answer with `hub_key_unusable`, so two processes
-    /// with different settings never replace each other's answers. A
-    /// process that never activated serves nothing.
-    ///
-    /// # Errors
-    ///
-    /// If the database fails.
-    pub async fn activate(&self, pool: &PgPool, now: UnixTime) -> Result<(), sqlx::Error> {
-        let certificates: Vec<&[u8]> = self.keys.certificates().collect();
-        let providers: Vec<ProviderId> = self.providers.keys().copied().collect();
-        store::activate(pool, &self.fingerprint, &certificates, &providers, now).await
     }
 
     /// Checks that a verifier uses each hub key of `hub_keys` at `now`,
@@ -168,6 +316,24 @@ impl SignedDirectory {
         self
     }
 
+    /// The same directory with the work limits `limits`. Only in this
+    /// crate's unit tests.
+    #[cfg(test)]
+    pub(crate) fn with_limits(mut self, limits: Limits) -> Self {
+        self.admission = Semaphore::new(limits.route_lookups);
+        self.route_signing = Semaphore::new(limits.route_signing);
+        self.post_signing = Semaphore::new(limits.post_signing);
+        self.limits = limits;
+        self
+    }
+
+    /// A place among the route requests that run at once, or 503 `busy`
+    /// at once if every place is taken. A route takes it before it reads
+    /// anything.
+    pub(crate) fn admit(&self) -> Result<SemaphorePermit<'_>, Failure> {
+        self.admission.try_acquire().map_err(|_| Failure::Busy)
+    }
+
     /// The hub's keys and certificates.
     pub fn keys(&self) -> &HubKeys {
         &self.keys
@@ -193,8 +359,12 @@ impl SignedDirectory {
         ))
     }
 
-    /// What a lookup needs, from `state`.
-    pub(crate) fn context<'a>(&'a self, state: &'a AppState) -> Result<Context<'a>, Failure> {
+    /// What a lookup of `class` needs, from `state`.
+    pub(crate) fn context<'a>(
+        &'a self,
+        state: &'a AppState,
+        class: Class,
+    ) -> Result<Context<'a>, Failure> {
         Ok(Context {
             pool: state.pool(),
             records: state
@@ -206,7 +376,11 @@ impl SignedDirectory {
             keys: &self.keys,
             signer: &self.signer,
             fingerprint: &self.fingerprint,
-            permits: &self.permits,
+            permits: match class {
+                Class::Route => &self.route_signing,
+                Class::Posts => &self.post_signing,
+            },
+            limits: self.limits,
             env: &self.env,
         })
     }
@@ -229,7 +403,7 @@ impl HubDirectory for SignedDirectory {
         hub_keys: &'a [KeyId],
     ) -> LookupFuture<'a, SignedAnswers> {
         Box::pin(async move {
-            let cx = self.context(state)?;
+            let cx = self.context(state, Class::Posts)?;
             let (standings, now) = if device_keys.is_empty() {
                 (Vec::new(), store::current_clock(&cx).await?)
             } else {
@@ -258,6 +432,14 @@ impl HubDirectory for SignedDirectory {
                 key_standings: standings.into_iter().map(|s| s.answer.envelope).collect(),
                 hub_key_certificates,
             })
+        })
+    }
+
+    fn check_configuration<'a>(&'a self, conn: &'a mut PgConnection) -> LookupFuture<'a, ()> {
+        Box::pin(async move {
+            store::check_fingerprint(conn, &self.fingerprint)
+                .await
+                .map_err(LookupError::from)
         })
     }
 }

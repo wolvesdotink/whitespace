@@ -242,7 +242,13 @@ async fn a_provider_entry_comes_from_the_settings(pool: PgPool) {
     )
     .unwrap_or_else(|err| panic!("{err}"));
     let provider = setting.provider();
-    let site = Site::build(pool, hub_keys(DEFAULT_LIFETIME), vec![setting], |d| d).await;
+    let site = Site::build(
+        pool,
+        hub_certificates(DEFAULT_LIFETIME),
+        vec![setting],
+        |d| d,
+    )
+    .await;
     let reply = site
         .get(&format!(
             "/directory/providers/{}",
@@ -272,7 +278,7 @@ async fn a_provider_entry_comes_from_the_settings(pool: PgPool) {
 /// A site whose directory key's certificate holds from [`START`] for 100
 /// seconds.
 async fn short_lived(pool: PgPool) -> Site {
-    Site::build(pool, hub_keys(100), Vec::new(), |d| d).await
+    Site::build(pool, hub_certificates(100), Vec::new(), |d| d).await
 }
 
 #[sqlx::test(migrations = false)]
@@ -484,7 +490,7 @@ async fn nothing_to_sign_is_answered_after_the_directory_key_ran_out(pool: PgPoo
 /// 43200 seconds minus the age of the oldest answer.
 #[sqlx::test(migrations = false)]
 async fn a_cache_keeps_no_answer_past_the_signing_window(pool: PgPool) {
-    let site = Site::build(pool, hub_keys(30_000), Vec::new(), |d| d).await;
+    let site = Site::build(pool, hub_certificates(30_000), Vec::new(), |d| d).await;
     let quill = site.account(1).await;
     let phone = site.device(&quill, 11).await;
     let laptop = site.device(&quill, 12).await;
@@ -625,15 +631,15 @@ async fn provider_entries(site: &Site) -> i64 {
 }
 
 /// Two processes of one hub with different settings: the one that
-/// activated last serves, the other refuses everything it would sign or
-/// reuse, and the answers of a removed provider are deleted.
+/// activated last serves, the other refuses every route, and the answers
+/// of a removed provider are deleted.
 #[sqlx::test(migrations = false)]
 async fn a_new_configuration_stops_the_old_one_from_serving(pool: PgPool) {
     let (first, second) = (provider(0x61), provider(0x62));
     let removed = first.provider();
     let old = Site::build(
         pool.clone(),
-        hub_keys(DEFAULT_LIFETIME),
+        hub_certificates(DEFAULT_LIFETIME),
         vec![first.clone(), second.clone()],
         |d| d,
     )
@@ -646,7 +652,13 @@ async fn a_new_configuration_stops_the_old_one_from_serving(pool: PgPool) {
     assert_eq!(provider_entries(&old).await, 1);
 
     // The new configuration drops the first provider.
-    let new = Site::build(pool, hub_keys(DEFAULT_LIFETIME), vec![second], |d| d).await;
+    let new = Site::build(
+        pool,
+        hub_certificates(DEFAULT_LIFETIME),
+        vec![second],
+        |d| d,
+    )
+    .await;
     assert_eq!(provider_entries(&new).await, 0);
     for path in [
         format!(
@@ -659,6 +671,10 @@ async fn a_new_configuration_stops_the_old_one_from_serving(pool: PgPool) {
         ),
         format!("/directory/accounts/{}/root-key", hex(quill.id.as_bytes())),
         entry.clone(),
+        "/directory/hub-keys".to_owned(),
+        // A provider the old process does not answer for: its settings
+        // are not the active ones, so it does not say "unknown" either.
+        format!("/directory/providers/{}", hex(&[0x01; 32])),
     ] {
         old.get(&path)
             .await

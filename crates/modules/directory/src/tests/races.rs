@@ -236,7 +236,7 @@ async fn a_list_signs_again_what_turned_stale_while_it_signed(pool: PgPool) {
 /// is not stored, the request is refused, and the reading is stored.
 #[sqlx::test(migrations = false)]
 async fn a_refresh_that_crosses_the_key_expiry_stores_nothing(pool: PgPool) {
-    let (site, gates) = super::gated_site_with(pool, super::common::hub_keys(30_000)).await;
+    let (site, gates) = super::gated_site_with(pool, super::common::hub_certificates(30_000)).await;
     let quill = site.account(1).await;
     let phone = site.device(&quill, 11).await;
 
