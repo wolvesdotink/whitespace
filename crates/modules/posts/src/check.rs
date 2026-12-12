@@ -26,6 +26,9 @@ use crate::error::{Code, Failure};
 /// code here, because this call is given no record and no post id to
 /// compare. So a post with media gets every error of steps 4 to 8 first,
 /// and never one of steps 10 and 11.
+///
+/// A parse error that one block causes carries that block's index, which
+/// the problem shows in its `block` member.
 pub(crate) fn verify(
     signed: &SignedPost,
     standing: Option<&DeviceKeyRecord>,
@@ -51,13 +54,13 @@ pub(crate) fn verify(
         None => DirectoryAnswers::new(),
     };
     let receipts = Receipts::new(received_at, None);
-    match signed.verify(&directory, account, &receipts, None, now) {
+    match signed.verify_detailed(&directory, account, &receipts, None, now) {
         Ok((post, _)) => Ok(post),
-        Err(Error::PublicationMismatch) => Err(Failure::refuse(
+        Err(error) if error.error() == Error::PublicationMismatch => Err(Failure::refuse(
             Code::MediaNotSupported,
             "The hub does not publish posts with media yet.",
         )),
-        Err(error) => Err(Failure::protocol(error)),
+        Err(error) => Err(Failure::post(error)),
     }
 }
 

@@ -27,11 +27,11 @@ Pages take `cursor` and `limit` (1 to 50, 20 by default). The feed also takes `s
 
 ## Refusals
 
-Every refusal is a problem detail with a `code`. A refusal of the publish rule for one block also has `block`, the block's index from 0.
+Every refusal is a problem detail with a `code`. When one block is at fault, the problem also has `block`, the block's index from 0: for a refusal of the publish rule, and for a block that does not parse, such as a text block that declares a text length of zero. A parse error of the whole post has no `block`.
 
 | Code | Status | When |
 |---|---|---|
-| `malformed` | 400 | The path, the query or the body does not parse, or the envelope or the post breaks the format |
+| `malformed` | 400 | The path, the query or the body does not parse, or the envelope or the post breaks the format, with `block` when one block does |
 | `post_id_mismatch` | 400 | The path names another post id than the content id of the envelope |
 | `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type` | 400 | The envelope or the post, as section 18 says |
 | `invalid_cursor` | 400 | A cursor or mark is malformed or of another kind |

@@ -383,7 +383,8 @@ fn media_key(state: &AppState) -> Result<&HubMediaKey, Failure> {
         (
             status = 400,
             description = "`malformed`: the path, the query or the body does not parse, or the \
-                           post breaks the format. `post_id_mismatch`: the path names another \
+                           post breaks the format, with the block's index from 0 in `block` when \
+                           one block does. `post_id_mismatch`: the path names another \
                            post id than the envelope's. `over_limit`, `unknown_version`, \
                            `unknown_critical_extension`, `unsupported_algorithm`, \
                            `wrong_structure_type`: the envelope or post. Or the signature header \

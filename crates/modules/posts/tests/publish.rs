@@ -202,6 +202,77 @@ async fn every_refusal_of_the_request_itself(pool: PgPool) {
     assert_eq!(site.events("posts.post_published").await, 0);
 }
 
+/// A signed post payload with three text blocks, the one at `at` written
+/// by hand as `bad`, the raw bytes of a block.
+fn payload_with_block(account: AccountId, at: usize, bad: &[u8]) -> Vec<u8> {
+    let mut payload = Post::new(
+        account,
+        UnixTime::from_secs(START),
+        None,
+        vec![text_block("One.")],
+    )
+    .and_then(|post| post.to_payload_bytes())
+    .unwrap_or_else(|err| panic!("{err}"));
+    // The payload ends with the block count, the block and an empty
+    // extension list. Rebuild the blocks from the count on.
+    let one = [&[0u8, 1, 0, 0, 0, 7, 0, 4][..], b"One.", &[0]].concat();
+    let count_at = payload.len() - one.len() - 2;
+    payload.truncate(count_at);
+    let mut blocks = vec![one.clone(), one.clone(), one];
+    blocks[at] = bad.to_vec();
+    payload.push(3);
+    for block in blocks {
+        payload.extend(block);
+    }
+    payload.push(0);
+    payload
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_block_that_does_not_parse_is_named_in_the_refusal(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let quill = site.creator(account(1), 1).await;
+    // The three blocks parse as they are.
+    let one = [&[0u8, 1, 0, 0, 0, 7, 0, 4][..], b"One.", &[0]].concat();
+    let good = EnvelopeSpec::post(payload_with_block(quill.account, 1, &one), &quill.key).build();
+    site.publish(&quill, &good)
+        .await
+        .assert_status(StatusCode::CREATED);
+
+    // A text block that declares a text length of zero, a block of type 0,
+    // and a text block with a byte after its extension list.
+    for bad in [
+        vec![0u8, 1, 0, 0, 0, 3, 0, 0, 0],
+        vec![0, 0, 0, 0, 0, 0],
+        vec![0, 1, 0, 0, 0, 5, 0, 1, b'x', 0, 0],
+    ] {
+        for at in [0, 1, 2] {
+            let payload = payload_with_block(quill.account, at, &bad);
+            let bytes = EnvelopeSpec::post(payload, &quill.key).build();
+            site.publish(&quill, &bytes).await.assert_refused_block(
+                StatusCode::BAD_REQUEST,
+                "malformed",
+                u64::try_from(at).unwrap_or(u64::MAX),
+            );
+        }
+    }
+
+    // A parse error of the whole post names no block.
+    let mut version = payload_with_block(quill.account, 1, &one);
+    version[0] = 2;
+    let bytes = EnvelopeSpec::post(version, &quill.key).build();
+    site.publish(&quill, &bytes)
+        .await
+        .assert_refused(StatusCode::BAD_REQUEST, "unknown_version");
+    let mut trailing = payload_with_block(quill.account, 1, &one);
+    trailing.push(0);
+    let bytes = EnvelopeSpec::post(trailing, &quill.key).build();
+    site.publish(&quill, &bytes)
+        .await
+        .assert_refused(StatusCode::BAD_REQUEST, "malformed");
+    assert_eq!(site.rows().await, 1);
+}
+
 #[sqlx::test(migrations = false)]
 async fn every_refusal_of_the_envelope_and_its_signer(pool: PgPool) {
     let site = Site::start(pool).await;

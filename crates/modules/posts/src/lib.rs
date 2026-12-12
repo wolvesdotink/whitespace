@@ -80,8 +80,9 @@
 //! # Answers
 //!
 //! Every refusal is an RFC 9457 problem with a `code` member, see
-//! [`Code`], and a `block` member with the index of the text block at
-//! fault for a refusal of the publish rule. Every answer carries
+//! [`Code`], and a `block` member with the index of the block at fault
+//! when one block is: for a refusal of the publish rule, and for a block
+//! that does not parse. Every answer carries
 //! `Cache-Control: no-store`, so a deleted post stops being served at
 //! once.
 //!

@@ -1680,7 +1680,7 @@ export interface operations {
                     "application/json": components["schemas"]["PublishedView"];
                 };
             };
-            /** @description `malformed`: the path, the query or the body does not parse, or the post breaks the format. `post_id_mismatch`: the path names another post id than the envelope's. `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`: the envelope or post. Or the signature header does not parse. */
+            /** @description `malformed`: the path, the query or the body does not parse, or the post breaks the format, with the block's index from 0 in `block` when one block does. `post_id_mismatch`: the path names another post id than the envelope's. `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`: the envelope or post. Or the signature header does not parse. */
             400: {
                 headers: {
                     [name: string]: unknown;

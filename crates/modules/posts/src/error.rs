@@ -4,7 +4,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use tracing::error;
 use ws_core::{LookupError, Problem};
-use ws_protocol::post::{PublishCode, PublishError};
+use ws_protocol::post::{PostError, PublishCode, PublishError};
 
 /// A machine-readable error code, the `code` member of a problem.
 ///
@@ -228,6 +228,20 @@ impl Failure {
     pub(crate) fn protocol(error: ws_protocol::Error) -> Self {
         match Code::from_protocol(error) {
             Some(code) => Self::refuse(code, "The post does not verify."),
+            None => Self::Internal("a protocol error the hub cannot meet"),
+        }
+    }
+
+    /// A refusal for a protocol error met while verifying a post, with the
+    /// index of the block at fault when the parser names one (section 12.1
+    /// of `docs/protocol/posts.md`).
+    pub(crate) fn post(error: PostError) -> Self {
+        match Code::from_protocol(error.error()) {
+            Some(code) => Self::Refused {
+                code,
+                detail: "The post does not verify.",
+                block: error.block().and_then(|i| u32::try_from(i).ok()),
+            },
             None => Self::Internal("a protocol error the hub cannot meet"),
         }
     }
