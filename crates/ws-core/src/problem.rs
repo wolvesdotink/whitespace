@@ -37,17 +37,18 @@ pub struct Problem {
     /// A URI that identifies the problem type. `about:blank` means the
     /// problem is described by its status alone.
     #[serde(rename = "type")]
-    #[schema(rename = "type", default = "about:blank")]
-    problem_type: String,
+    #[schema(rename = "type", default = "about:blank", value_type = String)]
+    problem_type: Box<str>,
     /// A short summary of the problem type. It does not change from one
     /// occurrence to the next.
-    title: String,
+    // This and the members below are boxed strings, so that a `Result`
+    // with a problem stays small.
+    #[schema(value_type = String)]
+    title: Box<str>,
     /// The HTTP status code of the response.
     #[schema(minimum = 100, maximum = 599)]
     status: u16,
     /// An explanation of this occurrence, meant for a human.
-    // This and the optional members below are boxed, so that a `Result`
-    // with a problem stays small.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<String>)]
     detail: Option<Box<str>>,
@@ -67,26 +68,34 @@ pub struct Problem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<String>, example = "/handle")]
     pointer: Option<Box<str>>,
+    /// The index of the block of a post that caused the problem, counted
+    /// from 0. An extension member in the sense of RFC 9457, as section
+    /// 12.1 of `docs/protocol/posts.md` defines it. Set only when one block
+    /// is at fault.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(minimum = 0, example = 2)]
+    block: Option<u32>,
 }
 
 impl Problem {
     /// An `about:blank` problem for `status`, titled with its reason phrase.
     pub fn new(status: StatusCode) -> Self {
         Self {
-            problem_type: ABOUT_BLANK.to_owned(),
-            title: status.canonical_reason().unwrap_or("Error").to_owned(),
+            problem_type: ABOUT_BLANK.into(),
+            title: status.canonical_reason().unwrap_or("Error").into(),
             status: status.as_u16(),
             detail: None,
             instance: None,
             code: None,
             pointer: None,
+            block: None,
         }
     }
 
     /// Sets the problem type URI and its title.
     pub fn with_type(mut self, problem_type: impl Into<String>, title: impl Into<String>) -> Self {
-        self.problem_type = problem_type.into();
-        self.title = title.into();
+        self.problem_type = problem_type.into().into_boxed_str();
+        self.title = title.into().into_boxed_str();
         self
     }
 
@@ -116,6 +125,13 @@ impl Problem {
     /// the empty pointer.
     pub fn with_pointer(mut self, pointer: impl Into<String>) -> Self {
         self.pointer = Some(pointer.into().into_boxed_str());
+        self
+    }
+
+    /// Sets the index of the block of a post that caused the problem,
+    /// counted from 0.
+    pub fn with_block(mut self, block: u32) -> Self {
+        self.block = Some(block);
         self
     }
 
@@ -154,6 +170,11 @@ impl Problem {
     pub fn pointer(&self) -> Option<&str> {
         self.pointer.as_deref()
     }
+
+    /// The index of the block at fault, if one is.
+    pub fn block(&self) -> Option<u32> {
+        self.block
+    }
 }
 
 impl IntoResponse for Problem {
@@ -189,8 +210,10 @@ mod tests {
             .with_detail("The name is in use.")
             .with_instance("/posts/1")
             .with_code("name_taken")
-            .with_pointer("/name");
+            .with_pointer("/name")
+            .with_block(2);
         assert_eq!(problem.pointer(), Some("/name"));
+        assert_eq!(problem.block(), Some(2));
         assert_eq!(
             serde_json::to_value(&problem)?,
             serde_json::json!({
@@ -201,6 +224,7 @@ mod tests {
                 "instance": "/posts/1",
                 "code": "name_taken",
                 "pointer": "/name",
+                "block": 2,
             })
         );
         assert_eq!(

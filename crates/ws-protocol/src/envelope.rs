@@ -335,17 +335,29 @@ pub(crate) fn open_with<T: Structure + Codec>(
     signed: &Signed<T>,
     key: Result<&VerifyingKey, Error>,
 ) -> Result<T, Error> {
+    open_parsed(signed, key, T::read_payload)
+}
+
+/// Like [`open_with`], with `parse` in place of the structure's own
+/// payload parser. `parse` must refuse exactly what `T::read_payload`
+/// refuses, with the same codes in the same order, and may say more about
+/// where, as the post parser does with the index of a block.
+pub(crate) fn open_parsed<T: Structure + Codec, E: From<Error>>(
+    signed: &Signed<T>,
+    key: Result<&VerifyingKey, Error>,
+    parse: impl FnOnce(&[u8]) -> Result<T, E>,
+) -> Result<T, E> {
     if signed.structure_type_code() != T::STRUCTURE_TYPE.code() {
-        return Err(Error::WrongStructureType);
+        return Err(Error::WrongStructureType.into());
     }
     let algorithm = T::STRUCTURE_TYPE.signature_algorithm();
     let key_algorithm_wrong = key.as_ref().is_ok_and(|k| k.algorithm() != algorithm);
     if key_algorithm_wrong || signed.signature.algorithm() != algorithm {
-        return Err(Error::UnsupportedAlgorithm);
+        return Err(Error::UnsupportedAlgorithm.into());
     }
     let key = key?;
     if signed.signer_key_id() != KeyId::of(key) {
-        return Err(Error::WrongSigner);
+        return Err(Error::WrongSigner.into());
     }
     let signed_len = ENVELOPE_HEADER_LEN + signed.payload_len;
     key.verify(
@@ -354,7 +366,7 @@ pub(crate) fn open_with<T: Structure + Codec>(
         &signed.signature,
     )
     .map_err(|_| Error::BadSignature)?;
-    T::read_payload(&signed.bytes[ENVELOPE_HEADER_LEN..signed_len])
+    parse(&signed.bytes[ENVELOPE_HEADER_LEN..signed_len])
 }
 
 impl<T> Clone for Signed<T> {

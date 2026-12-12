@@ -28,6 +28,7 @@ crates/       Rust library crates
     identity  Accounts, device keys, revocations and the check of signed requests
     profiles  The public face of an account: handle, display name and bio
     social    The follow graph: who follows whom, and each account's own counts
+    posts     Text posts: publishing, reading, deleting, a creator's posts and the following feed
 api/          OpenAPI document, generated from the code
 docs/         Product and architecture plan
   decisions/  Records of technical decisions and the evidence behind them
@@ -160,11 +161,12 @@ The backend runs as two processes built from the same list of modules. `ws-api` 
 
 ```sh
 export WS_API_AUDIENCE=$(openssl rand -hex 32)
+export WS_HUB_MEDIA_KEY_SEED=$(openssl rand -hex 32)
 cargo run -p ws-api
 cargo run -p ws-worker
 ```
 
-`ws-api` needs `WS_API_AUDIENCE`, the key id of the hub root key, which signed requests name as their audience. The hub has no root key yet, so for local development any 64 lowercase hex digits work.
+`ws-api` needs `WS_API_AUDIENCE`, the key id of the hub root key, which signed requests name as their audience. The hub has no root key yet, so for local development any 64 lowercase hex digits work. It also needs `WS_HUB_MEDIA_KEY_SEED`, the secret seed of the key that signs publication records. A fresh random seed works for local development. In production, keep the seed in a secret store and never in a file in the repository.
 
 Both migrate the database at startup, so either can start first. A lock in the database makes sure only one of them applies the migrations. Stop them with Ctrl-C or SIGTERM. A signal during startup, for example while one process waits for the other's migration lock, stops it at once.
 
@@ -191,6 +193,7 @@ Both processes read their settings from environment variables:
 | `WS_LOG_FORMAT` | `text` | both | `text`, or `json` for one JSON object per line |
 | `RUST_LOG` | `info` | both | Log filter, for example `info,ws_api=debug` |
 | `WS_API_AUDIENCE` | required | ws-api | Key id of the hub root key, 64 lowercase hex digits. A signed request must name it as its audience (section 10.2 of [the identity protocol](docs/protocol/identity.md)) |
+| `WS_HUB_MEDIA_KEY_SEED` | required | ws-api | Secret seed of the hub media key, the ML-DSA-65 key that signs publication records (section 12.5 of [the post protocol](docs/protocol/posts.md)), 64 lowercase hex digits. Never shown in messages or logs. To rotate the key, start with a new seed. The posts module keeps every key that signed a stored record, and no route serves the keys yet: the signed key directory will |
 | `WS_API_ADDR` | `127.0.0.1:8080` | ws-api | Address to listen on. Use `0.0.0.0:8080` in a container |
 | `WS_API_BODY_LIMIT_BYTES` | `1048576` | ws-api | Largest request body. A larger `Content-Length` gets 413 at once. Without `Content-Length`, reading past the limit fails: handlers that buffer the body answer 413, and a handler that streams the body itself gets the error and chooses the response. A handler that never reads its body is not stopped, because the limit only bounds what the server buffers |
 | `WS_API_REQUEST_TIMEOUT_SECS` | `30` | ws-api | Time limit per request. Slower ones get 503 |
@@ -256,6 +259,20 @@ The social module in `crates/modules/social` keeps the follow graph in the Postg
 | `GET /social/me` | The caller's following and follower counts |
 
 Counts and lists are visible to their own account and to nobody else. An account follows at most 5,000 accounts and cannot follow itself. Pages take an opaque `cursor` and a `limit` of 1 to 100, 50 by default. The module cannot check that a followed account exists, so a follow of an id that no account has is inert. Removing a follower does not stop it from following again. `crates/modules/social/README.md` lists each decision and why.
+
+## Posts
+
+The posts module in `crates/modules/posts` publishes, serves and deletes text posts by [the post protocol](docs/protocol/posts.md), in the Postgres schema `posts`.
+
+| Route | Signed | Does |
+|---|---|---|
+| `PUT /posts/{post_id}` | yes | Publishes a post of the caller and answers with the publication record. A retry gets the first record |
+| `GET /posts/{post_id}` | no | The post and its publication record |
+| `DELETE /posts/{post_id}` | yes | Deletes a post of the caller. Idempotent. The post id is never published again |
+| `GET /posts/by-account/{account}` | no | A creator's posts, newest first, in pages |
+| `GET /posts/feed` | yes | The posts of the accounts the caller follows, newest first, in pages, with a mark that tells, on a later walk, which posts are new |
+
+The hub checks a post in the order of section 12.1, with its own receipt time and its own record of the signing key, and signs the publication record with the hub media key in the same transaction. Both lists are newest first in the hub's publication order, in which the publication time never decreases, and nothing is inserted. A feed page costs one bounded index read per followed account. No answer holds a count. The module serves no key standing: section 11 of the protocol requires signature-authenticated standing for the post's device key and the hub media key, so a viewer cannot complete it from this module's answers alone until the signed key directory exists. That is a follow-up. Posts with images are refused with `media_not_supported` until the hub side of the storage protocol exists. `crates/modules/posts/README.md` lists each decision and why.
 
 ## Storage provider
 

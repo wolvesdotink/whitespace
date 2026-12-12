@@ -2,6 +2,7 @@
 //! production registry, the identity module's verifier, the middleware
 //! and the limits. The module tests that need real signatures share these.
 
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::body::Body;
@@ -12,8 +13,11 @@ use serde_json::json;
 use sqlx::PgPool;
 use ws_api::config::Limits;
 use ws_crypto::{SignatureAlgorithm, SigningKey};
-use ws_protocol::identity::{Audience, DeviceCertificate, HttpRequest, RequestSignature};
-use ws_protocol::{AccountId, UnixTime};
+use ws_posts::HubMediaKey;
+use ws_protocol::identity::{
+    Audience, DeviceCertificate, DeviceRevocation, HttpRequest, RequestSignature,
+};
+use ws_protocol::{AccountId, KeyId, UnixTime};
 
 use super::{Reply, send};
 
@@ -33,11 +37,18 @@ pub fn hex(bytes: &[u8]) -> String {
 pub struct Device {
     pub account: AccountId,
     pub key: SigningKey,
+    /// The root key of the account, which certifies and revokes devices.
+    pub root: Arc<SigningKey>,
 }
 
 pub struct Setup {
     pub app: axum::Router,
     pub audience: Audience,
+    /// The hub media key of this app, generated for the test.
+    pub media_key: HubMediaKey,
+    /// The state the app serves from, for tests that read the hub's own
+    /// records through its interfaces.
+    pub state: ws_core::AppState,
 }
 
 impl Setup {
@@ -54,9 +65,16 @@ impl Setup {
         let hub =
             SigningKey::generate(SignatureAlgorithm::MlDsa87).unwrap_or_else(|e| panic!("{e}"));
         let audience = Audience::of(hub.verifying_key());
-        let app = ws_api::app(&registry, ws_api::state(pool, audience), limits)
-            .unwrap_or_else(|err| panic!("{err}"));
-        Self { app, audience }
+        let media_key = HubMediaKey::generate().unwrap_or_else(|err| panic!("{err}"));
+        let state = ws_api::state(pool, audience, media_key.clone());
+        let app =
+            ws_api::app(&registry, state.clone(), limits).unwrap_or_else(|err| panic!("{err}"));
+        Self {
+            app,
+            audience,
+            media_key,
+            state,
+        }
     }
 
     /// Creates an account with one device through the identity routes.
@@ -91,7 +109,11 @@ impl Setup {
             "certificate": URL_SAFE_NO_PAD.encode(certificate.as_bytes()),
         })
         .to_string();
-        let device = Device { account, key };
+        let device = Device {
+            account,
+            key,
+            root: Arc::new(root),
+        };
         let signature = self.sign(&device, account, "POST", "/identity/accounts", &body);
         let reply = self
             .send(request(
@@ -103,6 +125,47 @@ impl Setup {
             .await;
         assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
         device
+    }
+
+    /// Certifies a second device of `device`'s account through the
+    /// identity routes. The new device signs the request, as the identity
+    /// protocol asks.
+    pub async fn second_device(&self, device: &Device) -> Device {
+        let key =
+            SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap_or_else(|e| panic!("{e}"));
+        let certificate = DeviceCertificate::new(device.account, key.verifying_key(), now())
+            .and_then(|c| c.sign(&device.root))
+            .unwrap_or_else(|err| panic!("{err}"));
+        let path = format!(
+            "/identity/accounts/{}/certificates",
+            hex(device.account.as_bytes())
+        );
+        let body =
+            json!({"certificate": URL_SAFE_NO_PAD.encode(certificate.as_bytes())}).to_string();
+        let second = Device {
+            account: device.account,
+            key,
+            root: Arc::clone(&device.root),
+        };
+        let reply = self.send(self.signed(&second, "POST", &path, &body)).await;
+        assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
+        second
+    }
+
+    /// Revokes `device`'s key through the identity routes, and returns R.
+    pub async fn revoke(&self, device: &Device) -> u64 {
+        let revocation =
+            DeviceRevocation::new(device.account, KeyId::of(device.key.verifying_key()), now())
+                .sign(&device.root)
+                .unwrap_or_else(|err| panic!("{err}"));
+        let path = format!(
+            "/identity/accounts/{}/revocations",
+            hex(device.account.as_bytes())
+        );
+        let body = json!({"revocation": URL_SAFE_NO_PAD.encode(revocation.as_bytes())}).to_string();
+        let reply = self.send(request("POST", &path, body, None)).await;
+        assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
+        reply.json()["recorded_at"].as_u64().unwrap_or_default()
     }
 
     /// The signature header of `device`'s key, naming `account`, over

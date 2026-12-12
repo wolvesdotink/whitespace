@@ -24,7 +24,9 @@ uuid.workspace = true
 ws-app.workspace = true
 ws-core.workspace = true
 ws-identity.workspace = true
+ws-posts.workspace = true
 ws-protocol.workspace = true
+ws-social.workspace = true
 
 [dev-dependencies]
 base64.workspace = true

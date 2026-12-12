@@ -76,5 +76,6 @@ ws-crypto = { path = "crates/ws-crypto" }
 ws-identity = { path = "crates/modules/identity" }
 ws-profiles = { path = "crates/modules/profiles" }
 ws-social = { path = "crates/modules/social" }
+ws-posts = { path = "crates/modules/posts" }
 ws-protocol = { path = "crates/ws-protocol" }
 zeroize = "1.9.2"
