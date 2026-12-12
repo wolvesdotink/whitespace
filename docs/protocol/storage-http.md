@@ -396,7 +396,8 @@ The answer is not signed, like the acknowledgement it carries (storage section 1
 
 - It sends each lease in a batch of at most the provider's max lease batch, and at most 16.
 - It treats every lease of a batch as unanswered when the request fails, times out, gets any status but 200, or gets an answer that fails section 6.3.
-- The hub MUST treat unsigned refusal codes as diagnostic hints. It MUST retry unanswered or refused leases with backoff while their delivery windows last, honor applicable `Retry-After` headers, and MUST NOT stop listing a provider solely because of an unsigned refusal. It sends the same envelopes again, with an increasing delay, such as from one second up to five minutes. A `Retry-After` on the answer, whether a refusal of the whole batch or a 200 answer that refuses single leases, sets the least delay for the leases it refused.
+- The hub MUST treat unsigned refusal codes as diagnostic hints, and MUST NOT stop listing a provider solely because of an unsigned refusal.
+- The hub MUST retry unanswered or refused leases with bounded backoff while their delivery windows last. It MAY use `Retry-After` to increase the delay up to its configured backoff ceiling, and MUST disregard a value that would prevent a retry before the delivery window ends. It sends the same envelopes again, with an increasing delay, such as from one second up to five minutes. A `Retry-After` applies to the leases its answer refused, whether a refusal of the whole batch or a 200 answer that refuses single leases. It is not signed, so a network attacker can set any value, and the bounds above keep such a value from stopping delivery.
 - A lease whose window has passed gets a new lease, signed anew (storage section 10.4). A refusal that points at a cause the hub can check itself, such as `expired` for a lease whose window has passed or `wrong_signer` after a key rotation, MAY make it sign a new lease at once.
 - A provider that keeps refusing is a reason to check the provider by means the hub can verify, such as fetching its objects (storage section 8), and to alert the hub's operator. The refusal alone is not evidence: a network attacker can forge it, swap it with another refusal of the same answer, or replay an older answer of the same length.
 - It MAY send several batches to one provider at the same time.
@@ -440,7 +441,7 @@ A provider:
 
 A provider SHOULD ask at least every five minutes.
 
-A provider MUST treat every non-200 response as a failed poll and retry the same cursor with backoff. On `404 not_found` it SHOULD alert its operator. It MUST reset to cursor 0 only when its saved cursor is lost or an operator explicitly orders recovery. Recording a delisting twice changes nothing, so a reset is safe and costs only a longer fetch. A `404 not_found` for a saved cursor means that the hub lost entries or its record of this provider, or that the answer is forged. The answer is not signed, so the provider cannot tell which. A provider that reset on it would let a forged 404 send it back to cursor 0 again and again: it would never reach newer entries, while the early pages it fetched stayed fresh.
+A provider MUST treat every non-200 response as a failed poll and retry the same cursor with backoff. It MAY use `Retry-After` to increase the delay, up to 300 seconds, and MUST disregard a larger value, so that a forged value cannot stop its polls (section 10). On `404 not_found` it SHOULD alert its operator. It MUST reset to cursor 0 only when its saved cursor is lost or an operator explicitly orders recovery. Recording a delisting twice changes nothing, so a reset is safe and costs only a longer fetch. A `404 not_found` for a saved cursor means that the hub lost entries or its record of this provider, or that the answer is forged. The answer is not signed, so the provider cannot tell which. A provider that reset on it would let a forged 404 send it back to cursor 0 again and again: it would never reach newer entries, while the early pages it fetched stayed fresh.
 
 A provider that has verified no fresh page for 1800 seconds SHOULD alert its operator (storage section 16.3). A failed poll yields no fresh page, so this alert also covers a provider whose polls keep failing, whether from forged errors, a blocked network or an outage of the hub.
 
@@ -661,7 +662,13 @@ A provider MUST apply its limits only by refusing, and never by a false protocol
 - It MUST NOT report an object absent in a lease acknowledgement to shed load. It refuses the lease, or the batch, with `rate_limited` or `unavailable`, and the hub sends it again with backoff, as for any refusal (section 6.4). A provider that refuses single leases of a batch for a limit MAY send `Retry-After` with its 200 answer.
 - It SHOULD check upload limits before it reserves the grant id (section 5.3), so that a refusal leaves the grant usable.
 
-A client that gets `rate_limited` or `unavailable` waits at least as long as `Retry-After` says, or a few seconds if it says nothing, and backs off on each repeat. A viewer MAY try the next location at once instead.
+A client that gets `rate_limited` or `unavailable` waits a few seconds before it sends again, and backs off on each repeat, up to a configured ceiling. It MAY use `Retry-After` to increase the delay up to that ceiling. `Retry-After` is not signed, so a network attacker can set any value, and a client MUST disregard a value that would prevent a retry while the request can still succeed:
+
+- The hub delivering leases follows section 6.4.
+- The app retrying an upload disregards a value that would delay the retry past the grant's expires at, and asks the hub for a new grant once the grant has expired (section 5.5).
+- A provider polling its delist list follows section 7.1, and never waits more than 300 seconds between polls because of `Retry-After`.
+
+A viewer MAY try the next location at once instead.
 
 ## 11. What a provider operator sees
 
