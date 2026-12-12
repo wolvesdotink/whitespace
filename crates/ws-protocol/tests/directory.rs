@@ -1591,6 +1591,63 @@ fn a_bound_record_cut_short_is_malformed() {
     );
 }
 
+/// A stored bound record: the bound of dropped candidates, then `proof`.
+fn bound_record(min_r: u64, until: u64, proof: &[u8]) -> Vec<u8> {
+    [
+        &b"wsrb"[..],
+        &min_r.to_be_bytes(),
+        &until.to_be_bytes(),
+        proof,
+    ]
+    .concat()
+}
+
+#[test]
+fn an_expired_bound_never_tightens_a_live_one() {
+    // A candidate with R that counts, a live bound with minimum R, and two
+    // expired bounds with an earlier minimum: one whose deadline has
+    // passed and one whose deadline is exactly now.
+    let proof = revoked_with(R, NOW - 60);
+    let live = bound_record(R, NOW + 1000, &proof);
+    let expired = bound_record(R - 20, NOW - 1, &proof);
+    let at_deadline = bound_record(R - 20, NOW, &proof);
+    let orders = [
+        [&live, &expired, &at_deadline],
+        [&expired, &live, &at_deadline],
+        [&at_deadline, &expired, &live],
+        [&live, &at_deadline, &expired],
+    ];
+    for order in orders {
+        let mut state = state().with_clock_floor(t(NOW));
+        for record in order {
+            state.restore_revocation(record, t(NOW)).unwrap();
+        }
+        // Only the live bound is in force, and R is at its minimum.
+        assert_eq!(
+            state
+                .resolve([], t(NOW))
+                .unwrap()
+                .device_key(&device_id("device")),
+            Some((account(), KeyStatus::RevokedAt(t(R))))
+        );
+        let stored: Vec<Vec<u8>> = state.revocation_evidence().collect();
+        assert_eq!(stored, vec![live.clone()]);
+    }
+    // The live bound still holds a later R back.
+    let mut state = state().with_clock_floor(t(NOW));
+    state
+        .restore_revocation(&bound_record(R - 20, NOW + 1000, &proof), t(NOW))
+        .unwrap();
+    state.restore_revocation(&expired, t(NOW)).unwrap();
+    assert_eq!(
+        state
+            .resolve([], t(NOW))
+            .unwrap()
+            .device_key(&device_id("device")),
+        None
+    );
+}
+
 #[test]
 fn a_known_revocation_refuses_a_standalone_manifest_signer() {
     // Section 12: a fresh answer reporting no revocation does not accept

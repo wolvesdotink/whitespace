@@ -60,7 +60,10 @@
 //!   the two answers share a signer, so they share its certificates.
 //! - Restoring evidence: the stored bound is merged into the record
 //!   before anything else, so the answers in place 3 stay there across a
-//!   restart. A stored answer that counts or is pending at `now` is then
+//!   restart. Every merge, here and in the cap, first discards a bound,
+//!   held or incoming, whose deadline is at or before `now`: the answers
+//!   it accounts for have expired and are in place 4, and its minimum
+//!   must not lower that of a bound still in force. A stored answer that counts or is pending at `now` is then
 //!   learned as above. A stored answer that is gone was in place 4
 //!   already.
 //! - Pruning at use: only a gone candidate is removed, which is place 4.
@@ -276,12 +279,16 @@ impl Revoked {
         counting
     }
 
-    /// Merges a bound for dropped candidates into the record.
-    fn record_dropped(&mut self, dropped: Dropped) {
-        self.dropped = Some(match self.dropped {
-            Some(held) => held.merge(dropped),
-            None => dropped,
-        });
+    /// Merges a bound for dropped candidates into the record at `now`.
+    /// A bound whose deadline is at or before `now`, held or incoming, is
+    /// discarded before the merge: every answer it accounts for has
+    /// expired, and merging it would lower the minimum of a live bound.
+    fn record_dropped(&mut self, dropped: Dropped, now: UnixTime) {
+        let live = |d: Dropped| (now < d.until).then_some(d);
+        self.dropped = match (self.dropped.and_then(live), live(dropped)) {
+            (Some(held), Some(incoming)) => Some(held.merge(incoming)),
+            (held, incoming) => held.or(incoming),
+        };
     }
 
     /// Adds an answer with a revocation that counts or is pending at
@@ -322,10 +329,13 @@ impl Revoked {
                 .map(|(i, _)| i);
             if let Some(i) = latest {
                 let gone = self.candidates.remove(i);
-                self.record_dropped(Dropped {
-                    min_r: r_of(&gone),
-                    until: fresh_until(gone.answered_at()),
-                });
+                self.record_dropped(
+                    Dropped {
+                        min_r: r_of(&gone),
+                        until: fresh_until(gone.answered_at()),
+                    },
+                    now,
+                );
             }
         }
     }
@@ -548,7 +558,9 @@ impl DirectoryState {
     /// passes section 11.3, after the keyring learns a renewal. The bound
     /// of a bound record is merged into what the state keeps for the key
     /// before the answer is taken, so an R that a dropped candidate
-    /// accounted for before the restart stays accounted for. Restore the
+    /// accounted for before the restart stays accounted for. A bound whose
+    /// deadline is at or before `now` is discarded first, and so is the
+    /// one held, if its deadline has passed. Restore the
     /// keyring, the pins and the clock floor before evidence.
     ///
     /// # Errors
@@ -574,7 +586,7 @@ impl DirectoryState {
             .entry(key)
             .or_insert_with(|| Revoked::new(answer));
         if let Some(dropped) = dropped {
-            revoked.record_dropped(dropped);
+            revoked.record_dropped(dropped, now);
         }
         match candidate {
             Some(candidate) => revoked.add_candidate(candidate, &self.keyring, &self.pins, now),

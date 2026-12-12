@@ -495,6 +495,8 @@ A candidate for R is an answer with a revocation that passed section 11.3 when t
 - Of two candidates signed by the same directory key, one whose R is no earlier and whose answered at is no later than the other's. The other passes whenever this one does and gives no later R.
 - Above four candidates, drop the candidate with the latest R, breaking ties by earliest answered at, and durably record the minimum R and maximum freshness deadline of candidates dropped by this rule. Until that deadline, omit the device key whenever no passing retained or incoming candidate supplies an R at or below that minimum.
 
+Before merging records of dropped candidates, discard each record whose freshness deadline is at or before now. Merge the remaining records by taking the smallest R and the latest deadline.
+
 The record of the third rule is needed because a dropped candidate can outlive the ones kept. Take five answers from one directory key whose answered at and R both increase: none makes another redundant, so the fifth is dropped. When the first four expire, the fifth can still pass section 11.3, and a sixth answer with a later R must not count while it does. The record keeps that R from counting until the fifth has expired, without keeping the fifth. So the R the verifier uses is never later than the R of any answer it took that passes section 11.3 at now.
 
 An honest hub reports the first R it recorded in every answer for a key (section 7.2), so a verifier that refreshes its answers keeps one candidate per directory key.
