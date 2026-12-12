@@ -32,7 +32,7 @@ pub const NEW_ISSUED: u64 = NOW - 1000;
 
 /// Every key the directory tests and vectors use. Separate from the other
 /// key lists, so the other vector files stay as they are.
-pub const DIRECTORY_KEYS: [TestKey; 18] = [
+pub const DIRECTORY_KEYS: [TestKey; 23] = [
     k("hub-root", SignatureAlgorithm::MlDsa87, 0x71),
     k("other-hub-root", SignatureAlgorithm::MlDsa87, 0x72),
     k("hub-directory", SignatureAlgorithm::MlDsa65, 0x73),
@@ -46,6 +46,11 @@ pub const DIRECTORY_KEYS: [TestKey; 18] = [
     k("hub-directory-new", SignatureAlgorithm::MlDsa65, 0x7b),
     k("hub-media-retired", SignatureAlgorithm::MlDsa65, 0x7c),
     k("hub-media-lapsed", SignatureAlgorithm::MlDsa65, 0x7d),
+    k("hub-directory-tie-1", SignatureAlgorithm::MlDsa65, 0x7e),
+    k("hub-directory-tie-2", SignatureAlgorithm::MlDsa65, 0x7f),
+    k("hub-directory-tie-3", SignatureAlgorithm::MlDsa65, 0x80),
+    k("hub-directory-tie-4", SignatureAlgorithm::MlDsa65, 0x83),
+    k("hub-directory-tie-5", SignatureAlgorithm::MlDsa65, 0x84),
     k("root", SignatureAlgorithm::MlDsa87, 0x81),
     k("other-root", SignatureAlgorithm::MlDsa87, 0x82),
     k("device", SignatureAlgorithm::MlDsa65, 0x91),

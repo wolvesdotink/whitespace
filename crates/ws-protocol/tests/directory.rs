@@ -1793,3 +1793,98 @@ fn a_routine_directory_rotation_retires_the_old_key_after_its_answers_expire() {
     keyring.add(retirement.as_bytes(), t(earliest)).unwrap();
     assert_eq!(verify(&keyring, earliest), Err(Error::WrongSigner));
 }
+
+/// When the certificates of the tie keys other than `hub-directory-tie-2`
+/// end, without renewal.
+const TIE_UNTIL: u64 = NOW + 1000;
+/// When a verifier first finds those certificates ended.
+const TIE_LATER: u64 = TIE_UNTIL + 300;
+
+/// The base keyring with five more directory keys. `hub-directory-tie-2`
+/// has the greatest key id of the five and a long certificate; the other
+/// four have certificates that end at [`TIE_UNTIL`].
+fn tie_keyring() -> HubKeyring {
+    let mut keyring = base_keyring();
+    for i in 1..=5 {
+        let key = format!("hub-directory-tie-{i}");
+        let until = if i == 2 { CERT_UNTIL } else { TIE_UNTIL };
+        let certificate = HubKeyCertificate::new(
+            HubKeyRole::Directory,
+            dkey(&key).verifying_key(),
+            t(CERT_ISSUED),
+            t(until),
+            HubKeyState::Active,
+        )
+        .unwrap()
+        .sign(&dkey("hub-root"))
+        .unwrap();
+        keyring.add(certificate.as_bytes(), t(NOW)).unwrap();
+    }
+    keyring
+}
+
+#[test]
+fn the_cap_breaks_a_five_way_tie_by_signer_key_id() {
+    let ids: Vec<KeyId> = (1..=5)
+        .map(|i| device_id(&format!("hub-directory-tie-{i}")))
+        .collect();
+    assert_eq!(ids.iter().max(), Some(&ids[1]));
+    // Five answers with the same R and the same answered at, one from each
+    // tie key.
+    let answers: Vec<Vec<u8>> = (1..=5)
+        .map(|i| {
+            standing_as(
+                account(),
+                "root",
+                "device",
+                NOW,
+                Some((R, device_revocation("device"))),
+                &format!("hub-directory-tie-{i}"),
+            )
+        })
+        .collect();
+    let mut kept = Vec::new();
+    for order in [[0, 1, 2, 3, 4], [0, 4, 3, 2, 1]] {
+        let mut state = DirectoryState::new(tie_keyring(), pins());
+        for i in order {
+            state.verify_standing(&answers[i], t(NOW + 100)).unwrap();
+        }
+        // The cap dropped the answer from the greatest key id.
+        let mut stored: Vec<Vec<u8>> = state
+            .revocation_evidence()
+            .map(|e| match e.strip_prefix(&b"wsrb"[..]) {
+                Some(rest) => rest[16..].to_vec(),
+                None => e,
+            })
+            .collect();
+        stored.sort();
+        let mut expected = vec![
+            answers[0].clone(),
+            answers[2].clone(),
+            answers[3].clone(),
+            answers[4].clone(),
+        ];
+        expected.sort();
+        assert_eq!(stored, expected);
+        kept.push(stored);
+        // The four kept answers count until their signers' certificates
+        // end.
+        assert_eq!(
+            state
+                .resolve([], t(TIE_LATER - 1))
+                .unwrap()
+                .device_key(&device_id("device")),
+            Some((account(), KeyStatus::RevokedAt(t(R))))
+        );
+        // Then they are pending, and the dropped answer, which still
+        // passes, is held by the bound alone: the key is left out.
+        assert_eq!(
+            state
+                .resolve([], t(TIE_LATER))
+                .unwrap()
+                .device_key(&device_id("device")),
+            None
+        );
+    }
+    assert_eq!(kept[0], kept[1]);
+}

@@ -394,7 +394,7 @@ fn cert_payload(role: u8, key: &str, issued: u64, until: u64, state: u8, since: 
 }
 
 /// The valid hub key certificates, in the order the keyring adds them.
-const KEYRING: [&str; 14] = [
+const KEYRING: [&str; 19] = [
     "directory",
     "directory-new",
     "directory-retired",
@@ -409,6 +409,11 @@ const KEYRING: [&str; 14] = [
     "grant-retired",
     "unknown-role",
     "with-optional-extension",
+    "directory-tie-1",
+    "directory-tie-2",
+    "directory-tie-3",
+    "directory-tie-4",
+    "directory-tie-5",
 ];
 
 fn certificate_cases() -> Vec<Case> {
@@ -446,6 +451,11 @@ fn certificate_cases() -> Vec<Case> {
         case("grant-retired", "A hub grant key retired an hour before now.", hc(cert_payload(1, "hub-grant-retired", CERT_ISSUED, CERT_UNTIL, 2, RETIRED_AT)), None),
         case("unknown-role", "A key of role 9, which version 1 does not know. It adds, and is never used for a known role.", hc(cert_payload(9, "unknown", CERT_ISSUED, CERT_UNTIL, 1, 0)), None),
         case("with-optional-extension", "The directory key again, with optional extension 7, issued 300 seconds after now.", hc(with_tail(cert_payload(3, "hub-directory", NOW + 300, NOW + 300 + DAY, 1, 0), &OPTIONAL_EXTENSION)), None),
+        case("directory-tie-1", "The first of five more directory keys for the tie cases. Its certificate ends 1000 seconds after now.", hc(cert_payload(3, "hub-directory-tie-1", CERT_ISSUED, TIE_UNTIL, 1, 0)), None),
+        case("directory-tie-2", "The second tie key, which has the greatest key id of the five. Its certificate runs for 90 days.", hc(cert_payload(3, "hub-directory-tie-2", CERT_ISSUED, CERT_UNTIL, 1, 0)), None),
+        case("directory-tie-3", "The third tie key. Its certificate ends 1000 seconds after now.", hc(cert_payload(3, "hub-directory-tie-3", CERT_ISSUED, TIE_UNTIL, 1, 0)), None),
+        case("directory-tie-4", "The fourth tie key. Its certificate ends 1000 seconds after now.", hc(cert_payload(3, "hub-directory-tie-4", CERT_ISSUED, TIE_UNTIL, 1, 0)), None),
+        case("directory-tie-5", "The fifth tie key. Its certificate ends 1000 seconds after now.", hc(cert_payload(3, "hub-directory-tie-5", CERT_ISSUED, TIE_UNTIL, 1, 0)), None),
         case("other-hub-root", "Signed by another hub root key.", envelope(HC, directory.clone(), "other-hub-root"), Some(WrongSigner)),
         case("signed-ml-dsa-65", "Signed by an ML-DSA-65 key.", envelope(HC, directory.clone(), "hub-directory"), Some(UnsupportedAlgorithm)),
         case("bad-signature", "The last byte of the signature changed.", flip_last(hc(directory.clone())), Some(BadSignature)),
@@ -650,6 +660,7 @@ fn standing_cases() -> Vec<Case> {
     let rev = envelope(DR, revocation_payload(ACCOUNT, "device", R - 10), "root");
     let sign_out = envelope(SO, sign_out_payload(ACCOUNT, R - 10), "device");
     let active = sp(ANSWERED, CERTIFIED_AT, &cert, None);
+    let tie = sp(TIE_ANSWERED, CERTIFIED_AT, &cert, Some((R, &rev)));
     assert_eq!(
         active,
         KeyStanding::new(
@@ -808,8 +819,23 @@ fn standing_cases() -> Vec<Case> {
         case("revoked-cap-4", "The fourth of the five: R plus 40.", ks(sp(CAP_ANSWERED + 300, CERTIFIED_AT, &cert, Some((R + 40, &rev)))), None).at(CAP_LEARNED),
         case("revoked-cap-5", "The fifth of the five: R plus 50.", ks(sp(CAP_ANSWERED + 400, CERTIFIED_AT, &cert, Some((R + 50, &rev)))), None).at(CAP_LEARNED),
         case("revoked-cap-6", "A sixth revocation answer from the same key, fresh once the first four have expired and the fifth has not: R plus 60.", ks(sp(CAP_LATER - 60, CERTIFIED_AT, &cert, Some((R + 60, &rev)))), None).at(CAP_LATER),
+        case("revoked-tie-1", "One of five revocation answers with the same R and the same answered at, signed by tie key 1.", envelope(KS, tie.clone(), "hub-directory-tie-1"), None).at(TIE_LEARNED),
+        case("revoked-tie-2", "The same answer signed by tie key 2, the greatest key id of the five.", envelope(KS, tie.clone(), "hub-directory-tie-2"), None).at(TIE_LEARNED),
+        case("revoked-tie-3", "The same answer signed by tie key 3.", envelope(KS, tie.clone(), "hub-directory-tie-3"), None).at(TIE_LEARNED),
+        case("revoked-tie-4", "The same answer signed by tie key 4.", envelope(KS, tie.clone(), "hub-directory-tie-4"), None).at(TIE_LEARNED),
+        case("revoked-tie-5", "The same answer signed by tie key 5.", envelope(KS, tie.clone(), "hub-directory-tie-5"), None).at(TIE_LEARNED),
+        case("revoked-tie-2-gap", "The answer of tie key 2 once the certificates of the other four tie keys have ended: it still passes.", envelope(KS, tie.clone(), "hub-directory-tie-2"), None).at(TIE_LATER),
+        case("revoked-tie-1-gap", "The answer of tie key 1 at the same time: its signer's certificate has ended.", envelope(KS, tie.clone(), "hub-directory-tie-1"), Some(WrongSigner)).at(TIE_LATER),
     ]
 }
+
+/// When the five tie answers were answered and taken.
+const TIE_ANSWERED: u64 = NOW;
+const TIE_LEARNED: u64 = TIE_ANSWERED + 100;
+/// When the certificates of four of the five tie keys end, and the first
+/// time a verifier finds them ended.
+const TIE_UNTIL: u64 = NOW + 1000;
+const TIE_LATER: u64 = TIE_UNTIL + 300;
 
 /// When the first of the five revocation answers of the cap cases was
 /// answered.
@@ -1509,6 +1535,20 @@ fn answers_cases() -> Vec<AnswersCase> {
         )
         .after(vec!["revoked-cap-1", "revoked-cap-2", "revoked-cap-3", "revoked-cap-4", "revoked-cap-5"], CAP_LEARNED),
         a(
+            "five-way-tie-cap",
+            "Earlier, the verifier took the five tie answers in the order 1 to 5. They tie on R and answered at, so the cap drops the one from the greatest key id, tie key 2, and keeps a bound for it. Now the certificates of the other four have ended: the four kept answers do not pass, the bound holds while tie key 2's answer is fresh, and the device key is left out.",
+            vec![],
+            TIE_LATER,
+        )
+        .after(vec!["revoked-tie-1", "revoked-tie-2", "revoked-tie-3", "revoked-tie-4", "revoked-tie-5"], TIE_LEARNED),
+        a(
+            "five-way-tie-cap-other-order",
+            "The same with the five answers taken in the order 1, 5, 4, 3, 2: the cap drops the same answer, and the device key is left out.",
+            vec![],
+            TIE_LATER,
+        )
+        .after(vec!["revoked-tie-1", "revoked-tie-5", "revoked-tie-4", "revoked-tie-3", "revoked-tie-2"], TIE_LEARNED),
+        a(
             "hub-key-as-device",
             "The account's root certifies the hub media key as a device key: the device answer is left out, and the media key still verifies publication records.",
             vec!["hub-media-as-device"],
@@ -1652,6 +1692,32 @@ fn generate() -> String {
             .iter()
             .map(|(names, at)| json!({ "standings": names, "now": at }))
             .collect();
+        let expected = answers_outcome(
+            &keyring,
+            &a.pins,
+            &history,
+            &named(&a.evidence),
+            &named(&a.standings),
+            a.now,
+        );
+        if a.name.starts_with("five-way-tie") {
+            // Section 10.4: the cap drops the answer from the greatest
+            // signer key id, whatever the order the answers came in.
+            let ids: Vec<[u8; 32]> = (1..=5)
+                .map(|i| dkey_id(&format!("hub-directory-tie-{i}")))
+                .collect();
+            assert_eq!(
+                ids.iter().max(),
+                Some(&ids[1]),
+                "tie key 2 has the greatest key id"
+            );
+            assert_eq!(
+                expected["device"]["device_key"],
+                Value::Null,
+                "case {} leaves the device key out",
+                a.name
+            );
+        }
         answers_json.push(json!({
             "name": a.name,
             "description": a.description,
@@ -1660,7 +1726,7 @@ fn generate() -> String {
             "evidence": a.evidence,
             "standings": a.standings,
             "now": a.now,
-            "expected": answers_outcome(&keyring, &a.pins, &history, &named(&a.evidence), &named(&a.standings), a.now),
+            "expected": expected,
         }));
     }
 

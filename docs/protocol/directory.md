@@ -494,7 +494,7 @@ A candidate for R is an answer with a revocation that passed section 11.3 when t
 
 - Discard a candidate once its answer freshness deadline has passed or its signer is known to be retired or revoked. If the signer's current certificate validity has ended while the answer remains fresh, keep the answer and count it only if it passes section 11.3 after the verifier learns a renewal.
 - Of two candidates signed by the same directory key, one whose R is no earlier and whose answered at is no later than the other's. The other passes whenever this one does and gives no later R.
-- Above four candidates, drop the candidate with the latest R, breaking ties by earliest answered at, and durably record the minimum R and maximum freshness deadline of candidates dropped by this rule. Until that deadline, omit the device key whenever no passing retained or incoming candidate supplies an R at or below that minimum.
+- Above four candidates, drop the candidate with the latest R, then the earliest answered at, then the lexicographically greatest signer key id by raw bytes. Durably record the minimum R and maximum freshness deadline of candidates dropped by this rule. Until that deadline, omit the device key whenever no passing retained or incoming candidate supplies an R at or below that minimum.
 
 Before merging records of dropped candidates, discard each record whose freshness deadline is at or before now. Merge the remaining records by taking the smallest R and the latest deadline.
 

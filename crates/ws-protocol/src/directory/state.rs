@@ -83,7 +83,8 @@
 //!   one the cap drops is in place 3 even if a renewal later makes it
 //!   pass.
 //! - The cap: above [`MAX_REVOCATION_CANDIDATES`], after pruning, the
-//!   candidate with the latest R goes to place 3, and the bound takes its
+//!   candidate with the latest R, then the earliest answered at, then the
+//!   greatest signer key id goes to place 3, and the bound takes its
 //!   R and its freshness deadline. The answers it covered go with it: their
 //!   R is no earlier and their freshness deadline no later.
 //! - A signer becoming retired or revoked: its answers fail section 11.3
@@ -304,9 +305,12 @@ impl Revoked {
     /// later and whose answered at is no earlier covers the other, which
     /// is dropped. Above [`MAX_REVOCATION_CANDIDATES`], candidates that
     /// can never count again are pruned first; if there are still too
-    /// many, the candidate with the latest R is dropped, and of those the
-    /// earliest answered, and the bound records its R and its freshness
-    /// deadline.
+    /// many, the cap drops the candidate with the latest R, then the
+    /// earliest answered at, then the greatest signer key id by raw bytes,
+    /// and the bound records its R and its freshness deadline. Covering
+    /// leaves no two candidates with the same signer, R and answered at,
+    /// so the order is total and the candidates kept do not depend on the
+    /// order the answers arrived in.
     fn add_candidate(
         &mut self,
         candidate: VerifiedKeyStanding,
@@ -330,7 +334,7 @@ impl Revoked {
                 .candidates
                 .iter()
                 .enumerate()
-                .max_by_key(|(_, c)| (r_of(c), Reverse(c.answered_at())))
+                .max_by_key(|(_, c)| (r_of(c), Reverse(c.answered_at()), c.signer()))
                 .map(|(i, _)| i);
             if let Some(i) = latest {
                 let gone = self.candidates.remove(i);
