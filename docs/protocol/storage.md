@@ -1060,7 +1060,7 @@ So a provider accepts a page while `issued_at - 300 <= now < issued_at + 900`. T
 What the hub does:
 
 - It keeps a list for each provider: every content id it delisted for which it issued a grant to that provider, sent that provider a lease, or saw that provider as a location of an entry it serves. Each entry has a sequence number in that list, which only grows.
-- It MUST make entries visible in sequence order, and MUST answer a cursor with the first entries after it, without skipping any. It answers only cursor 0 and the sequence numbers of entries of the list (HTTP binding, section 7.1). So two pages that answer the same cursor at different times agree on every entry the earlier one lists.
+- It MUST make entries visible in sequence order, and MUST answer a cursor with the first entries after it, without skipping any. So two pages that answer the same cursor at different times agree on every entry the earlier one lists. It answers only cursor 0 and the sequence numbers of entries of the list (HTTP binding, section 7.1).
 - It sets issued at to its clock when it signs. It MAY answer the same request with the same signed page for up to 60 seconds, so that a burst of requests costs one signature.
 
 ### 16.3 What a provider does with a page
