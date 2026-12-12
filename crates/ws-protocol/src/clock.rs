@@ -20,6 +20,13 @@ use crate::UnixTime;
 /// part of verifying a post, the manifest checks included, takes one
 /// reading of it (posts section 11).
 ///
+/// Expiry stays in force among the checks that read one floor. With two
+/// floors, a manifest can be expired by one and not yet by the other: a
+/// post check can report it expired while a later standalone manifest
+/// check accepts it, until the storage floor reaches the deadline too. A
+/// caller may keep one shared floor for both kinds of check, which
+/// removes that difference; it then never lowers that floor.
+///
 /// The floor only works if it survives restarts. The caller loads the
 /// stored value with [`TimeFloor::new`], calls [`TimeFloor::now`] with the
 /// system time, and stores [`TimeFloor::value`] durably before it acts on
