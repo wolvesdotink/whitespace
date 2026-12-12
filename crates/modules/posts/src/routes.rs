@@ -11,9 +11,10 @@
 //! signed a post, signed by the hub directory key, and the hub key
 //! certificates of each hub media key that signed a record and of the
 //! directory key. They come from the [`HubDirectory`] of the app state,
-//! once per answer, whatever the number of posts. Holding only the hub
-//! root key, a viewer verifies a post from these bytes. None of it
-//! depends on the transport: every part is signed.
+//! once per answer, whatever the number of posts. A viewer can verify
+//! each post from these bytes after it authenticates and pins the
+//! account's root key. None of it depends on the transport: every part is
+//! signed.
 
 use axum::extract::rejection::PathRejection;
 use axum::extract::{DefaultBodyLimit, Path, RawQuery, State};
@@ -25,7 +26,9 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
-use ws_core::{AppState, FollowGraph, HubDirectory, KeyDirectory, Problem, SignedRequest};
+use ws_core::{
+    AnsweredStanding, AppState, FollowGraph, HubDirectory, KeyDirectory, Problem, SignedRequest,
+};
 use ws_protocol::identity::CanonicalQuery;
 use ws_protocol::limits::MAX_ENVELOPE_LEN;
 use ws_protocol::post::SignedPost;
@@ -35,7 +38,7 @@ use crate::env::Env;
 use crate::error::{Code, Failure};
 use crate::keys::HubMediaKey;
 use crate::ordering::Rule;
-use crate::store::{self, Outcome, Served};
+use crate::store::{self, Eligibility, Outcome, Served};
 use crate::text;
 
 /// The largest body the module reads: the JSON of a publication with the
@@ -114,7 +117,9 @@ pub struct PostView {
 }
 
 /// The key directory's answers a viewer needs to verify the posts of an
-/// answer (section 11 of docs/protocol/posts.md), each once.
+/// answer (section 11 of docs/protocol/posts.md), each once. They hold no
+/// root key statement: a viewer can verify a post from them after it
+/// authenticates and pins the account's root key.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
 pub struct DirectoryAnswers {
     /// A key standing envelope (structure type 49 of
@@ -374,34 +379,95 @@ fn post_views(served: &Served) -> Vec<PostView> {
         .collect()
 }
 
+/// How often a read is read again because the directory's answers
+/// withheld a post the read's own snapshot served, before it answers 503.
+/// Each time takes a revocation recorded in the moment between the two, in
+/// the second of a served post's receipt time.
+const READ_ATTEMPTS: usize = 3;
+
+/// Whether the directory's `standings` let the hub serve the post
+/// `post`: its signing key acts for its account, and no revocation is
+/// recorded at or before its receipt time (section 15).
+fn eligible(standings: &[AnsweredStanding], post: &Eligibility) -> bool {
+    standings
+        .iter()
+        .find(|standing| standing.key_id == post.signer_key_id)
+        .is_some_and(|standing| {
+            standing.account == post.account
+                && standing.revoked_at.is_none_or(|r| r > post.received_at)
+        })
+}
+
 /// The directory answers for the posts of `served`, from one call into
-/// the [`HubDirectory`]: each signing key and each media key once.
-async fn directory_answers(state: &AppState, served: &Served) -> Result<DirectoryAnswers, Failure> {
-    if served.posts.is_empty() {
-        return Ok(DirectoryAnswers::default());
+/// the [`HubDirectory`]: each signing key and each media key once. The
+/// key `extra`, the post after a page, is asked about too, but its answer
+/// is not sent.
+///
+/// The posts were read in an earlier transaction. The directory reads the
+/// standings again, later, under each key's lock, so its answer is the
+/// final word: `None` if it withholds a post of `served` or `extra`, and
+/// the caller reads the posts again.
+async fn directory_answers(
+    state: &AppState,
+    served: &Served,
+    extra: Option<&Eligibility>,
+) -> Result<Option<DirectoryAnswers>, Failure> {
+    if served.posts.is_empty() && extra.is_none() {
+        return Ok(Some(DirectoryAnswers::default()));
     }
     let hub: &dyn HubDirectory = state
         .hub_directory()
         .ok_or(Failure::Internal("the app has no key directory that signs"))?;
-    let mut signers: Vec<KeyId> = served.posts.iter().map(|p| p.signer_key_id).collect();
+    let posts: Vec<Eligibility> = served
+        .posts
+        .iter()
+        .map(|post| Eligibility {
+            account: post.account,
+            signer_key_id: post.signer_key_id,
+            received_at: post.received_at,
+        })
+        .collect();
+    let mut signers: Vec<KeyId> = posts
+        .iter()
+        .chain(extra)
+        .map(|post| post.signer_key_id)
+        .collect();
     signers.sort_unstable();
     signers.dedup();
     let mut media: Vec<KeyId> = served.posts.iter().map(|p| p.media_key_id).collect();
     media.sort_unstable();
     media.dedup();
     let answers = hub.answers(state, &signers, &media).await?;
-    Ok(DirectoryAnswers {
-        key_standings: answers
-            .key_standings
-            .iter()
-            .map(|b| text::base64(b))
-            .collect(),
-        hub_key_certificates: answers
+    if !posts
+        .iter()
+        .chain(extra)
+        .all(|post| eligible(&answers.standings, post))
+    {
+        return Ok(None);
+    }
+    let sent: Vec<KeyId> = posts.iter().map(|post| post.signer_key_id).collect();
+    let key_standings = answers
+        .standings
+        .iter()
+        .zip(&answers.key_standings)
+        .filter(|(standing, _)| sent.contains(&standing.key_id))
+        .map(|(_, bytes)| text::base64(bytes))
+        .collect();
+    // Without a post, no standing is sent, and no directory key
+    // certificate either.
+    let hub_key_certificates = if served.posts.is_empty() {
+        Vec::new()
+    } else {
+        answers
             .hub_key_certificates
             .iter()
             .map(|b| text::base64(b))
-            .collect(),
-    })
+            .collect()
+    };
+    Ok(Some(DirectoryAnswers {
+        key_standings,
+        hub_key_certificates,
+    }))
 }
 
 fn directory(state: &AppState) -> Result<&dyn KeyDirectory, Failure> {
@@ -585,8 +651,8 @@ async fn put_post(
 /// directory's answers a viewer needs to verify them (section 11 of
 /// docs/protocol/posts.md): the key standing of the post's device key,
 /// signed by the hub directory key, and the hub key certificates of the
-/// media key that signed the record and of the directory key. A viewer
-/// that holds only the hub root key verifies the post from this answer.
+/// media key that signed the record and of the directory key.
+/// A viewer can verify the post from this response after it authenticates and pins the account's root key.
 /// The directory answers are read after the post: a revocation recorded in
 /// between shows in them. A post id the hub never published, one that was deleted, and one whose
 /// signing key was revoked at or before its receipt time all get the same
@@ -614,7 +680,10 @@ async fn put_post(
         (
             status = 503,
             description = "`hub_key_unusable`: a hub key the answer needs has no certificate \
-                           that lets it sign now. Or the database did not answer.",
+                           that lets it sign now, or none that lets a verifier use a media key \
+                           of a record. `busy`, with `Retry-After`: the directory signed part \
+                           of the answers, or the posts changed under each of 3 reads; ask \
+                           again. Or the database did not answer.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -627,12 +696,19 @@ async fn get_post(
 ) -> Result<Json<PostAnswer>, Failure> {
     let post_id = path_post_id(post_id)?;
     pick(unsigned_query(&query)?.pairs(), [])?;
-    let served = store::read(state.pool(), directory(&state)?, &post_id)
-        .await?
-        .ok_or_else(|| {
-            Failure::refuse(Code::PostNotFound, "The hub serves no post with this id.")
-        })?;
-    let directory = directory_answers(&state, &served).await?;
+    let mut found = None;
+    for _ in 0..READ_ATTEMPTS {
+        let served = store::read(state.pool(), directory(&state)?, &post_id)
+            .await?
+            .ok_or_else(|| {
+                Failure::refuse(Code::PostNotFound, "The hub serves no post with this id.")
+            })?;
+        if let Some(answers) = directory_answers(&state, &served, None).await? {
+            found = Some((served, answers));
+            break;
+        }
+    }
+    let (served, directory) = found.ok_or(Failure::Busy)?;
     let view = post_views(&served)
         .into_iter()
         .next()
@@ -758,7 +834,10 @@ async fn delete_post(
         (
             status = 503,
             description = "`hub_key_unusable`: a hub key the answer needs has no certificate \
-                           that lets it sign now. Or the database did not answer.",
+                           that lets it sign now, or none that lets a verifier use a media key \
+                           of a record. `busy`, with `Retry-After`: the directory signed part \
+                           of the answers, or the posts changed under each of 3 reads; ask \
+                           again. Or the database did not answer.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -774,9 +853,17 @@ async fn list_account_posts(
     let [cursor, limit] = pick(query.pairs(), [b"cursor", b"limit"])?;
     let before = decode(Kind::Account, cursor)?;
     let limit = page_limit(limit)?;
-    let page =
-        store::account_page(state.pool(), directory(&state)?, &account, before, limit).await?;
-    let directory = directory_answers(&state, &page.served).await?;
+    let mut found = None;
+    for _ in 0..READ_ATTEMPTS {
+        let page =
+            store::account_page(state.pool(), directory(&state)?, &account, before, limit).await?;
+        let answers = directory_answers(&state, &page.served, page.following_post.as_ref()).await?;
+        if let Some(answers) = answers {
+            found = Some((page, answers));
+            break;
+        }
+    }
+    let (page, directory) = found.ok_or(Failure::Busy)?;
     Ok(Json(PostPage {
         posts: post_views(&page.served),
         directory,
@@ -852,7 +939,10 @@ async fn list_account_posts(
         (
             status = 503,
             description = "`hub_key_unusable`: a hub key the answer needs has no certificate \
-                           that lets it sign now. Or the database did not answer.",
+                           that lets it sign now, or none that lets a verifier use a media key \
+                           of a record. `busy`, with `Retry-After`: the directory signed part \
+                           of the answers, or the posts changed under each of 3 reads; ask \
+                           again. Or the database did not answer.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -867,18 +957,26 @@ async fn get_feed(
     let before = decode(Kind::Feed, cursor)?;
     let since = decode(Kind::Mark, since)?;
     let limit = page_limit(limit)?;
-    let (page, mark) = store::feed_page(
-        state.pool(),
-        directory(&state)?,
-        graph(&state)?,
-        &signed.caller().account(),
-        before,
-        limit,
-    )
-    .await?;
+    let mut found = None;
+    for _ in 0..READ_ATTEMPTS {
+        let (page, mark) = store::feed_page(
+            state.pool(),
+            directory(&state)?,
+            graph(&state)?,
+            &signed.caller().account(),
+            before,
+            limit,
+        )
+        .await?;
+        let answers = directory_answers(&state, &page.served, page.following_post.as_ref()).await?;
+        if let Some(answers) = answers {
+            found = Some((page, mark, answers));
+            break;
+        }
+    }
+    let (page, mark, directory) = found.ok_or(Failure::Busy)?;
     let seqs: Vec<u64> = page.served.posts.iter().map(|post| post.seq).collect();
     let newness = since.map(|since| newness(since, &seqs, page.following));
-    let directory = directory_answers(&state, &page.served).await?;
     Ok(Json(FeedPage {
         posts: post_views(&page.served),
         directory,
@@ -1044,10 +1142,13 @@ mod tests {
                                 seq: *seq,
                                 signer_key_id: KeyId::from_bytes([0; 32]),
                                 media_key_id: KeyId::from_bytes([0; 32]),
+                                account: AccountId::from_bytes([0; 16]),
+                                received_at: ws_protocol::UnixTime::from_secs(0),
                             })
                             .collect(),
                     },
                     following,
+                    following_post: None,
                 };
                 if let Some(next) = page.next() {
                     for kind in [Kind::Account, Kind::Feed] {

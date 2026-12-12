@@ -16,7 +16,7 @@
           "directory"
         ],
         "summary": "The key standing answers of every device key of an account.",
-        "description": "One answer per device key the hub recorded for the account, revoked\nones included, each as `GET /directory/key-standings/{key_id}` gives\nit. The account's own devices use it to find device keys the user did\nnot add (section 8.3 of docs/protocol/directory.md). `max-age` follows\nthe oldest answer.",
+        "description": "One answer per device key the hub recorded for the account, revoked\nones included, each as `GET /directory/key-standings/{key_id}` gives\nit. The account's own devices use it to find device keys the user did\nnot add (section 8.3 of docs/protocol/directory.md). `max-age` follows\nthe oldest answer. The keys, their revocations and the account's list\nof keys are read at one moment, so an answer never leaves out a key the\naccount had when another key's revocation was recorded.",
         "operationId": "account_key_standings",
         "parameters": [
           {
@@ -31,7 +31,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The answers. `Cache-Control: public, max-age=N`, N from 1 to 43200.",
+            "description": "The answers. `Cache-Control: public, max-age=N`: N is the smaller of the rest of the directory signing window and 43200 minus the age of the oldest answer, or `no-store` for an empty list or if that is 0.",
             "content": {
               "application/json": {
                 "schema": {
@@ -61,7 +61,7 @@
             }
           },
           "503": {
-            "description": "`hub_key_unusable`: the hub may not sign with its directory key now. Or the database did not answer.",
+            "description": "`hub_key_unusable`: the hub may not sign with its directory key now, or a process with other directory settings took over. Or `busy`, with `Retry-After`: the hub signed part of the answers and stored them, and another request gets the rest. Or the database did not answer.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -94,7 +94,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The statement. `Cache-Control: public, max-age=N`, N from 1 to 43200.",
+            "description": "The statement. `Cache-Control: public, max-age=N`: N is the smaller of the rest of the directory signing window and 43200 minus the age of the answer, or `no-store` if that is 0.",
             "content": {
               "application/json": {
                 "schema": {
@@ -124,7 +124,7 @@
             }
           },
           "503": {
-            "description": "`hub_key_unusable`: the hub may not sign with its directory key now. Or the database did not answer.",
+            "description": "`hub_key_unusable`: the hub may not sign with its directory key now, or a process with other directory settings took over. Or `busy`, with `Retry-After`: the hub signed part of the answers and stored them, and another request gets the rest. Or the database did not answer.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -174,7 +174,7 @@
           "directory"
         ],
         "summary": "The key standing answer of one device key.",
-        "description": "The hub directory key states that the device key acts for an account,\nwith its certificate exactly as the hub recorded it and, if the hub\nrecorded a revocation or sign-out, that envelope with R, the first time\nthe hub recorded one (section 7 of docs/protocol/directory.md). The\nanswer is signed at most 21600 seconds before the hub serves it, and\nagain whenever the hub's records of the key change, so no answer the\nhub serves leaves out a revocation it recorded before the request.\n`max-age` lets a cache keep it until it is 43200 seconds old. A key the\nhub has no record of gets 404 and no signed answer: a verifier treats\nthat as no answer (section 7.1).",
+        "description": "The hub directory key states that the device key acts for an account,\nwith its certificate exactly as the hub recorded it and, if the hub\nrecorded a revocation or sign-out, that envelope with R, the first time\nthe hub recorded one (section 7 of docs/protocol/directory.md). The\nanswer is signed at most 21600 seconds before the hub serves it, and\nagain whenever the hub's records of the key change, so no answer the\nhub serves leaves out a revocation it recorded before the request.\n`max-age` lets a cache keep it until it is 43200 seconds old, or until\nthe hub may no longer sign with its directory key if that comes first.\nA key the\nhub has no record of gets 404 and no signed answer: a verifier treats\nthat as no answer (section 7.1).",
         "operationId": "key_standing",
         "parameters": [
           {
@@ -189,7 +189,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The answer. `Cache-Control: public, max-age=N`, N from 1 to 43200.",
+            "description": "The answer. `Cache-Control: public, max-age=N`: N is the smaller of the rest of the directory signing window and 43200 minus the age of the answer, or `no-store` if that is 0.",
             "content": {
               "application/json": {
                 "schema": {
@@ -219,7 +219,7 @@
             }
           },
           "503": {
-            "description": "`hub_key_unusable`: the hub may not sign with its directory key now. Or the database did not answer.",
+            "description": "`hub_key_unusable`: the hub may not sign with its directory key now, or a process with other directory settings took over. Or `busy`, with `Retry-After`: the hub signed part of the answers and stored them, and another request gets the rest. Or the database did not answer.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -252,7 +252,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The entry. `Cache-Control: public, max-age=N`, N from 1 to 43200.",
+            "description": "The entry. `Cache-Control: public, max-age=N`: N is the smaller of the rest of the directory signing window and 43200 minus the age of the answer, or `no-store` if that is 0.",
             "content": {
               "application/json": {
                 "schema": {
@@ -282,7 +282,7 @@
             }
           },
           "503": {
-            "description": "`hub_key_unusable`: the hub may not sign with its directory key now. Or the database did not answer.",
+            "description": "`hub_key_unusable`: the hub may not sign with its directory key now, or a process with other directory settings took over. Or `busy`, with `Retry-After`: the hub signed part of the answers and stored them, and another request gets the rest. Or the database did not answer.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -899,7 +899,7 @@
             }
           },
           "503": {
-            "description": "`hub_key_unusable`: a hub key the answer needs has no certificate that lets it sign now. Or the database did not answer.",
+            "description": "`hub_key_unusable`: a hub key the answer needs has no certificate that lets it sign now, or none that lets a verifier use a media key of a record. `busy`, with `Retry-After`: the directory signed part of the answers, or the posts changed under each of 3 reads; ask again. Or the database did not answer.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -993,7 +993,7 @@
             }
           },
           "503": {
-            "description": "`hub_key_unusable`: a hub key the answer needs has no certificate that lets it sign now. Or the database did not answer.",
+            "description": "`hub_key_unusable`: a hub key the answer needs has no certificate that lets it sign now, or none that lets a verifier use a media key of a record. `busy`, with `Retry-After`: the directory signed part of the answers, or the posts changed under each of 3 reads; ask again. Or the database did not answer.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1016,7 +1016,7 @@
           "posts"
         ],
         "summary": "Read a post.",
-        "description": "The exact post envelope and its publication record, with the key\ndirectory's answers a viewer needs to verify them (section 11 of\ndocs/protocol/posts.md): the key standing of the post's device key,\nsigned by the hub directory key, and the hub key certificates of the\nmedia key that signed the record and of the directory key. A viewer\nthat holds only the hub root key verifies the post from this answer.\nThe directory answers are read after the post: a revocation recorded in\nbetween shows in them. A post id the hub never published, one that was deleted, and one whose\nsigning key was revoked at or before its receipt time all get the same\n404.",
+        "description": "The exact post envelope and its publication record, with the key\ndirectory's answers a viewer needs to verify them (section 11 of\ndocs/protocol/posts.md): the key standing of the post's device key,\nsigned by the hub directory key, and the hub key certificates of the\nmedia key that signed the record and of the directory key.\nA viewer can verify the post from this response after it authenticates and pins the account's root key.\nThe directory answers are read after the post: a revocation recorded in\nbetween shows in them. A post id the hub never published, one that was deleted, and one whose\nsigning key was revoked at or before its receipt time all get the same\n404.",
         "operationId": "get_post",
         "parameters": [
           {
@@ -1061,7 +1061,7 @@
             }
           },
           "503": {
-            "description": "`hub_key_unusable`: a hub key the answer needs has no certificate that lets it sign now. Or the database did not answer.",
+            "description": "`hub_key_unusable`: a hub key the answer needs has no certificate that lets it sign now, or none that lets a verifier use a media key of a record. `busy`, with `Retry-After`: the directory signed part of the answers, or the posts changed under each of 3 reads; ask again. Or the database did not answer.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2344,7 +2344,7 @@
       },
       "DirectoryAnswers": {
         "type": "object",
-        "description": "The key directory's answers a viewer needs to verify the posts of an\nanswer (section 11 of docs/protocol/posts.md), each once.",
+        "description": "The key directory's answers a viewer needs to verify the posts of an\nanswer (section 11 of docs/protocol/posts.md), each once. They hold no\nroot key statement: a viewer can verify a post from them after it\nauthenticates and pins the account's root key.",
         "required": [
           "key_standings",
           "hub_key_certificates"

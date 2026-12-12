@@ -238,6 +238,17 @@ pub(crate) struct ServedPost {
     pub(crate) seq: u64,
     pub(crate) signer_key_id: KeyId,
     pub(crate) media_key_id: KeyId,
+    pub(crate) account: AccountId,
+    pub(crate) received_at: UnixTime,
+}
+
+/// What decides whether the hub may serve a post: its account, the key
+/// that signed it, and its receipt time (section 15).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Eligibility {
+    pub(crate) account: AccountId,
+    pub(crate) signer_key_id: KeyId,
+    pub(crate) received_at: UnixTime,
 }
 
 /// Posts to serve.
@@ -253,6 +264,8 @@ pub(crate) struct Page {
     /// The sequence number of the first post after the page that the hub
     /// serves, if the list goes on.
     pub(crate) following: Option<u64>,
+    /// What decides whether the hub may serve that post.
+    pub(crate) following_post: Option<Eligibility>,
 }
 
 impl Page {
@@ -354,7 +367,8 @@ async fn earlier(conn: &mut PgConnection, post_id: &ContentId) -> Result<Option<
 ///    time, never before the receipt time.
 /// 5. The checks that need the time ([`check::timed`]).
 /// 6. Check that `media_key` may sign at the publication time, or fail
-///    with [`Failure::HubKeyUnusable`] and store nothing. Sign the record
+///    with [`Failure::HubKeyUnusable`] and store nothing but the clock
+///    reading. Sign the record
 ///    with it: received at the receipt time and
 ///    published at the publication time. Store the envelope, the record,
 ///    the publication request `request` and the event, take the next
@@ -441,10 +455,14 @@ pub(crate) async fn publish(
     }
     // The publication time is the time of the record's signature. A media
     // key whose certificates do not hold then signs nothing: the request
-    // fails, and nothing of it is stored.
-    media_key
-        .check_signing(now)
-        .map_err(Failure::HubKeyUnusable)?;
+    // fails, and nothing of the post is stored.
+    if let Err(why) = media_key.check_signing(now) {
+        // Nothing of the post is written yet: the commit stores only the
+        // clock reading the refusal acted on, so a system clock that steps
+        // back never reopens the window.
+        tx.commit().await?;
+        return Err(Failure::HubKeyUnusable(why));
+    }
 
     let record = Publication::new(post_id, account, Receipts::new(received_at, None), now)
         .and_then(|record| record.sign(media_key.signing_key()))
@@ -699,6 +717,8 @@ fn served(rows: Vec<Row>) -> Result<Served, Failure> {
                 seq: row.seq,
                 signer_key_id: row.signer_key_id,
                 media_key_id,
+                account: row.account,
+                received_at: row.received_at,
             })
         })
         .collect::<Result<_, Failure>>()?;
@@ -824,6 +844,11 @@ async fn page(
         batch = (batch * 2).min(MAX_BATCH);
     }
     let following = rows.get(take).map(|row| row.seq);
+    let following_post = rows.get(take).map(|row| Eligibility {
+        account: row.account,
+        signer_key_id: row.signer_key_id,
+        received_at: row.received_at,
+    });
     rows.truncate(take);
 
     // The rule's function decides the order of what was selected.
@@ -852,6 +877,7 @@ async fn page(
     Ok(Page {
         served: served(sorted)?,
         following,
+        following_post,
     })
 }
 

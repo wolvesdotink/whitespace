@@ -15,7 +15,9 @@ export interface paths {
          *     ones included, each as `GET /directory/key-standings/{key_id}` gives
          *     it. The account's own devices use it to find device keys the user did
          *     not add (section 8.3 of docs/protocol/directory.md). `max-age` follows
-         *     the oldest answer.
+         *     the oldest answer. The keys, their revocations and the account's list
+         *     of keys are read at one moment, so an answer never leaves out a key the
+         *     account had when another key's revocation was recorded.
          */
         get: operations["account_key_standings"];
         put?: never;
@@ -90,7 +92,9 @@ export interface paths {
          *     answer is signed at most 21600 seconds before the hub serves it, and
          *     again whenever the hub's records of the key change, so no answer the
          *     hub serves leaves out a revocation it recorded before the request.
-         *     `max-age` lets a cache keep it until it is 43200 seconds old. A key the
+         *     `max-age` lets a cache keep it until it is 43200 seconds old, or until
+         *     the hub may no longer sign with its directory key if that comes first.
+         *     A key the
          *     hub has no record of gets 404 and no signed answer: a verifier treats
          *     that as no answer (section 7.1).
          */
@@ -423,8 +427,8 @@ export interface paths {
          *     directory's answers a viewer needs to verify them (section 11 of
          *     docs/protocol/posts.md): the key standing of the post's device key,
          *     signed by the hub directory key, and the hub key certificates of the
-         *     media key that signed the record and of the directory key. A viewer
-         *     that holds only the hub root key verifies the post from this answer.
+         *     media key that signed the record and of the directory key.
+         *     A viewer can verify the post from this response after it authenticates and pins the account's root key.
          *     The directory answers are read after the post: a revocation recorded in
          *     between shows in them. A post id the hub never published, one that was deleted, and one whose
          *     signing key was revoked at or before its receipt time all get the same
@@ -841,7 +845,9 @@ export interface components {
         };
         /**
          * @description The key directory's answers a viewer needs to verify the posts of an
-         *     answer (section 11 of docs/protocol/posts.md), each once.
+         *     answer (section 11 of docs/protocol/posts.md), each once. They hold no
+         *     root key statement: a viewer can verify a post from them after it
+         *     authenticates and pins the account's root key.
          */
         DirectoryAnswers: {
             /**
@@ -1340,7 +1346,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The answers. `Cache-Control: public, max-age=N`, N from 1 to 43200. */
+            /** @description The answers. `Cache-Control: public, max-age=N`: N is the smaller of the rest of the directory signing window and 43200 minus the age of the oldest answer, or `no-store` for an empty list or if that is 0. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -1367,7 +1373,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `hub_key_unusable`: the hub may not sign with its directory key now. Or the database did not answer. */
+            /** @description `hub_key_unusable`: the hub may not sign with its directory key now, or a process with other directory settings took over. Or `busy`, with `Retry-After`: the hub signed part of the answers and stored them, and another request gets the rest. Or the database did not answer. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -1390,7 +1396,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The statement. `Cache-Control: public, max-age=N`, N from 1 to 43200. */
+            /** @description The statement. `Cache-Control: public, max-age=N`: N is the smaller of the rest of the directory signing window and 43200 minus the age of the answer, or `no-store` if that is 0. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -1417,7 +1423,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `hub_key_unusable`: the hub may not sign with its directory key now. Or the database did not answer. */
+            /** @description `hub_key_unusable`: the hub may not sign with its directory key now, or a process with other directory settings took over. Or `busy`, with `Retry-After`: the hub signed part of the answers and stored them, and another request gets the rest. Or the database did not answer. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -1469,7 +1475,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The answer. `Cache-Control: public, max-age=N`, N from 1 to 43200. */
+            /** @description The answer. `Cache-Control: public, max-age=N`: N is the smaller of the rest of the directory signing window and 43200 minus the age of the answer, or `no-store` if that is 0. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -1496,7 +1502,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `hub_key_unusable`: the hub may not sign with its directory key now. Or the database did not answer. */
+            /** @description `hub_key_unusable`: the hub may not sign with its directory key now, or a process with other directory settings took over. Or `busy`, with `Retry-After`: the hub signed part of the answers and stored them, and another request gets the rest. Or the database did not answer. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -1519,7 +1525,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The entry. `Cache-Control: public, max-age=N`, N from 1 to 43200. */
+            /** @description The entry. `Cache-Control: public, max-age=N`: N is the smaller of the rest of the directory signing window and 43200 minus the age of the answer, or `no-store` if that is 0. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -1546,7 +1552,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `hub_key_unusable`: the hub may not sign with its directory key now. Or the database did not answer. */
+            /** @description `hub_key_unusable`: the hub may not sign with its directory key now, or a process with other directory settings took over. Or `busy`, with `Retry-After`: the hub signed part of the answers and stored them, and another request gets the rest. Or the database did not answer. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -2016,7 +2022,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `hub_key_unusable`: a hub key the answer needs has no certificate that lets it sign now. Or the database did not answer. */
+            /** @description `hub_key_unusable`: a hub key the answer needs has no certificate that lets it sign now, or none that lets a verifier use a media key of a record. `busy`, with `Retry-After`: the directory signed part of the answers, or the posts changed under each of 3 reads; ask again. Or the database did not answer. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -2079,7 +2085,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `hub_key_unusable`: a hub key the answer needs has no certificate that lets it sign now. Or the database did not answer. */
+            /** @description `hub_key_unusable`: a hub key the answer needs has no certificate that lets it sign now, or none that lets a verifier use a media key of a record. `busy`, with `Retry-After`: the directory signed part of the answers, or the posts changed under each of 3 reads; ask again. Or the database did not answer. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -2129,7 +2135,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `hub_key_unusable`: a hub key the answer needs has no certificate that lets it sign now. Or the database did not answer. */
+            /** @description `hub_key_unusable`: a hub key the answer needs has no certificate that lets it sign now, or none that lets a verifier use a media key of a record. `busy`, with `Retry-After`: the directory signed part of the answers, or the posts changed under each of 3 reads; ask again. Or the database did not answer. */
             503: {
                 headers: {
                     [name: string]: unknown;
