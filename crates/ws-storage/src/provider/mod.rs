@@ -408,7 +408,10 @@ where
     }
 
     /// How much `account` uses, as the limits of its
-    /// [`UploadPolicy`](crate::UploadPolicy) count it.
+    /// [`UploadPolicy`](crate::UploadPolicy) count it. An attached object
+    /// counts while the account's upload hold or one of its leases keeps
+    /// it, so an uploader stops paying once only another account's lease
+    /// keeps the bytes.
     ///
     /// # Errors
     ///
@@ -417,7 +420,11 @@ where
         &self,
         account: ws_protocol::AccountId,
     ) -> Result<crate::AccountUsage, ProviderError> {
-        Ok(self.inner.state.account_usage(account).await?)
+        Ok(self
+            .inner
+            .state
+            .account_usage(account, &self.inner.clock)
+            .await?)
     }
 
     fn check_recovered(&self) -> Result<(), ProviderError> {

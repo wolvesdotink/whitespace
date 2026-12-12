@@ -37,7 +37,7 @@ use std::future::Future;
 
 use ws_protocol::{AccountId, ContentId, GrantId, MediaType, ObjectState, UnixTime};
 
-pub use postgres::{MIGRATIONS, PgStateStore, SCHEMA};
+pub use postgres::{MIGRATIONS, PgStateStore, SCHEMA, StateClaim};
 
 use crate::{AccountLimits, AccountUsage, GenerationId, StorageError, SystemClock, UploadId};
 
@@ -99,7 +99,7 @@ pub enum ReserveOutcome {
     /// was changed and no clock was read.
     InUse,
     /// The upload would pass a limit of its account. Nothing was changed
-    /// and no clock was read.
+    /// and no clock reading was stored.
     Limited,
 }
 
@@ -269,8 +269,8 @@ pub trait StateStore: Send + Sync + 'static {
     /// Section 10.3 step 4. Takes the grant id lock. If a record exists,
     /// refuses without reading the clock. If the reservation's account has
     /// limits, takes a lock of the account, which only this step takes,
-    /// and refuses without reading the clock if the new upload would pass
-    /// one of them, counted as [`account_usage`](Self::account_usage)
+    /// and refuses without storing a clock reading if the new upload would
+    /// pass one of them, counted as [`account_usage`](Self::account_usage)
     /// counts. Otherwise reads the provider clock, asks `signer_eligible`
     /// whether the key that signed the grant may still sign grants at that
     /// reading (section 12), then checks the completion deadline, and
@@ -365,7 +365,8 @@ pub trait StateStore: Send + Sync + 'static {
     /// live, first deletes it as the deletion decision does. Then attaches
     /// the staged generation with its media type if none is attached, or
     /// lists it for deletion if one is, and in both cases raises the retain
-    /// until to the clock plus the upload hold. In every one of these
+    /// until to the clock plus the upload hold, and the hold of the
+    /// record's account to the same end. In every one of these
     /// cases it notes in the record, in the same step, that the generation
     /// is no longer pending.
     fn make_servable(
@@ -417,13 +418,17 @@ pub trait StateStore: Send + Sync + 'static {
     /// `signer_eligible` whether the key that signed the lease may still
     /// sign leases at that reading (section 12), checks the lease again by
     /// checks 3 and 4, raises each retain until to
-    /// `retain_until`, and decides each state after the raise. An object
+    /// `retain_until`, and decides each state after the raise. In the same
+    /// step it raises the hold of the lease's `account` on each object to
+    /// `retain_until`, so that account pays for the bytes while the lease
+    /// keeps them. An object
     /// that is no longer live at the reading is first deleted as the
     /// deletion decision does, so the lease never brings it back and it is
     /// absent. `objects` holds no duplicates; the states come back in its
     /// order.
     fn accept_lease(
         &self,
+        account: AccountId,
         objects: &[ContentId],
         issued_at: UnixTime,
         retain_until: UnixTime,
@@ -545,13 +550,19 @@ pub trait StateStore: Send + Sync + 'static {
     /// (section 7.1 of the HTTP binding).
     fn reset_delist_cursor(&self) -> impl Future<Output = Result<(), StorageError>> + Send;
 
-    /// How much `account` uses: the bytes of the objects attached under its
-    /// grants, the bytes and number of its uploads that hold a
-    /// reservation, and the bytes of those that completed step 1 and wait
-    /// for step 2.
+    /// How much `account` uses: the bytes of the attached objects that one
+    /// of its holds keeps live at the provider clock, the bytes and number
+    /// of its uploads that hold a reservation, and the bytes of those that
+    /// completed step 1 and wait for step 2.
+    ///
+    /// An account holds an object through the upload hold of an upload
+    /// under its grant and through a lease that names it. A hold ends at
+    /// its retain until plus the clock skew, as an object does. The clock
+    /// is read from `system` and the stored value, and not stored.
     fn account_usage(
         &self,
         account: AccountId,
+        system: &dyn SystemClock,
     ) -> impl Future<Output = Result<AccountUsage, StorageError>> + Send;
 
     /// Whether the content id is on the delist list, section 10.3 step 3.

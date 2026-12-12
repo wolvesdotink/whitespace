@@ -12,11 +12,15 @@ use tokio::fs::File;
 use tokio::io::AsyncWriteExt;
 
 use super::{ClaimReleased, ClaimSignal, StagedWriter, StorageBackend};
-use crate::{GenerationId, StorageError};
+use crate::{BackendId, GenerationId, StorageError};
 
 const STAGING_DIR: &str = "staging";
 const OBJECTS_DIR: &str = "objects";
 const STAGING_SUFFIX: &str = ".part";
+/// The file in the root that holds the directory's [`BackendId`].
+const INSTANCE_FILE: &str = "instance";
+/// Where a new instance id is written before it is renamed into place.
+const INSTANCE_TEMP: &str = "instance.part";
 
 /// Stores each generation as one file under a root directory.
 ///
@@ -108,7 +112,7 @@ const FENCES: usize = 64;
 struct Dirs {
     /// The root, locked with `flock` for the backend's lifetime. Closing
     /// the descriptor releases the lock.
-    _root: OwnedFd,
+    root: OwnedFd,
     staging: OwnedFd,
     objects: OwnedFd,
     fences: Box<[Arc<tokio::sync::Mutex<()>>]>,
@@ -238,6 +242,89 @@ impl FsBackend {
     }
 }
 
+impl FsBackend {
+    /// The instance id of this directory, or `None` if it has none yet.
+    /// [`PgStateStore::claim`](crate::PgStateStore::claim) binds it to the
+    /// provider state.
+    ///
+    /// # Errors
+    ///
+    /// [`StorageError::Io`] if the file cannot be read, and
+    /// [`StorageError::Corrupt`] if it does not hold exactly 16 bytes.
+    pub async fn instance_id(&self) -> Result<Option<BackendId>, StorageError> {
+        let dirs = Arc::clone(&self.dirs);
+        blocking(None, move || {
+            let file = match rustix::fs::openat(
+                &dirs.root,
+                INSTANCE_FILE,
+                OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                Mode::empty(),
+            ) {
+                Ok(file) => std::fs::File::from(file),
+                Err(Errno::NOENT) => return Ok(None),
+                Err(e) => return Err(io("open backend instance id")(e)),
+            };
+            let mut bytes = [0u8; 17];
+            let mut len = 0;
+            loop {
+                let read = file
+                    .read_at(&mut bytes[len..], len as u64)
+                    .map_err(StorageError::io("read backend instance id"))?;
+                if read == 0 || len + read == bytes.len() {
+                    len += read;
+                    break;
+                }
+                len += read;
+            }
+            BackendId::from_slice(&bytes[..len]).map(Some)
+        })
+        .await
+    }
+
+    /// Gives this directory a new random instance id, durably, and
+    /// returns it.
+    ///
+    /// # Errors
+    ///
+    /// [`StorageError::Io`] if the directory has an instance id already or
+    /// a file operation fails, and [`StorageError::Randomness`] if the
+    /// random source fails.
+    pub async fn create_instance_id(&self) -> Result<BackendId, StorageError> {
+        let id = BackendId::random()?;
+        let dirs = Arc::clone(&self.dirs);
+        blocking(None, move || {
+            match rustix::fs::unlinkat(&dirs.root, INSTANCE_TEMP, AtFlags::empty()) {
+                Ok(()) | Err(Errno::NOENT) => {}
+                Err(e) => return Err(io("remove backend instance id")(e)),
+            }
+            let file = rustix::fs::openat(
+                &dirs.root,
+                INSTANCE_TEMP,
+                OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                Mode::RUSR | Mode::WUSR,
+            )
+            .map_err(io("create backend instance id"))?;
+            let file = std::fs::File::from(file);
+            file.write_all_at(id.as_bytes(), 0)
+                .map_err(StorageError::io("write backend instance id"))?;
+            file.sync_all()
+                .map_err(StorageError::io("sync backend instance id"))?;
+            // Never replaces an instance id the directory has.
+            rustix::fs::renameat_with(
+                &dirs.root,
+                INSTANCE_TEMP,
+                &dirs.root,
+                INSTANCE_FILE,
+                rustix::fs::RenameFlags::NOREPLACE,
+            )
+            .map_err(io("name backend instance id"))?;
+            rustix::fs::fsync(&dirs.root).map_err(io("sync backend root"))?;
+            Ok(id)
+        })
+        .await
+    }
+}
+
 fn open_dirs(root: &Path) -> Result<Dirs, StorageError> {
     let root = rustix::fs::openat(
         CWD,
@@ -281,7 +368,7 @@ fn open_dirs(root: &Path) -> Result<Dirs, StorageError> {
     // Makes the entries of `staging` and `objects` durable.
     rustix::fs::fsync(&root).map_err(io("sync backend root"))?;
     Ok(Dirs {
-        _root: root,
+        root,
         staging,
         objects,
         fences: (0..FENCES)

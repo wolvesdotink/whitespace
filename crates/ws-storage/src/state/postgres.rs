@@ -47,11 +47,18 @@
 //!   reads, so no holder of an account lock waits for another lock but
 //!   the clock row.
 //!
-//! The order is: the grant id lock, then the account lock, then content
-//! id locks in ascending order, then the grant record row, then the
-//! provider clock row. No step
+//! - The owner row. A store that holds a claim (see
+//!   [`PgStateStore::claim`]) locks the row of `provider_owner` in share
+//!   mode in the first statement of every transaction, before any lock
+//!   below. Only a claim locks it exclusively, in a transaction that takes
+//!   no other lock, so it orders nothing else.
+//!
+//! The order is: the owner row of a claimed store, then the grant id lock,
+//! then the account lock, then content id locks in ascending order, then
+//! the grant record row, then the provider clock row. No step
 //! holds a grant id lock and a content id lock together, and a grant id
-//! lock is always the first lock of its transaction, so two grant ids
+//! lock is always the first lock of its transaction after the owner row,
+//! which only a claim waits for, so two grant ids
 //! whose advisory keys collide only wait for each other. No step that
 //! holds a grant record row waits for a content id lock: the steps that
 //! hold the grant id lock take no content id lock at all. And no step
@@ -139,11 +146,14 @@
 //!   so none waits then.
 
 use std::future::Future;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
-use sqlx::{PgPool, Postgres, Transaction};
+use sqlx::{Connection, PgConnection, PgPool, Postgres, Transaction};
 use ws_core::Migration;
 use ws_protocol::limits::{MAX_CLOCK_SKEW_SECS, MAX_LEASE_DELIVERY_SECS};
-use ws_protocol::{AccountId, ContentId, GrantId, MediaType, ObjectState, UnixTime};
+use ws_protocol::{AccountId, ContentId, GrantId, MediaType, ObjectState, ProviderId, UnixTime};
 
 #[cfg(test)]
 use crate::hooks::Hooks;
@@ -153,7 +163,9 @@ use crate::state::{
     CompleteOutcome, Decision, DelistFeed, Fencer, LeaseOutcome, RemovalOutcome, Reservation,
     ReserveOutcome, ServableOutcome, Served, StagedObject, StateStore, TryFencer,
 };
-use crate::{AccountLimits, AccountUsage, GenerationId, StorageError, SystemClock, UploadId};
+use crate::{
+    AccountLimits, AccountUsage, BackendId, GenerationId, StorageError, SystemClock, UploadId,
+};
 
 /// The schema that holds the provider's tables.
 pub const SCHEMA: &str = "storage";
@@ -175,15 +187,29 @@ pub const MIGRATIONS: &[Migration] = &[
         "account_accounting",
         include_str!("../../migrations/0003_account_accounting.sql"),
     ),
+    Migration::new(
+        4,
+        "account_holds",
+        include_str!("../../migrations/0004_account_holds.sql"),
+    ),
+    Migration::new(
+        5,
+        "provider_owner",
+        include_str!("../../migrations/0005_provider_owner.sql"),
+    ),
 ];
 
 /// A [`StateStore`] in the `storage` schema of a Postgres database.
 ///
 /// Several processes of one provider can share one database: the locks
-/// and the provider clock live in the database.
+/// and the provider clock live in the database. A deployment that runs one
+/// process per state and directory, as the hosted provider does, claims
+/// the state with [`claim`](Self::claim) first, and every later step of
+/// the claimed store checks that the claim still holds.
 #[derive(Debug, Clone)]
 pub struct PgStateStore {
     pool: PgPool,
+    claim: Option<Arc<ClaimState>>,
     #[cfg(test)]
     hooks: Hooks,
 }
@@ -194,6 +220,7 @@ impl PgStateStore {
     pub fn new(pool: PgPool) -> Self {
         Self {
             pool,
+            claim: None,
             #[cfg(test)]
             hooks: Hooks::new(),
         }
@@ -224,12 +251,28 @@ impl PgStateStore {
     }
 
     async fn begin(&self) -> Result<Transaction<'static, Postgres>, StorageError> {
+        if let Some(claim) = &self.claim {
+            claim.check()?;
+        }
         let mut tx = self.pool.begin().await?;
         sqlx::raw_sql(
             "SET TRANSACTION ISOLATION LEVEL READ COMMITTED; SET LOCAL synchronous_commit TO on",
         )
         .execute(&mut *tx)
         .await?;
+        if let Some(claim) = &self.claim {
+            // A claim by another process raises the epoch under an
+            // exclusive lock of this row, so it waits for this step, and
+            // every step that starts after it fails here.
+            let epoch: Option<i64> =
+                sqlx::query_scalar("SELECT epoch FROM storage.provider_owner FOR SHARE")
+                    .fetch_optional(&mut *tx)
+                    .await?;
+            if epoch != Some(claim.epoch) {
+                claim.lost.store(true, Ordering::Release);
+                return Err(StorageError::StateLost);
+            }
+        }
         Ok(tx)
     }
 }
@@ -242,7 +285,7 @@ const GRANT_LOCK_SPACE: i32 = 0x5753_4731;
 
 /// Takes the grant id lock of section 10.3: an advisory lock that Postgres
 /// releases when the transaction ends. It must be the first lock the
-/// transaction takes. The second key folds the 16 bytes of the grant id
+/// transaction takes, apart from the owner row of a claimed store. The second key folds the 16 bytes of the grant id
 /// into 4. Two grant ids that fold to the same key only wait for each
 /// other.
 async fn lock_grant(
@@ -288,6 +331,13 @@ async fn lock_account(
 /// The usage of an account, read inside `tx`. `except` is a grant id
 /// whose record is left out.
 ///
+/// Stored bytes count the attached objects that a live hold of the
+/// account keeps: the upload hold of an upload under its grant, or a lease
+/// that names it. Whether a hold is live is decided at the provider clock
+/// read without storing it, from `now`, the system time the caller
+/// sampled, and the stored value. A clock that goes back later can only
+/// count a hold again, which refuses more, never less.
+///
 /// One statement reads the stored bytes and the pending bytes, so both
 /// come from one snapshot. Read apart, under READ COMMITTED, an upload
 /// that attaches its object and clears its pending mark between the two
@@ -296,14 +346,20 @@ async fn usage_in(
     tx: &mut Transaction<'static, Postgres>,
     account: AccountId,
     except: Option<GrantId>,
+    now: UnixTime,
     #[cfg(test)] hooks: &Hooks,
 ) -> Result<AccountUsage, StorageError> {
     let key = account.as_bytes().to_vec();
     let except = except.map_or_else(Vec::new, |g| g.as_bytes().to_vec());
+    let clock = peek_clock(tx, now).await?;
+    // A hold whose retain until is at or before this bound has passed.
+    let passed = rules::passed_bound(clock).map(encode_time);
     let (stored, pending, uploads): (i64, i64, i64) = sqlx::query_as(
         "SELECT \
-            (SELECT COALESCE(SUM(size), 0)::bigint FROM storage.objects \
-             WHERE account = $1 AND generation IS NOT NULL), \
+            (SELECT COALESCE(SUM(o.size), 0)::bigint \
+             FROM storage.objects o JOIN storage.account_holds h USING (content_id) \
+             WHERE h.account = $1 AND o.generation IS NOT NULL \
+               AND (h.retain_until = $4 OR $3::bigint IS NULL OR h.retain_until > $3)), \
             COALESCE(SUM(upload_size), 0)::bigint, \
             count(*) FILTER (WHERE state = 'reserved') \
          FROM storage.grant_records \
@@ -311,6 +367,8 @@ async fn usage_in(
     )
     .bind(&key)
     .bind(&except)
+    .bind(passed)
+    .bind(encode_time(UnixTime::NEVER))
     .fetch_one(&mut **tx)
     .await?;
     hook!(hooks, UsageRead);
@@ -502,6 +560,12 @@ async fn end_if_not_live(
     if rules::is_live(retain_until, clock) {
         return Ok((row, None));
     }
+    // The holds ended with the object. The raise that follows starts the
+    // holds of the new retain until.
+    sqlx::query("DELETE FROM storage.account_holds WHERE content_id = $1")
+        .bind(content_id.to_bytes().to_vec())
+        .execute(&mut **tx)
+        .await?;
     let detached = row.attached.map(|attached| attached.generation);
     if let Some(attached) = row.attached {
         list_for_deletion(tx, attached.generation).await?;
@@ -520,6 +584,28 @@ async fn end_if_not_live(
         },
         detached,
     ))
+}
+
+/// Raises the hold of `account` on `content_id` to `retain_until`, inside
+/// a step that holds the content id lock and raises the object's retain
+/// until at least as far, so a hold never outlasts its object.
+async fn raise_hold(
+    tx: &mut Transaction<'static, Postgres>,
+    content_id: ContentId,
+    account: AccountId,
+    retain_until: UnixTime,
+) -> Result<(), StorageError> {
+    sqlx::query(
+        "INSERT INTO storage.account_holds (content_id, account, retain_until) \
+         VALUES ($1, $2, $3) ON CONFLICT (content_id, account) \
+         DO UPDATE SET retain_until = GREATEST(storage.account_holds.retain_until, $3)",
+    )
+    .bind(content_id.to_bytes().to_vec())
+    .bind(account.as_bytes().to_vec())
+    .bind(encode_time(retain_until))
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
 }
 
 async fn delete_object_row(
@@ -639,6 +725,7 @@ impl StateStore for PgStateStore {
                 &mut tx,
                 reservation.account,
                 Some(reservation.grant_id),
+                system.now(),
                 #[cfg(test)]
                 &self.hooks,
             )
@@ -877,7 +964,8 @@ impl StateStore for PgStateStore {
         } else {
             end_if_not_live(&mut tx, staged.content_id, row, clock).await?
         };
-        let retain_until = rules::raise(row.retain_until, rules::upload_hold_end(clock));
+        let hold_end = rules::upload_hold_end(clock);
+        let retain_until = rules::raise(row.retain_until, hold_end);
         let key = staged.content_id.to_bytes().to_vec();
         let outcome = match row.attached {
             None => {
@@ -911,6 +999,11 @@ impl StateStore for PgStateStore {
                 }
             }
         };
+        // The uploader pays for the bytes while its upload hold keeps
+        // them, also when another upload attached them first.
+        if let Some(account) = staged.account {
+            raise_hold(&mut tx, staged.content_id, account, hold_end).await?;
+        }
         settle(&mut tx, staged).await?;
         tx.commit().await?;
         Ok(outcome)
@@ -989,6 +1082,7 @@ impl StateStore for PgStateStore {
 
     async fn accept_lease(
         &self,
+        account: AccountId,
         objects: &[ContentId],
         issued_at: UnixTime,
         retain_until: UnixTime,
@@ -1044,6 +1138,9 @@ impl StateStore for PgStateStore {
                 .bind(encode_time(raised))
                 .execute(&mut *tx)
                 .await?;
+            // The lease's account pays for the bytes while the lease keeps
+            // them, whoever uploaded them.
+            raise_hold(&mut tx, objects[i], account, retain_until).await?;
             let present = row.attached.is_some() && !delisted.contains(&keys[i]);
             states.push(if present {
                 ObjectState::Present
@@ -1357,12 +1454,17 @@ impl StateStore for PgStateStore {
         Ok(())
     }
 
-    async fn account_usage(&self, account: AccountId) -> Result<AccountUsage, StorageError> {
+    async fn account_usage(
+        &self,
+        account: AccountId,
+        system: &dyn SystemClock,
+    ) -> Result<AccountUsage, StorageError> {
         let mut tx = self.begin().await?;
         let usage = usage_in(
             &mut tx,
             account,
             None,
+            system.now(),
             #[cfg(test)]
             &self.hooks,
         )
@@ -1476,4 +1578,235 @@ mod tests {
         assert_eq!(encode_time(UnixTime::from_secs(0)), i64::MIN);
         assert_eq!(encode_time(UnixTime::NEVER), i64::MAX);
     }
+}
+
+/// The first key of the claim lock, a session advisory lock with two
+/// `int4` keys, apart from the grant id locks and the account locks.
+const CLAIM_LOCK_SPACE: i32 = 0x5753_4f31;
+
+/// How often the claim connection proves that it still holds the claim.
+const CLAIM_PING: Duration = Duration::from_secs(2);
+
+/// How long one proof may take before the claim counts as lost.
+const CLAIM_PING_LIMIT: Duration = Duration::from_secs(10);
+
+/// What a claimed store knows of its claim.
+#[derive(Debug)]
+struct ClaimState {
+    /// The epoch this claim wrote.
+    epoch: i64,
+    /// Set once the claim connection failed, or a step found another
+    /// epoch, or the claim was released. Never cleared.
+    lost: AtomicBool,
+}
+
+impl ClaimState {
+    fn check(&self) -> Result<(), StorageError> {
+        if self.lost.load(Ordering::Acquire) {
+            Err(StorageError::StateLost)
+        } else {
+            Ok(())
+        }
+    }
+}
+
+/// The claim of one process on a provider state, from
+/// [`PgStateStore::claim`]. Keep it for as long as the provider runs.
+///
+/// A connection of its own holds the claim lock and proves every few
+/// seconds that it still holds it. If the connection fails, the store
+/// stops at its next step. Dropping the claim ends the connection, and the
+/// store stops; [`release`](Self::release) also waits until the database
+/// released the lock, so that a restart in the same process can claim
+/// again at once.
+#[derive(Debug)]
+pub struct StateClaim {
+    state: Arc<ClaimState>,
+    stop: Option<tokio::sync::oneshot::Sender<()>>,
+    task: Option<tokio::task::JoinHandle<()>>,
+}
+
+impl StateClaim {
+    /// Whether the claim still holds, as far as this process knows.
+    pub fn holds(&self) -> bool {
+        !self.state.lost.load(Ordering::Acquire)
+    }
+
+    /// Releases the claim: stops the store, releases the claim lock and
+    /// closes its connection. Close the provider first.
+    pub async fn release(mut self) {
+        self.state.lost.store(true, Ordering::Release);
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+        }
+        if let Some(task) = self.task.take() {
+            let _ = task.await;
+        }
+    }
+}
+
+impl Drop for StateClaim {
+    fn drop(&mut self) {
+        self.state.lost.store(true, Ordering::Release);
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+        }
+    }
+}
+
+impl PgStateStore {
+    /// Claims this provider state for this process, before restart
+    /// recovery, and returns the store that checks the claim in every step
+    /// along with the claim. Migrate first.
+    ///
+    /// 1. On a connection of its own, takes the claim lock without
+    ///    waiting. If another process holds it, fails with
+    ///    [`StorageError::StateClaimed`] and changes nothing.
+    /// 2. Reads the owner row. If there is none, the state is new or comes
+    ///    from before claims: if `instance` is `None`, it calls `create`,
+    ///    which gives the backend directory a new instance id, and notes
+    ///    that id and `provider` in a new owner row. If the directory has
+    ///    an instance id but the state has no owner, the directory belongs
+    ///    to other state, and the claim fails.
+    /// 3. If there is an owner row, `provider` and `instance` must match
+    ///    it, or the claim fails with [`StorageError::StateMismatch`].
+    /// 4. Raises the epoch, so that a process that held the claim before
+    ///    and lost its connection changes nothing more.
+    ///
+    /// # Errors
+    ///
+    /// [`StorageError::StateClaimed`], [`StorageError::StateMismatch`],
+    /// the errors of `create`, and [`StorageError::Database`].
+    pub async fn claim<F, Fut>(
+        self,
+        provider: ProviderId,
+        instance: Option<BackendId>,
+        create: F,
+    ) -> Result<(Self, StateClaim), StorageError>
+    where
+        F: FnOnce() -> Fut + Send,
+        Fut: Future<Output = Result<BackendId, StorageError>> + Send,
+    {
+        let mut conn = PgConnection::connect_with(&self.pool.connect_options()).await?;
+        let locked: bool = sqlx::query_scalar("SELECT pg_try_advisory_lock($1, 0)")
+            .bind(CLAIM_LOCK_SPACE)
+            .fetch_one(&mut conn)
+            .await?;
+        if !locked {
+            let _ = conn.close().await;
+            return Err(StorageError::StateClaimed);
+        }
+        let epoch = match claim_owner(&mut conn, provider, instance, create).await {
+            Ok(epoch) => epoch,
+            Err(err) => {
+                let _ = conn.close().await;
+                return Err(err);
+            }
+        };
+        let state = Arc::new(ClaimState {
+            epoch,
+            lost: AtomicBool::new(false),
+        });
+        let (stop, stopped) = tokio::sync::oneshot::channel();
+        let task = tokio::spawn(watch_claim(conn, Arc::clone(&state), stopped));
+        Ok((
+            Self {
+                claim: Some(Arc::clone(&state)),
+                ..self
+            },
+            StateClaim {
+                state,
+                stop: Some(stop),
+                task: Some(task),
+            },
+        ))
+    }
+}
+
+/// Steps 2 to 4 of [`PgStateStore::claim`], on the claim connection, which
+/// holds the claim lock. Returns the new epoch.
+async fn claim_owner<F, Fut>(
+    conn: &mut PgConnection,
+    provider: ProviderId,
+    instance: Option<BackendId>,
+    create: F,
+) -> Result<i64, StorageError>
+where
+    F: FnOnce() -> Fut + Send,
+    Fut: Future<Output = Result<BackendId, StorageError>> + Send,
+{
+    let mut tx = conn.begin().await?;
+    let row: Option<(Vec<u8>, Vec<u8>, i64)> = sqlx::query_as(
+        "SELECT provider_id, backend_id, epoch FROM storage.provider_owner FOR UPDATE",
+    )
+    .fetch_optional(&mut *tx)
+    .await?;
+    let epoch = match row {
+        None => {
+            if instance.is_some() {
+                return Err(StorageError::StateMismatch(
+                    "the backend directory belongs to other provider state: \
+                     it has an instance id, and this state notes none",
+                ));
+            }
+            let created = create().await?;
+            sqlx::query(
+                "INSERT INTO storage.provider_owner (provider_id, backend_id, epoch) \
+                 VALUES ($1, $2, 1)",
+            )
+            .bind(provider.as_bytes().to_vec())
+            .bind(created.as_bytes().to_vec())
+            .execute(&mut *tx)
+            .await?;
+            1
+        }
+        Some((owner, backend, epoch)) => {
+            if owner != provider.as_bytes() {
+                return Err(StorageError::StateMismatch(
+                    "the provider state belongs to another provider id",
+                ));
+            }
+            if instance.map(|id| id.as_bytes().to_vec()) != Some(backend) {
+                return Err(StorageError::StateMismatch(
+                    "the provider state belongs to another backend directory",
+                ));
+            }
+            let epoch = epoch.checked_add(1).ok_or(StorageError::Corrupt("epoch"))?;
+            sqlx::query("UPDATE storage.provider_owner SET epoch = $1")
+                .bind(epoch)
+                .execute(&mut *tx)
+                .await?;
+            epoch
+        }
+    };
+    tx.commit().await?;
+    Ok(epoch)
+}
+
+/// Keeps the claim connection, and with it the claim lock, until `stop`
+/// fires or the connection fails, proving every [`CLAIM_PING`] that it
+/// still holds the lock.
+async fn watch_claim(
+    mut conn: PgConnection,
+    state: Arc<ClaimState>,
+    mut stop: tokio::sync::oneshot::Receiver<()>,
+) {
+    loop {
+        tokio::select! {
+            _ = &mut stop => break,
+            () = tokio::time::sleep(CLAIM_PING) => {}
+        }
+        let ping = tokio::time::timeout(CLAIM_PING_LIMIT, conn.ping()).await;
+        if !matches!(ping, Ok(Ok(()))) {
+            state.lost.store(true, Ordering::Release);
+            tracing::error!("the provider state claim connection failed; the provider stops");
+            return;
+        }
+    }
+    state.lost.store(true, Ordering::Release);
+    let _ = sqlx::query("SELECT pg_advisory_unlock($1, 0)")
+        .bind(CLAIM_LOCK_SPACE)
+        .execute(&mut conn)
+        .await;
+    let _ = conn.close().await;
 }

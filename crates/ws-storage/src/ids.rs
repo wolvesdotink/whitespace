@@ -24,6 +24,13 @@ pub struct GenerationId([u8; ID_LEN]);
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct UploadId([u8; ID_LEN]);
 
+/// Names one backend directory. The filesystem backend keeps it in a file
+/// of its root, and the state store notes the one it belongs to, so a
+/// provider never runs on state and bytes that were not kept together.
+/// See [`PgStateStore::claim`](crate::PgStateStore::claim).
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct BackendId([u8; ID_LEN]);
+
 macro_rules! random_id {
     ($name:ident) => {
         impl $name {
@@ -70,6 +77,7 @@ macro_rules! random_id {
 
 random_id!(GenerationId);
 random_id!(UploadId);
+random_id!(BackendId);
 
 impl GenerationId {
     /// The text form: 32 lowercase hex digits.

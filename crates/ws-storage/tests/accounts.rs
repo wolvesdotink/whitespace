@@ -195,3 +195,66 @@ async fn stored_bytes_count_per_account(pool: PgPool) {
     p.sweep().await.unwrap();
     assert_eq!(p.account_usage(account).await.unwrap().stored_bytes, 0);
 }
+
+/// An account pays for an object while its own hold keeps it: the upload
+/// hold of its upload, or its lease. Once the uploader's hold ends and only
+/// another account's lease keeps the bytes, the lease's account pays and
+/// the uploader may use the bytes again.
+#[sqlx::test(migrations = false)]
+async fn the_account_whose_hold_keeps_an_object_pays_for_it(pool: PgPool) {
+    let mut f = Fixture::new(pool).await;
+    let p = with_policy(&mut f, UploadPolicy::new().max_stored_bytes(150)).await;
+    let (uploader, retainer) = (AccountId::from_bytes(SERVED), AccountId::from_bytes(OTHER));
+    let stored = |p: &TestProvider, account| {
+        let p = p.clone();
+        async move { p.account_usage(account).await.unwrap().stored_bytes }
+    };
+
+    let first = object(1, 100);
+    let id = upload(&p, &f.grant(&first), &first)
+        .await
+        .unwrap()
+        .content_id;
+    assert_eq!(
+        (stored(&p, uploader).await, stored(&p, retainer).await),
+        (100, 0)
+    );
+    let lease = f.lease_for(
+        OTHER,
+        f.now(),
+        &[id],
+        t(T0 + 2 * 86_400),
+        f.provider_id,
+        &f.hub,
+    );
+    p.accept_lease(&lease).await.unwrap();
+    assert_eq!(
+        (stored(&p, uploader).await, stored(&p, retainer).await),
+        (100, 100)
+    );
+    let second = object(2, 100);
+    assert_eq!(
+        code(upload(&p, &f.grant(&second), &second).await),
+        "rate_limited"
+    );
+
+    // The upload hold lasts until the hold end plus the clock skew.
+    let hold_end = T0 + 21_600 + 300;
+    f.clock.set(t(hold_end - 1));
+    assert_eq!(stored(&p, uploader).await, 100);
+    f.clock.set(t(hold_end));
+    assert_eq!(
+        (stored(&p, uploader).await, stored(&p, retainer).await),
+        (0, 100)
+    );
+    assert_eq!(read(&p, id, None).await.unwrap(), first);
+    upload(&p, &f.grant(&second), &second).await.unwrap();
+    assert_eq!(stored(&p, uploader).await, 100);
+
+    // A new upload of bytes the provider holds would start a new hold of
+    // the uploader, so the limit counts it like any upload.
+    assert_eq!(
+        code(upload(&p, &f.grant(&first), &first).await),
+        "rate_limited"
+    );
+}

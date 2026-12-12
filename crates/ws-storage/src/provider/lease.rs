@@ -70,6 +70,7 @@ where
             .inner
             .state
             .accept_lease(
+                contents.account(),
                 contents.objects(),
                 contents.issued_at(),
                 retain_until,

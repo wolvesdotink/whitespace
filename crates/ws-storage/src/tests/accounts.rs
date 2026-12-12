@@ -62,7 +62,7 @@ async fn a_second_reservation_of_the_account_waits_and_counts_the_first(pool: Pg
     assert_eq!(join(first).await, ReserveOutcome::Reserved);
     assert_eq!(join(second).await, ReserveOutcome::Limited);
     let usage = second_store
-        .account_usage(AccountId::from_bytes([1; 16]))
+        .account_usage(AccountId::from_bytes([1; 16]), &f.clock)
         .await
         .unwrap();
     assert_eq!(usage.uploads, 1);
@@ -120,7 +120,9 @@ async fn rows_from_before_the_accounting_count_for_no_account(pool: PgPool) {
     // rows came from a provider before it, and is upgraded again.
     f.close_provider().await;
     sqlx::raw_sql(
-        "ALTER TABLE storage.grant_records DROP COLUMN account, DROP COLUMN upload_size; \
+        "DROP TABLE storage.provider_owner; DROP TABLE storage.account_holds; \
+         DELETE FROM ws_core.schema_migrations WHERE module = 'storage' AND version IN (4, 5); \
+         ALTER TABLE storage.grant_records DROP COLUMN account, DROP COLUMN upload_size; \
          ALTER TABLE storage.objects DROP COLUMN account; \
          DELETE FROM ws_core.schema_migrations WHERE module = 'storage' AND version = 3",
     )

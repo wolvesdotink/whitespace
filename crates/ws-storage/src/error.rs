@@ -114,6 +114,21 @@ pub enum StorageError {
     /// [`Provider::close`](crate::Provider::close).
     #[error("another provider uses this backend")]
     BackendClaimed,
+    /// Another process holds the claim on this provider state, see
+    /// [`PgStateStore::claim`](crate::PgStateStore::claim).
+    #[error("another process holds this provider state")]
+    StateClaimed,
+    /// The provider state belongs to another provider or another backend
+    /// directory, or the backend directory belongs to other state, see
+    /// [`PgStateStore::claim`](crate::PgStateStore::claim). The text says
+    /// which.
+    #[error("{0}")]
+    StateMismatch(&'static str),
+    /// This process lost its claim on the provider state: its claim
+    /// connection ended, or another process claimed the state since. The
+    /// store changes nothing more.
+    #[error("this process lost its claim on the provider state")]
+    StateLost,
     /// A blocking task panicked or was cancelled.
     #[error("background task failed")]
     Task,

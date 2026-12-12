@@ -155,7 +155,7 @@ pub use backend::{ClaimReleased, ClaimSignal, StagedWriter, StorageBackend};
 pub use backend::{FsBackend, FsClaim, FsFence};
 pub use clock::{ManualClock, OsClock, SystemClock};
 pub use error::{ProviderError, Refusal, StorageError};
-pub use ids::{GenerationId, UploadId};
+pub use ids::{BackendId, GenerationId, UploadId};
 pub use keys::{Cutoffs, DuplicateHubKey, HubGrantKey, HubKeys, KeySource};
 pub use policy::{AccountLimits, AccountUsage, ProviderOptions, UploadPolicy, WatchTimings};
 pub use provider::{
@@ -174,5 +174,5 @@ extern crate self as ws_storage;
 pub use state::{
     CompleteOutcome, Decision, DelistFeed, Fencer, HeldFence, LeaseOutcome, MIGRATIONS,
     PgStateStore, RemovalOutcome, Reservation, ReserveOutcome, SCHEMA, ServableOutcome, Served,
-    StagedObject, StateStore, TryFencer,
+    StagedObject, StateClaim, StateStore, TryFencer,
 };
