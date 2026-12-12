@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use sqlx::PgPool;
 use ws_crypto::{SignatureAlgorithm, SigningKey};
 use ws_protocol::{ContentId, KeyId, StructureType, UnixTime};
-use ws_storage::{FsBackend, HubGrantKey, HubKeys, KeySource, PgStateStore, Provider};
+use ws_storage::{Cutoffs, FsBackend, HubGrantKey, HubKeys, KeySource, PgStateStore, Provider};
 
 use super::common::*;
 use super::{Hooked, on_first};
@@ -21,8 +21,11 @@ async fn rotated(f: &mut Hooked) -> TestProvider {
     let current = SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap();
     let keys = HubKeys::new(current.verifying_key().clone()).with_retired(
         f.hub.verifying_key().clone(),
-        t(CUT_OFF),
-        t(CUT_OFF),
+        Cutoffs {
+            grants: t(CUT_OFF),
+            leases: t(CUT_OFF),
+            delist_pages: t(CUT_OFF),
+        },
     );
     f.with_keys(keys).await
 }
@@ -114,8 +117,11 @@ fn rotated_keys(f: &Hooked, until: u64) -> HubKeys {
     let current = SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap();
     HubKeys::new(current.verifying_key().clone()).with_retired(
         f.hub.verifying_key().clone(),
-        t(until),
-        t(until),
+        Cutoffs {
+            grants: t(until),
+            leases: t(until),
+            delist_pages: t(until),
+        },
     )
 }
 
