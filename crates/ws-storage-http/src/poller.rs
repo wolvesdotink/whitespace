@@ -5,10 +5,12 @@ use std::future::Future;
 use std::pin::Pin;
 use std::time::Duration;
 
+use tokio::sync::watch;
 use ws_protocol::ProviderId;
+use ws_storage::rules::DELIST_ALERT_SECS;
 use ws_storage::{
-    DelistApplied, KeySource, Provider, ProviderError, Refusal, StateStore, StorageBackend,
-    SystemClock,
+    DelistApplied, DelistStatus, KeySource, Provider, ProviderError, Refusal, StateStore,
+    StorageBackend, SystemClock,
 };
 
 use crate::config::{MAX_POLL_PAUSE, PollTimings};
@@ -32,11 +34,29 @@ pub enum FetchError {
     Transport(String),
 }
 
+/// How long the poller waits before it looks again at the time of the
+/// alert, when the provider clock had not reached it yet at the time the
+/// system clock said.
+const STALE_RECHECK: Duration = Duration::from_secs(1);
+
+/// How long until the alert of storage section 16.3 is due, by `status`.
+fn until_stale(status: &DelistStatus) -> Duration {
+    let due = status
+        .fresh_since
+        .as_secs()
+        .saturating_add(DELIST_ALERT_SECS);
+    Duration::from_secs(due.saturating_sub(status.clock.as_secs()))
+}
+
 /// Where the poller gets delist pages: the hub's endpoint
 /// `GET {hub}/storage/v1/providers/{provider id}/delistings?after={cursor}`.
 ///
 /// [`HttpDelistSource`](crate::HttpDelistSource) asks the hub over HTTP.
 /// Tests and hosts with their own HTTP client implement it themselves.
+///
+/// The poller gives each fetch [`PollTimings::request_timeout`] and drops
+/// it at that deadline, whatever the source does, so a fetch must be
+/// safe to drop at any await point.
 pub trait DelistSource: Send + Sync + 'static {
     /// The body of the hub's 200 answer for `provider` and the cursor
     /// `after`: a delist page envelope, unverified.
@@ -83,12 +103,20 @@ pub struct PollStep {
 /// that doubles on each failure in a row, up to the backoff ceiling. It
 /// never resets the cursor on its own, so a forged `not_found` cannot send
 /// it back to cursor 0.
+///
+/// Each fetch ends at [`PollTimings::request_timeout`], for every
+/// [`DelistSource`], and counts as a failed poll then. While a fetch is
+/// outstanding, the poller also watches the time of the alert of storage
+/// section 16.3 by the provider clock, so a source that does not answer
+/// does not delay the alert. [`stale`](Self::stale) tells a host when the
+/// alert is due.
 pub struct DelistPoller<B, S, K, C> {
     provider: Provider<B, S, K, C>,
     source: std::sync::Arc<dyn DelistSource>,
     timings: PollTimings,
     failures: u32,
     retried_expired: bool,
+    stale: watch::Sender<bool>,
 }
 
 impl<B, S, K, C> DelistPoller<B, S, K, C>
@@ -110,7 +138,16 @@ where
             timings,
             failures: 0,
             retried_expired: false,
+            stale: watch::Sender::new(false),
         }
+    }
+
+    /// Whether the provider has verified no fresh page for 1800 seconds and
+    /// SHOULD alert its operator (storage section 16.3). It turns true as
+    /// soon as the poller sees it, also while a fetch is outstanding, and
+    /// false after a fresh page.
+    pub fn stale(&self) -> watch::Receiver<bool> {
+        self.stale.subscribe()
     }
 
     /// Failed polls in a row.
@@ -127,7 +164,7 @@ where
                 PollOutcome::Provider(crate::problem::code_of(&error)),
                 self.failed(None),
             ),
-            Ok(status) => match self.source.fetch(self.provider.id(), status.cursor).await {
+            Ok(status) => match self.fetch(status).await {
                 Err(error) => {
                     let retry_after = match &error {
                         FetchError::Status {
@@ -185,20 +222,56 @@ where
                 },
             },
         };
-        if let Ok(status) = self.provider.delist_status().await
-            && status.stale
-        {
-            tracing::error!(
-                fresh_since = status.fresh_since.as_secs(),
-                "no fresh delist page for 1800 seconds; the operator should check the hub"
-            );
-            alert = true;
+        if let Ok(status) = self.provider.delist_status().await {
+            alert |= self.note_staleness(&status);
         }
         PollStep {
             outcome,
             wait,
             alert,
         }
+    }
+
+    /// Asks the source for the page after the cursor of `status`, for at
+    /// most the request timeout. Meanwhile it checks at the time of the
+    /// alert, by the provider clock, whether the alert is due.
+    async fn fetch(&self, status: DelistStatus) -> Result<Vec<u8>, FetchError> {
+        let fetch = tokio::time::timeout(
+            self.timings.request_timeout,
+            self.source.fetch(self.provider.id(), status.cursor),
+        );
+        let mut fetch = std::pin::pin!(fetch);
+        let mut wait = until_stale(&status);
+        loop {
+            tokio::select! {
+                biased;
+                fetched = &mut fetch => {
+                    return fetched
+                        .unwrap_or_else(|_| Err(FetchError::Transport("timed out".to_owned())));
+                }
+                () = tokio::time::sleep(wait) => {
+                    wait = match self.provider.delist_status().await {
+                        Ok(status) if self.note_staleness(&status) => MAX_POLL_PAUSE,
+                        Ok(status) => until_stale(&status).max(STALE_RECHECK),
+                        Err(_) => STALE_RECHECK,
+                    };
+                }
+            }
+        }
+    }
+
+    /// Records whether the alert is due by `status`, and logs it if it is.
+    /// Returns whether it is.
+    fn note_staleness(&self, status: &DelistStatus) -> bool {
+        if status.stale {
+            tracing::error!(
+                fresh_since = status.fresh_since.as_secs(),
+                "no fresh delist page for 1800 seconds; the operator should check the hub"
+            );
+        }
+        self.stale
+            .send_if_modified(|stale| std::mem::replace(stale, status.stale) != status.stale);
+        status.stale
     }
 
     /// Notes a failed poll and returns the pause before the next one: the

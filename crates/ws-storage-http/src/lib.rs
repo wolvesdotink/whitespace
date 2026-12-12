@@ -72,7 +72,9 @@ use ws_protocol::http::ProviderDescription;
 use ws_storage::{KeySource, Provider, StateStore, StorageBackend, SystemClock};
 
 pub use client::HttpDelistSource;
-pub use config::{Config, ConfigError, HubConfig, Limits, MAX_POLL_PAUSE, PollTimings};
+pub use config::{
+    Config, ConfigError, HubConfig, Limits, MAX_POLL_PAUSE, MAX_POLL_REQUEST_TIMEOUT, PollTimings,
+};
 pub use poller::{DelistPoller, DelistSource, FetchError, PollOutcome, PollStep};
 pub use problem::status_of;
 pub use range::parse_range;

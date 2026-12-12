@@ -537,3 +537,64 @@ async fn a_request_that_times_out_closes_its_connection(pool: PgPool) {
         assert!(closed.is_ok(), "the connection outlived its request");
     }
 }
+
+/// A source that never answers.
+struct Silent;
+
+impl ws_storage_http::DelistSource for Silent {
+    fn fetch(
+        &self,
+        _provider: ProviderId,
+        _after: u64,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Vec<u8>, FetchError>> + Send + '_>>
+    {
+        Box::pin(std::future::pending())
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_source_that_never_answers_fails_at_the_deadline(pool: PgPool) {
+    let f = fixture(pool).await;
+    let timings = PollTimings {
+        request_timeout: Duration::from_millis(100),
+        ..TIMINGS
+    };
+    let mut poller = DelistPoller::new(f.provider.clone(), Arc::new(Silent), timings);
+    let step = tokio::time::timeout(WAIT_LIMIT, poller.poll_once())
+        .await
+        .expect("the poll outlived its deadline");
+    assert!(
+        matches!(step.outcome, PollOutcome::Failed(FetchError::Transport(_))),
+        "{step:?}"
+    );
+    assert_eq!(step.wait, TIMINGS.backoff_base);
+    assert_eq!(cursor(&f).await, 0);
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_alert_comes_while_a_fetch_is_outstanding(pool: PgPool) {
+    let f = fixture(pool).await;
+    let timings = PollTimings {
+        request_timeout: ws_storage_http::MAX_POLL_REQUEST_TIMEOUT,
+        ..TIMINGS
+    };
+    let mut poller = DelistPoller::new(f.provider.clone(), Arc::new(Silent), timings);
+    let mut stale = poller.stale();
+    // The feed counts the alert from its first reading.
+    assert_eq!(
+        f.provider.delist_status().await.unwrap().fresh_since,
+        f.now()
+    );
+    f.clock.advance(DELIST_ALERT_SECS - 1);
+    let polling = tokio::spawn(async move { poller.poll_once().await });
+    // One second before the alert time, by the provider clock, nothing is
+    // due. Then the clock reaches it while the fetch is still outstanding.
+    assert!(!*stale.borrow());
+    f.clock.advance(1);
+    tokio::time::timeout(WAIT_LIMIT, stale.wait_for(|stale| *stale))
+        .await
+        .expect("no alert while the fetch was outstanding")
+        .unwrap();
+    assert!(!polling.is_finished());
+    polling.abort();
+}

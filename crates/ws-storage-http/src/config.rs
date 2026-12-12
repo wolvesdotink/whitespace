@@ -8,6 +8,11 @@ use ws_protocol::limits::{MAX_LEASE_BATCH, MAX_OBJECT_SIZE};
 /// binding allows, and the cap on a `Retry-After` the poller follows.
 pub const MAX_POLL_PAUSE: Duration = Duration::from_secs(300);
 
+/// The longest [`PollTimings::request_timeout`]. Together with the longest
+/// pause, it keeps two polls at most ten minutes apart, well within the
+/// 1800 seconds of the alert of storage section 16.3.
+pub const MAX_POLL_REQUEST_TIMEOUT: Duration = Duration::from_secs(300);
+
 /// Everything the adapter needs besides the provider.
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -166,7 +171,9 @@ pub struct PollTimings {
     pub backoff_base: Duration,
     /// The longest pause after failed polls, at most [`MAX_POLL_PAUSE`].
     pub backoff_max: Duration,
-    /// How long one request to the hub may take.
+    /// How long one request to the hub may take, above 0 and at most
+    /// [`MAX_POLL_REQUEST_TIMEOUT`]. The poller drops a fetch at this
+    /// deadline, whatever the [`DelistSource`](crate::DelistSource).
     pub request_timeout: Duration,
 }
 
@@ -194,8 +201,10 @@ impl PollTimings {
         {
             return Err(ConfigError("the poll backoff is out of range"));
         }
-        if self.request_timeout.is_zero() {
-            return Err(ConfigError("the poll request timeout is zero"));
+        if self.request_timeout.is_zero() || self.request_timeout > MAX_POLL_REQUEST_TIMEOUT {
+            return Err(ConfigError(
+                "the poll request timeout is not above 0 and at most 300 seconds",
+            ));
         }
         Ok(())
     }
@@ -215,3 +224,19 @@ impl PollTimings {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("invalid configuration: {0}")]
 pub struct ConfigError(pub &'static str);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_poll_request_timeout_is_bounded() {
+        let mut timings = PollTimings::default();
+        timings.request_timeout = MAX_POLL_REQUEST_TIMEOUT;
+        assert!(timings.check().is_ok());
+        timings.request_timeout = MAX_POLL_REQUEST_TIMEOUT + Duration::from_secs(1);
+        assert!(timings.check().is_err());
+        timings.request_timeout = Duration::ZERO;
+        assert!(timings.check().is_err());
+    }
+}
