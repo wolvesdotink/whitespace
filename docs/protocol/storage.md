@@ -186,7 +186,7 @@ The time bounds above hold by the clock of the party that checks. They match rea
 
 ### What this design does not protect
 
-- Confidentiality of media, also before publication. Posts are public once published. Before that, an observer of the creator's traffic can read the bytes and their content ids, and fetch the bytes from the provider by content id, whatever the transport (section 8, "What the gate governs"). Private media, and application-layer confidentiality for unpublished media, are future work.
+- Confidentiality of media. Posts are public once published. An observer who can read the application messages can learn content ids from grant requests and uploads and the signed manifest envelope from registration. A provider serves any available object to a requester who knows its content id. The gate controls what the hub serves. Confidentiality of unpublished media is outside this version's application-layer guarantees. Private media are future work.
 - Viewer privacy from providers and from the network. The app plans a proxy option, outside this protocol.
 - Availability. A provider or the hub can make content unavailable.
 - Freshness. A replayed old manifest verifies until its expiry time, if it has one. Deletion and delisting are enforced by the hub and by honest providers, not by cryptography.
@@ -481,7 +481,7 @@ The publish gate. The hub MUST NOT publish a manifest before it has done all of 
 
 Steps 1 to 3 MAY happen before the manifest exists: when the app reports that an upload completed, the hub fetches the object from the provider the grant names, verifies it against the grant's content id and size, and scans it. A content id names exact bytes, so the result holds for every entry with that content id and size. This needs no new format: the grant already names the content id, the size and the provider. Nothing that the hub checks this way is shown to anyone. A viewer still shows only objects of a published manifest or of a verified derivation of one (section 11). Step 4 needs the manifest id, so it always comes after the manifest.
 
-What the gate governs. The gate governs what the hub shows, not what an on-path observer of the creator can learn. Before the gate passes, an observer of the creator's own traffic can read the upload, its grant and the registration, and so learn the envelope, the manifest id and the content ids it lists. A provider serves an object's bytes to anyone who presents its content id (HTTP binding, section 4.1). No security property depends on TLS, so this protocol does not keep unpublished media confidential (section 4, "What this design does not protect").
+What the gate governs. An observer who can read the application messages can learn content ids from grant requests and uploads and the signed manifest envelope from registration. A provider serves any available object to a requester who knows its content id. The gate controls what the hub serves. Confidentiality of unpublished media is outside this version's application-layer guarantees. See section 4, "What this design does not protect".
 
 Step 4 comes after steps 1 to 3 for each object. So an acknowledgement of present tells the hub that the provider holds the bytes it checked, under a lease that keeps them long enough, decided after any deletion that happened while the hub fetched and scanned. If the provider deleted the object in the meantime, its answer is absent.
 
