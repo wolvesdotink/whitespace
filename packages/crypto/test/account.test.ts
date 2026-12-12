@@ -9,7 +9,9 @@ import {
   AccountRecordDamagedError,
   AcknowledgementError,
   type CreateAccountResult,
+  CryptoError,
   createAccount,
+  discardDamagedAccountRecord,
   discardPendingAccount,
   finalizeAccount,
   fromBase64,
@@ -17,6 +19,7 @@ import {
   loadRootKey,
   loadSession,
   MemorySecretStore,
+  markSignedOut,
   readAccountRecord,
   resumeAccount,
   type SecretStore,
@@ -143,7 +146,8 @@ describe("a matching acknowledgement", () => {
     const store = new MemorySecretStore();
     const hub = fakeHub(["ack", "ack"]);
     const created = acknowledged(await createAccount(crypto, options(store, hub.fetch)));
-    expect(created.record).toMatchObject({ state: "acknowledged", revision: 1 });
+    // The claim is revision 0, the attempt 1, the acknowledgement 2.
+    expect(created.record).toMatchObject({ state: "acknowledged", revision: 2, attempts: 1 });
     expect(created.record.account).toBe(created.session.accountText);
     expect(await readAccountRecord(store)).toEqual(created.record);
     // Not established yet: the keys are only in the record.
@@ -152,11 +156,14 @@ describe("a matching acknowledgement", () => {
 
     // The acknowledgement is unsigned, so the enrolment can still be sent.
     const resent = acknowledged(await resumeAccount(crypto, options(store, hub.fetch)));
-    expect(resent.record).toEqual(created.record);
+    expect(resent.record).toEqual({ ...created.record, revision: 3, attempts: 2 });
+    expect(await readAccountRecord(store)).toEqual(resent.record);
     expect(hub.attempts[1]?.body).toBe(hub.attempts[0]?.body);
 
-    const finalized = await finalizeAccount(store, created.record);
-    expect(finalized).toMatchObject({ id: created.record.id, state: "finalized", revision: 2 });
+    // The version from before the resume is stale.
+    expect(await finalizeAccount(crypto, store, f.hubRootKey, created.record)).toBeNull();
+    const finalized = await finalizeAccount(crypto, store, f.hubRootKey, resent.record);
+    expect(finalized).toMatchObject({ id: created.record.id, state: "finalized", revision: 4 });
     expect(await resumeAccount(crypto, options(store, hub.fetch))).toBeNull();
     expect(hexOf((await loadRootKey(crypto, store))?.keyId ?? new Uint8Array())).toBe(
       hexOf(created.rootKey.keyId),
@@ -167,7 +174,7 @@ describe("a matching acknowledgement", () => {
     );
     // Finalizing again returns the record as it is. A finalized record is
     // not discarded.
-    expect(await finalizeAccount(store, created.record)).toEqual(finalized);
+    expect(await finalizeAccount(crypto, store, f.hubRootKey, created.record)).toEqual(finalized);
     expect(await discardPendingAccount(store, finalized as AccountRecord)).toBe(false);
     await expect(createAccount(crypto, options(store, hub.fetch))).rejects.toBeInstanceOf(
       StoreOccupiedError,
@@ -178,11 +185,13 @@ describe("a matching acknowledgement", () => {
     const store = new MemorySecretStore();
     const hub = fakeHub([lost, "ack"]);
     const first = unknown(await createAccount(crypto, options(store, hub.fetch)));
-    expect(first.record).toMatchObject({ state: "pending", revision: 0 });
+    expect(first.record).toMatchObject({ state: "pending", revision: 1, attempts: 1 });
     acknowledged(await resumeAccount(crypto, options(store, hub.fetch)));
-    // The record moved on to revision 1, so the pending version is stale.
-    expect(await finalizeAccount(store, first.record)).toBeNull();
-    expect(await finalizeAccount(store, { ...first.record, id: "00".repeat(16) })).toBeNull();
+    // The record moved on, so the pending version is stale.
+    expect(await finalizeAccount(crypto, store, f.hubRootKey, first.record)).toBeNull();
+    expect(
+      await finalizeAccount(crypto, store, f.hubRootKey, { ...first.record, id: "00".repeat(16) }),
+    ).toBeNull();
     expect(await state(store)).toBe("acknowledged");
   });
 
@@ -190,7 +199,9 @@ describe("a matching acknowledgement", () => {
     const store = new MemorySecretStore();
     const hub = fakeHub([lost]);
     const first = unknown(await createAccount(crypto, options(store, hub.fetch)));
-    expect(await finalizeAccount(store, first.record)).toMatchObject({ state: "finalized" });
+    expect(await finalizeAccount(crypto, store, f.hubRootKey, first.record)).toMatchObject({
+      state: "finalized",
+    });
     expect(await loadSession(crypto, store, f.hubRootKey)).not.toBeNull();
   });
 });
@@ -236,13 +247,31 @@ describe("an answer that does not acknowledge this account", () => {
           .then((body: object) => json(201, { ...body, device_key_id: "11".repeat(32) })),
       "wrong_device_key",
     ],
+    ...(
+      [
+        ["a negative time", -1],
+        ["a time past the safe integer range", 2 ** 53],
+        ["a fractional time", 1.5],
+        ["a time as a string", "1700000000"],
+      ] as const
+    ).map(
+      ([label, recorded_at]) =>
+        [
+          label,
+          (_: Attempt, ack: () => Response) =>
+            ack()
+              .json()
+              .then((body: object) => json(201, { ...body, recorded_at })),
+          "invalid_shape",
+        ] as const,
+    ),
   ] as const)("such as %s keeps the record pending", async (_, answer, reason) => {
     const store = new MemorySecretStore();
     const hub = fakeHub([answer, "ack"]);
     const result = unknown(await createAccount(crypto, options(store, hub.fetch)));
     expect(result.error).toBeInstanceOf(AcknowledgementError);
     expect(result.error).toMatchObject({ kind: "acknowledgement", reason });
-    expect(result.record).toMatchObject({ state: "pending", revision: 0 });
+    expect(result.record).toMatchObject({ state: "pending", revision: 1, attempts: 1 });
     expect(await state(store)).toBe("pending");
     // The same enrolment goes out again.
     acknowledged(await resumeAccount(crypto, options(store, hub.fetch)));
@@ -318,7 +347,7 @@ describe("a first request that cannot be signed", () => {
     expect(result.error.kind).toBe("signature");
     expect(hub.attempts).toHaveLength(0);
     expect(await readAccountRecord(store)).toEqual(result.record);
-    expect(result.record.state).toBe("pending");
+    expect(result.record).toMatchObject({ state: "pending", revision: 0, attempts: 0 });
 
     // The same keys still create the account.
     const resumed = acknowledged(await resumeAccount(crypto, options(store, hub.fetch)));
@@ -378,6 +407,8 @@ describe("a first request that cannot be signed", () => {
     release.open();
     const created = notSent(await creating);
     expect(await state(inner)).toBe("pending");
+    // The result shows the resume's attempt.
+    expect(created.record).toMatchObject({ revision: 1, attempts: 1 });
 
     answered.open();
     const resumed = acknowledged(await resuming);
@@ -416,6 +447,8 @@ describe("discarding", () => {
       await sent.promise;
       const record = await readAccountRecord(store);
       if (record === null) throw new Error("no record");
+      // The attempt is in the record, so the app knows a request may be out.
+      expect(record.attempts).toBe(1);
       expect(await discardPendingAccount(store, record)).toBe(true);
       answered.open();
       await expect(creating).rejects.toBeInstanceOf(AccountRecordChangedError);
@@ -461,7 +494,9 @@ describe("concurrent calls on one store", () => {
       resumeAccount(crypto, options(store, hub.fetch)),
       resumeAccount(crypto, options(store, hub.fetch)),
     ]);
-    const expected = { id: first.record.id, state: "acknowledged", revision: 1 };
+    // Lost: revision 1. Each resume records its attempt: 2 and 3. The
+    // first acknowledgement writes 4, and the second returns it.
+    const expected = { id: first.record.id, state: "acknowledged", revision: 4, attempts: 3 };
     expect(acknowledged(x).record).toMatchObject(expected);
     expect(acknowledged(y).record).toMatchObject(expected);
     expect(await readAccountRecord(store)).toMatchObject(expected);
@@ -479,15 +514,203 @@ describe("concurrent calls on one store", () => {
         return ack();
       },
     ]);
-    const first = unknown(await createAccount(crypto, options(store, hub.fetch)));
+    unknown(await createAccount(crypto, options(store, hub.fetch)));
     const resuming = resumeAccount(crypto, options(store, hub.fetch));
     await sent.promise;
-    expect(await finalizeAccount(store, first.record)).toMatchObject({ state: "finalized" });
+    const current = await readAccountRecord(store);
+    if (current === null) throw new Error("no record");
+    const finalized = await finalizeAccount(crypto, store, f.hubRootKey, current);
+    expect(finalized).toMatchObject({ state: "finalized" });
     answered.open();
-    expect(acknowledged(await resuming).record).toMatchObject({ state: "finalized" });
+    expect(acknowledged(await resuming).record).toEqual(finalized);
     expect(await state(store)).toBe("finalized");
   });
 });
+
+/** A store over `inner` whose chosen calls wait at a gate after they ran. */
+function pausingStore(
+  inner: SecretStore,
+  pauseAfter: (call: { op: "get" | "replace"; expected: boolean; next: boolean }) => boolean,
+) {
+  const paused = gate();
+  const release = gate();
+  const store: SecretStore = {
+    get: async (name) => {
+      const value = await inner.get(name);
+      if (pauseAfter({ op: "get", expected: false, next: false })) {
+        paused.open();
+        await release.promise;
+      }
+      return value;
+    },
+    set: (name, value) => inner.set(name, value),
+    delete: (name) => inner.delete(name),
+    replace: async (name, expected, next) => {
+      const done = await inner.replace(name, expected, next);
+      if (pauseAfter({ op: "replace", expected: expected !== null, next: next !== null })) {
+        paused.open();
+        await release.promise;
+      }
+      return done;
+    },
+  };
+  return { store, paused: paused.promise, release: release.open };
+}
+
+describe("permission to send", () => {
+  test("a discard after the claim and before the attempt stops the create's request", async () => {
+    const inner = new MemorySecretStore();
+    let once = false;
+    const { store, paused, release } = pausingStore(inner, (c) => {
+      if (once || c.op !== "replace" || c.expected || !c.next) return false;
+      once = true;
+      return true;
+    });
+    const hub = fakeHub(["ack"]);
+    const creating = createAccount(crypto, options(store, hub.fetch));
+    await paused;
+    const record = await readAccountRecord(inner);
+    expect(record).toMatchObject({ state: "pending", revision: 0, attempts: 0 });
+    if (record === null) throw new Error("no record");
+    expect(await discardPendingAccount(inner, record)).toBe(true);
+    release();
+    await expect(creating).rejects.toBeInstanceOf(AccountRecordChangedError);
+    expect(hub.attempts).toHaveLength(0);
+    expect(await readAccountRecord(inner)).toBeNull();
+  });
+
+  test("a discard after a resume read the record stops the resume's request", async () => {
+    const inner = new MemorySecretStore();
+    const hub = fakeHub([lost, "ack"]);
+    unknown(await createAccount(crypto, options(inner, hub.fetch)));
+    let once = false;
+    const { store, paused, release } = pausingStore(inner, (c) => {
+      if (once || c.op !== "get") return false;
+      once = true;
+      return true;
+    });
+    const resuming = resumeAccount(crypto, options(store, hub.fetch));
+    await paused;
+    const record = await readAccountRecord(inner);
+    if (record === null) throw new Error("no record");
+    expect(await discardPendingAccount(inner, record)).toBe(true);
+    release();
+    await expect(resuming).rejects.toBeInstanceOf(AccountRecordChangedError);
+    expect(hub.attempts).toHaveLength(1);
+    expect(await readAccountRecord(inner)).toBeNull();
+  });
+
+  test("a record with no attempts was never sent, and discarding it is safe", async () => {
+    const store = new MemorySecretStore();
+    const hub = fakeHub([]);
+    const result = notSent(
+      await createAccount(crypto, { ...options(store, hub.fetch), baseUrl: "http://hub.example" }),
+    );
+    expect(result.record.attempts).toBe(0);
+    expect(await discardPendingAccount(store, result.record)).toBe(true);
+    expect(hub.attempts).toHaveLength(0);
+  });
+});
+
+describe("a resume of an acknowledged record", () => {
+  async function acknowledgedThenResuming() {
+    const store = new MemorySecretStore();
+    const sent = gate();
+    const answered = gate();
+    const hub = fakeHub([
+      "ack",
+      async (_, ack) => {
+        sent.open();
+        await answered.promise;
+        return ack();
+      },
+    ]);
+    acknowledged(await createAccount(crypto, options(store, hub.fetch)));
+    const resuming = resumeAccount(crypto, options(store, hub.fetch));
+    await sent.promise;
+    const current = await readAccountRecord(store);
+    if (current === null) throw new Error("no record");
+    return { store, resuming, current, answer: answered.open };
+  }
+
+  test("fails if the app discarded the record while the request was out", async () => {
+    const { store, resuming, current, answer } = await acknowledgedThenResuming();
+    expect(current).toMatchObject({ state: "acknowledged", attempts: 2 });
+    expect(await discardPendingAccount(store, current)).toBe(true);
+    answer();
+    await expect(resuming).rejects.toBeInstanceOf(AccountRecordChangedError);
+    expect(await readAccountRecord(store)).toBeNull();
+  });
+
+  test("returns the finalized record if the app finalized it while the request was out", async () => {
+    const { store, resuming, current, answer } = await acknowledgedThenResuming();
+    const finalized = await finalizeAccount(crypto, store, f.hubRootKey, current);
+    expect(finalized).toMatchObject({ state: "finalized", revision: current.revision + 1 });
+    answer();
+    expect(acknowledged(await resuming).record).toEqual(finalized);
+  });
+});
+
+test("a failure result carries the current version of the record", async () => {
+  const store = new MemorySecretStore();
+  const sent = gate();
+  const answered = gate();
+  const hub = fakeHub([
+    async () => {
+      sent.open();
+      await answered.promise;
+      return problem(503, "unavailable");
+    },
+    "ack",
+  ]);
+  const creating = createAccount(crypto, options(store, hub.fetch));
+  await sent.promise;
+  // A resume records its attempt and its acknowledgement meanwhile.
+  const resumed = acknowledged(await resumeAccount(crypto, options(store, hub.fetch)));
+  answered.open();
+  const result = unknown(await creating);
+  expect(result.record).toEqual(resumed.record);
+  expect(result.record).toMatchObject({ state: "acknowledged", revision: 3, attempts: 2 });
+  expect(await discardPendingAccount(store, result.record)).toBe(true);
+});
+
+describe("signing out", () => {
+  test("removes the device key and keeps the root key", async () => {
+    const store = new MemorySecretStore();
+    const hub = fakeHub(["ack"]);
+    const created = acknowledged(await createAccount(crypto, options(store, hub.fetch)));
+    // Only a finalized record can be marked.
+    expect(await markSignedOut(store, created.record)).toBeNull();
+    const finalized = await finalizeAccount(crypto, store, f.hubRootKey, created.record);
+    if (finalized === null) throw new Error("not finalized");
+    expect(await markSignedOut(store, { ...finalized, revision: 0 })).toBeNull();
+    expect(await markSignedOut(store, { ...finalized, id: "00".repeat(16) })).toBeNull();
+
+    const signedOut = await markSignedOut(store, finalized);
+    expect(signedOut).toMatchObject({ state: "signed_out", revision: finalized.revision + 1 });
+    expect(await markSignedOut(store, finalized)).toEqual(signedOut);
+    expect(await readAccountRecord(store)).toEqual(signedOut);
+
+    expect(await loadSession(crypto, store, f.hubRootKey)).toBeNull();
+    const root = await loadRootKey(crypto, store);
+    expect(hexOf(root?.keyId ?? new Uint8Array())).toBe(hexOf(created.rootKey.keyId));
+    expect(await resumeAccount(crypto, options(store, hub.fetch))).toBeNull();
+    expect(await finalizeAccount(crypto, store, f.hubRootKey, finalized)).toBeNull();
+    expect(await discardPendingAccount(store, signedOut as AccountRecord)).toBe(false);
+    // The stored bytes no longer hold the device seed.
+    const bytes = await store.get("account");
+    const device = created.session.exportForDeviceStorage();
+    expect(bytes !== null && containsBytes(bytes, device.subarray(device.length - 32))).toBe(false);
+  });
+});
+
+function containsBytes(haystack: Uint8Array, needle: Uint8Array): boolean {
+  outer: for (let i = 0; i + needle.length <= haystack.length; i++) {
+    for (let j = 0; j < needle.length; j++) if (haystack[i + j] !== needle[j]) continue outer;
+    return true;
+  }
+  return false;
+}
 
 /** A memory store whose chosen operation rejects, before or after it writes. */
 function failingStore(
@@ -510,6 +733,12 @@ function failingStore(
     },
   };
   return { store, inner, failures: () => failures };
+}
+
+/** Fails the `n`th update (a replace that expects a value and writes one), counting from 0. */
+function nthUpdate(n: number) {
+  let seen = 0;
+  return (c: { expected: boolean; next: boolean }) => c.expected && c.next && seen++ === n;
 }
 
 describe("a store that rejects", () => {
@@ -535,14 +764,25 @@ describe("a store that rejects", () => {
   });
 
   test.each([false, true])(
+    "recording the attempt (wrote first: %s): nothing was sent",
+    async (wrote) => {
+      const { store, inner } = failingStore(nthUpdate(0), wrote);
+      const hub = fakeHub(["ack"]);
+      await expect(createAccount(crypto, options(store, hub.fetch))).rejects.toThrow(
+        "storage failed",
+      );
+      expect(hub.attempts).toHaveLength(0);
+      expect(await readAccountRecord(inner)).toMatchObject({
+        state: "pending",
+        attempts: wrote ? 1 : 0,
+      });
+    },
+  );
+
+  test.each([false, true])(
     "the move to acknowledged (wrote first: %s): the record keeps the keys",
     async (wrote) => {
-      const once = { done: false };
-      const { store, inner } = failingStore((c) => {
-        if (once.done || !c.expected || !c.next) return false;
-        once.done = true;
-        return true;
-      }, wrote);
+      const { store, inner } = failingStore(nthUpdate(1), wrote);
       const hub = fakeHub(["ack", "ack"]);
       await expect(createAccount(crypto, options(store, hub.fetch))).rejects.toThrow(
         "storage failed",
@@ -565,21 +805,71 @@ describe("a store that rejects", () => {
   });
 
   test("finalizing and discarding: the record stays as it was", async () => {
-    const { store, inner, failures } = failingStore((c) => c.expected, false);
+    let armed = false;
+    const { store, inner, failures } = failingStore((c) => armed && c.expected, false);
     const hub = fakeHub([lost]);
-    // The creation's own writes do not match the rule: the claim expects
-    // nothing, and a lost answer writes nothing.
     const first = unknown(await createAccount(crypto, options(store, hub.fetch)));
-    await expect(finalizeAccount(store, first.record)).rejects.toThrow("storage failed");
+    armed = true;
+    await expect(finalizeAccount(crypto, store, f.hubRootKey, first.record)).rejects.toThrow(
+      "storage failed",
+    );
     await expect(discardPendingAccount(store, first.record)).rejects.toThrow("storage failed");
     expect(failures()).toBe(2);
     expect(await readAccountRecord(inner)).toEqual(first.record);
   });
 });
 
+// The record layout of src/account.ts, rebuilt here so the tests can make
+// records that pass the checksum and are wrong in one other way.
+const headerLength = 46;
+
+function crc32(bytes: Uint8Array): number {
+  let c = 0xffffffff;
+  for (const byte of bytes) {
+    c ^= byte;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+/** `bytes` with a fresh checksum. */
+function resealed(bytes: Uint8Array): Uint8Array {
+  const copy = bytes.slice();
+  const view = new DataView(copy.buffer);
+  view.setUint32(copy.length - 4, crc32(copy.subarray(0, copy.length - 4)));
+  return copy;
+}
+
+/** The three parts of a record: views into `bytes`. */
+function partsOf(bytes: Uint8Array): Uint8Array[] {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const parts: Uint8Array[] = [];
+  let at = headerLength;
+  for (let i = 0; i < 3; i++) {
+    const length = view.getUint32(at);
+    parts.push(bytes.subarray(at + 4, at + 4 + length));
+    at += 4 + length;
+  }
+  return parts;
+}
+
+/** A sealed record with the header of `bytes` and the given parts. */
+function withParts(bytes: Uint8Array, parts: readonly Uint8Array[]): Uint8Array {
+  const total = headerLength + parts.reduce((sum, part) => sum + 4 + part.length, 0) + 4;
+  const out = new Uint8Array(total);
+  const view = new DataView(out.buffer);
+  out.set(bytes.subarray(0, headerLength), 0);
+  let at = headerLength;
+  for (const part of parts) {
+    view.setUint32(at, part.length);
+    out.set(part, at + 4);
+    at += 4 + part.length;
+  }
+  return resealed(out);
+}
+
 describe("a damaged record", () => {
-  async function storedRecord(): Promise<Uint8Array> {
-    const store = new MemorySecretStore();
+  async function storedRecord(store = new MemorySecretStore()): Promise<Uint8Array> {
     await createAccount(crypto, options(store, fakeHub([lost]).fetch));
     const bytes = await store.get("account");
     if (bytes === null) throw new Error("no record");
@@ -592,64 +882,167 @@ describe("a damaged record", () => {
     return copy;
   }
 
-  /** The offset of the enrolment body: after the header and two parts. */
-  function bodyOffset(bytes: Uint8Array): number {
-    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    let at = 42;
-    for (let i = 0; i < 2; i++) at += 4 + view.getUint32(at);
-    return at + 4;
+  async function outcomeOf(promise: Promise<unknown>): Promise<unknown> {
+    return promise.then(
+      () => "resolved",
+      (error: unknown) => error,
+    );
   }
 
-  test("fails resumeAccount and readAccountRecord with one fixed error", async () => {
+  test("a structure or checksum fault fails every reader with one fixed error", async () => {
     const good = await storedRecord();
-    const body = bodyOffset(good);
+    const [root, , json] = partsOf(good);
+    const rootAt = (root?.byteOffset ?? 0) - good.byteOffset;
+    const bodyAt = (json?.byteOffset ?? 0) - good.byteOffset;
     const cases: [string, Uint8Array][] = [
-      ["another magic", damage(good, 0, 0)],
-      ["another format version", damage(good, 4, 2)],
-      ["an unknown state", damage(good, 5, 9)],
-      ["a truncated record", good.subarray(0, good.length - 1)],
-      ["trailing bytes", new Uint8Array([...good, 0])],
-      ["a header only", good.subarray(0, 42)],
-      ["a body that is not JSON", damage(good, body, 0x7b + 1)],
-      ["a body that is not UTF-8", damage(good, body, 0xff)],
-      ["another account in the header", damage(good, 26, (good[26] ?? 0) ^ 1)],
+      ["a changed seed byte", damage(good, rootAt + (root?.length ?? 1) - 1, 0)],
+      ["a changed attempt count", damage(good, 29, (good[29] ?? 0) ^ 1)],
+      ["a changed checksum", damage(good, good.length - 1, (good[good.length - 1] ?? 0) ^ 1)],
+      ["another magic", resealed(damage(good, 0, 0))],
+      ["another format version", resealed(damage(good, 4, 1))],
+      ["an unknown state", resealed(damage(good, 5, 9))],
+      ["a truncated record", resealed(good.subarray(0, good.length - 1))],
+      [
+        "trailing bytes",
+        resealed(new Uint8Array([...good.subarray(0, good.length - 4), 0, 0, 0, 0, 0])),
+      ],
+      ["a header only", resealed(new Uint8Array([...good.subarray(0, headerLength), 0, 0, 0, 0]))],
+      ["a body that is not JSON", resealed(damage(good, bodyAt, 0x7b + 1))],
+      ["a body that is not UTF-8", resealed(damage(good, bodyAt, 0xff))],
+      ["another account in the header", resealed(damage(good, 30, (good[30] ?? 0) ^ 1))],
+      [
+        "a pending record without a device key",
+        withParts(good, [root ?? good, new Uint8Array(), json ?? good]),
+      ],
     ];
     for (const [label, bytes] of cases) {
       const store = new MemorySecretStore();
       await store.set("account", bytes);
-      const outcome = await resumeAccount(crypto, options(store, fakeHub([]).fetch)).then(
-        () => "resolved",
-        (error: unknown) => error,
-      );
+      const outcome = await outcomeOf(resumeAccount(crypto, options(store, fakeHub([]).fetch)));
       expect([label, outcome]).toEqual([label, new AccountRecordDamagedError()]);
       expect(outcome).toBeInstanceOf(AccountRecordDamagedError);
       expect((outcome as Error).message).toBe("the account record is damaged");
       await expect(readAccountRecord(store)).rejects.toBeInstanceOf(AccountRecordDamagedError);
-      // Nothing deletes it.
+      // Nothing deletes it on its own.
       expect(await store.get("account")).not.toBeNull();
     }
   });
 
-  test("a stored key that does not load fails with the same error", async () => {
+  test("keys that do not load or do not match fail the helpers that restore them", async () => {
     const good = await storedRecord();
-    // The root key's stored form starts after the header and its length.
-    const root = 42 + 4;
+    const other = await storedRecord();
+    const [root, device, json] = partsOf(good) as [Uint8Array, Uint8Array, Uint8Array];
+    const [otherRoot, otherDevice, otherJson] = partsOf(other) as [
+      Uint8Array,
+      Uint8Array,
+      Uint8Array,
+    ];
+    const body = JSON.parse(new TextDecoder().decode(json)) as {
+      account: string;
+      certificate: string;
+    };
+    const bodyWith = (certificate: string) =>
+      new TextEncoder().encode(JSON.stringify({ account: body.account, certificate }));
     const cases: [string, Uint8Array][] = [
-      ["a root key with another magic", damage(good, root, 0)],
-      ["a root key stored as a session", damage(good, root + 5, 2)],
+      ["a root key with another magic", withParts(good, [damage(root, 0, 0), device, json])],
+      ["a root key stored as a session", withParts(good, [damage(root, 5, 2), device, json])],
+      ["a session of another account", withParts(good, [root, otherDevice, json])],
+      ["another root key", withParts(good, [otherRoot, device, json])],
+      ["a broken certificate string", withParts(good, [root, device, bodyWith("!!")])],
+      [
+        "another record's certificate",
+        withParts(good, [
+          root,
+          device,
+          bodyWith(JSON.parse(new TextDecoder().decode(otherJson)).certificate),
+        ]),
+      ],
+      [
+        "a body with an extra field",
+        withParts(good, [
+          root,
+          device,
+          new TextEncoder().encode(JSON.stringify({ ...body, extra: 1 })),
+        ]),
+      ],
     ];
     for (const [label, bytes] of cases) {
       const store = new MemorySecretStore();
       await store.set("account", bytes);
-      const outcome = await resumeAccount(crypto, options(store, fakeHub([]).fetch)).then(
+      const hub = fakeHub(["ack"]);
+      const outcome = await outcomeOf(resumeAccount(crypto, options(store, hub.fetch)));
+      expect([label, outcome]).toEqual([label, new AccountRecordDamagedError()]);
+      expect(hub.attempts).toHaveLength(0);
+      // The structure still reads, and finalizing refuses it.
+      const record = await readAccountRecord(store);
+      expect(record).toMatchObject({ state: "pending" });
+      if (record === null) throw new Error("no record");
+      await expect(finalizeAccount(crypto, store, f.hubRootKey, record)).rejects.toBeInstanceOf(
+        AccountRecordDamagedError,
+      );
+      expect(await readAccountRecord(store)).toEqual(record);
+    }
+  });
+
+  test("the app can delete a damaged record by the bytes it read", async () => {
+    const store = new MemorySecretStore();
+    await store.set("account", new TextEncoder().encode("not a record"));
+    // An unreadable record still occupies the slot.
+    await expect(createAccount(crypto, options(store, fakeHub([]).fetch))).rejects.toBeInstanceOf(
+      StoreOccupiedError,
+    );
+    await expect(readAccountRecord(store)).rejects.toBeInstanceOf(AccountRecordDamagedError);
+    const snapshot = await store.get("account");
+    if (snapshot === null) throw new Error("no bytes");
+    // Bytes other than the stored ones delete nothing.
+    expect(
+      await discardDamagedAccountRecord(crypto, store, f.hubRootKey, new Uint8Array([1])),
+    ).toBe(false);
+    expect(await discardDamagedAccountRecord(crypto, store, f.hubRootKey, snapshot)).toBe(true);
+    expect(await store.get("account")).toBeNull();
+    acknowledged(await createAccount(crypto, options(store, fakeHub(["ack"]).fetch)));
+  });
+
+  test("a record that is intact is not deleted as damaged", async () => {
+    const store = new MemorySecretStore();
+    const good = await storedRecord(store);
+    expect(await discardDamagedAccountRecord(crypto, store, f.hubRootKey, good)).toBe(false);
+    const otherHub = crypto.generateRootKey().verifyingKey;
+    await expect(discardDamagedAccountRecord(crypto, store, otherHub, good)).rejects.toMatchObject({
+      code: "wrong_hub",
+    });
+    expect(await state(store)).toBe("pending");
+  });
+});
+
+describe("an invalid hub key from the caller", () => {
+  test.each([
+    ["too short", new Uint8Array(3)],
+    ["not bytes", "a key" as unknown as Uint8Array],
+  ])("keeps its own error code (%s)", async (_, hubRootKey) => {
+    const store = new MemorySecretStore();
+    const first = unknown(await createAccount(crypto, options(store, fakeHub([lost]).fetch)));
+    const calls: [string, Promise<unknown>][] = [
+      [
+        "create",
+        createAccount(crypto, {
+          ...options(new MemorySecretStore(), fakeHub([]).fetch),
+          hubRootKey,
+        }),
+      ],
+      ["resume", resumeAccount(crypto, { ...options(store, fakeHub([]).fetch), hubRootKey })],
+      ["finalize", finalizeAccount(crypto, store, hubRootKey, first.record)],
+      ["load", loadSession(crypto, store, hubRootKey)],
+      ["discard damaged", discardDamagedAccountRecord(crypto, store, hubRootKey, new Uint8Array())],
+    ];
+    for (const [label, call] of calls) {
+      const outcome = await call.then(
         () => "resolved",
         (error: unknown) => error,
       );
-      expect([label, outcome]).toEqual([label, new AccountRecordDamagedError()]);
-      expect(outcome).toBeInstanceOf(AccountRecordDamagedError);
-      // The header still reads.
-      expect(await readAccountRecord(store)).toMatchObject({ state: "pending" });
+      expect([label, outcome instanceof CryptoError]).toEqual([label, true]);
     }
+    expect(await readAccountRecord(store)).toEqual(first.record);
   });
 });
 

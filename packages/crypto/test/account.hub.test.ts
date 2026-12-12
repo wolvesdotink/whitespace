@@ -10,8 +10,10 @@ import {
   finalizeAccount,
   fromBase64,
   loadCrypto,
+  loadRootKey,
   loadSession,
   MemorySecretStore,
+  markSignedOut,
   readAccountRecord,
   resumeAccount,
   type SecretStore,
@@ -143,7 +145,9 @@ test("publish a post, keep the session across a restart and sign out", async () 
 
   // Once the app finalizes the record, the session survives a restore and
   // signs for the same hub.
-  expect(await finalizeAccount(store, created.record)).toMatchObject({ state: "finalized" });
+  const finalized = await finalizeAccount(crypto, store, running().rootKey, created.record);
+  expect(finalized).toMatchObject({ state: "finalized" });
+  if (finalized === null) throw new Error("not finalized");
   const restored = await loadSession(crypto, store, running().rootKey);
   if (restored === null) throw new Error("no session");
   const following = await connect(restored.signer()).get("/social/following", {
@@ -158,6 +162,11 @@ test("publish a post, keep the session across a restart and sign out", async () 
     body: signOut.body,
   });
   expect(receipt.ok && receipt.status).toBe(201);
+  // The app removes the device key from the record and keeps the root key.
+  expect(await markSignedOut(store, finalized)).toMatchObject({ state: "signed_out" });
+  expect(await loadSession(crypto, store, running().rootKey)).toBeNull();
+  const rootKey = await loadRootKey(crypto, store);
+  expect(toHex(rootKey?.keyId ?? new Uint8Array())).toBe(toHex(created.rootKey.keyId));
   // The other copy of the session still holds the key, and the hub refuses it.
   const refused = await created.client.get("/social/following", { query: { limit: 5 } });
   expect(!refused.ok && refused.error.kind === "problem" && refused.error.is("wrong_signer")).toBe(
@@ -220,7 +229,8 @@ test.each([
   await expectListed(resumed);
 
   // The app finalizes, and the stored session signs for the account.
-  await finalizeAccount(store, resumed.record);
+  const finalized = await finalizeAccount(crypto, store, running().rootKey, resumed.record);
+  expect(finalized).toMatchObject({ state: "finalized" });
   const stored = await loadSession(crypto, store, running().rootKey);
   if (stored === null) throw new Error("no session stored");
   const again = await connect(stored.signer()).get("/identity/accounts/{account}/keys", {
