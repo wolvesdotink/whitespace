@@ -89,6 +89,77 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/identity/accounts/{account}/deletion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read where the deletion of an account stands.
+         * @description Not signed: it says only whether and when the hub deleted the account,
+         *     and whether every module has removed its data. The keys of the account
+         *     are gone, so no request of the account could be signed anyway.
+         */
+        get: operations["deletion_status"];
+        put?: never;
+        /**
+         * Delete an account with its root key.
+         * @description The hub verifies the deletion with the account's root key, as section
+         *     9.5 of the identity protocol says: it must name this account and this
+         *     hub, and the hub clock must lie within 300 seconds of its signing time.
+         *     The hub then records it at once. There is no delay and no way to cancel
+         *     it. From that moment the hub serves nothing of the account and accepts
+         *     no request of its keys. Each module then removes its data in the
+         *     background; `complete` turns true once all of them are done.
+         *
+         *     Not signed: the deletion, signed by the root key, is the authority. A
+         *     device key cannot delete an account. A user who lost every device still
+         *     holds the root key and can delete.
+         *
+         *     A deletion for an account the hub has already deleted is not verified,
+         *     because the hub no longer keeps the root key. The hub answers 200 with
+         *     where the deletion stands, however often it is asked.
+         */
+        post: operations["delete_account"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/identity/accounts/{account}/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export everything the hub holds about an account.
+         * @description Returns one bundle in JSON Lines: a header line, one line per record,
+         *     sections in module order, and an end line with the number of records.
+         *     A bundle without its end line is incomplete; ask again. The format is
+         *     described in the README of the identity crate.
+         *
+         *     The bundle is one snapshot of the hub's records, as of the moment the
+         *     export started. Changes after that moment are not in it. A deletion of
+         *     the account waits while an export runs, and gives `account_busy` if the
+         *     export takes longer than its lock timeout.
+         *
+         *     Signed by any device key of the account, for this account. One export
+         *     per account runs at a time, and the hub runs a few at once.
+         */
+        get: operations["export"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/identity/accounts/{account}/keys": {
         parameters: {
             query?: never;
@@ -564,6 +635,9 @@ export interface paths {
          *     account id can be followed, whether or not an account has it: this
          *     module cannot tell, and the answer is the same either way. A follow of
          *     an id that no account has does nothing until an account has it.
+         *     An account the hub deleted cannot be followed and gets 410
+         *     `account_deleted`, which tells nothing that the hub's public deletion
+         *     status does not.
          *
          *     An account follows at most 5,000 accounts. Following an account the
          *     caller already follows succeeds at the limit too.
@@ -695,6 +769,24 @@ export interface components {
              */
             following_limit: number;
         };
+        /** @description Where the deletion of an account stands. */
+        DeletionView: {
+            /** @description The account id, 32 lowercase hex digits. */
+            account: string;
+            /**
+             * @description Whether every module has removed its data about the account and the
+             *     outbox holds no event that names it. Until then the data is hidden
+             *     but still stored.
+             */
+            complete: boolean;
+            /**
+             * Format: int64
+             * @description When the hub recorded the deletion, by the hub clock, in seconds
+             *     since the Unix epoch. From then on the hub serves nothing of the
+             *     account and accepts no request of its keys.
+             */
+            deleted_at: number;
+        };
         /** @description A device key of an account. */
         DeviceView: {
             /**
@@ -791,6 +883,15 @@ export interface components {
              *     the reservation, in base64url without padding.
              */
             certificate: string;
+        };
+        /** @description An account deletion. */
+        NewAccountDeletion: {
+            /**
+             * @description The account deletion envelope, structure type 21, signed by the
+             *     account's root key and naming this hub, in base64url without
+             *     padding.
+             */
+            deletion: string;
         };
         /**
          * @description A device certificate for an existing account.
@@ -1304,8 +1405,216 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description `account_deleted`: the hub deleted the account. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description `not_yet_valid`: the certificate is dated more than 300 seconds ahead. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    deletion_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The account id, 32 lowercase hex digits. */
+                account: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The hub deleted the account. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeletionView"];
+                };
+            };
+            /** @description `malformed`: the account id does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_deleted`: the hub has not deleted an account with this id. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_account: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The account id, 32 lowercase hex digits. */
+                account: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewAccountDeletion"];
+            };
+        };
+        responses: {
+            /** @description The hub deleted the account before. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeletionView"];
+                };
+            };
+            /** @description The deletion was recorded. Modules now remove the account's data. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeletionView"];
+                };
+            };
+            /** @description The account id, the body or the deletion does not parse: `malformed`, `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The deletion is not signed by the account's root key (`wrong_signer`, `bad_signature`), names another account (`wrong_account`), or names another hub (`wrong_audience`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `unknown_account`: no account has this id. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_busy`: an export of the account is running. Retry when it ended, with a newly signed deletion if this one expired. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_yet_valid`: the deletion is dated more than 300 seconds ahead. `expired`: it is dated more than 300 seconds back. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    export: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The account id, 32 lowercase hex digits. */
+                account: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The bundle, streamed as JSON Lines. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/x-ndjson": string;
+                };
+            };
+            /** @description `malformed`: the account id or the signature header does not parse. Also `over_limit`, `unknown_version` and `unsupported_algorithm` for the signature header. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request signature was refused: `missing_signature`, `wrong_signer`, `wrong_account`, `bad_signature`, `not_yet_valid`, `expired` or `replayed`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `wrong_account`: the request is signed for another account. An account exports only itself. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `export_in_progress`: an export of this account is running. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted the account. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `export_busy`: the hub runs as many exports as it allows. Retry later. */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -1356,6 +1665,15 @@ export interface operations {
             };
             /** @description `unknown_account`: no account has this id. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted the account. */
+            410: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -1419,6 +1737,15 @@ export interface operations {
             };
             /** @description `unknown_account`: no account has this id. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted the account. */
+            410: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -1491,6 +1818,15 @@ export interface operations {
             };
             /** @description `unknown_account`: no account has this id. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted the account. */
+            410: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -1615,6 +1951,15 @@ export interface operations {
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted the caller's account. */
+            410: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -1813,6 +2158,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description `account_deleted`: the hub deleted the caller's account. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description The body is larger than any body this module reads. */
             413: {
                 headers: {
@@ -1980,6 +2334,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description `account_deleted`: the hub deleted the caller's account. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description The body is larger than 96 KiB. */
             413: {
                 headers: {
@@ -2036,6 +2399,15 @@ export interface operations {
             };
             /** @description `profile_not_found`: the caller's account has no profile. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted the caller's account. */
+            410: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2151,6 +2523,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description `account_deleted`: the hub deleted the caller's account. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description The request has a body. No route of this module takes one. */
             413: {
                 headers: {
@@ -2192,6 +2573,15 @@ export interface operations {
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted the caller's account. */
+            410: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2251,6 +2641,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description `account_deleted`: the hub deleted the caller's account. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description The request has a body. No route of this module takes one. */
             413: {
                 headers: {
@@ -2294,6 +2693,15 @@ export interface operations {
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted the caller's account. */
+            410: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2371,6 +2779,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description `account_deleted`: the hub deleted the caller's account or the account in the path. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description The request has a body. No route of this module takes one. */
             413: {
                 headers: {
@@ -2428,6 +2845,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description `account_deleted`: the hub deleted the caller's account. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description The request has a body. No route of this module takes one. */
             413: {
                 headers: {
@@ -2468,6 +2894,15 @@ export interface operations {
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted the caller's account. */
+            410: {
                 headers: {
                     [name: string]: unknown;
                 };

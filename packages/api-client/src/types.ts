@@ -59,7 +59,11 @@ type SuccessStatus = 200 | 201 | 202 | 203 | 204 | 205 | 206 | 207 | 208 | 226;
 
 type Responses<O> = O extends { responses: infer R } ? R : never;
 
-type BodyOf<R> = R extends { content: { "application/json": infer D } } ? D : undefined;
+type BodyOf<R> = R extends { content: { "application/json": infer D } }
+  ? D
+  : R extends { content: { "application/x-ndjson": unknown } }
+    ? string
+    : undefined;
 
 /** A success response the spec lists, one member per status. */
 export type ApiSuccess<O> = {

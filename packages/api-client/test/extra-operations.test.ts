@@ -17,6 +17,7 @@ jest.mock("../src/generated/operations", () => {
       "/test/dots/../x": { get: { signed: true, success: { "200": "json" } } },
       "/test/dots/%2E%2E/x": { get: { signed: true, success: { "200": "json" } } },
       "/test/a|b": { get: { signed: true, success: { "200": "json" } } },
+      "/test/lines": { get: { signed: true, success: { "200": "ndjson" } } },
     },
   };
 });
@@ -52,6 +53,32 @@ describe("operations the spec does not have yet", () => {
 
     expect(result).toEqual({ ok: true, status: 204, data: undefined, headers: response.headers });
     expect(text).not.toHaveBeenCalled();
+  });
+
+  test("JSON Lines come back as the text received, and are asked for", async () => {
+    const lines = '{"type":"header"}\n{"type":"end","records":0}\n';
+    const response = new Response(lines, {
+      status: 200,
+      headers: { "Content-Type": "application/x-ndjson" },
+    });
+    const { fetch, sent } = fakeFetch(() => response);
+    const client = createApiClient({ baseUrl, fetch, signer: () => "c2ln" });
+
+    const result = await (client.get as unknown as Untyped)("/test/lines");
+
+    expect(result).toEqual({ ok: true, status: 200, data: lines, headers: response.headers });
+    expect(sent[0]?.init.headers).toMatchObject({
+      Accept: "application/x-ndjson, application/problem+json",
+    });
+  });
+
+  test("JSON Lines of another content type are refused", async () => {
+    const { fetch } = fakeFetch(() => json(200, {}));
+    const client = createApiClient({ baseUrl, fetch, signer: () => "c2ln" });
+
+    const result = await (client.get as unknown as Untyped)("/test/lines");
+
+    expect(result.error).toMatchObject({ kind: "response", reason: "unexpected_content_type" });
   });
 
   test.each([

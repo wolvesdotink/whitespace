@@ -61,11 +61,13 @@ describe("generated files", () => {
         .sort(),
     ).toEqual([
       "get /healthz",
+      "get /identity/accounts/{account}/deletion",
       "get /posts/by-account/{account}",
       "get /posts/{post_id}",
       "get /profiles/by-account/{account}",
       "get /profiles/{handle}",
       "get /readyz",
+      "post /identity/accounts/{account}/deletion",
       "post /identity/accounts/{account}/revocations",
       "post /identity/accounts/{account}/sign-outs",
       "post /identity/reservations",

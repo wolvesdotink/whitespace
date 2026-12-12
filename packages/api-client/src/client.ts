@@ -77,7 +77,7 @@ interface UntypedOptions {
 
 interface OperationEntry {
   readonly signed: boolean;
-  readonly success: Readonly<Record<string, "json" | "none">>;
+  readonly success: Readonly<Record<string, "json" | "ndjson" | "none">>;
 }
 
 const operations: Readonly<Record<string, Readonly<Partial<Record<HttpMethod, OperationEntry>>>>> =
@@ -354,8 +354,13 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
     if (prepared instanceof Error) return failure(prepared);
     const { url, body, signal } = prepared;
 
+    // An operation that answers JSON Lines, such as the account export,
+    // asks for them. Every other operation answers JSON.
+    const answers = Object.values(success).includes("ndjson")
+      ? "application/x-ndjson"
+      : "application/json";
     const headers: Record<string, string> = {
-      Accept: "application/json, application/problem+json",
+      Accept: `${answers}, application/problem+json`,
     };
     if (body !== undefined) headers["Content-Type"] = "application/json";
 
@@ -447,6 +452,15 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
         return failure(new ApiResponseError(status, "unexpected_status", response.headers));
       }
       if (kind === "none") return { ok: true, status, data: undefined, headers: response.headers };
+      if (kind === "ndjson") {
+        // The text as received: the caller keeps or parses the lines.
+        if (mediaType(response.headers) !== "application/x-ndjson") {
+          return failure(new ApiResponseError(status, "unexpected_content_type", response.headers));
+        }
+        const readError = await readText();
+        if (readError !== undefined) return failure(readError);
+        return { ok: true, status, data: text ?? "", headers: response.headers };
+      }
       if (mediaType(response.headers) !== "application/json") {
         return failure(new ApiResponseError(status, "unexpected_content_type", response.headers));
       }

@@ -48,7 +48,11 @@ export function needsSignature(spec: JsonObject, operation: JsonObject, where: s
   return true;
 }
 
-export type SuccessBody = "json" | "none";
+/**
+ * How the client reads a success: JSON, JSON Lines kept as text, which is
+ * how the account export streams its bundle, or no body.
+ */
+export type SuccessBody = "json" | "ndjson" | "none";
 
 export interface OperationEntry {
   signed: boolean;
@@ -131,10 +135,13 @@ function successBodies(operation: JsonObject, where: string): Record<string, Suc
     }
     if (!isObject(content)) fail(where, `response ${status} has bad content`);
     const types = Object.keys(content);
-    if (types.length !== 1 || types[0] !== "application/json") {
+    if (types.length === 1 && types[0] === "application/json") {
+      success[status] = "json";
+    } else if (types.length === 1 && types[0] === "application/x-ndjson") {
+      success[status] = "ndjson";
+    } else {
       fail(where, `response ${status} of type ${types.join(", ")}`);
     }
-    success[status] = "json";
   }
   return success;
 }

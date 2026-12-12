@@ -28,7 +28,7 @@ if (result.ok) {
 
 There is one method per HTTP method: `get`, `put`, `post`, `delete` and `patch`. Each takes a path as the spec writes it, with its `{parameters}`, and an options object with `path`, `query`, `body` and `signal` as the operation needs them. TypeScript refuses a path, a parameter or a body the spec does not have.
 
-A call never throws and never retries. It returns `{ ok: true, status, data, headers }` for a success the spec lists, or `{ ok: false, error }`. The client does not check `data` against the schema: it trusts the hub to send what the spec says.
+A call never throws and never retries. It returns `{ ok: true, status, data, headers }` for a success the spec lists, or `{ ok: false, error }`. The client does not check `data` against the schema: it trusts the hub to send what the spec says. An operation that answers JSON Lines, which today is only the account export (`GET /identity/accounts/{account}/export`), gives `data` as the text received, so the caller can save the bundle as it is or read it line by line.
 
 The client reads each piece of caller input once: the options, each path parameter, the query and each of its names and values, the body and the signal. So a getter that returns a new value on each read cannot make it sign one value and send another. When reading the input fails, the call returns a request error and nothing is signed or sent. The `reason` depends on where it fails:
 

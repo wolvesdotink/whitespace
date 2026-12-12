@@ -40,6 +40,18 @@ describe("the operation table", () => {
     });
   });
 
+  test("a response of JSON Lines", () => {
+    const table = operationTable(
+      spec({
+        responses: { "200": { description: "lines", content: { "application/x-ndjson": {} } } },
+      }),
+    );
+
+    expect(table).toEqual({
+      "/things/{id}": { get: { signed: false, success: { "200": "ndjson" } } },
+    });
+  });
+
   test("no security, and an empty requirement, are unsigned", () => {
     const signed = (input: JsonObject) => {
       const { get } = operationTable(input)["/things/{id}"] ?? {};
