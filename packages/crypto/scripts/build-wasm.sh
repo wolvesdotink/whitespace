@@ -7,15 +7,16 @@
 #
 # Needs rustup with the toolchain that rust-toolchain.toml names and its
 # wasm32-unknown-unknown target, and wasm-bindgen-cli at the version below,
-# the same version as the wasm-bindgen crate in Cargo.lock. The script runs
-# that toolchain by name, so neither RUSTUP_TOOLCHAIN nor a directory
-# override can swap it. It fetches nothing beyond what `cargo build
-# --locked` fetches into the cargo registry. It uses POSIX tools and bash,
-# plus sha256sum or shasum.
+# the same version as the wasm-bindgen crate in Cargo.lock. The script
+# selects the Rust toolchain from `rust-toolchain.toml` and checks that
+# toolchain's `rustc` version and the version reported by `wasm-bindgen` on
+# `PATH`. Local Cargo configuration can still override the compiler,
+# wrappers and other build settings. It fetches nothing beyond what `cargo
+# build --locked` fetches into the cargo registry. It uses POSIX tools and
+# bash, plus sha256sum or shasum.
 #
 # CI compares the generated files byte for byte using the pinned Rust
-# toolchain and wasm-bindgen CLI. Local rebuilds require the same build
-# tools and settings. The script fixes the settings:
+# toolchain and wasm-bindgen CLI. What the script controls:
 # - cargo builds with --locked, so the dependency versions are fixed;
 # - the release settings come from this script, not from a profile a
 #   caller could change;

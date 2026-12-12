@@ -46,8 +46,9 @@
 //! On `wasm32-unknown-unknown` the module `wasm` adds a `wasm-bindgen`
 //! adapter, which `packages/crypto` builds and wraps in TypeScript. The
 //! native bindings for iOS and Android are meant to wrap the same items:
-//! the handles take `&self` and lock inside, the records own their fields,
-//! and the error is one flat enum, which is what UniFFI asks for.
+//! the handles take `&self` and lock inside where they hold mutable state,
+//! the records own their fields, and the error carries one flat enum,
+//! which is what UniFFI asks for.
 
 mod encoding;
 mod error;
