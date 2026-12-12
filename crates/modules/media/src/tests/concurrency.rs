@@ -359,3 +359,58 @@ impl Site {
         self.renew().await
     }
 }
+
+/// The hub reads the receipt time after every acknowledgement arrived
+/// (section 8), not when it signed the lease: the clock moves while the
+/// lease is on its way, and the receipt time is the later reading.
+#[sqlx::test(migrations = false)]
+async fn the_receipt_time_is_read_after_the_acknowledgement(pool: PgPool) {
+    let (site, gates) = gated_site(pool).await;
+    let (quill, envelope, _) = one_manifest(&site).await;
+    let id = manifest_id(&envelope);
+
+    let gate = gates.arm(Point::RegisterGated);
+    let register = spawn_register(&site, &quill, &envelope);
+    gate.reached().await;
+    site.set_clock(START + 10).await;
+    gate.release();
+
+    let reply = join(register).await;
+    assert_eq!(
+        reply.assert_status(StatusCode::CREATED)["received_at"],
+        START + 10
+    );
+    // The lease carries the earlier reading it was signed at.
+    assert_eq!(
+        site.storage.leases_for(ContentId::of(&envelope)),
+        vec![(START, START + TERM)]
+    );
+    assert_eq!(site.lease(&id).await, Some((START, START + TERM, true)));
+}
+
+/// The age of a story is checked at the receipt time, after the lease
+/// step. A story that was young enough when the hub signed its lease and
+/// is 300 seconds old when the acknowledgement arrived is refused.
+#[sqlx::test(migrations = false)]
+async fn the_age_of_a_story_is_checked_at_the_receipt_time(pool: PgPool) {
+    let (site, gates) = gated_site(pool).await;
+    let quill = site.creator(account(1), 1).await;
+    let bytes = object(1, 3000);
+    let object_id = site.storage.put(&bytes);
+    let envelope = quill.manifest_with(&[Item::of(&bytes)], START, Some(START + 3600));
+
+    let gate = gates.arm(Point::RegisterGated);
+    let register = spawn_register(&site, &quill, &envelope);
+    gate.reached().await;
+    site.set_clock(START + 300).await;
+    gate.release();
+
+    join(register)
+        .await
+        .assert_refused(StatusCode::UNPROCESSABLE_ENTITY, "expired");
+    assert_eq!(site.rows().await, 0);
+    // The lease was delivered and ends at the story's expiry time anyway.
+    assert_eq!(site.storage.retain_until(object_id), Some(START + 3600));
+    // The refusal stored the clock reading it acted on.
+    assert_eq!(site.stored_clock().await, START + 300);
+}
