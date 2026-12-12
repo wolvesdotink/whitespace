@@ -62,32 +62,35 @@ fn malformed(detail: &'static str) -> Failure {
     Failure::refuse(Code::Malformed, Place::Content, detail)
 }
 
-/// Export everything the hub holds about an account, sealed for the
-/// requesting device.
+/// Export the records of an account, sealed for the requesting device.
 ///
-/// The body names a fresh ML-KEM-1024 encapsulation key, and the request
-/// signature covers it. The hub encrypts the bundle for the requesting
-/// device and binds it to the signed export request. The answer is a
-/// sealed export as section 10.9 of the identity protocol defines it: an
+/// After validating the signed request and obtaining an export slot, the
+/// hub streams the records in the export inventory. The hub does not store
+/// a completed export file. The request names a fresh ML-KEM-1024
+/// encapsulation key. The requesting device retains the corresponding
+/// decapsulation key. The request signature covers that key. The answer is
+/// a sealed export as section 10.9 of the identity protocol defines it: an
 /// export header signed by the hub directory key with the hub key
 /// certificates of that key, then the bundle in sealed chunks. Only the
 /// device that holds the decapsulation key can read it. The device
 /// verifies the header against its hub keyring before it decrypts
 /// anything, and accepts the export only if the stream ends exactly after
-/// the chunk marked last. A stream that stops before that chunk is
-/// incomplete: the hub ends it that way when the export fails or runs past
-/// its deadline.
+/// the chunk marked last.
 ///
 /// Inside, the bundle is JSON Lines: a header line, one line per record,
 /// sections in module order, and an end line with the number of records.
-/// The format is described in the README of the identity crate. It is one
-/// snapshot of the hub's records, as of the moment the export started.
+/// The format is described in the README of the identity crate. It is the
+/// snapshot of its successful export transaction.
 ///
-/// Signed by any device key of the account, for this account. The hub runs
-/// one export per account and at most four at once in all its processes,
-/// and an export may take 15 minutes from the moment the hub accepted the
-/// request. A deletion of the account waits for a running export for at
-/// most its lock timeout, then gives `account_busy`.
+/// Signed by any device key of the account, for this account. The hub
+/// allows four export transactions across all processes and one per
+/// account. The 15-minute deadline covers export preparation and bundle
+/// generation, including waits for room in the output channel. Bytes
+/// already queued can reach the device later. If generation stops before
+/// the final chunk is queued, the response is incomplete. A deletion of
+/// the account waits for a running export. If the export still holds the
+/// account lock after five seconds of waiting for that lock, the hub
+/// returns 409 `account_busy` and records no deletion.
 #[utoipa::path(
     post,
     path = "/accounts/{account}/export",
@@ -142,16 +145,17 @@ fn malformed(detail: &'static str) -> Failure {
         ),
         (
             status = 429,
-            description = "`export_busy`: the hub runs as many exports as it allows, or could \
-                           not lock the account in time. Retry later, with a newly signed \
-                           request.",
+            description = "`export_busy`: the hub runs as many exports as it allows, or the \
+                           export could not be prepared before its deadline. A lock timeout \
+                           on the account row also gives 429 `export_busy`. Retry later, with \
+                           a newly signed request.",
             body = Problem,
             content_type = "application/problem+json",
         ),
         (
             status = 503,
-            description = "`export_unavailable`: the hub has no key to sign export headers \
-                           with.",
+            description = "The hub returns 503 `export_unavailable` when it has no currently \
+                           usable directory signing key and certificate.",
             body = Problem,
             content_type = "application/problem+json",
         ),

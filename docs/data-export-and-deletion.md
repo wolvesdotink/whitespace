@@ -4,40 +4,34 @@ This page says what a person can get out of the hub, what happens when they dele
 
 ## What a person gets
 
-A person can download the identity, profile, social and post records listed below; the bundle excludes internal outbox history and social counters and positions. The app asks for the account export with a request signed by one of the account's devices. The hub answers at once, as a stream, and never stores the file.
+A person can download the identity, profile, social and post records listed below; the bundle excludes internal outbox history and social counters and positions. The app asks for the account export with a request signed by one of the account's devices. After validating the signed request and obtaining an export slot, the hub streams the records in the export inventory. The hub does not store a completed export file. The request names a fresh ML-KEM-1024 encapsulation key. The requesting device retains the corresponding decapsulation key.
 
-The hub encrypts the bundle for the requesting device and binds it to the signed export request. The request names a fresh encryption key (ML-KEM-1024) that only that device holds. The hub signs a header with its directory key that names the account, the request and that key, and seals the bundle in chunks. The device checks the header with the hub root key it already knows, decrypts the chunks, and accepts the file only if the stream ends with the chunk marked last. Nobody on the network path can read the file or change it unnoticed, with or without TLS. Section 10.9 of the [identity protocol](protocol/identity.md) gives the details. The TypeScript client checks only the framing and hands the sealed bytes to the caller; the app must open them with the Rust code in `ws-protocol` before it uses any of it.
+The hub signs a header with its directory key that names the account, the request and that key, and seals the bundle in chunks. The device checks the header with the hub root key it already knows, decrypts the chunks, and accepts the file only if the stream ends with the chunk marked last. A network observer can see the export request, the signed header, the certificate frames and ciphertext lengths, but not the records. The device authenticates the signed header and chunks, with or without TLS. Section 10.9 of the [identity protocol](protocol/identity.md) gives the details. The TypeScript client checks only the framing and hands the sealed bytes to the caller; the app must open them with the Rust code in `ws-protocol` before it uses any of it.
 
 Inside, the file is JSON Lines: one JSON object per line. The first line names the format, the account, the hub and the time of the export. Then come the records, grouped by module, and a last line that counts them. A file without that last line, or whose count does not match, is incomplete. It holds:
 
-- **Identity**: the account id, its root key, its device certificates as signed by the account's root key, every revocation and sign-out, and the requests the hub still remembers to refuse replays.
+- Identity contains the account ID, its root public key, its signed device certificates, stored revocations and sign-outs, and the replay records the hub still holds.
 - **Profiles**: the profile (handle, display name, bio, when it was created and changed), when the handle last changed, and the handles held for the account after it gave them up.
 - **Social**: the accounts the person follows and the accounts that follow them, newest first. Deleted accounts are left out.
 - **Posts**: every post as the person signed it, with the hub's publication record and times, and the publication request the hub stored with it. A deleted post shows its id, its times and its request, without the content.
 
-What the file leaves out, and why:
+What the file leaves out: past outbox messages (`ws_core.events` payloads and their deliveries), and the stored follower and following counts and list positions. Outbox messages and deliveries are internal history and can describe past changes absent from the exported records. The dispatcher removes events naming the deleted account after their deliveries are done. The export omits stored follow counts and positions. The lengths of its lists count visible follows in the export snapshot. Stored counters can still include edges awaiting deletion cleanup.
 
-| Record | In the file | Why |
-|---|---|---|
-| Past outbox messages (`ws_core.events` payloads and their deliveries) | No | They are internal messages between modules. Each repeats a change that the file already shows as a record, and they are deleted once delivered for a deleted account |
-| The person's follower and following counts | No | They are the lengths of the two lists in the file |
-| The positions that order each follow list | No | They are ordering numbers inside the hub's tables. The lists come newest first instead |
+The export reflects the snapshot of its successful export transaction. Once deletion commits, new origin reads of the account's profile, posts and follows withhold them. Reads already using an earlier snapshot and bytes already generated by an export can still finish delivery. Cached profiles from before the revalidation rule can remain fresh for their original lifetime. The worker resumes pending cleanup after restart.
 
-The file shows the hub's records at the moment the export started. A change made while it downloads is not in it.
-
-Limits: one export per account at a time (409 `export_in_progress`), and at most four running at once across every process of the hub (429 `export_busy`); when all four are busy, a second export of the same account also gets 429. An export may take 15 minutes from the moment the hub accepted the request, locks and writing included; a longer one ends without its last chunk. There is no daily limit. Without a configured directory key the hub refuses exports with 503 `export_unavailable`.
+Limits: The hub allows four export transactions across all processes and one per account. The 15-minute deadline covers export preparation and bundle generation, including waits for room in the output channel. Bytes already queued can reach the device later. If generation stops before the final chunk is queued, the response is incomplete. A second export of the same account gets 409 `export_in_progress`, and a fifth export 429 `export_busy`; when all four are busy, a second export of the same account also gets 429. There is no daily limit. The hub returns 503 `export_unavailable` when it has no currently usable directory signing key and certificate.
 
 The format, version 1, is described in [`crates/modules/identity/README.md`](../crates/modules/identity/README.md) and the README of each module.
 
 ## What deletion removes
 
-A person deletes their account with their root key, the key that created the account. A device alone cannot do it, so someone who steals a phone cannot delete its owner's account. The deletion names the hub and is valid for five minutes after it is signed.
+A person deletes their account with their root key, the key that created the account. A device alone cannot do it, so someone who steals a phone cannot delete its owner's account. The deletion names the hub. The hub accepts a correctly signed deletion when its clock is within 300 seconds of the signing time. Deletion status becomes `complete` once all deliveries for events naming the account are done and the dispatcher removes those events and their deliveries.
 
 The deletion takes effect at once. There is no waiting period and no undo.
 
 From the moment the hub accepts the deletion:
 
-- The hub stops returning the account's profile, posts and follows to new origin requests when deletion commits; a previously cached profile can still be served until its freshness expires.
+- The export reflects the snapshot of its successful export transaction. Once deletion commits, new origin reads of the account's profile, posts and follows withhold them. Reads already using an earlier snapshot and bytes already generated by an export can still finish delivery. Cached profiles from before the revalidation rule can remain fresh for their original lifetime. The worker resumes pending cleanup after restart.
 - Requests signed by any of the account's former devices are refused, normally with 401 `wrong_signer`.
 - Nobody can follow the account or add anything to it.
 
@@ -50,7 +44,7 @@ Then each module removes its data in the background:
 - **Social**: every follow of and to the account, in both directions. The counts of the other accounts go down to match.
 - **Posts**: every post, its publication record and request, and the ids of deleted posts.
 
-When every module is done, the hub also deletes its own internal messages about the account, and the deletion status shows `complete`. Anyone can look up that status by account id.
+The hub accepts a correctly signed deletion when its clock is within 300 seconds of the signing time. Deletion status becomes `complete` once all deliveries for events naming the account are done and the dispatcher removes those events and their deliveries. Anyone can look up that status by account id.
 
 ## What stays, and for how long
 
@@ -65,10 +59,10 @@ The retained identifiers and times can still be linked using previously observed
 ## When something goes wrong
 
 - If the hub crashes before the deletion is recorded, nothing changed and the person can send it again.
-- Once it is recorded, the account is deleted for every route, even if the hub crashes right after. The background work starts again after a restart.
+- The export reflects the snapshot of its successful export transaction. Once deletion commits, new origin reads of the account's profile, posts and follows withhold them. Reads already using an earlier snapshot and bytes already generated by an export can still finish delivery. Cached profiles from before the revalidation rule can remain fresh for their original lifetime. The worker resumes pending cleanup after restart.
 - A background step that fails is retried. With the default settings, a delivery stops after 20 failed attempts, with about eight hours of scheduled backoff plus handler runtime and dispatcher delays. The deletion then stays not complete, and the data stays hidden but stored until an operator fixes the cause and starts the step again, as the next section shows. The operator must watch for this.
-- If an export of the account is running, the deletion waits up to five seconds and then refuses with 409 `account_busy`, and nothing changes. The person can send a newly signed deletion when the export is done.
-- An export that fails, runs past its deadline or loses its reader ends without its last chunk, and the hub releases its slot and locks at once. The device sees an incomplete export and can ask again.
+- If the export still holds the account lock after five seconds of waiting for that lock, the hub returns 409 `account_busy` and records no deletion. The person can send a newly signed deletion when the export is done.
+- An export that fails, runs past its deadline or loses its reader ends without its last chunk. The device sees an incomplete export and can ask again. The export's database session ends with its connection. When the reader left and the hub could not cancel the running statement, that statement can hold the export's slot and the account lock until it returns, at the latest at the deadline, when the database ends it by itself.
 
 ## Recovering a stopped background step
 
@@ -91,7 +85,7 @@ SET status = 'pending', attempts = 0, next_attempt_at = now(), updated_at = now(
 WHERE event_id = $1 AND handler = $2 AND status = 'dead';
 ```
 
-The statement changes exactly one row, or none if the delivery is not dead. A running dispatcher picks the delivery up at its next poll, and the deletion turns `complete` once every delivery of the account is done. The test `an_operator_restarts_a_dead_delivery` in `crates/ws-core/tests/outbox.rs` runs both statements from this page.
+The statement changes exactly one row, or none if the delivery is not dead. A running dispatcher picks up the delivery when it is due and reaches it in a claim batch. The deletion becomes `complete` after all deliveries for events naming the account are done and the dispatcher removes those events. The test `an_operator_restarts_a_dead_delivery` in `crates/ws-core/tests/outbox.rs` runs both statements from this page.
 
 ## Where it is implemented
 
@@ -108,14 +102,14 @@ The statement changes exactly one row, or none if the delivery is not dead. A ru
 | The interfaces each module implements | `crates/ws-core/src/export.rs` and `crates/ws-core/src/records.rs` |
 | The test that searches the database | `bins/ws-api/tests/deletion.rs` |
 
-A new module, such as media, joins the export by implementing `AccountExport` and joins deletion by handling the `identity.account_deleted` event. Nothing else has to change, and the database test searches its tables without being told about them.
+Register each new data-owning module, implement its export section, subscribe its erasure handler, and index the accounts named by its events. Coordinate account writes with identity standing. The database test discovers SQL-visible base tables and searches for configured fixture values.
 
 ## Open
 
 These are not covered yet:
 
 - **Backups.** A backup taken before a deletion still holds the account's data. How long backups are kept, and what happens to deleted accounts in them, is not decided.
-- **Log retention.** Request tracing records route templates, such as `/identity/accounts/{account}/export`, not concrete paths, and database errors are logged by their SQLSTATE and constraint only. Other log lines and the logs of the hosting provider are not covered here. How long logs are kept is not decided.
+- **Log retention.** Request tracing records route templates, such as `/identity/accounts/{account}/export`, not concrete paths. API route failures, account-erasure handler failures, failed dispatcher rounds and failed writes of delivery results sanitize database messages to the error kind, SQLSTATE and constraint where available. Messages from other event handlers, startup failures such as a failed migration, and readiness check failures can include raw database messages. The logs of the hosting provider are not covered here. How long logs are kept is not decided.
 - **Messaging.** There is no messaging yet. When it comes, it must decide what a deletion does to messages the person sent to others.
 - **Media and hosted storage.** Images and videos are not on the hub yet. The media module will have to join both the export and the deletion.
 
@@ -125,9 +119,9 @@ These are not covered yet:
 - No waiting period and no undo.
 - A handle stays reserved for nobody for 30 days.
 - The account id and the device key ids stay for good.
-- At most four exports at once on the hub, one per account, 15 minutes each from acceptance. When all four are busy, the hub refuses before it looks at the account, so a second export of the same account gets 429, not 409.
+- At most four export transactions at once on the hub, one per account, 15 minutes each from acceptance, pool acquisition included. When all four are busy, the hub refuses before it looks at the account, so a second export of the same account gets 429, not 409.
 - A failed background step stops after 20 tries and needs an operator.
 - The hub directory key signs export headers. Exports are off until the operator configures that key and its certificate.
 - Which historical records belong in portability: the file leaves out past outbox messages, the follow counts and the list positions.
-- During the rollout of this release, a process of the previous release that publishes an event fails, because the outbox now requires each event to record the accounts it names. Old and new processes should not run side by side.
+- Drain previous-release API and worker processes before applying this upgrade. Start the new processes after the migrations and subscription registration complete. The outbox migration rejects previous-release event inserts. Previous-release readers can still serve records while deletion cleanup is pending. Allow a maintenance window for the backfills and index builds.
 - A found profile is cached only with revalidation (`no-cache`), so every read of a profile reaches the hub.

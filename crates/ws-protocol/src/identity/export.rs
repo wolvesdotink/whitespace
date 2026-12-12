@@ -377,7 +377,7 @@ impl ExportSealer {
     ///
     /// [`Error::OverLimit`] if `plaintext` is longer than
     /// [`MAX_EXPORT_CHUNK_LEN`], or if the chunk would be the one at index
-    /// 2^64 − 1 and not `last`; [`Error::Malformed`] after the last chunk;
+    /// `2^64 - 1` and not `last`; [`Error::Malformed`] after the last chunk;
     /// and [`Error::Signing`] if the random source fails.
     pub fn seal(&mut self, plaintext: &[u8], last: bool) -> Result<Vec<u8>, Error> {
         if self.finished {
