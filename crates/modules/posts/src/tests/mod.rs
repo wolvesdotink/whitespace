@@ -6,6 +6,7 @@
 mod common;
 
 mod concurrency;
+mod deletion;
 mod feed;
 mod plan;
 

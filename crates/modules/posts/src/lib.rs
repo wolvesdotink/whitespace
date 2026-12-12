@@ -151,6 +151,16 @@
 //! [`events`]. A retry, a second deletion, and a refused or failed request
 //! publish nothing.
 //!
+//! # Deleted accounts
+//!
+//! The handler of `identity.account_deleted` removes every row of the
+//! deleted account, its deleted post ids included, and the section
+//! `posts` of the account export holds every row of the account. A
+//! deletion of a post locks the account's standing through
+//! [`ws_core::AccountStanding`] and refuses a deleted account. The store's
+//! module docs give the lock order and why nothing lands after an account
+//! deletion.
+//!
 //! # Tests
 //!
 //! The tests of races live in the crate's own unit test target, in
@@ -165,6 +175,7 @@ mod check;
 mod env;
 mod error;
 pub mod events;
+mod export;
 mod hooks;
 mod keys;
 pub mod ordering;
@@ -179,8 +190,10 @@ mod text;
 #[cfg(test)]
 extern crate self as ws_posts;
 
+use std::sync::Arc;
 use utoipa_axum::router::OpenApiRouter;
-use ws_core::{AppState, Migration, Module};
+
+use ws_core::{AccountExport, AppState, Migration, Module, Subscription};
 
 use crate::env::Env;
 
@@ -218,14 +231,29 @@ impl Module for Posts {
     }
 
     fn migrations(&self) -> Vec<Migration> {
-        vec![Migration::new(
-            1,
-            "posts and hub media keys",
-            include_str!("../migrations/0001_posts.sql"),
-        )]
+        vec![
+            Migration::new(
+                1,
+                "posts and hub media keys",
+                include_str!("../migrations/0001_posts.sql"),
+            ),
+            Migration::new(
+                2,
+                "account deletion",
+                include_str!("../migrations/0002_deletion.sql"),
+            ),
+        ]
     }
 
     fn routes(&self) -> OpenApiRouter<AppState> {
         routes::router(self.env.clone())
+    }
+
+    fn subscriptions(&self) -> Vec<Subscription> {
+        vec![export::erase_on_deletion()]
+    }
+
+    fn account_export(&self) -> Option<Arc<dyn AccountExport>> {
+        Some(Arc::new(export::PostsExport))
     }
 }

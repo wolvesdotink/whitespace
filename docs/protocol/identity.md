@@ -366,6 +366,8 @@ What the hub keeps after D, and nothing more:
 - the account id, and that the hub deleted it at D, so that it never assigns the id again and can say the id was deleted;
 - the key id of every device key the account had, without the account it belonged to, so that it never certifies these keys again.
 
+Of what else it held, such as the account's posts, the hub keeps nothing that names the account. It need not keep the account's deleted post ids (posts section 12.1): it accepts no request of the account any more, so no post of the account can be published again.
+
 A deletion of an account the hub has already deleted needs no verification, and the hub cannot verify it, because it no longer keeps the root key. The hub answers it as deleted, the same way each time.
 
 ## 10. Signed requests

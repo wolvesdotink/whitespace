@@ -12,9 +12,9 @@ Every answer carries `Cache-Control: no-store`, so a deleted post stops being se
 |---|---|---|---|
 | `PUT /posts/{post_id}` | yes | Publishes a post of the caller | 201 published, 200 published before, 400, 401, 403, 409, 413, 422 |
 | `GET /posts/{post_id}` | no | The post and its record | 200, 400, 404 |
-| `DELETE /posts/{post_id}` | yes | Deletes a post of the caller | 204, 400, 401, 404, 413 |
+| `DELETE /posts/{post_id}` | yes | Deletes a post of the caller | 204, 400, 401, 404, 410, 413 |
 | `GET /posts/by-account/{account}` | no | A creator's posts, newest first, in pages | 200, 400 |
-| `GET /posts/feed` | yes | The caller's following feed, newest first, in pages | 200, 400, 401, 413 |
+| `GET /posts/feed` | yes | The caller's following feed, newest first, in pages | 200, 400, 401, 410, 413 |
 
 Bodies. Envelopes are base64url without padding, post ids 66 lowercase hex digits, account ids 32 and key ids 64:
 
@@ -46,6 +46,7 @@ Every refusal is a problem detail with a `code`. When one block is at fault, the
 | `too_long` | 422 | The text blocks together have more than 5000 grapheme clusters |
 | `post_deleted` | 409 | The post id was deleted and is never published again |
 | `post_not_found` | 404 | No post the hub serves has this id, or, for a deletion, no post of the caller |
+| `account_deleted` | 410 | The hub deleted the caller's account: a deletion of a post or the feed |
 
 ## Publishing
 
@@ -169,7 +170,28 @@ These are the choices of the first version. The project owner may change any of 
 | `posts.post_published` | `{"post_id": "…", "account": "…"}` |
 | `posts.post_deleted` | `{"post_id": "…", "account": "…"}` |
 
-A retry, a second deletion, and a refused or failed request publish nothing.
+A retry, a second deletion, and a refused or failed request publish nothing. The module subscribes to one event, `identity.account_deleted`, and its handler publishes nothing.
+
+## Account deletion
+
+From the moment the hub accepts a deletion, no route serves a post of the account: the identity module deletes the account's device keys in the same transaction, and the hub serves a post only while it has a record of the post's signing key. A publication of the account is refused with `wrong_signer`, because its key is gone, and a deletion of one of its posts and its feed with `account_deleted`.
+
+The handler `posts.erase_account` removes every row of the account: its posts with their envelopes, publication records and publication requests, and its deleted post ids. It deletes in batches of 100 rows, each its own transaction, so it is idempotent and goes on after a crash with the rows that are left. It keeps the hub media keys, which belong to the hub, not to the account.
+
+Section 12.1 keeps a deleted post id so that the hub never publishes it again. After an account deletion that holds without the id: a publication needs an accepted request of the post's account, and the hub accepts no request of a deleted account again (identity section 9.5).
+
+`src/store.rs` gives the lock order of every transaction and argues why no post and no event of the account lands after the deletion.
+
+## Account export
+
+The module adds the section `posts` to the account export of the identity module (bundle format in `crates/modules/identity/README.md`). First every post that is not deleted, then every deleted post id, each oldest first by publication sequence number:
+
+| Kind | Data |
+|---|---|
+| `post` | `post_id`, `seq` (the hub's publication sequence number), `received_at`, `published_at`, `envelope` (as received), `signer_key_id`, `record` (the publication record envelope), `media_key_id` (the hub media key that signed the record), `request` |
+| `deleted_post` | `post_id`, `seq`, `received_at`, `published_at`, `request` without `body` |
+
+`request` is the publication request as the first accepted request carried it: `key_id` (the device key that signed it), `signature` (the value of its `Whitespace-Signature` header, base64url), `method`, `path`, `query`, `body_hash` (BLAKE3, hex) and `body` (base64url). A post that the hub withholds because its key was revoked is in the export too: the hub still holds it.
 
 ## Tests
 
@@ -180,6 +202,8 @@ A retry, a second deletion, and a refused or failed request publish nothing.
 - `src/tests/plan.rs`: on 400 accounts with 100 posts each and 200 without, a first page (also every refresh), a continuation, a deep continuation and the largest batch each read at most one batch per followed account through `posts_by_account_seq`, under custom and generic plans, by `EXPLAIN (ANALYZE, BUFFERS)` in a transaction that the store's `begin_page` opens, so with the planner setting of a real page.
 - `src/routes.rs`: property tests that every cursor and mark of an answer is accepted again and that each has one encoding, and a unit test of `new_posts` and `caught_up`.
 - `src/tests/concurrency.rs`: two copies of one publication, also one that arrives while the first waits for the counter, publication against deletion both ways, publication against revocation both ways, with R at exactly the receipt time and R later, a revocation between the receipt reading and the publication, and two publications and two revocations through the waits that would deadlock if the receipt reading locked the clock row. The stand-in key directory reads and stores the clock as the identity module does, so those lock waits happen in the tests.
+- `tests/deletion.rs`: what a deleted account looks like before and after its handler, the handler and the export across their page edges, and every field of the export.
+- `src/tests/deletion.rs`: a publication and a deletion of a post, each in flight at the account deletion and each arriving while it holds its locks.
 - `bins/ws-api/tests/posts.rs`: the routes with real signatures, the real key directory and follow graph.
 
 The tests here use stand-ins for the verifier, the key directory and the follow graph, in `tests/common`.

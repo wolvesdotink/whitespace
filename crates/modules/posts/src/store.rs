@@ -43,16 +43,19 @@
 //!   [`KeyDirectory::hub_clock`]. A new post that reaches the timed checks
 //!   takes the counter before reading the publication time, including when
 //!   those checks refuse it.
-//! - A deletion takes only the post id lock.
-//! - The identity module takes reservation rows, then device key rows,
+//! - A deletion of a post takes the post id lock, then the shared lock on
+//!   its account's standing through [`AccountStanding::lock_standing`],
+//!   which an account deletion waits for.
+//! - The identity module takes reservation rows and account rows, then
+//!   device key rows,
 //!   shared or exclusive, then the clock row, and nothing after the clock
 //!   row that another transaction holds while it waits for a lock. A
 //!   revocation takes the key's row exclusively and then reads the clock
 //!   for R. The identity module never takes the counter or a post id lock.
 //!
 //! So there is one order for every lock: reservation rows and post id
-//! locks, then device key rows, then the counter, then the clock row, then
-//! the media key row and the outbox. Every transaction takes the locks it
+//! locks, then account rows, then device key rows, then the counter, then
+//! the clock row, then the media key row and the outbox. Every transaction takes the locks it
 //! needs in that order and holds each until it commits. So a transaction
 //! waits only for a lock later in the order than every lock it holds. In
 //! a chain of waits, each lock waited for is later than the one before,
@@ -76,6 +79,46 @@
 //! one connection, from the post id lock to the commit. So a full pool can
 //! make a request wait for a connection, but never while it holds a lock
 //! that a request with a connection waits for.
+//!
+//! # Account deletion
+//!
+//! An account deletion in the identity module locks the account's row
+//! exclusively, then every device key row of the account exclusively,
+//! deletes the keys and records the deletion, and publishes
+//! `identity.account_deleted` in the same transaction. It takes no lock
+//! of this module.
+//!
+//! | Transaction | Locks, in order |
+//! |---|---|
+//! | [`publish`] | post id lock; signing key, shared; counter; clock row; media key row and outbox |
+//! | [`delete`] | post id lock; the account's standing, shared |
+//! | An account deletion | the account's row, exclusive; its device key rows, exclusive; then only the identity module's own rows and the outbox |
+//! | [`erase`], one batch | the rows it deletes, nothing else |
+//!
+//! No cycle: every one of these takes its locks in the one order above,
+//! and [`erase`] waits for nobody, since no other transaction writes the
+//! rows of a deleted account (below).
+//!
+//! Nothing lands after the deletion:
+//!
+//! - A publication holds the shared lock on its signing key from before
+//!   it reads anything until it commits. The deletion waits for that lock,
+//!   so a publication that holds it commits first, with its event. A
+//!   publication that asks for the key after the deletion took it waits
+//!   and then finds no key: it is refused and writes nothing.
+//! - A deletion of a post holds the shared lock on the account's standing
+//!   before it reads the post. The same argument holds: it commits before
+//!   the deletion, or it waits, finds the account deleted, and is refused
+//!   with `account_deleted`, writing nothing and publishing no event.
+//! - So once the deletion commits, nothing adds or changes a row of the
+//!   account except [`erase`], which runs after the deletion's event and
+//!   sees every row committed before it.
+//!
+//! Reads serve a post only while the key directory has a record of its
+//! signing key (below), and the deletion removes every key of the account
+//! in its transaction. So from its commit, no read serves the account's
+//! posts, also before [`erase`] has run. The feed of a deleted reader is
+//! refused with `account_deleted`.
 //!
 //! # The receipt time and the publication time
 //!
@@ -193,7 +236,8 @@
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{
-    Caller, DeviceKeyRecord, FollowGraph, KeyDirectory, SignedParts, publish as publish_event,
+    AccountStanding, Caller, DeviceKeyRecord, FollowGraph, KeyDirectory, SignedParts, Standing,
+    publish as publish_event,
 };
 use ws_crypto::ContentHash;
 use ws_protocol::post::{Publication, Receipts, SignedPost};
@@ -532,24 +576,46 @@ fn decide(
     }
 }
 
+fn lookup_failure(error: ws_core::LookupError) -> Failure {
+    match error {
+        ws_core::LookupError::Database(err) => Failure::Database(err),
+        ws_core::LookupError::Internal(what) => Failure::Internal(what),
+    }
+}
+
+fn account_deleted() -> Failure {
+    Failure::refuse(Code::AccountDeleted, "The hub deleted this account.")
+}
+
 /// Deletes the post `post_id` of `account`. Returns whether this call
 /// deleted it: `false` if it was deleted before. Section 5.3: the request
 /// passed the acceptance step, and the post's publication record must
 /// name the account the request acts for, which the stored row does.
+///
+/// Locks the post id, then the account's standing, see the module docs.
 ///
 /// # Errors
 ///
 /// `post_not_found` if the hub never published the post id, or published
 /// it for another account. The two answers are the same, so a deletion
 /// tells nobody whether another account's post exists.
+/// `account_deleted` if the hub deleted the account.
 pub(crate) async fn delete(
     pool: &PgPool,
+    standing: &dyn AccountStanding,
     account: &AccountId,
     post_id: &ContentId,
     env: &Env,
 ) -> Result<bool, Failure> {
     let mut tx = begin(pool).await?;
     lock_post(&mut tx, post_id).await?;
+    let standings = standing
+        .lock_standing(&mut tx, std::slice::from_ref(account))
+        .await
+        .map_err(lookup_failure)?;
+    if standings.contains(&Standing::Deleted) {
+        return Err(account_deleted());
+    }
     hook!(env, DeleteLocked);
     let row: Option<(Vec<u8>, bool)> =
         sqlx::query_as("SELECT account, deleted FROM posts.posts WHERE post_id = $1")
@@ -856,15 +922,25 @@ pub(crate) async fn account_page(
 /// counter's value, the latest publication of the whole hub, also when
 /// that publication is withheld, deleted or of an account the reader does
 /// not follow.
+///
+/// Refuses a reader the hub deleted, in the page's snapshot.
 pub(crate) async fn feed_page(
     pool: &PgPool,
     directory: &dyn KeyDirectory,
     graph: &dyn FollowGraph,
+    standing: &dyn AccountStanding,
     reader: &AccountId,
     before: Option<u64>,
     limit: u32,
 ) -> Result<(Page, u64), Failure> {
     let mut tx = begin_page(pool).await?;
+    let deleted = standing
+        .deleted(&mut tx, std::slice::from_ref(reader))
+        .await
+        .map_err(lookup_failure)?;
+    if !deleted.is_empty() {
+        return Err(account_deleted());
+    }
     let follows = graph.following(&mut tx, reader).await?;
     let mark: i64 = sqlx::query_scalar("SELECT value FROM posts.publication_counter")
         .fetch_one(&mut *tx)
@@ -881,6 +957,203 @@ pub(crate) async fn feed_page(
     .await?;
     tx.commit().await?;
     Ok((page, mark))
+}
+
+// Account deletion.
+
+/// How many rows one batch of [`erase`] deletes at most.
+pub(crate) const ERASE_BATCH: i64 = 100;
+
+/// Removes every row of `account`, which the hub deleted: its posts and
+/// its deleted post ids with everything stored with them, the publication
+/// records and requests included. Publishes nothing. Keeps the hub media
+/// keys, which belong to the hub.
+///
+/// Works in batches of at most [`ERASE_BATCH`] rows, each its own
+/// transaction, first the posts that are not deleted, through
+/// `posts_by_account_seq`, then the deleted ones, through
+/// `posts_deleted_by_account_seq`. Each batch only deletes, so the handler
+/// is idempotent, and after a crash the next delivery goes on with the
+/// rows that are left.
+///
+/// The deleted post ids go too. Section 12.1 keeps them so that the hub
+/// never publishes one again, and that holds without them: a publication
+/// needs an accepted request of the post's account, and the hub accepts no
+/// request of a deleted account again (identity section 9.5).
+pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Failure> {
+    let id = &account.as_bytes()[..];
+    for sql in [
+        "DELETE FROM posts.posts WHERE post_id IN (
+             SELECT post_id FROM posts.posts WHERE account = $1 AND NOT deleted
+             ORDER BY seq DESC LIMIT $2)",
+        "DELETE FROM posts.posts WHERE post_id IN (
+             SELECT post_id FROM posts.posts WHERE account = $1 AND deleted
+             ORDER BY seq LIMIT $2)",
+    ] {
+        loop {
+            let mut tx = begin(pool).await?;
+            let deleted = sqlx::query(sql)
+                .bind(id)
+                .bind(ERASE_BATCH)
+                .execute(&mut *tx)
+                .await?
+                .rows_affected();
+            tx.commit().await?;
+            if deleted < ERASE_BATCH.unsigned_abs() {
+                break;
+            }
+        }
+    }
+    Ok(())
+}
+
+// The account export.
+
+/// How many rows one export query reads at most.
+pub(crate) const EXPORT_PAGE: i64 = 100;
+
+/// The publication request stored with a post, as the first accepted
+/// request carried it. A deleted post keeps all but the body.
+pub(crate) struct StoredRequest {
+    pub(crate) key_id: Vec<u8>,
+    pub(crate) signature: Vec<u8>,
+    pub(crate) method: String,
+    pub(crate) path: String,
+    pub(crate) query: String,
+    pub(crate) body_hash: Vec<u8>,
+    pub(crate) body: Option<Vec<u8>>,
+}
+
+/// What a post that is not deleted stores besides its request: the
+/// envelope, its signer's key id, the record and the hub media key that
+/// signed it.
+pub(crate) struct Published {
+    pub(crate) envelope: Vec<u8>,
+    pub(crate) signer_key_id: Vec<u8>,
+    pub(crate) record: Vec<u8>,
+    pub(crate) media_key_id: Vec<u8>,
+}
+
+/// One row of the account for the export, deleted or not.
+pub(crate) struct ExportRow {
+    pub(crate) post_id: ContentId,
+    pub(crate) seq: u64,
+    pub(crate) received_at: u64,
+    pub(crate) published_at: u64,
+    /// `None` for a deleted post.
+    pub(crate) published: Option<Published>,
+    pub(crate) request: StoredRequest,
+}
+
+type ExportDbRow = (
+    Vec<u8>,
+    i64,
+    i64,
+    i64,
+    Option<Vec<u8>>,
+    Option<Vec<u8>>,
+    Option<Vec<u8>>,
+    Option<Vec<u8>>,
+    Vec<u8>,
+    Vec<u8>,
+    String,
+    String,
+    String,
+    Vec<u8>,
+    Option<Vec<u8>>,
+);
+
+/// The columns of an [`ExportDbRow`], as a literal for `concat!`.
+macro_rules! select_export {
+    () => {
+        "SELECT post_id, seq, received_at, published_at, envelope, signer_key_id, record,
+                media_key_id, request_key_id, request_signature, request_method,
+                request_path, request_query, request_body_hash, request_body
+         FROM posts.posts"
+    };
+}
+
+/// One page of the account's rows for the export, oldest first by
+/// sequence number, after the number `after`: the posts that are not
+/// deleted, or with `deleted` the deleted ones. Each kind reads through
+/// its own index.
+pub(crate) async fn export_page(
+    conn: &mut PgConnection,
+    account: &AccountId,
+    deleted: bool,
+    after: u64,
+) -> Result<Vec<ExportRow>, Failure> {
+    let sql = if deleted {
+        concat!(
+            select_export!(),
+            " WHERE account = $1 AND deleted AND seq > $2 ORDER BY seq LIMIT $3"
+        )
+    } else {
+        concat!(
+            select_export!(),
+            " WHERE account = $1 AND NOT deleted AND seq > $2 ORDER BY seq LIMIT $3"
+        )
+    };
+    let rows: Vec<ExportDbRow> = sqlx::query_as(sql)
+        .bind(&account.as_bytes()[..])
+        .bind(text::seq_to_db(after)?)
+        .bind(EXPORT_PAGE)
+        .fetch_all(&mut *conn)
+        .await?;
+    rows.into_iter().map(export_row).collect()
+}
+
+fn export_row(db: ExportDbRow) -> Result<ExportRow, Failure> {
+    let (
+        post_id,
+        seq,
+        received_at,
+        published_at,
+        envelope,
+        signer,
+        record,
+        media_key,
+        key_id,
+        signature,
+        method,
+        path,
+        query,
+        body_hash,
+        body,
+    ) = db;
+    let published = match (envelope, signer, record, media_key) {
+        (Some(envelope), Some(signer_key_id), Some(record), Some(media_key_id)) => {
+            Some(Published {
+                envelope,
+                signer_key_id,
+                record,
+                media_key_id,
+            })
+        }
+        (None, None, None, None) => None,
+        _ => return Err(Failure::Internal("a post with only part of its record")),
+    };
+    Ok(ExportRow {
+        post_id: text::post_id_from_db(&post_id)?,
+        seq: text::seq_from_db(seq)?,
+        received_at: text::time_from_db(received_at)?,
+        published_at: text::time_from_db(published_at)?,
+        published,
+        request: StoredRequest {
+            key_id,
+            signature,
+            method,
+            path,
+            query,
+            body_hash,
+            body,
+        },
+    })
+}
+
+/// [`EXPORT_PAGE`] as a length.
+pub(crate) fn export_page_len() -> usize {
+    usize::try_from(EXPORT_PAGE).unwrap_or(usize::MAX)
 }
 
 #[cfg(test)]
