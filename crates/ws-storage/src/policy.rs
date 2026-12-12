@@ -144,7 +144,8 @@ pub struct WatchTimings {
     /// store. 1 second by default.
     pub tick: Duration,
     /// How long after its last read attempt the download attempts another
-    /// read in any case. It reads on the first tick at or after that, so a
+    /// read in any case, measured from the start of the watch until the
+    /// first attempt. It reads on the first tick at or after that, so a
     /// tick longer than this delays the read to that tick. 30 seconds by
     /// default.
     pub recheck: Duration,

@@ -7,7 +7,12 @@
 //! signal comes relative to the step being durable and to the deletion
 //! of the bytes. Bytes are deleted only by `Provider::delete_listed` and
 //! by the recovery's deletion of unnamed generations, and both set the
-//! signal before they delete, so no deletion starts before the signal.
+//! signal before they delete, so no deletion by this provider instance
+//! starts before it set the signals in its own registry. A registry holds
+//! the downloads of one provider instance. Another process that shares
+//! the state store sets only the signals in its own registry, so it can
+//! delete the bytes of a download that this instance serves; that
+//! download learns of it from its own checks.
 //!
 //! - Delisting, `Provider::delist`: after the delisting commits, in its
 //!   task; its own deletion follows and sets it again.

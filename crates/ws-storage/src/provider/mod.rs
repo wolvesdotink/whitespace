@@ -550,7 +550,9 @@ where
     /// itself. The step that detached the generation sets them too, but
     /// its entry on the list is visible to every cleanup from its commit
     /// on, while that step's task may still wait for its commit result.
-    /// So no cleanup deletes bytes before the downloads were signalled.
+    /// So no cleanup of this provider instance deletes bytes before it
+    /// signalled the downloads in its own registry. A cleanup in another
+    /// process signals only the downloads of that process.
     async fn delete_listed(&self, generation: GenerationId) -> Result<bool, StorageError> {
         if self.inner.state.generation_attached(generation).await? {
             warn!(%generation, "an attached generation is on the deletion list; kept");

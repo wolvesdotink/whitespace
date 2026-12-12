@@ -5,8 +5,9 @@
 //!
 //! # What a host must use to be conformant
 //!
-//! Section 8.3 asks the adapter to stop scheduling writes and reset an
-//! active stream once it observes that the object is no longer live. The
+//! Section 8.3 asks the adapter to stop admitting transport calls for an
+//! active answer once it observes that the object is no longer live, and
+//! lets a call admitted before that run to completion. The
 //! adapter observes it when the provider sets the download's end signal
 //! (see [`ws_storage::Download`]), and stops the connection's writes in
 //! the same step: the signal runs a callback that first asks the
@@ -106,6 +107,10 @@ struct Link {
     /// Runs when a thread finds the gate held and has to wait for it.
     #[cfg(test)]
     contended: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>,
+    /// Runs when a transport call was admitted, with the gate held, before
+    /// the call enters the transport.
+    #[cfg(test)]
+    granted: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>,
 }
 
 /// What a download holds until the transport took its last byte: its slot
@@ -161,6 +166,8 @@ impl Link {
             progress: watch::Sender::new(()),
             #[cfg(test)]
             contended: std::sync::OnceLock::new(),
+            #[cfg(test)]
+            granted: std::sync::OnceLock::new(),
         }
     }
 
@@ -202,7 +209,13 @@ impl Link {
         mut gate: MutexGuard<'a, Gate>,
     ) -> Result<MutexGuard<'a, Gate>, std::io::Error> {
         match gate.admission.admit() {
-            (Admit::Granted, _) => Ok(gate),
+            (Admit::Granted, _) => {
+                #[cfg(test)]
+                if let Some(granted) = self.granted.get() {
+                    granted();
+                }
+                Ok(gate)
+            }
             (admit, tails) => {
                 drop(gate);
                 self.woken(admit == Admit::Aborted);
@@ -1177,6 +1190,103 @@ mod tests {
         .await
         .unwrap();
         // A write that starts after the setter returned is refused.
+        again.send(()).unwrap();
+        let (first, second) = writing.await.unwrap();
+        assert_eq!(first, Ok(5));
+        assert_eq!(second, Err(std::io::ErrorKind::ConnectionAborted));
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [Seen::WriteStarted, Seen::WriteEnded, Seen::SignalReturned]
+        );
+        assert_eq!(resets.get(), 1);
+        drop(ticket);
+        idle.shutdown_background();
+    }
+
+    /// A write passed admission and has not entered the transport when the
+    /// end signal is set. The request to end comes after the admission, so
+    /// the call runs to completion, as section 8.3 of the binding allows:
+    /// admission is the cut-off, not the entry into the transport. The
+    /// setter waits for that call, and the next call is refused.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_call_admitted_before_the_request_runs_and_the_next_is_refused() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let (started, _write_started) = std::sync::mpsc::channel();
+        let (_go, wait) = std::sync::mpsc::channel();
+        let transport = PausedWrite {
+            seen: Arc::clone(&seen),
+            started,
+            go: wait,
+            pause: false,
+        };
+        let (abort, _aborted, mut io) = ConnectionAbort::new(transport);
+        let (events, event) = std::sync::mpsc::channel::<&str>();
+        let contended = std::sync::Mutex::new(events.clone());
+        assert!(
+            abort
+                .0
+                .contended
+                .set(Box::new(move || {
+                    let _ = contended.lock().unwrap().send("contended");
+                }))
+                .is_ok()
+        );
+        // The first admission tells the test and waits with the gate held,
+        // before the call enters the transport.
+        let (admitted, was_admitted) = std::sync::mpsc::channel::<()>();
+        let (enter, may_enter) = std::sync::mpsc::channel::<()>();
+        let pause = std::sync::Mutex::new(Some((admitted, may_enter)));
+        assert!(
+            abort
+                .0
+                .granted
+                .set(Box::new(move || {
+                    let paused = pause.lock().unwrap().take();
+                    if let Some((admitted, may_enter)) = paused {
+                        admitted.send(()).unwrap();
+                        // An error means the test gave up; the call goes on.
+                        let _ = may_enter.recv();
+                    }
+                }))
+                .is_ok()
+        );
+        let signal = Signal::default();
+        let idle = never_driven();
+        let resets = Resets::default();
+        let ticket = watched_with_idle_watcher(&abort, &signal, &idle, &resets);
+        let (again, write_again) = tokio::sync::oneshot::channel::<()>();
+        let writing = tokio::spawn(async move {
+            let first = io.write(b"first").await.map_err(|e| e.kind());
+            write_again.await.unwrap();
+            let second = io.write(b"second").await.map_err(|e| e.kind());
+            (first, second)
+        });
+        let observed = Arc::clone(&seen);
+        let before_entry = Arc::clone(&seen);
+        // The blocking waits run off the runtime's threads.
+        tokio::task::spawn_blocking(move || {
+            was_admitted.recv().unwrap();
+            let setting = std::thread::spawn(move || {
+                signal.set();
+                observed.lock().unwrap().push(Seen::SignalReturned);
+                let _ = events.send("returned");
+            });
+            // The setter stored its request and waits for the gate.
+            assert_eq!(
+                event.recv().unwrap(),
+                "contended",
+                "the signal returned while an admitted call had not returned"
+            );
+            assert!(
+                before_entry.lock().unwrap().is_empty(),
+                "the call entered the transport before the test let it"
+            );
+            enter.send(()).unwrap();
+            setting.join().unwrap();
+            while event.recv().unwrap() != "returned" {}
+        })
+        .await
+        .unwrap();
         again.send(()).unwrap();
         let (first, second) = writing.await.unwrap();
         assert_eq!(first, Ok(5));

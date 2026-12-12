@@ -102,7 +102,8 @@ impl RangeRequest {
 ///   [`WatchTimings::tick`](crate::WatchTimings::tick), and attempts a
 ///   read of the state store on the first tick at or after that time or
 ///   [`WatchTimings::recheck`](crate::WatchTimings::recheck) after its
-///   last read attempt, whichever comes first. That read is how a
+///   last read attempt, whichever comes first; before the first attempt
+///   the interval counts from the start of the watch. That read is how a
 ///   delisting by another process that shares the state store reaches
 ///   this one. [`next_chunk`](Self::next_chunk) checks before each chunk.
 ///   Such a check sets the signal in the task that runs it, when it
@@ -329,9 +330,10 @@ where
     /// system time with the last known time the object stops being live.
     /// It attempts a read of the state store on the first tick at or after
     /// that time, or [`WatchTimings::recheck`](crate::WatchTimings::recheck)
-    /// after its last read attempt, whichever comes first; that read is
-    /// how a delisting by another process that shares the state store is
-    /// noticed. A read waits for the state store, which can wait for a
+    /// after its last read attempt, whichever comes first; before the
+    /// first attempt the interval counts from the first poll of this
+    /// future. That read is how a delisting by another process that shares
+    /// the state store is noticed. A read waits for the state store, which can wait for a
     /// database connection or a row lock, so these intervals do not bound
     /// when a change is observed. A check that finds the object no longer
     /// served, or a state store that fails, sets the signal: a provider
