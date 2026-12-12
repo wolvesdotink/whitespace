@@ -2,7 +2,7 @@
 
 Status: draft, 2026-12-11. The reference implementation is the `identity` module of `crates/ws-protocol`. The hub's records and checks are implemented in `crates/modules/identity`.
 
-This document defines which keys act for which account, how an account's root key certifies and revokes device keys, and how the app signs every API request with a device key. It is written so that anyone can build a hub, an app or a verifier from this text alone, under any licence, without our code.
+This document defines which keys act for which account, how an account's root key certifies and revokes device keys and deletes the account, and how the app signs every API request with a device key. It is written so that anyone can build a hub, an app or a verifier from this text alone, under any licence, without our code.
 
 It covers what is signed, how it is encoded and how it is verified. It does not cover the HTTP API: endpoints, status codes and how a client fetches certificates. It does not define the key directory either: that is `docs/protocol/directory.md`, which carries the certificates and revocations of this document in signed, timed answers. Section 12 states what the hub must record so that the directory can be built on it, and section 18 lists what stays open.
 
@@ -18,7 +18,7 @@ The storage protocol, `docs/protocol/storage.md`, is the companion document. Thi
 6. Keys
 7. Encoding and signatures
 8. Device certificate
-9. Revocation
+9. Revocation and account deletion
 10. Signed requests
 11. Replay protection
 12. What the hub records
@@ -153,7 +153,7 @@ None to the formats. `AccountId` stays 16 bytes. Storage section 12 now refers t
 
 | Key | Parameter set | Held by | Signs |
 |---|---|---|---|
-| root key | ML-DSA-87 | the account holder | device certificates, device revocations |
+| root key | ML-DSA-87 | the account holder | device certificates, device revocations, account deletions |
 | device key | ML-DSA-65 | one device | sign-outs, API requests, media manifests (storage section 8), posts (posts protocol, section 6) |
 
 Rules:
@@ -161,7 +161,7 @@ Rules:
 - An account has exactly one root key at a time. The hub records it when it creates the account.
 - A root key MUST NOT sign anything but the identity structures in its row. It never signs a storage structure, a post or a request. The envelope enforces this: each structure type allows one parameter set (section 7.3).
 - A device MUST generate its own device key and MUST NOT export it. A device MUST use a separate device key for each account it is signed in to.
-- The hub MUST refuse a certificate for a device key whose key id it has already certified for another account, and a certificate for any key id whose revocation it has recorded (section 9.4). So a key id names at most one account, and a revoked key never acts again.
+- The hub MUST refuse a certificate for a device key whose key id it has already certified for another account, and a certificate for any key id whose revocation it has recorded (section 9.4). The same holds for every device key of an account the hub deleted (section 9.5). So a key id names at most one account, and a revoked key never acts again.
 - The hub MUST record a certificate only from a request signed by the device key it certifies (section 10.8). So no one can make the hub record a key they do not hold, and the one account a key id names is the account its holder enrolled it in.
 - The key id of a key is computed by storage section 6.4. Because the tag byte is part of the hash, a root key and a device key never share a key id.
 
@@ -171,7 +171,7 @@ Room for more key kinds. Messaging will need a separate ML-DSA-87 key per device
 
 ### 7.1 Decision: identity structures use the storage envelope
 
-Device certificates, device revocations and sign-outs travel in the envelope of storage section 6.2, with their own type codes and context strings. Signed requests do not use the envelope, see section 7.2.
+Device certificates, device revocations, sign-outs and account deletions travel in the envelope of storage section 6.2, with their own type codes and context strings. Signed requests do not use the envelope, see section 7.2.
 
 Why the envelope:
 
@@ -201,6 +201,7 @@ The canonical form starts with its own magic, ASCII `wsrq`. An envelope starts w
 | 16 | device certificate | root key | ML-DSA-87 | `whitespace/identity/v1/device-certificate` |
 | 17 | device revocation | root key | ML-DSA-87 | `whitespace/identity/v1/device-revocation` |
 | 18 | sign-out | device key | ML-DSA-65 | `whitespace/identity/v1/sign-out` |
+| 21 | account deletion | root key | ML-DSA-87 | `whitespace/identity/v1/account-deletion` |
 | 32 | post | device key | ML-DSA-65 | `whitespace/posts/v1/post` |
 | 33 | publication record | hub media key | ML-DSA-65 | `whitespace/posts/v1/publication` |
 | 48 | hub key certificate | hub root key | ML-DSA-87 | `whitespace/directory/v1/hub-key-certificate` |
@@ -209,7 +210,7 @@ The canonical form starts with its own magic, ASCII `wsrq`. An envelope starts w
 | 51 | provider entry | hub directory key | ML-DSA-65 | `whitespace/directory/v1/provider` |
 | none | signed request | device key | ML-DSA-65 | `whitespace/identity/v1/api-request` |
 
-Codes 1 to 5 are defined in the storage protocol. Codes 32 and 33 are defined in the posts protocol, `docs/protocol/posts.md`, which reserves codes up to 47 (its section 6.2). Codes 48 to 51 are defined in the directory protocol, `docs/protocol/directory.md`, which reserves codes up to 63 (its section 5.2). Codes 16 to 31 are for identity structures, and 19 is reserved as section 6 says. No other protocol may use a context string that starts with `whitespace/identity/`.
+Codes 1 to 5 are defined in the storage protocol. Codes 32 and 33 are defined in the posts protocol, `docs/protocol/posts.md`, which reserves codes up to 47 (its section 6.2). Codes 48 to 51 are defined in the directory protocol, `docs/protocol/directory.md`, which reserves codes up to 63 (its section 5.2). Codes 16 to 31 are for identity structures. 19 is reserved as section 6 says, and 20 is left free for root key rotation (section 18, question 2). No other protocol may use a context string that starts with `whitespace/identity/`.
 
 A device key signs five kinds of message: manifests, posts, sign-outs, requests, and later messaging key certificates. Each has its own context, and each envelope type its own type code, so no signature of one kind verifies as another.
 
@@ -260,7 +261,7 @@ Why the hub needs proof of the device key as well. A certificate is not secret: 
 
 What a verifier may conclude from a valid certificate: the holder of the root key of this account stated, at the time given by their own clock, that this device key acts for the account. Nothing about whether the device still exists.
 
-## 9. Revocation
+## 9. Revocation and account deletion
 
 ### 9.1 Device revocation
 
@@ -307,6 +308,7 @@ A device that signs out SHOULD send the sign-out to the hub and then delete its 
 |---|---|---|
 | device revocation | the account's root key | any one device key of the account |
 | sign-out | a device key | that device key only |
+| account deletion | the account's root key | every device key of the account, and the account (section 9.5) |
 
 The hub cannot revoke a device key in the sense of this section. It can refuse requests from any key, which is availability and is in its hands anyway.
 
@@ -327,6 +329,44 @@ Why the receipt time and not the signed time: the signed time comes from the sig
 Revocation is permanent. To use a device again after its key was revoked, the device generates a new device key, and the root key certifies it.
 
 A verifier other than the hub learns of a revocation, and of R, from the directory: a key standing answer carries the revocation envelope exactly as the hub recorded it, with R (directory section 7). A hub that hides a revocation, or reports a later R than the true one, is not detected by this protocol, see section 4.
+
+### 9.5 Account deletion
+
+The root key asks one hub to delete the account. Structure type 21, signed by the account's root key. The payload is 57 bytes plus the extension list.
+
+| Field | Type | Rule |
+|---|---|---|
+| version | `u8` | 1 |
+| account | `bytes[16]` | the account id |
+| audience | `bytes[32]` | the audience of the hub that shall delete the account: the key id of its hub root key (section 10.2) |
+| signed at | `u64` | seconds since the Unix epoch, signer's clock |
+| extensions | extension list | storage section 6.6 |
+
+Parsing: version other than 1 gives `unknown_version`, then the fields, the extension list and no trailing bytes.
+
+Verifying, with the account's root key and the verifier's own audience: storage section 6.2 as structure type 21 (the key and signature must be ML-DSA-87), then parsing, then `wrong_account` if the account differs from the expected one, then `wrong_audience` if the audience is not the verifier's own, then `not_yet_valid` if signed at is more than 300 seconds after the current time, then `expired` if the current time is more than 300 seconds after signed at. Each bound is inclusive, as for requests (section 13).
+
+Why the root key signs it, and never a device key: a deletion cannot be undone. A thief who holds a stolen device must not be able to end the owner's account, for the reason section 9.3 gives for revocations. And a holder who lost every device can still delete the account, because the root key does not live on one device.
+
+Why the deletion names its hub: the holder may use the same root key with another hub. A deletion sent to one hub, or seen in flight by a network attacker, must not delete an account elsewhere. The audience is the one of signed requests, so the app already knows it.
+
+Why it expires: someone who captures a deletion in flight could otherwise hold it back and send it months later, when the holder has changed their mind. With the window, a captured deletion takes effect only within 300 seconds of its signing, when the holder meant it to. A copy sent again within the window changes nothing, because the account is already deleted.
+
+What the hub does. The hub takes the root key from its record of the account (section 12), verifies the deletion as above, and records it in one atomic step. In that step it checks the time once more, against its clock that does not go back: if that clock is more than 300 seconds after signed at, the hub refuses the deletion with `expired` and records nothing. Call the time the hub records the deletion D. From D on:
+
+- The hub MUST refuse every request signed by any device key of the account, as if it had recorded a revocation of each key at D. Section 9.4 decides by the acceptance point, the same way.
+- The hub MUST refuse every certificate, revocation, sign-out and enrolment for the account, and MUST NOT certify any device key id of the account again, for any account (section 6).
+- The hub MUST NOT assign the account id again (section 5.1).
+- The hub MUST stop serving the account's root key, its device keys and everything they signed, and serves no directory answer for them: a verifier gets "no such key" (directory section 7.1). An answer the hub signed before D stays usable by a verifier until it is no longer fresh (directory section 10).
+
+The hub records the deletion at once. There is no delay in which the holder can cancel it, for three reasons: only the root key signs it, which a thief of a device does not hold; a delay would keep data that the holder asked to delete; and a cancel would need another statement of the root key, with its own rules, for little gain.
+
+What the hub keeps after D, and nothing more:
+
+- the account id, and that the hub deleted it at D, so that it never assigns the id again and can say the id was deleted;
+- the key id of every device key the account had, without the account it belonged to, so that it never certifies these keys again.
+
+A deletion of an account the hub has already deleted needs no verification, and the hub cannot verify it, because it no longer keeps the root key. The hub answers it as deleted, the same way each time.
 
 ## 10. Signed requests
 
@@ -553,6 +593,7 @@ The directory protocol, `docs/protocol/directory.md`, defines the signed answers
 - For each account: its account id, its current root key, and when the hub recorded that root key.
 - For each device key: its certificate envelope, exactly as received, and when the hub recorded it. The hub records it only together with the enrolment request of section 10.8 that brought it.
 - For each revoked device key: the envelope of the revocation or sign-out that revoked it, exactly as received, and R, the time the hub recorded it. Later ones for the same key need not be kept (section 9.4).
+- For each deleted account: its account id and D, and the key ids of its device keys without the account. The hub removes every other record of a deleted account listed here (section 9.5).
 - The replay records and the replay clock of section 11.
 - The receipt time of each manifest, which storage section 12 requires, and of each post, which section 15 of the posts protocol requires.
 - For each published post: its publication time and its publication record, as the posts protocol's section 12 defines them. The hub keeps the first publication time across retries.
@@ -564,6 +605,7 @@ The hub MUST record each of these times by a clock that does not go back, such a
 Times are those of storage section 13: `u64` seconds since the Unix epoch, without leap seconds, compared with a clock skew of 300 seconds and computed without overflow, so a sum that would exceed the largest `u64` stays at the largest value.
 
 - A certificate, revocation or sign-out whose time is more than 300 seconds after the verifier's current time fails with `not_yet_valid`. None of them expires.
+- An account deletion is valid while `signed at - 300 <= now <= signed at + 300`, with the same errors and inclusive bounds as a request.
 - A request is valid while `time - 300 <= now <= time + 300`. Before that window it fails with `not_yet_valid`, after it with `expired`. Each bound is inclusive, so the window is 601 seconds long.
 
 Effects of a wrong clock:
@@ -601,7 +643,7 @@ A new signature parameter set for device or root keys gets a new payload version
 
 ## 16. Error codes
 
-This document uses the codes of storage section 18 and adds three. An implementation MUST agree with the vectors on whether each case is accepted, and SHOULD report the same code, which it does if it performs the checks in the order this document gives.
+This document uses the codes of storage section 18 and adds four. An implementation MUST agree with the vectors on whether each case is accepted, and SHOULD report the same code, which it does if it performs the checks in the order this document gives.
 
 | Code | Meaning |
 |---|---|
@@ -614,8 +656,9 @@ This document uses the codes of storage section 18 and adds three. An implementa
 | `wrong_signer` | the envelope or block names another key than the expected one |
 | `bad_signature` | the signature does not verify, including because a request part or the audience differs |
 | `not_yet_valid` | a time lies more than the allowed skew in the future |
-| `expired` | a request's time lies more than the allowed skew in the past |
+| `expired` | a request's or account deletion's time lies more than the allowed skew in the past |
 | `wrong_account` | a structure or request names another account than expected; also a device revocation for a key that is not a device key of the signing account |
+| `wrong_audience` | an account deletion names another hub than the one that verifies it |
 | `missing_signature` | a request without a `Whitespace-Signature` header |
 | `replayed` | a request whose key id and nonce the server has already recorded |
 
@@ -629,7 +672,7 @@ The file is JSON with these members:
 
 - `keys`: the signing keys by name, as in the storage vectors: `algorithm`, `seed`, `verifying_key` and `key_id`. The key `hub` stands for the hub root key, whose key id is the audience.
 - `accounts`: account ids by name, in hex.
-- `envelopes`: certificate, revocation and sign-out cases. Each has `envelope` (hex), `verify_as` (`device-certificate`, `device-revocation` or `sign-out`), `key` (the expected signer), `account` (the expected account, by name), `now`, and `expected`: either `{"result": "error", "code": ...}`, or `{"result": "ok", "id": ..., "contents": ...}` with the content id of the envelope and every parsed field.
+- `envelopes`: certificate, revocation, sign-out and account deletion cases. Each has `envelope` (hex), `verify_as` (`device-certificate`, `device-revocation`, `sign-out` or `account-deletion`), `key` (the expected signer), `account` (the expected account, by name), `now`, an account deletion case also `audience_key` (the name of the key whose key id is the verifier's audience), and `expected`: either `{"result": "error", "code": ...}`, or `{"result": "ok", "id": ..., "contents": ...}` with the content id of the envelope and every parsed field.
 - `queries`: raw query strings with either their canonical pairs, each a list of the name and the value in hex, or the error.
 - `requests`: signed request cases. Each has `headers` (every value of the `Whitespace-Signature` header the request carries, so none or two are possible), `method`, `path`, `query` (raw, without the `?`), `body` (hex), `audience_key` (the name of the key whose key id is the server's audience), `key` (the name of the device key the server looked up), `account` (by name), `now`, and `expected`: either `{"result": "error", "code": ...}`, or `{"result": "ok", ...}` with the account, key id, time, nonce and the canonical form in hex.
 

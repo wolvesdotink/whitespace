@@ -153,6 +153,11 @@ pub enum Error {
     #[error("missing signature")]
     MissingSignature,
 
+    /// An account deletion names another hub than the one that verifies
+    /// it: its audience is not the verifier's own.
+    #[error("wrong audience")]
+    WrongAudience,
+
     /// A request reuses a nonce the server has already recorded for the
     /// same device key. This crate never returns it: replay protection
     /// needs state, so the server's replay check returns it. It is here so
@@ -199,6 +204,7 @@ impl Error {
             Self::RoleConflict => "role_conflict",
             Self::ClockWentBack => "clock_went_back",
             Self::MissingSignature => "missing_signature",
+            Self::WrongAudience => "wrong_audience",
             Self::Replayed => "replayed",
             Self::Signing => "signing_failed",
         }
@@ -239,6 +245,7 @@ mod tests {
             Error::RoleConflict,
             Error::ClockWentBack,
             Error::MissingSignature,
+            Error::WrongAudience,
             Error::Replayed,
             Error::Signing,
         ];

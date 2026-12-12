@@ -21,9 +21,10 @@ use ws_crypto::{ContentHash, SigningContext, SigningKey};
 use ws_protocol::{
     AccountId, Error, Extension, KeyId, StructureType, UnixTime,
     identity::{
-        Audience, CanonicalQuery, DeviceCertificate, DeviceRevocation, HttpRequest,
-        REQUEST_CONTEXT, RequestNonce, RequestSignature, SignOut, SignedDeviceCertificate,
-        SignedDeviceRevocation, SignedSignOut, canonical_request,
+        AccountDeletion, Audience, CanonicalQuery, DeviceCertificate, DeviceRevocation,
+        HttpRequest, REQUEST_CONTEXT, RequestNonce, RequestSignature, SignOut,
+        SignedAccountDeletion, SignedDeviceCertificate, SignedDeviceRevocation, SignedSignOut,
+        canonical_request,
     },
     limits::MAX_SIGNATURE_HEADER_LEN,
 };
@@ -65,6 +66,7 @@ fn structure_name(structure: StructureType) -> &'static str {
         StructureType::DeviceCertificate => "device-certificate",
         StructureType::DeviceRevocation => "device-revocation",
         StructureType::SignOut => "sign-out",
+        StructureType::AccountDeletion => "account-deletion",
         _ => unreachable!("only identity structures"),
     }
 }
@@ -74,6 +76,7 @@ fn structure_from_name(name: &str) -> StructureType {
         "device-certificate" => StructureType::DeviceCertificate,
         "device-revocation" => StructureType::DeviceRevocation,
         "sign-out" => StructureType::SignOut,
+        "account-deletion" => StructureType::AccountDeletion,
         other => panic!("unknown structure {other}"),
     }
 }
@@ -85,12 +88,14 @@ fn extensions_json(list: &[Extension]) -> Value {
 }
 
 /// What verifying an envelope gives: the id and contents as JSON, or the
-/// error.
+/// error. `audience_key` names the key whose key id is the verifier's
+/// audience; only an account deletion uses it.
 fn envelope_outcome(
     structure: StructureType,
     envelope: &[u8],
     key: &str,
     account: &str,
+    audience_key: Option<&str>,
     now: u64,
 ) -> Result<Value, Error> {
     let key = identity_key(key);
@@ -138,6 +143,23 @@ fn envelope_outcome(
                 },
             }))
         }
+        StructureType::AccountDeletion => {
+            let audience_key =
+                identity_key(audience_key.expect("a deletion case names an audience"));
+            let audience = Audience::of(audience_key.verifying_key());
+            let v = SignedAccountDeletion::from_bytes(envelope)?
+                .verify(key, &account, &audience, now)?;
+            let c = v.contents();
+            Ok(json!({
+                "id": v.content_id().to_text(),
+                "contents": {
+                    "account": hex(c.account().as_bytes()),
+                    "audience": hex(c.audience().as_bytes()),
+                    "signed_at": c.signed_at().as_secs(),
+                    "extensions": extensions_json(c.extensions()),
+                },
+            }))
+        }
         _ => unreachable!("only identity structures"),
     }
 }
@@ -162,6 +184,7 @@ struct EnvelopeCase {
     envelope: Vec<u8>,
     key: &'static str,
     account: &'static str,
+    audience_key: Option<&'static str>,
     now: u64,
     intended: Option<Error>,
 }
@@ -182,9 +205,15 @@ impl EnvelopeCase {
             envelope,
             key,
             account: "account",
+            audience_key: (verify_as == StructureType::AccountDeletion).then_some("hub"),
             now: NOW,
             intended,
         }
+    }
+
+    fn audience_key(mut self, audience_key: &'static str) -> Self {
+        self.audience_key = Some(audience_key);
+        self
     }
 
     fn account(mut self, account: &'static str) -> Self {
@@ -226,6 +255,16 @@ fn hand_sign_out() -> Vec<u8> {
     p
 }
 
+/// The payload of account-deletion-valid, by section 9.5.
+fn hand_account_deletion() -> Vec<u8> {
+    let mut p = vec![1];
+    p.extend(unhex(ACCOUNT_HEX));
+    p.extend(unhex(HUB_KEY_ID));
+    p.extend(1_800_000_000u64.to_be_bytes());
+    p.push(0);
+    p
+}
+
 /// The canonical form of request-valid, by section 10.3: `POST
 /// /v1/posts?tag=b&draft=1&tag=a` with the body `{"text":"hi"}`.
 fn hand_canonical_request() -> Vec<u8> {
@@ -259,7 +298,9 @@ fn patch(mut bytes: Vec<u8>, offset: usize, value: &[u8]) -> Vec<u8> {
 
 fn envelope_cases() -> Vec<EnvelopeCase> {
     use Error::*;
-    use StructureType::{DeviceCertificate as C, DeviceRevocation as R, SignOut as S};
+    use StructureType::{
+        AccountDeletion as D, DeviceCertificate as C, DeviceRevocation as R, SignOut as S,
+    };
 
     let root = identity_key("root");
     let other_root = identity_key("other-root");
@@ -290,10 +331,23 @@ fn envelope_cases() -> Vec<EnvelopeCase> {
         SignOut::new(account(), now()).to_payload_bytes().unwrap(),
         "the encoder disagrees with the hand-encoded sign-out"
     );
+    let deletion = hand_account_deletion();
+    assert_eq!(
+        deletion,
+        AccountDeletion::new(
+            account(),
+            Audience::of(identity_key("hub").verifying_key()),
+            now()
+        )
+        .to_payload_bytes()
+        .unwrap(),
+        "the encoder disagrees with the hand-encoded account deletion"
+    );
 
     let c = |p: Vec<u8>| EnvelopeSpec::new(C, p, &root).build();
     let r = |p: Vec<u8>| EnvelopeSpec::new(R, p, &root).build();
     let s = |p: Vec<u8>| EnvelopeSpec::new(S, p, &device).build();
+    let d = |p: Vec<u8>| EnvelopeSpec::new(D, p, &root).build();
     let with_context = |st: StructureType, p: &[u8], key: &SigningKey, ctx: SigningContext| {
         let mut spec = EnvelopeSpec::new(st, p.to_vec(), key);
         spec.context = ctx;
@@ -608,6 +662,90 @@ fn envelope_cases() -> Vec<EnvelopeCase> {
             Some(WrongAccount),
         )
         .account("other-account"),
+        // Account deletion. Payload offsets: version 0, account 1, audience
+        // 17, signed at 49, extension count 57.
+        EnvelopeCase::new(
+            "account-deletion-valid",
+            "The root key deletes the account at the hub whose root key is hub.",
+            D,
+            d(deletion.clone()),
+            "root",
+            None,
+        ),
+        EnvelopeCase::new(
+            "account-deletion-at-window-start",
+            "Signed 300 seconds before now: still valid.",
+            D,
+            d(patch(deletion.clone(), 49, &(NOW - 300).to_be_bytes())),
+            "root",
+            None,
+        ),
+        EnvelopeCase::new(
+            "account-deletion-expired",
+            "Signed 301 seconds before now.",
+            D,
+            d(patch(deletion.clone(), 49, &(NOW - 301).to_be_bytes())),
+            "root",
+            Some(Expired),
+        ),
+        EnvelopeCase::new(
+            "account-deletion-in-future",
+            "Signed 301 seconds after now.",
+            D,
+            d(patch(deletion.clone(), 49, &(NOW + 301).to_be_bytes())),
+            "root",
+            Some(NotYetValid),
+        ),
+        EnvelopeCase::new(
+            "account-deletion-other-audience",
+            "A valid deletion, verified by a hub whose audience is the key id of other-root.",
+            D,
+            d(deletion.clone()),
+            "root",
+            Some(WrongAudience),
+        )
+        .audience_key("other-root"),
+        EnvelopeCase::new(
+            "account-deletion-wrong-account",
+            "A valid deletion, verified for other-account.",
+            D,
+            d(deletion.clone()),
+            "root",
+            Some(WrongAccount),
+        )
+        .account("other-account"),
+        EnvelopeCase::new(
+            "account-deletion-signed-by-device",
+            "A deletion signed by a device key, verified with that key.",
+            D,
+            EnvelopeSpec::new(D, deletion.clone(), &device).build(),
+            "device",
+            Some(UnsupportedAlgorithm),
+        ),
+        EnvelopeCase::new(
+            "account-deletion-wrong-signer",
+            "A deletion signed by other-root, verified with root.",
+            D,
+            EnvelopeSpec::new(D, deletion.clone(), &other_root).build(),
+            "root",
+            Some(WrongSigner),
+        ),
+        EnvelopeCase::new(
+            "account-deletion-under-revocation-context",
+            "A deletion signed with the context of a device revocation.",
+            D,
+            with_context(D, &deletion, &root, R.context()),
+            "root",
+            Some(BadSignature),
+        ),
+        EnvelopeCase::new(
+            "account-deletion-truncated",
+            "The payload ends inside the audience.",
+            D,
+            d(deletion[..30].to_vec()),
+            "root",
+            Some(Malformed),
+        ),
     ];
     cases.sort_by_key(|c| c.name);
     cases
@@ -1116,6 +1254,7 @@ fn generate() -> String {
             &case.envelope,
             case.key,
             case.account,
+            case.audience_key,
             case.now,
         );
         assert_eq!(
@@ -1124,7 +1263,7 @@ fn generate() -> String {
             "case {} does not give the intended outcome",
             case.name
         );
-        envelopes.push(json!({
+        let mut entry = json!({
             "name": case.name,
             "description": case.description,
             "verify_as": structure_name(case.verify_as),
@@ -1133,7 +1272,11 @@ fn generate() -> String {
             "account": case.account,
             "now": case.now,
             "expected": expected_json(&result),
-        }));
+        });
+        if let Some(audience_key) = case.audience_key {
+            entry["audience_key"] = json!(audience_key);
+        }
+        envelopes.push(entry);
     }
     let mut requests = Vec::new();
     for case in request_cases() {
@@ -1247,6 +1390,7 @@ fn committed_vectors_pass() {
             &unhex(case["envelope"].as_str().unwrap()),
             case["key"].as_str().unwrap(),
             case["account"].as_str().unwrap(),
+            case["audience_key"].as_str(),
             case["now"].as_u64().unwrap(),
         );
         assert_eq!(
@@ -1317,6 +1461,7 @@ fn committed_vectors_pass() {
         Error::NotYetValid,
         Error::Expired,
         Error::WrongAccount,
+        Error::WrongAudience,
         Error::MissingSignature,
     ] {
         assert!(

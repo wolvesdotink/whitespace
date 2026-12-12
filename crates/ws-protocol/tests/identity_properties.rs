@@ -12,8 +12,9 @@ use ws_crypto::SigningKey;
 use ws_protocol::{
     AccountId, Error, Extension, KeyId, StructureType, UnixTime,
     identity::{
-        Audience, CanonicalQuery, DeviceCertificate, DeviceRevocation, HttpRequest, RequestNonce,
-        RequestSignature, SignOut, SignedDeviceCertificate, SignedDeviceRevocation, SignedSignOut,
+        AccountDeletion, Audience, CanonicalQuery, DeviceCertificate, DeviceRevocation,
+        HttpRequest, RequestNonce, RequestSignature, SignOut, SignedAccountDeletion,
+        SignedDeviceCertificate, SignedDeviceRevocation, SignedSignOut,
     },
 };
 
@@ -84,6 +85,25 @@ fn sign_out() -> impl Strategy<Value = SignOut> {
     })
 }
 
+/// The audience every generated account deletion names.
+fn audience() -> Audience {
+    Audience::of(cached("hub").verifying_key())
+}
+
+/// An account deletion that is still valid at `now()`: its time lies within
+/// the clock skew on either side.
+fn account_deletion() -> impl Strategy<Value = AccountDeletion> {
+    (any::<[u8; 16]>(), NOW - 300..=NOW + 300, extensions()).prop_map(|(account, signed, ext)| {
+        AccountDeletion::new(
+            AccountId::from_bytes(account),
+            audience(),
+            UnixTime::from_secs(signed),
+        )
+        .with_extensions(ext)
+        .unwrap()
+    })
+}
+
 fn flip_bit(bytes: &mut [u8], index: Index, bit: u8) {
     let i = index.index(bytes.len());
     bytes[i] ^= 1 << bit;
@@ -98,7 +118,9 @@ fn opens_as_anything(bytes: &[u8], account: &AccountId) -> bool {
     let rev =
         SignedDeviceRevocation::from_bytes(bytes).and_then(|s| s.verify(root, account, now()));
     let out = SignedSignOut::from_bytes(bytes).and_then(|s| s.verify(device, account, now()));
-    cert.is_ok() || rev.is_ok() || out.is_ok()
+    let deletion = SignedAccountDeletion::from_bytes(bytes)
+        .and_then(|s| s.verify(root, account, &audience(), now()));
+    cert.is_ok() || rev.is_ok() || out.is_ok() || deletion.is_ok()
 }
 
 /// A query string built from characters that need every decoding rule.
@@ -180,6 +202,20 @@ proptest! {
     }
 
     #[test]
+    fn account_deletion_round_trips_and_resists_bit_flips(
+        d in account_deletion(), index in any::<Index>(), bit in 0u8..8,
+    ) {
+        let signed = d.sign(cached("root")).unwrap();
+        let verified = signed
+            .verify(cached("root").verifying_key(), &d.account(), &audience(), now())
+            .unwrap();
+        prop_assert_eq!(verified.contents(), &d);
+        let mut bytes = signed.as_bytes().to_vec();
+        flip_bit(&mut bytes, index, bit);
+        prop_assert!(!opens_as_anything(&bytes, &d.account()));
+    }
+
+    #[test]
     fn truncated_payloads_are_malformed(c in certificate(), cut in any::<Index>()) {
         let payload = c.to_payload_bytes().unwrap();
         let len = cut.index(payload.len());
@@ -202,6 +238,7 @@ proptest! {
             StructureType::DeviceCertificate,
             StructureType::DeviceRevocation,
             StructureType::SignOut,
+            StructureType::AccountDeletion,
         ]),
     ) {
         let key = if structure == StructureType::SignOut { cached("device") } else { cached("root") };
@@ -219,6 +256,13 @@ proptest! {
             StructureType::DeviceRevocation => {
                 if let Ok(v) = SignedDeviceRevocation::from_bytes(&bytes)
                     .and_then(|s| s.verify(key.verifying_key(), &account, now()))
+                {
+                    prop_assert_eq!(v.contents().to_payload_bytes().unwrap(), payload);
+                }
+            }
+            StructureType::AccountDeletion => {
+                if let Ok(v) = SignedAccountDeletion::from_bytes(&bytes)
+                    .and_then(|s| s.verify(key.verifying_key(), &account, &audience(), now()))
                 {
                     prop_assert_eq!(v.contents().to_payload_bytes().unwrap(), payload);
                 }

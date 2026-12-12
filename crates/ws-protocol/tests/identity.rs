@@ -9,10 +9,10 @@ use ws_protocol::{
     AccountId, Error, Extension, KeyId, ProviderId, SignedDelistPage, SignedDerivation,
     SignedGrant, SignedLease, SignedManifest, StructureType, UnixTime,
     identity::{
-        Audience, CanonicalQuery, DeviceCertificate, DeviceRevocation, HttpRequest,
-        REQUEST_CONTEXT, RequestNonce, RequestSignature, SIGNATURE_BLOCK_HEADER_LEN, SignOut,
-        SignedDeviceCertificate, SignedDeviceRevocation, SignedSignOut, VerifiedRequest,
-        canonical_request,
+        AccountDeletion, Audience, CanonicalQuery, DeviceCertificate, DeviceRevocation,
+        HttpRequest, REQUEST_CONTEXT, RequestNonce, RequestSignature, SIGNATURE_BLOCK_HEADER_LEN,
+        SignOut, SignedAccountDeletion, SignedDeviceCertificate, SignedDeviceRevocation,
+        SignedSignOut, VerifiedRequest, canonical_request,
     },
     limits::{MAX_EXTENSION_LEN, MAX_SIGNATURE_HEADER_LEN},
 };
@@ -54,7 +54,7 @@ fn verify_sign_out(bytes: &[u8]) -> Result<ws_protocol::identity::VerifiedSignOu
 }
 
 /// The structures signed in envelopes, with the key that signs each.
-const ENVELOPE_TYPES: [(StructureType, &str); 8] = [
+const ENVELOPE_TYPES: [(StructureType, &str); 9] = [
     (StructureType::MediaManifest, "device"),
     (StructureType::UploadGrant, "device"),
     (StructureType::Derivation, "device"),
@@ -63,6 +63,7 @@ const ENVELOPE_TYPES: [(StructureType, &str); 8] = [
     (StructureType::DeviceCertificate, "root"),
     (StructureType::DeviceRevocation, "root"),
     (StructureType::SignOut, "device"),
+    (StructureType::AccountDeletion, "root"),
 ];
 
 /// A valid payload for each structure type.
@@ -80,7 +81,10 @@ fn payload(structure: StructureType) -> Vec<u8> {
             .to_payload_bytes()
             .unwrap(),
         StructureType::DelistPage => simple_delist_page().to_payload_bytes().unwrap(),
-        _ => unreachable!("eight structure types"),
+        StructureType::AccountDeletion => AccountDeletion::new(account(), hub_audience(), now())
+            .to_payload_bytes()
+            .unwrap(),
+        _ => unreachable!("nine structure types"),
     }
 }
 
@@ -120,7 +124,10 @@ fn verify_as(structure: StructureType, bytes: &[u8], key: &VerifyingKey) -> Resu
         StructureType::DelistPage => SignedDelistPage::from_bytes(bytes)?
             .verify(key, &provider_id("provider"), 0, now())
             .map(|_| ()),
-        _ => unreachable!("eight structure types"),
+        StructureType::AccountDeletion => SignedAccountDeletion::from_bytes(bytes)?
+            .verify(key, &account(), &hub_audience(), now())
+            .map(|_| ()),
+        _ => unreachable!("nine structure types"),
     }
 }
 
@@ -178,6 +185,12 @@ fn identity_type_codes_contexts_and_parameter_sets() {
             MlDsa65,
             "whitespace/identity/v1/sign-out",
         ),
+        (
+            StructureType::AccountDeletion,
+            21,
+            MlDsa87,
+            "whitespace/identity/v1/account-deletion",
+        ),
     ];
     for (structure, code, algorithm, context) in table {
         assert_eq!(structure.code(), code);
@@ -192,7 +205,7 @@ fn identity_type_codes_contexts_and_parameter_sets() {
     contexts.push(REQUEST_CONTEXT.as_bytes());
     contexts.sort_unstable();
     contexts.dedup();
-    assert_eq!(contexts.len(), 9);
+    assert_eq!(contexts.len(), 10);
 }
 
 #[test]
@@ -642,6 +655,114 @@ fn sign_out_rules() {
     long.push(0);
     assert_eq!(
         verify_sign_out(&envelope(long)).map(|_| ()),
+        Err(Error::Malformed)
+    );
+}
+
+// Account deletion.
+
+fn verify_deletion(bytes: &[u8]) -> Result<ws_protocol::identity::VerifiedAccountDeletion, Error> {
+    SignedAccountDeletion::from_bytes(bytes)?.verify(
+        root().verifying_key(),
+        &account(),
+        &hub_audience(),
+        now(),
+    )
+}
+
+#[test]
+fn account_deletion_verifies_with_the_root_key() {
+    let d = AccountDeletion::new(account(), hub_audience(), now())
+        .with_extensions(vec![Extension::new(1, b"").unwrap()])
+        .unwrap();
+    let signed = d.sign(&root()).unwrap();
+    let verified = verify_deletion(signed.as_bytes()).unwrap();
+    assert_eq!(verified.contents(), &d);
+    assert_eq!(verified.signer(), KeyId::of(root().verifying_key()));
+    assert_eq!(verified.contents().audience(), hub_audience());
+    assert_eq!(
+        AccountDeletion::new(account(), hub_audience(), now())
+            .to_payload_bytes()
+            .unwrap()
+            .len(),
+        58
+    );
+}
+
+#[test]
+fn account_deletion_rules() {
+    // A device key cannot delete the account, by algorithm or by key.
+    assert_eq!(
+        AccountDeletion::new(account(), hub_audience(), now()).sign(&device()),
+        Err(Error::UnsupportedAlgorithm)
+    );
+    let other_root = AccountDeletion::new(account(), hub_audience(), now())
+        .sign(&identity_key("other-root"))
+        .unwrap();
+    assert_eq!(
+        verify_deletion(other_root.as_bytes()).map(|_| ()),
+        Err(Error::WrongSigner)
+    );
+    let signed = AccountDeletion::new(account(), hub_audience(), now())
+        .sign(&root())
+        .unwrap();
+    assert_eq!(
+        signed
+            .verify(
+                root().verifying_key(),
+                &other_account(),
+                &hub_audience(),
+                now()
+            )
+            .map(|_| ()),
+        Err(Error::WrongAccount)
+    );
+    let elsewhere = Audience::of(identity_key("other-root").verifying_key());
+    assert_eq!(
+        signed
+            .verify(root().verifying_key(), &account(), &elsewhere, now())
+            .map(|_| ()),
+        Err(Error::WrongAudience)
+    );
+    let at = |secs: u64| {
+        let s = AccountDeletion::new(account(), hub_audience(), UnixTime::from_secs(secs))
+            .sign(&root())
+            .unwrap();
+        verify_deletion(s.as_bytes()).map(|_| ())
+    };
+    assert_eq!(at(NOW + 300), Ok(()));
+    assert_eq!(at(NOW + 301), Err(Error::NotYetValid));
+    assert_eq!(at(NOW - 300), Ok(()));
+    assert_eq!(at(NOW - 301), Err(Error::Expired));
+    let d = AccountDeletion::new(account(), hub_audience(), now());
+    assert_eq!(d.check_not_expired(UnixTime::from_secs(NOW + 300)), Ok(()));
+    assert_eq!(
+        d.check_not_expired(UnixTime::from_secs(NOW + 301)),
+        Err(Error::Expired)
+    );
+
+    let root = root();
+    let envelope = |p: Vec<u8>| EnvelopeSpec::new(StructureType::AccountDeletion, p, &root).build();
+    let base = AccountDeletion::new(account(), hub_audience(), now())
+        .to_payload_bytes()
+        .unwrap();
+    let mut version = base.clone();
+    version[0] = 2;
+    assert_eq!(
+        verify_deletion(&envelope(version)).map(|_| ()),
+        Err(Error::UnknownVersion)
+    );
+    for len in 1..base.len() {
+        assert_eq!(
+            verify_deletion(&envelope(base[..len].to_vec())).map(|_| ()),
+            Err(Error::Malformed),
+            "length {len}"
+        );
+    }
+    let mut long = base.clone();
+    long.push(0);
+    assert_eq!(
+        verify_deletion(&envelope(long)).map(|_| ()),
         Err(Error::Malformed)
     );
 }
