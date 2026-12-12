@@ -422,10 +422,13 @@ enum Stage {
 /// [`finish`](Self::finish) succeeded is authentic but may be the start of
 /// an export that never completes: keep it apart until then.
 ///
-/// The opener keeps at most one incomplete frame between calls. It reads
-/// complete frames in place, from the input or from that one frame, and
-/// moves the rest of its buffer at most once per call, so the work is
-/// linear in the length of the stream however it is split.
+/// The opener keeps at most one incomplete item between calls: the
+/// preamble, the header, a certificate or a chunk frame. To complete it,
+/// it copies only the bytes that item still needs, then reads the
+/// complete items of the rest of the input in place. So each byte is
+/// copied at most once, the work is linear in the length of the stream
+/// however it is split, and the working buffer never holds more than one
+/// item.
 ///
 /// The verification time is the `now` given to [`new`](Self::new), taken
 /// once when the device starts to read the response, also for a download
@@ -440,8 +443,7 @@ pub struct ExportOpener<'a> {
     key: Option<SymmetricKey>,
     next: u64,
     failed: Option<ExportOpenError>,
-    /// Bytes copied into or moved within `buffer`, for the test that
-    /// bounds the work.
+    /// Bytes copied into `buffer`, for the test that bounds the work.
     #[cfg(test)]
     copied: usize,
 }
@@ -488,40 +490,85 @@ impl<'a> ExportOpener<'a> {
             return Err(failed);
         }
         let mut plaintext = Vec::new();
-        let consumed = if self.buffer.is_empty() {
-            // Read the complete items of the input in place and keep only
-            // the incomplete rest.
-            self.consume(bytes, &mut plaintext).map(|used| {
-                self.keep(&bytes[used..]);
-            })
-        } else {
-            // Complete the incomplete item first, then read on. The rest
-            // moves to the front of the buffer once.
-            let mut buffer = std::mem::take(&mut self.buffer);
-            buffer.extend_from_slice(bytes);
-            #[cfg(test)]
-            {
-                self.copied += bytes.len();
-            }
-            self.consume(&buffer, &mut plaintext).map(|used| {
-                if used > 0 {
-                    #[cfg(test)]
-                    {
-                        self.copied += buffer.len() - used;
-                    }
-                    buffer.drain(..used);
-                }
-                self.buffer = buffer;
-            })
-        };
-        match consumed {
+        match self.read(bytes, &mut plaintext) {
             Ok(()) => Ok(plaintext),
             Err(err) => {
                 self.failed = Some(err);
-                self.buffer.clear();
+                self.buffer = Vec::new();
                 Err(err)
             }
         }
+    }
+
+    /// Completes the incomplete item in the buffer, if any, with only as
+    /// many bytes of `bytes` as it needs, then reads the complete items of
+    /// the rest in place and keeps the incomplete end.
+    fn read(&mut self, mut bytes: &[u8], plaintext: &mut Vec<u8>) -> Result<(), ExportOpenError> {
+        if !self.buffer.is_empty() {
+            loop {
+                let need = self.needed(&self.buffer)?;
+                if self.buffer.len() >= need {
+                    break;
+                }
+                let take = (need - self.buffer.len()).min(bytes.len());
+                self.buffer.reserve_exact(take);
+                self.buffer.extend_from_slice(&bytes[..take]);
+                #[cfg(test)]
+                {
+                    self.copied += take;
+                }
+                bytes = &bytes[take..];
+                if bytes.is_empty() && self.buffer.len() < self.needed(&self.buffer)? {
+                    return Ok(());
+                }
+            }
+            // The buffer holds exactly one complete item.
+            let item = std::mem::take(&mut self.buffer);
+            let used = self.consume(&item, plaintext)?;
+            if used != item.len() {
+                return Err(ExportOpenError::Malformed);
+            }
+        }
+        let used = self.consume(bytes, plaintext)?;
+        self.keep(&bytes[used..]);
+        Ok(())
+    }
+
+    /// How many bytes the next item takes, judged from `start`, the bytes
+    /// of it that arrived: its whole length once its length prefix is in
+    /// `start`, else the length of that prefix.
+    fn needed(&self, start: &[u8]) -> Result<usize, ExportOpenError> {
+        let prefixed = |prefix: usize, max: usize| -> Result<usize, ExportOpenError> {
+            let Some(bytes) = start.get(..prefix) else {
+                return Ok(prefix);
+            };
+            let len = u32::from_be_bytes([
+                bytes[prefix - 4],
+                bytes[prefix - 3],
+                bytes[prefix - 2],
+                bytes[prefix - 1],
+            ]);
+            let len = usize::try_from(len).map_err(|_| ExportOpenError::Malformed)?;
+            if len == 0 || len > max {
+                return Err(ExportOpenError::Malformed);
+            }
+            Ok(prefix + len)
+        };
+        match &self.stage {
+            Stage::Preamble => Ok(5),
+            // The envelope, then the count of certificates.
+            Stage::Header => Ok(prefixed(4, MAX_FRAMED_ENVELOPE_LEN)? + 1),
+            Stage::Certificates { left: 0, .. } => Ok(0),
+            Stage::Certificates { .. } => prefixed(4, MAX_FRAMED_ENVELOPE_LEN),
+            Stage::Chunks => prefixed(5, MAX_EXPORT_CHUNK_LEN + SEAL_OVERHEAD),
+            Stage::Done => Err(ExportOpenError::TrailingBytes),
+        }
+    }
+
+    /// The capacity of the working buffer, for the test that bounds it.
+    #[cfg(test)]
+    fn buffer_capacity(&self) -> usize {
+        self.buffer.capacity()
     }
 
     /// Keeps `rest`, the incomplete end of an input, for the next call.
@@ -855,8 +902,8 @@ mod tests {
         assert_eq!(whole.copied, 0);
         assert_eq!(whole.finish(), Ok(()));
 
-        // In pieces that split every frame: each byte enters the buffer
-        // once and moves within it at most once.
+        // In pieces that split every frame: each byte enters the buffer at
+        // most once.
         for split in [1000, 7, 65_000] {
             let mut pieces = opener(&sealed);
             let mut opened = 0;
@@ -865,13 +912,58 @@ mod tests {
             }
             assert_eq!(opened, chunks * piece.len());
             assert!(
-                pieces.copied <= 2 * stream.len(),
+                pieces.copied <= stream.len(),
                 "{} bytes copied for {} bytes in pieces of {split}",
                 pieces.copied,
                 stream.len()
             );
             assert_eq!(pieces.finish(), Ok(()));
         }
+    }
+
+    #[test]
+    fn one_byte_then_the_rest_keeps_at_most_one_frame() {
+        let mut sealed = start();
+        let mut stream = sealed.opening.clone();
+        let chunks = 64;
+        let piece = vec![0xa5; MAX_EXPORT_CHUNK_LEN];
+        for i in 0..chunks {
+            let frame = sealed
+                .sealer
+                .seal(&piece, i + 1 == chunks)
+                .unwrap_or_else(|e| panic!("{e}"));
+            stream.extend_from_slice(&frame);
+        }
+        let frame = MAX_EXPORT_CHUNK_LEN + SEAL_OVERHEAD + 5;
+        let one_frame = frame.max(sealed.opening.len());
+
+        // The preamble's first byte alone, then everything else.
+        let mut opener = opener(&sealed);
+        assert_eq!(opener.push(&stream[..1]), Ok(Vec::new()));
+        let opened = opener.push(&stream[1..]).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(opened.len(), chunks * piece.len());
+        assert!(
+            opener.buffer_capacity() <= one_frame,
+            "a buffer of {} bytes for frames of {one_frame}",
+            opener.buffer_capacity()
+        );
+        assert!(opener.copied <= 5, "{} bytes copied", opener.copied);
+        assert_eq!(opener.finish(), Ok(()));
+
+        // The same split in the middle of the stream: one byte of a chunk
+        // frame, then the rest.
+        let at = sealed.opening.len() + frame + 1;
+        let mut opener = self::opener(&sealed);
+        let first = opener.push(&stream[..at]).unwrap_or_else(|e| panic!("{e}"));
+        let rest = opener.push(&stream[at..]).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(first.len() + rest.len(), chunks * piece.len());
+        assert!(
+            opener.buffer_capacity() <= one_frame,
+            "a buffer of {} bytes for frames of {one_frame}",
+            opener.buffer_capacity()
+        );
+        assert!(opener.copied <= frame, "{} bytes copied", opener.copied);
+        assert_eq!(opener.finish(), Ok(()));
     }
 
     #[test]
