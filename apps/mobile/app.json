@@ -11,8 +11,10 @@
     "backgroundColor": "#0E0E0D",
     "ios": {
       "bundleIdentifier": "ink.wolves.whitespace",
-      "supportsTablet": true
+      "supportsTablet": true,
+      "infoPlist": { "UIStatusBarStyle": "UIStatusBarStyleLightContent" }
     },
+    "androidStatusBar": { "barStyle": "light-content" },
     "android": {
       "package": "ink.wolves.whitespace"
     },
@@ -32,7 +34,15 @@
         }
       ],
       "expo-font",
-      "expo-image"
+      "expo-image",
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#0E0E0D",
+          "image": "./public/splash.png",
+          "imageWidth": 144
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true

@@ -84,6 +84,23 @@ describe("Text and the typeface", () => {
     expect(text).toHaveStyle({ fontWeight: typeScale.title.fontWeight });
   });
 
+  // The lock lasts for the JS runtime, which is this test file.
+  it("keeps the system face if the font arrives after the opening lifts, also after a remount", async () => {
+    const tree = (lockFont: boolean) => (
+      <ThemeProvider lockFont={lockFont}>
+        <Text>{sample}</Text>
+      </ThemeProvider>
+    );
+    const view = await render(tree(false));
+    await view.rerender(tree(true));
+    mockUseFonts.mockReturnValue([true, null]);
+    await view.rerender(tree(true));
+    expect(screen.getByText(sample)).not.toHaveStyle({ fontFamily: typeface.fontFamily });
+    await view.unmount();
+    await render(tree(true));
+    expect(screen.getByText(sample)).not.toHaveStyle({ fontFamily: typeface.fontFamily });
+  });
+
   it("renders in the system font when the typeface fails to load", async () => {
     mockUseFonts.mockReturnValue([false, new Error("font file missing")]);
     await render(

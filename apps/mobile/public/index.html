@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0E0E0D" />
+    <title>%WEB_TITLE%</title>
+    <style id="expo-reset">
+      html, body, #root { height: 100%; }
+      body { margin: 0; overflow: hidden; background: #0e0e0d; }
+      #root { display: flex; flex: 1; }
+      #launch { position: fixed; inset: 0; pointer-events: none; background: #0e0e0d url(/splash.png) center / 144px no-repeat; }
+    </style>
+    <noscript>
+      <style>
+        #launch { display: none; }
+        body { color: #f4f1eb; }
+        noscript { display: block; padding: 16px; }
+      </style>
+    </noscript>
+  </head>
+  <body>
+    <!-- Static text in English: the translations need JavaScript. -->
+    <noscript>You need to enable JavaScript to run this app.</noscript>
+    <div id="root"></div>
+    <div id="launch" aria-hidden="true"></div>
+  </body>
+</html>

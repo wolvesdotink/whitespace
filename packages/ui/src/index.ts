@@ -7,6 +7,7 @@ export {
   MediaCard,
   type MediaCardProps,
 } from "./components/MediaCard";
+export { Opening } from "./components/Opening";
 export { Panel, type PanelProps } from "./components/Panel";
 export { Pill, type PillProps } from "./components/Pill";
 export { PillButton, type PillButtonProps } from "./components/PillButton";
