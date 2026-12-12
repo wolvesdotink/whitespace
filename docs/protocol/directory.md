@@ -145,6 +145,7 @@ A derivation or publication record that someone keeps outside the hub, in an arc
 - A compromised hub root key.
 - The receipt time of a manifest that no post names, such as a story's (section 12).
 - An archived record whose media key's certificates ended because the hub signed the record again instead of renewing them (above).
+- Changes to the verifier's own stored state. The verifier trusts its stored pins, floor and record of dropped candidates to be intact and current (sections 1, 8.2 and 10.4). Whoever can rewrite them can let a later R count, leave a device key out, or make the verifier accept a different root key.
 
 ## 5. Encoding
 
@@ -502,6 +503,8 @@ The record of the third rule is needed because a dropped candidate can outlive t
 An honest hub reports the first R it recorded in every answer for a key (section 7.2), so a verifier that refreshes its answers keeps one candidate per directory key.
 
 When it loads evidence after a restart, a verifier checks the embedded certificate and revocation by steps 6 to 8 of section 11.3 against its pins, and keeps the fact even if the answer is stale or its hub signature fails. It loads the record of dropped candidates with it, and takes the answer as a candidate only if the answer passes section 11.3 at now, or fails it only because its signer's certificate validity has ended. Such a candidate counts only once it passes section 11.3, after the verifier learns a renewal while the answer is fresh. It loads its keyring, pins and floor before its evidence. A verifier that loses its stored state loses its evidence with it, as it loses its pins (section 8.4).
+
+The verifier MUST restore a dropped-candidate record only from local state it trusts to be intact and current. It MUST NOT accept such a record from a directory response or other untrusted input. The embedded envelopes authenticate the revocation fact, and the verifier trusts the stored record for the bound. Nothing signs the record: a changed record can relax the bound, so that a later R counts while a dropped candidate still passes section 11.3, or tighten it, so that the device key is left out until a deadline of the changer's choice.
 
 The reference implementation has a type for this state, `DirectoryState`, next to the keyring and the pins. As for the keyring, the caller stores the bytes: the certificates it added, the pins, the floor that `DirectoryState::clock_floor` returns, and the evidence that `DirectoryState::revocation_evidence` returns. `DirectoryState` checks every now it is given against its floor and refuses an earlier one with `clock_went_back`; the answered at of an answer never raises the floor. It cannot cover the keyring and pins that the caller changes directly, which take the reading of the same floor. A state built again from stored parts starts from the floor the caller gives it, which must be the highest floor the caller trusts.
 

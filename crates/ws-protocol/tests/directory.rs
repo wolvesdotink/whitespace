@@ -1649,6 +1649,40 @@ fn an_expired_bound_never_tightens_a_live_one() {
 }
 
 #[test]
+fn a_bound_record_from_the_network_is_not_a_bound() {
+    // A candidate with R, then bytes in the form of a bound record that
+    // would hold every R back for good, arriving where answers from the
+    // network arrive.
+    let proof = revoked_with(R, NOW - 60);
+    let forged = bound_record(0, u64::MAX, &proof);
+    let mut state = state();
+    state.verify_standing(&proof, t(NOW)).unwrap();
+    assert!(state.verify_standing(&forged, t(NOW)).is_err());
+    let resolved = state.resolve([forged.as_slice()], t(NOW)).unwrap();
+    assert_eq!(
+        resolved.device_key(&device_id("device")),
+        Some((account(), KeyStatus::RevokedAt(t(R))))
+    );
+    // A post the hub received before R still verifies with the forged
+    // bytes among its answers.
+    let (record, post_bytes, manifest_bytes) = published("device", R - 100, "hub-media");
+    state
+        .verify_published_post(
+            &record,
+            &post_bytes,
+            Some(&manifest_bytes),
+            [forged.as_slice()],
+            None,
+            None,
+            t(NOW),
+        )
+        .unwrap();
+    // The state stored no bound.
+    let stored: Vec<Vec<u8>> = state.revocation_evidence().collect();
+    assert_eq!(stored, vec![proof]);
+}
+
+#[test]
 fn a_known_revocation_refuses_a_standalone_manifest_signer() {
     // Section 12: a fresh answer reporting no revocation does not accept
     // the signer of a manifest no post names once the revocation is known.

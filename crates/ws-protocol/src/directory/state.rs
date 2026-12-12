@@ -63,7 +63,9 @@
 //!   restart. Every merge, here and in the cap, first discards a bound,
 //!   held or incoming, whose deadline is at or before `now`: the answers
 //!   it accounts for have expired and are in place 4, and its minimum
-//!   must not lower that of a bound still in force. A stored answer that counts or is pending at `now` is then
+//!   must not lower that of a bound still in force. This holds for a
+//!   bound the state wrote and the caller kept intact: nothing signs it,
+//!   so the state trusts it as stored and reads it only on this path. A stored answer that counts or is pending at `now` is then
 //!   learned as above. A stored answer that is gone was in place 4
 //!   already.
 //! - Pruning at use: only a gone candidate is removed, which is place 4.
@@ -164,7 +166,10 @@ pub struct DirectoryState {
 }
 
 /// The first bytes of a stored evidence record that carries the bound of
-/// dropped candidates: an envelope starts with `wssp` instead.
+/// dropped candidates: an envelope starts with `wssp` instead. Only
+/// [`DirectoryState::restore_revocation`] reads it, from local state the
+/// caller trusts; every path that takes answers from the network parses
+/// an envelope and refuses this prefix.
 const BOUND_RECORD_TAG: [u8; 4] = *b"wsrb";
 
 /// What a verifier knows of the revocation of one device key for one
@@ -526,7 +531,9 @@ impl DirectoryState {
     /// instead: the four bytes `wsrb`, the minimum R and the maximum
     /// freshness deadline of the dropped candidates as big-endian `u64`
     /// seconds, then the proof's envelope bytes. It is local storage, not
-    /// a protocol structure. Store every record as it comes.
+    /// a protocol structure. Store every record as it comes, where nothing
+    /// but the verifier can change it: no signature covers the bound, and
+    /// a changed bound can let a later R count or leave the key out.
     pub fn revocation_evidence(&self) -> impl Iterator<Item = Vec<u8>> + '_ {
         self.revocations.values().flat_map(|revoked| {
             let proof = revoked.proof.as_bytes();
@@ -562,6 +569,19 @@ impl DirectoryState {
     /// deadline is at or before `now` is discarded first, and so is the
     /// one held, if its deadline has passed. Restore the
     /// keyring, the pins and the clock floor before evidence.
+    ///
+    /// Pass only records read from local state the caller trusts to be
+    /// intact and current, never a directory response or other untrusted
+    /// input (section 10.4). The embedded envelopes authenticate the fact
+    /// of the revocation, but nothing authenticates the bound of a bound
+    /// record: the state trusts it as stored. A record that replaced the
+    /// stored bound could relax it, so that a later R counts while a
+    /// dropped candidate still passes section 11.3, or tighten it, so that
+    /// the key is left out until a deadline of the writer's choice.
+    /// Answers from the network go to [`verify_standing`](Self::verify_standing),
+    /// [`resolve`](Self::resolve) or
+    /// [`verify_published_post`](Self::verify_published_post), which parse
+    /// an envelope and never read a bound.
     ///
     /// # Errors
     ///
