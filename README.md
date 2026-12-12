@@ -212,7 +212,7 @@ Both processes read their settings from environment variables:
 | `WS_LOG_FORMAT` | `text` | both | `text`, or `json` for one JSON object per line |
 | `RUST_LOG` | `info` | both | Log filter, for example `info,ws_api=debug` |
 | `WS_HUB_ROOT_KEY_FILE` | required | ws-api | The hub root public key: a file of the 2593 bytes of the encoded ML-DSA-87 key, as `ws-rootkey generate` writes it. Its key id is the audience a signed request must name (section 10.2 of [the identity protocol](docs/protocol/identity.md)) |
-| `WS_HUB_KEY_CERTIFICATES` | required | ws-api | A hub key certificate file, or a directory in which every file whose name does not start with `.` is one, as `ws-rootkey certify` writes them. Checked at start and served at `GET /directory/hub-keys` |
+| `WS_HUB_KEY_CERTIFICATES` | required | ws-api | The hub key certificates, as `ws-rootkey certify` writes them. Use one regular certificate file or a directory of regular certificate files. The loader skips hidden entries and subdirectories and rejects other non-hidden entries. Each file is at most 540,672 bytes, the largest envelope. Checked at start with the certificates the hub accepted before, and served at `GET /directory/hub-keys` |
 | `WS_HUB_MEDIA_KEY_SEED` | required | ws-api | Secret seed of the hub media key, the ML-DSA-65 key that signs publication records (section 12.5 of [the post protocol](docs/protocol/posts.md)), 64 lowercase hex digits. Never shown in messages or logs. It needs a certificate for the media role. To rotate the key, start with a new seed and its certificate |
 | `WS_HUB_DIRECTORY_KEY_SEED` | required | ws-api | Secret seed of the hub directory key, the ML-DSA-65 key that signs the directory's answers (section 6.1 of [the directory protocol](docs/protocol/directory.md)), 64 lowercase hex digits. Never shown. It needs a certificate for the directory role |
 | `WS_HUB_GRANT_KEY_SEED` | unset | ws-api | Secret seed of the hub grant key. Nothing signs with it yet. When set, it needs a certificate for the grant role, checked at start |
@@ -310,7 +310,9 @@ The directory module in `crates/modules/directory` serves the signed answers of 
 | `GET /directory/accounts/{account}/root-key` | The root key statement of an account, which a verifier pins on first use |
 | `GET /directory/providers/{provider_id}` | The provider entry of a storage provider in the hub's settings |
 
-The hub signs an answer again when it is 21600 seconds old or when the records it states change, and `max-age` lets a cache keep it until it is 43200 seconds old (section 13). `crates/modules/directory/README.md` gives the locking, the decisions and why.
+The hub signs an answer again when it is 21600 seconds old or when the records it states change. The cache lifetime is the smaller of the remaining directory signing window and 43,200 seconds minus the age of the oldest answer. A request signs at most 256 answers. An account with more keys gets 503 `busy` with `Retry-After: 1`, and the next request goes on from the answers stored so far. `crates/modules/directory/README.md` gives the locking, the decisions and why.
+
+All serving processes for one hub must use the same directory key and provider settings, and a change to either requires a cutover that stops the old configuration from serving. Each process records its configuration at start. Once a process with another directory key or other provider settings has started, every older process answers the directory routes with 503 `hub_key_unusable`, so stop the old processes when the new ones start.
 
 ### Hub keys
 
@@ -321,7 +323,7 @@ The hub root key never goes on a server. The operator keeps it on an offline mac
 - `ws-rootkey certify <root-secret> <working-public> <certificate-out> --role grant|media|directory --valid-until <unix-seconds> [--issued-at <unix-seconds>] [--retired <since> | --revoked <since>]` signs a hub key certificate exactly as section 6 of the directory protocol defines it. Issued at defaults to the machine's clock. Valid until may be at most 90 days after it.
 - `ws-rootkey show <certificate> <root-public>` verifies a certificate and prints it.
 
-The tool never uses a network or a database and never overwrites a file. Copy the certificates to the hub's certificate directory and restart the hub: it reads them at start. Section 6.3 asks for a renewal at least every 30 days, so that each working key always has 60 more days. To retire a key, certify it again with `--retired` and the time it stops signing. To revoke one, use `--revoked`: verifiers stop trusting it at once.
+The tool never uses a network or a database and never overwrites a file. It refuses a working key made from the root seed, and `ws-api` refuses to start with a working seed whose ML-DSA-87 key is the hub root key. Copy the certificates to the hub's certificate directory and restart the hub: it reads them at start. The hub stores every certificate it accepted and loads the stored ones at each start too, so leaving a file out of a later deployment never undoes a retirement or a revocation. Add a pre-issued certificate to the startup certificate set only when its issued-at time is no more than 300 seconds ahead of the hub clock. Section 6.3 asks for a renewal at least every 30 days, so that each working key always has 60 more days. For routine directory rotation, switch to the successor before retiring the old key and wait at least 87,000 seconds after the switch before issuing the retirement certificate. The hub refuses to start with a retired directory key, whatever its since. To retire a media or grant key, certify it again with `--retired` and the time it stops signing. To revoke a key, use `--revoked`: verifiers stop trusting it at once.
 
 ## Storage provider
 
