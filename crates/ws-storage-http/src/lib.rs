@@ -29,7 +29,7 @@
 //!   `503 unavailable` with `Retry-After`. Per-account limits come from the
 //!   provider's [`ws_storage::UploadPolicy`] and give `429 rate_limited`.
 //! - `If-Match` that matches no entity tag gives `412` with the code
-//!   `precondition_failed`, which section 9 does not list.
+//!   `precondition_failed` (section 9).
 //! - Only one range per request. A `Range` header the adapter cannot parse
 //!   as one byte range is ignored, as RFC 9110 allows, and the whole object
 //!   is served.

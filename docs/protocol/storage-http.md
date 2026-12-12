@@ -631,6 +631,7 @@ Codes of this document:
 | `method_not_allowed` | 405 | a method the path does not take; the answer carries `Allow` |
 | `request_timeout` | 408 | an upload that sent no byte for too long (section 5.6) |
 | `length_required` | 411 | an upload without `Content-Length` |
+| `precondition_failed` | 412 | on the object endpoint, an `If-Match` header that names no entity tag of the object (RFC 9110 section 13.1.1) |
 | `too_large` | 413 | an upload above the provider's max object size, a lease batch body above 8659044 bytes, or a valid lease batch with more leases than the provider's max lease batch (section 6.1) |
 | `unsupported_media_type` | 415 | a body with another `Content-Type` than the endpoint takes, if the provider checks it |
 | `rate_limited` | 429 | a request over one of the provider's limits (section 10); the answer carries `Retry-After` |
