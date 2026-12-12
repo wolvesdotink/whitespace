@@ -556,8 +556,10 @@ fn insert_etag(headers: &mut HeaderMap, etag: &str) {
 /// still waits in the server's buffer is covered too: the server writes
 /// it to the transport only through the connection's [`TrackedIo`], under
 /// the lock that the signal's abort takes, and the download stays active
-/// until the transport took that chunk. So once the signal is set, no
-/// write of it starts. The body rejects a chunk when the final provider
+/// until the transport took that chunk. Once the end callback records
+/// the request, the adapter refuses further transport calls while the
+/// download is active. A call admitted before the request was recorded
+/// may run to completion. The body rejects a chunk when the final provider
 /// check sees that the download has ended. The transport gate covers an
 /// end signal that races with handing over the chunk.
 ///

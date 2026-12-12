@@ -92,10 +92,11 @@ impl RangeRequest {
 ///   [`Provider::sweep`], or the deletion of an object no longer live
 ///   that step 2 of an upload or the acceptance of a lease makes first.
 ///   The step sets it inside its own task, right after the step is
-///   durable and before it deletes any bytes. Every deletion of the
-///   generation's bytes also sets it, before it starts, since a cleanup
-///   can find the generation on the list before the step's task got
-///   that far.
+///   durable and before it deletes any bytes. Before deleting a
+///   generation's bytes, a provider instance sets the end signals for
+///   that generation in its own registry, since cleanup can find the
+///   generation on the list before the detaching task sets those
+///   signals.
 /// - by a fresh check of the download itself that finds the object no
 ///   longer served, or that fails. An [`ended`](Self::ended) future
 ///   compares the system time with the last known retain until on each
