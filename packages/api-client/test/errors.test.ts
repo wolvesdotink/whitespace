@@ -42,6 +42,7 @@ describe("responses", () => {
         code: "malformed",
         pointer: "/root_key",
         block: 2,
+        objects: ["01aa", "01bb"],
         retry_after: 5,
         field: { name: "root_key" },
       }),
@@ -59,6 +60,7 @@ describe("responses", () => {
       code: "malformed",
       pointer: "/root_key",
       block: 2,
+      objects: ["01aa", "01bb"],
       // A declared member such as `pointer` is not an extension.
       extensions: { retry_after: 5, field: { name: "root_key" } },
     });
@@ -87,7 +89,7 @@ describe("responses", () => {
 
   test("read returns a new copy each time", async () => {
     const result = await reserve(() =>
-      problem(400, { code: "malformed", hint: { field: "root_key" } }),
+      problem(400, { code: "malformed", objects: ["01aa"], hint: { field: "root_key" } }),
     );
 
     const error = errorOf(result);
@@ -95,10 +97,12 @@ describe("responses", () => {
     const first = error.read();
     (first.extensions as { hint: { field: string } }).hint.field = "changed";
     first.headers.set("X-Changed", "1");
+    (first.objects as string[]).push("01bb");
     const second = error.read();
     expect(second).not.toBe(first);
     expect(second.extensions).toEqual({ hint: { field: "root_key" } });
     expect(second.headers.has("X-Changed")).toBe(false);
+    expect(second.objects).toEqual(["01aa"]);
   });
 
   test("a problem with only the required members, media type parameters and no type", async () => {
@@ -174,6 +178,7 @@ describe("responses", () => {
         instance: 1,
         pointer: ["/handle"],
         block: "2",
+        objects: ["01aa", 7],
         code: 7,
         hint: "kept",
       }),
@@ -187,6 +192,7 @@ describe("responses", () => {
       instance: null,
       pointer: null,
       block: null,
+      objects: null,
       code: null,
       extensions: { hint: "kept" },
     });

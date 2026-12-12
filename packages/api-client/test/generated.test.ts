@@ -61,6 +61,7 @@ describe("generated files", () => {
         .sort(),
     ).toEqual([
       "get /healthz",
+      "get /media/manifests/{manifest_id}",
       "get /posts/by-account/{account}",
       "get /posts/{post_id}",
       "get /profiles/by-account/{account}",
