@@ -122,7 +122,8 @@ pub use state::{DirectoryState, ResolvedDirectory};
 use crate::{Error, UnixTime, limits::MAX_CLOCK_SKEW_SECS, limits::MAX_DIRECTORY_ANSWER_AGE_SECS};
 
 /// The freshness deadline of an answer: `answered_at` plus the freshness
-/// bound plus the clock skew. The answer counts only before it.
+/// bound plus the clock skew, saturated at the largest `u64` (section 1
+/// of the specification). The answer counts only before it.
 pub(crate) fn fresh_until(answered_at: UnixTime) -> UnixTime {
     answered_at.saturating_add(MAX_DIRECTORY_ANSWER_AGE_SECS + MAX_CLOCK_SKEW_SECS)
 }
@@ -134,5 +135,35 @@ pub(crate) fn check_fresh(answered_at: UnixTime, now: UnixTime) -> Result<(), Er
         Err(Error::Expired)
     } else {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MAX: u64 = u64::MAX;
+    const BOUND: u64 = MAX_DIRECTORY_ANSWER_AGE_SECS + MAX_CLOCK_SKEW_SECS;
+
+    fn t(secs: u64) -> UnixTime {
+        UnixTime::from_secs(secs)
+    }
+
+    #[test]
+    fn the_freshness_deadline_saturates_at_the_largest_u64() {
+        assert_eq!(fresh_until(t(MAX - BOUND - 1)), t(MAX - 1));
+        assert_eq!(fresh_until(t(MAX - BOUND)), t(MAX));
+        assert_eq!(fresh_until(t(MAX - 1)), t(MAX));
+        assert_eq!(fresh_until(t(MAX)), t(MAX));
+        // A deadline at the largest u64: the answer counts before it and
+        // has expired at it, although the exact sum lies beyond.
+        assert_eq!(check_fresh(t(MAX - 1), t(MAX - 1)), Ok(()));
+        assert_eq!(check_fresh(t(MAX - 1), t(MAX)), Err(Error::Expired));
+        assert_eq!(check_fresh(t(MAX), t(MAX)), Err(Error::Expired));
+        assert_eq!(check_fresh(t(MAX - BOUND - 1), t(MAX - 2)), Ok(()));
+        assert_eq!(
+            check_fresh(t(MAX - BOUND - 1), t(MAX - 1)),
+            Err(Error::Expired)
+        );
     }
 }

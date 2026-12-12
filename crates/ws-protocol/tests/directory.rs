@@ -2331,3 +2331,119 @@ fn intake_order_decides_whether_the_cap_drops_an_answer() {
         }
     }
 }
+
+#[test]
+fn time_sums_saturate_at_the_largest_u64() {
+    const MAX: u64 = u64::MAX;
+    let issued = MAX - DAY;
+    let certificate = |key: &str, role, until: u64, state| {
+        HubKeyCertificate::new(role, dkey(key).verifying_key(), t(issued), t(until), state)
+            .unwrap()
+            .sign(&dkey("hub-root"))
+            .unwrap()
+            .as_bytes()
+            .to_vec()
+    };
+    let keyring_until = |until: u64| {
+        let mut keyring = HubKeyring::new(dkey("hub-root").verifying_key()).unwrap();
+        let directory = certificate(
+            "hub-directory",
+            HubKeyRole::Directory,
+            until,
+            HubKeyState::Active,
+        );
+        keyring.add(&directory, t(issued)).unwrap();
+        keyring
+    };
+
+    // Section 11.2: a key is usable before its latest valid until plus
+    // the skew. For a valid until of the largest u64 minus 1, that
+    // deadline saturates at the largest u64.
+    let keyring = keyring_until(MAX - 1);
+    let id = device_id("hub-directory");
+    assert!(
+        keyring
+            .usable(HubKeyRole::Directory, &id, t(MAX - 1))
+            .is_ok()
+    );
+    assert_eq!(
+        keyring.usable(HubKeyRole::Directory, &id, t(MAX)).err(),
+        Some(Error::WrongSigner)
+    );
+
+    // Section 10.1: an answer dated the largest u64 minus 1 has a
+    // freshness deadline of the largest u64.
+    let certified = MAX - 10 * DAY;
+    let r = MAX - 3000;
+    let device_cert =
+        DeviceCertificate::new(account(), dkey("device").verifying_key(), t(certified))
+            .unwrap()
+            .sign(&dkey("root"))
+            .unwrap();
+    let revocation = Revocation::Device(
+        DeviceRevocation::new(account(), device_id("device"), t(r - 10))
+            .sign(&dkey("root"))
+            .unwrap(),
+    );
+    let answer = KeyStanding::new(
+        account(),
+        t(MAX - 1),
+        t(certified),
+        device_cert,
+        Some((t(r), revocation)),
+    )
+    .unwrap()
+    .sign(&dkey("hub-directory"))
+    .unwrap()
+    .as_bytes()
+    .to_vec();
+    // One second before it, the answer counts.
+    let mut state = DirectoryState::new(keyring.clone(), pins());
+    assert!(state.verify_standing(&answer, t(MAX - 1)).is_ok());
+    assert!(state.knows_revocation(&account(), &device_id("device")));
+    // An answer whose signer's certificate has ended while it is fresh is
+    // kept as pending, near the top of the range too.
+    let mut lapsed = DirectoryState::new(keyring_until(MAX - 400), pins());
+    assert_eq!(
+        lapsed.verify_standing(&answer, t(MAX - 1)).err(),
+        Some(Error::WrongSigner)
+    );
+    assert!(lapsed.knows_revocation(&account(), &device_id("device")));
+    // At the largest u64 the signer's certificate has ended and the answer
+    // has expired by the saturated deadline: it is not pending, so the
+    // state does not keep it. An exact sum would keep it.
+    let mut at_max = DirectoryState::new(keyring.clone(), pins());
+    assert_eq!(
+        at_max.verify_standing(&answer, t(MAX)).err(),
+        Some(Error::WrongSigner)
+    );
+    assert!(!at_max.knows_revocation(&account(), &device_id("device")));
+
+    // The floor takes the largest u64 and keeps it.
+    assert!(at_max.resolve([], t(MAX)).is_ok());
+    assert_eq!(at_max.clock_floor(), t(MAX));
+    assert_eq!(
+        at_max.resolve([], t(MAX - 1)).err(),
+        Some(Error::ClockWentBack)
+    );
+
+    // Section 6.4: the cut-offs of a grant key retired at the largest u64
+    // minus 1 saturate.
+    let mut keyring = HubKeyring::new(dkey("hub-root").verifying_key()).unwrap();
+    let grant = certificate(
+        "hub-grant-retired",
+        HubKeyRole::Grant,
+        MAX,
+        HubKeyState::Retired(t(MAX - 1)),
+    );
+    keyring.add(&grant, t(issued)).unwrap();
+    let cutoffs = keyring
+        .standing(&device_id("hub-grant-retired"))
+        .unwrap()
+        .grant_cutoffs()
+        .unwrap();
+    assert_eq!(
+        (cutoffs.grants, cutoffs.leases, cutoffs.delist_pages),
+        (t(MAX), t(MAX), t(MAX))
+    );
+}
