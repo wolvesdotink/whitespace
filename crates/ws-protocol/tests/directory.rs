@@ -2011,8 +2011,11 @@ fn permutations<T: Clone>(items: &[T]) -> Vec<Vec<T>> {
     out
 }
 
+/// The records of one snapshot, restored at one `now`, give the same state
+/// in any order. Records of different snapshots, or restored at different
+/// times, have no such guarantee.
 #[test]
-fn restoring_evidence_in_any_order_gives_the_same_state() {
+fn restoring_one_snapshot_at_one_time_gives_the_same_state_in_any_order() {
     // The five cap answers: the state keeps four and a bound for the fifth.
     let chain: Vec<Vec<u8>> = (0..5)
         .map(|i| revoked_with(R + 10 * (i + 1), NOW + 100 * i))
@@ -2215,6 +2218,116 @@ fn a_restart_never_makes_the_proof_the_cap_dropped_a_candidate() {
                 // holds back.
                 assert_eq!(resolved(&mut same, now), None);
             }
+        }
+    }
+}
+
+#[test]
+fn intake_order_decides_whether_the_cap_drops_an_answer() {
+    // Five answers from one signer with R and answered at increasing, and
+    // a sixth with the R of the first and the answered at of the second,
+    // which covers both.
+    let chain: Vec<Vec<u8>> = (0..5)
+        .map(|i| revoked_with(R + 10 * (i + 1), NOW + 100 * i))
+        .collect();
+    let covering = revoked_with(R + 10, NOW + 100);
+    let intake = NOW + 400;
+    let mut chain_first = state();
+    for answer in chain.iter().chain([&covering]) {
+        chain_first.verify_standing(answer, t(intake)).unwrap();
+    }
+    let mut covering_first = state();
+    for answer in [&covering].into_iter().chain(chain.iter()) {
+        covering_first.verify_standing(answer, t(intake)).unwrap();
+    }
+    // Chain first: the cap dropped the fifth before the sixth freed two
+    // slots, and the bound keeps it. Covering first: no cap drop.
+    // The candidates each state stores, and whether it stores a bound.
+    let stored = |state: &DirectoryState| {
+        let records: Vec<Vec<u8>> = state.revocation_evidence().collect();
+        let mut candidates: Vec<Vec<u8>> = records
+            .iter()
+            .filter(|e| e[4] & CANDIDATE != 0)
+            .map(|e| answer_of(e))
+            .collect();
+        candidates.sort();
+        (candidates, records.iter().any(|e| e[4] & 0x04 != 0))
+    };
+    let sorted = |mut v: Vec<Vec<u8>>| {
+        v.sort();
+        v
+    };
+    assert_eq!(
+        stored(&chain_first),
+        (
+            sorted(vec![covering.clone(), chain[2].clone(), chain[3].clone()]),
+            true
+        )
+    );
+    assert_eq!(
+        stored(&covering_first),
+        (
+            sorted(vec![
+                covering.clone(),
+                chain[2].clone(),
+                chain[3].clone(),
+                chain[4].clone()
+            ]),
+            false
+        )
+    );
+
+    // The answers that pass at a time, by their answered at: every answer
+    // here was authenticated, so the R resolution uses must be no later
+    // than the earliest R among them.
+    let answered: Vec<(u64, u64)> = (0..5)
+        .map(|i| (NOW + 100 * i, R + 10 * (i + 1)))
+        .chain([(NOW + 100, R + 10)])
+        .collect();
+    let earliest_passing = |now: u64| {
+        answered
+            .iter()
+            .filter(|(at, _)| now < at + FRESH)
+            .map(|(_, r)| *r)
+            .min()
+    };
+    let revoked_at = |r: u64| Some((account(), KeyStatus::RevokedAt(t(r))));
+    for now in [
+        intake,
+        NOW + 100 + FRESH,
+        NOW + 300 + FRESH - 1,
+        NOW + 300 + FRESH,
+        NOW + 400 + FRESH - 1,
+        NOW + 400 + FRESH,
+    ] {
+        let a = chain_first
+            .resolve([], t(now))
+            .unwrap()
+            .device_key(&device_id("device"));
+        let b = covering_first
+            .resolve([], t(now))
+            .unwrap()
+            .device_key(&device_id("device"));
+        for got in [a, b] {
+            match (got, earliest_passing(now)) {
+                (None, _) => {}
+                (Some((_, KeyStatus::RevokedAt(r))), Some(min)) => assert!(r.as_secs() <= min),
+                other => panic!("at {now}: {other:?}"),
+            }
+        }
+        if now < NOW + 300 + FRESH {
+            assert_eq!(a, b);
+            assert_eq!(a, revoked_at(earliest_passing(now).unwrap()));
+        } else if now < NOW + 400 + FRESH {
+            // Only the fifth answer passes. The state that holds the bound
+            // leaves the key out; the other uses the fifth answer's R.
+            assert_eq!(earliest_passing(now), Some(R + 50));
+            assert_eq!(a, None);
+            assert_eq!(b, revoked_at(R + 50));
+        } else {
+            // Every answer has expired, and so has the bound.
+            assert_eq!(earliest_passing(now), None);
+            assert_eq!((a, b), (None, None));
         }
     }
 }

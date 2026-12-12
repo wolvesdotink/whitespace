@@ -355,8 +355,8 @@ impl Revoked {
 
     /// Keeps `answer` as the proof if its envelope bytes are smaller than
     /// those of the proof held. Every answer offered proves the same
-    /// revocation, so this changes no outcome; it makes the proof, and so
-    /// the stored evidence, the same whatever order the answers came in.
+    /// revocation, so this changes no outcome; it makes the proof the
+    /// same whatever order the answers came in.
     fn offer_proof(&mut self, answer: &SignedKeyStanding) {
         if answer.as_bytes() < self.proof.as_bytes() {
             self.proof = answer.clone();
@@ -411,8 +411,16 @@ impl Revoked {
     /// earliest answered at, then the greatest signer key id by raw bytes,
     /// and the bound records its R and its freshness deadline. Covering
     /// leaves no two candidates with the same signer, R and answered at,
-    /// so the order is total and the candidates kept do not depend on the
-    /// order the answers arrived in.
+    /// so the order is total: of one set of candidates, the cap always
+    /// drops the same one.
+    ///
+    /// The rules apply after each answer, in intake order, so the
+    /// candidates kept after several answers can depend on that order. A
+    /// later answer can cover candidates and free a slot after the cap
+    /// dropped another answer, which then stays represented by the bound
+    /// alone. A state that took the answers in another order may keep
+    /// that answer instead. Both keep the invariant; the one that holds
+    /// the bound can leave the key out where the other uses an R.
     fn add_candidate(
         &mut self,
         candidate: VerifiedKeyStanding,
