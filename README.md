@@ -31,7 +31,7 @@ crates/       Rust library crates
 api/          OpenAPI document, generated from the code
 docs/         Product and architecture plan
   decisions/  Records of technical decisions and the evidence behind them
-  protocol/   Protocol specifications for independent implementers: storage.md, identity.md
+  protocol/   Protocol specifications for independent implementers: storage.md, storage-http.md, identity.md
 assets/       Logo and other static files
 Cargo.toml    Cargo workspace root
 package.json  pnpm workspace root
@@ -259,7 +259,7 @@ Counts and lists are visible to their own account and to nobody else. An account
 
 ## Storage provider
 
-The crate `crates/ws-storage` is the provider side of the storage protocol in `docs/protocol/storage.md`. It takes uploads under grants the hub signed, keeps each object as long as its leases and the upload hold say, serves the bytes by content id, and deletes them afterwards. It keeps its state in the Postgres schema `storage` and the bytes in a directory. It has no HTTP yet: the hosted hub and the self-hostable `ws-node` will wrap it.
+The crate `crates/ws-storage` is the provider side of the storage protocol in `docs/protocol/storage.md`. It takes uploads under grants the hub signed, keeps each object as long as its leases and the upload hold say, serves the bytes by content id, and deletes them afterwards. It keeps its state in the Postgres schema `storage` and the bytes in a directory. It has no HTTP yet: the hosted hub and the self-hostable `ws-node` will wrap it, following the HTTP binding in [docs/protocol/storage-http.md](docs/protocol/storage-http.md).
 
 One directory belongs to one provider process, and opening a directory that another process holds fails. A provider runs restart recovery once at start and refuses uploads, leases and downloads until it succeeded. The crate docs (`cargo doc -p ws-storage --open`) list the operations, the locks and the invariants the code keeps when a request is dropped half way.
 

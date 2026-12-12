@@ -508,6 +508,22 @@ fn patch(mut bytes: Vec<u8>, offset: usize, value: &[u8]) -> Vec<u8> {
     bytes
 }
 
+/// A grant payload whose empty extension list is replaced by three
+/// optional extensions, types 1, 3 and 5, with an encoded list of
+/// `list_len` bytes: two values of 1024 bytes and one of the rest.
+fn grant_with_extension_list(grant: &[u8], list_len: usize) -> Vec<u8> {
+    let mut payload = grant[..grant.len() - 1].to_vec();
+    payload.push(3);
+    let last = list_len - 1 - 3 * 4 - 2 * 1024;
+    for (kind, len) in [(1u16, 1024usize), (3, 1024), (5, last)] {
+        payload.extend_from_slice(&kind.to_be_bytes());
+        payload.extend_from_slice(&u16::try_from(len).unwrap().to_be_bytes());
+        payload.extend(std::iter::repeat_n(u8::try_from(kind).unwrap() * 0x11, len));
+    }
+    assert_eq!(payload.len(), grant.len() - 1 + list_len);
+    payload
+}
+
 fn appended(mut bytes: Vec<u8>, tail: &[u8]) -> Vec<u8> {
     bytes.extend_from_slice(tail);
     bytes
@@ -1156,6 +1172,22 @@ fn cases() -> Vec<Case> {
             "Valid for 3601 seconds.",
             G,
             g(patch(grant.clone(), 148, &(NOW + 3601).to_be_bytes())),
+            "hub-grant",
+            Some(OverLimit),
+        ),
+        Case::new(
+            "grant-extension-list-at-limit",
+            "Three optional extensions whose encoded list is 2252 bytes, the largest a grant may carry: the envelope is 5760 bytes.",
+            G,
+            g(grant_with_extension_list(&grant, 2252)),
+            "hub-grant",
+            None,
+        ),
+        Case::new(
+            "grant-extension-list-over-limit",
+            "Three optional extensions whose encoded list is 2253 bytes, one above the limit.",
+            G,
+            g(grant_with_extension_list(&grant, 2253)),
             "hub-grant",
             Some(OverLimit),
         ),

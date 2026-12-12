@@ -1,10 +1,10 @@
 # Whitespace storage protocol, version 1
 
-Status: draft, 2026-12-11. The reference implementation is `crates/ws-protocol`.
+Status: draft, 2026-12-12. The reference implementation is `crates/ws-protocol`.
 
 This document defines the data formats of the Whitespace storage protocol and the rules for checking them. It is written so that anyone can build a storage provider, a viewer or a hub from this text alone, under any licence, without our code.
 
-It covers what is signed, how it is encoded and how it is verified. It does not cover the HTTP API that moves these bytes between the app, the hub and storage providers: endpoints, methods, status codes and authentication of requests. That API gets its own document, `docs/protocol/storage-http.md`, which is not written yet. The key directory also gets its own document, see "Keys and the directory". Which keys act for which account, through device certificates and revocations, is defined in the identity protocol, `docs/protocol/identity.md`.
+It covers what is signed, how it is encoded and how it is verified. It does not cover the HTTP API that moves these bytes between the app, the hub and storage providers: endpoints, methods, status codes and authentication of requests. That API is the HTTP binding, `docs/protocol/storage-http.md`. The key directory also gets its own document, see "Keys and the directory". Which keys act for which account, through device certificates and revocations, is defined in the identity protocol, `docs/protocol/identity.md`.
 
 ## Contents
 
@@ -82,7 +82,7 @@ A creator is trusted for one thing: the choice of the original bytes of their ow
 
 The central server. It runs the accounts, stores posts and manifests, issues upload grants, scans media, makes derived objects and can delist any content id. It holds two signing keys for this protocol:
 
-- The hub grant key signs upload grants and leases.
+- The hub grant key signs upload grants, leases and delist pages.
 - The hub media key signs derivations.
 
 The two keys are separate so that a leak of the grant key, which an online service uses all the time, does not let anyone sign derived media.
@@ -159,6 +159,8 @@ The protocol makes no security property depend on TLS. An attacker who can read 
 - change an object, manifest, derivation or grant without detection;
 - forge any signed structure;
 - use a stolen grant for anything but uploading the exact bytes the grant names, to the provider it names, before it expires. That is the upload the creator wanted anyway.
+- forge a delisting, or make a provider apply a delist page meant for another provider or for another cursor (section 16.2).
+- make a provider believe that nothing was delisted for longer than a delist page stays fresh. A replay can verify before the provider clock reaches `issued_at + 900`; a provider clock that lags the hub extends the elapsed replay window by the amount it lags. After that, every page it can offer fails verification, and the provider sees that it gets no fresh page (section 16.3).
 
 It can:
 
@@ -168,6 +170,9 @@ It can:
 - record traffic now and read it later if the transport encryption is broken later. For public media that reveals who looked at what.
 - race a legitimate upload with a stolen grant. The provider accepts one upload per grant id, and both uploads carry the same bytes, so the race changes nothing that is stored.
 - forge or change a lease acknowledgement, which is not signed (section 10.5). A false present makes the hub publish a post whose bytes a provider does not hold. That is a loss of availability, which the attacker can cause anyway by blocking the fetches. A false absent makes the app upload again.
+- withhold or delay delist pages, so that a provider applies delistings late and serves delisted objects meanwhile. A replayed page is an earlier answer to the provider's own request, so it delays and nothing more, the same as blocking the request. A provider that verifies no fresh page for 1800 seconds SHOULD alert its operator (section 16.3).
+- forge error answers to a provider's requests for delist pages, which are not signed. The provider treats each as a failed poll, retries the same cursor and never moves its cursor back because of one (HTTP binding, section 7.1), so a forged error delays like blocking does.
+- read the delist pages, which are signed but not encrypted, and learn the delisted content ids associated with a provider, including ids that were granted but never published. Anyone who knows the provider id can fetch the pages anyway (HTTP binding, section 7.4).
 
 ### Clocks
 
@@ -189,6 +194,8 @@ The time bounds above hold by the clock of the party that checks. They match rea
 - Expiry by real time on a viewer whose clock is behind, until it has seen the story expire. See "Clocks" above.
 - Faithful derivation. Viewers trust the hub for derived objects.
 - Creator authenticity against a hub that controls the directory without the safeguards of section 12.
+- Timely delisting at a provider whose requests to the hub are blocked or delayed. The provider notices, but it cannot get the delistings any other way (section 16.3).
+- Secrecy of delisted content ids. Anyone who knows a provider id can read its delist list. The feed exposes the content ids and delisting status of objects associated with the provider, including objects for which the hub issued a grant but never published a manifest. Anyone who learns an id can try to fetch the object from a provider that still serves it (HTTP binding, section 7.4).
 
 ## 5. Content addressing
 
@@ -262,7 +269,7 @@ Why this and not a general format:
 | 5        | structure type  | `u8`              | see section 6.5                                |
 | 6        | signer key id   | `bytes[32]`       | see section 6.4                                |
 | 38       | payload length  | `u32`             | `P`, from 1 to 524288                          |
-| 42       | payload         | `bytes[P]`        | the structure, sections 8 to 10                |
+| 42       | payload         | `bytes[P]`        | the structure, sections 8 to 10 and 16         |
 | 42 + `P` | signature       | rest of the bytes | tag byte, then the FIPS 204 signature          |
 
 The signature runs to the end of the envelope. Its first byte is a tag that names the parameter set:
@@ -326,8 +333,9 @@ Each structure type has its own type code and its own ML-DSA context string. The
 | 2         | upload grant    | hub grant key    | ML-DSA-65     | `whitespace/storage/v1/upload-grant`     |
 | 3         | derivation      | hub media key    | ML-DSA-65     | `whitespace/storage/v1/derivation`       |
 | 4         | lease           | hub grant key    | ML-DSA-65     | `whitespace/storage/v1/lease`            |
+| 5         | delist page     | hub grant key    | ML-DSA-65     | `whitespace/storage/v1/delist-page`      |
 
-The identity protocol uses the same envelope for its own structures. It assigns codes 16 to 18, reserves codes up to 31, and lists them with their parameter sets and contexts in its section 7.3. Codes 0, 5 to 15 and 32 to 255 are not assigned. No other protocol may use a context string that starts with `whitespace/storage/`.
+The identity protocol uses the same envelope for its own structures. It assigns codes 16 to 18, reserves codes up to 31, and lists them with their parameter sets and contexts in its section 7.3. Codes 0, 6 to 15 and 32 to 255 are not assigned. No other protocol may use a context string that starts with `whitespace/storage/`.
 
 ### 6.6 Shared payload elements
 
@@ -611,6 +619,8 @@ Why the exact hash and not only a size limit:
 
 Cost: the app reads each file one extra time to hash it before the upload. BLAKE3 is fast, and an upload reads the file anyway, so this adds local work and no network traffic.
 
+Size. An upload grant's encoded extension list, including its count byte and each extension's type and length, MUST be at most 2252 bytes. A larger list gives `over_limit`. The hub MUST NOT sign a grant with a larger list, and a verifier checks the limit when it parses the grant (section 10.2). So the largest grant envelope is 42 + 156 + 3310 + 2252 = 5760 bytes: the envelope header, the fixed payload, the signature and the extension list. That is exactly what the `Whitespace-Grant` header of the HTTP binding carries (its section 5.2), so every grant that verifies also fits the header. The general extension list of section 6.6 can reach 8225 bytes, which would not fit. The signature is 3310 bytes for every grant, because the hub grant key signs with ML-DSA-65, the one parameter set that section 6.3 allows it, and section 15 allows no other parameter set in version 1. A revision that allows another parameter set for the hub grant key MUST set this limit again so that the sum stays at most 5760 bytes.
+
 Rejected alternative: a grant with a maximum size and no hash, checked after upload. It lets a grant holder store any bytes up to the limit on the provider, and it lets the grant be used for content the hub never saw.
 
 ### 10.2 Layout
@@ -641,7 +651,9 @@ Parsing, in this order:
 6. Media type not in section 7.1: `unknown_media_type`.
 7. Expires at not after issued at: `malformed`.
 8. Expires at more than 3600 seconds after issued at: `over_limit`.
-9. The extension list, then no trailing bytes.
+9. The extension list.
+10. An encoded extension list above 2252 bytes, count byte, types and lengths included: `over_limit` (section 10.1).
+11. No trailing bytes.
 
 Checks after parsing. The verifier is a provider that knows its own provider id:
 
@@ -666,8 +678,8 @@ The completion deadline. An upload MUST complete before the provider clock reach
 Before it accepts the first byte of an upload, a provider MUST, in this order:
 
 1. Verify the grant envelope by section 6.2, with the hub grant key from the directory, and the checks of section 10.2.
-2. If the transport states the length of the upload in advance, check that it equals the grant's size.
-3. If the provider holds the hub's delist list, check that the content id is not on it.
+2. If the transport states the length of the upload in advance, check that it equals the grant's size. The HTTP binding always states it (its section 5.2).
+3. If the provider holds the hub's delist list, check that the content id is not on it. A provider learns the list from the delist pages of section 16, which it fetches as section 7.1 of the HTTP binding says.
 4. Reserve the grant id. In one atomic step, the provider takes the lock of the grant id. If a record for the grant id already exists, reserved or completed, it refuses with `grant_in_use`. Otherwise, it reads the provider clock under the grant id lock. It refuses with `wrong_signer` if a retired hub grant key signed the grant and the reading has reached that key's cut-off for grants (section 12), and with `expired` if the deadline has passed, that is if the grant has expired by rule 3 of section 10.2. If neither refuses, it creates a reserved record with a new upload id and the generation id of a new storage generation (section 18 lists the codes). So only one upload at a time can hold a reservation for a grant id, a grant id with a completed record lets no further upload pass, and an upload that passed step 1 and then waited cannot reserve a grant id after its record was removed for expiry.
 
 Before the first byte, the provider creates the storage generation that the reserved record names (section 10.4), in one atomic step: it takes the lock of the grant id and checks that a reserved record for the grant id holds this upload's upload id. If none does, it creates nothing and refuses with `reservation_lost`. Otherwise it creates the generation, and releases the lock only once the generation exists. So a step that removes the record and records its generation on the list of generations to delete either comes first, and nothing is staged, or comes after the generation exists, and the cleanup of section 10.4 finds its bytes. A provider can lose a lock while a step still runs, for example when a database ends the connection that held it, and a removal can then take the grant id lock before the creation ran. So the provider also keeps a fence for each storage generation: a lock kept with the bytes, apart from the grant id lock and the records, that the creation and every deletion of that generation take. The staging step takes the fence after the grant id lock, confirms that it still holds the grant id lock, and creates the generation while it holds the fence. A step that removes a reserved record while its upload may still create the generation, after a failed upload or for expiry, takes the fence before its change is durable, and holds it until then. On restart no upload runs, so the restart removal needs no fence. The cleanup takes the fence before it deletes the bytes. A step that holds a fence waits for no other lock while it holds it, so the fence adds no deadlock. No new staged file may be created after the generation is listed, and cleanup MUST remove any final copy published from the existing staged file before it forgets the generation.
@@ -695,7 +707,7 @@ Removing a record. A provider MUST keep each record until its provider clock is 
 
 Media type. The signed object entry in a manifest or derivation is the only authority for an object's media type, see section 11. What a provider serves with an object is a hint for other software and never decides how a viewer decodes it. A provider stores one media type per content id: the media type of the grant whose upload first made the object servable. A provider MUST NOT change the stored media type of an object it holds. A later grant for the same content id with another media type is handled like any other grant: an upload that passes the checks of steps 1 and 2 succeeds, the record is completed, and the object and its stored media type stay unchanged. So every provider follows the same rule, and no grant holder can change what viewers of another manifest receive.
 
-The account and device key fields let a provider account for storage and audit uploads. The HTTP API document may require the upload request to be signed by that device key. The format does not depend on it: because the grant binds exact bytes, a grant that leaks lets nobody upload anything new.
+The account and device key fields let a provider account for storage and audit uploads. The HTTP binding does not require the upload request to be signed by that device key, for the reasons in its section 5.7. The format does not depend on it: because the grant binds exact bytes, a grant that leaks lets nobody upload anything new.
 
 ### 10.4 Leases and deletion
 
@@ -796,7 +808,7 @@ What the hub does:
 
 ### 10.5 Lease acknowledgements
 
-A provider answers each lease it accepts with a lease acknowledgement: for each content id the lease lists, whether it holds the object. The provider decides every state in the atomic step that applies the lease, and sends the acknowledgement only after that step is durable (section 10.4). The hub uses it in the publish gate of section 8 and before it serves a derivation (section 9.2). The HTTP API document will say how it travels. This section defines its bytes.
+A provider answers each lease it accepts with a lease acknowledgement: for each content id the lease lists, whether it holds the object. The provider decides every state in the atomic step that applies the lease, and sends the acknowledgement only after that step is durable (section 10.4). The hub uses it in the publish gate of section 8 and before it serves a derivation (section 9.2). It travels in the answer to a lease batch, section 6 of the HTTP binding. This section defines its bytes.
 
 Layout. The acknowledgement is not an envelope and has no signature. Its bytes are:
 
@@ -849,7 +861,7 @@ A viewer that wants to display an object:
 5. Fetches the object from one of its locations, or from a source the hub names, and verifies it by section 5.3. On failure it tries the next source.
 6. Uses the bytes only after verification succeeds, and decodes them as the media type of the signed entry. It MUST ignore any media type that a provider sends with the bytes, such as an HTTP `Content-Type`.
 
-A viewer MUST NOT display an object that the hub has marked as delisted, see section 16.
+A viewer MUST NOT display an object that the hub has marked as delisted, see section 16. Section 7.2 of the HTTP binding says how the hub marks it.
 
 A viewer that keeps a verified manifest, its derivations or cached objects MUST run check 2 of section 8 again before each display. Once the manifest has expired, the viewer MUST stop displaying its objects and the objects of its derivations, and MUST delete its cached copies of them, except copies that another manifest it holds and that has not expired lists. Because the current time comes from the time floor, a manifest that has expired once stays expired: the viewer refuses it and its derivations at every later check, also when the hub or a network attacker sends them again after the viewer's system clock went back.
 
@@ -861,7 +873,7 @@ The directory MUST answer these questions:
 
 1. Given a key id, which verifying key has it, and what is the key for: a device key of an account (and which account), the hub grant key, the hub media key, or a provider identity key (and which provider id).
 2. Since when the key is valid, and whether and since when it is revoked.
-3. Given a provider id, the provider's identity key and current addresses.
+3. Given a provider id, the provider's identity key and current addresses, which are the base URLs of section 3.1 of the HTTP binding.
 4. The current hub grant key and hub media key.
 
 The directory MUST meet these requirements:
@@ -876,7 +888,7 @@ Rotation and revocation, as this protocol needs them:
 
 - A creator can add a device key at any time, and manifests signed by it verify once the directory lists it.
 - A manifest signed by a device key that was revoked at time R stays valid only if the hub recorded receiving the manifest before R. R is the time the hub recorded receiving the revocation, see section 9.4 of the identity protocol. The created at field cannot decide this, because the holder of a stolen key can set it to any time. The directory or the hub MUST therefore provide the hub's receipt time for each published manifest.
-- After a rotation of the hub grant key, providers MUST accept grants signed by the old key until the old key's last grant has expired, and leases signed by it until 3900 seconds after the rotation, and no longer. Leases a provider accepted before stay in force. A provider cannot see when the old key's last grant expires. It takes both cut-offs, for grants and for leases, from the directory entry of the old key, or from its operator's configuration until the directory exists. Each cut-off is a provider clock value. The provider checks the key and its cut-off when it verifies the envelope, and again in the atomic step that accepts, under that step's locks: for a grant in step 4 before the first byte, under the grant id lock (section 10.3), and for a lease in step 2 of accepting a lease, under the content id locks (section 10.4). The second check uses the clock reading that step acts on and what the provider knows of the key at that moment, so a rotation that the provider learns of while a grant or lease waits for its locks counts. A grant or lease that passed the first verification before the cut-off and reaches that step at or after it is refused with `wrong_signer`, as the first verification would refuse it at that reading. The steps after the bytes of an upload verify do not check the grant cut-off again: the provider accepted the grant at step 4, and the completion deadline bounds the rest of the upload. After a rotation of the hub media key, derivations signed by the old key stay valid unless the key is revoked.
+- After a rotation of the hub grant key, providers MUST accept grants signed by the old key until the old key's last grant has expired, leases signed by it until 3900 seconds after the rotation, and delist pages signed by it until 900 seconds after the rotation, and no longer. Leases a provider accepted and delistings it recorded before stay in force. A provider cannot see when the old key's last grant expires. It takes the three cut-offs, for grants, leases and delist pages, from the directory entry of the old key, or from its operator's configuration until the directory exists. Each cut-off is a provider clock value. The provider checks the key and its cut-off when it verifies the envelope, and again in the atomic step that accepts, under that step's locks: for a grant in step 4 before the first byte, under the grant id lock (section 10.3), and for a lease in step 2 of accepting a lease, under the content id locks (section 10.4). The second check uses the clock reading that step acts on and what the provider knows of the key at that moment, so a rotation that the provider learns of while a grant or lease waits for its locks counts. A grant or lease that passed the first verification before the cut-off and reaches that step at or after it is refused with `wrong_signer`, as the first verification would refuse it at that reading. A delist page is checked against its cut-off only when the provider verifies it, and section 16.3 says why once is enough. The steps after the bytes of an upload verify do not check the grant cut-off again: the provider accepted the grant at step 4, and the completion deadline bounds the rest of the upload. After a rotation of the hub media key, derivations signed by the old key stay valid unless the key is revoked.
 
 ## 13. Time
 
@@ -888,6 +900,7 @@ Every time check allows a clock skew of 300 seconds:
 - A grant fails with `expired` only when the verifier's current time is at or after expires at plus 300 seconds.
 - A manifest, and so each derivation of it, fails with `expired` only when the verifier's current time is at or after its expires at plus 300 seconds.
 - A lease fails with `expired` only when the verifier's current time is at or after its issued at plus 3600 seconds plus 300 seconds, or at or after its retain until plus 300 seconds.
+- A delist page fails with `expired` only when the verifier's current time is at or after its issued at plus 600 seconds plus 300 seconds.
 - A provider keeps an object live until its provider clock is at or after the object's retain until plus 300 seconds.
 
 Implementations MUST compute these bounds without overflow: a sum that would exceed the largest `u64` stays at the largest value.
@@ -925,6 +938,7 @@ A parser MUST check each limit as soon as it has read the value the limit applie
 | locations per object              | 0 to 4                    |
 | extensions per list               | 0 to 8                    |
 | extension value                   | 0 to 1024 bytes           |
+| extension list of an upload grant | at most 2252 bytes, count byte, types and lengths included (section 10.1) |
 | object size, original or unknown role | 1 byte to 4 GiB       |
 | object size, rendition            | 1 byte to 1 GiB           |
 | object size, preview              | 1 byte to 64 KiB          |
@@ -938,6 +952,8 @@ A parser MUST check each limit as soon as it has read the value the limit applie
 | upload completion deadline        | the grant's expires at plus 300 seconds |
 | age of a story the hub publishes  | below 300 seconds after created at, by the hub's clock |
 | states in a lease acknowledgement | 1 to 2048, the lease's object count |
+| content ids in a delist page      | 0 to 1024                 |
+| age of a delist page              | 600 seconds after issued at |
 | clock skew                        | 300 seconds               |
 
 Everything else in the formats has a fixed length. The upload hold, the completion deadline and the age of a story are not parser limits. Sections 10.3, 10.4 and 8 use them.
@@ -971,9 +987,11 @@ The hub can delist any content id, for example after a scan or a legal request. 
 When the hub delists a content id:
 
 - The hub MUST NOT issue grants for it.
-- The hub MUST tell viewers that the object is delisted, through the HTTP API, wherever it serves a manifest or derivation that lists it. It MAY stop serving the whole post.
+- The hub MUST tell viewers that the object is delisted wherever it serves a manifest or derivation that lists it, as section 7.2 of the HTTP binding says. It MAY stop serving the whole post.
 - The hub's own hosted provider MUST stop serving the object and SHOULD delete it, whatever its leases.
-- The hub SHOULD tell every provider listed as a location. A provider run by Whitespace MUST then stop serving the object. A provider run by someone else SHOULD stop serving it. The hub cannot force that provider, but it can stop listing it as a location and refuse it future grants.
+- The hub SHOULD tell every provider listed as a location, through the delist pages of section 16.2. A provider run by Whitespace MUST then stop serving the object. A provider run by someone else SHOULD stop serving it. The hub cannot force that provider, but it can stop listing it as a location and refuse it future grants.
+
+A provider applies a delisting only from a delist page it has verified by section 16.2, or, for the hub's own hosted provider, from inside the hub. It MUST NOT apply a delisting from anything else, such as a page that failed verification, an error answer or a request that no signature covers.
 
 A provider records a delisting in one atomic step under the lock of the content id: it puts the content id on its delist list and detaches the attached generation (section 10.4). Step 2 of an upload checks the delist list under the same lock (section 10.3), so a delisting and step 2 are ordered against each other, also for a completed record handled on restart.
 
@@ -981,7 +999,86 @@ A viewer's app MUST NOT display a delisted object, even if it holds a verified c
 
 What remains: anyone who knows the content id can still fetch the object from a provider that ignores the delisting. This protocol cannot prevent that.
 
-The format of a delisting notice that providers could act on automatically is an open question, see section 20.
+Version 1 has no relisting: an entry, once in a provider's list, stays, and a provider keeps each content id on its delist list for good and never stores those bytes again.
+
+### 16.1 Decision: the hub signs each delist page
+
+The hub keeps a delist list for each provider and hands it out in pages, which the provider fetches (HTTP binding, section 7.1). Each page is a signed structure of type 5, signed by the hub grant key.
+
+Why:
+
+- A delisting makes a provider delete an object for good, for every viewer. Without a signature, anyone who can change the traffic between the hub and a provider could delete any object there, or hide delistings. The plan's rule is that no security property depends on TLS.
+- Providers already hold the hub grant key, check it for every grant and lease, and trust it for what they store and for how long. A key that can make a provider store any bytes is the natural key to make it stop serving them.
+- One signature covers a page of up to 1024 delistings.
+- The page names the provider and the cursor it answers, so it cannot be replayed to another provider or as the answer to another request, and its issued at bounds how long a replayed page can pass for a fresh one (section 16.3).
+
+Rejected alternatives:
+
+- Authenticating the list by TLS alone. It breaks the plan's rule, and a provider is exactly the party that may sit behind proxies its operator does not control.
+- Pages that are advisory, which a provider's operator confirms by hand. A `ws-node` would then act on no delisting without its operator, and the plan expects content to come down within an hour of an order (plan, "Illegal content").
+- A signature per delisting. Each content id would carry a 3310-byte signature, and a provider would still need a signed cursor to know that it has seen every entry.
+- A separate hub delisting key. It would add a third hub key to the directory and to rotation. The hub delists around the clock, after scans, so that key would be online on the same servers as the grant key and fall with the same breach.
+- A signed append-only log with a signed head, as in certificate transparency, which would also let providers detect a hub that shows them different lists. It needs a Merkle tree and proofs. The hub is trusted for delisting (section 3), and a hub that withholds an entry from one provider gains nothing that withholding the whole page would not give it.
+
+### 16.2 Layout
+
+Structure type 5, signed by the hub grant key. The payload is 60 bytes, then 33 bytes per content id, then the extension list.
+
+| Field       | Type        | Rule                                           |
+|-------------|-------------|------------------------------------------------|
+| version     | `u8`        | 1                                              |
+| provider    | `bytes[32]` | provider id of the only provider the page is for |
+| after       | `u64`       | the cursor the page answers                    |
+| next        | `u64`       | the cursor to ask with next: the sequence number of the last entry on the page, or after for an empty page |
+| issued at   | `u64`       | seconds since the Unix epoch, hub clock        |
+| more        | `u8`        | 1 if more entries follow this page, 0 otherwise |
+| count       | `u16`       | 0 to 1024                                      |
+| content ids | `bytes[33]` each | the delisted content ids, in the order of their sequence numbers, no content id twice |
+| extensions  | extension list | section 6.6                                 |
+
+Parsing, in this order:
+
+1. Version other than 1: `unknown_version`.
+2. More other than 0 or 1: `malformed`.
+3. Count above 1024: `over_limit`.
+4. Count 0 with more set: `malformed`.
+5. Count 0 and next other than after, or count above 0 and next below after plus count: `malformed`. Each entry on a page has its own sequence number above after, and next is the last of them, so a page with entries moves the cursor on by at least their number, and an empty page leaves it where it was. A sum above the largest `u64` counts as above every next.
+6. Each content id: an algorithm byte other than `0x01` gives `unsupported_algorithm`, and a content id equal to an earlier one gives `malformed`.
+7. The extension list, then no trailing bytes.
+
+Size. The largest page, with 1024 content ids and the largest extension list, has a payload of 60 + 1024 × 33 + 8225 = 42077 bytes, far below the payload limit of 524288 bytes, and an envelope of 42 + 42077 + 3310 = 45429 bytes. The page size is set by how much one answer should carry, not by the envelope.
+
+Checks after parsing. The verifier is a provider that knows its own provider id and the cursor it asked with:
+
+1. Provider differs from the verifier's own provider id: `wrong_provider`.
+2. After differs from the cursor the provider asked with: `cursor_mismatch`.
+3. Current time plus 300 seconds is before issued at: `not_yet_valid`.
+4. Current time is at or after issued at plus 600 seconds plus 300 seconds: `expired`.
+
+So a provider accepts a page while `issued_at - 300 <= now < issued_at + 900`. The current time is the provider clock (section 10.3).
+
+What the hub does:
+
+- It keeps a list for each provider: every content id it delisted for which it issued a grant to that provider, sent that provider a lease, or saw that provider as a location of an entry it serves. Each entry has a sequence number in that list, which only grows. A sequence number MUST never be reused for a different entry. After data loss, the hub MUST restore the original entries and their sequence numbers before it answers that provider's cursors again (HTTP binding, section 7.1).
+- It MUST make entries visible in sequence order, and MUST answer a cursor with the first entries after it, without skipping any. So two pages that answer the same cursor at different times agree on every entry the earlier one lists. It answers only cursor 0 and the sequence numbers of entries of the list (HTTP binding, section 7.1).
+- It sets issued at to its clock when it signs. It MAY answer the same request with the same signed page for up to 60 seconds, so that a burst of requests costs one signature.
+
+### 16.3 What a provider does with a page
+
+A provider applies the content ids of a page only after the page verified by section 6.2, with the hub grant key, and passed the checks of section 16.2 against its own request. It records each delisting as above, stores next durably only after every delisting of the page is durable, and asks again with next. Section 7.1 of the HTTP binding gives the requests.
+
+Replayed pages. An attacker who recorded earlier pages can send one again in place of the hub's answer. A page that verifies names this provider and answers this provider's cursor, so it is an earlier answer to the same request. The hub only appends entries, in sequence order, so an earlier answer lists the first entries of a fresh answer, or nothing. The provider records true delistings, stores an earlier next than a fresh page would give, and asks again. The attacker gains delay, which blocking the request gives it as well.
+
+Decision: a provider refuses a page older than 600 seconds plus the skew, with `expired`, and asks again. Why 600 seconds:
+
+- A provider asks at least every 300 seconds (HTTP binding, section 7.1), and the hub may reuse a page for 60 seconds. Ten minutes is two poll intervals, so a page fetched on time is not refused for its age, also after a retry.
+- It bounds how long a replayed page passes for the hub's current answer to ten minutes plus the skew. A replay can verify before the provider clock reaches `issued_at + 900`; a provider clock that lags the hub extends the elapsed replay window by the amount it lags. After that the provider sees that it gets no fresh page, instead of believing that nothing was delisted.
+
+Rejected alternatives: no age bound, which lets a replayed empty page keep a provider quiet forever without it noticing; and a bound of a minute or less, which would make the hub sign a new page for nearly every request and refuse pages that a slow link delivered late.
+
+A provider that has verified no fresh page for 1800 seconds by its provider clock SHOULD alert its operator, and keeps asking. Why 1800 seconds: six poll intervals ride out a restart of the hub or a short outage without false alarms, and it leaves the operator half of the hour within which the plan expects content to come down after an order.
+
+Retired keys. A provider accepts pages signed by a retired hub grant key until its provider clock reaches 900 seconds after the rotation (section 12): the longest that a page signed just before the rotation stays fresh, the age bound plus the skew. A page signed by the retired key and verified at or after the cut-off fails with `wrong_signer`. It is the rule of leases, whose cut-off is their delivery window plus the skew. The provider checks the cut-off when it verifies the page and not again for each content id. It records the delistings of a page right after it verified it, and a delisting that reaches its atomic step just after the cut-off is one that the old key could have signed seconds before it.
 
 ## 17. Expiry
 
@@ -1089,15 +1186,16 @@ Implementations report failures with these codes. The test vectors use them. An 
 | `wrong_signer`               | the envelope names another key than the expected one      |
 | `bad_signature`              | the signature does not verify                             |
 | `not_yet_valid`              | a time lies more than the allowed skew in the future      |
-| `expired`                    | a grant or a manifest has expired, a derivation's manifest has expired, or a lease's delivery window or retain until has passed, each after the allowed skew; or, for the hub, a story is too old to publish (section 8) |
-| `wrong_provider`             | a grant or a lease names another provider                 |
+| `expired`                    | a grant or a manifest has expired, a derivation's manifest has expired, a lease's delivery window or retain until has passed, or a delist page is older than its age bound, each after the allowed skew; or, for the hub, a story is too old to publish (section 8) |
+| `wrong_provider`             | a grant, a lease or a delist page names another provider  |
 | `manifest_mismatch`          | a derivation names another manifest                       |
 | `unknown_source`             | a derivation's source is not an original of its manifest  |
 | `lease_mismatch`             | a lease acknowledgement names another lease, or has another number of states than the lease has objects |
+| `cursor_mismatch`            | a delist page answers another cursor than the one the provider asked with |
 | `size_mismatch`              | object bytes of another size than declared                |
 | `hash_mismatch`              | object bytes with another hash than declared              |
 
-A provider also refuses requests for reasons outside format verification. It reports these codes, with the step that gives each. The test vectors do not cover them. The HTTP API document maps every code to a status code.
+A provider also refuses requests for reasons outside format verification. It reports these codes, with the step that gives each. The test vectors do not cover them. The HTTP binding maps provider HTTP refusals to statuses and identifies verification results that are never sent over HTTP (its section 9).
 
 | Code                    | Given by                                                  |
 |-------------------------|-----------------------------------------------------------|
@@ -1105,7 +1203,7 @@ A provider also refuses requests for reasons outside format verification. It rep
 | `reservation_lost`      | while setting up staging before the first byte or in step 1 after the bytes verify (section 10.3): no reserved record holds this upload's upload id |
 | `delisted`              | step 3 before the first byte, or step 2 after the bytes verify (section 10.3): the content id is on the delist list |
 | `not_found`             | a download: no live object that is not delisted has a storage generation attached under the content id (sections 10.4, 11) |
-| `range_not_satisfiable` | a download: the requested byte range is empty or reaches past the end of the object |
+| `range_not_satisfiable` | a download: the requested byte range is empty or reaches past the end of the object. Over HTTP, a range that ends past the end is first shortened, so only a range that starts at or after the end, or a suffix range of 0 bytes at a provider that implements suffix ranges, gives this code. A `HEAD` request never gives it, and a `GET` gives it only after the provider has found the object servable (HTTP binding, section 8.2) |
 
 ## 19. Test vectors
 
@@ -1127,6 +1225,8 @@ The file is JSON with these members:
 
 - `lease_acknowledgements`: the cases of section 10.5. Each has the `acknowledgement` bytes in hex, the name of the envelope case of the `lease` it answers, and `expected`: either an error code, or `{"result": "ok", "contents": ..., "absent": ...}` with the parsed lease id, the states as `present` or `absent`, the extensions, and the content ids reported absent. Verify the named lease case at its own `now` with its own provider, then parse the acknowledgement and check it against that lease.
 
+The cases for delist pages, structure type 5, are in the test vectors of the HTTP binding, `crates/ws-protocol/tests/vectors/storage-http-v1.json`, member `delist_pages`, because each needs the cursor of a request. They use the key `hub-grant` of this file. Section 12 of the HTTP binding describes them.
+
 To test an implementation, run every case and compare the outcome with `expected`. The signatures were made in the deterministic mode of FIPS 204, with the context strings of section 6.5, so an implementation can also reproduce every envelope byte for byte from the seeds.
 
 The command that regenerates the file is in its `regenerate` member:
@@ -1141,9 +1241,9 @@ Regenerating is only for deliberate changes to the format. A change that alters 
 
 These are undecided. None of them blocks version 1 of the formats.
 
-1. The HTTP API between app, hub and providers: endpoints, status codes, how upload requests are authenticated, how a provider reports and fetches the delist list, and how a viewer learns delisting. Follow-up document: `docs/protocol/storage-http.md`.
+1. The HTTP API between app, hub and providers. Answered by the HTTP binding, `docs/protocol/storage-http.md`. Its own open questions are in its section 14.
 2. The key directory, section 12. Follow-up document: `docs/protocol/directory.md`. In particular: key transparency or pinning for root keys, and how the hub's receipt time of a manifest is published. Section 18 of the identity protocol lists the constraints it puts on the directory.
-3. A signed delisting notice from the hub, so that `ws-node` can act on delisting without trusting the transport. It would be a fourth structure type.
+3. A signed delisting notice from the hub, so that `ws-node` can act on delisting without trusting the transport. Answered: the delist page of section 16, structure type 5, signed by the hub grant key. What stays open is relisting, question 2 of the HTTP binding's section 14.
 4. Deleting a post, removing a highlight, and turning the archive off. A manifest without an expiry time has no revocation, and a lease cannot be ended early. Ending a lease needs a hub-signed release that names the lease, which a provider acts on only if no other lease keeps the object. That changes the provider's state from one time per content id to one record per lease. The delivery window of section 10.4 already bounds how long a provider must remember a released lease to refuse a replay of it.
 5. Access control for retained stories. The archive and collaboration records do not meet the plan's access rules against former viewers, section 17.3. Encrypted retained copies, signed download authorisation or a phone-only archive close the gap.
 6. Signed creator consent for archive and collaboration leases. Today the hub's records of the archive setting and of a collaboration explain such a lease, and an auditor has to trust them. A creator-signed statement that names the story and the reason would make every lease traceable to the creator.

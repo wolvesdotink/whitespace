@@ -43,8 +43,8 @@ pub enum Refusal {
 impl Refusal {
     /// The error code of section 18 of the specification: for
     /// [`Refusal::Protocol`] a code of its first table, for the others a
-    /// provider refusal code of its second. The HTTP API document maps
-    /// each code to a status code.
+    /// provider refusal code of its second. Section 9 of
+    /// `docs/protocol/storage-http.md` maps each code to a status code.
     pub const fn code(self) -> &'static str {
         match self {
             Self::Protocol(error) => error.code(),

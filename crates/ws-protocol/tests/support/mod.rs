@@ -5,8 +5,8 @@
 
 use ws_crypto::{SignatureAlgorithm, SigningContext, SigningKey};
 use ws_protocol::{
-    AccountId, ContentId, Derivation, GrantId, KeyId, Lease, Manifest, MediaType, ObjectEntry,
-    ObjectRole, ProviderId, StructureType, UnixTime, UploadGrant, UploadGrantFields,
+    AccountId, ContentId, DelistPage, Derivation, GrantId, KeyId, Lease, Manifest, MediaType,
+    ObjectEntry, ObjectRole, ProviderId, StructureType, UnixTime, UploadGrant, UploadGrantFields,
 };
 
 /// A story's lifetime: 24 hours.
@@ -141,6 +141,12 @@ pub fn simple_lease(reference: ContentId, retain_until: UnixTime) -> Lease {
         vec![ContentId::of(&photo())],
     )
     .unwrap()
+}
+
+/// An empty delist page for the provider "provider", answering cursor 0,
+/// issued now.
+pub fn simple_delist_page() -> DelistPage {
+    DelistPage::new(provider_id("provider"), 0, 0, now(), false, vec![]).unwrap()
 }
 
 pub fn grant_fields() -> UploadGrantFields {

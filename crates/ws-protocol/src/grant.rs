@@ -7,7 +7,9 @@ use crate::{
     codec::{Reader, Writer},
     envelope::{self, Codec, Signed, Structure, StructureType, Verified, private::Sealed},
     ids::check_not_future,
-    limits::{MAX_CLOCK_SKEW_SECS, MAX_GRANT_LIFETIME_SECS, MAX_OBJECT_SIZE},
+    limits::{
+        MAX_CLOCK_SKEW_SECS, MAX_GRANT_EXTENSION_LIST_LEN, MAX_GRANT_LIFETIME_SECS, MAX_OBJECT_SIZE,
+    },
     object::{Extension, normalize_extensions, read_extensions, write_extensions},
 };
 
@@ -87,9 +89,14 @@ impl UploadGrant {
     ///
     /// # Errors
     ///
-    /// As for [`ObjectEntry::with_extensions`](crate::ObjectEntry::with_extensions).
+    /// As for [`ObjectEntry::with_extensions`](crate::ObjectEntry::with_extensions),
+    /// plus [`Error::OverLimit`] if the encoded extension list is longer
+    /// than [`MAX_GRANT_EXTENSION_LIST_LEN`] bytes, so that every grant fits
+    /// the `Whitespace-Grant` header of the HTTP binding.
     pub fn with_extensions(mut self, extensions: Vec<Extension>) -> Result<Self, Error> {
-        self.extensions = normalize_extensions(extensions)?;
+        let extensions = normalize_extensions(extensions)?;
+        check_extension_list_len(&extensions)?;
+        self.extensions = extensions;
         Ok(self)
     }
 
@@ -147,6 +154,21 @@ fn check_media_type(media_type: MediaType) -> Result<(), Error> {
     }
 }
 
+/// Section 10.2: the encoded list, with its count byte and each
+/// extension's type and length, is at most [`MAX_GRANT_EXTENSION_LIST_LEN`]
+/// bytes.
+fn check_extension_list_len(extensions: &[Extension]) -> Result<(), Error> {
+    let len = 1 + extensions
+        .iter()
+        .map(|e| 4 + e.value().len())
+        .sum::<usize>();
+    if len > MAX_GRANT_EXTENSION_LIST_LEN {
+        Err(Error::OverLimit)
+    } else {
+        Ok(())
+    }
+}
+
 fn check_period(issued_at: UnixTime, expires_at: UnixTime) -> Result<(), Error> {
     if expires_at <= issued_at {
         return Err(Error::Malformed);
@@ -193,6 +215,7 @@ impl Codec for UploadGrant {
         let expires_at = UnixTime::from_secs(r.u64()?);
         check_period(issued_at, expires_at)?;
         let extensions = read_extensions(&mut r)?;
+        check_extension_list_len(&extensions)?;
         r.finish()?;
         Ok(Self {
             fields: UploadGrantFields {
