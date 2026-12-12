@@ -76,6 +76,10 @@ mod imp {
         StagedDurable,
         /// After step 1 of section 10.3, before step 2.
         Completed,
+        /// An upload or restart recovery is about to run step 2: every
+        /// check it makes before the step is done, and the step has not
+        /// yet taken the content id lock.
+        Attaching,
         /// After step 2, which noted its outcome in the grant record.
         Servable,
         /// After step 2 and the deletion of a staged generation it did not

@@ -380,19 +380,22 @@ where
         guard.disarm();
         hook!(self.inner.hooks, Completed);
 
-        // Step 2. An attached generation whose bytes are gone does not
-        // keep this verified upload out.
-        self.reconcile_attached(staged.content_id, staged.generation)
-            .await?;
+        // Step 2. An attached generation whose file is gone does not keep
+        // this verified upload out: the step checks it under the content
+        // id lock and detaches it.
+        hook!(self.inner.hooks, Attaching);
         let limits = self.inner.options.uploads.limits();
+        let missing = self.missing_check();
         let outcome = state
-            .make_servable(&staged, &limits, &self.inner.clock)
+            .make_servable(&staged, &limits, &*missing, &self.inner.clock)
             .await?;
-        // An object that was no longer live and that the step deleted
-        // first: this task sets the end signals of its open downloads in
-        // this provider instance.
+        // A generation the step detached first: this task sets the end
+        // signals of its open downloads in this provider instance.
         if let ServableOutcome::Attached {
-            ended: Some(generation),
+            detached: Some(generation),
+        }
+        | ServableOutcome::Limited {
+            detached: Some(generation),
         } = outcome
         {
             self.objects_ended(generation);
@@ -408,7 +411,7 @@ where
             // Section 10 of the binding: an upload over an account's byte
             // limit is a rate limit. Here another account's hold on the
             // same object may be the one that does not fit.
-            ServableOutcome::Limited => Err(Refusal::RateLimited),
+            ServableOutcome::Limited { .. } => Err(Refusal::RateLimited),
         };
         // Step 2 noted the outcome in the record. A refused or discarded
         // generation is on the list, or was deleted by whoever listed it.

@@ -616,28 +616,6 @@ where
         Ok(false)
     }
 
-    /// Before an upload attaches `ours` to `content_id`: if another
-    /// generation is attached and the backend does not have a file of its
-    /// recorded length, it is detached first, so that the verified upload
-    /// replaces it instead of being discarded as a copy of bytes the
-    /// provider holds.
-    pub(crate) async fn reconcile_attached(
-        &self,
-        content_id: ContentId,
-        ours: GenerationId,
-    ) -> Result<(), StorageError> {
-        let Some((attached, size)) = self.inner.state.attached_generation(content_id).await? else {
-            return Ok(());
-        };
-        if attached == ours {
-            return Ok(());
-        }
-        if self.bytes_missing(attached, size).await? {
-            self.reconcile_missing(content_id, attached).await?;
-        }
-        Ok(())
-    }
-
     /// Deletes the bytes of a generation on the list of generations to
     /// delete, then removes it from the list. Never deletes an attached
     /// generation, section 10.4. Returns whether it deleted.

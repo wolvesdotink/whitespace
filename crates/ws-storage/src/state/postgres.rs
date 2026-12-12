@@ -88,25 +88,48 @@
 //! or an account lock: the steps that hold the grant id lock take no
 //! content id lock at all, and step 2 and the discard take the record row
 //! after their other locks. And no step waits for a grant record row while
-//! it holds the clock row: each step that locks a record row locks it
-//! before the clock row, and after the clock read it changes only that
-//! row.
+//! it holds the clock row: each step that locks an existing record row
+//! locks it before the clock row, and after the clock read it changes only
+//! that row; the one insert after the clock row, the reservation's, waits
+//! for nothing, see above.
 //!
 //! The paths, checked against that order:
 //!
-//! - reservation: grant id, account (with a limit), clock;
+//! Every path starts with the ownership fence. After it:
+//!
+//! - reservation: grant id, a plain read that no record exists, account
+//!   (with a limit), clock, then the insert of the record;
 //! - release, staging, step 1, record removal: grant id, record row, and
 //!   for step 1 and record removal the clock;
-//! - step 2: content id, accounts (with a byte limit), record row, clock;
+//! - step 2: content id, the file check of another attached generation,
+//!   accounts (with a byte limit), record row, clock;
 //! - discard of a staged generation: content id, record row;
-//! - lease acceptance: content ids ascending, account (with a byte
+//! - lease acceptance, ordinary or conditional: content ids ascending,
+//!   the file check of each attached generation, account (with a byte
 //!   limit), clock;
 //! - removal of passed holds, deletion decision: content id, clock;
-//! - reconciliation of missing bytes, delisting: content id;
+//! - reconciliation of missing bytes: content id, then the generation's
+//!   fence and its file check;
+//! - delisting: content id;
 //! - serving: content id row in share mode, then the clock row only for a
 //!   refusal;
 //! - restart recovery: grant record rows, no advisory lock;
-//! - usage reads: no lock.
+//! - usage reads: no other lock.
+//!
+//! A file check reads only metadata: whether a regular file exists under
+//! the generation's final name, and its length. It never reads the bytes,
+//! and waits for no lock. Step 2 makes it holding the ownership fence and
+//! one content id lock; lease acceptance holding the ownership fence and
+//! the content id locks of the lease; neither holds an account lock, a
+//! record row or the clock row then, and neither takes the generation's
+//! fence. The fence is not needed there: no step of the provider creates
+//! or deletes the file of an attached generation (the creation ends
+//! before step 1, and a deletion needs the generation detached and
+//! listed, which only a step that holds its content id lock does), so
+//! while the step holds that lock only a loss outside the provider
+//! changes the answer. The reconciliation of missing bytes waits for the
+//! fence after its content id lock, as before. So no file check adds an
+//! edge to the lock order.
 //!
 //! # Accounting
 //!
@@ -126,20 +149,37 @@
 //!    uses that reading for the quota and for every other check of the
 //!    step. The check before a grant reads it once without the lock,
 //!    since it writes nothing, and counts in the same snapshot.
-//! 3. A hold has a size once the provider knows the object's size: a
-//!    lease on an attached live object records it, and a lease on an
-//!    absent object records a hold without a size.
+//! 3. A hold is sized only on a file that exists. A hold gains a size, or
+//!    a size that had passed is renewed, only in a step that finds the
+//!    object attached and its file present at its recorded length,
+//!    checked under the content id lock before the admission. A lease on
+//!    an attached live object whose file is present records the size. A
+//!    lease on any other object records a hold without a size; that
+//!    includes an attached object whose file is missing or of another
+//!    length, which counts as absent: a live hold of the account with a
+//!    size keeps it, a new hold has none, and the step detaches the dead
+//!    generation as the reconciliation of missing bytes does.
 //! 4. Step 2 admits everything it attaches: under the locks of the
 //!    uploader and of every account with a hold without a size on the
 //!    object, it admits the uploader's charge and the charge of every
 //!    live hold without a size together. If one does not fit, it attaches
-//!    nothing and changes no hold.
+//!    nothing and changes no hold. Step 2 keeps another attached
+//!    generation, and discards the upload as a copy, only if that
+//!    generation's file is present at its recorded length under the
+//!    content id lock. Otherwise it detaches that generation in the same
+//!    step, as the reconciliation does, and admits the upload's
+//!    attachment by this rule.
 //! 5. So every attached generation of a live object has a live hold with
 //!    a size: each raise of a retain until raises a hold of an account to
 //!    the same value, a hold is removed only once it passed or its object
 //!    ended, and a live hold on an attached object has a size. Objects
-//!    from before the accounting are the exception: they have no holds,
-//!    see [`AccountUsage`](crate::AccountUsage).
+//!    from before the accounting are the exception. A retain-until
+//!    recorded before per-account holds can keep an attached generation
+//!    live without a charge, including a generation attached later under
+//!    that deadline. A newer per-account hold charges the object while
+//!    that hold is live. A pending upload stored before accounts were
+//!    noted counts for no account. See
+//!    [`AccountUsage`](crate::AccountUsage).
 //!
 //! The provider clock row is the last lock. Every step that acts on a
 //! clock reading locks it after its other locks, with `SELECT ... FOR
@@ -839,6 +879,26 @@ async fn list_for_deletion(
     Ok(())
 }
 
+/// Detaches `generation` from `content_id` and lists it for deletion,
+/// inside a step that holds the content id lock and found the generation
+/// attached and its file missing or of another length than the recorded
+/// size. The retain until and the holds stay, as in
+/// [`StateStore::detach_missing`].
+async fn detach(
+    tx: &mut Transaction<'static, Postgres>,
+    content_id: ContentId,
+    generation: GenerationId,
+) -> Result<(), StorageError> {
+    sqlx::query(
+        "UPDATE storage.objects SET generation = NULL, size = NULL, media_type = NULL \
+         WHERE content_id = $1",
+    )
+    .bind(content_id.to_bytes().to_vec())
+    .execute(&mut **tx)
+    .await?;
+    list_for_deletion(tx, generation).await
+}
+
 /// Locks the row of the grant record of `staged` and says whether the
 /// record still holds its staged generation as pending: completed, naming
 /// `staged.generation`, neither attached nor discarded. Called after the
@@ -1232,11 +1292,27 @@ impl StateStore for PgStateStore {
         &self,
         staged: &StagedObject,
         limits: &AccountLimits,
+        missing: &MissingCheck,
         system: &dyn SystemClock,
     ) -> Result<ServableOutcome, StorageError> {
         let mut tx = self.begin().await?;
         let Some((row, inserted)) = lock_object(&mut tx, staged.content_id, true).await? else {
             return Err(StorageError::Corrupt("content id lock not taken"));
+        };
+        // Rule 4 of the module docs: whether another attached generation
+        // still has its file, checked under the content id lock and before
+        // any other lock, by a metadata read. No step detaches or deletes
+        // it while this step holds the lock, so only a loss outside the
+        // provider changes the answer before the commit. A generation
+        // without its file never keeps this upload out.
+        let lost = match row.attached {
+            Some(attached)
+                if attached.generation != staged.generation
+                    && missing(attached.generation, attached.size).await? =>
+            {
+                Some(attached.generation)
+            }
+            _ => None,
         };
         // The accounts whose charges an attachment makes (rule 4 of the
         // module docs): the uploader and every account with a hold without
@@ -1300,6 +1376,21 @@ impl StateStore for PgStateStore {
             return Ok(outcome);
         }
 
+        // An attached generation without its file is detached first, as
+        // the reconciliation of missing bytes does: the retain until and
+        // the holds stay, so a hold that charged the dead generation
+        // charges the replacement, and the attachment below is admitted
+        // as any attachment of an absent object.
+        let row = match lost {
+            Some(generation) => {
+                detach(&mut tx, staged.content_id, generation).await?;
+                ObjectRow {
+                    attached: None,
+                    ..row
+                }
+            }
+            None => row,
+        };
         // An attached generation that is this upload's own was attached by
         // an earlier run of this step, at a clock before the deadline, so
         // its upload hold still runs. Any other object that ended is
@@ -1309,18 +1400,20 @@ impl StateStore for PgStateStore {
         } else {
             end_if_not_live(&mut tx, staged.content_id, row, clock).await?
         };
+        // At most one of the two is set: a lost generation is detached
+        // before the deletion decision looks at the object.
+        let detached = lost.or(ended);
         if row.attached.is_none() && !self.attach_fits(&mut tx, staged, limits, clock).await? {
             // A charge the attachment would make does not fit. Attach
             // nothing and change no hold and no retain until: the object
-            // stays absent. The object was live with holds, or there would
-            // be no hold without a size to charge, so nothing ended above.
+            // stays absent. A generation detached above stays detached.
             if inserted {
                 delete_object_row(&mut tx, staged.content_id).await?;
             }
             list_for_deletion(&mut tx, staged.generation).await?;
             settle(&mut tx, staged).await?;
             tx.commit().await?;
-            return Ok(ServableOutcome::Limited);
+            return Ok(ServableOutcome::Limited { detached });
         }
         let hold_end = rules::upload_hold_end(clock);
         let retain_until = rules::raise(row.retain_until, hold_end);
@@ -1344,7 +1437,7 @@ impl StateStore for PgStateStore {
                 // Every live hold without a size now charges the size; the
                 // admission above found that each fits.
                 size_holds(&mut tx, staged, clock).await?;
-                ServableOutcome::Attached { ended }
+                ServableOutcome::Attached { detached }
             }
             Some(attached) => {
                 sqlx::query("UPDATE storage.objects SET retain_until = $2 WHERE content_id = $1")
@@ -1470,6 +1563,24 @@ impl StateStore for PgStateStore {
         for &i in &order {
             rows[i] = lock_object(&mut tx, objects[i], true).await?;
         }
+        let rows = rows
+            .into_iter()
+            .map(|row| row.ok_or(StorageError::Corrupt("content id lock not taken")))
+            .collect::<Result<Vec<_>, _>>()?;
+        // Rule 3 of the module docs: whether each attached generation
+        // still has its file at its recorded length, checked under the
+        // content id locks and before the account lock and the clock row,
+        // by a metadata read. No step can detach a generation while this
+        // step holds its content id lock, so only a loss outside the
+        // provider can remove a file between this check and the commit.
+        // An object whose file is missing counts as absent for everything
+        // below: the admission, the conditional check and the state.
+        let mut lost = vec![false; objects.len()];
+        for (i, (row, _)) in rows.iter().enumerate() {
+            if let Some(attached) = row.attached {
+                lost[i] = missing(attached.generation, attached.size).await?;
+            }
+        }
         if lease.limits.max_bytes.is_some() {
             // After the content id locks: every step that admits a hold of
             // this account, here and in a reservation, runs one at a time.
@@ -1487,10 +1598,6 @@ impl StateStore for PgStateStore {
         } else {
             None
         };
-        let rows = rows
-            .into_iter()
-            .map(|row| row.ok_or(StorageError::Corrupt("content id lock not taken")))
-            .collect::<Result<Vec<_>, _>>()?;
         let keys: Vec<Vec<u8>> = objects.iter().map(|id| id.to_bytes().to_vec()).collect();
         let delisted: Vec<Vec<u8>> = sqlx::query_scalar(
             "SELECT content_id FROM storage.delisted WHERE content_id = ANY($1)",
@@ -1512,23 +1619,19 @@ impl StateStore for PgStateStore {
             })
             .collect();
 
-        // A lease that applies only if every object is present checks the
-        // bytes under the locks, before it changes anything. No step can
-        // detach a generation while this step holds its content id lock,
-        // so only a loss outside the provider can remove a file between
-        // this check and the commit.
+        // A lease that applies only if every object is present, its file
+        // included, changes nothing otherwise.
         let mut absent = Vec::new();
         let mut gone = Vec::new();
         if refusal.is_none() && lease.require_present {
             for (i, candidate) in candidates.iter().enumerate() {
                 match candidate {
                     None => absent.push(i),
-                    Some(served) => {
-                        if missing(served.generation, served.size).await? {
-                            absent.push(i);
-                            gone.push((i, served.generation));
-                        }
+                    Some(served) if lost[i] => {
+                        absent.push(i);
+                        gone.push((i, served.generation));
                     }
+                    Some(_) => {}
                 }
             }
         }
@@ -1549,8 +1652,9 @@ impl StateStore for PgStateStore {
         }
 
         // Admission, before anything changes, at the step's one reading.
-        // An object attached and live at the reading has a known size, and
-        // the account's hold on it charges that size; a hold on any other
+        // An object attached and live at the reading, whose file is
+        // present at its recorded length, has a known size, and the
+        // account's hold on it charges that size; a hold on any other
         // object records no size (rule 3 of the module docs). A hold of
         // the account that is live and has a size already adds nothing,
         // and a hold that has passed is no hold (rule 1). The new charges
@@ -1565,6 +1669,8 @@ impl StateStore for PgStateStore {
                     .is_some_and(|retain_until| rules::is_live(retain_until, clock));
                 row.attached.filter(|_| live).map(|attached| attached.size)
             })
+            .zip(&lost)
+            .map(|(size, lost)| size.filter(|_| !*lost))
             .collect();
         if lease.limits.max_bytes.is_some() {
             let charges: Vec<(ContentId, u64)> = objects
@@ -1596,9 +1702,24 @@ impl StateStore for PgStateStore {
         let mut attached = Vec::with_capacity(objects.len());
         let mut ended = Vec::new();
         for (i, (row, _)) in rows.iter().enumerate() {
+            // A generation without its file is detached here, as the
+            // reconciliation of missing bytes does, and its object is
+            // absent. A conditional lease that got this far found no such
+            // generation on a live object.
+            let row = match row.attached {
+                Some(attached) if lost[i] => {
+                    detach(&mut tx, objects[i], attached.generation).await?;
+                    ended.push(attached.generation);
+                    ObjectRow {
+                        attached: None,
+                        ..*row
+                    }
+                }
+                _ => *row,
+            };
             // The state is decided after the raise. An object that ended
             // before this step is deleted here and reported absent.
-            let (row, detached) = end_if_not_live(&mut tx, objects[i], *row, clock).await?;
+            let (row, detached) = end_if_not_live(&mut tx, objects[i], row, clock).await?;
             ended.extend(detached);
             let raised = rules::raise(row.retain_until, lease.retain_until);
             sqlx::query("UPDATE storage.objects SET retain_until = $2 WHERE content_id = $1")
@@ -1680,14 +1801,7 @@ impl StateStore for PgStateStore {
             drop(fence);
             return Ok(MissingOutcome::Present);
         }
-        sqlx::query(
-            "UPDATE storage.objects SET generation = NULL, size = NULL, media_type = NULL \
-             WHERE content_id = $1",
-        )
-        .bind(content_id.to_bytes().to_vec())
-        .execute(&mut *tx)
-        .await?;
-        list_for_deletion(&mut tx, generation).await?;
+        detach(&mut tx, content_id, generation).await?;
         tx.commit().await?;
         drop(fence);
         Ok(MissingOutcome::Detached)

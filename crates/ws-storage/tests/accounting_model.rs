@@ -21,14 +21,20 @@
 //!   reports equals the usage computed here from the rows;
 //! - I4: after a hold sweep at reading C, no hold with a size has passed at
 //!   C, so no hold that passed before the last sweep can count;
-//! - I5: an expired hold is no hold: a hold gains a size, or a hold with a
-//!   size that had passed at the step's reading is extended, only in a
-//!   step that finds its object attached before or after, so that the
-//!   step admits the size.
+//! - I5: an expired hold is no hold, and a hold is sized only on a file
+//!   that exists: a hold gains a size, or a hold with a size that had
+//!   passed at the step's reading is extended, only in a step that finds
+//!   its object attached with its file present at the recorded length,
+//!   before or after the step, so that the step admits the size;
+//! - I6: step 2 discards an upload as a copy of an attached object only if
+//!   the attached generation's file is present at its recorded length.
 //!
 //! The presence of files is a map in the test, which the missing check
 //! reads, as the provider's check reads the backend: a lost file is gone,
-//! a truncated one has another length than the recorded size.
+//! a truncated one has another length than the recorded size. A file is
+//! lost or truncated in a step of its own, or right before a lease or an
+//! attachment in the same step, so that the loss lands after every check
+//! the provider makes before that step and before the step's admission.
 //!
 //! A failure prints the seed and every step up to the failing one. A
 //! failing seed can be turned into a named regression test with
@@ -44,8 +50,8 @@ use ws_protocol::{AccountId, ContentId, GrantId, MediaType, UnixTime};
 use ws_storage::rules::is_live;
 use ws_storage::{
     AccountLimits, CompleteOutcome, Fencer, GenerationId, HeldFence, LeaseOutcome, LeaseRequest,
-    MissingCheck, PgStateStore, RemovalOutcome, Reservation, StagedObject, StateStore, SystemClock,
-    TryFencer, UploadId,
+    MissingCheck, PgStateStore, RemovalOutcome, Reservation, ServableOutcome, StagedObject,
+    StateStore, SystemClock, TryFencer, UploadId,
 };
 
 /// The system time every sequence starts at.
@@ -194,6 +200,13 @@ enum Op {
         detect: bool,
     },
     Truncate(usize),
+    /// A file is lost or truncated, and `then` runs right away: an
+    /// ordinary lease that lists the object, or step 2 of an upload of it.
+    LoseThen {
+        object: usize,
+        truncate: bool,
+        then: Box<Op>,
+    },
     Detect(usize),
     HoldSweep,
     RetentionSweep,
@@ -270,6 +283,29 @@ impl Run {
         })
     }
 
+    /// I6: an upload discarded as a copy of an attached object leaves a
+    /// generation whose file is present at its recorded length.
+    async fn check_kept(&self, staged: &StagedObject, outcome: ServableOutcome) {
+        if outcome != ServableOutcome::AlreadyAttached {
+            return;
+        }
+        let attached = self
+            .store
+            .attached_generation(staged.content_id)
+            .await
+            .unwrap();
+        let present = attached.is_some_and(|(generation, size)| {
+            self.files
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get(&generation)
+                == Some(&size)
+        });
+        if !present {
+            self.fail("I6: step 2 discarded an upload for a generation without its file");
+        }
+    }
+
     fn fail(&self, what: &str) -> ! {
         let mut steps = String::new();
         for (i, step) in self.log.iter().enumerate() {
@@ -298,7 +334,7 @@ impl Run {
     }
 
     fn generate(&self, rng: &mut Rng) -> Op {
-        let roll = rng.below(100);
+        let roll = rng.below(106);
         let open: Vec<usize> = (0..self.uploads.len()).collect();
         match roll {
             0..=24 => {
@@ -359,6 +395,35 @@ impl Run {
                     }
                 };
                 Op::Spike { secs, reads, then }
+            }
+            100..=105 => {
+                let object = rng.below(SIZES.len());
+                let uploads: Vec<usize> = self
+                    .uploads
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, u)| u.staged.content_id == content_id(object))
+                    .map(|(i, _)| i)
+                    .collect();
+                let then = if !uploads.is_empty() && rng.below(2) == 0 {
+                    Op::Attach(rng.pick(&uploads))
+                } else {
+                    let mut objects = BTreeSet::from([object]);
+                    for _ in 0..rng.below(3) {
+                        objects.insert(rng.below(SIZES.len()));
+                    }
+                    Op::Lease {
+                        account: u8::try_from(rng.below(usize::from(ACCOUNTS))).unwrap_or(0),
+                        objects: objects.into_iter().collect(),
+                        term: rng.pick(&[Term::Short, Term::Hold, Term::Long, Term::Never]),
+                        conditional: false,
+                    }
+                };
+                Op::LoseThen {
+                    object,
+                    truncate: rng.below(3) == 0,
+                    then: Box::new(then),
+                }
             }
             _ => Op::HoldSweep,
         }
@@ -481,11 +546,13 @@ impl Run {
             }
             Op::Attach(i) => {
                 let upload = self.uploads[*i];
+                let missing = self.missing();
                 let outcome = self
                     .store
-                    .make_servable(&upload.staged, &limits, &self.clock)
+                    .make_servable(&upload.staged, &limits, &*missing, &self.clock)
                     .await
                     .unwrap();
+                self.check_kept(&upload.staged, outcome).await;
                 format!("{outcome:?}")
             }
             Op::Abandon(i) => {
@@ -524,6 +591,23 @@ impl Run {
                     .await
                     .unwrap();
                 format!("file lost, {outcome:?}")
+            }
+            Op::LoseThen {
+                object,
+                truncate,
+                then,
+            } => {
+                let loss = if *truncate {
+                    Op::Truncate(*object)
+                } else {
+                    Op::Lose {
+                        object: *object,
+                        detect: false,
+                    }
+                };
+                let lost = Box::pin(self.apply(&loss)).await;
+                let then = Box::pin(self.apply(then)).await;
+                format!("{lost}, then {then}")
             }
             Op::Detect(object) => {
                 let attached = self
@@ -567,10 +651,13 @@ impl Run {
                         .unwrap();
                     if let RemovalOutcome::Pending(staged) = outcome {
                         // Handled as on restart: the bytes verify.
-                        self.store
-                            .make_servable(&staged, &limits, &self.clock)
+                        let missing = self.missing();
+                        let attached = self
+                            .store
+                            .make_servable(&staged, &limits, &*missing, &self.clock)
                             .await
                             .unwrap();
+                        self.check_kept(&staged, attached).await;
                         outcome = self
                             .store
                             .remove_record(grant, &self.clock, &*free_fence())
@@ -715,7 +802,8 @@ impl Run {
 /// The holds and the attached objects at one point of a sequence.
 struct Snapshot {
     holds: HashMap<HoldKey, (i64, Option<i64>)>,
-    attached: BTreeSet<Vec<u8>>,
+    /// Each attached content id, with its generation and recorded size.
+    attached: HashMap<Vec<u8>, (GenerationId, u64)>,
 }
 
 impl Run {
@@ -726,8 +814,9 @@ impl Run {
         .fetch_all(self.store.pool())
         .await
         .unwrap();
-        let attached: Vec<Vec<u8>> = sqlx::query_scalar(
-            "SELECT content_id FROM storage.objects WHERE generation IS NOT NULL",
+        let attached: Vec<(Vec<u8>, Vec<u8>, i64)> = sqlx::query_as(
+            "SELECT content_id, generation, size FROM storage.objects \
+             WHERE generation IS NOT NULL",
         )
         .fetch_all(self.store.pool())
         .await
@@ -737,12 +826,32 @@ impl Run {
                 .into_iter()
                 .map(|(id, acct, until, size)| ((id, acct), (until, size)))
                 .collect(),
-            attached: attached.into_iter().collect(),
+            attached: attached
+                .into_iter()
+                .map(|(id, generation, size)| {
+                    let generation = GenerationId::from_slice(&generation).unwrap();
+                    (id, (generation, u64::try_from(size).unwrap()))
+                })
+                .collect(),
         }
     }
 
+    /// Whether `id` is attached in `snapshot` and its generation's file is
+    /// present at the recorded length now. Files change only in the steps
+    /// that lose or truncate them, before any admission of the same step,
+    /// so the files now are the files the admission saw.
+    fn present(&self, snapshot: &Snapshot, id: &[u8]) -> bool {
+        snapshot.attached.get(id).is_some_and(|(generation, size)| {
+            self.files
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get(generation)
+                == Some(size)
+        })
+    }
+
     /// I5: a size enters a hold only with an admission, which needs the
-    /// object's bytes attached.
+    /// object attached with its file present at the recorded length.
     async fn check_sized(&self, before: &Snapshot) {
         let after = self.snapshot().await;
         // A step that writes a hold stores its reading in the clock row.
@@ -757,8 +866,8 @@ impl Run {
                     old_until != until && !is_live(decode_time(*old_until), reading)
                 }
             };
-            if gained && !before.attached.contains(&key.0) && !after.attached.contains(&key.0) {
-                self.fail("I5: a hold took or kept a size without its object attached");
+            if gained && !self.present(before, &key.0) && !self.present(&after, &key.0) {
+                self.fail("I5: a hold took or kept a size without its object's file");
             }
         }
     }

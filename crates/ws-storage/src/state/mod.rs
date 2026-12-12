@@ -146,13 +146,17 @@ pub enum CompleteOutcome {
 pub enum ServableOutcome {
     /// The staged generation is now attached and the upload hold started.
     Attached {
-        /// The generation of an object that was no longer live and that
-        /// this step deleted first, as the deletion decision does, if it
-        /// had one attached. It is on the list of generations to delete.
-        ended: Option<GenerationId>,
+        /// The generation this step detached first, if any: that of an
+        /// object that was no longer live, deleted as the deletion
+        /// decision does, or one whose file was missing or of another
+        /// length than its recorded size. It is on the list of generations
+        /// to delete.
+        detached: Option<GenerationId>,
     },
-    /// Another generation was attached already. The staged one is on the
-    /// list of generations to delete, and the upload hold started.
+    /// Another generation was attached already, and this step found its
+    /// file present at its recorded length under the content id lock.
+    /// The staged one is on the list of generations to delete, and the
+    /// upload hold started.
     AlreadyAttached,
     /// The staged generation was attached by an earlier run of this step,
     /// before a crash. The upload hold started again, which changes
@@ -172,7 +176,11 @@ pub enum ServableOutcome {
     /// attached, no hold and no retain until changed, the object stays
     /// absent, and the staged generation is on the list of generations to
     /// delete.
-    Limited,
+    Limited {
+        /// A generation this step detached before the admission, as in
+        /// [`ServableOutcome::Attached`]. It stays detached.
+        detached: Option<GenerationId>,
+    },
     /// Another step decided the staged generation before, and it is not
     /// attached, or the record is gone. Nothing changed. Its bytes may be
     /// deleted already.
@@ -210,9 +218,10 @@ pub enum LeaseOutcome {
         /// recorded size, so that the provider can check that a file of
         /// that length exists.
         attached: Vec<Option<(GenerationId, u64)>>,
-        /// The generations of objects that were no longer live and that
-        /// this step deleted first, as the deletion decision does. They
-        /// are on the list of generations to delete.
+        /// The generations this step detached: those of objects that were
+        /// no longer live, deleted first as the deletion decision does, and
+        /// those whose file was missing or of another length than the
+        /// recorded size. They are on the list of generations to delete.
         ended: Vec<GenerationId>,
     },
     /// Check 3 or 4 of section 10.4 failed at the provider clock read
@@ -439,10 +448,16 @@ pub trait StateStore: Send + Sync + 'static {
     /// Otherwise it reads the provider clock and checks the completion
     /// deadline again and the delist list. If the deadline passed or the
     /// content id is delisted, attaches nothing and lists the staged
-    /// generation for deletion. Otherwise, if the object is no longer
-    /// live, first deletes it as the deletion decision does. Then attaches
-    /// the staged generation with its media type if none is attached, or
-    /// lists it for deletion if one is, and in both cases raises the retain
+    /// generation for deletion. Otherwise, if another generation is
+    /// attached and `missing` reports its file missing or of another
+    /// length than its recorded size, it first detaches that generation as
+    /// [`detach_missing`](Self::detach_missing) does, keeping the retain
+    /// until and the holds. `missing` runs under the content id lock and
+    /// before any other lock of the step, and reads only metadata. Then, if
+    /// the object is no longer live, it deletes it as the deletion decision
+    /// does. Then it attaches the staged generation with its media type if
+    /// none is attached, or lists it for deletion if one is, and in both
+    /// cases raises the retain
     /// until to the clock plus the upload hold, and the hold of the
     /// record's account to the same end. In every one of these
     /// cases it notes in the record, in the same step, that the generation
@@ -463,6 +478,7 @@ pub trait StateStore: Send + Sync + 'static {
         &self,
         staged: &StagedObject,
         limits: &AccountLimits,
+        missing: &MissingCheck,
         system: &dyn SystemClock,
     ) -> impl Future<Output = Result<ServableOutcome, StorageError>> + Send;
 
@@ -505,21 +521,27 @@ pub trait StateStore: Send + Sync + 'static {
     ) -> impl Future<Output = Result<bool, StorageError>> + Send;
 
     /// Section 10.4 "Accepting a lease", step 2. Takes the locks of all
-    /// objects of `lease` in ascending order, then the account lock if the
-    /// account has a byte limit, then reads the provider clock, asks
+    /// objects of `lease` in ascending order, and asks `missing`, under
+    /// those locks alone, whether the file of each attached generation is
+    /// missing or of another length than its recorded size; an object
+    /// whose file is missing counts as absent in everything that follows.
+    /// Then it takes the account lock if the account has a byte limit,
+    /// then reads the provider clock, asks
     /// `signer_eligible` whether the key that signed the lease may still
     /// sign leases at that reading (section 12), and checks the lease again
     /// by checks 3 and 4.
     ///
     /// If the lease has [`LeaseRequest::require_present`], it then checks
-    /// each object under the locks: attached, live, not delisted, and with
-    /// bytes, which it asks `missing` about. If any is not, it changes
-    /// nothing and returns [`LeaseOutcome::NotAllPresent`].
+    /// each object: attached, live, not delisted, and with its file. If any
+    /// is not, it changes nothing and returns
+    /// [`LeaseOutcome::NotAllPresent`].
     ///
     /// Then it admits the lease's new holds at the same reading: a hold is
     /// new where the account has no live hold on the object that charges a
     /// size, and it charges the object's size if the object is attached
-    /// and live at the reading. A hold of the account that has passed at
+    /// and live at the reading and its file is present. A live hold with a
+    /// size on an object whose file is missing keeps its size; a new hold
+    /// on it has none. A hold of the account that has passed at
     /// the reading is no hold, and the raise overwrites it. If the new
     /// holds would take the account above its byte limit, counting its
     /// pending uploads and the capacity its holds reserve for absent
@@ -533,8 +555,10 @@ pub trait StateStore: Send + Sync + 'static {
     /// the lease's account on each object, so that account pays for the
     /// bytes while the lease keeps them. An object that is no longer live
     /// at the reading is first deleted as the deletion decision does, so
-    /// the lease never brings it back and it is absent. The states come
-    /// back in the order of the lease's objects.
+    /// the lease never brings it back and it is absent. A generation whose
+    /// file is missing is detached in the same step, as
+    /// [`detach_missing`](Self::detach_missing) does, and its object is
+    /// absent. The states come back in the order of the lease's objects.
     fn accept_lease(
         &self,
         lease: &LeaseRequest<'_>,

@@ -6,6 +6,7 @@
 mod common;
 
 mod accounts;
+mod attach;
 mod cancel;
 mod claim;
 mod concurrency;

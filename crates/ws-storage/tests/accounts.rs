@@ -686,3 +686,165 @@ async fn a_download_that_finds_the_file_gone_detaches_the_object(pool: PgPool) {
     f.put(&bytes).await;
     assert_eq!(f.read(id).await.unwrap(), bytes);
 }
+
+fn encode_time(secs: u64) -> i64 {
+    i64::from_ne_bytes((secs ^ (1 << 63)).to_ne_bytes())
+}
+
+fn decode_time(value: i64) -> u64 {
+    u64::from_ne_bytes(value.to_ne_bytes()) ^ (1 << 63)
+}
+
+/// The path of the file of the generation attached to `id`.
+async fn attached_path(f: &Fixture, id: ws_protocol::ContentId) -> std::path::PathBuf {
+    let generation: Vec<u8> =
+        sqlx::query_scalar("SELECT generation FROM storage.objects WHERE content_id = $1")
+            .bind(id.to_bytes().to_vec())
+            .fetch_one(&f.pool)
+            .await
+            .unwrap();
+    f.dir.path().join("objects").join(
+        ws_storage::GenerationId::from_slice(&generation)
+            .unwrap()
+            .to_text(),
+    )
+}
+
+/// An account at its byte limit renews a lease over a healthy object it
+/// pays for and an object another account retains, whose file is gone or
+/// cut short while Postgres still has it attached. The account's own hold
+/// on that object has passed. The lease decides presence by the file
+/// before it admits any charge: it is accepted, renews the healthy
+/// object, and reports the lost one absent, with a new hold that has no
+/// size.
+async fn a_lease_at_the_limit_finds_the_lost_file_before_the_quota(pool: PgPool, truncate: bool) {
+    let mut f = Fixture::new(pool).await;
+    let p = with_policy(&mut f, UploadPolicy::new().max_stored_bytes(100)).await;
+    let served = AccountId::from_bytes(SERVED);
+    // OTHER stores Y and keeps it with a long lease.
+    let y = object(11, 100);
+    let y_id = upload(&p, &f.grant_with(GrantSpec::new(&f, &y).account(OTHER)), &y)
+        .await
+        .unwrap()
+        .content_id;
+    let long = f.lease_for(
+        OTHER,
+        f.now(),
+        &[y_id],
+        t(T0 + 10 * 86_400),
+        f.provider_id,
+        &f.hub,
+    );
+    p.accept_lease(&long).await.unwrap();
+    // SERVED held Y for a short while.
+    let short = f.lease_for(SERVED, f.now(), &[y_id], t(T0 + 600), f.provider_id, &f.hub);
+    p.accept_lease(&short).await.unwrap();
+    assert_eq!(p.account_usage(served).await.unwrap().stored_bytes, 100);
+
+    // That hold passed, and no sweep removed it. SERVED stores X and is at
+    // its limit.
+    f.clock.set(t(T0 + 1000));
+    let x = object(12, 100);
+    let x_id = upload(&p, &f.grant(&x), &x).await.unwrap().content_id;
+    assert_eq!(p.account_usage(served).await.unwrap().stored_bytes, 100);
+
+    // Y's file is lost outside the provider.
+    let path = attached_path(&f, y_id).await;
+    if truncate {
+        let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        file.set_len(99).unwrap();
+    } else {
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    let mut ids = vec![x_id, y_id];
+    ids.sort();
+    let until = T0 + 2 * 86_400;
+    let lease = f.lease_for(SERVED, f.now(), &ids, t(until), f.provider_id, &f.hub);
+    let ack = p.accept_lease(&lease).await.unwrap();
+    let expected: Vec<_> = ids
+        .iter()
+        .map(|id| {
+            if *id == x_id {
+                ws_protocol::ObjectState::Present
+            } else {
+                ws_protocol::ObjectState::Absent
+            }
+        })
+        .collect();
+    assert_eq!(states(&ack), expected);
+    // X is renewed, and SERVED's hold on it runs to the lease's end.
+    assert_eq!(f.retain_until(x_id).await, Some(until));
+    let held: i64 = sqlx::query_scalar(
+        "SELECT retain_until FROM storage.account_holds WHERE content_id = $1 AND account = $2",
+    )
+    .bind(x_id.to_bytes().to_vec())
+    .bind(SERVED.to_vec())
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    assert_eq!(decode_time(held), until);
+    // Y is detached, and SERVED's new hold on it has no size.
+    assert_eq!(code(read(&p, y_id, None).await), "not_found");
+    let size: Option<i64> = sqlx::query_scalar(
+        "SELECT size FROM storage.account_holds WHERE content_id = $1 AND account = $2",
+    )
+    .bind(y_id.to_bytes().to_vec())
+    .bind(SERVED.to_vec())
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    assert_eq!(size, None);
+    assert_eq!(p.account_usage(served).await.unwrap().stored_bytes, 100);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_lease_at_the_limit_finds_a_removed_file_before_the_quota(pool: PgPool) {
+    a_lease_at_the_limit_finds_the_lost_file_before_the_quota(pool, false).await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_lease_at_the_limit_finds_a_truncated_file_before_the_quota(pool: PgPool) {
+    a_lease_at_the_limit_finds_the_lost_file_before_the_quota(pool, true).await;
+}
+
+/// A retain until recorded before per-account holds can keep an attached
+/// generation live without a charge, including a generation attached
+/// later under that deadline. A newer per-account hold charges the object
+/// while that hold is live.
+#[sqlx::test(migrations = false)]
+async fn a_legacy_retain_until_keeps_a_later_generation_live_without_a_charge(pool: PgPool) {
+    let mut f = Fixture::new(pool).await;
+    let p = with_policy(&mut f, UploadPolicy::new().max_stored_bytes(1000)).await;
+    let served = AccountId::from_bytes(SERVED);
+    let bytes = object(13, 100);
+    let id = ws_protocol::ContentId::of(&bytes);
+    // A lease from before the accounting left the object absent with a
+    // long retain until and no account hold.
+    let legacy = T0 + 30 * 86_400;
+    sqlx::query("INSERT INTO storage.objects (content_id, retain_until) VALUES ($1, $2)")
+        .bind(id.to_bytes().to_vec())
+        .bind(encode_time(legacy))
+        .execute(&f.pool)
+        .await
+        .unwrap();
+
+    // A current upload attaches under that deadline, and its upload hold
+    // charges the uploader while it is live.
+    assert!(upload(&p, &f.grant(&bytes), &bytes).await.unwrap().attached);
+    assert_eq!(f.retain_until(id).await, Some(legacy));
+    assert_eq!(p.account_usage(served).await.unwrap().stored_bytes, 100);
+
+    // Once the upload hold ends, the object stays live and served, and no
+    // account pays for it.
+    f.clock.set(t(T0 + 21_600 + 301));
+    p.sweep().await.unwrap();
+    assert_eq!(p.account_usage(served).await.unwrap().stored_bytes, 0);
+    assert_eq!(
+        f.sql_count("SELECT count(*) FROM storage.account_holds")
+            .await,
+        0
+    );
+    assert_eq!(f.retain_until(id).await, Some(legacy));
+    assert_eq!(read(&p, id, None).await.unwrap(), bytes);
+}

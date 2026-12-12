@@ -24,16 +24,20 @@ where
     /// 1. Verifies the lease envelope by section 6.2 with the hub grant
     ///    key, and checks 1 to 4 of section 10.4, at the provider clock.
     /// 2. In one atomic step: takes the locks of every listed content id in
-    ///    ascending order, reads the provider clock, checks at that reading
-    ///    that the key source still lets the signing key sign leases
-    ///    (section 12), checks the lease again by checks 3 and 4, admits
-    ///    the new holds of the lease's account against its byte limit,
-    ///    raises each retain until to the lease's, and decides each state.
-    ///    The step is durable when it returns.
-    /// 3. For each object decided present, checks that the backend has a
-    ///    file of the recorded length for its generation. One whose file is
-    ///    missing or has another length is detached under its fence and
-    ///    reported absent.
+    ///    ascending order, checks under them that the backend has a file
+    ///    of the recorded length for each attached generation, reads the
+    ///    provider clock, checks at that reading that the key source still
+    ///    lets the signing key sign leases (section 12), checks the lease
+    ///    again by checks 3 and 4, admits the new holds of the lease's
+    ///    account against its byte limit, raises each retain until to the
+    ///    lease's, and decides each state. An object whose file is missing
+    ///    or has another length counts as absent for the admission and the
+    ///    state, and its generation is detached in the same step. The step
+    ///    is durable when it returns.
+    /// 3. For each object decided present, checks again that the backend
+    ///    has a file of the recorded length for its generation, for a loss
+    ///    after the step. One whose file is missing or has another length
+    ///    is detached under its fence and reported absent.
     /// 4. Returns the acknowledgement of section 10.5 with those states.
     ///    Encode it with [`LeaseAcknowledgement::to_bytes`].
     ///
