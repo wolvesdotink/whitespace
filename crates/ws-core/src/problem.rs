@@ -37,17 +37,18 @@ pub struct Problem {
     /// A URI that identifies the problem type. `about:blank` means the
     /// problem is described by its status alone.
     #[serde(rename = "type")]
-    #[schema(rename = "type", default = "about:blank")]
-    problem_type: String,
+    #[schema(rename = "type", default = "about:blank", value_type = String)]
+    problem_type: Box<str>,
     /// A short summary of the problem type. It does not change from one
     /// occurrence to the next.
-    title: String,
+    // This and the members below are boxed strings, so that a `Result`
+    // with a problem stays small.
+    #[schema(value_type = String)]
+    title: Box<str>,
     /// The HTTP status code of the response.
     #[schema(minimum = 100, maximum = 599)]
     status: u16,
     /// An explanation of this occurrence, meant for a human.
-    // This and the optional members below are boxed, so that a `Result`
-    // with a problem stays small.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<String>)]
     detail: Option<Box<str>>,
@@ -80,8 +81,8 @@ impl Problem {
     /// An `about:blank` problem for `status`, titled with its reason phrase.
     pub fn new(status: StatusCode) -> Self {
         Self {
-            problem_type: ABOUT_BLANK.to_owned(),
-            title: status.canonical_reason().unwrap_or("Error").to_owned(),
+            problem_type: ABOUT_BLANK.into(),
+            title: status.canonical_reason().unwrap_or("Error").into(),
             status: status.as_u16(),
             detail: None,
             instance: None,
@@ -93,8 +94,8 @@ impl Problem {
 
     /// Sets the problem type URI and its title.
     pub fn with_type(mut self, problem_type: impl Into<String>, title: impl Into<String>) -> Self {
-        self.problem_type = problem_type.into();
-        self.title = title.into();
+        self.problem_type = problem_type.into().into_boxed_str();
+        self.title = title.into().into_boxed_str();
         self
     }
 
