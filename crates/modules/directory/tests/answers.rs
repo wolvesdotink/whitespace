@@ -1,0 +1,73 @@
+//! The directory's answers to other modules through `HubDirectory`: the
+//! standings asked for, and the certificates a viewer needs to verify
+//! them, signed for no one else.
+
+mod common;
+
+use std::collections::BTreeSet;
+
+use common::*;
+use sqlx::PgPool;
+use ws_core::SignedAnswers;
+use ws_protocol::KeyId;
+use ws_protocol::directory::HubKeyring;
+
+fn media_key_id() -> KeyId {
+    KeyId::of(working(&MEDIA_SEED).verifying_key())
+}
+
+fn directory_key_id() -> KeyId {
+    KeyId::of(working(&DIRECTORY_SEED).verifying_key())
+}
+
+async fn answers(site: &Site, device_keys: &[KeyId], hub_keys: &[KeyId]) -> SignedAnswers {
+    site.state
+        .hub_directory()
+        .unwrap_or_else(|| panic!("no hub directory"))
+        .answers(&site.state, device_keys, hub_keys)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"))
+}
+
+/// The key ids of `answers`' certificates, each verified under the hub
+/// root key at `now`.
+fn certified(answers: &SignedAnswers, now: u64) -> BTreeSet<KeyId> {
+    let mut keyring =
+        HubKeyring::new(hub_root().verifying_key()).unwrap_or_else(|err| panic!("{err}"));
+    for certificate in &answers.hub_key_certificates {
+        keyring
+            .add(certificate, t(now))
+            .unwrap_or_else(|err| panic!("{err}"));
+    }
+    keyring.keys().map(|(id, _)| *id).collect()
+}
+
+#[sqlx::test(migrations = false)]
+async fn answers_without_standings_carry_only_the_hub_keys_asked_for(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let answers = answers(&site, &[], &[media_key_id()]).await;
+    assert!(answers.key_standings.is_empty());
+    assert_eq!(certified(&answers, START), BTreeSet::from([media_key_id()]));
+
+    let none = self::answers(&site, &[], &[]).await;
+    assert!(none.key_standings.is_empty());
+    assert!(none.hub_key_certificates.is_empty());
+}
+
+#[sqlx::test(migrations = false)]
+async fn answers_with_standings_carry_the_directory_key_certificate(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let quill = site.account(1).await;
+    let phone = site.device(&quill, 11).await;
+
+    let answers = answers(&site, &[phone.key_id()], &[media_key_id()]).await;
+    assert_eq!(answers.key_standings.len(), 1);
+    assert_eq!(
+        certified(&answers, START),
+        BTreeSet::from([media_key_id(), directory_key_id()])
+    );
+    let verified = verify_standing(&site, &quill, &answers.key_standings[0], START)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(verified.device_key_id(), phone.key_id());
+}
