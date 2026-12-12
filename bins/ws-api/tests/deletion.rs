@@ -254,6 +254,47 @@ fn places(entries: &[(&str, &[&str])]) -> BTreeMap<String, BTreeSet<String>> {
         .collect()
 }
 
+/// What the deletion keeps, row by row: the account id with no issue time,
+/// the deletion time, the device key ids with no account, and the handle
+/// held for nobody for 30 days from the profile cleanup.
+async fn assert_retained(pool: &PgPool, gone: &Device, deleted_at: i64) {
+    let id = &gone.account.as_bytes()[..];
+    let issued: Option<Option<i64>> =
+        sqlx::query_scalar("SELECT issued_at FROM identity.account_ids WHERE account = $1")
+            .bind(id)
+            .fetch_optional(pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(issued, Some(None), "the id stays, with no issue time");
+    let recorded: i64 =
+        sqlx::query_scalar("SELECT deleted_at FROM identity.deleted_accounts WHERE account = $1")
+            .bind(id)
+            .fetch_one(pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(recorded, deleted_at);
+    let retired: i64 = sqlx::query_scalar("SELECT count(*) FROM identity.retired_keys")
+        .fetch_one(pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(retired, 2, "the two device key ids, and no other key");
+    let (account, held_until): (Option<Vec<u8>>, Option<i64>) =
+        sqlx::query_as("SELECT account, held_until FROM profiles.handles WHERE handle = $1")
+            .bind(HANDLE)
+            .fetch_one(pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(account, None);
+    let held_until = held_until.unwrap_or(-1);
+    let later = i64::try_from(now().as_secs()).unwrap_or(i64::MAX);
+    // The hold runs 30 days from the profile cleanup, which ran after the
+    // deletion and before now.
+    assert!(
+        (deleted_at + 30 * 86_400..=later + 30 * 86_400).contains(&held_until),
+        "held until {held_until}, deleted at {deleted_at}"
+    );
+}
+
 #[sqlx::test(migrations = false)]
 async fn a_deleted_account_leaves_only_what_the_deletion_keeps(pool: PgPool) {
     let setup = Setup::start(pool.clone()).await;
@@ -326,6 +367,8 @@ async fn a_deleted_account_leaves_only_what_the_deletion_keeps(pool: PgPool) {
     run_outbox(&pool).await;
     let status = setup.send(get(&deletion_path(gone))).await;
     assert_eq!(status.json()["complete"], true, "{:?}", status.body);
+    let deleted_at = status.json()["deleted_at"].as_i64().unwrap_or(-1);
+    assert_retained(&pool, gone, deleted_at).await;
 
     let kept = places(&[
         ("identity.account_ids.account", &["account id"]),
@@ -455,4 +498,80 @@ async fn the_export_bundles_every_module(pool: PgPool) {
             assert_eq!(record["section"], "social", "{record}");
         }
     }
+}
+
+/// Another account's own text stays when it quotes the deleted account,
+/// and so do the ordering positions of its lists: the deletion removes the
+/// deleted account's records, not what others wrote about it.
+#[sqlx::test(migrations = false)]
+async fn another_accounts_quote_of_the_deleted_account_stays(pool: PgPool) {
+    let setup = Setup::start(pool.clone()).await;
+    let gone = setup.device().await;
+    let other = setup.device().await;
+    let gone_hex = hex(gone.account.as_bytes());
+    let profile = json!({"handle": HANDLE, "display_name": "Gone"});
+    let reply = setup
+        .send(setup.signed(&gone, "PUT", "/profiles/me", &profile.to_string()))
+        .await;
+    assert_status(&reply, StatusCode::CREATED);
+    let original = publish(&setup, &gone, &post(&gone, "Words of the deleted account.")).await;
+    let path = format!("/social/following/{gone_hex}");
+    assert_status(&setup.call(&other, "PUT", &path).await, StatusCode::CREATED);
+    let quote =
+        format!("{HANDLE} ({gone_hex}) wrote: Words of the deleted account. See {original}.");
+    let quoting = publish(&setup, &other, &post(&other, &quote)).await;
+
+    let reply = setup
+        .send(request(
+            "POST",
+            &deletion_path(&gone),
+            deletion_body(&setup, &gone),
+            None,
+        ))
+        .await;
+    assert_status(&reply, StatusCode::ACCEPTED);
+    run_outbox(&pool).await;
+
+    // The deleted account's post is gone, the quoting post is served whole.
+    assert_status(
+        &setup.send(get(&format!("/posts/{original}"))).await,
+        StatusCode::NOT_FOUND,
+    );
+    let served = setup.send(get(&format!("/posts/{quoting}"))).await;
+    assert_status(&served, StatusCode::OK);
+    let needles = BTreeMap::from([
+        ("account id".to_owned(), gone_hex.clone()),
+        ("handle".to_owned(), HANDLE.to_owned()),
+        ("post id".to_owned(), original.clone()),
+    ]);
+    let found = scan(&pool, &needles).await;
+    // Only in the quoting post's envelope and publication request, which
+    // are the other account's, besides what the deletion keeps.
+    let quoted_in = |place: &str| found.get(place).cloned().unwrap_or_default();
+    let all: BTreeSet<String> = needles.keys().cloned().collect();
+    assert_eq!(quoted_in("posts.posts.envelope"), all, "{found:#?}");
+    for (place, names) in &found {
+        let allowed = place.starts_with("posts.posts.")
+            || place == "identity.account_ids.account"
+            || place == "identity.deleted_accounts.account"
+            || place == "profiles.handles.handle";
+        assert!(allowed, "{place}: {names:?}");
+    }
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM posts.posts WHERE account = $1")
+        .bind(&other.account.as_bytes()[..])
+        .fetch_one(&pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(rows, 1);
+
+    // The other account's list lost the follow, and its ordering position
+    // stays issued: the next follow gets a higher position.
+    let (count, issued): (i32, i64) = sqlx::query_as(
+        "SELECT following_count, following_issued FROM social.accounts WHERE account = $1",
+    )
+    .bind(&other.account.as_bytes()[..])
+    .fetch_one(&pool)
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!((count, issued), (0, 1));
 }
