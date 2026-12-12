@@ -335,7 +335,7 @@ Each structure type has its own type code and its own ML-DSA context string. The
 | 4         | lease           | hub grant key    | ML-DSA-65     | `whitespace/storage/v1/lease`            |
 | 5         | delist page     | hub grant key    | ML-DSA-65     | `whitespace/storage/v1/delist-page`      |
 
-The identity protocol uses the same envelope for its own structures. It assigns codes 16 to 18, reserves codes up to 31, and lists them with their parameter sets and contexts in its section 7.3. The posts protocol, `docs/protocol/posts.md`, assigns codes 32 and 33, reserves codes up to 47, and lists them in its section 6.2. The directory protocol, `docs/protocol/directory.md`, assigns codes 48 to 51, reserves codes up to 63, and lists them in its section 5.2. Codes 0, 6 to 15 and 64 to 255 are not assigned. No other protocol may use a context string that starts with `whitespace/storage/`.
+The identity protocol assigns codes 16 to 18, 21 and 22, reserves its remaining codes through 31, and lists the parameter sets and contexts in section 7.3. The posts protocol, `docs/protocol/posts.md`, assigns codes 32 and 33, reserves codes up to 47, and lists them in its section 6.2. The directory protocol, `docs/protocol/directory.md`, assigns codes 48 to 51, reserves codes up to 63, and lists them in its section 5.2. Codes 0, 6 to 15 and 64 to 255 are not assigned. No other protocol may use a context string that starts with `whitespace/storage/`.
 
 ### 6.6 Shared payload elements
 

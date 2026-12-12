@@ -202,6 +202,7 @@ The canonical form starts with its own magic, ASCII `wsrq`. An envelope starts w
 | 17 | device revocation | root key | ML-DSA-87 | `whitespace/identity/v1/device-revocation` |
 | 18 | sign-out | device key | ML-DSA-65 | `whitespace/identity/v1/sign-out` |
 | 21 | account deletion | root key | ML-DSA-87 | `whitespace/identity/v1/account-deletion` |
+| 22 | export header | hub directory key | ML-DSA-65 | `whitespace/identity/v1/export-header` |
 | 32 | post | device key | ML-DSA-65 | `whitespace/posts/v1/post` |
 | 33 | publication record | hub media key | ML-DSA-65 | `whitespace/posts/v1/publication` |
 | 48 | hub key certificate | hub root key | ML-DSA-87 | `whitespace/directory/v1/hub-key-certificate` |
@@ -210,7 +211,7 @@ The canonical form starts with its own magic, ASCII `wsrq`. An envelope starts w
 | 51 | provider entry | hub directory key | ML-DSA-65 | `whitespace/directory/v1/provider` |
 | none | signed request | device key | ML-DSA-65 | `whitespace/identity/v1/api-request` |
 
-Codes 1 to 5 are defined in the storage protocol. Codes 32 and 33 are defined in the posts protocol, `docs/protocol/posts.md`, which reserves codes up to 47 (its section 6.2). Codes 48 to 51 are defined in the directory protocol, `docs/protocol/directory.md`, which reserves codes up to 63 (its section 5.2). Codes 16 to 31 are for identity structures. 19 is reserved as section 6 says, and 20 is left free for root key rotation (section 18, question 2). No other protocol may use a context string that starts with `whitespace/identity/`.
+Codes 1 to 5 are defined in the storage protocol. Codes 32 and 33 are defined in the posts protocol, `docs/protocol/posts.md`, which reserves codes up to 47 (its section 6.2). Codes 48 to 51 are defined in the directory protocol, `docs/protocol/directory.md`, which reserves codes up to 63 (its section 5.2). Codes 16 to 31 are for identity structures. 19 is reserved as section 6 says, and 20 is left free for root key rotation (section 18, question 2). 22 is the export header of section 10.9, the one identity structure a hub key signs; codes 23 to 31 are not assigned. No other protocol may use a context string that starts with `whitespace/identity/`.
 
 A device key signs five kinds of message: manifests, posts, sign-outs, requests, and later messaging key certificates. Each has its own context, and each envelope type its own type code, so no signature of one kind verifies as another.
 
@@ -350,9 +351,9 @@ Why the root key signs it, and never a device key: a deletion cannot be undone. 
 
 Why the deletion names its hub: the holder may use the same root key with another hub. A deletion sent to one hub, or seen in flight by a network attacker, must not delete an account elsewhere. The audience is the one of signed requests, so the app already knows it.
 
-Why it expires: someone who captures a deletion in flight could otherwise hold it back and send it months later, when the holder has changed their mind. With the window, a captured deletion takes effect only within 300 seconds of its signing, when the holder meant it to. A copy sent again within the window changes nothing, because the account is already deleted.
+Why it expires: someone who captures a deletion in flight could otherwise hold it back and send it months later, when the holder has changed their mind. With the window, a captured deletion takes effect only within 300 seconds of its signing, when the holder meant it to. A captured deletion can be the first submission the hub accepts within the permitted window, and subsequent copies leave the recorded deletion time unchanged.
 
-What the hub does. The hub takes the root key from its record of the account (section 12), verifies the deletion as above, and records it in one atomic step. In that step it checks the time once more, against its clock that does not go back: if that clock is more than 300 seconds after signed at, the hub refuses the deletion with `expired` and records nothing. Call the time the hub records the deletion D. From D on:
+What the hub does. The hub takes the root key from its record of the account (section 12), verifies the deletion as above, and records it in one atomic step. In that step it checks the time once more, against its clock that does not go back: if that clock is more than 300 seconds after signed at, the hub refuses the deletion with `expired` and records no deletion. A hub that refuses a deletion with `expired` after its signature verified stores the clock reading it acted on, as section 11 requires for requests, so a clock set back later cannot accept the same deletion. Call the time the hub records the deletion D. From D, the hub refuses new requests by the account and withholds its data from new origin reads; background cleanup removes the remaining rows and outbox payloads when their handlers finish. In detail, from D on:
 
 - The hub MUST refuse every request signed by any device key of the account, as if it had recorded a revocation of each key at D. Section 9.4 decides by the acceptance point, the same way.
 - The hub MUST refuse every certificate, revocation, sign-out and enrolment for the account, and MUST NOT certify any device key id of the account again, for any account (section 6).
@@ -368,7 +369,7 @@ What the hub keeps after D, and nothing more:
 
 Of what else it held, such as the account's posts, the hub keeps nothing that names the account. It need not keep the account's deleted post ids (posts section 12.1): it accepts no request of the account any more, so no post of the account can be published again.
 
-A deletion of an account the hub has already deleted needs no verification, and the hub cannot verify it, because it no longer keeps the root key. The hub answers it as deleted, the same way each time.
+A well-formed deletion envelope for an already deleted account returns the recorded deletion time and the current cleanup status without signature verification. The hub cannot verify it, because it no longer keeps the root key, and it answers every such envelope the same way.
 
 ## 10. Signed requests
 
@@ -552,6 +553,60 @@ Retries. A client that got no answer signs the enrolment again with a new nonce 
 What the signature adds. The certificate shows that the holder of the root key wants the device key to act for the account. The request signature shows that the holder of the device key wants the same, for this account and this certificate, since it covers the account, the path and the body. Section 8 says why the hub needs both.
 
 What an attacker on the path can still do. It can drop or delay an enrolment, so the device is not certified until the app tries again. It can deliver a captured enrolment before the app's own copy arrives. That records the certificate the app meant to record, and the app's copy fails as a replay, as section 4 says for every request. It cannot make the hub record the device key for any other account, and it cannot use the signature for any other request.
+
+### 10.9 Sealed account export
+
+A device asks for the account export with a signed request whose body names a fresh ML-KEM-1024 encapsulation key. The hub encrypts the bundle for the requesting device and binds it to the signed export request. The answer is a sealed export: a header signed by the hub directory key, the hub key certificates of that key, and the bundle in sealed chunks. Its confidentiality and integrity do not depend on TLS. A network attacker who reads or changes the connection learns nothing of the bundle but its length, and cannot change, cut, reorder or replace any of it without the device noticing.
+
+The request. `POST /identity/accounts/{account}/export`, signed (section 10) by a device key of the account, for the account. The JSON body is `{"recipient_key": "<base64url>"}`, the encoded encapsulation key: the tag byte `0x21` followed by the 1568-byte FIPS 203 ML-KEM-1024 encapsulation key, 1569 bytes. The device generates a new key pair for each request and keeps the decapsulation key until it has opened the answer. The request signature covers the body hash, so the key is bound to the request; an attacker cannot swap in their own key without breaking the signature.
+
+The request id is the BLAKE3-256 hash of the signature block of the request (section 10.5), the bytes the `Whitespace-Signature` header carries after base64url decoding. The hub accepts each block at most once (section 11), so the id names one accepted request.
+
+The export header. Structure type 22, signed by the hub directory key (directory section 6.1). The payload is 1690 bytes plus the extension list.
+
+| Field | Type | Rule |
+|---|---|---|
+| version | `u8` | 1 |
+| audience | `bytes[32]` | the audience of the hub (section 10.2): the key id of its hub root key |
+| account | `bytes[16]` | the exported account |
+| request | `bytes[32]` | the request id |
+| recipient | `bytes[32]` | the BLAKE3-256 hash of the encoded encapsulation key of the request |
+| ciphertext | `bytes[1569]` | the ML-KEM-1024 ciphertext encapsulated to that key: the tag byte `0x22` followed by the 1568-byte FIPS 203 ciphertext |
+| exported at | `u64` | when the export started, by the hub clock |
+| extensions | extension list | storage section 6.6 |
+
+Parsing: version other than 1 gives `unknown_version`; a ciphertext whose tag is not `0x22` gives `unsupported_algorithm`; then the extension list and no trailing bytes.
+
+The chunk key. Encapsulation gives a 32-byte shared secret. The chunk key is the BLAKE3 key derivation with the context string `whitespace/identity/v1/export-key` over the shared secret followed by the BLAKE3-256 hash of the whole signed header envelope. Because the key depends on the signed header, chunks sealed for one header do not open under another.
+
+The byte layout of the answer. All integers are big-endian.
+
+| Part | Layout |
+|---|---|
+| preamble | the ASCII magic `wsxb`, then the version `u8` 1 |
+| header | a `u32` length, then the export header envelope |
+| certificates | a `u8` count of at most 8, then each hub key certificate envelope (directory section 6.2) as a `u32` length and the envelope |
+| chunks | one or more chunks, each a `u8` last flag (0, or 1 for the last chunk), a `u32` length, and that many sealed bytes |
+
+An envelope length is 1 to 16384. A sealed chunk is 40 to 65576 bytes: XChaCha20-Poly1305 under the chunk key, with a random 24-byte nonce in front, the ciphertext of 0 to 65536 plaintext bytes, and the 16-byte tag. The associated data of chunk `i`, counting from 0, is the ASCII `wsxc`, then `i` as a `u64`, then the last flag as a `u8`. The stream ends right after the chunk whose last flag is 1. The plaintext of the chunks, in order, is the bundle, which the identity module's README describes.
+
+Opening, by the device. It holds the hub root key, the decapsulation key, the account and the request id. It checks, in this order, and refuses the export at the first failure:
+
+1. The preamble.
+2. Each certificate, added to its keyring of hub keys (directory section 6.5). A certificate that does not verify with the hub root key refuses the export.
+3. The header, verified with the directory key its signer key id names: the key must be usable for the directory role at the device's time and neither retired nor revoked (directory section 11), and exported at must not be more than 300 seconds after the device's time. The audience must be the key id of the hub root key, the account the one asked for, the request the id of its own request, and the recipient the hash of its own encapsulation key.
+4. Decapsulation, the chunk key, and each chunk in order with its index and last flag. A chunk that does not open refuses the export.
+5. The end. The export is complete only if the stream ends exactly after the chunk marked last. A stream that ends before it is incomplete, and bytes after it refuse the export.
+
+Only then does the device use the bundle, and it checks the bundle's own end line and record count. The hub ends a stream before the last chunk when the export fails or runs past its deadline, so a device tells a failed export from a complete one by the framing alone.
+
+What this protects. Only the holder of the decapsulation key can read the bundle; the hub keeps the shared secret only while it seals. The directory key's signature binds the ciphertext to the hub, the account, the request and the recipient key, so an attacker cannot answer a request with another export, another hub's export or an export for another device. The chunk index and last flag in the associated data stop reordering, cutting and joining. The device authenticates the directory key through the certificates and the hub root key it already holds, not through the connection.
+
+What it does not protect. The length of the bundle and the time of the export are visible on the path. A device whose decapsulation key leaks before it is deleted exposes that one export. A hub that wants to can read what it exports: the bundle is the hub's own records.
+
+Why the directory key signs it. The export header is a timed statement of the hub about its records, like a directory answer, and the directory key is the hub key that is online for such statements, rotates on a routine schedule, and that a device already learns to verify. The media key signs what viewers keep for long, and a grant key what providers check; neither fits. Rejected alternative: a key of its own for exports, which would need another role and another rotation for one route.
+
+Why ML-KEM-1024 and a new key per request. The bundle holds everything the hub keeps about the account, so it gets the strongest parameter set this protocol uses. A new key per request means no long-lived decryption key exists on the device, and an export that leaks later cannot be read with a key taken later.
 
 ## 11. Replay protection
 

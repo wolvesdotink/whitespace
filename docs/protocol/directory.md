@@ -185,7 +185,7 @@ The hub has three working keys, each ML-DSA-65, each with a role code:
 |---|---|---|
 | 1 | grant | upload grants, leases, delist pages (storage section 3) |
 | 2 | media | derivations, publication records (storage section 3, posts section 12.5) |
-| 3 | directory | key standing answers, root key statements, provider entries |
+| 3 | directory | key standing answers, root key statements, provider entries, and the export header of identity section 10.9 |
 
 Codes 4 to 255 are not assigned. A certificate with such a role parses, and its key is never used for a role of this table. Code 0 is `malformed`.
 
