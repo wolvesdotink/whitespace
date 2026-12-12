@@ -553,6 +553,361 @@
         }
       }
     },
+    "/media/grants": {
+      "post": {
+        "tags": [
+          "media"
+        ],
+        "summary": "Ask for an upload grant.",
+        "description": "The hub checks the request against section 7 of\ndocs/protocol/storage.md and against the account's limits at the hosted\nprovider, then signs an upload grant (section 10.2) with the hub grant\nkey for the device key that signed the request. The grant is valid\nfrom the hub clock's reading for the time an upload of the size takes\nat 1 Mbit/s plus a minute, at least 15 minutes and at most an hour.\n\nThe limits are checked against the usage the provider reports now. The\nprovider checks them again when the upload starts and refuses one that\nwould pass a limit.",
+        "operationId": "post_grant",
+        "requestBody": {
+          "description": "What the grant is for.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GrantBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The grant.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GrantView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the body does not parse, or names media type 0, role 0 or size 0, or the request has a query. `unknown_media_type`: a media type section 7.1 does not list. `over_limit`: a size above what the role allows. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`storage_full`: the object would take the account above the bytes it may store at the hosted provider.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than any body this module reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the account has as many uploads running as it may have at once. With `Retry-After`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`hosted_storage_off`: the hub runs without hosted storage. `unavailable`: the hosted provider is not ready, with `Retry-After`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ]
+      }
+    },
+    "/media/manifests/{manifest_id}": {
+      "get": {
+        "tags": [
+          "media"
+        ],
+        "summary": "Read a media manifest.",
+        "description": "The exact manifest envelope, when the hub received it, and where its\nobjects are. The hub serves a manifest while it is not deleted, the\nsigning key's revocation, if any, is recorded after the receipt time,\nand, for a story, the hub clock is before its expiry time. A manifest id\nthe hub never accepted and one it no longer serves get the same 404.\n\nThe answer holds no key standing. A viewer verifies the manifest by\nsection 8 of docs/protocol/storage.md with the key standing from\nsignature-authenticated answers of the key directory.",
+        "operationId": "get_manifest",
+        "parameters": [
+          {
+            "name": "manifest_id",
+            "in": "path",
+            "description": "The manifest id, 66 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The manifest, its receipt and its objects.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ManifestView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the manifest id is not 66 lowercase hex digits with a known hash algorithm, or the request has a query.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`manifest_not_found`: the hub serves no manifest with this id.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "media"
+        ],
+        "summary": "Register a media manifest.",
+        "description": "The body carries the manifest envelope the creator's device key signed.\nThe request must be signed by a device key of the manifest's account\nand binds the manifest id in its path. The hub runs, in this order, and\nthe first check that fails decides the answer:\n\n1. The path, the query (none) and the body.\n2. The manifest id in the path against the content id of the envelope:\n   `manifest_id_mismatch`.\n3. The envelope layout.\n4. The verification of section 8 of docs/protocol/storage.md with the\n   hub's record of the signing key and the hub clock: `wrong_signer`,\n   the envelope and payload errors, `wrong_signer` for a key of another\n   account, `wrong_account`, `not_yet_valid`, `expired`, which includes\n   the age of a story.\n5. A manifest id the hub accepted before: 200 with the first receipt,\n   or `manifest_deleted` for one that was deleted.\n6. Every entry lists no location or only the hosted provider:\n   `unsupported_location`.\n7. The publish gate: the hub fetches each object from the hosted\n   provider and verifies it (`objects_missing`, `size_mismatch`,\n   `hash_mismatch`), then sends the provider a lease for all of them and\n   checks its acknowledgement (`objects_missing`). The objects at fault\n   are listed in `objects`.\n8. The hub reads its clock for the receipt time and checks step 4 again\n   at it.\n\nThe hub does not scan objects yet, which section 8 requires before it\npublishes a manifest. See the module README.",
+        "operationId": "put_manifest",
+        "parameters": [
+          {
+            "name": "manifest_id",
+            "in": "path",
+            "description": "The manifest id, 66 lowercase hex digits: the content id of the envelope in the body.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "The signed manifest envelope.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewManifest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The hub had accepted the manifest before. The answer has the first receipt.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReceiptView"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The hub accepted the manifest now.",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The path of the manifest."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReceiptView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the path, the query or the body does not parse, or the manifest breaks the format. `manifest_id_mismatch`: the path names another manifest id than the envelope's. `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`: the envelope or manifest. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`wrong_signer`: the hub has no record of the manifest's signing key, the key acts for another account than the manifest names, or its revocation is recorded at or before the receipt time. `bad_signature`: the signature does not verify. `wrong_account`: the manifest names another account than the request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`objects_missing`: the hosted provider does not hold the objects in `objects`; upload them again under new grants. `manifest_deleted`: the manifest id was deleted and is never accepted again.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than the largest envelope in base64url.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`not_yet_valid`: created at is more than 300 seconds after the hub clock. `expired`: a story whose expiry time has passed, or whose created at lies 300 seconds or more before the hub clock. `unsupported_location`: the entries in `objects` list another provider. `size_mismatch`, `hash_mismatch`: the hosted provider serves other bytes for the objects in `objects`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`hosted_storage_off`: the hub runs without hosted storage. `unavailable`: the hosted provider is not ready, with `Retry-After`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "media"
+        ],
+        "summary": "Delete a media manifest.",
+        "description": "The caller deletes one of its own manifests. The request is signed by a\ndevice key of the account and binds the manifest id in its path.\nIdempotent: 204 also when the manifest was deleted before. The hub\nstops serving the manifest at once, never accepts its id again, and\nstops renewing its lease. Its objects leave hosted storage once the\nleases of every manifest that names them have ended (section 10.4 of\ndocs/protocol/storage.md): at most one lease term after the last\nrenewal, plus the provider's skew, upload hold and deletion delay. An\nobject that another live manifest names stays. A manifest id the hub\nnever accepted and a manifest of another account get the same 404.",
+        "operationId": "delete_manifest",
+        "parameters": [
+          {
+            "name": "manifest_id",
+            "in": "path",
+            "description": "The manifest id, 66 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The manifest is deleted."
+          },
+          "400": {
+            "description": "`malformed`: the manifest id is not 66 lowercase hex digits with a known hash algorithm, or the request has a query or a body. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`manifest_not_found`: no manifest of the caller has this id.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than any body this module reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ]
+      }
+    },
     "/posts/by-account/{account}": {
       "get": {
         "tags": [
@@ -2089,6 +2444,78 @@
           }
         }
       },
+      "GrantBody": {
+        "type": "object",
+        "description": "What an upload grant is for.",
+        "required": [
+          "content_id",
+          "size",
+          "media_type",
+          "role"
+        ],
+        "properties": {
+          "content_id": {
+            "type": "string",
+            "description": "The content id of the bytes to upload, 66 lowercase hex digits."
+          },
+          "media_type": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The media type code of section 7.1, one the hub knows.",
+            "maximum": 65535,
+            "minimum": 1
+          },
+          "role": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The role code of section 7.2 the object will have in its manifest.\nIt decides the largest size.",
+            "maximum": 255,
+            "minimum": 1
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The exact size of the bytes, from 1 to the largest size the role\nallows (section 14 of docs/protocol/storage.md).",
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "GrantView": {
+        "type": "object",
+        "description": "An upload grant and where to use it.",
+        "required": [
+          "grant",
+          "grant_id",
+          "provider_id",
+          "base_url",
+          "expires_at"
+        ],
+        "properties": {
+          "base_url": {
+            "type": "string",
+            "description": "The hosted provider's base URL (section 3 of\ndocs/protocol/storage-http.md). The app uploads to it."
+          },
+          "expires_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the grant stops being valid, by the hub clock, in seconds since\nthe Unix epoch.",
+            "minimum": 0
+          },
+          "grant": {
+            "type": "string",
+            "description": "The grant envelope the hub grant key signed, structure type 3, in\nbase64url without padding."
+          },
+          "grant_id": {
+            "type": "string",
+            "description": "The grant id, 32 lowercase hex digits."
+          },
+          "provider_id": {
+            "type": "string",
+            "description": "The provider id of the hosted provider, the only provider that\naccepts the grant, 64 lowercase hex digits."
+          }
+        }
+      },
       "Health": {
         "type": "object",
         "description": "The body of a successful health check.",
@@ -2123,6 +2550,71 @@
           }
         }
       },
+      "LocationView": {
+        "type": "object",
+        "description": "A provider that serves an object.",
+        "required": [
+          "provider_id",
+          "base_url"
+        ],
+        "properties": {
+          "base_url": {
+            "type": "string",
+            "description": "The provider's base URL."
+          },
+          "provider_id": {
+            "type": "string",
+            "description": "The provider id, 64 lowercase hex digits."
+          }
+        }
+      },
+      "ManifestView": {
+        "type": "object",
+        "description": "A manifest the hub serves, with its receipt.",
+        "required": [
+          "manifest_id",
+          "account",
+          "manifest",
+          "received_at",
+          "objects"
+        ],
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "The account the manifest names, 32 lowercase hex digits."
+          },
+          "expires_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The story's expiry time by the creator's clock, or null.",
+            "minimum": 0
+          },
+          "manifest": {
+            "type": "string",
+            "description": "The manifest envelope exactly as the hub accepted it, in base64url\nwithout padding."
+          },
+          "manifest_id": {
+            "type": "string",
+            "description": "The manifest id, 66 lowercase hex digits."
+          },
+          "objects": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ObjectView"
+            },
+            "description": "The objects, in the manifest's order."
+          },
+          "received_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the hub received the manifest, by the hub clock.",
+            "minimum": 0
+          }
+        }
+      },
       "NewAccount": {
         "type": "object",
         "description": "A reserved account id and the first device certificate for it.\n\nThe request is signed by the device key the certificate certifies, with\nthis account id in the signature.",
@@ -2153,6 +2645,20 @@
             "description": "The device certificate envelope, signed by the account's root key,\nin base64url without padding."
           }
         }
+      },
+      "NewManifest": {
+        "type": "object",
+        "description": "A manifest to register.",
+        "required": [
+          "manifest"
+        ],
+        "properties": {
+          "manifest": {
+            "type": "string",
+            "description": "The manifest envelope the creator's device key signed, structure\ntype 1 of docs/protocol/storage.md, in base64url without padding."
+          }
+        },
+        "additionalProperties": false
       },
       "NewPost": {
         "type": "object",
@@ -2191,6 +2697,48 @@
           "sign_out": {
             "type": "string",
             "description": "The sign-out envelope, signed by the device key it revokes, in\nbase64url without padding."
+          }
+        }
+      },
+      "ObjectView": {
+        "type": "object",
+        "description": "One object of a manifest, from the manifest the hub verified.",
+        "required": [
+          "content_id",
+          "size",
+          "media_type",
+          "role",
+          "locations"
+        ],
+        "properties": {
+          "content_id": {
+            "type": "string",
+            "description": "The content id, 66 lowercase hex digits."
+          },
+          "locations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LocationView"
+            },
+            "description": "Where to fetch the object. A viewer verifies the bytes against the\ncontent id and size, wherever they come from."
+          },
+          "media_type": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The media type code.",
+            "minimum": 0
+          },
+          "role": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The role code.",
+            "minimum": 0
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The size in bytes.",
+            "minimum": 0
           }
         }
       },
@@ -2348,6 +2896,16 @@
             ],
             "description": "A URI that identifies this occurrence."
           },
+          "objects": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "The content ids of the objects that caused the problem, as 66\nlowercase hex digits each, in the order of the request. An\nextension member in the sense of RFC 9457. The media module sets it\nwhen the objects of a media manifest fail the publish gate of\nsection 8 of `docs/protocol/storage.md`, so that the app knows\nwhich objects to upload again."
+          },
           "pointer": {
             "type": [
               "string",
@@ -2462,6 +3020,35 @@
           "publication": {
             "type": "string",
             "description": "The publication record the hub media key signed, structure type 33,\nin base64url without padding. It states when the hub received and\npublished the post. A successful retry of the same post gets the\noriginal record."
+          }
+        }
+      },
+      "ReceiptView": {
+        "type": "object",
+        "description": "What the hub recorded when it accepted a manifest.",
+        "required": [
+          "manifest_id",
+          "received_at"
+        ],
+        "properties": {
+          "expires_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The story's expiry time by the creator's clock, or null for a\nmanifest that does not expire.",
+            "minimum": 0
+          },
+          "manifest_id": {
+            "type": "string",
+            "description": "The manifest id, 66 lowercase hex digits."
+          },
+          "received_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the hub received the manifest, by the hub clock, in seconds\nsince the Unix epoch. A retry gets the first receipt time.",
+            "minimum": 0
           }
         }
       },
@@ -2594,6 +3181,10 @@
     {
       "name": "posts",
       "description": "Text posts: publishing, reading, deleting, a creator's posts and the following feed. See docs/protocol/posts.md. How this is sorted: every list is newest first by the hub's publication time, and among posts of the same second the one the hub published later first. Nothing else counts and nothing is inserted. Each page names this rule in `rule` as `newest_first`. Posts with images are refused with `media_not_supported` for now."
+    },
+    {
+      "name": "media",
+      "description": "Upload grants and media manifests for the hub's hosted storage provider, which serves uploads and downloads under /hosted-storage by docs/protocol/storage-http.md. See docs/protocol/storage.md. A hub without hosted storage answers grants and registrations with `hosted_storage_off`."
     }
   ]
 }

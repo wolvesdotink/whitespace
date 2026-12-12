@@ -12,6 +12,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::json;
 use sqlx::PgPool;
 use ws_api::config::Limits;
+use ws_api::hosted::Hosted;
 use ws_crypto::{SignatureAlgorithm, SigningKey};
 use ws_posts::HubMediaKey;
 use ws_protocol::identity::{
@@ -57,6 +58,16 @@ impl Setup {
     }
 
     pub async fn start_with(pool: PgPool, limits: Limits) -> Self {
+        Self::build(pool, limits, None).await
+    }
+
+    /// An app with hosted storage on: the media module's view of `hosted`
+    /// in the state and the provider's router mounted, as `run` does.
+    pub async fn start_hosted(pool: PgPool, limits: Limits, hosted: &Hosted) -> Self {
+        Self::build(pool, limits, Some(hosted)).await
+    }
+
+    async fn build(pool: PgPool, limits: Limits, hosted: Option<&Hosted>) -> Self {
         let registry = ws_app::registry().unwrap_or_else(|err| panic!("{err}"));
         registry
             .migrate(&pool)
@@ -66,9 +77,15 @@ impl Setup {
             SigningKey::generate(SignatureAlgorithm::MlDsa87).unwrap_or_else(|e| panic!("{e}"));
         let audience = Audience::of(hub.verifying_key());
         let media_key = HubMediaKey::generate().unwrap_or_else(|err| panic!("{err}"));
-        let state = ws_api::state(pool, audience, media_key.clone());
-        let app =
+        let mut state = ws_api::state(pool, audience, media_key.clone());
+        if let Some(hosted) = hosted {
+            state = ws_api::with_hosted_media(state, hosted.media.clone());
+        }
+        let mut app =
             ws_api::app(&registry, state.clone(), limits).unwrap_or_else(|err| panic!("{err}"));
+        if let Some(hosted) = hosted {
+            app = ws_api::mount_storage(app, hosted.router.clone());
+        }
         Self {
             app,
             audience,

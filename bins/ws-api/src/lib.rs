@@ -15,10 +15,25 @@
 //! with the audience from `WS_API_AUDIENCE`. In the same way [`state`]
 //! adds the identity module's [`IdentityDirectory`] and the social
 //! module's [`SocialGraph`], which the posts module reads key standing and
-//! the follow graph through, and the hub media key from
-//! `WS_HUB_MEDIA_KEY_SEED`. This is the one place that connects the
-//! interfaces in ws-core with their implementations, so no module depends
-//! on another.
+//! the follow graph through, the hub media key from
+//! `WS_HUB_MEDIA_KEY_SEED`, and the media module's [`MediaRecords`]. This
+//! is the one place that connects the interfaces in ws-core with their
+//! implementations, so no module depends on another.
+//!
+//! # Hosted storage
+//!
+//! With the hosted storage settings (see [`config`]), [`run`] starts the
+//! hub's own storage provider in this process before it serves: see
+//! [`hosted`] for the order and why the sweep runs here. It mounts the
+//! provider's router under `/hosted-storage` with [`mount_storage`],
+//! outside the API's middleware, puts the media module's [`HostedMedia`]
+//! into the state, and renews the media module's leases every ten
+//! minutes. Without the settings the hub runs with hosted storage off.
+//!
+//! Every connection is served with
+//! [`ws_storage_http::serve_connection_until`], which puts the abort that
+//! section 8.3 of `docs/protocol/storage-http.md` needs into each request
+//! and shuts the connection down gracefully on a shutdown signal.
 //!
 //! # OpenAPI
 //!
@@ -34,9 +49,9 @@
 
 pub mod config;
 mod health;
+pub mod hosted;
 pub mod middleware;
 
-use std::future::IntoFuture;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -46,6 +61,7 @@ use axum::response::IntoResponse;
 use axum::routing::get;
 use sqlx::PgPool;
 use tokio::net::TcpListener;
+use tokio_util::task::TaskTracker;
 use tower::ServiceBuilder;
 use tower_http::limit::RequestBodyLimitLayer;
 use tower_http::trace::{DefaultOnResponse, TraceLayer};
@@ -55,16 +71,20 @@ use utoipa::openapi::security::{ApiKey, ApiKeyValue, SecurityScheme};
 use utoipa::{Modify, OpenApi};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
-use ws_core::{AppState, ModuleRegistry, Problem, SIGNATURE_SECURITY_SCHEME};
+use ws_core::{AppState, CancellationToken, ModuleRegistry, Problem, SIGNATURE_SECURITY_SCHEME};
 use ws_identity::{IdentityDirectory, IdentityVerifier};
+use ws_media::{HostedMedia, MediaRecords};
 use ws_posts::HubMediaKey;
 use ws_protocol::identity::Audience;
 use ws_social::SocialGraph;
 
-use crate::config::{Config, Limits};
+use crate::config::{Config, Limits, STORAGE_PATH};
 
 /// How long the pool may take to close after the server stopped.
 const POOL_CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// How long the server waits after a failed accept.
+const ACCEPT_ERROR_PAUSE: Duration = Duration::from_millis(100);
 
 /// The parts of the API description that do not come from routes.
 #[derive(OpenApi)]
@@ -101,6 +121,14 @@ const POOL_CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
                            counts and nothing is inserted. Each page names this rule in `rule` as \
                            `newest_first`. Posts with images are refused with \
                            `media_not_supported` for now.",
+        ),
+        (
+            name = "media",
+            description = "Upload grants and media manifests for the hub's hosted storage \
+                           provider, which serves uploads and downloads under /hosted-storage by \
+                           docs/protocol/storage-http.md. See docs/protocol/storage.md. A hub \
+                           without hosted storage answers grants and registrations with \
+                           `hosted_storage_off`.",
         ),
     ),
 )]
@@ -178,14 +206,73 @@ pub fn openapi_json(
 
 /// The state the routes share: the pool, the identity module's verifier
 /// of signed requests for `audience`, the identity module's key directory,
-/// the social module's follow graph, and the hub media key that signs
-/// publication records.
+/// the social module's follow graph, the media module's manifest records,
+/// and the hub media key that signs publication records. Add the
+/// [`HostedMedia`] of hosted storage with [`with_hosted_media`].
 pub fn state(pool: PgPool, audience: Audience, media_key: HubMediaKey) -> AppState {
     AppState::new(pool)
         .with_request_verifier(IdentityVerifier::new(audience))
         .with_key_directory(IdentityDirectory::new())
         .with_follow_graph(SocialGraph::new())
+        .with_manifest_records(MediaRecords)
         .with_extension(media_key)
+}
+
+/// `state` with hosted storage on.
+pub fn with_hosted_media(state: AppState, media: HostedMedia) -> AppState {
+    state.with_extension(media)
+}
+
+/// Mounts the hosted provider's router under `/hosted-storage` of `app`.
+///
+/// The router comes after the API's middleware, so none of it applies:
+/// not the 1 MiB body limit, which an upload passes, not the request
+/// timeout, which a long download passes, and not the problem layer. The
+/// provider's router has its own limits and answers by
+/// `docs/protocol/storage-http.md`. Module names are identifiers without
+/// a hyphen, so no module route can collide with the path, and the hub's
+/// delist endpoint of section 7.1 of the binding, under `/storage`, stays
+/// free.
+pub fn mount_storage(app: Router, storage: Router) -> Router {
+    app.nest_service(STORAGE_PATH, storage)
+}
+
+/// Serves `app` on `listener` until `shutdown` is cancelled, each
+/// connection with [`ws_storage_http::serve_connection_until`]. On
+/// shutdown it stops accepting, lets every connection finish the request
+/// in progress, and returns once every connection ended.
+pub async fn serve(
+    listener: TcpListener,
+    app: Router,
+    header_read_timeout: Duration,
+    shutdown: CancellationToken,
+) {
+    let connections = TaskTracker::new();
+    loop {
+        let stream = tokio::select! {
+            () = shutdown.cancelled() => break,
+            accepted = listener.accept() => match accepted {
+                Ok((stream, _)) => stream,
+                Err(error) => {
+                    // Running out of file descriptors is the usual cause.
+                    // Wait a moment instead of spinning.
+                    warn!(%error, "accept failed");
+                    tokio::time::sleep(ACCEPT_ERROR_PAUSE).await;
+                    continue;
+                }
+            },
+        };
+        let app = app.clone();
+        let stop = shutdown.clone().cancelled_owned();
+        connections.spawn(ws_storage_http::serve_connection_until(
+            stream,
+            app,
+            header_read_timeout,
+            stop,
+        ));
+    }
+    connections.close();
+    connections.wait().await;
 }
 
 /// Builds the complete HTTP application.
@@ -270,13 +357,16 @@ pub enum RunError {
     /// A module name collides with a built-in route.
     #[error("{0}")]
     Routes(#[from] ReservedModuleName),
+    /// Hosted storage did not start.
+    #[error("{0}")]
+    Hosted(#[from] hosted::HostedError),
 }
 
 /// Runs the API server until SIGTERM or Ctrl-C.
 ///
-/// Connects to the database, migrates it for the production registry, then
-/// serves. Logs `listening` with the bound address once it accepts
-/// connections.
+/// Connects to the database, migrates it for the production registry,
+/// starts hosted storage when it is configured, then serves. Logs
+/// `listening` with the bound address once it accepts connections.
 ///
 /// A shutdown signal during startup stops the startup work at once, even
 /// while migrating waits for another process's migration lock. The server
@@ -286,7 +376,8 @@ pub enum RunError {
 /// connections and waits up to `config.shutdown_timeout` for in-flight
 /// requests. Then it closes the pool, which takes at most 5 seconds. So
 /// `run` returns at most `config.shutdown_timeout` plus 5 seconds after
-/// the signal. The tasks of requests still running at the deadline keep
+/// the signal, plus 5 seconds more for the provider's pool with hosted
+/// storage on. The tasks of requests still running at the deadline keep
 /// running while the pool closes, so some of them may still finish and
 /// answer in that window. When `run` returns, the process exits and the
 /// runtime drops the rest, which closes their connections without a
@@ -317,32 +408,93 @@ pub async fn run(config: Config) -> Result<(), RunError> {
         return Ok(());
     }
 
+    // Hosted storage recovers before the socket is bound, so the provider
+    // serves nothing before its restart recovery.
+    let hosted = match &config.hosted {
+        None => {
+            info!("hosted storage is off");
+            None
+        }
+        Some(hosted_config) => {
+            let started = tokio::select! {
+                () = shutdown.cancelled() => None,
+                started = hosted::start(hosted_config, &config.common) => Some(started),
+            };
+            match started {
+                Some(Ok(hosted)) => Some(hosted),
+                Some(Err(err)) => {
+                    close_pool(&pool).await;
+                    return Err(err.into());
+                }
+                None => {
+                    close_pool(&pool).await;
+                    info!("stopped");
+                    return Ok(());
+                }
+            }
+        }
+    };
+
     let listener = TcpListener::bind(config.addr).await?;
     info!(addr = %listener.local_addr()?, "listening");
 
-    let app = app(
-        &registry,
-        state(pool.clone(), config.audience, config.media_key),
-        config.limits,
-    )?;
-    let server = axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown.clone().cancelled_owned())
-        .into_future();
+    let mut state = state(pool.clone(), config.audience, config.media_key);
+    if let Some(hosted) = &hosted {
+        state = with_hosted_media(state, hosted.media.clone());
+    }
+    let mut router = app(&registry, state.clone(), config.limits)?;
+    let header_read_timeout = match &hosted {
+        Some(hosted) => {
+            router = mount_storage(router, hosted.router.clone());
+            hosted.header_read_timeout
+        }
+        None => ws_storage_http::Limits::default().header_read_timeout,
+    };
+    let renewal = hosted.as_ref().map(|_| tokio::spawn(renew_leases(state)));
+
+    let server = serve(listener, router, header_read_timeout, shutdown.clone());
     let deadline = async {
         shutdown.cancelled().await;
         tokio::time::sleep(config.shutdown_timeout).await;
     };
     tokio::select! {
-        result = server => result?,
+        () = server => {}
         () = deadline => warn!(
             timeout_secs = config.shutdown_timeout.as_secs(),
             "in-flight requests did not finish in time and were dropped",
         ),
     }
 
+    if let Some(renewal) = renewal {
+        renewal.abort();
+    }
+    if let Some(hosted) = hosted {
+        let provider_pool = hosted.pool.clone();
+        // Dropping it stops the sweep.
+        drop(hosted);
+        close_pool(&provider_pool).await;
+    }
     close_pool(&pool).await;
     info!("stopped");
     Ok(())
+}
+
+/// Renews the media module's leases every
+/// [`ws_media::RENEW_INTERVAL_SECS`], the first time at once. Runs until
+/// aborted. A renewal that the abort cuts off rolls back; at worst the
+/// provider accepted its lease, which keeps the objects no longer than
+/// the lease the hub would have recorded.
+async fn renew_leases(state: AppState) {
+    let mut interval = tokio::time::interval(Duration::from_secs(ws_media::RENEW_INTERVAL_SECS));
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        interval.tick().await;
+        match ws_media::renew_leases(&state).await {
+            Ok(report) if report == ws_media::RenewReport::default() => {}
+            Ok(report) => info!(?report, "media leases renewed"),
+            Err(error) => warn!(%error, "renewing media leases failed"),
+        }
+    }
 }
 
 /// Closes the pool, waiting at most [`POOL_CLOSE_TIMEOUT`].

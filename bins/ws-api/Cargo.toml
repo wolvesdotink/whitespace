@@ -15,6 +15,7 @@ serde_json.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "time"] }
+tokio-util = { workspace = true, features = ["rt"] }
 tower = { workspace = true }
 tower-http = { workspace = true, features = ["limit", "trace"] }
 tracing.workspace = true
@@ -24,9 +25,12 @@ uuid.workspace = true
 ws-app.workspace = true
 ws-core.workspace = true
 ws-identity.workspace = true
+ws-media.workspace = true
 ws-posts.workspace = true
 ws-protocol.workspace = true
 ws-social.workspace = true
+ws-storage.workspace = true
+ws-storage-http.workspace = true
 
 [dev-dependencies]
 base64.workspace = true

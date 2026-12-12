@@ -66,6 +66,35 @@ export const operationTable = {
       }
     }
   },
+  "/media/grants": {
+    "post": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/media/manifests/{manifest_id}": {
+    "get": {
+      "signed": false,
+      "success": {
+        "200": "json"
+      }
+    },
+    "put": {
+      "signed": true,
+      "success": {
+        "200": "json",
+        "201": "json"
+      }
+    },
+    "delete": {
+      "signed": true,
+      "success": {
+        "204": "none"
+      }
+    }
+  },
   "/posts/by-account/{account}": {
     "get": {
       "signed": false,

@@ -10,13 +10,32 @@
 //! | `WS_API_BODY_LIMIT_BYTES` | 1048576 (1 MiB) | Largest request body, 1 to 1073741824. See [`Limits::body_limit`] |
 //! | `WS_API_REQUEST_TIMEOUT_SECS` | 30 | Time limit per request, 1 to 3600 |
 //! | `WS_API_SHUTDOWN_TIMEOUT_SECS` | 20 | Time in-flight requests get to finish on shutdown, 1 to 3600 |
+//!
+//! Hosted storage, see [`HostedConfig`]. The first four turn it on and
+//! have no default. With none of the eight set, hosted storage is off.
+//! With some set and one of the first four missing, the server refuses to
+//! start and names the missing ones.
+//!
+//! | Variable | Default | Meaning |
+//! |---|---|---|
+//! | `WS_STORAGE_DIR` | none | The directory of the provider's filesystem backend |
+//! | `WS_STORAGE_PROVIDER_ID` | none | The provider id, 64 lowercase hex digits |
+//! | `WS_STORAGE_BASE_URL` | none | The provider's public base URL, ending in `/hosted-storage` |
+//! | `WS_HUB_GRANT_KEY_SEED` | none | The secret seed of the hub grant key, 64 lowercase hex digits |
+//! | `WS_STORAGE_MAX_ACCOUNT_BYTES` | 10737418240 (10 GiB) | The most bytes one account may store, 1 to 2^50 |
+//! | `WS_STORAGE_MAX_UPLOADS` | 8 | The most uploads one account may run at once, 1 to 1024 |
+//! | `WS_STORAGE_SWEEP_INTERVAL_SECS` | 300 | How often the provider sweeps, 1 to 600 |
+//! | `WS_MEDIA_LEASE_DAYS` | 7 | The lease term of a manifest without an expiry time, 2 to 365 days |
 
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use ws_app::config::{CommonConfig, ConfigError, Vars};
+use ws_media::GrantKey;
 use ws_posts::HubMediaKey;
 use ws_protocol::identity::Audience;
+use ws_protocol::{ProviderId, check_base_url};
 
 /// Limits applied to every request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,6 +93,41 @@ pub struct Config {
     /// `WS_API_SHUTDOWN_TIMEOUT_SECS`: after a shutdown signal, how long
     /// in-flight requests get before the server drops them.
     pub shutdown_timeout: Duration,
+    /// Hosted storage, or `None` when it is off.
+    pub hosted: Option<HostedConfig>,
+}
+
+/// The path the hub serves its hosted provider under. The base URL must
+/// end in it.
+pub const STORAGE_PATH: &str = "/hosted-storage";
+
+/// The settings of hosted storage: the hub's own storage provider, which
+/// the server runs in the same process and serves under
+/// [`STORAGE_PATH`], and the media module's grants and leases for it.
+#[derive(Debug, Clone)]
+pub struct HostedConfig {
+    /// `WS_STORAGE_DIR`: the directory of the filesystem backend. Only one
+    /// process may use a directory at a time, so run one API process per
+    /// directory.
+    pub dir: PathBuf,
+    /// `WS_STORAGE_PROVIDER_ID`: the provider id grants and leases name.
+    pub provider_id: ProviderId,
+    /// `WS_STORAGE_BASE_URL`: the provider's public base URL, which the
+    /// hub hands to apps with each grant. It passes section 3 of
+    /// `docs/protocol/storage-http.md` and ends in [`STORAGE_PATH`].
+    pub base_url: String,
+    /// `WS_HUB_GRANT_KEY_SEED`: the seed of the hub grant key, which signs
+    /// grants and leases. Whoever knows it can make the provider store and
+    /// keep bytes, so keep it in a secret store. It must differ from the
+    /// hub media key's seed. `Debug` shows only the key id.
+    pub grant_key: GrantKey,
+    /// `WS_STORAGE_MAX_ACCOUNT_BYTES`, `WS_STORAGE_MAX_UPLOADS` and
+    /// `WS_MEDIA_LEASE_DAYS`.
+    pub limits: ws_media::Limits,
+    /// `WS_STORAGE_SWEEP_INTERVAL_SECS`: how often the provider deletes
+    /// the bytes of objects that ended. Section 10.4 asks for deletion
+    /// within an hour, so at most ten minutes.
+    pub sweep_interval: Duration,
 }
 
 impl Config {
@@ -113,8 +167,120 @@ impl Config {
                 "WS_API_SHUTDOWN_TIMEOUT_SECS",
                 Self::DEFAULT_SHUTDOWN_TIMEOUT,
             )?,
+            hosted: hosted(vars)?,
         })
     }
+}
+
+const STORAGE_DIR: &str = "WS_STORAGE_DIR";
+const PROVIDER_ID: &str = "WS_STORAGE_PROVIDER_ID";
+const BASE_URL: &str = "WS_STORAGE_BASE_URL";
+const GRANT_KEY_SEED: &str = "WS_HUB_GRANT_KEY_SEED";
+const MAX_ACCOUNT_BYTES: &str = "WS_STORAGE_MAX_ACCOUNT_BYTES";
+const MAX_UPLOADS: &str = "WS_STORAGE_MAX_UPLOADS";
+const SWEEP_INTERVAL: &str = "WS_STORAGE_SWEEP_INTERVAL_SECS";
+const LEASE_DAYS: &str = "WS_MEDIA_LEASE_DAYS";
+
+/// The settings that turn hosted storage on.
+const REQUIRED: [&str; 4] = [STORAGE_DIR, PROVIDER_ID, BASE_URL, GRANT_KEY_SEED];
+
+/// Every setting of hosted storage.
+const HOSTED: [&str; 8] = [
+    STORAGE_DIR,
+    PROVIDER_ID,
+    BASE_URL,
+    GRANT_KEY_SEED,
+    MAX_ACCOUNT_BYTES,
+    MAX_UPLOADS,
+    SWEEP_INTERVAL,
+    LEASE_DAYS,
+];
+
+/// Reads the hosted storage settings: `None` when none is set, an error
+/// naming the missing ones when some are set and one that turns it on is
+/// missing. A half-configured hub would otherwise start without the
+/// storage its operator meant to run, and apps would learn only from
+/// `hosted_storage_off` answers.
+fn hosted(vars: &Vars<'_>) -> Result<Option<HostedConfig>, ConfigError> {
+    let set: Vec<&str> = HOSTED
+        .into_iter()
+        .filter(|name| vars.get(name).is_some())
+        .collect();
+    if set.is_empty() {
+        return Ok(None);
+    }
+    let missing: Vec<&str> = REQUIRED
+        .into_iter()
+        .filter(|name| vars.get(name).is_none())
+        .collect();
+    if let Some(first) = missing.first() {
+        return Err(ConfigError {
+            var: first,
+            reason: format!(
+                "is not set, but {} {} set. Hosted storage needs all of {}, or none of {}",
+                set.join(", "),
+                if set.len() == 1 { "is" } else { "are" },
+                REQUIRED.join(", "),
+                HOSTED.join(", "),
+            ),
+        });
+    }
+    let required = |name: &'static str| vars.get(name).unwrap_or_default();
+    let provider_id = ws_identity::parse_key_id(&required(PROVIDER_ID))
+        .map(|id| ProviderId::from_bytes(*id.as_bytes()))
+        .ok_or_else(|| ConfigError {
+            var: PROVIDER_ID,
+            reason: "is not 64 lowercase hex digits".to_owned(),
+        })?;
+    let base_url = required(BASE_URL);
+    if check_base_url(base_url.as_bytes()).is_err() || !base_url.ends_with(STORAGE_PATH) {
+        return Err(ConfigError {
+            var: BASE_URL,
+            reason: format!(
+                "{base_url:?} is not a base URL by section 3 of docs/protocol/storage-http.md \
+                 that ends in {STORAGE_PATH}, such as https://hub.example{STORAGE_PATH}"
+            ),
+        });
+    }
+    let grant_seed = required(GRANT_KEY_SEED);
+    let grant_key = GrantKey::from_seed_hex(&grant_seed).ok_or_else(|| ConfigError {
+        var: GRANT_KEY_SEED,
+        reason: "is not 64 lowercase hex digits".to_owned(),
+    })?;
+    if vars.get(MEDIA_KEY_SEED).as_deref() == Some(grant_seed.as_str()) {
+        return Err(ConfigError {
+            var: GRANT_KEY_SEED,
+            reason: format!("is the same seed as {MEDIA_KEY_SEED}. Use a key of its own"),
+        });
+    }
+    let defaults = ws_media::Limits::default();
+    let limits = ws_media::Limits {
+        max_stored_bytes: vars.integer(
+            MAX_ACCOUNT_BYTES,
+            defaults.max_stored_bytes,
+            1..=1 << 50,
+        )?,
+        max_uploads: vars.integer(
+            MAX_UPLOADS,
+            defaults.max_uploads,
+            1..=ws_media::MAX_MAX_UPLOADS,
+        )?,
+        lease_term_secs: vars
+            .integer(
+                LEASE_DAYS,
+                defaults.lease_term_secs / 86_400,
+                ws_media::MIN_LEASE_TERM_SECS / 86_400..=ws_media::MAX_LEASE_TERM_SECS / 86_400,
+            )?
+            .saturating_mul(86_400),
+    };
+    Ok(Some(HostedConfig {
+        dir: PathBuf::from(required(STORAGE_DIR)),
+        provider_id,
+        base_url,
+        grant_key,
+        limits,
+        sweep_interval: Duration::from_secs(vars.integer(SWEEP_INTERVAL, 300, 1..=600)?),
+    }))
 }
 
 const AUDIENCE: &str = "WS_API_AUDIENCE";
@@ -309,6 +475,165 @@ mod tests {
                 Err(err) => assert_eq!(err.to_string(), message),
             }
         }
+    }
+
+    const DIR: &str = "/var/lib/whitespace/storage";
+    const PROVIDER: &str = "7070707070707070707070707070707070707070707070707070707070707070";
+    const HUB_URL: &str = "https://hub.example/hosted-storage";
+    /// A made-up grant key seed for these tests only.
+    const GRANT_SEED: &str = "9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a";
+
+    fn with_storage(extra: &[(&'static str, &'static str)]) -> Result<Config, ConfigError> {
+        let mut pairs = vec![
+            ("DATABASE_URL", URL),
+            (STORAGE_DIR, DIR),
+            (PROVIDER_ID, PROVIDER),
+            (BASE_URL, HUB_URL),
+            (GRANT_KEY_SEED, GRANT_SEED),
+        ];
+        pairs.extend_from_slice(extra);
+        parse(&pairs)
+    }
+
+    #[test]
+    fn hosted_storage_is_off_without_its_settings() -> Result<(), ConfigError> {
+        assert!(parse(&[("DATABASE_URL", URL)])?.hosted.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn hosted_storage_has_defaults_and_hides_its_seed() -> Result<(), ConfigError> {
+        let hosted = with_storage(&[])?
+            .hosted
+            .unwrap_or_else(|| panic!("hosted storage is off"));
+        assert_eq!(hosted.dir, PathBuf::from(DIR));
+        assert_eq!(hosted.provider_id, ProviderId::from_bytes([0x70; 32]));
+        assert_eq!(hosted.base_url, HUB_URL);
+        assert_eq!(hosted.limits.max_stored_bytes, 10 * 1024 * 1024 * 1024);
+        assert_eq!(hosted.limits.max_uploads, 8);
+        assert_eq!(hosted.limits.lease_term_secs, 7 * 86_400);
+        assert_eq!(hosted.sweep_interval, Duration::from_secs(300));
+        let expected = GrantKey::from_seed_hex(GRANT_SEED).unwrap_or_else(|| panic!("seed"));
+        assert_eq!(hosted.grant_key.key_id(), expected.key_id());
+        let debug = format!("{hosted:?}");
+        assert!(!debug.contains("9a9a9a9a"), "{debug}");
+        Ok(())
+    }
+
+    #[test]
+    fn hosted_storage_reads_every_setting_at_its_bounds() -> Result<(), ConfigError> {
+        let low = with_storage(&[
+            (MAX_ACCOUNT_BYTES, "1"),
+            (MAX_UPLOADS, "1"),
+            (SWEEP_INTERVAL, "1"),
+            (LEASE_DAYS, "2"),
+        ])?
+        .hosted
+        .unwrap_or_else(|| panic!("hosted storage is off"));
+        assert_eq!(low.limits.max_stored_bytes, 1);
+        assert_eq!(low.limits.max_uploads, 1);
+        assert_eq!(low.sweep_interval, Duration::from_secs(1));
+        assert_eq!(low.limits.lease_term_secs, 2 * 86_400);
+        let high = with_storage(&[
+            (MAX_ACCOUNT_BYTES, "1125899906842624"),
+            (MAX_UPLOADS, "1024"),
+            (SWEEP_INTERVAL, "600"),
+            (LEASE_DAYS, "365"),
+        ])?
+        .hosted
+        .unwrap_or_else(|| panic!("hosted storage is off"));
+        assert_eq!(high.limits.max_stored_bytes, 1 << 50);
+        assert_eq!(high.limits.max_uploads, 1024);
+        assert_eq!(high.sweep_interval, Duration::from_secs(600));
+        assert_eq!(high.limits.lease_term_secs, 365 * 86_400);
+        Ok(())
+    }
+
+    #[test]
+    fn hosted_storage_refuses_values_past_its_bounds() {
+        let cases = [
+            (
+                MAX_ACCOUNT_BYTES,
+                "0",
+                "is not a whole number from 1 to 1125899906842624",
+            ),
+            (
+                MAX_ACCOUNT_BYTES,
+                "1125899906842625",
+                "is not a whole number from 1 to 1125899906842624",
+            ),
+            (MAX_UPLOADS, "0", "is not a whole number from 1 to 1024"),
+            (MAX_UPLOADS, "1025", "is not a whole number from 1 to 1024"),
+            (SWEEP_INTERVAL, "0", "is not a whole number from 1 to 600"),
+            (SWEEP_INTERVAL, "601", "is not a whole number from 1 to 600"),
+            (LEASE_DAYS, "1", "is not a whole number from 2 to 365"),
+            (LEASE_DAYS, "366", "is not a whole number from 2 to 365"),
+        ];
+        for (var, value, reason) in cases {
+            let message = with_storage(&[(var, value)])
+                .err()
+                .map(|err| err.to_string());
+            assert_eq!(message, Some(format!("{var}: {value:?} {reason}")));
+        }
+    }
+
+    #[test]
+    fn half_configured_hosted_storage_refuses_to_start() {
+        let message = parse(&[
+            ("DATABASE_URL", URL),
+            (STORAGE_DIR, DIR),
+            (MAX_UPLOADS, "4"),
+        ])
+        .err()
+        .map(|err| err.to_string());
+        assert_eq!(
+            message.as_deref(),
+            Some(
+                "WS_STORAGE_PROVIDER_ID: is not set, but WS_STORAGE_DIR, WS_STORAGE_MAX_UPLOADS \
+                 are set. Hosted storage needs all of WS_STORAGE_DIR, WS_STORAGE_PROVIDER_ID, \
+                 WS_STORAGE_BASE_URL, WS_HUB_GRANT_KEY_SEED, or none of WS_STORAGE_DIR, \
+                 WS_STORAGE_PROVIDER_ID, WS_STORAGE_BASE_URL, WS_HUB_GRANT_KEY_SEED, \
+                 WS_STORAGE_MAX_ACCOUNT_BYTES, WS_STORAGE_MAX_UPLOADS, \
+                 WS_STORAGE_SWEEP_INTERVAL_SECS, WS_MEDIA_LEASE_DAYS"
+            )
+        );
+        let message = parse(&[("DATABASE_URL", URL), (LEASE_DAYS, "7")])
+            .err()
+            .map(|err| err.var);
+        assert_eq!(message, Some(STORAGE_DIR));
+    }
+
+    #[test]
+    fn hosted_storage_refuses_settings_that_break_the_protocol() {
+        let message = |var: &'static str, value: &'static str| {
+            with_storage(&[(var, value)])
+                .err()
+                .map(|err| err.to_string())
+        };
+        for url in [
+            "https://hub.example/hosted-storage/",
+            "https://hub.example/storage",
+            "ftp://hub.example/hosted-storage",
+            "hub.example/hosted-storage",
+        ] {
+            let got = message(BASE_URL, url).unwrap_or_default();
+            assert!(got.starts_with("WS_STORAGE_BASE_URL: "), "{url}: {got}");
+        }
+        assert_eq!(
+            message(PROVIDER_ID, "70").as_deref(),
+            Some("WS_STORAGE_PROVIDER_ID: is not 64 lowercase hex digits")
+        );
+        assert_eq!(
+            message(GRANT_KEY_SEED, "seed").as_deref(),
+            Some("WS_HUB_GRANT_KEY_SEED: is not 64 lowercase hex digits")
+        );
+        assert_eq!(
+            message(GRANT_KEY_SEED, SEED).as_deref(),
+            Some(
+                "WS_HUB_GRANT_KEY_SEED: is the same seed as WS_HUB_MEDIA_KEY_SEED. Use a key of \
+                 its own"
+            )
+        );
     }
 
     #[test]

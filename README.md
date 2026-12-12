@@ -199,6 +199,23 @@ Both processes read their settings from environment variables:
 | `WS_API_REQUEST_TIMEOUT_SECS` | `30` | ws-api | Time limit per request. Slower ones get 503 |
 | `WS_API_SHUTDOWN_TIMEOUT_SECS` | `20` | ws-api | Time in-flight requests get to finish on shutdown |
 
+### Hosted storage
+
+`ws-api` can run the hub's own storage provider, which keeps the images of accounts on this hub and serves uploads and downloads under `/hosted-storage` by [the storage HTTP binding](docs/protocol/storage-http.md). The media module in `crates/modules/media` issues the upload grants and keeps the manifests and their leases. With none of the variables below set, hosted storage is off: the API starts, and grants and manifest registrations get 503 `hosted_storage_off`. With some set but one of the first four missing, the API refuses to start and names what is missing, so a typo cannot turn storage off without anyone noticing.
+
+The provider runs in the API process, with its restart recovery before the API listens and its sweep every `WS_STORAGE_SWEEP_INTERVAL_SECS`. The filesystem backend admits one provider per directory, so run one API process per storage directory. The provider keeps its state in the Postgres schema `storage` on a pool of its own.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `WS_STORAGE_DIR` | none | Directory of the provider's files |
+| `WS_STORAGE_PROVIDER_ID` | none | Provider id, 64 lowercase hex digits. Grants and leases name it, so keep it stable |
+| `WS_STORAGE_BASE_URL` | none | Public base URL of the provider, `https://` and ending in `/hosted-storage`. The hub hands it to apps with each grant |
+| `WS_HUB_GRANT_KEY_SEED` | none | Secret seed of the hub grant key, which signs grants and leases, 64 lowercase hex digits. Must differ from `WS_HUB_MEDIA_KEY_SEED`. Keep it in a secret store |
+| `WS_STORAGE_MAX_ACCOUNT_BYTES` | `10737418240` (10 GiB) | Most bytes one account may store, uploads in progress included |
+| `WS_STORAGE_MAX_UPLOADS` | `8` | Most uploads one account may run at once, 1 to 1024 |
+| `WS_STORAGE_SWEEP_INTERVAL_SECS` | `300` | How often the provider deletes the bytes of objects that ended, 1 to 600 |
+| `WS_MEDIA_LEASE_DAYS` | `7` | Lease term of a manifest without an expiry time, 2 to 365. A deleted manifest's objects leave storage at most this term plus 65 minutes plus one sweep interval after the deletion. See the media module's README |
+
 An invalid value stops the process at startup with a message that names the variable. Messages and logs never show the database URL.
 
 ## Identity
