@@ -9,8 +9,10 @@
 //! active stream once it observes that the object is no longer live. The
 //! adapter observes it when the provider sets the download's end signal
 //! (see [`ws_storage::Download`]), and stops the connection's writes in
-//! the same step: the signal runs a callback that closes the connection
-//! under the lock that every write to the transport holds. A client that
+//! the same step: the signal runs a callback that first asks the
+//! connection to end the download, which every later admission of a
+//! transport call sees, and then closes the connection under the lock
+//! that every write to the transport holds. A client that
 //! stops reading keeps the server from writing, so the body is not polled
 //! and the answer does not end by itself. Only the connection's owner can
 //! then end it, by dropping the connection. So the router needs a
@@ -22,9 +24,11 @@
 //! are not yet handed to the transport, so the download must still be
 //! stoppable then. The [`TrackedIo`] that wraps the transport tells the
 //! download when the transport took them, and refuses every byte once the
-//! connection is aborted. It shares one lock with the abort, so once the
-//! provider has signalled that an object ended, no transport write of an
-//! active download of it starts; see [`ConnectionAbort`].
+//! connection is aborted. It admits each transport call under the lock it
+//! shares with the abort, and the admission reads the request of every
+//! active download, so once the provider has signalled that an object
+//! ended, no transport call of the connection is admitted while a
+//! download of that object is active; see [`ConnectionAbort`].
 //!
 //! - [`StorageHttp::serve`](crate::StorageHttp::serve), or [`serve`] and
 //!   [`serve_connection`], do that. Use them.
@@ -59,6 +63,10 @@ use tower::ServiceExt;
 
 use crate::Limits;
 
+mod admission;
+
+use admission::{Admission, Admit, DownloadCell, Stage};
+
 /// The most bytes hyper buffers for a connection, in each direction, and
 /// the largest request head, start line included, that [`serve`] reads.
 /// It holds a request head with the largest grant header, 7700 bytes,
@@ -82,10 +90,12 @@ const REFUSAL_LINGER: Duration = Duration::from_secs(5);
 /// What a connection's transport, its owner and the requests on it share.
 ///
 /// Every write, flush and shutdown of the transport runs while `gate` is
-/// held, and so does every change of the state in it. The gate is held
-/// only for those synchronous steps, never across an await. So the abort
-/// and a write of the transport happen one after the other, never at the
-/// same time, whichever threads run them.
+/// held, and so does every change of the state in it but one: the request
+/// to end a download, which the end signal's callback makes before it
+/// takes the gate, see [`admission`]. The gate is held only for those
+/// synchronous steps, never across an await. So the end of a download and
+/// a write of the transport happen one after the other, never at the same
+/// time, whichever threads run them.
 struct Link {
     gate: Mutex<Gate>,
     /// Wakes the owner of the connection when it must close.
@@ -98,76 +108,21 @@ struct Link {
     contended: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>,
 }
 
+/// What a download holds until the transport took its last byte: its slot
+/// and the sender whose drop ends its watcher. It is dropped with the gate
+/// free, since its drop may set an end signal whose callback takes the
+/// gate.
+type Tail = Box<dyn Send>;
+
 /// The state of a connection that its gate guards.
 #[derive(Default)]
 struct Gate {
-    /// Whether the connection must close. Once set, the transport takes
-    /// no more bytes.
-    aborted: bool,
-    /// Whether the transport is gone.
-    closed: bool,
+    /// Which transport calls may start, see [`admission`].
+    admission: Admission<Tail>,
     /// Since when bytes have waited for the transport: set when a write
     /// or flush finds it full, cleared when it takes bytes again. `None`
     /// while nothing waits, such as while the body waits on storage.
     blocked_since: Option<Instant>,
-    /// The downloads whose body handed over its last chunk, with what each
-    /// holds until the transport took its last byte.
-    held: Vec<Held>,
-}
-
-/// A download whose body handed over its last chunk, and what it holds
-/// until the transport took its last byte: its slot and the sender whose
-/// drop ends its watcher.
-struct Held {
-    stage: Arc<StageCell>,
-    _tail: Box<dyn Send>,
-}
-
-/// Where a download stands on its connection.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[repr(u8)]
-enum Stage {
-    /// Its bytes may still go to the transport.
-    Active,
-    /// The transport took its last byte, or the connection closed.
-    Completed,
-    /// The connection was closed for it: its object ended, or its bytes
-    /// waited too long for the transport.
-    Aborted,
-}
-
-/// The [`Stage`] of one download. It changes only while the connection's
-/// gate is held, which each method asks for, and only from
-/// [`Stage::Active`]: whichever of completion and abort comes first wins,
-/// and the other does nothing.
-struct StageCell(std::sync::atomic::AtomicU8);
-
-impl StageCell {
-    fn new() -> Self {
-        Self(std::sync::atomic::AtomicU8::new(Stage::Active as u8))
-    }
-
-    fn get(&self, _gate: &Gate) -> Stage {
-        // The gate orders every access, so the atomic needs no ordering
-        // of its own.
-        match self.0.load(std::sync::atomic::Ordering::Relaxed) {
-            0 => Stage::Active,
-            1 => Stage::Completed,
-            _ => Stage::Aborted,
-        }
-    }
-
-    /// Moves an active download to `to`. Returns whether it was active.
-    fn end(&self, _gate: &mut Gate, to: Stage) -> bool {
-        self.0
-            .compare_exchange(
-                Stage::Active as u8,
-                to as u8,
-                std::sync::atomic::Ordering::Relaxed,
-                std::sync::atomic::Ordering::Relaxed,
-            )
-            .is_ok()
-    }
 }
 
 impl Gate {
@@ -195,17 +150,6 @@ impl Gate {
             Poll::Ready(Ok(n)) if *n > 0 => self.moving(),
             Poll::Ready(_) => false,
         }
-    }
-
-    /// Completes every held download, the transport having taken their
-    /// last bytes or closed, and returns what they held, to be dropped
-    /// once the gate is free.
-    fn sent(&mut self) -> Vec<Held> {
-        let held = std::mem::take(&mut self.held);
-        for download in &held {
-            download.stage.end(self, Stage::Completed);
-        }
-        held
     }
 }
 
@@ -242,32 +186,52 @@ impl Link {
         }
     }
 
-    /// Marks the connection aborted, with its gate held.
-    fn abort(&self, mut gate: MutexGuard<'_, Gate>) {
-        gate.aborted = true;
-        drop(gate);
-        self.notify.notify_one();
+    /// Wakes the owner of the connection, if the connection was just
+    /// aborted. Call it with the gate free.
+    fn woken(&self, aborted: bool) {
+        if aborted {
+            self.notify.notify_one();
+        }
     }
 
-    /// Notes that the transport is gone: every download on it completed.
+    /// Asks whether a transport call may start, with the gate held. On a
+    /// refusal it frees the gate, wakes the owner if the refusal aborted
+    /// the connection, and drops what the ended downloads held.
+    fn admitted<'a>(
+        &'a self,
+        mut gate: MutexGuard<'a, Gate>,
+    ) -> Result<MutexGuard<'a, Gate>, std::io::Error> {
+        match gate.admission.admit() {
+            (Admit::Granted, _) => Ok(gate),
+            (admit, tails) => {
+                drop(gate);
+                self.woken(admit == Admit::Aborted);
+                drop(tails);
+                Err(refused())
+            }
+        }
+    }
+
+    /// Notes that the transport is gone: every download whose body ended
+    /// completed.
     fn close(&self) {
-        let sent = {
-            let mut gate = self.lock();
-            gate.closed = true;
-            gate.sent()
-        };
+        let sent = self.lock().admission.closed();
         drop(sent);
     }
 
-    /// Closes the connection for a download, if the download is still
-    /// active. Returns whether it was.
-    fn abort_download(&self, stage: &StageCell) -> bool {
-        let mut gate = self.lock();
-        if !stage.end(&mut gate, Stage::Aborted) {
-            return false;
-        }
-        self.abort(gate);
-        true
+    /// The end signal's callback: ends the download, and closes the
+    /// connection for it if it is still active. Returns whether the
+    /// connection was closed for this signal.
+    ///
+    /// The request comes first, before the callback waits for anything,
+    /// so that from then on every admission refuses; then the callback
+    /// waits for the gate, which an admitted call holds until it returned.
+    fn end_download(&self, cell: &Arc<DownloadCell>) -> bool {
+        cell.request_end();
+        let (settled, tail) = self.lock().admission.settle(cell);
+        self.woken(settled.aborted);
+        drop(tail);
+        settled.ended
     }
 
     /// Closes the connection for a download once bytes have waited `limit`
@@ -280,7 +244,7 @@ impl Link {
     /// blocked interval with the gate held, the same gate under which the
     /// transport notes its progress, so a deadline that progress made
     /// obsolete never closes the connection.
-    async fn abort_when_stalled(&self, stage: &StageCell, limit: Duration) {
+    async fn abort_when_stalled(&self, cell: &Arc<DownloadCell>, limit: Duration) {
         let mut progress = self.progress.subscribe();
         loop {
             // Marks the current state seen before reading it, so a change
@@ -288,13 +252,15 @@ impl Link {
             progress.borrow_and_update();
             let deadline = {
                 let mut gate = self.lock();
-                if stage.get(&gate) != Stage::Active {
+                if cell.stage() != Stage::Active {
                     return;
                 }
                 match gate.blocked_since {
                     Some(since) if Instant::now() >= since + limit => {
-                        stage.end(&mut gate, Stage::Aborted);
-                        self.abort(gate);
+                        let (aborted, tail) = gate.admission.stalled(cell);
+                        drop(gate);
+                        self.woken(aborted);
+                        drop(tail);
                         return;
                     }
                     since => since.map(|since| since + limit),
@@ -322,44 +288,55 @@ impl Link {
 /// # Invariant
 ///
 /// Once the provider has signalled that the object of an active download
-/// on this connection ended, no transport write starts. "Signalled" means
-/// that the download's end signal was set (see [`ws_storage::Download`]):
+/// on this connection ended, no transport call of the connection is
+/// admitted. "Signalled" means that the download's end signal was set
+/// (see [`ws_storage::Download`]), and the provider says when it does
+/// that. A transport call is a write, a vectored write, a flush or a
+/// shutdown, the calls that can hand bytes to the transport.
 ///
-/// - for a local delisting, a delisting of a delist page, a deletion
-///   decision of the sweep, and the deletion of an expired object by an
-///   upload or a lease of this process, inside the provider's step, right
-///   after the step is durable;
-/// - for an expiry, when the download's watch sees its retain until pass
-///   by the system clock, within one watch tick;
-/// - for a delisting by another process that shares the state store,
-///   when the download's periodic recheck of the state store finds it;
-/// - and when the check before a chunk finds the object no longer served.
+/// The argument, which the state machine in `serve/admission.rs` holds in
+/// one place:
 ///
-/// The signal runs a callback, inside the setter, that takes the lock
-/// shared with the [`TrackedIo`] of the pair, moves the download from
-/// active to aborted and marks the connection aborted, all under that
-/// lock, and only if the download is still active. The [`TrackedIo`]
-/// holds the same lock for the length of each write, flush and shutdown
-/// call it passes to the transport, and refuses them once the connection
-/// is aborted. So from the instant the signal is set, either one such
-/// call is in progress and the setter waits until it returned, or no
-/// further byte of the connection reaches the transport. Bytes whose
-/// transport call had started before can still go out. The lock is never
-/// held across an await.
+/// 1. The signal runs a callback inside the setter. The callback first
+///    stores a request to end the download, a sequentially consistent
+///    store into the download's cell. It waits for nothing before that.
+/// 2. The [`TrackedIo`] admits each transport call under the connection's
+///    lock, and holds the lock until the call returned. To admit, it loads
+///    the request of every active download, sequentially consistently. If
+///    one is set, it refuses, marks that download ended for its signal and
+///    aborts the connection.
+/// 3. The callback then takes the lock, so it waits until a call admitted
+///    before the request returned, and moves the download from active to
+///    ended, if it is still active, and aborts the connection.
+///
+/// The store of 1 and the loads of 2 fall into one total order. An
+/// admission whose load comes after the store refuses. One whose load
+/// comes before it was admitted before the signal, and the setter returns
+/// only after its call returned. The provider reports the signal as set,
+/// through [`ws_storage::Download::has_ended`] or its `ended` future,
+/// only after the callback returned, so no one can see the signal set and
+/// then see a call admitted. Bytes whose transport call was admitted
+/// before can still go out. The lock is never held across an await.
 ///
 /// A download is active from the moment the router starts to watch it
 /// until the transport took the last byte of its answer, or the
-/// connection closed. A completed download aborts nothing: its signal
-/// leaves the connection and the requests after it alone. The same holds
-/// for [`abort`](Self::abort): after it returns, no byte reaches the
-/// transport.
+/// connection closed after its body ended. A completed download is no
+/// longer among the active ones, so admission never reads its request,
+/// and its signal leaves the connection and the requests after it alone.
+/// The same holds for [`abort`](Self::abort): after it returns, no byte
+/// reaches the transport.
+///
+/// The lock of a download's end signal is taken before the connection's
+/// lock, in the callback, and never the other way round: nothing that
+/// holds the connection's lock calls into the provider, and what a
+/// download holds is dropped only once the connection's lock is free.
 #[derive(Clone)]
 pub struct ConnectionAbort(Arc<Link>);
 
 impl std::fmt::Debug for ConnectionAbort {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ConnectionAbort")
-            .field("aborted", &self.0.lock().aborted)
+            .field("aborted", &self.0.lock().admission.is_aborted())
             .finish_non_exhaustive()
     }
 }
@@ -384,8 +361,8 @@ impl ConnectionAbort {
     /// shutdown from then on. Bytes handed to the transport before can
     /// still arrive.
     pub fn abort(&self) {
-        let gate = self.0.lock();
-        self.0.abort(gate);
+        let aborted = self.0.lock().admission.abort();
+        self.0.woken(aborted);
     }
 
     /// Watches a download on this connection until the transport took
@@ -394,9 +371,11 @@ impl ConnectionAbort {
     ///
     /// `register` receives a callback and must register it on the
     /// download's end signal, which runs it synchronously when the signal
-    /// is set, or at once if it is set already. The callback closes the
-    /// connection, if the download is still active, and then runs
-    /// `on_ended`; it takes the connection's lock only for that step.
+    /// is set, or at once if it is set already. The callback first asks
+    /// the connection to end the download, which every later admission of
+    /// a transport call sees, then takes the connection's lock to close
+    /// the connection, if the download is still active, and then runs
+    /// `on_ended` if the connection was closed for this signal.
     /// `ended` drives the download's own checks and ends only after the
     /// signal was set; a task of its own polls it while the download is
     /// active, and closes the connection when bytes have waited
@@ -420,9 +399,9 @@ impl ConnectionAbort {
         on_ended: impl FnOnce() + Send + 'static,
     ) -> DownloadTicket {
         let (done, sent) = tokio::sync::oneshot::channel::<()>();
-        let stage = Arc::new(StageCell::new());
+        let cell = self.0.lock().admission.watch();
         let link = Arc::clone(&self.0);
-        let watched = Arc::clone(&stage);
+        let watched = Arc::clone(&cell);
         tokio::spawn(async move {
             tokio::select! {
                 biased;
@@ -433,15 +412,15 @@ impl ConnectionAbort {
             }
         });
         let link = Arc::clone(&self.0);
-        let signalled = Arc::clone(&stage);
+        let signalled = Arc::clone(&cell);
         register(Box::new(move || {
-            if link.abort_download(&signalled) {
+            if link.end_download(&signalled) {
                 on_ended();
             }
         }));
         DownloadTicket {
             link: Arc::clone(&self.0),
-            stage,
+            cell,
             tail: Some(Box::new((done, hold))),
         }
     }
@@ -451,16 +430,16 @@ impl ConnectionAbort {
 /// [`ConnectionAbort::watch_download`].
 pub(crate) struct DownloadTicket {
     link: Arc<Link>,
-    stage: Arc<StageCell>,
-    tail: Option<Box<dyn Send>>,
+    cell: Arc<DownloadCell>,
+    tail: Option<Tail>,
 }
 
 #[cfg(test)]
 impl DownloadTicket {
-    /// Closes the connection, if the download is still active. Returns
-    /// whether it was active.
+    /// Ends the download as its end signal would. Returns whether that
+    /// closed the connection.
     fn abort(&self) -> bool {
-        self.link.abort_download(&self.stage)
+        self.link.end_download(&self.cell)
     }
 }
 
@@ -469,17 +448,8 @@ impl Drop for DownloadTicket {
         let Some(tail) = self.tail.take() else {
             return;
         };
-        let mut gate = self.link.lock();
-        if gate.closed {
-            self.stage.end(&mut gate, Stage::Completed);
-            drop(gate);
-            drop(tail);
-        } else {
-            gate.held.push(Held {
-                stage: Arc::clone(&self.stage),
-                _tail: tail,
-            });
-        }
+        let tail = self.link.lock().admission.ticket_dropped(&self.cell, tail);
+        drop(tail);
     }
 }
 
@@ -497,7 +467,7 @@ impl ConnectionAborted {
     /// Waits until the connection must close. An abort that came before
     /// the wait counts.
     pub async fn wait(self) {
-        if self.0.lock().aborted {
+        if self.0.lock().admission.is_aborted() {
             return;
         }
         // An abort between the check and here leaves a permit, so the
@@ -509,8 +479,10 @@ impl ConnectionAborted {
 /// The transport of a connection, wrapped by [`ConnectionAbort::new`].
 ///
 /// It passes each write, flush and shutdown to the transport while it
-/// holds the lock it shares with the [`ConnectionAbort`], and refuses
-/// every read, write, flush and shutdown once the connection is aborted.
+/// holds the lock it shares with the [`ConnectionAbort`], and only after
+/// it admitted the call under that lock, see the invariant there. It
+/// refuses every read, write, flush and shutdown once the connection is
+/// aborted.
 /// When the server flushes it with nothing left in its own buffer, the
 /// transport has taken every byte the server had, and it lets go of what
 /// answers held until then. When it is dropped, it lets go of everything.
@@ -549,7 +521,7 @@ impl<I: AsyncRead + Unpin> AsyncRead for TrackedIo<I> {
         let this = self.get_mut();
         // A read hands no byte to the transport, so it runs without the
         // gate.
-        if this.link.lock().aborted {
+        if this.link.lock().admission.is_aborted() {
             return Poll::Ready(Err(refused()));
         }
         Pin::new(&mut this.io).poll_read(cx, buf)
@@ -563,10 +535,10 @@ impl<I: AsyncWrite + Unpin> AsyncWrite for TrackedIo<I> {
         buf: &[u8],
     ) -> Poll<std::io::Result<usize>> {
         let this = self.get_mut();
-        let mut gate = this.link.lock();
-        if gate.aborted {
-            return Poll::Ready(Err(refused()));
-        }
+        let mut gate = match this.link.admitted(this.link.lock()) {
+            Ok(gate) => gate,
+            Err(error) => return Poll::Ready(Err(error)),
+        };
         let written = Pin::new(&mut this.io).poll_write(cx, buf);
         let changed = gate.wrote(&written);
         drop(gate);
@@ -580,10 +552,10 @@ impl<I: AsyncWrite + Unpin> AsyncWrite for TrackedIo<I> {
         bufs: &[std::io::IoSlice<'_>],
     ) -> Poll<std::io::Result<usize>> {
         let this = self.get_mut();
-        let mut gate = this.link.lock();
-        if gate.aborted {
-            return Poll::Ready(Err(refused()));
-        }
+        let mut gate = match this.link.admitted(this.link.lock()) {
+            Ok(gate) => gate,
+            Err(error) => return Poll::Ready(Err(error)),
+        };
         let written = Pin::new(&mut this.io).poll_write_vectored(cx, bufs);
         let changed = gate.wrote(&written);
         drop(gate);
@@ -600,13 +572,13 @@ impl<I: AsyncWrite + Unpin> AsyncWrite for TrackedIo<I> {
     /// byte of the answers so far.
     fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
         let this = self.get_mut();
-        let mut gate = this.link.lock();
-        if gate.aborted {
-            return Poll::Ready(Err(refused()));
-        }
+        let mut gate = match this.link.admitted(this.link.lock()) {
+            Ok(gate) => gate,
+            Err(error) => return Poll::Ready(Err(error)),
+        };
         let flushed = Pin::new(&mut this.io).poll_flush(cx);
         let (changed, sent) = match flushed {
-            Poll::Ready(Ok(())) => (gate.moving(), gate.sent()),
+            Poll::Ready(Ok(())) => (gate.moving(), gate.admission.flushed()),
             Poll::Pending => (gate.blocked(), Vec::new()),
             Poll::Ready(Err(_)) => (false, Vec::new()),
         };
@@ -621,10 +593,10 @@ impl<I: AsyncWrite + Unpin> AsyncWrite for TrackedIo<I> {
     /// buffers, so it is refused after an abort as well.
     fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
         let this = self.get_mut();
-        let gate = this.link.lock();
-        if gate.aborted {
-            return Poll::Ready(Err(refused()));
-        }
+        let gate = match this.link.admitted(this.link.lock()) {
+            Ok(gate) => gate,
+            Err(error) => return Poll::Ready(Err(error)),
+        };
         let shut = Pin::new(&mut this.io).poll_shutdown(cx);
         drop(gate);
         shut
@@ -898,21 +870,23 @@ mod tests {
         let (_peer, io) = tokio::io::duplex(1024);
         let (abort, _aborted, mut io) = ConnectionAbort::new(io);
         let (download, _released) = ticket(&abort);
-        let stage = Arc::clone(&download.stage);
+        let cell = Arc::clone(&download.cell);
         drop(download);
         io.flush().await.unwrap();
-        assert!(!abort.0.abort_download(&stage));
-        assert!(!abort.0.lock().aborted);
+        assert!(!abort.0.end_download(&cell));
+        assert!(!abort.0.lock().admission.is_aborted());
         io.write_all(b"next").await.unwrap();
 
         let (download, _released) = ticket(&abort);
         assert!(download.abort());
-        assert!(!download.abort());
-        let stage = Arc::clone(&download.stage);
+        let cell = Arc::clone(&download.cell);
+        // A stall after the end changes nothing.
+        let (aborted, tail) = abort.0.lock().admission.stalled(&cell);
+        assert!(!aborted && tail.is_none());
         drop(download);
         assert!(io.flush().await.is_err());
         drop(io);
-        assert_eq!(stage.get(&abort.0.lock()), Stage::Aborted);
+        assert_eq!(cell.stage(), Stage::EndedBySignal);
     }
 
     /// Sets the object's end signal when it is dropped: its object ends
@@ -1216,6 +1190,161 @@ mod tests {
         idle.shutdown_background();
     }
 
+    /// A transport whose first write tells the test that it started,
+    /// blocks its thread until the test lets it go on, and then takes only
+    /// two bytes. It records every byte it takes, and counts flushes.
+    struct PartialWrite {
+        taken: Arc<Mutex<Vec<u8>>>,
+        flushes: Arc<std::sync::atomic::AtomicUsize>,
+        started: std::sync::mpsc::Sender<()>,
+        go: std::sync::mpsc::Receiver<()>,
+        pause: bool,
+    }
+
+    impl AsyncWrite for PartialWrite {
+        fn poll_write(
+            mut self: Pin<&mut Self>,
+            _cx: &mut Context<'_>,
+            buf: &[u8],
+        ) -> Poll<std::io::Result<usize>> {
+            let mut len = buf.len();
+            if std::mem::take(&mut self.pause) {
+                self.started.send(()).unwrap();
+                // An error means the test gave up; the write ends then.
+                let _ = self.go.recv();
+                len = len.min(2);
+            }
+            self.taken.lock().unwrap().extend_from_slice(&buf[..len]);
+            Poll::Ready(Ok(len))
+        }
+
+        fn poll_flush(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+            self.flushes
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Poll::Ready(Ok(()))
+        }
+
+        fn poll_shutdown(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    /// The schedule of S28: a write is inside the transport with the gate
+    /// held, the end signal is set on another thread and its setter
+    /// blocks on the gate, the write returns having taken part of its
+    /// bytes, and the server tries again, with a flush first if
+    /// `flush_between`, while the setter still waits. The setter is held
+    /// in the hook that runs when it finds the gate taken, so the server's
+    /// next call takes the gate before it. That call must be refused, and
+    /// no byte of it may reach the transport.
+    async fn the_call_after_a_partial_write_is_refused_while_the_setter_waits(flush_between: bool) {
+        let taken = Arc::new(Mutex::new(Vec::new()));
+        let flushes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (started, write_started) = std::sync::mpsc::channel();
+        let (go, wait) = std::sync::mpsc::channel();
+        let transport = PartialWrite {
+            taken: Arc::clone(&taken),
+            flushes: Arc::clone(&flushes),
+            started,
+            go: wait,
+            pause: true,
+        };
+        let (abort, _aborted, mut io) = ConnectionAbort::new(transport);
+        let (events, event) = std::sync::mpsc::channel::<&str>();
+        let (setter_go, setter_wait) = std::sync::mpsc::channel::<()>();
+        let contended = std::sync::Mutex::new((events.clone(), setter_wait));
+        assert!(
+            abort
+                .0
+                .contended
+                .set(Box::new(move || {
+                    let hold = contended.lock().unwrap();
+                    let _ = hold.0.send("contended");
+                    // Holds the setter until the test lets it take the
+                    // gate.
+                    let _ = hold.1.recv();
+                }))
+                .is_ok()
+        );
+        let signal = Signal::default();
+        let idle = never_driven();
+        let resets = Resets::default();
+        let ticket = watched_with_idle_watcher(&abort, &signal, &idle, &resets);
+        let (first_returned, first) = tokio::sync::oneshot::channel();
+        let (next, try_next) = tokio::sync::oneshot::channel::<()>();
+        let writing = tokio::spawn(async move {
+            first_returned
+                .send(io.write(b"first").await.map_err(|e| e.kind()))
+                .unwrap();
+            try_next.await.unwrap();
+            let flushed = if flush_between {
+                Some(io.flush().await.map_err(|e| e.kind()))
+            } else {
+                None
+            };
+            let second = io.write(b"rst").await.map_err(|e| e.kind());
+            (flushed, second, io)
+        });
+        // The blocking waits run off the runtime's threads.
+        let (setting, event) = tokio::task::spawn_blocking(move || {
+            write_started.recv().unwrap();
+            let setting = std::thread::spawn(move || {
+                signal.set();
+                let _ = events.send("returned");
+            });
+            assert_eq!(
+                event.recv().unwrap(),
+                "contended",
+                "the setter returned while a write was inside the transport"
+            );
+            // The setter has made its request and waits for the gate. The
+            // write goes on and takes two bytes.
+            go.send(()).unwrap();
+            (setting, event)
+        })
+        .await
+        .unwrap();
+        assert_eq!(first.await.unwrap(), Ok(2));
+        // The server tries again while the setter still waits.
+        next.send(()).unwrap();
+        let (flushed, second, io) = writing.await.unwrap();
+        if flush_between {
+            assert_eq!(flushed, Some(Err(std::io::ErrorKind::ConnectionAborted)));
+        }
+        assert_eq!(second, Err(std::io::ErrorKind::ConnectionAborted));
+        assert_eq!(*taken.lock().unwrap(), b"fi");
+        assert_eq!(flushes.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert_eq!(
+            event.try_recv(),
+            Err(std::sync::mpsc::TryRecvError::Empty),
+            "the setter returned before the test let it take the gate"
+        );
+        // The setter takes the gate now, and returns.
+        setter_go.send(()).unwrap();
+        tokio::task::spawn_blocking(move || {
+            setting.join().unwrap();
+            assert_eq!(event.recv().unwrap(), "returned");
+        })
+        .await
+        .unwrap();
+        assert_eq!(resets.get(), 1);
+        assert_eq!(ticket.cell.stage(), Stage::EndedBySignal);
+        assert!(abort.0.lock().admission.is_aborted());
+        drop(io);
+        drop(ticket);
+        idle.shutdown_background();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_write_after_a_partial_write_is_refused_while_the_setter_waits() {
+        the_call_after_a_partial_write_is_refused_while_the_setter_waits(false).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_flush_after_a_partial_write_is_refused_while_the_setter_waits() {
+        the_call_after_a_partial_write_is_refused_while_the_setter_waits(true).await;
+    }
+
     /// The end signal is set between two writes, with the watcher on a
     /// runtime that never runs: the next write is refused.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1231,7 +1360,7 @@ mod tests {
         let error = io.write(b"second").await.unwrap_err();
         assert_eq!(error.kind(), std::io::ErrorKind::ConnectionAborted);
         assert_eq!(resets.get(), 1);
-        assert_eq!(ticket.stage.get(&abort.0.lock()), Stage::Aborted);
+        assert_eq!(ticket.cell.stage(), Stage::EndedBySignal);
         aborted.wait().await;
         drop(io);
         let mut got = Vec::new();
@@ -1253,8 +1382,8 @@ mod tests {
         let idle = never_driven();
         let resets = Resets::default();
         let ticket = watched_with_idle_watcher(&abort, &signal, &idle, &resets);
-        assert!(abort.0.lock().aborted);
-        assert_eq!(ticket.stage.get(&abort.0.lock()), Stage::Aborted);
+        assert!(abort.0.lock().admission.is_aborted());
+        assert_eq!(ticket.cell.stage(), Stage::EndedBySignal);
         assert_eq!(resets.get(), 1);
         let error = io.write(b"x").await.unwrap_err();
         assert_eq!(error.kind(), std::io::ErrorKind::ConnectionAborted);
@@ -1273,12 +1402,12 @@ mod tests {
         let idle = never_driven();
         let resets = Resets::default();
         let ticket = watched_with_idle_watcher(&abort, &signal, &idle, &resets);
-        let stage = Arc::clone(&ticket.stage);
+        let cell = Arc::clone(&ticket.cell);
         drop(ticket);
         io.flush().await.unwrap();
         signal.set();
-        assert_eq!(stage.get(&abort.0.lock()), Stage::Completed);
-        assert!(!abort.0.lock().aborted);
+        assert_eq!(cell.stage(), Stage::Completed);
+        assert!(!abort.0.lock().admission.is_aborted());
         assert_eq!(resets.get(), 0);
         io.write_all(b"next").await.unwrap();
         idle.shutdown_background();
@@ -1339,8 +1468,8 @@ mod tests {
             let valve = Valve::default();
             let (abort, _aborted, mut io) = ConnectionAbort::new(valve.clone());
             assert!(write_once(&mut io).is_pending());
-            let stage = StageCell::new();
-            let mut stalled = Box::pin(abort.0.abort_when_stalled(&stage, LIMIT));
+            let cell = abort.0.lock().admission.watch();
+            let mut stalled = Box::pin(abort.0.abort_when_stalled(&cell, LIMIT));
             assert!(poll_once(&mut stalled).await.is_pending());
             tokio::time::advance(LIMIT - Duration::from_millis(1)).await;
             valve.set(true);
@@ -1353,10 +1482,10 @@ mod tests {
                 poll_once(&mut stalled).await.is_pending(),
                 "an obsolete deadline closed the connection"
             );
-            assert!(!abort.0.lock().aborted);
+            assert!(!abort.0.lock().admission.is_aborted());
             tokio::time::advance(LIMIT * 3).await;
             assert!(poll_once(&mut stalled).await.is_pending());
-            assert!(!abort.0.lock().aborted);
+            assert!(!abort.0.lock().admission.is_aborted());
         }
     }
 
@@ -1367,8 +1496,8 @@ mod tests {
         let valve = Valve::default();
         let (abort, aborted, mut io) = ConnectionAbort::new(valve.clone());
         assert!(write_once(&mut io).is_pending());
-        let stage = StageCell::new();
-        let mut stalled = Box::pin(abort.0.abort_when_stalled(&stage, LIMIT));
+        let cell = abort.0.lock().admission.watch();
+        let mut stalled = Box::pin(abort.0.abort_when_stalled(&cell, LIMIT));
         assert!(poll_once(&mut stalled).await.is_pending());
         tokio::time::advance(LIMIT - Duration::from_millis(1)).await;
         assert!(write_once(&mut io).is_pending());
