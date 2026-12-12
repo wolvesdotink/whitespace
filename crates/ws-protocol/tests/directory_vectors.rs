@@ -19,7 +19,7 @@ use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
 use support::directory::*;
-use support::{DAY, EnvelopeSpec, NOW, hex, unhex};
+use support::{DAY, EnvelopeSpec, NOW, hex, unhex, vector_text, write_vector_file};
 use ws_protocol::{
     AccountId, Error, Extension, KeyId, ProviderId, StructureType, UnixTime,
     directory::{
@@ -256,8 +256,24 @@ const ANSWER_KEYS: [&str; 7] = [
     "hub-directory",
 ];
 
-fn answers_outcome(keyring: &HubKeyring, standings: &[Vec<u8>], now: u64) -> Value {
-    let mut state = DirectoryState::new(keyring.clone(), base_pins());
+fn answers_outcome(
+    keyring: &HubKeyring,
+    extra_pins: &[(&str, &str)],
+    evidence: &[Vec<u8>],
+    standings: &[Vec<u8>],
+    now: u64,
+) -> Value {
+    let mut pins = base_pins();
+    for (account, key) in extra_pins {
+        pins.insert(account_named(account), dkey(key).verifying_key())
+            .unwrap();
+    }
+    let mut state = DirectoryState::new(keyring.clone(), pins);
+    for e in evidence {
+        state
+            .restore_revocation(e, t(now))
+            .expect("evidence restores");
+    }
     let answers = state
         .resolve(standings.iter().map(Vec::as_slice), t(now))
         .unwrap();
@@ -678,6 +694,16 @@ fn standing_cases() -> Vec<Case> {
         "root",
     );
     let sign_out_other = envelope(SO, sign_out_payload(ACCOUNT, R - 10), "other-device");
+    let cert_device_for_other = envelope(
+        DC,
+        device_cert_payload(OTHER_ACCOUNT, "device", CERTIFIED_AT),
+        "other-root",
+    );
+    let rev_device_for_other = envelope(
+        DR,
+        revocation_payload(OTHER_ACCOUNT, "device", R - 10),
+        "other-root",
+    );
     let sign_out_future = envelope(SO, sign_out_payload(ACCOUNT, NOW + 301), "device");
     let cert_after_recorded =
         |issued: u64| envelope(DC, device_cert_payload(ACCOUNT, "device", issued), "root");
@@ -765,6 +791,11 @@ fn standing_cases() -> Vec<Case> {
         case("certificate-other-account-and-bad-revocation", "The certificate names another account, and the revocation names another device. The certificate is checked first.", ks(sp(ANSWERED, CERTIFIED_AT, &cert_other_account, Some((R, &rev_other_device)))), Some(WrongAccount)),
         case("truncated-envelope", "The envelope without its last byte.", ks(active.clone())[..ks(active.clone()).len() - 1].to_vec(), Some(Malformed)),
         case("oversized-envelope", "An envelope padded with zero bytes to 540673 bytes.", ks(active.clone()), Some(OverLimit)).pad(540_673),
+        case("revoked-later-r", "The device key revoked with an R 100 seconds after R.", ks(sp(ANSWERED, CERTIFIED_AT, &cert, Some((R + 100, &rev)))), None),
+        case("revoked-earlier-r-bad-signature", "The device key revoked with an R 100 seconds before R, and the last byte of the hub signature changed.", flip_last(ks(sp(ANSWERED, CERTIFIED_AT, &cert, Some((R - 100, &rev_signed(R - 110)))))), Some(BadSignature)),
+        case("other-account-claims-device", "The other account's root certifies the account's device key for the other account. The other account is not pinned here.", ks(standing_payload(OTHER_ACCOUNT, ANSWERED, CERTIFIED_AT, &cert_device_for_other, None)), Some(WrongSigner)),
+        case("other-account-revokes-device-bad-signature", "The other account's root certifies the account's device key for the other account and revokes it there, and the last byte of the hub signature changed.", flip_last(ks(standing_payload(OTHER_ACCOUNT, ANSWERED, CERTIFIED_AT, &cert_device_for_other, Some((R, &rev_device_for_other))))), Some(BadSignature)),
+        case("hub-media-as-device", "The account's root certifies the hub media key as a device key of the account.", ks(sp(ANSWERED, CERTIFIED_AT, &envelope(DC, device_cert_payload(ACCOUNT, "hub-media", CERTIFIED_AT), "root"), None)), None),
     ]
 }
 
@@ -1337,14 +1368,30 @@ fn provider_cases() -> Vec<Case> {
 struct AnswersCase {
     name: &'static str,
     description: &'static str,
+    pins: Vec<(&'static str, &'static str)>,
+    evidence: Vec<&'static str>,
     standings: Vec<&'static str>,
     now: u64,
+}
+
+impl AnswersCase {
+    fn pin(mut self, account: &'static str, key: &'static str) -> Self {
+        self.pins.push((account, key));
+        self
+    }
+
+    fn evidence(mut self, names: Vec<&'static str>) -> Self {
+        self.evidence = names;
+        self
+    }
 }
 
 fn answers_cases() -> Vec<AnswersCase> {
     let a = |name, description, standings: Vec<&'static str>, now| AnswersCase {
         name,
         description,
+        pins: Vec::new(),
+        evidence: Vec::new(),
         standings,
         now,
     };
@@ -1390,6 +1437,40 @@ fn answers_cases() -> Vec<AnswersCase> {
             "At the media key's valid until plus the skew: the media key is left out, and so is the stale device answer.",
             vec!["active"],
             CERT_UNTIL + 300,
+        ),
+        a(
+            "two-accounts-claim-key",
+            "With the other account pinned, fresh answers attribute the device key to both accounts: the key is left out, and a post it signed fails at the signer lookup with wrong_signer.",
+            vec!["active", "other-account-claims-device"],
+            NOW,
+        )
+        .pin("other-account", "other-root"),
+        a(
+            "evidence-of-other-account",
+            "Restored evidence that the other account's root revoked the device key for the other account, with a broken hub signature, leaves the key active for the account.",
+            vec!["active"],
+            NOW,
+        )
+        .pin("other-account", "other-root")
+        .evidence(vec!["other-account-revokes-device-bad-signature"]),
+        a(
+            "earliest-r-wins",
+            "Two fresh revocation answers with different R: the earlier R.",
+            vec!["revoked-later-r", "revoked"],
+            NOW,
+        ),
+        a(
+            "restored-bad-signature-keeps-r",
+            "Restored evidence: the revocation answer with R, and one with an earlier R and a broken hub signature. With a fresh answer with a later R, the earliest R that passes section 11.3 counts.",
+            vec!["revoked-later-r"],
+            NOW,
+        )
+        .evidence(vec!["revoked", "revoked-earlier-r-bad-signature"]),
+        a(
+            "hub-key-as-device",
+            "The account's root certifies the hub media key as a device key: the device answer is left out, and the media key still verifies publication records.",
+            vec!["hub-media-as-device"],
+            NOW,
         ),
     ]
 }
@@ -1508,17 +1589,25 @@ fn generate() -> String {
 
     let mut answers_json = Vec::new();
     for a in answers_cases() {
-        let inputs: Vec<Vec<u8>> = a
-            .standings
+        let named = |names: &[&str]| -> Vec<Vec<u8>> {
+            names
+                .iter()
+                .map(|n| standings.iter().find(|c| c.name == *n).unwrap().bytes())
+                .collect()
+        };
+        let pins: Vec<Value> = a
+            .pins
             .iter()
-            .map(|n| standings.iter().find(|c| c.name == *n).unwrap().bytes())
+            .map(|(account, key)| json!({ "account": account, "key": key }))
             .collect();
         answers_json.push(json!({
             "name": a.name,
             "description": a.description,
+            "pins": pins,
+            "evidence": a.evidence,
             "standings": a.standings,
             "now": a.now,
-            "expected": answers_outcome(&keyring, &inputs, a.now),
+            "expected": answers_outcome(&keyring, &a.pins, &named(&a.evidence), &named(&a.standings), a.now),
         }));
     }
 
@@ -1567,7 +1656,7 @@ fn generate() -> String {
 fn committed_vectors_match_the_generator() {
     let generated = generate();
     if std::env::var_os("WS_PROTOCOL_WRITE_VECTORS").is_some() {
-        std::fs::write(VECTOR_FILE, &generated).unwrap();
+        write_vector_file(VECTOR_FILE, &generated);
         return;
     }
     let committed = std::fs::read_to_string(VECTOR_FILE)
@@ -1590,7 +1679,7 @@ fn case_bytes(case: &Value) -> Vec<u8> {
 /// the JSON alone.
 #[test]
 fn committed_vectors_pass() {
-    let text = std::fs::read_to_string(VECTOR_FILE).unwrap();
+    let text = vector_text(VECTOR_FILE, generate);
     let file: Value = serde_json::from_str(&text).unwrap();
     for (name, k) in file["keys"].as_object().unwrap() {
         let signing = dkey(name);
@@ -1698,14 +1787,28 @@ fn committed_vectors_pass() {
     }
 
     for a in file["directory_answers"].as_array().unwrap() {
-        let inputs: Vec<Vec<u8>> = a["standings"]
+        let named = |member: &str| -> Vec<Vec<u8>> {
+            a[member]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|n| case_bytes(standings.iter().find(|c| c["name"] == *n).unwrap()))
+                .collect()
+        };
+        let pins: Vec<(&str, &str)> = a["pins"]
             .as_array()
             .unwrap()
             .iter()
-            .map(|n| case_bytes(standings.iter().find(|c| c["name"] == *n).unwrap()))
+            .map(|p| (p["account"].as_str().unwrap(), p["key"].as_str().unwrap()))
             .collect();
         assert_eq!(
-            answers_outcome(&keyring, &inputs, a["now"].as_u64().unwrap()),
+            answers_outcome(
+                &keyring,
+                &pins,
+                &named("evidence"),
+                &named("standings"),
+                a["now"].as_u64().unwrap()
+            ),
             a["expected"],
             "answers {}",
             a["name"]
