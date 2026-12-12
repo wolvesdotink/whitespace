@@ -153,9 +153,9 @@ async fn superseded(
 }
 
 /// Commits the activation transaction `tx` of a start that refuses with
-/// `err`, and returns the refusal. If the start stored a certificate the
-/// database did not hold (`stored_new`), it first marks the active
-/// configuration unusable: no running process loaded that certificate.
+/// `err`, and returns the refusal. If `stored_new` is true, it marks a
+/// previously activated configuration unusable before committing. A
+/// never-activated configuration keeps its initial fingerprint.
 async fn refuse(
     mut tx: sqlx::Transaction<'static, sqlx::Postgres>,
     stored_new: bool,
@@ -202,11 +202,13 @@ impl SignedDirectory {
     /// 6. It takes and stores a final reading, at least the peeked one,
     ///    and checks again that the hub may sign with each working key at
     ///    it. If not, it commits the reading and fails.
-    /// 7. It stores the configuration's fingerprint, records each working
-    ///    key as the last working key of its role, records the last
-    ///    working key of a role that this start gives another key as
-    ///    superseded, and deletes the stored entries of providers it does
-    ///    not answer for. Then it commits.
+    /// 7. It builds the directory and checks that its signer is a
+    ///    configured directory working key. If that check fails, it
+    ///    commits the final clock reading and refuses. Otherwise it stores
+    ///    the configuration fingerprint, records each working key as the
+    ///    last working key for its role, marks any replaced working key as
+    ///    superseded, deletes stored entries for providers it no longer
+    ///    answers for, and commits.
     ///
     /// A verification or working-key refusal that commits stores the
     /// deciding clock reading. A working-key refusal that commits new

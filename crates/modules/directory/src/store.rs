@@ -93,15 +93,16 @@
 //! module takes the same row shared in every publication transaction,
 //! through `HubDirectory::check_configuration`. Processes with the same
 //! working keys, provider settings and loaded certificate set have the
-//! same fingerprint and can serve together. A start with any other working
-//! key, provider setting or certificate set, a renewal included, changes
-//! the fingerprint. Each fenced operation checks the active fingerprint
-//! while holding the configuration row shared. A matching process can
-//! serve, and a mismatch at that check returns 503 `hub_key_unusable`. A
-//! response based on a transaction that completed before cutover can
-//! arrive after cutover. A later start that configures a superseded key for
-//! that role refuses and stores its clock reading. The retained
-//! certificates can still make the active configuration unusable.
+//! same fingerprint and can serve together. A successful activation with
+//! any other working key, provider setting or certificate set, a renewal
+//! included, changes the active fingerprint. Each fenced operation checks
+//! the active fingerprint while holding the configuration row shared. A
+//! matching process can serve, and a mismatch at that check returns 503
+//! `hub_key_unusable`. A response based on a transaction that completed
+//! before cutover can arrive after cutover. A later start that configures
+//! a superseded key for that role refuses and stores its clock reading.
+//! The retained certificates can still make the active configuration
+//! unusable.
 //! Provider settings follow the last successful start.
 //!
 //! # Locking
@@ -298,10 +299,9 @@ const MAX_ATTEMPTS: usize = 16;
 /// anyone can find.
 const NEVER_ACTIVATED: [u8; 32] = [0; 32];
 
-/// The fingerprint a start sets when it stores a certificate the database
-/// did not hold and then refuses. No configuration has it, so every
-/// process refuses until a start activates again: no running process
-/// loaded that certificate.
+/// The fingerprint a working-key refusal sets when it commits new
+/// certificates after a successful activation. Every process fails its
+/// next configuration check until a start activates again.
 const CERTIFICATES_CHANGED: [u8; 32] = [0xff; 32];
 
 /// The work limits of a directory. Tests use smaller ones.
@@ -1322,11 +1322,11 @@ pub(crate) async fn is_superseded(
     .await
 }
 
-/// Sets a fingerprint no process has, in the activation transaction of a
-/// start that stored a new certificate and then refuses, so every process
-/// refuses until a start activates again. A configuration row that was
-/// never activated stays as it is: no process serves under it anyway. See
-/// the module docs.
+/// Sets the unusable fingerprint in the activation transaction of a
+/// working-key refusal that commits new certificates, so every process
+/// fails its next configuration check until a start activates again. A
+/// configuration row that was never activated stays as it is: no process
+/// serves under it anyway. See the module docs.
 pub(crate) async fn mark_unusable(conn: &mut PgConnection) -> Result<(), sqlx::Error> {
     sqlx::query(
         "UPDATE directory.configuration SET fingerprint = $1
