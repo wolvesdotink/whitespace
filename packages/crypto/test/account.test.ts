@@ -894,8 +894,11 @@ describe("a damaged record", () => {
     const [root, , json] = partsOf(good);
     const rootAt = (root?.byteOffset ?? 0) - good.byteOffset;
     const bodyAt = (json?.byteOffset ?? 0) - good.byteOffset;
+    // The seed is random, so the case flips a bit of the byte it finds. A
+    // fixed value could equal that byte and leave the record intact.
+    const seedAt = rootAt + (root?.length ?? 1) - 1;
     const cases: [string, Uint8Array][] = [
-      ["a changed seed byte", damage(good, rootAt + (root?.length ?? 1) - 1, 0)],
+      ["a changed seed byte", damage(good, seedAt, (good[seedAt] ?? 0) ^ 1)],
       ["a changed attempt count", damage(good, 29, (good[29] ?? 0) ^ 1)],
       ["a changed checksum", damage(good, good.length - 1, (good[good.length - 1] ?? 0) ^ 1)],
       ["another magic", resealed(damage(good, 0, 0))],
