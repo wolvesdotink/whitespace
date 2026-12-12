@@ -87,7 +87,7 @@ fn workspace_manifest() -> PathBuf {
 fn no_module_crate_depends_on_another() {
     let (modules, violations) = check(&metadata(&workspace_manifest()));
     // The test is only worth something while it finds the module crates.
-    for expected in ["ws-identity", "ws-profiles", "ws-social"] {
+    for expected in ["ws-identity", "ws-profiles", "ws-social", "ws-posts"] {
         assert!(
             modules.iter().any(|m| m == expected),
             "module crate {expected} not found: {modules:?}"

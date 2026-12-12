@@ -5,6 +5,7 @@
 //! | Variable | Default | Meaning |
 //! |---|---|---|
 //! | `WS_API_AUDIENCE` | required | The audience of signed requests: the key id of the hub root key, 64 lowercase hex digits |
+//! | `WS_HUB_MEDIA_KEY_SEED` | required | The secret seed of the hub media key, 64 lowercase hex digits. See [`Config::media_key`] |
 //! | `WS_API_ADDR` | `127.0.0.1:8080` | Socket address to listen on |
 //! | `WS_API_BODY_LIMIT_BYTES` | 1048576 (1 MiB) | Largest request body, 1 to 1073741824. See [`Limits::body_limit`] |
 //! | `WS_API_REQUEST_TIMEOUT_SECS` | 30 | Time limit per request, 1 to 3600 |
@@ -14,6 +15,7 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use ws_app::config::{CommonConfig, ConfigError, Vars};
+use ws_posts::HubMediaKey;
 use ws_protocol::identity::Audience;
 
 /// Limits applied to every request.
@@ -54,6 +56,17 @@ pub struct Config {
     /// `docs/protocol/identity.md`). Required. The hub's own keys do not
     /// exist yet, so the key id is configured rather than computed.
     pub audience: Audience,
+    /// `WS_HUB_MEDIA_KEY_SEED`: the 32-byte seed of the hub media key, the
+    /// ML-DSA-65 key that signs publication records (section 12.5 of
+    /// `docs/protocol/posts.md`), as 64 lowercase hex digits. Required:
+    /// the hub signs every published post with it. Whoever knows the seed
+    /// can sign records in the hub's name, so keep it in a secret store and
+    /// never in a file in the repository. `Debug` shows only the key id.
+    ///
+    /// To rotate the key, start the hub with a new seed. Earlier keys stay
+    /// listed at `GET /posts/media-keys` while a record they signed is
+    /// stored, so their records still verify.
+    pub media_key: HubMediaKey,
     /// `WS_API_ADDR`: the address to listen on. Port 0 picks a free port.
     pub addr: SocketAddr,
     /// `WS_API_BODY_LIMIT_BYTES` and `WS_API_REQUEST_TIMEOUT_SECS`.
@@ -82,6 +95,7 @@ impl Config {
         Ok(Self {
             common: CommonConfig::from_vars(vars)?,
             audience: audience(vars)?,
+            media_key: media_key(vars)?,
             addr: vars.parse("WS_API_ADDR", Self::DEFAULT_ADDR, |value| {
                 value
                     .parse()
@@ -122,6 +136,23 @@ fn audience(vars: &Vars<'_>) -> Result<Audience, ConfigError> {
         })
 }
 
+const MEDIA_KEY_SEED: &str = "WS_HUB_MEDIA_KEY_SEED";
+
+/// Reads `WS_HUB_MEDIA_KEY_SEED`, which has no default: a hub must not
+/// sign records with a key nobody chose. The error never shows the value.
+fn media_key(vars: &Vars<'_>) -> Result<HubMediaKey, ConfigError> {
+    let value = vars.get(MEDIA_KEY_SEED).ok_or_else(|| ConfigError {
+        var: MEDIA_KEY_SEED,
+        reason: "is not set. Set it to a secret seed of 64 lowercase hex digits, such as the \
+                 output of `openssl rand -hex 32`"
+            .to_owned(),
+    })?;
+    HubMediaKey::from_seed_hex(&value).ok_or_else(|| ConfigError {
+        var: MEDIA_KEY_SEED,
+        reason: "is not 64 lowercase hex digits".to_owned(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
@@ -132,10 +163,14 @@ mod tests {
     // URL for a credential.
     const URL: &str = concat!("postgres://app:", "hunter2", "@db.internal/whitespace");
     const KEY_ID: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    /// A made-up seed for these tests only.
+    const SEED: &str = "5eed5eed5eed5eed5eed5eed5eed5eed5eed5eed5eed5eed5eed5eed5eed5eed";
 
-    /// Parses `pairs` plus an audience, unless `pairs` sets one.
+    /// Parses `pairs` plus an audience and a media key seed, unless
+    /// `pairs` sets them.
     fn parse(pairs: &[(&str, &str)]) -> Result<Config, ConfigError> {
-        let mut map: HashMap<&str, &str> = HashMap::from([(AUDIENCE, KEY_ID)]);
+        let mut map: HashMap<&str, &str> =
+            HashMap::from([(AUDIENCE, KEY_ID), (MEDIA_KEY_SEED, SEED)]);
         map.extend(pairs.iter().copied());
         Config::from_vars(&Vars::new(|name| map.get(name).map(|v| (*v).to_owned())))
     }
@@ -176,6 +211,36 @@ mod tests {
                 )),
             );
         }
+    }
+
+    #[test]
+    fn requires_a_valid_media_key_seed_and_never_shows_it() {
+        let message = |value: &str| {
+            parse(&[("DATABASE_URL", URL), (MEDIA_KEY_SEED, value)])
+                .err()
+                .map(|err| err.to_string())
+        };
+        assert_eq!(
+            message("").as_deref(),
+            Some(
+                "WS_HUB_MEDIA_KEY_SEED: is not set. Set it to a secret seed of 64 lowercase hex \
+                 digits, such as the output of `openssl rand -hex 32`"
+            )
+        );
+        let upper = SEED.to_uppercase();
+        for bad in [upper.as_str(), &SEED[..62], &format!("{SEED}00"), "seed"] {
+            let message = message(bad).unwrap_or_default();
+            assert_eq!(
+                message,
+                "WS_HUB_MEDIA_KEY_SEED: is not 64 lowercase hex digits"
+            );
+        }
+        let config = parse(&[("DATABASE_URL", URL)]).unwrap_or_else(|err| panic!("{err}"));
+        let expected = HubMediaKey::from_seed_hex(SEED).unwrap_or_else(|| panic!("seed"));
+        assert_eq!(config.media_key.key_id(), expected.key_id());
+        let debug = format!("{config:?}");
+        assert!(!debug.contains(SEED), "{debug}");
+        assert!(!debug.contains("5eed5eed"), "{debug}");
     }
 
     #[test]
