@@ -183,8 +183,9 @@ const BOUND_RECORD_TAG: [u8; 4] = *b"wsrb";
 /// never later than `dropped` allows.
 #[derive(Debug, Clone)]
 struct Revoked {
-    /// The first answer whose embedded envelopes proved the revocation.
-    /// Its hub signature and age do not matter for the fact.
+    /// Of the answers whose embedded envelopes proved the revocation, the
+    /// one with the smallest envelope bytes. Its hub signature and age do
+    /// not matter for the fact.
     proof: SignedKeyStanding,
     /// Answers with a revocation that passed section 11.3 when the state
     /// took them, or failed only because the validity of their signer's
@@ -262,6 +263,16 @@ impl Revoked {
         }
     }
 
+    /// Keeps `answer` as the proof if its envelope bytes are smaller than
+    /// those of the proof held. Every answer offered proves the same
+    /// revocation, so this changes no outcome; it makes the proof, and so
+    /// the stored evidence, the same whatever order the answers came in.
+    fn offer_proof(&mut self, answer: &SignedKeyStanding) {
+        if answer.as_bytes() < self.proof.as_bytes() {
+            self.proof = answer.clone();
+        }
+    }
+
     /// Drops what can never count again at `now` or later: gone
     /// candidates, and the bound once its deadline has passed. Keeps
     /// pending candidates. Returns the candidates that count at `now`.
@@ -303,7 +314,8 @@ impl Revoked {
     ///
     /// Of two candidates from the same directory key, one whose R is no
     /// later and whose answered at is no earlier covers the other, which
-    /// is dropped. Above [`MAX_REVOCATION_CANDIDATES`], candidates that
+    /// is dropped. Of two with the same R and answered at, the one with
+    /// the smaller envelope bytes covers the other. Above [`MAX_REVOCATION_CANDIDATES`], candidates that
     /// can never count again are pruned first; if there are still too
     /// many, the cap drops the candidate with the latest R, then the
     /// earliest answered at, then the greatest signer key id by raw bytes,
@@ -319,7 +331,12 @@ impl Revoked {
         now: UnixTime,
     ) {
         let covers = |a: &VerifiedKeyStanding, b: &VerifiedKeyStanding| {
-            a.signer() == b.signer() && r_of(a) <= r_of(b) && a.answered_at() >= b.answered_at()
+            a.signer() == b.signer()
+                && r_of(a) <= r_of(b)
+                && a.answered_at() >= b.answered_at()
+                && (r_of(a) < r_of(b)
+                    || a.answered_at() > b.answered_at()
+                    || a.as_bytes() <= b.as_bytes())
         };
         if self.candidates.iter().any(|held| covers(held, &candidate)) {
             return;
@@ -513,10 +530,12 @@ impl DirectoryState {
         if standing.status() == KeyStatus::Active {
             return;
         }
-        self.revocations
+        let revoked = self
+            .revocations
             .entry((standing.account(), standing.device_key_id()))
-            .or_insert_with(|| Revoked::new(standing.signed().clone()))
-            .add_candidate(standing.clone(), &self.keyring, &self.pins, now);
+            .or_insert_with(|| Revoked::new(standing.signed().clone()));
+        revoked.offer_proof(standing.signed());
+        revoked.add_candidate(standing.clone(), &self.keyring, &self.pins, now);
     }
 
     /// Whether the state knows that the device key with key id `id` was
@@ -526,9 +545,10 @@ impl DirectoryState {
     }
 
     /// The revocation evidence to store durably, as records: for each
-    /// account and device key the state knows as revoked, the answer that
-    /// proved the revocation and the answers it keeps as candidates for R,
-    /// each as envelope bytes.
+    /// account and device key the state knows as revoked, the answer it
+    /// keeps as proof of the revocation, which is the one with the
+    /// smallest envelope bytes, and the answers it keeps as candidates for
+    /// R, each as envelope bytes.
     ///
     /// While the state keeps a bound for candidates it dropped above
     /// [`MAX_REVOCATION_CANDIDATES`], the proof comes as a bound record
@@ -555,7 +575,8 @@ impl DirectoryState {
     /// Restores stored revocation evidence after a restart: a record that
     /// [`revocation_evidence`](Self::revocation_evidence) gave earlier, a
     /// key standing answer with a revocation or a bound record that
-    /// carries one. The records may come back in any order.
+    /// carries one. The records may come back in any order: restored at
+    /// one `now`, every order gives the same proof, candidates and bound.
     ///
     /// The fact of the revocation rests on the certificate signed by the
     /// account's root key and on the revocation signed by that root key or
@@ -608,7 +629,8 @@ impl DirectoryState {
         let revoked = self
             .revocations
             .entry(key)
-            .or_insert_with(|| Revoked::new(answer));
+            .or_insert_with(|| Revoked::new(answer.clone()));
+        revoked.offer_proof(&answer);
         if let Some(dropped) = dropped {
             revoked.record_dropped(dropped, now);
         }

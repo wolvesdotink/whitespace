@@ -1617,8 +1617,15 @@ fn a_pending_candidate_goes_when_its_signer_is_retired_or_revoked() {
                 .device_key(&device_id("device")),
             Some((account(), KeyStatus::RevokedAt(t(R + 200))))
         );
+        // The dropped answer stays only if it is the proof of the fact,
+        // which is the answer with the smaller envelope bytes.
         let evidence: Vec<Vec<u8>> = state.revocation_evidence().collect();
-        assert_eq!(evidence, vec![proof.clone()]);
+        let expected = if early < proof {
+            vec![early.clone(), proof.clone()]
+        } else {
+            vec![proof.clone()]
+        };
+        assert_eq!(evidence, expected);
     }
 }
 
@@ -1927,4 +1934,113 @@ fn the_cap_breaks_a_five_way_tie_by_signer_key_id() {
         );
     }
     assert_eq!(kept[0], kept[1]);
+}
+
+/// Every order of `items`, by Heap's algorithm.
+fn permutations<T: Clone>(items: &[T]) -> Vec<Vec<T>> {
+    fn heap<T: Clone>(k: usize, items: &mut Vec<T>, out: &mut Vec<Vec<T>>) {
+        if k <= 1 {
+            out.push(items.clone());
+            return;
+        }
+        for i in 0..k {
+            heap(k - 1, items, out);
+            let j = if k.is_multiple_of(2) { i } else { 0 };
+            items.swap(j, k - 1);
+        }
+    }
+    let mut out = Vec::new();
+    heap(items.len(), &mut items.to_vec(), &mut out);
+    out
+}
+
+#[test]
+fn restoring_evidence_in_any_order_gives_the_same_state() {
+    // The five cap answers: the state keeps four and a bound for the fifth.
+    let chain: Vec<Vec<u8>> = (0..5)
+        .map(|i| revoked_with(R + 10 * (i + 1), NOW + 100 * i))
+        .collect();
+    let now = NOW + 400;
+    let mut state = state();
+    for answer in &chain {
+        state.verify_standing(answer, t(now)).unwrap();
+    }
+    let mut records: Vec<Vec<u8>> = state.revocation_evidence().collect();
+    assert_eq!(records.len(), 4);
+    // A twin of the second answer: the same signer, R and answered at,
+    // with a sign-out instead of a device revocation.
+    records.push(standing(
+        "device",
+        NOW + 100,
+        Some((R + 20, sign_out("device"))),
+    ));
+    // A stale answer with an earlier R, in a bound record whose deadline is
+    // exactly now: it proves the fact and nothing else.
+    let stale = KeyStanding::new(
+        account(),
+        t(now - FRESH),
+        t(CERTIFIED_AT),
+        device_certificate("device"),
+        Some((
+            t(R - DAY),
+            revocation_by(account(), "root", "device", R - DAY - 10),
+        )),
+    )
+    .unwrap()
+    .sign(&dkey("hub-directory"))
+    .unwrap();
+    records.push(bound_record(R - 20, now, stale.as_bytes()));
+
+    let sixth = revoked_with(R + 60, NOW + 300 + FRESH - 60);
+    let outcome = |state: &DirectoryState| {
+        let mut evidence: Vec<Vec<u8>> = state.revocation_evidence().collect();
+        evidence.sort();
+        let at = |at: u64| {
+            state
+                .clone()
+                .resolve([sixth.as_slice()], t(at))
+                .unwrap()
+                .device_key(&device_id("device"))
+        };
+        (
+            evidence,
+            at(now),
+            at(NOW + 300 + FRESH),
+            at(NOW + 400 + FRESH),
+        )
+    };
+    // Every rotation of the records and of their reverse, and every 120th
+    // of all 720 orders: restoring is slow enough in a debug build that
+    // all of them would take minutes.
+    let n = records.len();
+    let mut reversed = records.clone();
+    reversed.reverse();
+    let mut orders: Vec<Vec<Vec<u8>>> = Vec::new();
+    for base in [&records, &reversed] {
+        for k in 0..n {
+            let mut rotated = base.clone();
+            rotated.rotate_left(k);
+            orders.push(rotated);
+        }
+    }
+    orders.extend(permutations(&records).into_iter().step_by(120));
+    let mut first = None;
+    for order in orders {
+        let mut restarted = DirectoryState::new(base_keyring(), pins()).with_clock_floor(t(now));
+        for record in &order {
+            restarted.restore_revocation(record, t(now)).unwrap();
+        }
+        let got = outcome(&restarted);
+        match &first {
+            None => first = Some(got),
+            Some(expected) => assert_eq!(&got, expected),
+        }
+    }
+    let (_, at_now, held, after) = first.unwrap();
+    let revoked_at = |r: u64| Some((account(), KeyStatus::RevokedAt(t(r))));
+    assert_eq!(at_now, revoked_at(R + 10));
+    // The first four have expired and the fifth still passes: the bound
+    // keeps the sixth answer's R from counting.
+    assert_eq!(held, None);
+    assert_eq!(after, revoked_at(R + 60));
 }

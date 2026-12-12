@@ -450,7 +450,7 @@ An answer counts at now when:
 - its answered at is at most 300 seconds after now, and
 - now is before its answered at plus 86400 seconds plus 300 seconds.
 
-An answer more than the skew in the future gives `not_yet_valid`. An answer at or past the bound gives `expired`. A missing answer counts as no answer: wherever a verifier needs one, it refuses with `wrong_signer`, the code posts section 11 already uses for a key the directory does not list.
+The freshness deadline of an answer is its answered at plus 86400 seconds plus 300 seconds. An answer more than the skew in the future gives `not_yet_valid`. An answer at or past the bound, when now is at or after its freshness deadline, gives `expired`. A missing answer counts as no answer: wherever a verifier needs one, it refuses with `wrong_signer`, the code posts section 11 already uses for a key the directory does not list.
 
 The bound is the same for key standing answers, root key statements and provider entries. It applies to every answer, with or without a revocation: an old answer that shows a revocation does not prove that the hub still stands by its R.
 
@@ -492,8 +492,8 @@ The evidence has two parts with different strength. The embedded device certific
 
 A candidate for R is an answer with a revocation that passed section 11.3 when the verifier took it, received or restored, or failed it only because its signer's certificate validity had ended while the answer was fresh. Only a candidate that passes section 11.3 at now gives an R. The verifier keeps at most four candidates for each account and device key, and drops them by these rules, the first two before the third:
 
-- Discard a candidate once its answer freshness deadline has passed or its signer is known to be retired or revoked. If the signer's current certificate validity has ended while the answer remains fresh, keep the answer and count it only if it passes section 11.3 after the verifier learns a renewal.
-- Of two candidates signed by the same directory key, one whose R is no earlier and whose answered at is no later than the other's. The other passes whenever this one does and gives no later R.
+- Discard a candidate once its freshness deadline is at or before now, or its signer is known to be retired or revoked. If the signer's current certificate validity has ended while the answer remains fresh, keep the answer and count it only if it passes section 11.3 after the verifier learns a renewal.
+- Of two candidates signed by the same directory key, drop one whose R is no earlier and whose answered at is no later than the other's. If both have the same R and the same answered at, drop the one whose envelope is lexicographically greater by raw bytes. The other passes whenever the dropped one does and gives no later R.
 - Above four candidates, drop the candidate with the latest R, then the earliest answered at, then the lexicographically greatest signer key id by raw bytes. Durably record the minimum R and maximum freshness deadline of candidates dropped by this rule. Until that deadline, omit the device key whenever no passing retained or incoming candidate supplies an R at or below that minimum.
 
 Before merging records of dropped candidates, discard each record whose freshness deadline is at or before now. Merge the remaining records by taking the smallest R and the latest deadline.
@@ -505,6 +505,8 @@ An honest hub reports the first R it recorded in every answer for a key (section
 When it loads evidence after a restart, a verifier checks the embedded certificate and revocation by steps 6 to 8 of section 11.3 against its pins, and keeps the fact even if the answer is stale or its hub signature fails. It loads the record of dropped candidates with it, and takes the answer as a candidate only if the answer passes section 11.3 at now, or fails it only because its signer's certificate validity has ended. Such a candidate counts only once it passes section 11.3, after the verifier learns a renewal while the answer is fresh. It loads its keyring, pins and floor before its evidence. A verifier that loses its stored state loses its evidence with it, as it loses its pins (section 8.4).
 
 The verifier MUST restore a dropped-candidate record only from local state it trusts to be intact and current. It MUST NOT accept such a record from a directory response or other untrusted input. The embedded envelopes authenticate the revocation fact, and the verifier trusts the stored record for the bound. Nothing signs the record: a changed record can relax the bound, so that a later R counts while a dropped candidate still passes section 11.3, or tighten it, so that the device key is left out until a deadline of the changer's choice.
+
+Of several answers whose embedded envelopes prove the same revocation, the verifier keeps any one as the proof of the fact. The reference implementation keeps the one whose envelope is lexicographically smallest by raw bytes, so its stored evidence does not depend on the order in which the answers came.
 
 The reference implementation has a type for this state, `DirectoryState`, next to the keyring and the pins. As for the keyring, the caller stores the bytes: the certificates it added, the pins, the floor that `DirectoryState::clock_floor` returns, and the evidence that `DirectoryState::revocation_evidence` returns. `DirectoryState` checks every now it is given against its floor and refuses an earlier one with `clock_went_back`; the answered at of an answer never raises the floor. It cannot cover the keyring and pins that the caller changes directly, which take the reading of the same floor. A state built again from stored parts starts from the floor the caller gives it, which must be the highest floor the caller trusts.
 
