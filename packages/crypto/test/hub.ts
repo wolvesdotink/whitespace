@@ -15,6 +15,17 @@ export interface TestHub {
 
 const repo = join(__dirname, "..", "..", "..");
 
+/** How long the hub may take to print its address. The first run compiles it. */
+const startupDeadline = 540_000;
+
+/** How long a hub may take to drop its database and exit once its stdin closes. */
+const stopGrace = 30_000;
+
+/**
+ * Starts the hub and resolves once it printed its address. On every failure
+ * to start, a deadline included, it stops the child and waits for it to
+ * exit before it rejects, so no hub outlives the tests.
+ */
 export function startHub(): Promise<TestHub> {
   const { DATABASE_URL } = process.env;
   if (DATABASE_URL === undefined) {
@@ -28,25 +39,46 @@ export function startHub(): Promise<TestHub> {
     { cwd: repo, stdio: ["pipe", "pipe", "inherit"] },
   );
   // `exit` does not come when the process could not be spawned, `error` does.
+  let running = true;
   const exited = new Promise<void>((resolve) => {
-    child.once("exit", () => resolve());
-    child.once("error", () => resolve());
+    const done = () => {
+      running = false;
+      resolve();
+    };
+    child.once("exit", done);
+    child.once("error", done);
   });
+
+  // The hub stops when its stdin closes, and drops its database. A child
+  // that does not exit within the grace period, such as Cargo still
+  // compiling, is killed. Either way this waits for the exit.
   const stop = async () => {
-    // The hub stops when its stdin closes, and drops its database.
     child.stdin?.end();
+    let timer: NodeJS.Timeout | undefined;
+    const grace = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, stopGrace);
+    });
+    await Promise.race([exited, grace]);
+    clearTimeout(timer);
+    if (running) child.kill("SIGKILL");
     await exited;
   };
 
   return new Promise<TestHub>((resolve, reject) => {
     let settled = false;
-    const fail = (error: Error) => {
+    const deadline = setTimeout(
+      () => fail(new Error(`test_hub did not start within ${startupDeadline} ms`)),
+      startupDeadline,
+    );
+    function fail(error: Error): void {
       if (settled) return;
       settled = true;
-      // Ask a hub that did start to stop and drop its database.
-      child.stdin?.end();
-      reject(error);
-    };
+      clearTimeout(deadline);
+      stop().then(
+        () => reject(error),
+        () => reject(error),
+      );
+    }
     child.once("error", (error) => fail(new Error(`test_hub did not start: ${error.message}`)));
     child.once("exit", (code) => fail(new Error(`test_hub exited with ${code}`)));
     if (child.stdout === null) {
@@ -62,6 +94,7 @@ export function startHub(): Promise<TestHub> {
         }
         const hub = { url: value.url, rootKey: fromBase64(value.hub_root_key), stop };
         settled = true;
+        clearTimeout(deadline);
         resolve(hub);
       } catch (error: unknown) {
         fail(error instanceof Error ? error : new Error("test_hub printed an unreadable line"));
