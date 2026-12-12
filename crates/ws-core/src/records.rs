@@ -11,13 +11,15 @@
 //! - [`KeyDirectory`]: what the identity module records about device keys,
 //!   and the hub clock.
 //! - [`FollowGraph`]: whom an account follows, from the social module.
+//! - [`ManifestRecords`]: which media manifests the hub received, from
+//!   whom and when, from the media module.
 
 use std::any::Any;
 use std::future::Future;
 use std::pin::Pin;
 
 use sqlx::PgConnection;
-use ws_protocol::{AccountId, KeyId, UnixTime};
+use ws_protocol::{AccountId, ContentId, KeyId, UnixTime};
 
 /// Why a call into another module's records failed.
 #[derive(Debug, thiserror::Error)]
@@ -30,8 +32,8 @@ pub enum LookupError {
     Internal(&'static str),
 }
 
-/// A future returned by the methods of [`KeyDirectory`] and
-/// [`FollowGraph`].
+/// A future returned by the methods of [`KeyDirectory`],
+/// [`FollowGraph`] and [`ManifestRecords`].
 pub type LookupFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, LookupError>> + Send + 'a>>;
 
 /// What the hub recorded about one device key: the account it acts for,
@@ -130,4 +132,132 @@ pub trait FollowGraph: Any + Send + Sync + 'static {
         conn: &'a mut PgConnection,
         account: &'a AccountId,
     ) -> LookupFuture<'a, Vec<AccountId>>;
+}
+
+/// What the hub recorded when it accepted a media manifest (section 8 of
+/// `docs/protocol/storage.md`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ManifestReceipt {
+    /// The account the manifest names, which is the account of the signed
+    /// request that registered it.
+    pub account: AccountId,
+    /// The key id of the device key that signed the manifest.
+    pub signer: KeyId,
+    /// When the hub received the manifest, by the hub clock of
+    /// [`KeyDirectory::hub_clock`]: the time that decides revocation for
+    /// the manifest (section 12 of `docs/protocol/storage.md`). A revocation
+    /// of the signing key that the hub records after it accepted the
+    /// manifest never has a time before this one.
+    pub received_at: UnixTime,
+    /// When the manifest expires, by the creator's signed clock, or `None`
+    /// for a manifest without an expiry time.
+    pub expires_at: Option<UnixTime>,
+    /// The manifest envelope exactly as the hub accepted it, or `None` once
+    /// the account deleted the manifest.
+    pub envelope: Option<Vec<u8>>,
+}
+
+impl ManifestReceipt {
+    /// Whether the account deleted the manifest.
+    pub fn is_deleted(&self) -> bool {
+        self.envelope.is_none()
+    }
+
+    /// Whether the hub serves the manifest at the hub clock reading `now`,
+    /// given `signer_revoked_at`, the time R the hub recorded for a
+    /// revocation of [`signer`](Self::signer), if any (the
+    /// [`DeviceKeyRecord::revoked_at`] of that key).
+    ///
+    /// It is live while it is not deleted, R is not at or before the
+    /// receipt time, and, for a manifest with an expiry time, `now` is
+    /// before that time. The hub decides expiry by its own clock without
+    /// the clock skew (section 17.2 of `docs/protocol/storage.md`), so a
+    /// story stops being live at exactly its expiry time.
+    pub fn is_live(&self, signer_revoked_at: Option<UnixTime>, now: UnixTime) -> bool {
+        !self.is_deleted()
+            && signer_revoked_at.is_none_or(|revoked| revoked > self.received_at)
+            && self.expires_at.is_none_or(|expires| now < expires)
+    }
+}
+
+/// The media manifests the hub accepted, for modules that name a manifest,
+/// as a post does (section 10 of `docs/protocol/posts.md`).
+///
+/// The media module implements it. Every method runs on the caller's
+/// connection, inside the caller's transaction. The answer says whether a
+/// manifest id was received, from which account, when, and whether the
+/// account deleted it. Whether it is still live also depends on the
+/// signing key's standing, which the caller reads through
+/// [`KeyDirectory`], see [`ManifestReceipt::is_live`].
+pub trait ManifestRecords: Any + Send + Sync + 'static {
+    /// The receipt of `manifest_id`, or `None` if the hub never accepted
+    /// it.
+    ///
+    /// Locks the manifest id against its registration and its deletion
+    /// until the caller's transaction ends, and waits for a registration or
+    /// deletion that is in progress, which can include the publish gate's
+    /// lease step at the hosted provider. Locks of several callers on the
+    /// same manifest id do not wait for each other. Run it in a transaction
+    /// at `READ COMMITTED`, before [`KeyDirectory::lock_device_key`] and
+    /// before any reading of the hub clock: the media module takes the
+    /// manifest id's lock first, then the signing key's, then the clock.
+    fn lock_manifest<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        manifest_id: &'a ContentId,
+    ) -> LookupFuture<'a, Option<ManifestReceipt>>;
+
+    /// The receipt of `manifest_id`, or `None` if the hub never accepted
+    /// it, without locking anything.
+    fn manifest<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        manifest_id: &'a ContentId,
+    ) -> LookupFuture<'a, Option<ManifestReceipt>>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn receipt(expires_at: Option<u64>) -> ManifestReceipt {
+        ManifestReceipt {
+            account: AccountId::from_bytes([1; 16]),
+            signer: KeyId::from_bytes([2; 32]),
+            received_at: UnixTime::from_secs(1000),
+            expires_at: expires_at.map(UnixTime::from_secs),
+            envelope: Some(vec![1]),
+        }
+    }
+
+    fn t(secs: u64) -> UnixTime {
+        UnixTime::from_secs(secs)
+    }
+
+    #[test]
+    fn a_revocation_at_or_before_the_receipt_ends_the_manifest() {
+        let manifest = receipt(None);
+        assert!(manifest.is_live(None, t(5000)));
+        assert!(!manifest.is_live(Some(t(999)), t(5000)));
+        assert!(!manifest.is_live(Some(t(1000)), t(5000)));
+        assert!(manifest.is_live(Some(t(1001)), t(5000)));
+    }
+
+    #[test]
+    fn a_story_ends_at_exactly_its_expiry_time() {
+        let story = receipt(Some(2000));
+        assert!(story.is_live(None, t(1999)));
+        assert!(!story.is_live(None, t(2000)));
+        assert!(!story.is_live(None, t(2001)));
+        let never = receipt(None);
+        assert!(never.is_live(None, UnixTime::NEVER));
+    }
+
+    #[test]
+    fn a_deleted_manifest_is_never_live() {
+        let mut manifest = receipt(None);
+        manifest.envelope = None;
+        assert!(manifest.is_deleted());
+        assert!(!manifest.is_live(None, t(1001)));
+    }
 }
