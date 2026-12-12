@@ -124,14 +124,35 @@ const show = async (compact: boolean) => {
   return { onSelect, onExpand };
 };
 
+type Instance = ReturnType<typeof screen.getByTestId>;
 type Transform = { scale?: number; translateY?: number }[];
+const motionStyle = () =>
+  StyleSheet.flatten((screen.getByTestId("bar-motion").props as { style?: object }).style) as {
+    transform?: Transform;
+    transformOrigin?: unknown;
+  };
 const transformOf = () => {
-  const style = StyleSheet.flatten(
-    (screen.getByTestId("bar-motion").props as { style?: object }).style,
-  ) as { transform?: Transform };
-  const parts = Object.assign({}, ...(style.transform ?? []));
+  const parts = Object.assign({}, ...(motionStyle().transform ?? []));
   return { scale: parts.scale ?? 1, translateY: parts.translateY ?? 0 };
 };
+
+/**
+ * Where a point of the capsule `y` pt below its top lands, from the
+ * transform and origin the bar rendered. As in CSS, the last transform in
+ * the list applies first, around the origin.
+ */
+function transformedY(y: number, height: number) {
+  const { transform = [], transformOrigin } = motionStyle();
+  const origins: Record<string, number> = { top: 0, center: height / 2, bottom: height };
+  const origin = typeof transformOrigin === "string" ? origins[transformOrigin] : undefined;
+  if (origin === undefined) throw new Error(`Unknown transform origin ${String(transformOrigin)}`);
+  let point = y - origin;
+  for (const part of [...transform].reverse()) {
+    if (part.scale !== undefined) point *= part.scale;
+    if (part.translateY !== undefined) point += part.translateY;
+  }
+  return point + origin;
+}
 
 const isCompact = () => transformOf().scale < 1;
 
@@ -237,13 +258,29 @@ describe("TabBar compact form", () => {
     expect(transformOf()).toEqual({ scale: 1, translateY: 0 });
   });
 
-  // Glass must not fade: UIKit drops the effect at low opacity. The bar
-  // moves by transform alone.
-  it("never changes the opacity of the capsule or the views around it", async () => {
-    await show(true);
-    for (const id of ["bar", "bar-motion", "bar-capsule"]) {
-      const style = StyleSheet.flatten((screen.getByTestId(id).props as { style?: object }).style);
+  // Glass must not fade: UIKit drops the effect at low opacity, on the
+  // glass view or on any view above it. The bar moves by transform alone.
+  it.each([
+    ["full", false],
+    ["compact", true],
+  ])("never changes the opacity of the capsule or any view above it, %s", async (_, compact) => {
+    await show(compact);
+    const outer = screen.getByTestId("bar");
+    const chain: Instance[] = [];
+    let node: Instance | null = screen.getByTestId("bar-capsule");
+    while (node !== null) {
+      chain.push(node);
+      if (node === outer) break;
+      node = node.parent;
+    }
+    expect(chain.at(-1)).toBe(outer);
+    expect(chain.map((view) => (view.props as { testID?: string }).testID)).toEqual(
+      expect.arrayContaining(["bar-capsule", "bar-motion", "bar-frame", "bar"]),
+    );
+    for (const view of chain) {
+      const style = StyleSheet.flatten((view.props as { style?: object }).style) ?? {};
       expect(style).not.toHaveProperty("opacity");
+      expect((view.props as { opacity?: unknown }).opacity).toBeUndefined();
     }
   });
 
@@ -309,19 +346,31 @@ describe("TabBar compact form", () => {
     }
   });
 
-  it("covers the capsule with the tab layer in both forms and between them", async () => {
+  it("shrinks the capsule towards its bottom edge", async () => {
     await show(true);
+    expect(motionStyle().transformOrigin).toBe("bottom");
+  });
+
+  it("covers the capsule with the tab layer in both forms and between them", async () => {
+    await show(false);
     const height = capsuleHeight();
     const list = styleOf("bar-list");
-    for (const progress of [0, 0.25, 0.5, 0.75, 1]) {
-      const scale = 1 - (1 - tabBarCompact.scale) * progress;
-      const lower = tabBarCompact.lower * progress;
-      // The capsule scales around its bottom edge and then lowers.
-      const top = height - height * scale + lower;
-      const bottom = height + lower;
-      expect(top).toBeGreaterThanOrEqual(num(list.top));
-      expect(bottom).toBeLessThanOrEqual(height - num(list.bottom));
-    }
+    const covered = () => {
+      expect(transformedY(0, height)).toBeGreaterThanOrEqual(num(list.top));
+      expect(transformedY(height, height)).toBeLessThanOrEqual(height - num(list.bottom));
+    };
+    covered();
+    // Half way, from the transform the bar renders there.
+    hold = true;
+    await act(async () => setCompact(true));
+    expect(transformOf().scale).toBeGreaterThan(tabBarCompact.scale);
+    expect(transformOf().scale).toBeLessThan(1);
+    covered();
+    hold = false;
+    await act(async () => setCompact(false));
+    await act(async () => setCompact(true));
+    expect(transformOf().scale).toBeCloseTo(tabBarCompact.scale, 2);
+    covered();
   });
 
   it("keeps the tab layer as it is while the capsule moves", async () => {
