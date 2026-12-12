@@ -180,8 +180,9 @@ pub(crate) enum Class {
 }
 
 impl SignedDirectory {
-    /// Stores the hub key certificates that verify, checks the hub's keys
-    /// and activates this process's configuration, in one transaction:
+    /// Verifies the combined certificate set, stores its new certificates,
+    /// checks the hub's keys and activates this process's configuration,
+    /// in one transaction:
     ///
     /// 1. It takes the configuration row exclusively, so it waits for every
     ///    transaction that serves or signs under the configuration row, and
@@ -207,12 +208,16 @@ impl SignedDirectory {
     ///    superseded, and deletes the stored entries of providers it does
     ///    not answer for. Then it commits.
     ///
-    /// A start that stores at least one certificate the database did not
-    /// hold, and then refuses at step 5, 6 or 7, marks the active
-    /// configuration unusable in the same transaction. A start that stores
-    /// no new certificate and refuses changes nothing but the clock
-    /// reading. A start that accepts writes its fingerprint, which covers
-    /// the certificate set. So whenever a process passes the configuration
+    /// A verification or working-key refusal that commits stores the
+    /// deciding clock reading. A working-key refusal that commits new
+    /// certificates (at step 5, 6 or 7) also marks a previously activated
+    /// configuration unusable in the same transaction. Before the first
+    /// successful activation, a committed refusal leaves the configuration
+    /// row at its never-activated value, creating the row if needed. A
+    /// refusal that commits no new certificate preserves the existing
+    /// fingerprint and last working keys. A start that accepts writes its
+    /// fingerprint, which covers the certificate set. So whenever a
+    /// process passes the configuration
     /// check, the certificate set it loaded at start equals the set the
     /// database retains, and every check under the configuration row may
     /// rely on the process's keyring as the retained set.
@@ -227,10 +232,11 @@ impl SignedDirectory {
     ///
     /// The fingerprint covers the hub root key, every working key and its
     /// role, the directory key, the provider settings and the certificate
-    /// set. Once another process activates a different fingerprint, this
-    /// one refuses every directory answer, the certificate list and every
-    /// publication with `hub_key_unusable`. Processes with the same
-    /// fingerprint serve side by side.
+    /// set. Each fenced operation checks the active fingerprint while
+    /// holding the configuration row shared. A matching process can serve,
+    /// and a mismatch at that check returns 503 `hub_key_unusable`. A
+    /// response based on a transaction that completed before cutover can
+    /// arrive after cutover.
     ///
     /// Version 1 does not support replacing the hub root in an existing
     /// deployment. Startup verifies retained certificates against the
@@ -488,11 +494,12 @@ impl HubDirectory for SignedDirectory {
                     .ok_or(Failure::Internal("a key list without an answer"))?;
                 (served.answers, served.now)
             };
-            // The lookup passed the configuration check, so the keyring
-            // holds every certificate the hub retains. A verifier leaves a
-            // device key that the keyring holds as a hub key out (section
-            // 10.3, step 5): its standing is left out too, and a caller
-            // that needs it reads again.
+            // The final lookup transaction checked that this keyring
+            // matched the retained certificate set. Use that same keyring
+            // to filter standings and check media signers for this
+            // response. A verifier leaves a device key that the keyring
+            // holds as a hub key out (section 10.3, step 5): its standing
+            // is left out too, and a caller that needs it reads again.
             let keyring = self.keys.keyring();
             let standings: Vec<_> = standings
                 .into_iter()

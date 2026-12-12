@@ -71,11 +71,15 @@
 //! of its last working key. Activating a different key for that role
 //! supersedes the previous key.
 //!
-//! A start that stores at least one certificate the database did not hold,
-//! and then refuses, marks the active configuration unusable in the same
-//! transaction ([`mark_unusable`]). A start that stores no new certificate
-//! and refuses changes nothing but the clock reading. A start that accepts
-//! writes its fingerprint, which covers the certificate set. So whenever a
+//! A verification or working-key refusal that commits stores the deciding
+//! clock reading. A working-key refusal that commits new certificates also
+//! marks a previously activated configuration unusable in the same
+//! transaction ([`mark_unusable`]). Before the first successful
+//! activation, a committed refusal leaves the configuration row at its
+//! never-activated value, creating the row if needed. A refusal that
+//! commits no new certificate preserves the existing fingerprint and last
+//! working keys. A start that accepts writes its fingerprint, which covers
+//! the certificate set. So whenever a
 //! process passes the configuration check, the certificate set it loaded
 //! at start equals the set the database retains, and every operation under
 //! the configuration row can rely on the process's loaded keyring as the
@@ -91,9 +95,11 @@
 //! working keys, provider settings and loaded certificate set have the
 //! same fingerprint and can serve together. A start with any other working
 //! key, provider setting or certificate set, a renewal included, changes
-//! the fingerprint and stops every older process from serving and
-//! publishing. A response whose transaction finished before that start
-//! can arrive after it. A later start that configures a superseded key for
+//! the fingerprint. Each fenced operation checks the active fingerprint
+//! while holding the configuration row shared. A matching process can
+//! serve, and a mismatch at that check returns 503 `hub_key_unusable`. A
+//! response based on a transaction that completed before cutover can
+//! arrive after cutover. A later start that configures a superseded key for
 //! that role refuses and stores its clock reading. The retained
 //! certificates can still make the active configuration unusable.
 //! Provider settings follow the last successful start.

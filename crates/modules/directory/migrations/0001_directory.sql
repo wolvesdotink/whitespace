@@ -87,11 +87,14 @@ CREATE TABLE superseded_keys (
 
 -- Every hub key certificate that verified under the hub root key at a
 -- start, as the root signed it, with the key id it names, in the order the
--- hub first stored it. A start stores them also when it then refuses its
--- working keys, and then marks the active configuration unusable. Startup loads the certificates already committed to the
--- database when it reads them, then adds the configured files. Omitting a
--- file from a sequential restart preserves its stored certificate. Unlike
--- the answers, these rows are not a cache: never delete them.
+-- hub first stored it. Startup verifies the entire combined certificate
+-- set before storing any new certificate. A working-key refusal that
+-- commits new certificates also marks a previously activated
+-- configuration unusable in the same transaction. Startup loads the
+-- certificates already committed to the database when it reads them, then
+-- adds the configured files. Omitting a file from a sequential restart
+-- preserves its stored certificate. Unlike the answers, these rows are
+-- not a cache: never delete them.
 CREATE TABLE hub_key_certificates (
     seq bigint GENERATED ALWAYS AS IDENTITY UNIQUE,
     certificate_hash bytea PRIMARY KEY CHECK (octet_length(certificate_hash) = 32),

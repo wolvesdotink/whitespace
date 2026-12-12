@@ -33,9 +33,9 @@
 //! Startup loads the certificates already committed to the database when
 //! it reads them, then adds the configured files. Omitting a file from a
 //! sequential restart preserves its stored certificate. The start records
-//! the fingerprint of its hub key configuration, and a process whose
-//! configuration is no longer the active one refuses every directory
-//! answer and publication with 503 `hub_key_unusable`.
+//! the fingerprint of its hub key configuration. Each fenced operation
+//! checks the active fingerprint, and a mismatch at that check returns
+//! 503 `hub_key_unusable`.
 //!
 //! The certificates are read once. When one runs out while the server
 //! runs, the hub stops signing with that key: a new publication outside
@@ -252,9 +252,10 @@ pub struct HubKeySettings {
 /// Checks the hub's keys and activates this process's hub key
 /// configuration, see [`SignedDirectory::start`]: in one transaction it
 /// reads the certificates already committed to the database, adds the
-/// configured files, stores every certificate that verifies, checks the
-/// keys at a reading of the hub clock from `clock` and stores every
-/// reading it acts on, also when it refuses.
+/// configured files, verifies the entire combined certificate set before
+/// storing any new certificate, checks the keys at a reading of the hub
+/// clock from `clock` and stores every reading it acts on, also when it
+/// refuses.
 /// Returns the media key with its signing window and the signing
 /// directory.
 ///
