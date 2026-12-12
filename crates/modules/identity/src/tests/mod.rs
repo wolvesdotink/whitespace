@@ -8,6 +8,7 @@ mod common;
 mod concurrency;
 mod deletion;
 mod export;
+mod proxy;
 
 use std::collections::HashMap;
 use std::future::Future;

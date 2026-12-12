@@ -1319,6 +1319,37 @@ pub(crate) const EXPORT_SLOT_CLASS: i32 = 0x6964_6578;
 /// The SQLSTATE of `query_canceled`, which a statement timeout raises.
 const QUERY_CANCELED: &str = "57014";
 
+/// The SQLSTATE of `idle_in_transaction_session_timeout`.
+const IDLE_IN_TRANSACTION_TIMEOUT: &str = "25P03";
+
+/// The SQLSTATE of `transaction_timeout`.
+const TRANSACTION_TIMEOUT: &str = "25P04";
+
+/// Whether `error` is one of the export's own server-side limits ending a
+/// statement or the session: a lock timeout, a statement timeout, an idle
+/// transaction timeout or a transaction timeout.
+pub(crate) fn is_export_timeout(error: &sqlx::Error) -> bool {
+    [
+        LOCK_NOT_AVAILABLE,
+        QUERY_CANCELED,
+        IDLE_IN_TRANSACTION_TIMEOUT,
+        TRANSACTION_TIMEOUT,
+    ]
+    .iter()
+    .any(|code| sqlstate_is(error, code))
+}
+
+/// The server-side timers of the export, in the order the export sets
+/// them. Each is the shorter of the export's own limit and the value the
+/// session inherited from the server, the database or the role, where a
+/// zero inherited value means no limit.
+const EXPORT_TIMERS: [&str; 4] = [
+    "lock_timeout",
+    "statement_timeout",
+    "idle_in_transaction_session_timeout",
+    "transaction_timeout",
+];
+
 /// The result of [`lock_for_export`].
 pub(crate) enum ExportLock {
     /// The export holds a slot, the account's standing lock and the
@@ -1351,39 +1382,95 @@ pub(crate) enum ExportLock {
 /// is still open, possibly failed, and the caller rolls it back before it
 /// reads anything else.
 ///
-/// The server enforces `deadline` on the transaction by itself: its
-/// `statement_timeout`, `idle_in_transaction_session_timeout` and
-/// `transaction_timeout` are the time left until `deadline`, set before
-/// the transaction takes any lock. So the backend ends a statement that
-/// waits or runs past the deadline, and ends the session of a transaction
-/// that lasts past it, also when the hub process no longer reads the
-/// connection. Its slot and locks end with it.
+/// The server enforces `deadline` on the transaction by itself, also when
+/// the hub process no longer reads the connection: its `statement_timeout`,
+/// `idle_in_transaction_session_timeout` and `transaction_timeout` are the
+/// time left until `deadline`, or a shorter limit the session inherited,
+/// and `lock_timeout` is the export's lock timeout or a shorter inherited
+/// one. The export never lifts a limit the server, the database or the
+/// role sets.
+///
+/// Postgres arms a `transaction_timeout` timer when a transaction starts
+/// and keeps it when the setting changes to another positive value inside
+/// the transaction. So the export first clears the timer that `BEGIN`
+/// armed with the inherited value, in the same statement that sets the new
+/// values, and the server arms the export's timer when the next statement
+/// starts, before the export takes any lock. That timer is relative: it
+/// starts a round trip after the hub measured the time left, so the
+/// server-side deadline is approximate and falls slightly after
+/// `deadline`. When `statement_timeout` or
+/// `idle_in_transaction_session_timeout` is not shorter than
+/// `transaction_timeout`, Postgres arms only the transaction timer, so with
+/// equal values the transaction timeout decides, and it ends the session.
+/// The slot and the locks end with the session.
 pub(crate) async fn lock_for_export(
     conn: &mut PgConnection,
     account: &AccountId,
     env: &Env,
     deadline: tokio::time::Instant,
 ) -> Result<ExportLock, Failure> {
+    // The values the session inherited, in milliseconds. Zero means no
+    // limit.
+    let inherited: Vec<(String, i64)> =
+        match sqlx::query_as("SELECT name, setting::bigint FROM pg_settings WHERE name = ANY($1)")
+            .bind(&EXPORT_TIMERS[..])
+            .fetch_all(&mut *conn)
+            .await
+        {
+            Ok(rows) => rows,
+            Err(err) if is_export_timeout(&err) => return Ok(ExportLock::Busy),
+            Err(err) => return Err(err.into()),
+        };
+    let inherited = |name: &str| {
+        inherited
+            .iter()
+            .find(|(n, _)| n == name)
+            .map_or(0, |(_, ms)| u128::try_from(*ms).unwrap_or(0))
+    };
+    // The shorter of `own` and the inherited value, and at least one
+    // millisecond: zero would mean no limit.
+    let limit = |name: &str, own: std::time::Duration| {
+        let own = own.as_millis();
+        let ms = match inherited(name) {
+            0 => own,
+            set => own.min(set),
+        };
+        ms.clamp(1, i32::MAX as u128).to_string()
+    };
+    if let Err(err) = sqlx::query("BEGIN ISOLATION LEVEL REPEATABLE READ")
+        .execute(&mut *conn)
+        .await
+    {
+        return if is_export_timeout(&err) {
+            Ok(ExportLock::Busy)
+        } else {
+            Err(err.into())
+        };
+    }
+    // The time left, measured as close to the statement that sets it as
+    // the hub can.
     let left = deadline.saturating_duration_since(tokio::time::Instant::now());
     if left.is_zero() {
         return Ok(ExportLock::Busy);
     }
-    // At least one millisecond: zero would mean no timeout.
-    let millis = |d: std::time::Duration| d.as_millis().clamp(1, i32::MAX as u128).to_string();
-    let left = millis(left);
-    sqlx::query("BEGIN ISOLATION LEVEL REPEATABLE READ")
-        .execute(&mut *conn)
-        .await?;
-    sqlx::query(
-        "SELECT set_config('lock_timeout', $1, true),
+    let set = sqlx::query(
+        "SELECT set_config('transaction_timeout', '0', true),
+                set_config('lock_timeout', $1, true),
                 set_config('statement_timeout', $2, true),
-                set_config('idle_in_transaction_session_timeout', $2, true),
-                set_config('transaction_timeout', $2, true)",
+                set_config('idle_in_transaction_session_timeout', $3, true),
+                set_config('transaction_timeout', $4, true)",
     )
-    .bind(millis(env.export.lock_timeout))
-    .bind(&left)
+    .bind(limit(EXPORT_TIMERS[0], env.export.lock_timeout))
+    .bind(limit(EXPORT_TIMERS[1], left))
+    .bind(limit(EXPORT_TIMERS[2], left))
+    .bind(limit(EXPORT_TIMERS[3], left))
     .execute(&mut *conn)
-    .await?;
+    .await;
+    match set {
+        Ok(_) => {}
+        Err(err) if is_export_timeout(&err) => return Ok(ExportLock::Busy),
+        Err(err) => return Err(err.into()),
+    }
     let mut slot = None;
     for n in 0..MAX_EXPORTS {
         let held = sqlx::query_scalar::<_, bool>("SELECT pg_try_advisory_xact_lock($1, $2)")
@@ -1393,7 +1480,7 @@ pub(crate) async fn lock_for_export(
             .await;
         let held = match held {
             Ok(held) => held,
-            Err(err) if sqlstate_is(&err, QUERY_CANCELED) => return Ok(ExportLock::Busy),
+            Err(err) if is_export_timeout(&err) => return Ok(ExportLock::Busy),
             Err(err) => return Err(err.into()),
         };
         if held {
@@ -1416,9 +1503,7 @@ pub(crate) async fn lock_for_export(
         Ok(Some(_)) => {}
         Ok(None) => return Ok(ExportLock::Missing),
         Err(err) if sqlstate_is(&err, SERIALIZATION_FAILURE) => return Ok(ExportLock::Conflict),
-        Err(err) if sqlstate_is(&err, LOCK_NOT_AVAILABLE) || sqlstate_is(&err, QUERY_CANCELED) => {
-            return Ok(ExportLock::Busy);
-        }
+        Err(err) if is_export_timeout(&err) => return Ok(ExportLock::Busy),
         Err(err) => return Err(err.into()),
     }
     let own = sqlx::query_scalar::<_, i32>(
@@ -1432,12 +1517,17 @@ pub(crate) async fn lock_for_export(
         Ok(None) => return Err(Failure::Internal("an account without its account id row")),
         Err(err) if sqlstate_is(&err, SERIALIZATION_FAILURE) => return Ok(ExportLock::Conflict),
         Err(err) if sqlstate_is(&err, LOCK_NOT_AVAILABLE) => return Ok(ExportLock::InProgress),
+        Err(err) if is_export_timeout(&err) => return Ok(ExportLock::Busy),
         Err(err) => return Err(err.into()),
     }
-    sqlx::query("SET TRANSACTION READ ONLY")
+    match sqlx::query("SET TRANSACTION READ ONLY")
         .execute(&mut *conn)
-        .await?;
-    Ok(ExportLock::Held)
+        .await
+    {
+        Ok(_) => Ok(ExportLock::Held),
+        Err(err) if is_export_timeout(&err) => Ok(ExportLock::Busy),
+        Err(err) => Err(err.into()),
+    }
 }
 
 /// Ends the transaction that [`lock_for_export`] began, whatever state it

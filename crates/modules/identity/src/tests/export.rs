@@ -10,12 +10,16 @@
 use std::time::Duration;
 
 use axum::http::StatusCode;
+use std::sync::Arc;
+
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::{Connection, PgConnection, PgPool};
 use tokio::time::Instant;
 use ws_protocol::identity::ExportOpenError;
 
 use super::common::*;
-use super::{gated_hub, gated_hub_with};
+use super::proxy::Proxy;
+use super::{Gates, gated_hub, gated_hub_with};
 use crate::env::ExportLimits;
 use crate::hooks::Point;
 use crate::store::{EXPORT_SLOT_CLASS, MAX_EXPORTS};
@@ -296,6 +300,17 @@ async fn export_blocked_in_a_query(
     gates: &super::Gates,
     account: &Account,
 ) -> ((Recipient, axum::response::Response), PgConnection) {
+    export_blocked_by(hub, gates, account, &hub.pool).await
+}
+
+/// As [`export_blocked_in_a_query`], with the blocking connection opened
+/// to the database of `blocker_pool`, with its settings.
+async fn export_blocked_by(
+    hub: &Hub,
+    gates: &super::Gates,
+    account: &Account,
+    blocker_pool: &PgPool,
+) -> ((Recipient, axum::response::Response), PgConnection) {
     let locked = gates.arm(Point::ExportLocked);
     let (request, recipient) = hub.begin_export(account.id, &account.device, account.id);
     let response = tokio::spawn({
@@ -309,7 +324,7 @@ async fn export_blocked_in_a_query(
         }
     });
     locked.reached().await;
-    let mut blocker = connection(&hub.pool).await;
+    let mut blocker = connection(blocker_pool).await;
     for statement in [
         "BEGIN",
         "LOCK TABLE identity.device_keys IN ACCESS EXCLUSIVE MODE",
@@ -486,6 +501,152 @@ async fn an_export_past_its_deadline_ends_incomplete_and_frees_everything(pool: 
     wait_until_released(&hub.pool).await;
     let lines = hub.export_lines(&account).await;
     assert_eq!(lines.last().map(|l| l["type"].clone()), Some("end".into()));
+}
+
+// Limits the session inherits from the server, the database or the role.
+
+/// A hub whose pool connects with `options`, and whose sessions inherit
+/// `settings` the way a role or database default would set them, with
+/// export limits `limits`. The migrations run first on `pool`, without the
+/// settings, so a short inherited limit cannot end them.
+async fn hub_with_session_defaults(
+    pool: PgPool,
+    options: PgConnectOptions,
+    settings: &[(&str, &str)],
+    limits: ExportLimits,
+) -> (Hub, Arc<Gates>) {
+    drop(gated_hub(pool).await);
+    let session = PgPoolOptions::new()
+        .max_connections(2)
+        .acquire_timeout(SINGLE_POOL_ACQUIRE)
+        .connect_with(options.options(settings.iter().copied()))
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    gated_hub_with(session, |identity| identity.with_export_limits(limits)).await
+}
+
+/// Runs an export whose query waits for a table lock, in sessions that
+/// inherit `settings`, and checks that the server ends it by itself, with
+/// the table lock still held, once `limit` passed: an export of `deadline`
+/// whose reader stays.
+async fn the_server_ends_a_blocked_export(
+    pool: PgPool,
+    settings: &[(&str, &str)],
+    deadline: Duration,
+    limit: Duration,
+) {
+    let limits = ExportLimits {
+        deadline,
+        ..patient_locks()
+    };
+    let options = (*pool.connect_options()).clone();
+    let (hub, gates) = hub_with_session_defaults(pool.clone(), options, settings, limits).await;
+    let account = hub.create_account().await;
+    let started = Instant::now();
+    let ((recipient, response), blocker) = export_blocked_by(&hub, &gates, &account, &pool).await;
+    let (sealed, failed) = tokio::time::timeout(WAIT_LIMIT, read_body(response))
+        .await
+        .unwrap_or_else(|_| panic!("the export's body did not end"));
+    assert!(failed, "the body ends with an error");
+    assert!(matches!(
+        hub.open_export(&recipient, &sealed),
+        Err(ExportOpenError::Incomplete)
+    ));
+    // The blocker still holds the table lock, so only the server's own
+    // timers can end the export's backend.
+    wait_until_released(&pool).await;
+    let took = started.elapsed();
+    assert!(took < limit, "the server ended the export after {took:?}");
+    end_block(blocker).await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_inherited_longer_transaction_timeout_does_not_outlast_the_deadline(pool: PgPool) {
+    // The inherited timer starts at `BEGIN` and outlasts every wait of the
+    // test. The export's own timer must replace it.
+    the_server_ends_a_blocked_export(
+        pool,
+        &[("transaction_timeout", "60s")],
+        Duration::from_secs(3),
+        WAIT_LIMIT,
+    )
+    .await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn inherited_longer_limits_do_not_outlast_the_deadline(pool: PgPool) {
+    the_server_ends_a_blocked_export(
+        pool,
+        &[
+            ("transaction_timeout", "60s"),
+            ("statement_timeout", "60s"),
+            ("idle_in_transaction_session_timeout", "60s"),
+            ("lock_timeout", "60s"),
+        ],
+        Duration::from_secs(3),
+        WAIT_LIMIT,
+    )
+    .await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_inherited_longer_statement_timeout_does_not_outlast_the_deadline(pool: PgPool) {
+    the_server_ends_a_blocked_export(
+        pool,
+        &[("statement_timeout", "60s")],
+        Duration::from_secs(3),
+        WAIT_LIMIT,
+    )
+    .await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_inherited_shorter_transaction_timeout_still_ends_the_export(pool: PgPool) {
+    // The export's deadline is 15 minutes. The shorter inherited limit
+    // stays in force: the export does not lift it.
+    the_server_ends_a_blocked_export(
+        pool,
+        &[("transaction_timeout", "2s")],
+        ExportLimits::default().deadline,
+        Duration::from_secs(15),
+    )
+    .await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_inherited_longer_idle_timeout_does_not_outlast_the_deadline(pool: PgPool) {
+    // The hub stops talking to the server while the export's session is
+    // idle in its transaction: only the server's timers can end it.
+    let proxy = Proxy::start(&pool).await;
+    let limits = ExportLimits {
+        deadline: Duration::from_secs(3),
+        ..ExportLimits::default()
+    };
+    let (hub, gates) = hub_with_session_defaults(
+        pool.clone(),
+        proxy.options(&pool),
+        &[("idle_in_transaction_session_timeout", "60s")],
+        limits,
+    )
+    .await;
+    let account = hub.create_account().await;
+    let writing = gates.arm(Point::ExportWriting);
+    let (recipient, export) = spawn_export(&hub, &account);
+    writing.reached().await;
+    proxy.freeze();
+    writing.release();
+    // The proxy holds the hub's sockets open, so the server sees no
+    // closed connection either.
+    wait_until_released(&pool).await;
+    let (status, _, sealed, failed) = tokio::time::timeout(WAIT_LIMIT, joined(export))
+        .await
+        .unwrap_or_else(|_| panic!("the export's body did not end"));
+    assert_eq!(status, StatusCode::OK);
+    assert!(failed, "the body ends with an error");
+    assert!(matches!(
+        hub.open_export(&recipient, &sealed),
+        Err(ExportOpenError::Incomplete)
+    ));
 }
 
 // The deletion's own checks.
