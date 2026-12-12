@@ -374,7 +374,9 @@ where
     }
     let headers = request.headers();
     // Section 6.1: a body above the cap is refused before parsing, here
-    // even before reading it when its length says so.
+    // even before reading it when its length says so. Every other check
+    // comes after the body was read within the cap, so that a body above
+    // it gets `too_large` whatever its framing.
     match content_length(headers) {
         Ok(Some(len)) if len > MAX_LEASE_BATCH_LEN as u64 => {
             return shared.problem(&method, "too_large");
@@ -382,9 +384,7 @@ where
         Err(()) => return shared.problem(&method, "malformed"),
         _ => {}
     }
-    if !content_type_is(headers, LEASE_BATCH) {
-        return shared.problem(&method, "unsupported_media_type");
-    }
+    let media_type_ok = content_type_is(headers, LEASE_BATCH);
     let body = match read_capped(
         request.into_body(),
         MAX_LEASE_BATCH_LEN,
@@ -395,6 +395,9 @@ where
         Ok(body) => body,
         Err(code) => return shared.problem(&method, code),
     };
+    if !media_type_ok {
+        return shared.problem(&method, "unsupported_media_type");
+    }
     let batch = match LeaseBatch::from_request_body(&body, shared.limits.max_lease_batch) {
         Ok(batch) => batch,
         Err(code) => return shared.problem(&method, code.as_str()),

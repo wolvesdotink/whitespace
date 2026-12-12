@@ -168,3 +168,54 @@ async fn repeated_field_lines_count_as_one_list(pool: PgPool) {
     let (head, _) = get_over(&server, &path, "Range: bytes=0-1\r\nRange: bytes=0-1\r\n").await;
     assert_eq!(head.status, 200);
 }
+
+/// The largest lease batch body, section 6.1.
+const LEASE_CAP: usize = 8_659_044;
+
+#[sqlx::test(migrations = false)]
+async fn an_oversized_lease_body_is_too_large_whatever_its_framing(pool: PgPool) {
+    let f = fixture(pool).await;
+    let server = Server::start(api(&f, limits()).router(), WAIT_LIMIT).await;
+    let head = |framing: &str| {
+        format!(
+            "POST /v1/leases HTTP/1.1\r\nHost: provider\r\nContent-Type: text/plain\r\n{framing}\r\n"
+        )
+    };
+
+    // With Content-Length: refused before the body is read.
+    let mut conn = server.connect().await;
+    conn.send(head(&format!("Content-Length: {}\r\n", LEASE_CAP + 1)).as_bytes())
+        .await;
+    let (answer, body) = conn.answer().await;
+    assert_eq!((answer.status, code_of(&body).as_str()), (413, "too_large"));
+
+    // Chunked: refused once the body passes the cap while it is read. The
+    // client sends one byte more than the cap and then waits.
+    let mut conn = server.connect().await;
+    conn.send(head("Transfer-Encoding: chunked\r\n").as_bytes())
+        .await;
+    conn.send(format!("{:x}\r\n", LEASE_CAP + 1).as_bytes())
+        .await;
+    // A server that answers early may close before it took every byte.
+    let _ = conn.try_send(&vec![0u8; LEASE_CAP + 1]).await;
+    let (answer, body) = conn.answer().await;
+    assert_eq!((answer.status, code_of(&body).as_str()), (413, "too_large"));
+
+    // Within the cap, the media type is checked after the body was read,
+    // in both framings.
+    for framing in ["Content-Length: 3\r\n", "Transfer-Encoding: chunked\r\n"] {
+        let mut conn = server.connect().await;
+        conn.send(head(framing).as_bytes()).await;
+        if framing.starts_with("Content-Length") {
+            conn.send(&[1, 0, 0]).await;
+        } else {
+            conn.send(b"3\r\n\x01\x00\x00\r\n0\r\n\r\n").await;
+        }
+        let (answer, body) = conn.answer().await;
+        assert_eq!(
+            (answer.status, code_of(&body).as_str()),
+            (415, "unsupported_media_type"),
+            "{framing}"
+        );
+    }
+}

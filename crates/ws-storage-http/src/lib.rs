@@ -18,6 +18,12 @@
 //! - Every `/v1` endpoint answers `503 unavailable` until restart recovery
 //!   has run (storage section 10.5). The provider description and CORS
 //!   preflights do not depend on it.
+//! - A lease batch body above 8659044 bytes gives `413 too_large` whatever
+//!   its framing and its `Content-Type`: a `Content-Length` above the cap
+//!   before the body is read, a body without one as soon as it passes the
+//!   cap. The media type is checked only after the body was read within
+//!   the cap, and a wrong one then gives `415 unsupported_media_type`
+//!   before the batch is parsed.
 //! - A refused upload closes its connection (`Connection: close`), so an
 //!   unread body is never read.
 //! - An upload body that ends before its `Content-Length` gives
