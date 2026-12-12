@@ -165,8 +165,10 @@
 //! shows no revocation at or before the post's receipt time (section 15).
 //! A page, its end and its cursor depend on the posts it may serve only:
 //! it reads on past withheld rows until it is full or the rows end, see
-//! [`page`]. So an answer is the same with or without a withheld row, and
-//! a cursor never names a post the hub did not serve.
+//! [`page`]. So an answer with a withheld row equals the answer with that
+//! row deleted, and a cursor never names a post the hub did not serve.
+//! Neither equals the answer had the post never been published: the
+//! feed's mark counts every publication, see [`feed_page`].
 //!
 //! # The work of a page
 //!
@@ -739,7 +741,7 @@ const MAX_BATCH: i64 = 1024;
 /// graph for a list built from it.
 ///
 /// The page, its end and the post after it depend on servable rows only,
-/// so a withheld row changes nothing in the answer. The page scans the
+/// so a withheld row and a deleted row give the same page. The page scans the
 /// rows below the cursor in batches, in the order of the rule, drops the
 /// withheld ones by the key directory, and goes on until it holds
 /// `limit + 1` servable rows or the rows end. The first `limit` are the
@@ -834,7 +836,10 @@ pub(crate) async fn account_page(
 /// One page of the following feed of `reader`: the posts of the accounts
 /// it follows when the page is read, newest first, below the sequence
 /// number `before`. Returns the page and the highest sequence number its
-/// snapshot sees, the mark of a page read without a cursor.
+/// snapshot sees, the mark of a page read without a cursor. That is the
+/// counter's value, the latest publication of the whole hub, also when
+/// that publication is withheld, deleted or of an account the reader does
+/// not follow.
 pub(crate) async fn feed_page(
     pool: &PgPool,
     directory: &dyn KeyDirectory,

@@ -91,8 +91,12 @@
 //!
 //! # New posts in the feed
 //!
-//! The feed's `mark` is the highest sequence number of the snapshot that
-//! served a page read without a cursor. The app passes the mark it kept as
+//! The feed's `mark` is the highest sequence number of the whole hub in
+//! the snapshot that served a page read without a cursor, also when that
+//! publication is withheld, deleted or of an account the caller does not
+//! follow. An answer with a withheld post equals the answer with that
+//! post deleted, the mark included, but not the answer had it never been
+//! published. The app passes the mark it kept as
 //! `since` on every page of a walk. A post is new if its number is above
 //! the mark, and the new posts of a walk come first, because the order is
 //! the order of the numbers. The answer says how many posts of the page

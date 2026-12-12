@@ -724,7 +724,9 @@ export interface components {
             /**
              * @description On a page read without `cursor`: the mark to pass as `since` on a
              *     later walk. Every post published after this page was read is new
-             *     against it. Null on a page read with `cursor`. The app keeps it on
+             *     against it. It is the latest publication sequence number of the
+             *     whole hub when the page was read, which counts withheld and deleted
+             *     posts and posts of accounts the caller does not follow. Null on a page read with `cursor`. The app keeps it on
              *     the phone, and the hub stores nothing about what an account has
              *     seen.
              */

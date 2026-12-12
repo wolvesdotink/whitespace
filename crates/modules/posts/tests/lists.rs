@@ -881,3 +881,42 @@ async fn a_withheld_post_changes_no_answer(pool: PgPool) {
         assert_eq!(a, b);
     }
 }
+
+/// What an answer with a withheld post does not hide: the publication
+/// took a sequence number, and the mark of a first feed page is the exact
+/// latest number of the whole hub. An empty feed answers mark 0 before any
+/// publication, and mark 1 when the only publication is withheld, deleted,
+/// or of an account the reader does not follow.
+#[sqlx::test(migrations = false)]
+async fn the_mark_counts_withheld_deleted_and_unfollowed_publications(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let reader = account(30);
+    let quill = site.creator(account(1), 1).await;
+    site.follow(reader, quill.account).await;
+    let mark = |n: u64| Some(format!("03{n:016x}"));
+
+    let empty = site.feed(reader, "").await;
+    assert!(empty.post_ids().is_empty());
+    assert_eq!(empty.text("mark"), mark(0));
+
+    // Withheld: revoked at its receipt time.
+    let id = publish_at(&site, &quill, "Withheld.", START).await;
+    site.revoke_at(quill.key_id(), START).await;
+    let withheld = site.feed(reader, "").await;
+    assert!(withheld.post_ids().is_empty());
+    assert_eq!(withheld.text("mark"), mark(1));
+
+    // Deleted: the same answer.
+    site.delete(quill.account, &id)
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    assert_eq!(site.feed(reader, "").await, withheld);
+
+    // A publication of an account the reader does not follow moves the
+    // mark the same way.
+    let wren = site.creator(account(2), 2).await;
+    publish_at(&site, &wren, "Not followed.", START + 1).await;
+    let unfollowed = site.feed(reader, "").await;
+    assert!(unfollowed.post_ids().is_empty());
+    assert_eq!(unfollowed.text("mark"), mark(2));
+}
