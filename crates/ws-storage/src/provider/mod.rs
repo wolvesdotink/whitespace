@@ -376,6 +376,13 @@ where
         self.inner.state.clock(&self.inner.clock).await
     }
 
+    /// The system clock this provider reads, for a transport that must
+    /// stop work at a time the protocol sets, such as an upload's
+    /// completion deadline. The provider clock is never earlier than it.
+    pub fn system_clock(&self) -> &C {
+        &self.inner.clock
+    }
+
     /// The options this provider was built with.
     pub fn options(&self) -> &ProviderOptions {
         &self.inner.options

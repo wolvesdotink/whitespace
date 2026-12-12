@@ -210,9 +210,23 @@ mod requests {
             code(p.open_range(absent, Some(RangeRequest::From(5000))).await),
             "not_found"
         );
-        let whole = p.open_range(id, None).await.unwrap();
+        let mut whole = p.open_range(id, None).await.unwrap();
         assert!(!whole.is_partial());
         assert_eq!(whole.remaining(), 1000);
+        // Narrowed after the open, as a transport does after it checked
+        // request preconditions.
+        assert_eq!(
+            refusal(whole.narrow(RangeRequest::From(1000))),
+            Refusal::RangeNotSatisfiable
+        );
+        assert_eq!(whole.remaining(), 1000);
+        whole.narrow(RangeRequest::Suffix(3)).unwrap();
+        assert!(whole.is_partial());
+        assert_eq!(whole.next_chunk().await.unwrap().unwrap(), bytes[997..]);
+        assert_eq!(
+            refusal(whole.narrow(RangeRequest::From(0))),
+            Refusal::RangeNotSatisfiable
+        );
     }
 
     /// Restarts the fixture with a provider whose downloads look again

@@ -213,6 +213,30 @@ where
         }
     }
 
+    /// Narrows a download that has sent nothing yet to the range a client
+    /// asked for, resolved against the object's size. A transport that
+    /// must evaluate request preconditions after the serving check and
+    /// before the range, as section 8.2 of the HTTP binding says, opens the
+    /// whole object, checks them, and then calls this.
+    ///
+    /// # Errors
+    ///
+    /// [`Refusal::RangeNotSatisfiable`] if [`RangeRequest::resolve`]
+    /// cannot satisfy the request, or if the download has sent bytes
+    /// already. The download keeps its range then.
+    pub fn narrow(&mut self, request: RangeRequest) -> Result<(), ProviderError> {
+        if self.next != self.start {
+            return Err(Refusal::RangeNotSatisfiable.into());
+        }
+        let range = request
+            .resolve(self.served.size)
+            .ok_or(Refusal::RangeNotSatisfiable)?;
+        self.start = range.start;
+        self.next = range.start;
+        self.end = range.end;
+        Ok(())
+    }
+
     /// Whether this download sends less than the whole object.
     pub fn is_partial(&self) -> bool {
         self.start != 0 || self.end != self.served.size
