@@ -55,7 +55,8 @@ jobs:
         env:
           LIBCRUX_DISABLE_SIMD256: 1
 
-  # ws-crypto, ws-protocol and ws-mls run in the iOS, Android and web apps.
+  # ws-crypto, ws-protocol, ws-mls and ws-ffi run in the iOS, Android and
+  # web apps.
   # Checking them for those targets proves they build there without a C
   # cross-compiler.
   crypto-targets:
@@ -79,6 +80,10 @@ jobs:
       - run: cargo check -p ws-mls --locked --target wasm32-unknown-unknown
       - run: cargo check -p ws-mls --locked --target aarch64-linux-android
       - run: cargo check -p ws-mls --locked --target aarch64-apple-ios
+      - run: cargo check -p ws-ffi --locked --target wasm32-unknown-unknown
+      - run: cargo check -p ws-ffi --locked --target aarch64-linux-android
+      - run: cargo check -p ws-ffi --locked --target aarch64-apple-ios
+      - run: cargo clippy -p ws-ffi --locked --target wasm32-unknown-unknown -- -D warnings
 
   # Phones run libcrux's NEON code on aarch64. The proofs do not cover it,
   # so the known-answer and property tests run on a native arm64 runner,
@@ -130,6 +135,85 @@ jobs:
           echo "CARGO_TARGET_WASM32_WASIP1_RUNNER=$RUNNER_TEMP/${name}/wasmtime" >> "$GITHUB_ENV"
       - name: Test ws-crypto on wasm32-wasip1
         run: cargo test -p ws-crypto --locked --target wasm32-wasip1
+      - name: Test ws-ffi on wasm32-wasip1
+        run: cargo test -p ws-ffi --locked --target wasm32-wasip1
+
+  # packages/crypto commits the WebAssembly module of ws-ffi. This rebuilds
+  # it and fails if the result differs from what is committed, so the
+  # module is what the sources and the pinned tools give.
+  crypto-wasm-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      # Keep in step with the wasm-bindgen crate in Cargo.lock and with
+      # packages/crypto/scripts/build-wasm.sh. The digest is the SHA-256 of
+      # the crate archive on crates.io, the `cksum` of its registry index
+      # entry.
+      WASM_BINDGEN_VERSION: 0.2.130
+      WASM_BINDGEN_CLI_SHA256: c37f6904387d19a319525c74af274c73912f3871c35555aa49f3ea64ebb2fc7a
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install toolchain from rust-toolchain.toml and wasm32-unknown-unknown
+        run: |
+          rustup toolchain install
+          rustup target add wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Install wasm-bindgen-cli from its checked crate archive
+        run: |
+          name="wasm-bindgen-cli-${WASM_BINDGEN_VERSION}"
+          curl --proto '=https' --tlsv1.2 -sSfL -o "$RUNNER_TEMP/${name}.crate" \
+            "https://static.crates.io/crates/wasm-bindgen-cli/${name}.crate"
+          echo "${WASM_BINDGEN_CLI_SHA256}  $RUNNER_TEMP/${name}.crate" | sha256sum --check --strict
+          tar -xzf "$RUNNER_TEMP/${name}.crate" -C "$RUNNER_TEMP"
+          # From the repository, so the toolchain of rust-toolchain.toml
+          # builds it, with the lock file the archive ships.
+          cargo install --locked --path "$RUNNER_TEMP/${name}"
+      - name: Rebuild the module
+        run: packages/crypto/scripts/build-wasm.sh
+      - name: Compare with the committed module
+        run: git diff --exit-code -- packages/crypto/src/generated
+
+  # The hub tests of packages/crypto: the package and the typed client
+  # against a hub the tests start from bins/ws-api/examples/test_hub.rs.
+  client-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        # Keep the image in step with compose.yaml.
+        image: postgres:19.0-alpine@sha256:5ff02674c0b20dbb699e58729e56619dec69c9f3f691f303b629c0326f552c89
+        env:
+          POSTGRES_USER: whitespace
+          POSTGRES_PASSWORD: whitespace
+          POSTGRES_DB: whitespace
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U whitespace -d whitespace"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      # The test hub creates a database of its own on this server.
+      DATABASE_URL: postgres://whitespace:whitespace@localhost:5432/whitespace
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build the test hub
+        run: cargo build --locked -p ws-api --example test_hub
+      - run: pnpm --filter @whitespace/crypto test:hub
 
   deny:
     runs-on: ubuntu-latest

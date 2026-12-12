@@ -1,0 +1,152 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fromHex, type UnixSeconds, unixSeconds } from "../src/index.ts";
+
+interface PublishedJson {
+  post: string;
+  post_id: string;
+  record: string;
+  standing: string;
+  device_key_id: string;
+}
+
+interface FixtureJson {
+  now: number;
+  hub_root_key: string;
+  hub_key_certificates: string[];
+  account: string;
+  account_root_key: string;
+  root_key_statement: string;
+  active: PublishedJson;
+  revoked: PublishedJson;
+  boundary: BoundaryJson;
+}
+
+interface BoundaryJson {
+  now: number;
+  hub_key_certificates: string[];
+  root_key_statement: string;
+  at_bound: PublishedJson;
+  published_past_bound: PublishedJson;
+  created_past_bound: PublishedJson;
+  floor_at_bound: string;
+  floor_past_bound: string;
+}
+
+/**
+ * Answers for a viewer whose clock reads `maxUnixSeconds`, with the keys and
+ * the hub of the main fixture. Two posts carry a time one second past it,
+ * within the allowed clock skew, and one stored state has a floor past it.
+ */
+export interface Boundary {
+  now: UnixSeconds;
+  hubKeyCertificates: Uint8Array[];
+  rootKeyStatement: Uint8Array;
+  atBound: Published;
+  publishedPastBound: Published;
+  createdPastBound: Published;
+  floorAtBound: Uint8Array;
+  floorPastBound: Uint8Array;
+}
+
+export interface Published {
+  post: Uint8Array;
+  postIdText: string;
+  postId: Uint8Array;
+  record: Uint8Array;
+  standing: Uint8Array;
+  deviceKeyId: Uint8Array;
+}
+
+export interface Fixture {
+  now: UnixSeconds;
+  hubRootKey: Uint8Array;
+  hubKeyCertificates: Uint8Array[];
+  account: Uint8Array;
+  accountRootKey: Uint8Array;
+  rootKeyStatement: Uint8Array;
+  active: Published;
+  revoked: Published;
+  boundary: Boundary;
+}
+
+function published(p: PublishedJson): Published {
+  return {
+    post: fromHex(p.post),
+    postIdText: p.post_id,
+    postId: fromHex(p.post_id),
+    record: fromHex(p.record),
+    standing: fromHex(p.standing),
+    deviceKeyId: fromHex(p.device_key_id),
+  };
+}
+
+/**
+ * The fixture that crates/ws-ffi/tests/viewer.rs writes and checks: a post
+ * and the directory answers a viewer needs, signed from test seeds.
+ */
+export function loadFixture(): Fixture {
+  const json = JSON.parse(
+    readFileSync(join(__dirname, "fixtures", "viewer.json"), "utf8"),
+  ) as FixtureJson;
+  return {
+    now: unixSeconds(json.now),
+    hubRootKey: fromHex(json.hub_root_key),
+    hubKeyCertificates: json.hub_key_certificates.map(fromHex),
+    account: fromHex(json.account),
+    accountRootKey: fromHex(json.account_root_key),
+    rootKeyStatement: fromHex(json.root_key_statement),
+    active: published(json.active),
+    revoked: published(json.revoked),
+    boundary: {
+      now: unixSeconds(json.boundary.now),
+      hubKeyCertificates: json.boundary.hub_key_certificates.map(fromHex),
+      rootKeyStatement: fromHex(json.boundary.root_key_statement),
+      atBound: published(json.boundary.at_bound),
+      publishedPastBound: published(json.boundary.published_past_bound),
+      createdPastBound: published(json.boundary.created_past_bound),
+      floorAtBound: fromHex(json.boundary.floor_at_bound),
+      floorPastBound: fromHex(json.boundary.floor_past_bound),
+    },
+  };
+}
+
+/** Bytes as a string of hex, to search other text for them. */
+export function hexOf(bytes: Uint8Array): string {
+  return Buffer.from(bytes).toString("hex");
+}
+
+/**
+ * Every form in which ordinary output could show `secret`: hex in either
+ * case, base64 and base64url, decimal numbers as JSON and Node's inspection
+ * write them, and Node's `<Buffer 0c 22 ...>` (found as hex once whitespace
+ * is removed). Each is made from 24-byte windows at three offsets, so a
+ * secret inside longer bytes is found at any base64 alignment, and 24 bytes
+ * are too many to match by chance.
+ */
+function forms(secret: Uint8Array): { plain: string[]; squashed: RegExp[] } {
+  const plain: string[] = [];
+  const squashed: RegExp[] = [];
+  for (const offset of [0, 1, 2]) {
+    const w = Buffer.from(secret.subarray(offset, offset + 24));
+    const hex = w.toString("hex");
+    plain.push(hex, hex.toUpperCase());
+    // The middle of an encoding does not depend on what comes before.
+    plain.push(w.toString("base64").slice(4, 28), w.toString("base64url").slice(4, 28));
+    const numbers = [...w];
+    // `[12,34]` from JSON, `[ 12, 34 ]` or columns from inspection.
+    squashed.push(new RegExp(`(^|\\D)${numbers.join(",")}(\\D|$)`));
+    // `{"0":12,"1":34}`, JSON of a typed array, at any index.
+    squashed.push(new RegExp(numbers.map((n) => `"?\\d+"?:${n}`).join(",")));
+    // Hex with any separators removed, such as `<Buffer 0c 22>`.
+    squashed.push(new RegExp(hex, "i"));
+  }
+  return { plain, squashed };
+}
+
+/** Whether `haystack` shows `secret` in any form of `forms`. */
+export function contains(haystack: string, needle: Uint8Array): boolean {
+  const { plain, squashed } = forms(needle);
+  const compact = haystack.replace(/\s+/g, "");
+  return plain.some((form) => haystack.includes(form)) || squashed.some((re) => re.test(compact));
+}

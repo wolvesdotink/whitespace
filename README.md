@@ -12,6 +12,7 @@ The full product and architecture plan is in [docs/PLAN.md](docs/PLAN.md).
 apps/
   mobile      Expo app for iOS, Android and web
 packages/
+  crypto      Client core for the web and Node: ws-ffi as WebAssembly with a typed API
   i18n        Translation layer: message files, locale helpers
   ui          Design system: tokens, themes, icons, logo, primitives
 bins/         Rust binaries
@@ -21,6 +22,7 @@ bins/         Rust binaries
 crates/       Rust library crates
   ws-core     Module trait, migrations and event outbox
   ws-app      Module list and process setup shared by the binaries
+  ws-ffi      Client core behind one interface for bindings: account keys, signed requests, posts, post verification
   ws-crypto   ML-KEM, ML-DSA, XChaCha20-Poly1305 and BLAKE3, the only code that touches algorithms
   ws-mls      Spike: MLS with the pure post-quantum suite through OpenMLS
   ws-protocol Storage, identity, posts and key directory protocol formats: manifests, grants, leases, device certificates, signed requests, posts, directory answers

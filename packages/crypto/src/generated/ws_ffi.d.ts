@@ -1,0 +1,426 @@
+/* tslint:disable */
+/* eslint-disable */
+
+/**
+ * One block of a verified post.
+ */
+export class PostBlock {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * The alt text of an image.
+     */
+    readonly altText: string | undefined;
+    /**
+     * The aspect ratio code of an image.
+     */
+    readonly aspectRatio: number | undefined;
+    /**
+     * The content id of an image's original.
+     */
+    readonly imageOriginal: string | undefined;
+    /**
+     * `"text"`, `"image"` or `"unsupported"`.
+     */
+    readonly kind: string;
+    /**
+     * The text of a text block.
+     */
+    readonly text: string | undefined;
+    /**
+     * The block type code.
+     */
+    readonly typeCode: number;
+}
+
+/**
+ * An account root key.
+ */
+export class RootKey {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Signs a device certificate.
+     */
+    certifyDevice(account: Uint8Array | number[], device_key: Uint8Array | number[], issued_at: number): Uint8Array;
+    /**
+     * The stored form of the secret key.
+     */
+    exportForDeviceStorage(): Uint8Array;
+    /**
+     * Generates a new root key.
+     */
+    static generate(): RootKey;
+    /**
+     * The key id.
+     */
+    keyId(): Uint8Array;
+    /**
+     * The body of `POST /identity/reservations`.
+     */
+    reservationBody(): string;
+    /**
+     * Loads a root key from its stored form. The buffer is wiped.
+     */
+    static restore(stored: Uint8Array | number[]): RootKey;
+    /**
+     * Signs a device revocation.
+     */
+    revokeDevice(account: Uint8Array | number[], device_key_id: Uint8Array | number[], signed_at: number): SignedStatement;
+    /**
+     * The encoded verifying key.
+     */
+    verifyingKey(): Uint8Array;
+}
+
+/**
+ * A device key fixed to one account and hub.
+ */
+export class Session {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * The account id in hex.
+     */
+    accountText(): string;
+    /**
+     * The account id.
+     */
+    account(): Uint8Array;
+    /**
+     * The body of `POST /identity/accounts/{account}/certificates`.
+     */
+    addDeviceBody(certificate: Uint8Array | number[], root_key: Uint8Array | number[], device_time: number): string;
+    /**
+     * The audience.
+     */
+    audience(): Uint8Array;
+    /**
+     * The body of `POST /identity/accounts`.
+     */
+    createAccountBody(certificate: Uint8Array | number[], root_key: Uint8Array | number[], device_time: number): string;
+    /**
+     * The key id of the device key.
+     */
+    deviceKeyId(): Uint8Array;
+    /**
+     * The encoded device verifying key.
+     */
+    deviceKey(): Uint8Array;
+    /**
+     * The stored form of the session.
+     */
+    exportForDeviceStorage(): Uint8Array;
+    /**
+     * Generates a device key for `account` on the hub `hub_root_key`.
+     */
+    static generate(account: Uint8Array | number[], hub_root_key: Uint8Array | number[]): Session;
+    /**
+     * Whether the session signed out.
+     */
+    isSignedOut(): boolean;
+    /**
+     * Loads a session from its stored form. The buffer is wiped.
+     *
+     * The public hub key comes first. The generated glue copies the
+     * arguments into WebAssembly memory in order and frees the copies
+     * without wiping them if a later conversion throws, so the secret is
+     * the last argument it copies.
+     */
+    static restore(hub_root_key: Uint8Array | number[], stored: Uint8Array | number[]): Session;
+    /**
+     * Signs out and drops the device key.
+     */
+    signOut(device_time: number): SignedStatement;
+    /**
+     * The value of the `Whitespace-Signature` header for one request.
+     */
+    signRequest(method: string, path: string, query: string, body: Uint8Array | number[], device_time: number): string;
+    /**
+     * Signs a post of one text block.
+     */
+    signTextPost(text: string, language: string | null | undefined, created_at: number): SignedPost;
+}
+
+/**
+ * A signed post.
+ */
+export class SignedPost {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * The JSON body.
+     */
+    readonly body: string;
+    /**
+     * The envelope.
+     */
+    readonly envelope: Uint8Array;
+    /**
+     * The post id in hex.
+     */
+    readonly postIdText: string;
+    /**
+     * The post id, 33 bytes.
+     */
+    readonly postId: Uint8Array;
+}
+
+/**
+ * An envelope and the JSON body that carries it.
+ */
+export class SignedStatement {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * The JSON body.
+     */
+    readonly body: string;
+    /**
+     * The envelope.
+     */
+    readonly envelope: Uint8Array;
+}
+
+/**
+ * A verified post, with its times checked by [`number`].
+ */
+export class VerifiedPost {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * The creator's account id in hex.
+     */
+    readonly accountText: string;
+    /**
+     * The creator's account id.
+     */
+    readonly account: Uint8Array;
+    /**
+     * The blocks, in order.
+     */
+    readonly blocks: PostBlock[];
+    /**
+     * When the creator's device says it made the post.
+     */
+    readonly createdAt: number;
+    /**
+     * The language tag, if any.
+     */
+    readonly language: string | undefined;
+    /**
+     * Whether the post carries the paid-partnership label.
+     */
+    readonly paidPartnership: boolean;
+    /**
+     * The post id in hex.
+     */
+    readonly postIdText: string;
+    /**
+     * The post id, 33 bytes.
+     */
+    readonly postId: Uint8Array;
+    /**
+     * When the hub published the post.
+     */
+    readonly publishedAt: number;
+    /**
+     * When the hub first received the post.
+     */
+    readonly receivedAt: number;
+    /**
+     * The key id of the signing device key.
+     */
+    readonly signerKeyId: Uint8Array;
+}
+
+/**
+ * The directory state of one viewer.
+ */
+export class ViewerState {
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Adds a hub key certificate.
+     */
+    addHubKeyCertificate(envelope: Uint8Array | number[], system_time: number): void;
+    /**
+     * The directory time floor.
+     */
+    clockFloor(): number;
+    /**
+     * The stored form of the state.
+     */
+    exportForDeviceStorage(): Uint8Array;
+    /**
+     * Whether the state knows a revocation of the device key.
+     */
+    knowsRevocation(account: Uint8Array | number[], device_key_id: Uint8Array | number[]): boolean;
+    /**
+     * A new state for the hub `hub_root_key`.
+     */
+    constructor(hub_root_key: Uint8Array | number[]);
+    /**
+     * Pins the account's own root key.
+     */
+    pinOwnRootKey(account: Uint8Array | number[], root_key: Uint8Array | number[]): void;
+    /**
+     * Pins a root key from a root key statement.
+     */
+    pinRootKey(account: Uint8Array | number[], envelope: Uint8Array | number[], system_time: number): void;
+    /**
+     * The pinned root key of `account`, if any.
+     */
+    pinnedRootKey(account: Uint8Array | number[]): Uint8Array | undefined;
+    /**
+     * Loads a stored state. A state that restores in the Rust core must
+     * also have a floor at or below [`MAX_TIME`] to restore through this
+     * adapter; a higher floor fails with
+     * [`InvalidInput`](ErrorCode::InvalidInput).
+     */
+    static restore(hub_root_key: Uint8Array | number[], stored: Uint8Array | number[], system_time: number): ViewerState;
+    /**
+     * Verifies a published post.
+     */
+    verifyPost(record: Uint8Array | number[], post: Uint8Array | number[], manifest: Uint8Array | number[] | null | undefined, standings: Uint8Array[], requested_post: Uint8Array | number[] | null | undefined, requested_account: Uint8Array | number[] | null | undefined, system_time: number): VerifiedPost;
+    /**
+     * Verifies a key standing answer.
+     */
+    verifyStanding(envelope: Uint8Array | number[], system_time: number): void;
+}
+
+/**
+ * The content id of `data`, 33 bytes.
+ */
+export function contentId(data: Uint8Array | number[]): Uint8Array;
+
+/**
+ * The content id of `data`, 66 lowercase hex digits.
+ */
+export function contentIdText(data: Uint8Array | number[]): string;
+
+/**
+ * Every error code, so the TypeScript side can check its list.
+ */
+export function errorCodes(): string[];
+
+/**
+ * The audience of the hub whose root key is `hub_root_key`.
+ */
+export function hubAudience(hub_root_key: Uint8Array | number[]): Uint8Array;
+
+/**
+ * The post id of a post envelope, 66 lowercase hex digits.
+ */
+export function postIdText(envelope: Uint8Array | number[]): string;
+
+export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
+
+export interface InitOutput {
+    readonly memory: WebAssembly.Memory;
+    readonly __wbg_postblock_free: (a: number, b: number) => void;
+    readonly __wbg_rootkey_free: (a: number, b: number) => void;
+    readonly __wbg_session_free: (a: number, b: number) => void;
+    readonly __wbg_signedpost_free: (a: number, b: number) => void;
+    readonly __wbg_signedstatement_free: (a: number, b: number) => void;
+    readonly __wbg_verifiedpost_free: (a: number, b: number) => void;
+    readonly __wbg_viewerstate_free: (a: number, b: number) => void;
+    readonly contentId: (a: number, b: number) => [number, number];
+    readonly contentIdText: (a: number, b: number) => [number, number];
+    readonly errorCodes: () => [number, number];
+    readonly hubAudience: (a: number, b: number) => [number, number, number, number];
+    readonly postIdText: (a: number, b: number) => [number, number, number, number];
+    readonly postblock_altText: (a: number) => [number, number];
+    readonly postblock_aspectRatio: (a: number) => number;
+    readonly postblock_imageOriginal: (a: number) => [number, number];
+    readonly postblock_kind: (a: number) => [number, number];
+    readonly postblock_text: (a: number) => [number, number];
+    readonly postblock_typeCode: (a: number) => number;
+    readonly rootkey_certifyDevice: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
+    readonly rootkey_exportForDeviceStorage: (a: number) => any;
+    readonly rootkey_generate: () => [number, number, number];
+    readonly rootkey_keyId: (a: number) => [number, number];
+    readonly rootkey_reservationBody: (a: number) => [number, number];
+    readonly rootkey_restore: (a: number, b: number) => [number, number, number];
+    readonly rootkey_revokeDevice: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
+    readonly rootkey_verifyingKey: (a: number) => [number, number];
+    readonly session_account: (a: number) => [number, number];
+    readonly session_accountText: (a: number) => [number, number];
+    readonly session_addDeviceBody: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
+    readonly session_audience: (a: number) => [number, number];
+    readonly session_createAccountBody: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
+    readonly session_deviceKey: (a: number) => [number, number];
+    readonly session_deviceKeyId: (a: number) => [number, number];
+    readonly session_exportForDeviceStorage: (a: number) => [number, number, number];
+    readonly session_generate: (a: number, b: number, c: number, d: number) => [number, number, number];
+    readonly session_isSignedOut: (a: number) => number;
+    readonly session_restore: (a: number, b: number, c: number, d: number) => [number, number, number];
+    readonly session_signOut: (a: number, b: number) => [number, number, number];
+    readonly session_signRequest: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => [number, number, number, number];
+    readonly session_signTextPost: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
+    readonly signedpost_body: (a: number) => [number, number];
+    readonly signedpost_envelope: (a: number) => [number, number];
+    readonly signedpost_postId: (a: number) => [number, number];
+    readonly signedpost_postIdText: (a: number) => [number, number];
+    readonly signedstatement_body: (a: number) => [number, number];
+    readonly signedstatement_envelope: (a: number) => [number, number];
+    readonly verifiedpost_account: (a: number) => [number, number];
+    readonly verifiedpost_accountText: (a: number) => [number, number];
+    readonly verifiedpost_blocks: (a: number) => [number, number];
+    readonly verifiedpost_createdAt: (a: number) => number;
+    readonly verifiedpost_language: (a: number) => [number, number];
+    readonly verifiedpost_paidPartnership: (a: number) => number;
+    readonly verifiedpost_postId: (a: number) => [number, number];
+    readonly verifiedpost_postIdText: (a: number) => [number, number];
+    readonly verifiedpost_publishedAt: (a: number) => number;
+    readonly verifiedpost_receivedAt: (a: number) => number;
+    readonly verifiedpost_signerKeyId: (a: number) => [number, number];
+    readonly viewerstate_addHubKeyCertificate: (a: number, b: number, c: number, d: number) => [number, number];
+    readonly viewerstate_clockFloor: (a: number) => [number, number, number];
+    readonly viewerstate_exportForDeviceStorage: (a: number) => [number, number];
+    readonly viewerstate_knowsRevocation: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
+    readonly viewerstate_new: (a: number, b: number) => [number, number, number];
+    readonly viewerstate_pinOwnRootKey: (a: number, b: number, c: number, d: number, e: number) => [number, number];
+    readonly viewerstate_pinRootKey: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number];
+    readonly viewerstate_pinnedRootKey: (a: number, b: number, c: number) => [number, number, number, number];
+    readonly viewerstate_restore: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
+    readonly viewerstate_verifyPost: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number) => [number, number, number];
+    readonly viewerstate_verifyStanding: (a: number, b: number, c: number, d: number) => [number, number];
+    readonly __wbindgen_exn_store: (a: number) => void;
+    readonly __externref_table_alloc: () => number;
+    readonly __wbindgen_externrefs: WebAssembly.Table;
+    readonly __wbindgen_malloc: (a: number, b: number) => number;
+    readonly __wbindgen_free: (a: number, b: number, c: number) => void;
+    readonly __externref_drop_slice: (a: number, b: number) => void;
+    readonly __externref_table_dealloc: (a: number) => void;
+    readonly __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;
+    readonly __wbindgen_start: () => void;
+}
+
+export type SyncInitInput = BufferSource | WebAssembly.Module;
+
+/**
+ * Instantiates the given `module`, which can either be bytes or
+ * a precompiled `WebAssembly.Module`.
+ *
+ * @param {{ module: SyncInitInput }} module - Passing `SyncInitInput` directly is deprecated.
+ *
+ * @returns {InitOutput}
+ */
+export function initSync(module: { module: SyncInitInput } | SyncInitInput): InitOutput;
+
+/**
+ * If `module_or_path` is {RequestInfo} or {URL}, makes a request and
+ * for everything else, calls `WebAssembly.instantiate` directly.
+ *
+ * @param {{ module_or_path: InitInput | Promise<InitInput> }} module_or_path - Passing `InitInput` directly is deprecated.
+ *
+ * @returns {Promise<InitOutput>}
+ */
+export default function __wbg_init (module_or_path: { module_or_path: InitInput | Promise<InitInput> } | InitInput | Promise<InitInput>): Promise<InitOutput>;

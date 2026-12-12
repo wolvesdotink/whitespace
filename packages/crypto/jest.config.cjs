@@ -1,0 +1,28 @@
+// The package is plain TypeScript and the module's glue is plain
+// JavaScript, so the tests run in Node with Babel stripping the types and
+// turning the modules into CommonJS. Node 24 has WebAssembly, atob and
+// crypto.getRandomValues as globals, as browsers do.
+
+/** @type {import('jest').Config["transform"]} */
+const transform = {
+  "\\.[jt]s$": [
+    "babel-jest",
+    {
+      babelrc: false,
+      configFile: false,
+      // The embedded module is one long string: compacting it is pointless.
+      compact: false,
+      presets: ["@babel/preset-typescript"],
+      plugins: ["@babel/plugin-transform-modules-commonjs"],
+    },
+  ],
+};
+
+/** @type {import('jest').Config} */
+module.exports = {
+  testEnvironment: "node",
+  roots: ["<rootDir>/test"],
+  // The hub tests need Rust and Postgres: `pnpm test:hub` runs them.
+  testPathIgnorePatterns: ["/node_modules/", "\\.hub\\.test\\.ts$"],
+  transform,
+};

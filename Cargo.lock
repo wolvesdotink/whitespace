@@ -3818,6 +3818,7 @@ dependencies = [
  "ws-core",
  "ws-crypto",
  "ws-directory",
+ "ws-ffi",
  "ws-identity",
  "ws-posts",
  "ws-profiles",
@@ -3898,6 +3899,20 @@ dependencies = [
  "utoipa",
  "utoipa-axum",
  "ws-core",
+ "ws-crypto",
+ "ws-protocol",
+ "zeroize",
+]
+
+[[package]]
+name = "ws-ffi"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "js-sys",
+ "serde",
+ "serde_json",
+ "wasm-bindgen",
  "ws-crypto",
  "ws-protocol",
  "zeroize",
