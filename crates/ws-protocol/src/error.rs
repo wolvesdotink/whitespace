@@ -5,7 +5,8 @@
 ///
 /// Each variant matches one error code in the specifications, section
 /// "Error codes" of `docs/protocol/storage.md`, of
-/// `docs/protocol/identity.md` and of `docs/protocol/posts.md`.
+/// `docs/protocol/identity.md`, of `docs/protocol/posts.md` and of
+/// `docs/protocol/directory.md`.
 /// [`Error::code`] returns that code. The test
 /// vectors use the same codes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
@@ -126,6 +127,21 @@ pub enum Error {
     #[error("wrong account")]
     WrongAccount,
 
+    /// A key standing answer carries a device revocation that names
+    /// another device key than the answer's certificate.
+    #[error("revocation mismatch")]
+    RevocationMismatch,
+
+    /// A root key statement of the key directory names another root key
+    /// for an account than the one the verifier has pinned.
+    #[error("root key changed")]
+    RootKeyChanged,
+
+    /// A hub key certificate names a key that the verifier already holds
+    /// for another role.
+    #[error("role conflict")]
+    RoleConflict,
+
     /// A request carries no signature header.
     #[error("missing signature")]
     MissingSignature,
@@ -171,6 +187,9 @@ impl Error {
             Self::SizeMismatch => "size_mismatch",
             Self::HashMismatch => "hash_mismatch",
             Self::WrongAccount => "wrong_account",
+            Self::RevocationMismatch => "revocation_mismatch",
+            Self::RootKeyChanged => "root_key_changed",
+            Self::RoleConflict => "role_conflict",
             Self::MissingSignature => "missing_signature",
             Self::Replayed => "replayed",
             Self::Signing => "signing_failed",
@@ -207,6 +226,9 @@ mod tests {
             Error::SizeMismatch,
             Error::HashMismatch,
             Error::WrongAccount,
+            Error::RevocationMismatch,
+            Error::RootKeyChanged,
+            Error::RoleConflict,
             Error::MissingSignature,
             Error::Replayed,
             Error::Signing,

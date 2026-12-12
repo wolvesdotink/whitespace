@@ -172,3 +172,25 @@ const _: () = assert!(
 
 /// The envelope header, the fixed grant payload and an ML-DSA-65 signature.
 const GRANT_ENVELOPE_FIXED_LEN: usize = 42 + 156 + 3310;
+
+/// The freshness bound of the key directory, in seconds: how long after
+/// its answered at a verifier may use a key standing answer, a root key
+/// statement it pins or a provider entry, before the clock skew. 24 hours.
+/// Section 8 of `docs/protocol/directory.md`.
+pub const MAX_DIRECTORY_ANSWER_AGE_SECS: u64 = 86_400;
+
+/// How old a directory answer the hub serves may be, in seconds: 12 hours,
+/// half the freshness bound, so a verifier can use every answer it gets
+/// for at least 12 hours. Not a parser limit.
+pub const MAX_SERVED_ANSWER_AGE_SECS: u64 = 43_200;
+
+/// Longest validity of a hub key certificate, from its issued at to its
+/// valid until, in seconds: 90 days. The hub root key signs new
+/// certificates at least every 30 days, so a missed signing leaves 60 days.
+pub const MAX_HUB_KEY_CERTIFICATE_LIFETIME_SECS: u64 = 90 * 86_400;
+
+/// Most addresses in one provider entry.
+pub const MAX_PROVIDER_ADDRESSES: usize = 4;
+
+/// Longest address in a provider entry, in bytes.
+pub const MAX_PROVIDER_ADDRESS_LEN: usize = 2048;

@@ -14,9 +14,10 @@
 //!
 //! The signature covers bytes `0 .. 42 + P`, with the signing context of the
 //! structure type. Storage structures (`docs/protocol/storage.md`),
-//! identity structures (`docs/protocol/identity.md`) and posts
-//! (`docs/protocol/posts.md`) share this layout and differ in their type
-//! codes and contexts. Verifiers check the signature over the bytes they
+//! identity structures (`docs/protocol/identity.md`), posts
+//! (`docs/protocol/posts.md`) and the answers of the key directory
+//! (`docs/protocol/directory.md`) share this layout and differ in their
+//! type codes and contexts. Verifiers check the signature over the bytes they
 //! received and only then parse the payload, so no structure is ever
 //! re-encoded before verification.
 
@@ -40,9 +41,10 @@ pub const ENVELOPE_VERSION: u8 = 1;
 pub const ENVELOPE_HEADER_LEN: usize = 42;
 
 /// The signature parameter set of every storage structure, of every
-/// identity structure a device key signs, and of posts and their
-/// publication records. Structures that an account root key signs use
-/// ML-DSA-87, see [`StructureType::signature_algorithm`].
+/// identity structure a device key signs, of posts and their publication
+/// records, and of the answers the hub directory key signs. Structures
+/// that an account root key or the hub root key signs use ML-DSA-87, see
+/// [`StructureType::signature_algorithm`].
 pub const SIGNATURE_ALGORITHM: SignatureAlgorithm = SignatureAlgorithm::MlDsa65;
 
 /// `ws-crypto` tag byte of an ML-DSA-65 signature.
@@ -80,6 +82,17 @@ pub enum StructureType {
     /// A publication record of a post, signed by the hub media key. Code
     /// 33.
     Publication,
+    /// A hub key certificate, signed by the hub root key. Code 48.
+    HubKeyCertificate,
+    /// A key standing answer of the key directory, signed by the hub
+    /// directory key. Code 49.
+    KeyStanding,
+    /// A root key statement of the key directory, signed by the hub
+    /// directory key. Code 50.
+    RootKeyStatement,
+    /// A provider entry of the key directory, signed by the hub directory
+    /// key. Code 51.
+    ProviderEntry,
 }
 
 impl StructureType {
@@ -96,6 +109,10 @@ impl StructureType {
             Self::SignOut => 18,
             Self::Post => 32,
             Self::Publication => 33,
+            Self::HubKeyCertificate => 48,
+            Self::KeyStanding => 49,
+            Self::RootKeyStatement => 50,
+            Self::ProviderEntry => 51,
         }
     }
 
@@ -116,17 +133,25 @@ impl StructureType {
             Self::SignOut => SigningContext::new(b"whitespace/identity/v1/sign-out"),
             Self::Post => SigningContext::new(b"whitespace/posts/v1/post"),
             Self::Publication => SigningContext::new(b"whitespace/posts/v1/publication"),
+            Self::HubKeyCertificate => {
+                SigningContext::new(b"whitespace/directory/v1/hub-key-certificate")
+            }
+            Self::KeyStanding => SigningContext::new(b"whitespace/directory/v1/key-standing"),
+            Self::RootKeyStatement => SigningContext::new(b"whitespace/directory/v1/root-key"),
+            Self::ProviderEntry => SigningContext::new(b"whitespace/directory/v1/provider"),
         }
     }
 
     /// The only parameter set allowed for the signer of this structure
     /// type, for the key and for the signature.
     ///
-    /// ML-DSA-87 for the structures an account root key signs, ML-DSA-65
-    /// for all others.
+    /// ML-DSA-87 for the structures an account root key or the hub root
+    /// key signs, ML-DSA-65 for all others.
     pub const fn signature_algorithm(self) -> SignatureAlgorithm {
         match self {
-            Self::DeviceCertificate | Self::DeviceRevocation => SignatureAlgorithm::MlDsa87,
+            Self::DeviceCertificate | Self::DeviceRevocation | Self::HubKeyCertificate => {
+                SignatureAlgorithm::MlDsa87
+            }
             Self::MediaManifest
             | Self::UploadGrant
             | Self::Derivation
@@ -134,7 +159,10 @@ impl StructureType {
             | Self::DelistPage
             | Self::SignOut
             | Self::Post
-            | Self::Publication => SIGNATURE_ALGORITHM,
+            | Self::Publication
+            | Self::KeyStanding
+            | Self::RootKeyStatement
+            | Self::ProviderEntry => SIGNATURE_ALGORITHM,
         }
     }
 }
@@ -159,7 +187,9 @@ pub(crate) trait Codec: Sized {
 /// A structure that travels in a signed envelope: [`Manifest`],
 /// [`UploadGrant`], [`Derivation`], [`Lease`], [`DelistPage`], one of the identity structures
 /// [`DeviceCertificate`], [`DeviceRevocation`] and [`SignOut`], a
-/// [`Post`] or a [`Publication`]. Other crates cannot implement it.
+/// [`Post`], a [`Publication`], or one of the directory structures
+/// [`HubKeyCertificate`], [`KeyStanding`], [`RootKeyStatement`] and
+/// [`ProviderEntry`]. Other crates cannot implement it.
 ///
 /// The trait gives no access to the payload codec, so a generic function
 /// cannot read the contents of an envelope it has not verified:
@@ -182,6 +212,10 @@ pub(crate) trait Codec: Sized {
 /// [`SignOut`]: crate::identity::SignOut
 /// [`Post`]: crate::post::Post
 /// [`Publication`]: crate::post::Publication
+/// [`HubKeyCertificate`]: crate::directory::HubKeyCertificate
+/// [`KeyStanding`]: crate::directory::KeyStanding
+/// [`RootKeyStatement`]: crate::directory::RootKeyStatement
+/// [`ProviderEntry`]: crate::directory::ProviderEntry
 pub trait Structure: private::Sealed {
     /// The structure type in the envelope header.
     const STRUCTURE_TYPE: StructureType;

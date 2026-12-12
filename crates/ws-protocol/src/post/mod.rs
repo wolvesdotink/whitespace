@@ -115,7 +115,9 @@
 //!   be signature-authenticated key standing within the directory's
 //!   freshness bound for that key, also when the hub supplies the answer
 //!   directly. A key without such an answer is left out, and the post is
-//!   then refused at the step that looks the key up;
+//!   then refused at the step that looks the key up.
+//!   [`directory_answers`](crate::directory::directory_answers) builds
+//!   them from verified directory answers and checks the bound;
 //! - the manifest envelope the post names, fetched from the hub;
 //! - the post id or account it asked the hub for;
 //! - a current time from its [`TimeFloor`](crate::TimeFloor).

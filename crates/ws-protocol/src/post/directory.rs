@@ -97,6 +97,11 @@ struct Answer<'a> {
 /// answer. A caller that cannot obtain such an answer for a key refuses
 /// the post at the step that looks the key up, which it does by leaving
 /// the key out.
+///
+/// [`directory_answers`](crate::directory::directory_answers) builds this
+/// value from a verified hub keyring and verified key standing answers,
+/// and checks the freshness bound of `docs/protocol/directory.md` at the
+/// time it is given, so a caller that uses it meets this duty.
 #[derive(Debug, Clone, Default)]
 pub struct DirectoryAnswers<'a> {
     keys: BTreeMap<KeyId, Answer<'a>>,
