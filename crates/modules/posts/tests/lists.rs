@@ -126,14 +126,21 @@ async fn a_creators_posts_are_newest_first_and_published_later_first_within_a_se
     let wren = site.creator(account(2), 2).await;
     let old = publish_at(&site, &quill, "Old.", START).await;
     // Posts of one second whose ids go up and down: the post id decides
-    // nothing, the order of publication does.
+    // nothing, the order of publication does. A signature differs from run
+    // to run and so does a post id, so the test sorts the posts by id and
+    // publishes them in an order that is neither that one nor its reverse.
+    let mut by_id: Vec<Vec<u8>> = (0..6)
+        .map(|i| quill.post_at(&[&format!("Same second {i}.")], START + 10))
+        .collect();
+    by_id.sort_unstable_by_key(|envelope| post_id(envelope));
+    site.set_clock(START + 10).await;
     let mut same: Vec<String> = Vec::new();
-    for i in 0..6 {
-        same.push(publish_at(&site, &quill, &format!("Same second {i}."), START + 10).await);
+    for place in [2, 0, 5, 1, 4, 3] {
+        site.publish(&quill, &by_id[place])
+            .await
+            .assert_status(StatusCode::CREATED);
+        same.push(post_id(&by_id[place]));
     }
-    let mut by_id = same.clone();
-    by_id.sort_unstable();
-    assert!(by_id != same && reversed(&by_id) != same, "{same:?}");
     publish_at(&site, &wren, "Not quill's.", START + 20).await;
     let new = publish_at(&site, &quill, "New.", START + 30).await;
 
@@ -517,14 +524,22 @@ async fn a_later_post_of_the_same_second_with_a_smaller_id_is_new_and_on_top(poo
     let quill = site.creator(account(1), 1).await;
     let reader = account(3);
     site.follow(reader, quill.account).await;
-    let first = publish_at(&site, &quill, "First.", START).await;
+    // Two posts of one second. A signature differs from run to run and so
+    // does a post id, so the test publishes the post with the larger id
+    // first and the one whose id sorts below it second.
+    let mut pair = [
+        quill.post_at(&["Same second 0."], START),
+        quill.post_at(&["Same second 1."], START),
+    ];
+    pair.sort_unstable_by_key(|envelope| post_id(envelope));
+    let [smaller, larger] = pair;
+    site.set_clock(START).await;
+    site.publish(&quill, &larger)
+        .await
+        .assert_status(StatusCode::CREATED);
+    let first = post_id(&larger);
     let mark = walk(&site, reader, None, 20).await.mark;
 
-    // A post in the same second whose id sorts below the first's.
-    let smaller = (0..64)
-        .map(|i| quill.post_at(&[&format!("Same second {i}.")], START))
-        .find(|envelope| post_id(envelope) < first)
-        .unwrap_or_else(|| panic!("no smaller post id"));
     site.publish(&quill, &smaller)
         .await
         .assert_status(StatusCode::CREATED);
