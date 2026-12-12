@@ -656,8 +656,8 @@
         "tags": [
           "media"
         ],
-        "summary": "Read a media manifest.",
-        "description": "The exact manifest envelope, when the hub received it, and where its\nobjects are. The hub serves a manifest while it is not deleted, the\nsigning key's revocation, if any, is recorded after the receipt time,\nand, for a story, the hub clock is before its expiry time. A manifest id\nthe hub never accepted and one it no longer serves get the same 404.\n\nThe answer holds no key standing. A viewer verifies the manifest by\nsection 8 of docs/protocol/storage.md with the key standing from\nsignature-authenticated answers of the key directory.",
+        "summary": "Read a media manifest of the caller.",
+        "description": "The exact manifest envelope, when the hub received it, and where its\nobjects are. The request is signed by a device key of the manifest's\naccount. Registrations remain private to the creator until every object\npasses the publish gate, including scanning. The hub scans nothing yet,\nso it shows a manifest to its creator only. A manifest of another\naccount, a manifest id the hub never accepted, and one it no longer\nserves get the same 404. The hub serves a manifest while it is not\ndeleted, the signing key's revocation, if any, is recorded after the\nreceipt time, and, for a story, the hub clock is before its expiry time.\n\nThe JSON receipt is for creator workflow. A viewer must obtain a\nhub-signed or directory-signed receipt before checking the signer's\nstanding.\n\nAn object that the hosted provider reported absent at a renewal has\n`lost` set and no location. The creator uploads it again under a new\ngrant, and the next renewal finds it present again.",
         "operationId": "get_manifest",
         "parameters": [
           {
@@ -672,7 +672,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The manifest, its receipt and its objects.",
+            "description": "The manifest, its receipt and its objects. The JSON receipt is for creator workflow. A viewer must obtain a hub-signed or directory-signed receipt before checking the signer's standing.",
             "content": {
               "application/json": {
                 "schema": {
@@ -682,7 +682,17 @@
             }
           },
           "400": {
-            "description": "`malformed`: the manifest id is not 66 lowercase hex digits with a known hash algorithm, or the request has a query.",
+            "description": "`malformed`: the manifest id is not 66 lowercase hex digits with a known hash algorithm, or the request has a query or a body. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -692,7 +702,27 @@
             }
           },
           "404": {
-            "description": "`manifest_not_found`: the hub serves no manifest with this id.",
+            "description": "`manifest_not_found`: the hub serves no manifest of the caller with this id.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than any body this module reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`hosted_storage_off`: the hub runs without hosted storage.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -701,7 +731,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ]
       },
       "put": {
         "tags": [
@@ -843,7 +878,7 @@
           "media"
         ],
         "summary": "Delete a media manifest.",
-        "description": "The caller deletes one of its own manifests. The request is signed by a\ndevice key of the account and binds the manifest id in its path.\nIdempotent: 204 also when the manifest was deleted before. The hub\nstops serving the manifest at once, never accepts its id again, and\nstops renewing its lease. Its objects leave hosted storage once the\nleases of every manifest that names them have ended (section 10.4 of\ndocs/protocol/storage.md): at most one lease term after the last\nrenewal, plus the provider's skew, upload hold and deletion delay. An\nobject that another live manifest names stays. A manifest id the hub\nnever accepted and a manifest of another account get the same 404.",
+        "description": "The caller deletes one of its own manifests. The request is signed by a\ndevice key of the account and binds the manifest id in its path.\nIdempotent: 204 also when the manifest was deleted before. The hub\nstops serving the manifest at once and never accepts its id again.\nDeletion stops renewal for this manifest. If no other lease or upload\nhold keeps the bytes, a healthy, running provider stops serving them\nwhen retention ends plus clock skew and must remove them within one\nhour of that point. Retention ends at the end of the manifest's latest\nlease (section 10.4 of docs/protocol/storage.md). A manifest id the hub\nnever accepted and a manifest of another account get the same 404.",
         "operationId": "delete_manifest",
         "parameters": [
           {
@@ -892,6 +927,16 @@
           },
           "413": {
             "description": "The body is larger than any body this module reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`hosted_storage_off`: the hub runs without hosted storage.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2570,7 +2615,7 @@
       },
       "ManifestView": {
         "type": "object",
-        "description": "A manifest the hub serves, with its receipt.",
+        "description": "A manifest of the caller, with its receipt. The JSON receipt is for\ncreator workflow. A viewer must obtain a hub-signed or directory-signed\nreceipt before checking the signer's standing.",
         "required": [
           "manifest_id",
           "account",
@@ -2610,7 +2655,7 @@
           "received_at": {
             "type": "integer",
             "format": "int64",
-            "description": "When the hub received the manifest, by the hub clock.",
+            "description": "When the hub received the manifest, by the hub clock. No signature\nbinds it, so it is for the creator's workflow only.",
             "minimum": 0
           }
         }
@@ -2708,7 +2753,8 @@
           "size",
           "media_type",
           "role",
-          "locations"
+          "locations",
+          "lost"
         ],
         "properties": {
           "content_id": {
@@ -2721,6 +2767,10 @@
               "$ref": "#/components/schemas/LocationView"
             },
             "description": "Where to fetch the object. A viewer verifies the bytes against the\ncontent id and size, wherever they come from."
+          },
+          "lost": {
+            "type": "boolean",
+            "description": "Whether the hosted provider reported the object absent at the\nlatest renewal. A lost object has no location. Upload it again\nunder a new grant; the next renewal clears this once the provider\nreports it present."
           },
           "media_type": {
             "type": "integer",

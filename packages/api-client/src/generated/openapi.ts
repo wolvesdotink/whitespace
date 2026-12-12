@@ -241,16 +241,24 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Read a media manifest.
+         * Read a media manifest of the caller.
          * @description The exact manifest envelope, when the hub received it, and where its
-         *     objects are. The hub serves a manifest while it is not deleted, the
-         *     signing key's revocation, if any, is recorded after the receipt time,
-         *     and, for a story, the hub clock is before its expiry time. A manifest id
-         *     the hub never accepted and one it no longer serves get the same 404.
+         *     objects are. The request is signed by a device key of the manifest's
+         *     account. Registrations remain private to the creator until every object
+         *     passes the publish gate, including scanning. The hub scans nothing yet,
+         *     so it shows a manifest to its creator only. A manifest of another
+         *     account, a manifest id the hub never accepted, and one it no longer
+         *     serves get the same 404. The hub serves a manifest while it is not
+         *     deleted, the signing key's revocation, if any, is recorded after the
+         *     receipt time, and, for a story, the hub clock is before its expiry time.
          *
-         *     The answer holds no key standing. A viewer verifies the manifest by
-         *     section 8 of docs/protocol/storage.md with the key standing from
-         *     signature-authenticated answers of the key directory.
+         *     The JSON receipt is for creator workflow. A viewer must obtain a
+         *     hub-signed or directory-signed receipt before checking the signer's
+         *     standing.
+         *
+         *     An object that the hosted provider reported absent at a renewal has
+         *     `lost` set and no location. The creator uploads it again under a new
+         *     grant, and the next renewal finds it present again.
          */
         get: operations["get_manifest"];
         /**
@@ -291,12 +299,12 @@ export interface paths {
          * @description The caller deletes one of its own manifests. The request is signed by a
          *     device key of the account and binds the manifest id in its path.
          *     Idempotent: 204 also when the manifest was deleted before. The hub
-         *     stops serving the manifest at once, never accepts its id again, and
-         *     stops renewing its lease. Its objects leave hosted storage once the
-         *     leases of every manifest that names them have ended (section 10.4 of
-         *     docs/protocol/storage.md): at most one lease term after the last
-         *     renewal, plus the provider's skew, upload hold and deletion delay. An
-         *     object that another live manifest names stays. A manifest id the hub
+         *     stops serving the manifest at once and never accepts its id again.
+         *     Deletion stops renewal for this manifest. If no other lease or upload
+         *     hold keeps the bytes, a healthy, running provider stops serving them
+         *     when retention ends plus clock skew and must remove them within one
+         *     hour of that point. Retention ends at the end of the manifest's latest
+         *     lease (section 10.4 of docs/protocol/storage.md). A manifest id the hub
          *     never accepted and a manifest of another account get the same 404.
          */
         delete: operations["delete_manifest"];
@@ -933,7 +941,11 @@ export interface components {
             /** @description The provider id, 64 lowercase hex digits. */
             provider_id: string;
         };
-        /** @description A manifest the hub serves, with its receipt. */
+        /**
+         * @description A manifest of the caller, with its receipt. The JSON receipt is for
+         *     creator workflow. A viewer must obtain a hub-signed or directory-signed
+         *     receipt before checking the signer's standing.
+         */
         ManifestView: {
             /** @description The account the manifest names, 32 lowercase hex digits. */
             account: string;
@@ -953,7 +965,8 @@ export interface components {
             objects: components["schemas"]["ObjectView"][];
             /**
              * Format: int64
-             * @description When the hub received the manifest, by the hub clock.
+             * @description When the hub received the manifest, by the hub clock. No signature
+             *     binds it, so it is for the creator's workflow only.
              */
             received_at: number;
         };
@@ -1026,6 +1039,13 @@ export interface components {
              *     content id and size, wherever they come from.
              */
             locations: components["schemas"]["LocationView"][];
+            /**
+             * @description Whether the hosted provider reported the object absent at the
+             *     latest renewal. A lost object has no location. Upload it again
+             *     under a new grant; the next renewal clears this once the provider
+             *     reports it present.
+             */
+            lost: boolean;
             /**
              * Format: int32
              * @description The media type code.
@@ -1872,7 +1892,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The manifest, its receipt and its objects. */
+            /** @description The manifest, its receipt and its objects. The JSON receipt is for creator workflow. A viewer must obtain a hub-signed or directory-signed receipt before checking the signer's standing. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -1881,7 +1901,7 @@ export interface operations {
                     "application/json": components["schemas"]["ManifestView"];
                 };
             };
-            /** @description `malformed`: the manifest id is not 66 lowercase hex digits with a known hash algorithm, or the request has a query. */
+            /** @description `malformed`: the manifest id is not 66 lowercase hex digits with a known hash algorithm, or the request has a query or a body. Or the signature header does not parse. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -1890,8 +1910,35 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `manifest_not_found`: the hub serves no manifest with this id. */
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `manifest_not_found`: the hub serves no manifest of the caller with this id. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is larger than any body this module reads. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `hosted_storage_off`: the hub runs without hosted storage. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2051,6 +2098,15 @@ export interface operations {
             };
             /** @description The body is larger than any body this module reads. */
             413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `hosted_storage_off`: the hub runs without hosted storage. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

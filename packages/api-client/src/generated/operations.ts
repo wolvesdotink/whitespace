@@ -76,7 +76,7 @@ export const operationTable = {
   },
   "/media/manifests/{manifest_id}": {
     "get": {
-      "signed": false,
+      "signed": true,
       "success": {
         "200": "json"
       }
