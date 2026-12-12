@@ -321,8 +321,8 @@ impl Session {
     /// `PUT /posts/{post_id}`.
     ///
     /// The text must already be what the user means to publish, in NFC and
-    /// trimmed: the hub's publish rule (posts section 12) is checked here,
-    /// so a text the hub would refuse fails before anything is signed.
+    /// trimmed. The helper applies the text construction and publish rules
+    /// before signing and returns the applicable validation error.
     /// `language` is a BCP 47 tag in lowercase, or `None`. `created_at` is
     /// the device's clock.
     ///
@@ -361,8 +361,9 @@ impl Session {
     }
 
     /// Signs out (identity section 9.2): signs a sign-out with the device
-    /// key, then drops the key. Returns the envelope and the JSON body of
-    /// `POST /identity/accounts/{account}/sign-outs`, which is not signed.
+    /// key, then drops the key. It returns the signed envelope and the JSON
+    /// body for `POST /identity/accounts/{account}/sign-outs`, whose HTTP
+    /// request requires no `Whitespace-Signature` header.
     ///
     /// A successful sign-out drops this handle's device key. Later calls
     /// cannot sign with that handle. Delete any stored session copy. Send

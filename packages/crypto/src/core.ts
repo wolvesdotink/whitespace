@@ -428,9 +428,10 @@ export class Session {
   }
 
   /**
-   * Signs a post of one text block. The text must pass the publish rule of
-   * posts protocol section 18, or this fails with that code. A text or
-   * language with a lone surrogate fails with `invalid_input`.
+   * Signs a post of one text block. The helper applies the text
+   * construction and publish rules before signing and returns the
+   * applicable validation error. A text or language with a lone surrogate
+   * fails with `invalid_input`.
    */
   signTextPost(text: string, options: { language?: string; createdAt: UnixSeconds }): SignedPost {
     const checked = wellFormed(text);
@@ -441,10 +442,13 @@ export class Session {
 
   /**
    * Signs the sign-out statement. The result is the body of
-   * `POST /identity/accounts/{account}/sign-outs`. A successful sign-out
-   * drops this handle's device key. Later calls cannot sign with that
-   * handle. Delete any stored session copy: for the account record,
-   * `markSignedOut` removes it.
+   * `POST /identity/accounts/{account}/sign-outs`.
+   *
+   * `Session.signOut` signs the statement and immediately drops this
+   * handle's device key. After the hub accepts the statement,
+   * `markSignedOut` can remove the stored device key from a finalized
+   * record while retaining the root key. Other in-memory handles require
+   * their own disposal.
    */
   signOut(deviceTime: UnixSeconds): SignedStatement<NewSignOutBody> {
     const time = unixSeconds(deviceTime);

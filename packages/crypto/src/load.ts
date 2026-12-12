@@ -19,9 +19,8 @@ async function instantiate(): Promise<WhitespaceCrypto> {
 }
 
 /**
- * Loads the client core. The first call compiles the module, and every
- * later call returns the same promise. If loading fails, the next call
- * tries again.
+ * Loads the client core. Calls share the pending or successful load
+ * promise, and a subsequent call retries after a failure.
  */
 export function loadCrypto(): Promise<WhitespaceCrypto> {
   if (loading === undefined) {

@@ -196,8 +196,9 @@ export class AccountRecordChangedError extends Error {
 
 /**
  * The bytes under `account` are not an intact account record: the structure
- * is malformed or the checksum fails, or a stored key cannot be loaded or
- * does not match the record.
+ * is malformed or the checksum fails, or a stored key fails a
+ * deterministic check because it does not load or does not match the
+ * record.
  */
 export class AccountRecordDamagedError extends Error {
   constructor() {
@@ -316,11 +317,10 @@ export async function createAccount(
  * permission and observe a compatible record while processing their
  * responses.
  *
- * A fresh retry of the same
- * certificate can return 200 if it passes the enrolment checks and the
- * device key has no recorded revocation (identity protocol section 10.8),
- * so this recovers an account whose creation answer was lost.
- * Nothing deletes the record here either. A resume that cannot build or
+ * A fresh retry of the same certificate can return 200 if it passes the
+ * enrolment checks and the device key has no recorded revocation (identity
+ * protocol section 10.8), so this recovers an account whose creation answer
+ * was lost. Nothing deletes the record here either. A resume that cannot build or
  * sign its request returns `unknown` because an earlier copy may have
  * reached the hub.
  *
