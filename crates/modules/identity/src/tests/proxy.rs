@@ -12,10 +12,12 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 
 use sqlx::PgPool;
-use sqlx::postgres::PgConnectOptions;
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
+
+use super::common::SINGLE_POOL_ACQUIRE;
 
 pub(crate) struct Proxy {
     addr: SocketAddr,
@@ -64,6 +66,17 @@ impl Proxy {
             .clone()
             .host(&self.addr.ip().to_string())
             .port(self.addr.port())
+    }
+
+    /// A pool of one connection, through this proxy, to the database of
+    /// `pool`. Close it before the test ends.
+    pub(crate) async fn single_connection_pool(&self, pool: &PgPool) -> PgPool {
+        PgPoolOptions::new()
+            .max_connections(1)
+            .acquire_timeout(SINGLE_POOL_ACQUIRE)
+            .connect_with(self.options(pool))
+            .await
+            .unwrap_or_else(|err| panic!("{err}"))
     }
 
     /// Stops forwarding on every connection, present and future.

@@ -8,8 +8,8 @@ use axum::extract::{Path, State};
 use axum::http::{StatusCode, header};
 use axum::response::Response;
 use serde::{Deserialize, Serialize};
-use sqlx::Postgres;
 use sqlx::pool::PoolConnection;
+use sqlx::{PgConnection, Postgres};
 use tokio::time::Instant;
 use tracing::{debug, warn};
 use utoipa::ToSchema;
@@ -282,11 +282,58 @@ fn busy() -> Failure {
     )
 }
 
+/// The export's connection, taken from the pool for the whole export.
+///
+/// It never goes back to the pool. Dropping it detaches it from the pool,
+/// which gives the pool's permit back at once, and then drops the
+/// connection, which closes its socket. Neither step sends anything to the
+/// database or waits for it, so every ending of an export, and every
+/// failure or timeout of its preparation, returns the permit as soon as
+/// the export lets go of the connection, whatever state the database is
+/// in. The server ends the session, its transaction, its slot and its
+/// locks when it finds the socket closed: at once when the session is
+/// idle, within `client_check_interval` during a statement, or at the
+/// server-side deadline where the server cannot check.
+struct Dedicated(Option<PoolConnection<Postgres>>);
+
+impl Dedicated {
+    fn new(conn: PoolConnection<Postgres>) -> Self {
+        Self(Some(conn))
+    }
+}
+
+impl std::ops::Deref for Dedicated {
+    type Target = PgConnection;
+
+    fn deref(&self) -> &PgConnection {
+        match &self.0 {
+            Some(conn) => conn,
+            None => unreachable!("the connection is taken only on drop"),
+        }
+    }
+}
+
+impl std::ops::DerefMut for Dedicated {
+    fn deref_mut(&mut self) -> &mut PgConnection {
+        match &mut self.0 {
+            Some(conn) => conn,
+            None => unreachable!("the connection is taken only on drop"),
+        }
+    }
+}
+
+impl Drop for Dedicated {
+    fn drop(&mut self) {
+        if let Some(conn) = self.0.take() {
+            drop(conn.detach());
+        }
+    }
+}
+
 /// What [`prepare`] hands to the writer.
 struct Prepared {
-    /// The connection that holds the export transaction. It never goes
-    /// back to the pool.
-    conn: PoolConnection<Postgres>,
+    /// The connection that holds the export transaction.
+    conn: Dedicated,
     /// The time of the export, by the hub clock.
     exported_at: UnixTime,
 }
@@ -299,11 +346,7 @@ async fn prepare(
     env: &Env,
     deadline: Instant,
 ) -> Result<Prepared, Failure> {
-    let mut conn = state.pool().acquire().await.map_err(Failure::from)?;
-    // An export's connection never goes back to the pool: closing it ends
-    // the session, its transaction and its locks, whatever state the
-    // export stopped in.
-    conn.close_on_drop();
+    let mut conn = Dedicated::new(state.pool().acquire().await.map_err(Failure::from)?);
     // Before the transaction, so a server that refuses the setting fails
     // only that statement. The export then relies on the server-side
     // deadline alone.
@@ -329,7 +372,7 @@ async fn prepare(
 /// the route look at the account's standing, on a new snapshot of the same
 /// connection.
 async fn lock(
-    conn: &mut PoolConnection<Postgres>,
+    conn: &mut PgConnection,
     account: &AccountId,
     env: &Env,
     deadline: Instant,
@@ -423,7 +466,7 @@ fn describe(error: &ExportError) -> String {
 /// The task that writes the bundle into the channel, on the connection
 /// that holds the export transaction.
 struct Writer {
-    conn: PoolConnection<Postgres>,
+    conn: Dedicated,
     /// Only the test hooks read it.
     #[cfg_attr(not(test), allow(dead_code))]
     env: Env,
@@ -469,39 +512,20 @@ impl Writer {
                 () = closed => Ending::ReaderGone,
             }
         };
-        let Self { mut conn, sink, .. } = self;
+        hook!(self.env, ExportEnded);
+        let Self { conn, sink, .. } = self;
         // The response ends as soon as the channel closes: without the
         // last chunk, unless the bundle was complete.
         drop(sink);
-        match ending {
-            Ending::Complete => {
-                // Read-only: nothing to keep. Ending it releases the locks
-                // before the connection closes.
-                if store::end_export(&mut conn).await.is_err() {
-                    debug!("ending an export transaction failed");
-                }
-            }
-            Ending::Failed(err) => {
-                // The statement returned, so nothing runs on the backend.
-                warn!(error = %describe(&err), "an export failed");
-            }
-            Ending::PastDeadline => {
-                // The server ends the statement and the transaction at the
-                // deadline by itself, see `store::lock_for_export`.
-                warn!("an export ran past its deadline");
-            }
-            Ending::ReaderGone => {
-                // The writer may have stopped in the middle of a statement,
-                // which can be waiting for a lock. Closing the connection
-                // below closes its socket, and the server, which checks
-                // the socket every `client_check_interval`, ends the
-                // statement and the session. A server without that check
-                // ends them at the deadline.
-                debug!("the reader closed an export");
-            }
-        }
-        // Closing the connection ends the session, its transaction, its
-        // slot and its locks.
+        // Nothing below waits for the database. Dropping the connection
+        // gives the pool's permit back and closes the socket at once, see
+        // `Dedicated`.
         drop(conn);
+        match ending {
+            Ending::Complete => debug!("an export completed"),
+            Ending::Failed(err) => warn!(error = %describe(&err), "an export failed"),
+            Ending::PastDeadline => warn!("an export ran past its deadline"),
+            Ending::ReaderGone => debug!("the reader closed an export"),
+        }
     }
 }

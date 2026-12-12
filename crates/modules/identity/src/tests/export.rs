@@ -522,6 +522,134 @@ async fn an_export_past_its_deadline_ends_incomplete_and_frees_everything(pool: 
     assert_eq!(lines.last().map(|l| l["type"].clone()), Some("end".into()));
 }
 
+// A database that stops answering. The pool's permit must come back at
+// every ending without the database's help.
+
+/// How soon after an export ends its pool permit must be back.
+const PERMIT_BOUND: Duration = Duration::from_secs(1);
+
+/// Waits until `pool`, a pool of one connection whose connection the
+/// export held, holds no connection: the export gave its permit back.
+async fn permit_returned(pool: &PgPool) {
+    let deadline = Instant::now() + PERMIT_BOUND;
+    while pool.size() > 0 {
+        assert!(
+            Instant::now() < deadline,
+            "the export kept its pool permit past {PERMIT_BOUND:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_complete_export_returns_its_permit_when_the_database_stops_answering(pool: PgPool) {
+    let proxy = Proxy::start(&pool).await;
+    let single = proxy.single_connection_pool(&pool).await;
+    let (hub, gates) = gated_hub_with(single.clone(), |identity| identity).await;
+    let account = hub.create_account().await;
+    let ended = gates.arm(Point::ExportEnded);
+    let (recipient, export) = spawn_export(&hub, &account);
+    ended.reached().await;
+    // The last chunk is queued. From now on the database answers nothing.
+    proxy.freeze();
+    ended.release();
+    let (status, _, sealed, failed) = joined(export).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!failed);
+    assert!(hub.open_export(&recipient, &sealed).is_ok());
+    permit_returned(&single).await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_left_export_returns_its_permit_when_the_database_stops_answering(pool: PgPool) {
+    let proxy = Proxy::start(&pool).await;
+    let single = proxy.single_connection_pool(&pool).await;
+    let (hub, gates) = gated_hub_with(single.clone(), |identity| identity).await;
+    let account = hub.create_account().await;
+    let writing = gates.arm(Point::ExportWriting);
+    let (request, _) = hub.begin_export(account.id, &account.device, account.id);
+    let response = {
+        use tower::ServiceExt;
+        hub.router
+            .clone()
+            .oneshot(request)
+            .await
+            .unwrap_or_else(|err| match err {})
+    };
+    writing.reached().await;
+    // The writer's next query gets no answer, and no new connection gets
+    // one either.
+    proxy.freeze();
+    writing.release();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    drop(response);
+    permit_returned(&single).await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_export_past_its_deadline_returns_its_permit_when_the_database_stops_answering(
+    pool: PgPool,
+) {
+    let proxy = Proxy::start(&pool).await;
+    let single = proxy.single_connection_pool(&pool).await;
+    let (hub, gates) = gated_hub_with(single.clone(), |identity| {
+        identity.with_export_limits(ExportLimits {
+            deadline: Duration::from_secs(2),
+            ..ExportLimits::default()
+        })
+    })
+    .await;
+    let account = hub.create_account().await;
+    let writing = gates.arm(Point::ExportWriting);
+    let (recipient, export) = spawn_export(&hub, &account);
+    writing.reached().await;
+    proxy.freeze();
+    writing.release();
+    let (status, _, sealed, failed) = tokio::time::timeout(WAIT_LIMIT, joined(export))
+        .await
+        .unwrap_or_else(|_| panic!("the export's body did not end"));
+    assert_eq!(status, StatusCode::OK);
+    assert!(failed, "the body ends with an error");
+    assert!(matches!(
+        hub.open_export(&recipient, &sealed),
+        Err(ExportOpenError::Incomplete)
+    ));
+    permit_returned(&single).await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_failed_export_returns_its_permit(pool: PgPool) {
+    // The export's backend is terminated while its query waits: the module
+    // fails with a database error.
+    let single = single_connection_pool(&pool).await;
+    let (hub, gates) = gated_hub_with(single.clone(), |identity| {
+        identity.with_export_limits(patient_locks())
+    })
+    .await;
+    let account = hub.create_account().await;
+    let ((recipient, response), blocker) = export_blocked_by(&hub, &gates, &account, &pool).await;
+    let mut admin = connection(&pool).await;
+    sqlx::query(
+        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+         WHERE datname = current_database() AND wait_event_type = 'Lock'",
+    )
+    .execute(&mut admin)
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
+    admin.close().await.unwrap_or_else(|err| panic!("{err}"));
+    let (sealed, failed) = tokio::time::timeout(WAIT_LIMIT, read_body(response))
+        .await
+        .unwrap_or_else(|_| panic!("the export's body did not end"));
+    assert!(failed, "the body ends with an error");
+    assert!(matches!(
+        hub.open_export(&recipient, &sealed),
+        Err(ExportOpenError::Incomplete)
+    ));
+    permit_returned(&single).await;
+    end_block(blocker).await;
+    single.close().await;
+}
+
 // Limits the session inherits from the server, the database or the role.
 
 /// A hub whose pool connects with `options`, and whose sessions inherit

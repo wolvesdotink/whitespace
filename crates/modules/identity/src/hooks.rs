@@ -62,6 +62,9 @@ mod points {
         /// An export's writer started, within the export's deadline, and
         /// is about to write the first section.
         ExportWriting,
+        /// An export's writer stopped, with its ending decided, and is
+        /// about to let go of its connection.
+        ExportEnded,
     }
 
     /// Receives the points the code reaches.
