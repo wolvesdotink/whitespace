@@ -65,7 +65,7 @@ use axum::response::{IntoResponse, Response};
 use serde::de::DeserializeOwned;
 use sqlx::PgPool;
 use tracing::error;
-use ws_protocol::identity::CanonicalQuery;
+use ws_protocol::identity::{CanonicalQuery, SIGNATURE_HEADER};
 use ws_protocol::{AccountId, KeyId};
 
 use crate::{AppState, Problem};
@@ -254,6 +254,34 @@ impl<S: Send + Sync> FromRequest<S> for SignableRequest {
     }
 }
 
+/// A signed request as it arrived: the parts that section 10.1 of
+/// `docs/protocol/identity.md` says the signature covers, besides the
+/// audience, which never travels, and the signature itself. With the
+/// audience, they are enough to verify the signature again later with
+/// `RequestSignature::verify` of `ws-protocol`, for a module that must
+/// keep the request that asked for something, as the posts module keeps
+/// the publication request (section 12.2 of `docs/protocol/posts.md`).
+///
+/// [`SignedRequest::signed_parts`] returns it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SignedParts<'a> {
+    /// The method, such as `PUT`.
+    pub method: &'a str,
+    /// The request target up to the query, as the verifier checked it.
+    pub path: &'a str,
+    /// The raw query without the `?`, empty if there is none.
+    pub query: &'a str,
+    /// The body, exactly the bytes whose hash the signature covers.
+    pub body: &'a [u8],
+    /// The value of the `Whitespace-Signature` header: the block of
+    /// section 10.5 in base64url, with the account, the key id, the time,
+    /// the nonce and the signature. The verifier refuses a request with
+    /// more than one such header, so this is the value it verified. Empty
+    /// for a request without the header, which only a verifier that reads
+    /// the signature from elsewhere accepts.
+    pub signature: &'a [u8],
+}
+
 /// The extractor for routes that require a signed request.
 ///
 /// It must be the last extractor of a handler, because it reads the body.
@@ -277,6 +305,10 @@ pub struct SignedRequest {
     caller: Caller,
     body: Bytes,
     query: CanonicalQuery,
+    method: String,
+    path: String,
+    raw_query: String,
+    signature: Option<HeaderValue>,
 }
 
 impl SignedRequest {
@@ -323,6 +355,18 @@ impl SignedRequest {
             .map(|(_, value)| value.as_slice())
     }
 
+    /// The request as it arrived, with its signature, so that it can be
+    /// stored and verified again later. See [`SignedParts`].
+    pub fn signed_parts(&self) -> SignedParts<'_> {
+        SignedParts {
+            method: &self.method,
+            path: &self.path,
+            query: &self.raw_query,
+            body: &self.body,
+            signature: self.signature.as_ref().map_or(&[], HeaderValue::as_bytes),
+        }
+    }
+
     /// The caller and the body.
     pub fn into_parts(self) -> (Caller, Bytes) {
         (self.caller, self.body)
@@ -358,10 +402,16 @@ impl FromRequest<AppState> for SignedRequest {
             error!("a verified request has a query that does not parse");
             Problem::new(StatusCode::INTERNAL_SERVER_ERROR).into_response()
         })?;
+        let raw_query = signable.query().to_owned();
+        let signature = signable.headers.get(SIGNATURE_HEADER).cloned();
         Ok(Self {
             caller,
             body: signable.body,
             query,
+            method: signable.method,
+            path: signable.path,
+            raw_query,
+            signature,
         })
     }
 }

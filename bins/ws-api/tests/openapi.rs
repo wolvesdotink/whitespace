@@ -279,3 +279,75 @@ fn module_paths_appear_under_the_module_name() {
         "string"
     );
 }
+
+#[test]
+fn documents_the_posts_routes() {
+    let registry = ws_app::registry().unwrap_or_else(|err| panic!("{err}"));
+    let doc =
+        serde_json::to_value(ws_api::openapi(&registry).unwrap_or_else(|err| panic!("{err}")))
+            .unwrap_or_else(|err| panic!("{err}"));
+    let paths = &doc["paths"];
+    let expected = [
+        (
+            "/posts/{post_id}",
+            "put",
+            true,
+            &["200", "201", "400", "401", "403", "409", "413", "422"][..],
+        ),
+        ("/posts/{post_id}", "get", false, &["200", "400", "404"][..]),
+        (
+            "/posts/{post_id}",
+            "delete",
+            true,
+            &["204", "400", "401", "404", "413"][..],
+        ),
+        (
+            "/posts/by-account/{account}",
+            "get",
+            false,
+            &["200", "400"][..],
+        ),
+        (
+            "/posts/feed",
+            "get",
+            true,
+            &["200", "400", "401", "413"][..],
+        ),
+    ];
+    let posts: usize = paths
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(path, _)| path.starts_with("/posts/"))
+        .map(|(_, item)| item.as_object().map_or(0, serde_json::Map::len))
+        .sum();
+    assert_eq!(posts, expected.len());
+    for (path, method, signed, statuses) in expected {
+        let operation = &paths[path][method];
+        assert!(operation.is_object(), "{method} {path} is not documented");
+        assert_eq!(operation["security"].is_array(), signed, "{method} {path}");
+        assert_eq!(
+            operation["tags"],
+            serde_json::json!(["posts"]),
+            "{method} {path}"
+        );
+        let mut documented: Vec<&str> = operation["responses"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(|(status, _)| status.as_str())
+            .collect();
+        documented.sort_unstable();
+        assert_eq!(documented, statuses, "{method} {path}");
+    }
+    // The tag says how the lists are sorted.
+    let tag = doc["tags"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|tag| tag["name"] == "posts")
+        .unwrap_or_else(|| panic!("no posts tag"));
+    let description = tag["description"].as_str().unwrap_or_default();
+    assert!(description.contains("How this is sorted"), "{description}");
+    assert!(description.contains("newest_first"), "{description}");
+}

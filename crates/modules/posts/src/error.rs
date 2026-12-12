@@ -1,0 +1,343 @@
+//! Error codes, HTTP statuses and the problem responses built from them.
+
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use tracing::error;
+use ws_core::{LookupError, Problem};
+use ws_protocol::post::{PostError, PublishCode, PublishError};
+
+/// A machine-readable error code, the `code` member of a problem.
+///
+/// The codes of sections 18.1 and 18.2 of `docs/protocol/posts.md` that a
+/// refusal of this module can carry, and the module's own API codes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Code {
+    /// `malformed`: a path, query or body that does not parse, or an
+    /// envelope or post that breaks the format.
+    Malformed,
+    /// `over_limit`: a count or length above its limit.
+    OverLimit,
+    /// `unknown_version`: an envelope or payload version this hub does not
+    /// know.
+    UnknownVersion,
+    /// `unknown_critical_extension`: a critical extension of unknown type
+    /// on the post.
+    UnknownCriticalExtension,
+    /// `unsupported_algorithm`: a key or signature that is not ML-DSA-65,
+    /// or a content id with an unknown hash algorithm.
+    UnsupportedAlgorithm,
+    /// `wrong_structure_type`: the envelope is not a post.
+    WrongStructureType,
+    /// `wrong_signer`: the hub has no record of the post's signing key,
+    /// the key is not a device key of the account the request acts for,
+    /// or the hub recorded its revocation at or before the receipt time.
+    WrongSigner,
+    /// `bad_signature`: the post's signature does not verify.
+    BadSignature,
+    /// `not_yet_valid`: the post's created at lies more than 300 seconds
+    /// after the hub clock.
+    NotYetValid,
+    /// `wrong_account`: the post names another account than the one the
+    /// request acts for.
+    WrongAccount,
+    /// `unsupported_block`: a block the hub cannot show.
+    UnsupportedBlock,
+    /// `invalid_characters`: a text with a character the publish rule
+    /// refuses.
+    InvalidCharacters,
+    /// `not_normalized`: a text not in NFC.
+    NotNormalized,
+    /// `invalid_format`: a text with a space or line break at an end, or
+    /// more than 2 line breaks in a row.
+    InvalidFormat,
+    /// `cluster_too_long`: a grapheme cluster of more than 16 code points.
+    ClusterTooLong,
+    /// `too_long`: the text blocks together above 5000 grapheme clusters.
+    TooLong,
+    /// `media_not_supported`: the post names a media manifest. Temporary,
+    /// until the hub side of the storage protocol exists.
+    MediaNotSupported,
+    /// `post_id_mismatch`: the post id in the path is not the content id
+    /// of the envelope in the body.
+    PostIdMismatch,
+    /// `post_deleted`: the post id was deleted and is never published
+    /// again.
+    PostDeleted,
+    /// `post_not_found`: no published post has this id, or it was deleted,
+    /// or it belongs to another account than the one the request acts for.
+    PostNotFound,
+    /// `invalid_cursor`: the `cursor` or `since` parameter is malformed,
+    /// or belongs to another list.
+    InvalidCursor,
+    /// `invalid_limit`: the `limit` parameter is not a whole number from 1
+    /// to 50.
+    InvalidLimit,
+}
+
+impl Code {
+    /// Every code, for tests and documentation.
+    pub const ALL: [Self; 22] = [
+        Self::Malformed,
+        Self::OverLimit,
+        Self::UnknownVersion,
+        Self::UnknownCriticalExtension,
+        Self::UnsupportedAlgorithm,
+        Self::WrongStructureType,
+        Self::WrongSigner,
+        Self::BadSignature,
+        Self::NotYetValid,
+        Self::WrongAccount,
+        Self::UnsupportedBlock,
+        Self::InvalidCharacters,
+        Self::NotNormalized,
+        Self::InvalidFormat,
+        Self::ClusterTooLong,
+        Self::TooLong,
+        Self::MediaNotSupported,
+        Self::PostIdMismatch,
+        Self::PostDeleted,
+        Self::PostNotFound,
+        Self::InvalidCursor,
+        Self::InvalidLimit,
+    ];
+
+    /// The code as it appears in the `code` member of a problem.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Malformed => "malformed",
+            Self::OverLimit => "over_limit",
+            Self::UnknownVersion => "unknown_version",
+            Self::UnknownCriticalExtension => "unknown_critical_extension",
+            Self::UnsupportedAlgorithm => "unsupported_algorithm",
+            Self::WrongStructureType => "wrong_structure_type",
+            Self::WrongSigner => "wrong_signer",
+            Self::BadSignature => "bad_signature",
+            Self::NotYetValid => "not_yet_valid",
+            Self::WrongAccount => "wrong_account",
+            Self::UnsupportedBlock => "unsupported_block",
+            Self::InvalidCharacters => "invalid_characters",
+            Self::NotNormalized => "not_normalized",
+            Self::InvalidFormat => "invalid_format",
+            Self::ClusterTooLong => "cluster_too_long",
+            Self::TooLong => "too_long",
+            Self::MediaNotSupported => "media_not_supported",
+            Self::PostIdMismatch => "post_id_mismatch",
+            Self::PostDeleted => "post_deleted",
+            Self::PostNotFound => "post_not_found",
+            Self::InvalidCursor => "invalid_cursor",
+            Self::InvalidLimit => "invalid_limit",
+        }
+    }
+
+    /// The HTTP status of a refusal with this code.
+    ///
+    /// Bytes that do not parse are 400, as in the identity module. A post
+    /// whose signer, signature or account does not hold up is 403. A post
+    /// that parses and verifies but breaks a rule of publishing is 422,
+    /// and so is a creation time ahead of the hub clock, which the client
+    /// fixes by its clock and not by its bytes. A deleted post id is 409:
+    /// the hub's records rule it out. An unknown post is 404.
+    pub const fn status(self) -> StatusCode {
+        match self {
+            Self::Malformed
+            | Self::OverLimit
+            | Self::UnknownVersion
+            | Self::UnknownCriticalExtension
+            | Self::UnsupportedAlgorithm
+            | Self::WrongStructureType
+            | Self::PostIdMismatch
+            | Self::InvalidCursor
+            | Self::InvalidLimit => StatusCode::BAD_REQUEST,
+            Self::WrongSigner | Self::BadSignature | Self::WrongAccount => StatusCode::FORBIDDEN,
+            Self::NotYetValid
+            | Self::UnsupportedBlock
+            | Self::InvalidCharacters
+            | Self::NotNormalized
+            | Self::InvalidFormat
+            | Self::ClusterTooLong
+            | Self::TooLong
+            | Self::MediaNotSupported => StatusCode::UNPROCESSABLE_ENTITY,
+            Self::PostDeleted => StatusCode::CONFLICT,
+            Self::PostNotFound => StatusCode::NOT_FOUND,
+        }
+    }
+
+    /// The code of a protocol error the hub can meet when it parses and
+    /// verifies a post, or `None` for one it cannot meet without media.
+    pub(crate) const fn from_protocol(error: ws_protocol::Error) -> Option<Self> {
+        use ws_protocol::Error as E;
+        Some(match error {
+            E::Malformed => Self::Malformed,
+            E::OverLimit => Self::OverLimit,
+            E::UnknownVersion => Self::UnknownVersion,
+            E::UnknownCriticalExtension => Self::UnknownCriticalExtension,
+            E::UnsupportedAlgorithm => Self::UnsupportedAlgorithm,
+            E::WrongStructureType => Self::WrongStructureType,
+            E::WrongSigner => Self::WrongSigner,
+            E::BadSignature => Self::BadSignature,
+            E::NotYetValid => Self::NotYetValid,
+            E::WrongAccount => Self::WrongAccount,
+            _ => return None,
+        })
+    }
+
+    /// The code of a refusal of the publish rule, or `None` for one this
+    /// hub cannot meet without media and collaborations.
+    pub(crate) const fn from_publish(code: PublishCode) -> Option<Self> {
+        Some(match code {
+            PublishCode::UnsupportedBlock => Self::UnsupportedBlock,
+            PublishCode::InvalidCharacters => Self::InvalidCharacters,
+            PublishCode::NotNormalized => Self::NotNormalized,
+            PublishCode::InvalidFormat => Self::InvalidFormat,
+            PublishCode::ClusterTooLong => Self::ClusterTooLong,
+            PublishCode::TooLong => Self::TooLong,
+            _ => return None,
+        })
+    }
+}
+
+/// Everything a route can fail with.
+#[derive(Debug)]
+pub(crate) enum Failure {
+    /// The request breaks a rule. The client gets the code, the detail and
+    /// the index of the block at fault, if one is.
+    Refused {
+        code: Code,
+        detail: &'static str,
+        block: Option<u32>,
+    },
+    /// The database failed.
+    Database(sqlx::Error),
+    /// The module's own records, or another module's, are inconsistent, or
+    /// the app is wired wrong.
+    Internal(&'static str),
+}
+
+impl Failure {
+    /// A refusal with `code`, explained by `detail`.
+    pub(crate) const fn refuse(code: Code, detail: &'static str) -> Self {
+        Self::Refused {
+            code,
+            detail,
+            block: None,
+        }
+    }
+
+    /// A refusal for a protocol error met while parsing or verifying a
+    /// post.
+    pub(crate) fn protocol(error: ws_protocol::Error) -> Self {
+        match Code::from_protocol(error) {
+            Some(code) => Self::refuse(code, "The post does not verify."),
+            None => Self::Internal("a protocol error the hub cannot meet"),
+        }
+    }
+
+    /// A refusal for a protocol error met while verifying a post, with the
+    /// index of the block at fault when the parser names one (section 12.1
+    /// of `docs/protocol/posts.md`).
+    pub(crate) fn post(error: PostError) -> Self {
+        match Code::from_protocol(error.error()) {
+            Some(code) => Self::Refused {
+                code,
+                detail: "The post does not verify.",
+                block: error.block().and_then(|i| u32::try_from(i).ok()),
+            },
+            None => Self::Internal("a protocol error the hub cannot meet"),
+        }
+    }
+
+    /// A refusal of the publish rule, with its block.
+    pub(crate) fn publish(error: PublishError) -> Self {
+        match Code::from_publish(error.code()) {
+            Some(code) => Self::Refused {
+                code,
+                detail: "The post breaks a rule of publishing.",
+                block: error.block().and_then(|i| u32::try_from(i).ok()),
+            },
+            None => Self::Internal("a publish refusal the hub cannot meet"),
+        }
+    }
+}
+
+impl From<sqlx::Error> for Failure {
+    fn from(error: sqlx::Error) -> Self {
+        Self::Database(error)
+    }
+}
+
+impl From<LookupError> for Failure {
+    fn from(error: LookupError) -> Self {
+        match error {
+            LookupError::Database(err) => Self::Database(err),
+            LookupError::Internal(what) => Self::Internal(what),
+        }
+    }
+}
+
+impl IntoResponse for Failure {
+    fn into_response(self) -> Response {
+        match self {
+            Self::Refused {
+                code,
+                detail,
+                block,
+            } => {
+                let mut problem = Problem::new(code.status())
+                    .with_code(code.as_str())
+                    .with_detail(detail);
+                if let Some(block) = block {
+                    problem = problem.with_block(block);
+                }
+                problem.into_response()
+            }
+            Self::Database(err) => {
+                error!(error = %err, "posts: database error");
+                Problem::new(StatusCode::SERVICE_UNAVAILABLE)
+                    .with_detail("The database did not answer.")
+                    .into_response()
+            }
+            Self::Internal(what) => {
+                error!(what, "posts: internal error");
+                Problem::new(StatusCode::INTERNAL_SERVER_ERROR).into_response()
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn codes_are_unique_and_every_status_is_a_client_error() {
+        let mut names: Vec<&str> = Code::ALL.iter().map(|code| code.as_str()).collect();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), Code::ALL.len());
+        for code in Code::ALL {
+            assert!(code.status().is_client_error(), "{code:?}");
+        }
+    }
+
+    #[test]
+    fn protocol_and_publish_codes_keep_their_names() {
+        for error in [
+            ws_protocol::Error::Malformed,
+            ws_protocol::Error::WrongSigner,
+            ws_protocol::Error::NotYetValid,
+            ws_protocol::Error::WrongAccount,
+        ] {
+            assert_eq!(
+                Code::from_protocol(error).map(Code::as_str),
+                Some(error.code())
+            );
+        }
+        for code in [PublishCode::TooLong, PublishCode::InvalidFormat] {
+            assert_eq!(
+                Code::from_publish(code).map(Code::as_str),
+                Some(code.code())
+            );
+        }
+        assert_eq!(Code::from_publish(PublishCode::UnusedMedia), None);
+    }
+}

@@ -503,15 +503,73 @@ impl Codec for Post {
     }
 
     fn read_payload(bytes: &[u8]) -> Result<Self, Error> {
+        Self::read_payload_detailed(bytes).map_err(PostError::error)
+    }
+}
+
+/// A refusal of a post: the error code, and the index of the block at
+/// fault when one block is, counted from 0.
+///
+/// [`SignedPost::verify_detailed`] returns it. The code is always the one
+/// [`SignedPost::verify`] returns for the same input, so the order of the
+/// checks and every test vector hold for both. The index is what section
+/// 12.1 of the specification asks a hub to put into the `block` member of
+/// its problem when one block is at fault.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct PostError {
+    error: Error,
+    block: Option<usize>,
+}
+
+impl PostError {
+    /// A refusal with `error`, at `block` if one block is at fault.
+    pub const fn new(error: Error, block: Option<usize>) -> Self {
+        Self { error, block }
+    }
+
+    /// The error code.
+    pub const fn error(self) -> Error {
+        self.error
+    }
+
+    /// The index of the block at fault, or `None` when no single block is.
+    pub const fn block(self) -> Option<usize> {
+        self.block
+    }
+}
+
+impl From<Error> for PostError {
+    fn from(error: Error) -> Self {
+        Self::new(error, None)
+    }
+}
+
+impl core::fmt::Display for PostError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self.block {
+            Some(i) => write!(f, "{} in block {i}", self.error),
+            None => write!(f, "{}", self.error),
+        }
+    }
+}
+
+impl core::error::Error for PostError {}
+
+impl Post {
+    /// The payload parser of [`Codec::read_payload`], with the index of
+    /// the block at fault: a block that does not parse, and an image block
+    /// that the blocks before it or the missing manifest rule out. Every
+    /// other error names no block.
+    fn read_payload_detailed(bytes: &[u8]) -> Result<Self, PostError> {
         let mut r = Reader::new(bytes);
         if r.u8()? != POST_VERSION {
-            return Err(Error::UnknownVersion);
+            return Err(Error::UnknownVersion.into());
         }
         let account = AccountId::from_bytes(r.array()?);
         let created_at = UnixTime::from_secs(r.u64()?);
         let language_len = usize::from(r.u8()?);
         if language_len > MAX_LANGUAGE_TAG_LEN {
-            return Err(Error::OverLimit);
+            return Err(Error::OverLimit.into());
         }
         let language = match language_len {
             0 => None,
@@ -523,19 +581,20 @@ impl Codec for Post {
         let paid_partnership = match r.u8()? {
             0 => false,
             1 => true,
-            _ => return Err(Error::Malformed),
+            _ => return Err(Error::Malformed.into()),
         };
         let manifest = match r.u8()? {
             0 => None,
             1 => Some(ContentId::read(&mut r)?),
-            _ => return Err(Error::Malformed),
+            _ => return Err(Error::Malformed.into()),
         };
         let count = usize::from(r.u8()?);
         check_count(count)?;
         let mut blocks = Vec::with_capacity(count);
-        for _ in 0..count {
-            let block = Block::read(&mut r)?;
-            check_block(&blocks, &block, manifest.is_some())?;
+        for i in 0..count {
+            let at = |error| PostError::new(error, Some(i));
+            let block = Block::read(&mut r).map_err(at)?;
+            check_block(&blocks, &block, manifest.is_some()).map_err(at)?;
             blocks.push(block);
         }
         let extensions = read_extensions(&mut r)?;
@@ -678,20 +737,39 @@ impl Signed<Post> {
         manifest: Option<&[u8]>,
         now: UnixTime,
     ) -> Result<(VerifiedPost, Option<VerifiedManifest>), Error> {
+        self.verify_detailed(directory, account, receipts, manifest, now)
+            .map_err(PostError::error)
+    }
+
+    /// As [`verify`](Self::verify), with the index of the block at fault
+    /// when the payload parser refuses one block, see [`PostError`]. The
+    /// error code and the order of the checks are those of `verify`.
+    ///
+    /// # Errors
+    ///
+    /// As for [`verify`](Self::verify).
+    pub fn verify_detailed(
+        &self,
+        directory: &DirectoryAnswers<'_>,
+        account: &AccountId,
+        receipts: &Receipts,
+        manifest: Option<&[u8]>,
+        now: UnixTime,
+    ) -> Result<(VerifiedPost, Option<VerifiedManifest>), PostError> {
         let signer = directory
             .device_key(&self.signer_key_id())
             .ok_or(Error::WrongSigner)?;
         if signer.account() != *account {
-            return Err(Error::WrongSigner);
+            return Err(Error::WrongSigner.into());
         }
         signer.check_received(receipts.post())?;
-        let post = envelope::open(self, signer.key())?;
+        let post = envelope::open_parsed(self, Ok(signer.key()), Post::read_payload_detailed)?;
         if post.account != *account {
-            return Err(Error::WrongAccount);
+            return Err(Error::WrongAccount.into());
         }
         let received_manifest = receipts.manifest();
         if received_manifest.map(|(id, _)| id) != post.manifest {
-            return Err(Error::PublicationMismatch);
+            return Err(Error::PublicationMismatch.into());
         }
         check_not_future(post.created_at, now)?;
         let manifest = post.check_media(
@@ -715,6 +793,131 @@ impl Verified<Post> {
 mod tests {
     use super::*;
     use crate::post::TextBlock;
+
+    /// A post payload written by hand: version 1, no language, no label,
+    /// a manifest if `manifest`, the `blocks` as raw bytes, and no
+    /// extensions.
+    fn raw_payload(manifest: bool, blocks: &[Vec<u8>]) -> Vec<u8> {
+        let mut out = vec![POST_VERSION];
+        out.extend([1u8; 16]);
+        out.extend(1_800_000_000u64.to_be_bytes());
+        out.extend([0, 0]);
+        if manifest {
+            out.push(1);
+            out.extend(ContentId::of(b"manifest").to_bytes());
+        } else {
+            out.push(0);
+        }
+        out.push(u8::try_from(blocks.len()).unwrap_or(u8::MAX));
+        for block in blocks {
+            out.extend(block);
+        }
+        out.push(0);
+        out
+    }
+
+    /// A block of `kind` with `body`.
+    fn raw_block(kind: u16, body: &[u8]) -> Vec<u8> {
+        let mut out = kind.to_be_bytes().to_vec();
+        out.extend(u32::try_from(body.len()).unwrap_or(u32::MAX).to_be_bytes());
+        out.extend(body);
+        out
+    }
+
+    fn raw_text(text: &str) -> Vec<u8> {
+        let mut body = u16::try_from(text.len())
+            .unwrap_or(0)
+            .to_be_bytes()
+            .to_vec();
+        body.extend(text.as_bytes());
+        body.push(0);
+        raw_block(1, &body)
+    }
+
+    fn raw_image(original: &[u8], aspect_ratio: u8) -> Vec<u8> {
+        let mut body = ContentId::of(original).to_bytes().to_vec();
+        body.extend([aspect_ratio, 0, 0, 0]);
+        raw_block(2, &body)
+    }
+
+    #[track_caller]
+    fn assert_refused(payload: &[u8], error: Error, block: Option<usize>) {
+        assert_eq!(
+            Post::read_payload_detailed(payload).map(|_| ()),
+            Err(PostError::new(error, block))
+        );
+        // The parser without the index gives the same code.
+        assert_eq!(Post::read_payload(payload).map(|_| ()), Err(error));
+    }
+
+    #[test]
+    fn a_block_that_does_not_parse_carries_its_index() {
+        let mut bad_algorithm = ContentId::of(b"a").to_bytes().to_vec();
+        bad_algorithm[0] = 0x7f;
+        bad_algorithm.extend([1, 0, 0, 0]);
+        let cases: [(Vec<u8>, bool, Error); 9] = [
+            // Type 0.
+            (raw_block(0, &[]), false, Error::Malformed),
+            // A text length of zero.
+            (raw_block(1, &[0, 0, 0]), false, Error::Malformed),
+            // A refused code point.
+            (raw_block(1, &[0, 1, 0x1b, 0]), false, Error::Malformed),
+            // A byte after the extension list, inside the block.
+            (raw_block(1, &[0, 1, b'x', 0, 0]), false, Error::Malformed),
+            // A length beyond the payload.
+            (
+                [&[0u8, 1, 0xff, 0xff, 0xff, 0xff][..], &[0, 1, b'x', 0]].concat(),
+                false,
+                Error::Malformed,
+            ),
+            // An image without a manifest.
+            (raw_image(b"a", 1), false, Error::Malformed),
+            // An image with aspect ratio code 0.
+            (raw_image(b"a", 0), true, Error::Malformed),
+            // An original with an unknown hash algorithm.
+            (
+                raw_block(2, &bad_algorithm),
+                true,
+                Error::UnsupportedAlgorithm,
+            ),
+            // A text that is not UTF-8.
+            (raw_block(1, &[0, 1, 0xff, 0]), false, Error::Malformed),
+        ];
+        for (bad, manifest, error) in cases {
+            for at in [0, 2] {
+                let mut blocks = vec![raw_text("One."), raw_text("Two.")];
+                blocks.insert(at, bad.clone());
+                assert_refused(&raw_payload(manifest, &blocks), error, Some(at));
+            }
+        }
+        // The same original twice: the second block is at fault.
+        let blocks = [raw_text("One."), raw_image(b"a", 1), raw_image(b"a", 1)];
+        assert_refused(&raw_payload(true, &blocks), Error::Malformed, Some(2));
+    }
+
+    #[test]
+    fn an_error_of_the_whole_post_names_no_block() {
+        let good = raw_payload(false, &[raw_text("One."), raw_text("Two.")]);
+        assert!(Post::read_payload_detailed(&good).is_ok());
+        // No blocks.
+        assert_refused(&raw_payload(false, &[]), Error::Malformed, None);
+        // Another payload version.
+        let mut version = good.clone();
+        version[0] = 2;
+        assert_refused(&version, Error::UnknownVersion, None);
+        // A byte after the extension list of the post.
+        let mut trailing = good.clone();
+        trailing.push(0);
+        assert_refused(&trailing, Error::Malformed, None);
+        // An unknown label value.
+        let mut label = good;
+        label[26] = 2;
+        assert_refused(&label, Error::Malformed, None);
+        assert_eq!(
+            PostError::new(Error::Malformed, Some(1)).to_string(),
+            format!("{} in block 1", Error::Malformed)
+        );
+    }
 
     #[test]
     fn language_tags() {

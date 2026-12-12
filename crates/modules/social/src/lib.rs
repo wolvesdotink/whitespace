@@ -72,6 +72,14 @@
 //! deletion of an account, this module subscribes to it and removes every
 //! follow of the deleted account and to it.
 //!
+//! # The graph for other modules
+//!
+//! [`SocialGraph`] implements [`ws_core::FollowGraph`]: the following feed
+//! of the posts module reads whom the caller follows through it, inside
+//! its own transaction, without reading this module's tables. It answers
+//! for one account at a time, and the caller shows the answer only to
+//! that account.
+//!
 //! # Events
 //!
 //! Each change publishes exactly one event through the outbox, in the same
@@ -100,6 +108,7 @@
 mod env;
 mod error;
 pub mod events;
+mod graph;
 mod hooks;
 mod routes;
 mod store;
@@ -118,6 +127,7 @@ use ws_core::{AppState, Migration, Module};
 use crate::env::Env;
 
 pub use error::Code;
+pub use graph::SocialGraph;
 pub use routes::{
     AccountEntry, AccountPage, BODY_LIMIT_BYTES, CountsView, DEFAULT_PAGE_LIMIT, FollowView,
     MAX_PAGE_LIMIT, NO_STORE,

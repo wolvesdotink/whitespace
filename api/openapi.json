@@ -553,6 +553,406 @@
         }
       }
     },
+    "/posts/by-account/{account}": {
+      "get": {
+        "tags": [
+          "posts"
+        ],
+        "summary": "A creator's posts.",
+        "description": "The posts of one account, newest first by the hub's publication time,\nand among posts of the same second the one the hub published later\nfirst. Nothing else decides the order. The answer names the rule in\n`rule`.\n\nPages are read with `cursor`. A walk shows each post at most once and\nnever skips a post that existed when the walk began and still exists\nwhen the walk reaches its place. A post published during the walk comes\nabove its place and is not on the walk. A page holds `limit` posts\nunless the list ends, also when the hub withholds posts in between, and\nthe cursor names only a post the hub served. The cursor holds the\nhub's publication sequence number of that post, so two cursors show how\nmany posts the whole hub published between two posts of the list. No\nanswer says how many posts an account has, and the same answer comes\nfor an account without posts and for an id no account has.",
+        "operationId": "list_account_posts",
+        "parameters": [
+          {
+            "name": "account",
+            "in": "path",
+            "description": "The account, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "A place in the list, as the `next_cursor` of the page before gives it. Without it, the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "How many posts a page holds at most: 1 to 50, by default 20.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 50,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of the account's posts, newest first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the account id is not 32 lowercase hex digits, or the query has another parameter, or one twice. `invalid_cursor`: the cursor is malformed or belongs to another list. `invalid_limit`: the limit is not a whole number from 1 to 50.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/posts/feed": {
+      "get": {
+        "tags": [
+          "posts"
+        ],
+        "summary": "Your following feed.",
+        "description": "The posts of the accounts the caller follows, newest first by the hub's\npublication time, and among posts of the same second the one the hub\npublished later first. Nothing is inserted: no recommendation, no paid\nplacement. The caller's own posts are not in it. The answer names the\nrule in `rule`.\n\nA page read without `cursor` starts a walk and carries a `mark`. Pages\nare then read with `cursor`, as for a creator's posts. A walk shows\nonly posts published before its first page was read: a post published\nduring the walk comes above the walk's place.\n\nNew posts: the app passes the `mark` it kept as `since`, on the first\npage of a walk and on every page after it. A post is new if the hub\npublished it after the mark. `since` changes no post of a page, only\n`new_posts` and `caught_up`. The order is the hub's publication order,\nso the new posts of a walk all come before the others: `new_posts` says\nhow many of this page's posts are new, and `caught_up` turns true on\nthe first page after which no new post follows. The app draws \"you\nhave seen everything new\" there, after the last new post, and keeps\nscrolling into older posts with the same cursor. It keeps the new\n`mark` of the walk's first page for the next walk. A mark from the\nfuture makes nothing new, and a mark of zero everything.\n\nFollowing or unfollowing an account changes the pages read after it:\neach page shows the posts of the accounts followed when it is read, at\ntheir places. Posts of a newly followed account above the walk's place\nare not on this walk, and they are not new on a later walk if they came\nbefore the mark it uses. To see them, start a new walk. So every new\npost is shown as new when the accounts followed stay the same.",
+        "operationId": "get_feed",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next_cursor` of the page before. Without it, a new walk from the newest posts.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "description": "The `mark` of an earlier first page. The answer then says which of its posts the hub published after it. On every page of a walk, with or without `cursor`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "How many posts a page holds at most: 1 to 50, by default 20.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 50,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of the feed, newest first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeedPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the query has another parameter, or one twice, or the request has a body. `invalid_cursor`: the cursor or the mark is malformed or of another kind. `invalid_limit`: the limit is not a whole number from 1 to 50. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than any body this module reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ]
+      }
+    },
+    "/posts/{post_id}": {
+      "get": {
+        "tags": [
+          "posts"
+        ],
+        "summary": "Read a post.",
+        "description": "The exact post envelope and its publication record. The answer holds no\nkey standing: a viewer takes the standing of the post's device key and\nof the hub media key from signature-authenticated answers, as section 11\nof docs/protocol/posts.md requires, which the key directory will give.\nA post id the hub never published, one that was deleted, and one whose\nsigning key was revoked at or before its receipt time all get the same\n404.",
+        "operationId": "get_post",
+        "parameters": [
+          {
+            "name": "post_id",
+            "in": "path",
+            "description": "The post id, 66 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The post and its record.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the post id is not 66 lowercase hex digits with a known hash algorithm, or the request has a query.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`post_not_found`: the hub serves no post with this id.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "posts"
+        ],
+        "summary": "Publish a post.",
+        "description": "The body carries the post envelope the creator's device key signed. The\nrequest must be signed by a device key of the post's account, any one,\nand binds the post id in its path. The hub runs the checks of section\n12.1 of docs/protocol/posts.md in this order, and the first that fails\ndecides the answer:\n\n1. The path, the query (none) and the body.\n2. The post id in the path against the content id of the envelope's\n   raw bytes: `post_id_mismatch`.\n3. The envelope layout.\n4. Steps 4 to 11 of section 11 with the hub's own receipt time, its\n   record of the signing key's standing and the hub clock:\n   `wrong_signer`, `wrong_structure_type`, `unsupported_algorithm`,\n   `bad_signature`, the payload's parse errors, `wrong_account`, then\n   `media_not_supported` for a post that names a media manifest, then\n   `not_yet_valid`.\n5. A post id that was deleted: `post_deleted`. One that was published:\n   200 with the first record, whose times never change.\n6. The publish rule for every text block, in block order, with the\n   block's index in `block`, then `too_long` for all text together.\n\nThe hub then records the receipt time, read when the checks before the\npublication counter passed, and the publication time, read under the\ncounter, both from the hub clock, and signs the publication record with\nthe hub media key in the same step.\n\nPosts with images are refused with `media_not_supported` for now: the\nhub side of the storage protocol does not exist yet.",
+        "operationId": "put_post",
+        "parameters": [
+          {
+            "name": "post_id",
+            "in": "path",
+            "description": "The post id, 66 lowercase hex digits: the content id of the envelope in the body.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "The signed post envelope.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewPost"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The hub had published the post before. The answer has the first record.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublishedView"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The hub published the post now.",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The path of the post."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublishedView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the path, the query or the body does not parse, or the post breaks the format, with the block's index from 0 in `block` when one block does. `post_id_mismatch`: the path names another post id than the envelope's. `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`: the envelope or post. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`wrong_signer`: the hub has no record of the post's signing key, the key is not a device key of the request's account, or its revocation is recorded at or before the receipt time. `bad_signature`: the post's signature does not verify. `wrong_account`: the post names another account than the request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`post_deleted`: the post id was deleted and is never published again.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than the largest post envelope in base64url.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`not_yet_valid`: created at is more than 300 seconds after the hub clock. `media_not_supported`: the post names a media manifest, which the hub does not publish yet. `unsupported_block`, `invalid_characters`, `not_normalized`, `invalid_format`, `cluster_too_long`: a text block breaks the publish rule, with the block's index from 0 in `block`. `too_long`: the text blocks together have more than 5000 grapheme clusters.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "posts"
+        ],
+        "summary": "Delete a post.",
+        "description": "The caller deletes one of its own posts. The request is signed by a\ndevice key of the account, binds the post id in its path, and is\naccepted only if the post's publication record names the caller's\naccount (section 5.3 of docs/protocol/posts.md). Idempotent: 204 also\nwhen the post was deleted before. The hub never publishes the post id\nagain. A post id the hub never published, and a post of another\naccount, get the same 404.",
+        "operationId": "delete_post",
+        "parameters": [
+          {
+            "name": "post_id",
+            "in": "path",
+            "description": "The post id, 66 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The post is deleted."
+          },
+          "400": {
+            "description": "`malformed`: the post id is not 66 lowercase hex digits with a known hash algorithm, or the request has a query or a body. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`post_not_found`: no post of the caller has this id.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than any body this module reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ]
+      }
+    },
     "/profiles/by-account/{account}": {
       "get": {
         "tags": [
@@ -1618,6 +2018,58 @@
           }
         }
       },
+      "FeedPage": {
+        "type": "object",
+        "description": "One page of the following feed.",
+        "required": [
+          "posts",
+          "rule"
+        ],
+        "properties": {
+          "caught_up": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "With `since`: true when no post newer than the mark follows this\npage, so the last new post is on this page or an earlier one. The\napp draws \"you have seen everything new\" after post `new_posts` of\nthe first page where this is true. Null without `since`."
+          },
+          "mark": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "On a page read without `cursor`: the mark to pass as `since` on a\nlater walk. Every post published after this page was read is new\nagainst it. It is the latest publication sequence number of the\nwhole hub when the page was read, which counts withheld and deleted\nposts and posts of accounts the caller does not follow. Null on a page read with `cursor`. The app keeps it on\nthe phone, and the hub stores nothing about what an account has\nseen."
+          },
+          "new_posts": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "With `since`: how many posts at the start of `posts` are new, that\nis, were published after the mark. The new posts of a walk always\ncome before the others. Null without `since`.",
+            "maximum": 50,
+            "minimum": 0
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor of the next page, or null at the end of the feed. Treat\nit as opaque."
+          },
+          "posts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PostView"
+            },
+            "description": "The posts of this page, in the order of `rule`."
+          },
+          "rule": {
+            "$ref": "#/components/schemas/Rule",
+            "description": "How the feed is sorted."
+          }
+        }
+      },
       "FollowView": {
         "type": "object",
         "description": "Whether the caller follows an account.",
@@ -1701,6 +2153,20 @@
             "description": "The device certificate envelope, signed by the account's root key,\nin base64url without padding."
           }
         }
+      },
+      "NewPost": {
+        "type": "object",
+        "description": "A post to publish.",
+        "required": [
+          "post"
+        ],
+        "properties": {
+          "post": {
+            "type": "string",
+            "description": "The post envelope the creator's device key signed, structure type\n32 of docs/protocol/posts.md, in base64url without padding."
+          }
+        },
+        "additionalProperties": false
       },
       "NewRevocation": {
         "type": "object",
@@ -1789,6 +2255,57 @@
           }
         }
       },
+      "PostPage": {
+        "type": "object",
+        "description": "One page of a creator's posts.",
+        "required": [
+          "posts",
+          "rule"
+        ],
+        "properties": {
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor of the next page, or null on the last page. Treat it as\nopaque."
+          },
+          "posts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PostView"
+            },
+            "description": "The posts of this page, in the order of `rule`."
+          },
+          "rule": {
+            "$ref": "#/components/schemas/Rule",
+            "description": "How the list is sorted."
+          }
+        }
+      },
+      "PostView": {
+        "type": "object",
+        "description": "One post as a viewer verifies it: the envelope and the record, exactly\nas the hub stores them.",
+        "required": [
+          "post_id",
+          "post",
+          "publication"
+        ],
+        "properties": {
+          "post": {
+            "type": "string",
+            "description": "The post envelope, in base64url without padding."
+          },
+          "post_id": {
+            "type": "string",
+            "description": "The post id, 66 lowercase hex digits."
+          },
+          "publication": {
+            "type": "string",
+            "description": "The publication record, in base64url without padding."
+          }
+        }
+      },
       "Problem": {
         "type": "object",
         "description": "An error response as defined by RFC 9457. Every error response of the API has this shape and the media type application/problem+json.",
@@ -1798,6 +2315,16 @@
           "status"
         ],
         "properties": {
+          "block": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The index of the block of a post that caused the problem, counted\nfrom 0. An extension member in the sense of RFC 9457, as section\n12.1 of `docs/protocol/posts.md` defines it. Set only when one block\nis at fault.",
+            "example": 2,
+            "minimum": 0
+          },
           "code": {
             "type": [
               "string",
@@ -1920,6 +2447,24 @@
           }
         }
       },
+      "PublishedView": {
+        "type": "object",
+        "description": "A published post's id and its publication record.",
+        "required": [
+          "post_id",
+          "publication"
+        ],
+        "properties": {
+          "post_id": {
+            "type": "string",
+            "description": "The post id, the content id of the envelope: 66 lowercase hex\ndigits."
+          },
+          "publication": {
+            "type": "string",
+            "description": "The publication record the hub media key signed, structure type 33,\nin base64url without padding. It states when the hub received and\npublished the post. A successful retry of the same post gets the\noriginal record."
+          }
+        }
+      },
       "Reservation": {
         "type": "object",
         "description": "An account id the hub handed out for a root key.",
@@ -2011,6 +2556,13 @@
             "minimum": 0
           }
         }
+      },
+      "Rule": {
+        "type": "string",
+        "description": "A rule that sorts a list, by name.\n\nThe `rule` member of every page names one, and the app maps it to its\n\"How this is sorted\" text.",
+        "enum": [
+          "newest_first"
+        ]
       }
     },
     "securitySchemes": {
@@ -2038,6 +2590,10 @@
     {
       "name": "social",
       "description": "The follow graph. Every route answers about the caller's own follows only, and lists are newest follow first."
+    },
+    {
+      "name": "posts",
+      "description": "Text posts: publishing, reading, deleting, a creator's posts and the following feed. See docs/protocol/posts.md. How this is sorted: every list is newest first by the hub's publication time, and among posts of the same second the one the hub published later first. Nothing else counts and nothing is inserted. Each page names this rule in `rule` as `newest_first`. Posts with images are refused with `media_not_supported` for now."
     }
   ]
 }
