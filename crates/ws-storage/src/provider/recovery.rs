@@ -193,6 +193,10 @@ where
         if self.inner.state.generation_referenced(generation).await? {
             return Ok(false);
         }
+        // No download is open before recovery succeeded, but a download
+        // of an unnamed generation must hear of its end before the bytes go
+        // in any case.
+        self.objects_ended(generation);
         backend.delete(generation, fence).await?;
         Ok(true)
     }

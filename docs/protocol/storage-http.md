@@ -734,7 +734,7 @@ What the provider does that this binding relies on:
 4. It checks the grant's account before the reservation, so `account_not_served` costs no reservation (section 10).
 5. It counts stored and pending bytes and concurrent uploads per account, in the state store, so the limits hold across processes (section 10). Objects and records from before this accounting count for no account.
 6. It opens an object for an open-ended or suffix range without knowing the size first (section 8.2).
-7. It tells a download when its object stops being live, by setting the download's end signal: for a delisting or a deletion decision of its own, in the step that records it, before it deletes any bytes; for an expiry or a delisting by another process, when the download's own check observes it (section 8.3). Setting the signal runs the transport's callback before the step goes on.
+7. It tells a download when its object stops being live, by setting the download's end signal: for a delisting or a deletion decision of its own, in the step that records it, before it deletes any bytes, and again in every deletion of the generation's bytes before it starts, so a concurrent cleanup never deletes the bytes of a download that was not yet signalled; for an expiry or a delisting by another process, when the download's own check observes it (section 8.3). Setting the signal runs the transport's callback before the step goes on.
 
 What the adapter adds:
 

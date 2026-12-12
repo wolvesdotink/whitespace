@@ -147,6 +147,10 @@ mod imp {
         /// A delisting holds the content id lock and has not yet put the
         /// content id on the delist list.
         DelistLocked,
+        /// A delisting that detached a generation is durable, and its task
+        /// has not yet set the end signal of the generation's downloads.
+        /// Only pauses.
+        Detached,
     }
 
     /// What an operation does after a hook returns.

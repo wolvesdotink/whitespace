@@ -211,6 +211,40 @@ async fn a_delisting_between_the_serving_check_and_the_registration_refuses_the_
     assert_eq!(code(join(opening).await), "not_found");
 }
 
+/// A delisting is durable, and its task waits before it sets the end
+/// signal, as it would while it waits for its commit result. A sweep runs
+/// meanwhile, finds the generation on the list and deletes its bytes: the
+/// download's callback has run before the deletion starts.
+#[sqlx::test(migrations = false)]
+async fn a_cleanup_signals_downloads_before_it_deletes_a_generation_whose_step_has_not(
+    pool: PgPool,
+) {
+    let f = Hooked::with_options(pool, woken_only()).await;
+    let id = f.put(&object(1, 100)).await;
+    let download = f.provider.open(id, None).await.unwrap();
+    let called = on_end_flag(&download);
+    let detached = Pause::install(&f.hooks, HookPoint::Detached, 1);
+    // What the callback's flag said at each deletion of bytes.
+    let at_deletion = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = Arc::clone(&at_deletion);
+    let flag = Arc::clone(&called);
+    f.hooks.set(HookPoint::Deleting, move || {
+        seen.lock().unwrap().push(flag.load(Ordering::SeqCst));
+        async { HookAction::Continue }
+    });
+    let provider = f.provider.clone();
+    let delisting = tokio::spawn(async move { provider.delist(id).await });
+    detached.reached(1).await;
+    assert!(!called.load(Ordering::SeqCst));
+    let report = f.provider.sweep().await.unwrap();
+    assert_eq!(report.generations_deleted, 1);
+    assert_eq!(*at_deletion.lock().unwrap(), [true]);
+    assert!(f.files().objects.is_empty());
+    detached.release(1);
+    join(delisting).await.unwrap();
+    woken(download.ended()).await;
+}
+
 /// A signal that the provider sets reaches a download only through its
 /// own generation: a delisting of another object leaves it alone.
 #[sqlx::test(migrations = false)]

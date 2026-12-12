@@ -544,11 +544,19 @@ where
     /// released its locks, finishes first and its file is deleted here.
     /// The fence is held only around the deletion of the bytes, and no
     /// state store call runs while it is held.
+    ///
+    /// Once it found the generation detached, and before it takes the
+    /// fence, it sets the end signal of the generation's open downloads
+    /// itself. The step that detached the generation sets them too, but
+    /// its entry on the list is visible to every cleanup from its commit
+    /// on, while that step's task may still wait for its commit result.
+    /// So no cleanup deletes bytes before the downloads were signalled.
     async fn delete_listed(&self, generation: GenerationId) -> Result<bool, StorageError> {
         if self.inner.state.generation_attached(generation).await? {
             warn!(%generation, "an attached generation is on the deletion list; kept");
             return Ok(false);
         }
+        self.objects_ended(generation);
         let backend = &self.inner.backend;
         let fence = backend.fence(generation).await?;
         crate::hooks::hook!(self.inner.hooks, Deleting);
