@@ -743,6 +743,7 @@ What the adapter adds:
 What is still open:
 
 - Mounting the router in the hub's hosted storage, and the `ws-node` binary.
+- Reading hub key certificates (directory section 6.4). The operator still configures the hub grant keys and the cut-offs of retired ones, and removes a revoked key.
 - HTTP/2, which section 1 recommends. The connection loop speaks HTTP/1.1 only.
 - TLS termination. A host puts a proxy in front; no security property depends on it.
 - Limits per client address and per device key (section 10). A proxy in front can apply the per-address ones.

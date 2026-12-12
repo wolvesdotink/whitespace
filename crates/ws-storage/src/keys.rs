@@ -1,7 +1,9 @@
 //! The keys a provider needs, standing in for the key directory.
 
 use ws_crypto::VerifyingKey;
-use ws_protocol::limits::{MAX_CLOCK_SKEW_SECS, MAX_DELIST_PAGE_AGE_SECS, MAX_LEASE_DELIVERY_SECS};
+use ws_protocol::limits::{
+    MAX_CLOCK_SKEW_SECS, MAX_DELIST_PAGE_AGE_SECS, MAX_GRANT_LIFETIME_SECS, MAX_LEASE_DELIVERY_SECS,
+};
 use ws_protocol::{KeyId, StructureType, UnixTime};
 
 /// A hub grant key to check an envelope against, with its cut-off for
@@ -55,26 +57,31 @@ pub trait KeySource: Send + Sync + 'static {
 /// that structure once the provider clock reaches it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Cutoffs {
-    /// Grants: when the last grant the key signed has expired. A provider
-    /// cannot see that, so the operator gives it.
+    /// Grants: at the latest 3900 seconds after the retirement time, the
+    /// grant lifetime plus the clock skew. An operator who knows when the
+    /// last grant the key signed expires can give that time plus the skew,
+    /// which is never later and refuses no grant that is still valid.
     pub grants: UnixTime,
-    /// Leases: 3900 seconds after the rotation, the delivery window plus
-    /// the clock skew.
+    /// Leases: 3900 seconds after the retirement time, the delivery
+    /// window plus the clock skew.
     pub leases: UnixTime,
-    /// Delist pages: 900 seconds after the rotation, the age bound of a
-    /// page plus the clock skew (section 16.3).
+    /// Delist pages: 900 seconds after the retirement time, the age bound
+    /// of a page plus the clock skew (section 16.3).
     pub delist_pages: UnixTime,
 }
 
 impl Cutoffs {
-    /// The cut-offs of section 12 for a key rotated at `rotated_at`, whose
+    /// The cut-offs of section 12 for a key retired at `rotated_at`, whose
     /// last grant expires at `last_grant_expires_at`: grants until that
-    /// time plus the clock skew, the end of that grant's validity, leases
-    /// until 3900 seconds and delist pages until 900 seconds after the
-    /// rotation. Every sum saturates.
+    /// time plus the clock skew, the end of that grant's validity, and no
+    /// later than 3900 seconds after the retirement, the bound of section
+    /// 12; leases until 3900 seconds and delist pages until 900 seconds
+    /// after the retirement. Every sum saturates.
     pub fn after_rotation(rotated_at: UnixTime, last_grant_expires_at: UnixTime) -> Self {
+        let last_grant =
+            last_grant_expires_at.min(rotated_at.saturating_add(MAX_GRANT_LIFETIME_SECS));
         Self {
-            grants: last_grant_expires_at.saturating_add(MAX_CLOCK_SKEW_SECS),
+            grants: last_grant.saturating_add(MAX_CLOCK_SKEW_SECS),
             leases: rotated_at.saturating_add(MAX_LEASE_DELIVERY_SECS + MAX_CLOCK_SKEW_SECS),
             delist_pages: rotated_at.saturating_add(MAX_DELIST_PAGE_AGE_SECS + MAX_CLOCK_SKEW_SECS),
         }
@@ -95,12 +102,16 @@ impl Cutoffs {
 /// A fixed set of hub grant keys from configuration.
 ///
 /// It holds the current key and any number of retired keys. Section 12
-/// says how long a retired key still counts: for grants until the last
-/// grant it signed has expired, for leases until 3900 seconds after the
-/// rotation, and for delist pages until 900 seconds after it. The operator
-/// gives the three cut-offs, see [`Cutoffs`], until the directory entry of
-/// the old key gives them. A retired key never counts for a structure that
-/// the hub grant key does not sign.
+/// says how long a retired key still counts: a provider refuses grants
+/// and leases it signed at or after T plus 3900 seconds and delist pages
+/// at or after T plus 900 seconds, where T is the retirement time. The
+/// operator gives the three cut-offs, see [`Cutoffs`]: this crate does not
+/// read hub key certificates yet, from which section 12 takes T (section
+/// 6.4 of the directory protocol). A revoked hub grant key has no
+/// cut-offs: a provider refuses it from the moment it learns of the
+/// revocation, whatever its since, so the operator leaves it out of this
+/// set. A retired key never counts for a structure that the hub grant key
+/// does not sign.
 #[derive(Debug, Clone)]
 pub struct HubKeys {
     current: VerifyingKey,
@@ -175,6 +186,10 @@ mod tests {
         assert_eq!(cutoffs.grants, t(2300));
         assert_eq!(cutoffs.leases, t(4900));
         assert_eq!(cutoffs.delist_pages, t(1900));
+        // A last grant stated later than a grant can live counts no longer
+        // than the bound of section 12, 3900 seconds after the retirement.
+        let late = Cutoffs::after_rotation(t(1000), t(9000));
+        assert_eq!(late.grants, t(4900));
         let top = Cutoffs::after_rotation(UnixTime::NEVER, UnixTime::NEVER);
         assert_eq!(top.leases, UnixTime::NEVER);
     }
