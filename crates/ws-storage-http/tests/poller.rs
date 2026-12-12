@@ -495,57 +495,53 @@ async fn delist_page_vectors(pool: PgPool) {
     }
 }
 
+/// A hub that reads the request and withholds the answer: the request
+/// times out and its TCP connection closes. The deadline over the body of
+/// an answer whose head arrived is tested in the source's own module, on
+/// paused time, where the test can tell that the body read had begun.
 #[sqlx::test(migrations = false)]
 async fn a_request_that_times_out_closes_its_connection(pool: PgPool) {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::io::AsyncReadExt;
     use ws_storage_http::DelistSource;
 
     let f = fixture(pool).await;
-    // A hub that reads the request and then withholds the answer's head,
-    // or sends the head and withholds most of the body.
-    for partial in [
-        &b""[..],
-        b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nab",
-    ] {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        let source =
-            HttpDelistSource::new(&format!("http://{addr}"), Duration::from_millis(100)).unwrap();
-        // The source may give up before the hub read the whole request or
-        // sent its part, if the test is slow; the hub then just stops, and
-        // the source's connection must close all the same.
-        let accept = async {
-            let (mut socket, _) = listener.accept().await.unwrap();
-            let mut request = Vec::new();
-            while !request.windows(4).any(|w| w == b"\r\n\r\n") {
-                let mut chunk = [0u8; 1024];
-                match socket.read(&mut chunk).await {
-                    Ok(0) | Err(_) => return socket,
-                    Ok(n) => request.extend_from_slice(&chunk[..n]),
-                }
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let source =
+        HttpDelistSource::new(&format!("http://{addr}"), Duration::from_millis(100)).unwrap();
+    // The source may give up before the hub read the whole request, if
+    // the test is slow; the hub then just stops, and the source's
+    // connection must close all the same.
+    let accept = async {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut request = Vec::new();
+        while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+            let mut chunk = [0u8; 1024];
+            match socket.read(&mut chunk).await {
+                Ok(0) | Err(_) => return socket,
+                Ok(n) => request.extend_from_slice(&chunk[..n]),
             }
-            let _ = socket.write_all(partial).await;
-            socket
-        };
-        let (result, mut socket) = tokio::join!(source.fetch(f.provider_id, 0), accept);
-        assert!(
-            matches!(result, Err(FetchError::Transport(_))),
-            "{result:?}"
-        );
-        // The request gave up, so its connection closes: the hub reads the
-        // end of the stream.
-        let closed = tokio::time::timeout(WAIT_LIMIT, async {
-            let mut chunk = [0u8; 64];
-            loop {
-                match socket.read(&mut chunk).await {
-                    Ok(0) | Err(_) => return,
-                    Ok(_) => {}
-                }
+        }
+        socket
+    };
+    let (result, mut socket) = tokio::join!(source.fetch(f.provider_id, 0), accept);
+    assert!(
+        matches!(result, Err(FetchError::Transport(_))),
+        "{result:?}"
+    );
+    // The request gave up, so its connection closes: the hub reads the
+    // end of the stream.
+    let closed = tokio::time::timeout(WAIT_LIMIT, async {
+        let mut chunk = [0u8; 64];
+        loop {
+            match socket.read(&mut chunk).await {
+                Ok(0) | Err(_) => return,
+                Ok(_) => {}
             }
-        })
-        .await;
-        assert!(closed.is_ok(), "the connection outlived its request");
-    }
+        }
+    })
+    .await;
+    assert!(closed.is_ok(), "the connection outlived its request");
 }
 
 /// A source that never answers.
