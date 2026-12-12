@@ -219,3 +219,116 @@ async fn an_oversized_lease_body_is_too_large_whatever_its_framing(pool: PgPool)
         );
     }
 }
+
+/// The head of an upload request under `grant` with the given framing
+/// lines, in place of the one `Content-Length` line.
+fn upload_head_with(grant: &[u8], framing: &str) -> Vec<u8> {
+    format!(
+        "POST /v1/uploads HTTP/1.1\r\nHost: provider\r\n{}: {}\r\n\
+         Content-Type: application/octet-stream\r\n{framing}\r\n",
+        ws_protocol::http::GRANT_HEADER,
+        grant_header(grant)
+    )
+    .into_bytes()
+}
+
+#[sqlx::test(migrations = false)]
+async fn framing_headers_of_an_upload(pool: PgPool) {
+    let f = fixture(pool).await;
+    let server = Server::start(api(&f, limits()).router(), WAIT_LIMIT).await;
+
+    // Transfer-Encoding with Content-Length: the server reads the body as
+    // chunked and drops the length (RFC 9112 section 6.3), so the upload
+    // has no Content-Length and gets 411 (section 5.2).
+    let bytes = object(1, 1000);
+    let grant = f.grant(&bytes);
+    let mut conn = server.connect().await;
+    conn.send(&upload_head_with(
+        &grant,
+        "Transfer-Encoding: chunked\r\nContent-Length: 1000\r\n",
+    ))
+    .await;
+    let (head, body) = conn.answer().await;
+    assert_eq!(
+        (head.status, code_of(&body).as_str()),
+        (411, "length_required")
+    );
+    assert_eq!(head.header("connection"), Some("close"));
+    assert_eq!(f.record_state(&grant).await, None);
+
+    // Two Content-Length lines with the same value are one length.
+    let mut conn = server.connect().await;
+    conn.send(&upload_head_with(
+        &grant,
+        "Content-Length: 1000\r\nContent-Length: 1000\r\n",
+    ))
+    .await;
+    conn.send(&bytes).await;
+    assert_eq!(conn.answer().await.0.status, 204);
+
+    // Conflicting values, in two lines or in one, are refused by the HTTP
+    // server before the router sees the request: 400 without a problem
+    // body, and the connection closes. No grant is reserved.
+    let other = object(2, 1000);
+    let other_grant = f.grant(&other);
+    for framing in [
+        "Content-Length: 1000\r\nContent-Length: 999\r\n",
+        "Content-Length: 1000, 999\r\n",
+        "Content-Length: 1000, 1000\r\n",
+    ] {
+        let mut conn = server.connect().await;
+        conn.send(&upload_head_with(&other_grant, framing)).await;
+        let (head, body) = conn.answer().await;
+        assert_eq!(head.status, 400, "{framing}");
+        assert!(body.is_empty(), "{framing}");
+        assert_eq!(head.header("connection"), Some("close"), "{framing}");
+        assert_eq!(conn.read_to_close().await, 0, "{framing}");
+    }
+    assert_eq!(f.record_state(&other_grant).await, None);
+}
+
+#[sqlx::test(migrations = false)]
+async fn expect_100_continue_on_an_upload(pool: PgPool) {
+    let f = fixture(pool).await;
+    let server = Server::start(api(&f, limits()).router(), WAIT_LIMIT).await;
+    let expect = |len: usize| format!("Content-Length: {len}\r\nExpect: 100-continue\r\n");
+
+    // A refusal before the body comes as the final answer, without
+    // 100 Continue (section 5.3, step 5).
+    let bytes = object(1, 1000);
+    let grant = f.grant(&bytes);
+    let mut conn = server.connect().await;
+    conn.send(&upload_head_with(&grant, &expect(999))).await;
+    let (head, body) = conn.answer().await;
+    assert_eq!(
+        (head.status, code_of(&body).as_str()),
+        (422, "size_mismatch")
+    );
+
+    // An upload that passes the checks gets 100 Continue, then its answer.
+    let mut conn = server.connect().await;
+    conn.send(&upload_head_with(&grant, &expect(1000))).await;
+    let interim = conn.head().await;
+    assert_eq!(interim.status, 100);
+    assert!(interim.rest.is_empty());
+    conn.send(&bytes).await;
+    assert_eq!(conn.answer().await.0.status, 204);
+
+    // A client that gets 100 Continue and sends nothing is stopped at the
+    // grant's completion deadline, its expires at plus 300 seconds.
+    let late = object(2, 1000);
+    let mut spec = GrantSpec::new(&f, &late);
+    spec.fields.issued_at = t(f.now().as_secs() - 1000);
+    // The deadline is one second after now.
+    spec.fields.expires_at = t(f.now().as_secs() - 299);
+    let late_grant = f.grant_with(spec);
+    let mut conn = server.connect().await;
+    conn.send(&upload_head_with(&late_grant, &expect(1000)))
+        .await;
+    assert_eq!(conn.head().await.status, 100);
+    f.clock.set(t(f.now().as_secs() + 1));
+    let (head, body) = conn.answer().await;
+    assert_eq!((head.status, code_of(&body).as_str()), (403, "expired"));
+    assert_eq!(head.header("connection"), Some("close"));
+    wait_for_record(&f, &late_grant, None).await;
+}
