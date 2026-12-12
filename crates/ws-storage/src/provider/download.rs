@@ -104,7 +104,7 @@ impl RangeRequest {
 ///   [`WatchTimings::recheck`](crate::WatchTimings::recheck)), which is how
 ///   a delisting by another process that shares the state store reaches
 ///   this one, or a state store that fails; and [`next_chunk`](Self::next_chunk)
-///   when its check before a chunk refuses. Such a check sets the signal
+///   when its check before a chunk refuses or fails. Such a check sets the signal
 ///   in the task that runs it, when it observes the change.
 ///
 /// Setting the signal runs the callbacks of [`on_end`](Self::on_end)
@@ -372,14 +372,26 @@ where
 
     /// The next chunk, or `None` at the end of the range.
     ///
+    /// It returns a chunk only if its end signal is not set when the
+    /// check before the chunk has returned. It looks at the signal before
+    /// it reads the chunk, and again after that check, which runs in a
+    /// task of its own: a delisting of this process can set the signal
+    /// after the check read the state and before this call resumes.
+    ///
     /// # Errors
     ///
-    /// [`Refusal::NotFound`] once the object is no longer served: stop
-    /// sending at once. The end signal is set then. A storage error if a
-    /// read fails.
+    /// [`Refusal::NotFound`] once the object is no longer served or the
+    /// end signal is set: stop sending at once. The end signal is set
+    /// then. A storage error if a read fails, or if the check before the
+    /// chunk fails; the end signal is set in that second case too, since
+    /// a provider that cannot tell whether an object is live stops
+    /// serving it.
     pub async fn next_chunk(&mut self) -> Result<Option<Vec<u8>>, ProviderError> {
         if self.next >= self.end {
             return Ok(None);
+        }
+        if self.signal.is_set() {
+            return Err(Refusal::NotFound.into());
         }
         let len = usize::try_from(self.end - self.next)
             .unwrap_or(CHUNK_LEN)
@@ -399,8 +411,15 @@ where
             Err(error) => return Err(error.into()),
         };
         hook!(inner.hooks, ChunkRead);
-        let still = self.provider.serving(self.content_id).await?;
-        if still.map(|s| s.generation) != Some(self.served.generation) {
+        let still = match self.provider.serving(self.content_id).await {
+            Ok(still) => still,
+            Err(error) => {
+                self.signal.set();
+                return Err(error.into());
+            }
+        };
+        hook!(self.provider.inner.hooks, ChunkChecked);
+        if self.signal.is_set() || still.map(|s| s.generation) != Some(self.served.generation) {
             self.next = self.end;
             self.signal.set();
             return Err(Refusal::NotFound.into());

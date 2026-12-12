@@ -101,10 +101,7 @@ where
         let detached = self.inner.state.delist(content_id).await?;
         if let Some(generation) = detached {
             #[cfg(test)]
-            self.inner
-                .hooks
-                .at(crate::hooks::HookPoint::Detached)
-                .await;
+            self.inner.hooks.at(crate::hooks::HookPoint::Detached).await;
             self.objects_ended(generation);
         }
         Ok(detached)

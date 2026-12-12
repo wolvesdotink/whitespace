@@ -557,8 +557,9 @@ fn insert_etag(headers: &mut HeaderMap, etag: &str) {
 /// it to the transport only through the connection's [`TrackedIo`], under
 /// the lock that the signal's abort takes, and the download stays active
 /// until the transport took that chunk. So once the signal is set, no
-/// write of it starts. A chunk that [`Download::next_chunk`] would return
-/// after the signal never comes: its check before each chunk refuses.
+/// write of it starts. The body rejects a chunk when the final provider
+/// check sees that the download has ended. The transport gate covers an
+/// end signal that races with handing over the chunk.
 ///
 /// The download's slot lasts until the transport took the last byte of
 /// the answer, or the connection closed. The body knows the answer's

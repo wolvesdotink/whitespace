@@ -96,6 +96,9 @@ mod imp {
         /// After a download read a chunk, before it checks that the object is
         /// still served.
         ChunkRead,
+        /// A download's check before a chunk found the object served, and
+        /// the download has not yet looked at its end signal again.
+        ChunkChecked,
         /// Opening a download found the object served, and has not yet
         /// registered the download's end signal.
         DownloadServed,
