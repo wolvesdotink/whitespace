@@ -459,7 +459,7 @@ The bound is the same for key standing answers, root key statements and provider
 
 The bound is the longest a verifier can go without learning of a revocation the hub recorded. A day matches the longest manifest lifetime of storage section 14, lets a viewer that was offline overnight verify what it cached without a fetch, and limits the replay window of a network attacker to a day. A shorter bound, such as an hour, would make the hub sign every answer 24 times as often and make cached posts unverifiable after a short offline period. A longer one, such as a week, would let a thief's posts count for a week after the owner revoked the key.
 
-The hub serves answers at most 43200 seconds old (section 13). At the hub's serving time, the freshness deadline is at least 12 hours away under section 1's saturated time arithmetic. The verifier checks freshness against its own clock floor.
+The hub serves answers at most 43200 seconds old (section 13). At the hub's serving time, the freshness deadline is at least 12 hours away if that time is at least 12 hours below the largest `u64` value. Section 1's saturation rule can shorten the remaining interval near that limit. The verifier checks freshness against its own clock floor.
 
 ### 10.3 Directory answers for posts
 
