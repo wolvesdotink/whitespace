@@ -1,0 +1,897 @@
+//! Helpers shared by the posts tests: the module on a database from
+//! `sqlx::test`, stand-ins for the request verifier, the key directory
+//! and the follow graph, signed posts, and requests to the routes.
+//!
+//! The integration tests in `tests/` and the unit tests in `src/tests`
+//! both include this file. In the second case it is part of the crate,
+//! which names itself `ws_posts` for that reason.
+//!
+//! This crate may not depend on the identity or the social module, so the
+//! three are stand-ins:
+//!
+//! - The verifier trusts a `Whitespace-Signature: test <account>` header.
+//!   What the module must get right is that it takes the account only
+//!   from the verified caller.
+//! - The key directory keeps device keys, a hand-set system time and the
+//!   stored hub clock in the test schema `test_directory`. It locks a
+//!   key's row `FOR SHARE`. It reads the hub clock as the identity module
+//!   does: the later of the system time and the stored value, stored with
+//!   an `UPDATE` that locks the clock row until the commit when it moves
+//!   the value forward, so the lock conflicts of the real clock happen
+//!   here too. A peek reads the same without the `UPDATE`. [`Site::revoke`]
+//!   revokes a key as the identity module does: it locks the row
+//!   `FOR NO KEY UPDATE`, then reads the clock, and records that reading
+//!   as R.
+//! - The follow graph is one table of the same schema.
+//!
+//! The tests in `bins/ws-api` run the same routes with the real ones.
+
+#![allow(dead_code)]
+
+use std::time::{Duration, Instant};
+
+use axum::Router;
+use axum::body::{Body, to_bytes};
+use axum::http::{HeaderMap, Request, StatusCode, header};
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use serde_json::{Value, json};
+use sqlx::{PgConnection, PgPool};
+use tower::ServiceExt;
+use utoipa::openapi::OpenApi;
+use ws_core::{
+    AppState, Caller, DeviceKeyRecord, FollowGraph, KeyDirectory, LookupError, LookupFuture,
+    ModuleRegistry, Problem, RequestVerifier, UnverifiedRequest, VerifyFuture,
+};
+use ws_crypto::{SignatureAlgorithm, SigningKey, VerifyingKey};
+use ws_posts::{HubMediaKey, Posts};
+use ws_protocol::post::{
+    Block, DirectoryAnswers, KeyStatus, Post, PublishedPost, SignedPost, SignedPublication,
+    TextBlock,
+};
+use ws_protocol::{AccountId, ContentId, KeyId, StructureType, UnixTime};
+
+/// Upper bound for any wait. Tests that pass never wait this long.
+pub const WAIT_LIMIT: Duration = Duration::from_secs(30);
+
+/// The hub clock when a site starts.
+pub const START: u64 = 1_800_000_000;
+
+/// The key id the stand-in verifier gives every caller.
+pub const REQUEST_KEY_ID: [u8; 32] = [0x5a; 32];
+
+/// An account id from a seed byte.
+pub fn account(seed: u8) -> AccountId {
+    AccountId::from_bytes([seed; 16])
+}
+
+pub fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The account id as the routes write it.
+pub fn id(account: AccountId) -> String {
+    hex(account.as_bytes())
+}
+
+pub fn b64(bytes: &[u8]) -> String {
+    URL_SAFE_NO_PAD.encode(bytes)
+}
+
+pub fn unb64(text: &str) -> Vec<u8> {
+    URL_SAFE_NO_PAD
+        .decode(text)
+        .unwrap_or_else(|err| panic!("{err}: {text}"))
+}
+
+/// The stand-in signature header for `account`.
+pub fn signature(account: AccountId) -> String {
+    format!("test {}", hex(account.as_bytes()))
+}
+
+/// The ML-DSA-65 key of a seed byte. Tests make their own keys.
+pub fn device_key(seed: u8) -> SigningKey {
+    SigningKey::from_random_seed(SignatureAlgorithm::MlDsa65, &[seed; 32])
+}
+
+/// The seed of the hub media key of every site.
+pub const MEDIA_SEED: [u8; 32] = [0x6d; 32];
+
+/// The stand-in verifier: `Whitespace-Signature: test <account>` signs as
+/// `account`. No header is `missing_signature`, anything else is
+/// `bad_signature`.
+pub struct TestVerifier;
+
+impl RequestVerifier for TestVerifier {
+    fn verify<'a>(&'a self, _pool: &'a PgPool, request: UnverifiedRequest<'a>) -> VerifyFuture<'a> {
+        let header = request
+            .headers
+            .get("whitespace-signature")
+            .map(|v| v.as_bytes().to_vec());
+        Box::pin(async move {
+            let refuse = |code: &str| {
+                Problem::new(StatusCode::UNAUTHORIZED)
+                    .with_code(code)
+                    .with_detail("Refused by the test verifier.")
+            };
+            let Some(header) = header else {
+                return Err(refuse("missing_signature"));
+            };
+            let text = String::from_utf8(header).unwrap_or_default();
+            let account = text
+                .strip_prefix("test ")
+                .filter(|rest| rest.len() == 32)
+                .and_then(|rest| {
+                    (0..16)
+                        .map(|i| u8::from_str_radix(&rest[2 * i..2 * i + 2], 16).ok())
+                        .collect::<Option<Vec<u8>>>()
+                })
+                .and_then(|bytes| <[u8; 16]>::try_from(bytes).ok())
+                .ok_or_else(|| refuse("bad_signature"))?;
+            Ok(Caller::new(
+                AccountId::from_bytes(account),
+                KeyId::from_bytes(REQUEST_KEY_ID),
+            ))
+        })
+    }
+}
+
+/// The schema of the stand-in key directory and follow graph.
+const TEST_SCHEMA: &str = "
+    CREATE SCHEMA IF NOT EXISTS test_directory;
+    CREATE TABLE IF NOT EXISTS test_directory.devices (
+        key_id bytea PRIMARY KEY,
+        account bytea NOT NULL,
+        device_key bytea NOT NULL,
+        revoked_at bigint
+    );
+    CREATE TABLE IF NOT EXISTS test_directory.clock (value bigint NOT NULL);
+    CREATE TABLE IF NOT EXISTS test_directory.system_time (value bigint NOT NULL);
+    CREATE TABLE IF NOT EXISTS test_directory.follows (
+        follower bytea NOT NULL,
+        followee bytea NOT NULL,
+        PRIMARY KEY (follower, followee)
+    );
+";
+
+fn lookup(err: sqlx::Error) -> LookupError {
+    LookupError::Database(err)
+}
+
+type DeviceRow = (Vec<u8>, Vec<u8>, Vec<u8>, Option<i64>);
+
+fn device_record(row: DeviceRow) -> (KeyId, DeviceKeyRecord) {
+    let (key_id, account, key, revoked_at) = row;
+    (
+        KeyId::from_bytes(key_id.try_into().unwrap_or([0; 32])),
+        DeviceKeyRecord {
+            account: AccountId::from_bytes(account.try_into().unwrap_or([0; 16])),
+            key,
+            revoked_at: revoked_at.map(|at| UnixTime::from_secs(at.unsigned_abs())),
+        },
+    )
+}
+
+/// The stand-in key directory, see the module docs.
+pub struct TestDirectory;
+
+impl KeyDirectory for TestDirectory {
+    fn lock_device_key<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        key_id: &'a KeyId,
+    ) -> LookupFuture<'a, Option<DeviceKeyRecord>> {
+        Box::pin(async move {
+            let row: Option<DeviceRow> = sqlx::query_as(
+                "SELECT key_id, account, device_key, revoked_at FROM test_directory.devices
+                 WHERE key_id = $1 FOR SHARE",
+            )
+            .bind(&key_id.as_bytes()[..])
+            .fetch_optional(&mut *conn)
+            .await
+            .map_err(lookup)?;
+            Ok(row.map(|row| device_record(row).1))
+        })
+    }
+
+    fn device_keys<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        key_ids: &'a [KeyId],
+    ) -> LookupFuture<'a, Vec<(KeyId, DeviceKeyRecord)>> {
+        Box::pin(async move {
+            let ids: Vec<Vec<u8>> = key_ids.iter().map(|id| id.as_bytes().to_vec()).collect();
+            let rows: Vec<DeviceRow> = sqlx::query_as(
+                "SELECT key_id, account, device_key, revoked_at FROM test_directory.devices
+                 WHERE key_id = ANY($1)",
+            )
+            .bind(&ids)
+            .fetch_all(&mut *conn)
+            .await
+            .map_err(lookup)?;
+            Ok(rows.into_iter().map(device_record).collect())
+        })
+    }
+
+    fn hub_clock<'a>(&'a self, conn: &'a mut PgConnection) -> LookupFuture<'a, UnixTime> {
+        self.hub_clock_at_least(conn, UnixTime::from_secs(0))
+    }
+
+    fn peek_hub_clock<'a>(&'a self, conn: &'a mut PgConnection) -> LookupFuture<'a, UnixTime> {
+        Box::pin(async move {
+            let value: i64 = sqlx::query_scalar(
+                "SELECT GREATEST((SELECT value FROM test_directory.system_time), value)
+                 FROM test_directory.clock",
+            )
+            .fetch_one(&mut *conn)
+            .await
+            .map_err(lookup)?;
+            Ok(UnixTime::from_secs(value.unsigned_abs()))
+        })
+    }
+
+    fn hub_clock_at_least<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        floor: UnixTime,
+    ) -> LookupFuture<'a, UnixTime> {
+        Box::pin(async move {
+            let system: i64 = sqlx::query_scalar("SELECT value FROM test_directory.system_time")
+                .fetch_one(&mut *conn)
+                .await
+                .map_err(lookup)?;
+            let reading = system.max(i64::try_from(floor.as_secs()).unwrap_or(i64::MAX));
+            sqlx::query("UPDATE test_directory.clock SET value = $1 WHERE value < $1")
+                .bind(reading)
+                .execute(&mut *conn)
+                .await
+                .map_err(lookup)?;
+            let value: i64 = sqlx::query_scalar("SELECT value FROM test_directory.clock")
+                .fetch_one(&mut *conn)
+                .await
+                .map_err(lookup)?;
+            Ok(UnixTime::from_secs(value.unsigned_abs()))
+        })
+    }
+}
+
+/// The stand-in follow graph.
+pub struct TestGraph;
+
+impl FollowGraph for TestGraph {
+    fn following<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        account: &'a AccountId,
+    ) -> LookupFuture<'a, Vec<AccountId>> {
+        Box::pin(async move {
+            let rows: Vec<Vec<u8>> = sqlx::query_scalar(
+                "SELECT followee FROM test_directory.follows WHERE follower = $1",
+            )
+            .bind(&account.as_bytes()[..])
+            .fetch_all(&mut *conn)
+            .await
+            .map_err(lookup)?;
+            Ok(rows
+                .into_iter()
+                .map(|id| AccountId::from_bytes(id.try_into().unwrap_or([0; 16])))
+                .collect())
+        })
+    }
+}
+
+/// A creator: an account and one of its device keys.
+pub struct Creator {
+    pub account: AccountId,
+    pub key: SigningKey,
+}
+
+impl Creator {
+    /// A post of the creator with `texts` as text blocks, created at
+    /// `created_at`, as envelope bytes.
+    pub fn post_at(&self, texts: &[&str], created_at: u64) -> Vec<u8> {
+        let blocks = texts.iter().map(|text| text_block(text)).collect();
+        self.sign(
+            &Post::new(self.account, UnixTime::from_secs(created_at), None, blocks)
+                .unwrap_or_else(|err| panic!("{err}")),
+        )
+    }
+
+    /// A post of the creator with one text block, created at [`START`].
+    pub fn post(&self, text: &str) -> Vec<u8> {
+        self.post_at(&[text], START)
+    }
+
+    pub fn sign(&self, post: &Post) -> Vec<u8> {
+        post.sign(&self.key)
+            .unwrap_or_else(|err| panic!("{err}"))
+            .as_bytes()
+            .to_vec()
+    }
+
+    pub fn key_id(&self) -> KeyId {
+        KeyId::of(self.key.verifying_key())
+    }
+}
+
+pub fn text_block(text: &str) -> Block {
+    Block::Text(TextBlock::new(text).unwrap_or_else(|err| panic!("{err}")))
+}
+
+/// The publication time in `record`, a publication record that the hub
+/// media key of [`MEDIA_SEED`] signed, after its signature verified.
+pub fn signed_time(record: &[u8]) -> u64 {
+    signed_times(record).1
+}
+
+/// The receipt time and the publication time in `record`, a publication
+/// record that the hub media key of [`MEDIA_SEED`] signed, after its
+/// signature verified.
+pub fn signed_times(record: &[u8]) -> (u64, u64) {
+    let key = HubMediaKey::from_seed(&MEDIA_SEED);
+    let directory =
+        DirectoryAnswers::new().with_hub_media_key(key.verifying_key(), KeyStatus::Active);
+    let verified = SignedPublication::from_bytes(record)
+        .and_then(|signed| signed.verify(&directory, UnixTime::NEVER))
+        .unwrap_or_else(|err| panic!("the record does not verify: {err}"));
+    let contents = verified.contents();
+    (
+        contents.received_at().as_secs(),
+        contents.published_at().as_secs(),
+    )
+}
+
+/// The post id of envelope bytes, as the routes write it.
+pub fn post_id(envelope: &[u8]) -> String {
+    ContentId::of(envelope).to_text()
+}
+
+/// An envelope built by hand, so a test can set any field to a wrong value
+/// and still sign it.
+pub struct EnvelopeSpec<'a> {
+    pub structure_type: u8,
+    pub key_id: [u8; 32],
+    pub payload: Vec<u8>,
+    pub signer: &'a SigningKey,
+    pub context: StructureType,
+}
+
+impl<'a> EnvelopeSpec<'a> {
+    /// A correct post envelope of `payload`, signed by `signer`.
+    pub fn post(payload: Vec<u8>, signer: &'a SigningKey) -> Self {
+        Self {
+            structure_type: StructureType::Post.code(),
+            key_id: *KeyId::of(signer.verifying_key()).as_bytes(),
+            payload,
+            signer,
+            context: StructureType::Post,
+        }
+    }
+
+    pub fn build(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(b"wssp");
+        out.push(1);
+        out.push(self.structure_type);
+        out.extend_from_slice(&self.key_id);
+        let len = u32::try_from(self.payload.len()).unwrap_or(u32::MAX);
+        out.extend_from_slice(&len.to_be_bytes());
+        out.extend_from_slice(&self.payload);
+        let signature = self
+            .signer
+            .sign(&self.context.context(), &out)
+            .unwrap_or_else(|err| panic!("{err}"));
+        out.extend_from_slice(signature.as_bytes());
+        out
+    }
+}
+
+/// A response with its body read.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Reply {
+    pub status: StatusCode,
+    pub headers: HeaderMap,
+    pub body: Value,
+}
+
+impl Reply {
+    /// Asserts a problem with this status and code, and no `block`.
+    #[track_caller]
+    pub fn assert_refused(&self, status: StatusCode, code: &str) {
+        self.assert_problem(status, code);
+        assert!(self.body["block"].is_null(), "{:#}", self.body);
+    }
+
+    /// Asserts a problem with this status and code, about block `block`.
+    #[track_caller]
+    pub fn assert_refused_block(&self, status: StatusCode, code: &str, block: u64) {
+        self.assert_problem(status, code);
+        assert_eq!(self.body["block"], block, "{:#}", self.body);
+    }
+
+    #[track_caller]
+    fn assert_problem(&self, status: StatusCode, code: &str) {
+        assert_eq!(self.status, status, "{:#}", self.body);
+        assert_eq!(self.body["code"], code, "{:#}", self.body);
+        assert_eq!(self.body["status"], status.as_u16());
+        assert_eq!(
+            self.header("content-type"),
+            Some("application/problem+json")
+        );
+    }
+
+    #[track_caller]
+    pub fn assert_status(&self, status: StatusCode) -> &Value {
+        assert_eq!(self.status, status, "{:#}", self.body);
+        &self.body
+    }
+
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers.get(name).and_then(|v| v.to_str().ok())
+    }
+
+    /// The post ids of a page.
+    #[track_caller]
+    pub fn post_ids(&self) -> Vec<String> {
+        self.assert_status(StatusCode::OK)["posts"]
+            .as_array()
+            .unwrap_or_else(|| panic!("no posts: {:#}", self.body))
+            .iter()
+            .map(|post| post["post_id"].as_str().unwrap_or_default().to_owned())
+            .collect()
+    }
+
+    pub fn text(&self, name: &str) -> Option<String> {
+        self.body[name].as_str().map(str::to_owned)
+    }
+
+    /// The publication record of a publication's answer.
+    #[track_caller]
+    pub fn record(&self) -> Vec<u8> {
+        unb64(
+            self.body["publication"]
+                .as_str()
+                .unwrap_or_else(|| panic!("no record: {:#}", self.body)),
+        )
+    }
+}
+
+/// The posts module on a test database, with the stand-ins.
+#[derive(Clone)]
+pub struct Site {
+    pub router: Router,
+    pub pool: PgPool,
+    /// The API description of the module's routes, as the registry builds
+    /// it: the paths start with `/posts`.
+    pub openapi: OpenApi,
+}
+
+impl Site {
+    pub async fn start(pool: PgPool) -> Self {
+        Self::start_with(pool, |posts| posts).await
+    }
+
+    /// A site whose module `configure` may change first, for example to
+    /// add test hooks.
+    pub async fn start_with(pool: PgPool, configure: impl FnOnce(Posts) -> Posts) -> Self {
+        Self::build(pool, configure, Some(HubMediaKey::from_seed(&MEDIA_SEED))).await
+    }
+
+    /// A site whose state has `media_key` as the hub media key. On a pool
+    /// that a site used before, it keeps what that site stored, so a test
+    /// can rotate the hub media key.
+    pub async fn build(
+        pool: PgPool,
+        configure: impl FnOnce(Posts) -> Posts,
+        media_key: Option<HubMediaKey>,
+    ) -> Self {
+        let posts = configure(Posts::new());
+        let mut registry = ModuleRegistry::new();
+        registry
+            .register(posts)
+            .unwrap_or_else(|err| panic!("{err}"));
+        registry
+            .migrate(&pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        sqlx::raw_sql(TEST_SCHEMA)
+            .execute(&pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        sqlx::query(
+            "INSERT INTO test_directory.clock (value)
+             SELECT $1 WHERE NOT EXISTS (SELECT 1 FROM test_directory.clock)",
+        )
+        .bind(i64::try_from(START).unwrap_or(0))
+        .execute(&pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+        sqlx::query(
+            "INSERT INTO test_directory.system_time (value)
+             SELECT value FROM test_directory.clock
+             WHERE NOT EXISTS (SELECT 1 FROM test_directory.system_time)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+        let mut state = AppState::new(pool.clone())
+            .with_request_verifier(TestVerifier)
+            .with_key_directory(TestDirectory)
+            .with_follow_graph(TestGraph);
+        if let Some(key) = media_key {
+            state = state.with_extension(key);
+        }
+        let (router, openapi) = registry.router().split_for_parts();
+        Self {
+            router: router.with_state(state),
+            pool,
+            openapi,
+        }
+    }
+
+    // The stand-ins.
+
+    /// A creator with a device key of seed `seed`, recorded in good
+    /// standing for `account`.
+    pub async fn creator(&self, account: AccountId, seed: u8) -> Creator {
+        let creator = Creator {
+            account,
+            key: device_key(seed),
+        };
+        self.add_key(account, creator.key.verifying_key()).await;
+        creator
+    }
+
+    /// Records `key` as a device key of `account`.
+    pub async fn add_key(&self, account: AccountId, key: &VerifyingKey) {
+        sqlx::query(
+            "INSERT INTO test_directory.devices (key_id, account, device_key) VALUES ($1, $2, $3)",
+        )
+        .bind(&KeyId::of(key).as_bytes()[..])
+        .bind(&account.as_bytes()[..])
+        .bind(key.as_bytes())
+        .execute(&self.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    }
+
+    /// Moves the system time to `at`, so the next reading of the hub clock
+    /// is `at`. It stores nothing in the hub clock: the next reading does,
+    /// as in the identity module. The tests never move the system time
+    /// back, so a test that tries fails here.
+    pub async fn set_clock(&self, at: u64) {
+        let before: i64 = sqlx::query_scalar(
+            "UPDATE test_directory.system_time SET value = $1
+             RETURNING (SELECT value FROM test_directory.system_time)",
+        )
+        .bind(i64::try_from(at).unwrap_or(0))
+        .fetch_one(&self.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+        assert!(
+            before.unsigned_abs() <= at,
+            "the hub clock never goes back: {before} to {at}"
+        );
+    }
+
+    /// Revokes `key_id` as the identity module does: locks the key, reads
+    /// the clock, and records that reading as R. Returns R.
+    pub async fn revoke(&self, key_id: KeyId) -> u64 {
+        let mut tx = self
+            .pool
+            .begin()
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        sqlx::query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+            .execute(&mut *tx)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        sqlx::query("SELECT 1 FROM test_directory.devices WHERE key_id = $1 FOR NO KEY UPDATE")
+            .bind(&key_id.as_bytes()[..])
+            .execute(&mut *tx)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        let r = TestDirectory
+            .hub_clock(&mut tx)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"))
+            .as_secs();
+        sqlx::query("UPDATE test_directory.devices SET revoked_at = $2 WHERE key_id = $1")
+            .bind(&key_id.as_bytes()[..])
+            .bind(i64::try_from(r).unwrap_or(0))
+            .execute(&mut *tx)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        tx.commit().await.unwrap_or_else(|err| panic!("{err}"));
+        r
+    }
+
+    /// Records a revocation of `key_id` at `at`, straight in the table.
+    pub async fn revoke_at(&self, key_id: KeyId, at: u64) {
+        sqlx::query("UPDATE test_directory.devices SET revoked_at = $2 WHERE key_id = $1")
+            .bind(&key_id.as_bytes()[..])
+            .bind(i64::try_from(at).unwrap_or(0))
+            .execute(&self.pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+    }
+
+    /// `follower` follows `followee` in the stand-in graph.
+    pub async fn follow(&self, follower: AccountId, followee: AccountId) {
+        sqlx::query("INSERT INTO test_directory.follows VALUES ($1, $2)")
+            .bind(&follower.as_bytes()[..])
+            .bind(&followee.as_bytes()[..])
+            .execute(&self.pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+    }
+
+    pub async fn unfollow(&self, follower: AccountId, followee: AccountId) {
+        sqlx::query("DELETE FROM test_directory.follows WHERE follower = $1 AND followee = $2")
+            .bind(&follower.as_bytes()[..])
+            .bind(&followee.as_bytes()[..])
+            .execute(&self.pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+    }
+
+    // Requests.
+
+    pub async fn send(&self, request: Request<Body>) -> Reply {
+        let response = self
+            .router
+            .clone()
+            .oneshot(request)
+            .await
+            .unwrap_or_else(|err| match err {});
+        let (parts, body) = response.into_parts();
+        let bytes = to_bytes(body, usize::MAX)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        // Without the middleware of ws-api, the framework's own errors,
+        // such as 413 and 405, have plain text bodies.
+        let body = if bytes.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_slice(&bytes)
+                .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into_owned()))
+        };
+        Reply {
+            status: parts.status,
+            headers: parts.headers,
+            body,
+        }
+    }
+
+    /// A request to `path`, signed as `caller` if it is given.
+    pub async fn call(&self, method: &str, path: &str, caller: Option<AccountId>) -> Reply {
+        self.send(request(method, path, caller, Body::empty()))
+            .await
+    }
+
+    /// `PUT /posts/{post_id}` as `caller` with the JSON `body`.
+    pub async fn put_raw(&self, caller: AccountId, post_id: &str, body: Vec<u8>) -> Reply {
+        let path = format!("/posts/{post_id}");
+        self.send(request("PUT", &path, Some(caller), Body::from(body)))
+            .await
+    }
+
+    /// Publishes `envelope` as `caller`, at the post id of the envelope.
+    pub async fn publish_as(&self, caller: AccountId, envelope: &[u8]) -> Reply {
+        let body = json!({ "post": b64(envelope) }).to_string().into_bytes();
+        self.put_raw(caller, &post_id(envelope), body).await
+    }
+
+    /// Publishes `envelope` as its creator.
+    pub async fn publish(&self, creator: &Creator, envelope: &[u8]) -> Reply {
+        self.publish_as(creator.account, envelope).await
+    }
+
+    /// `GET /posts/{post_id}`.
+    pub async fn read(&self, post_id: &str) -> Reply {
+        self.call("GET", &format!("/posts/{post_id}"), None).await
+    }
+
+    /// `DELETE /posts/{post_id}` as `caller`.
+    pub async fn delete(&self, caller: AccountId, post_id: &str) -> Reply {
+        self.call("DELETE", &format!("/posts/{post_id}"), Some(caller))
+            .await
+    }
+
+    /// `GET /posts/by-account/{account}` with `query`.
+    pub async fn account_page(&self, account: AccountId, query: &str) -> Reply {
+        let path = with_query(&format!("/posts/by-account/{}", id(account)), query);
+        self.call("GET", &path, None).await
+    }
+
+    /// `GET /posts/feed` as `reader` with `query`.
+    pub async fn feed(&self, reader: AccountId, query: &str) -> Reply {
+        self.call("GET", &with_query("/posts/feed", query), Some(reader))
+            .await
+    }
+
+    /// Walks a creator's whole list with pages of `limit`.
+    pub async fn walk_account(&self, account: AccountId, limit: u32) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let mut query = format!("limit={limit}");
+            if let Some(cursor) = &cursor {
+                query.push_str(&format!("&cursor={cursor}"));
+            }
+            let reply = self.account_page(account, &query).await;
+            out.extend(reply.post_ids());
+            match reply.text("next_cursor") {
+                Some(next) => cursor = Some(next),
+                None => return out,
+            }
+        }
+    }
+
+    /// Walks the whole feed of `reader` with pages of `limit`.
+    pub async fn walk_feed(&self, reader: AccountId, limit: u32) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let mut query = format!("limit={limit}");
+            if let Some(cursor) = &cursor {
+                query.push_str(&format!("&cursor={cursor}"));
+            }
+            let reply = self.feed(reader, &query).await;
+            out.extend(reply.post_ids());
+            match reply.text("next_cursor") {
+                Some(next) => cursor = Some(next),
+                None => return out,
+            }
+        }
+    }
+
+    /// Verifies a post by `PublishedPost::verify_bytes`. The post and the
+    /// record come from what `GET /posts/{post_id}` returned. The module
+    /// serves no key standing, so the directory answers come from the
+    /// hub's own records instead: the device key's standing through the
+    /// stand-in [`KeyDirectory`], and `media_key`, the hub media key the
+    /// site was configured with. This stands in for the signed key
+    /// directory that does not exist yet.
+    pub async fn verify_read(
+        &self,
+        reply: &Reply,
+        media_key: &VerifyingKey,
+        now: u64,
+    ) -> PublishedPost {
+        self.try_verify_read(reply, media_key, now)
+            .await
+            .unwrap_or_else(|err| panic!("the read post does not verify: {err}"))
+    }
+
+    /// As [`Site::verify_read`], returning the protocol error.
+    pub async fn try_verify_read(
+        &self,
+        reply: &Reply,
+        media_key: &VerifyingKey,
+        now: u64,
+    ) -> Result<PublishedPost, ws_protocol::Error> {
+        let body = reply.assert_status(StatusCode::OK);
+        assert!(body.get("keys").is_none(), "{body:#}");
+        let post = unb64(body["post"].as_str().unwrap_or_default());
+        let record = unb64(body["publication"].as_str().unwrap_or_default());
+        let signer = SignedPost::from_bytes(&post)
+            .unwrap_or_else(|err| panic!("{err}"))
+            .signer_key_id();
+        let mut conn = self
+            .pool
+            .acquire()
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        let standings = TestDirectory
+            .device_keys(&mut conn, &[signer])
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        let mut device_keys = Vec::new();
+        for (_, record) in &standings {
+            device_keys.push((
+                VerifyingKey::from_bytes(&record.key).unwrap_or_else(|err| panic!("{err}")),
+                record.account,
+                record
+                    .revoked_at
+                    .map_or(KeyStatus::Active, KeyStatus::RevokedAt),
+            ));
+        }
+        let mut directory =
+            DirectoryAnswers::new().with_hub_media_key(media_key, KeyStatus::Active);
+        for (key, account, status) in &device_keys {
+            directory = directory.with_device_key(key, *account, *status);
+        }
+        let requested = ContentId::from_text(body["post_id"].as_str().unwrap_or_default())
+            .unwrap_or_else(|err| panic!("{err}"));
+        PublishedPost::verify_bytes(
+            &record,
+            &post,
+            None,
+            &directory,
+            Some(&requested),
+            None,
+            UnixTime::from_secs(now),
+        )
+    }
+
+    /// The number of events of `topic` in the outbox.
+    pub async fn events(&self, topic: &str) -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM ws_core.events WHERE topic = $1")
+            .bind(topic)
+            .fetch_one(&self.pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"))
+    }
+
+    /// Every event in the outbox, oldest first, as topic and payload.
+    pub async fn all_events(&self) -> Vec<(String, Value)> {
+        sqlx::query_as("SELECT topic, payload FROM ws_core.events ORDER BY occurred_at, id")
+            .fetch_all(&self.pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"))
+    }
+
+    /// The publication time in the record of every post, deleted ones left
+    /// out, in the order of their sequence numbers.
+    pub async fn signed_times_by_seq(&self) -> Vec<u64> {
+        let records: Vec<Vec<u8>> =
+            sqlx::query_scalar("SELECT record FROM posts.posts WHERE NOT deleted ORDER BY seq")
+                .fetch_all(&self.pool)
+                .await
+                .unwrap_or_else(|err| panic!("{err}"));
+        records.iter().map(|record| signed_time(record)).collect()
+    }
+
+    /// The number of rows in `posts.posts`.
+    pub async fn rows(&self) -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM posts.posts")
+            .fetch_one(&self.pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"))
+    }
+
+    /// Waits until `n` backends in this test's database wait for a lock.
+    pub async fn wait_for_lock_waiters(&self, n: i64) {
+        let deadline = Instant::now() + WAIT_LIMIT;
+        loop {
+            let waiting: i64 = sqlx::query_scalar(
+                "SELECT count(DISTINCT l.pid) FROM pg_locks l
+                 JOIN pg_stat_activity a ON a.pid = l.pid
+                 WHERE a.datname = current_database() AND NOT l.granted",
+            )
+            .fetch_one(&self.pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+            if waiting >= n {
+                assert_eq!(waiting, n, "more backends wait than expected");
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "only {waiting} of {n} backends ever waited for a lock"
+            );
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+}
+
+pub fn with_query(path: &str, query: &str) -> String {
+    if query.is_empty() {
+        path.to_owned()
+    } else {
+        format!("{path}?{query}")
+    }
+}
+
+/// A request, signed as `caller` with the stand-in header if it is given.
+pub fn request(method: &str, path: &str, caller: Option<AccountId>, body: Body) -> Request<Body> {
+    let mut builder = Request::builder().method(method).uri(path);
+    if let Some(caller) = caller {
+        builder = builder.header("whitespace-signature", signature(caller));
+    }
+    builder
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(body)
+        .unwrap_or_else(|err| panic!("{err}"))
+}

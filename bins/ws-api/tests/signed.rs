@@ -54,9 +54,10 @@ async fn setup(pool: PgPool, limits: Limits) -> Setup {
     let hub_key =
         SigningKey::generate(SignatureAlgorithm::MlDsa87).unwrap_or_else(|e| panic!("{e}"));
     let audience = Audience::of(hub_key.verifying_key());
+    let media_key = ws_posts::HubMediaKey::generate().unwrap_or_else(|e| panic!("{e}"));
     let app = |limits| {
-        ws_api::app(&registry, ws_api::state(pool.clone(), audience), limits)
-            .unwrap_or_else(|err| panic!("{err}"))
+        let state = ws_api::state(pool.clone(), audience, media_key.clone());
+        ws_api::app(&registry, state, limits).unwrap_or_else(|err| panic!("{err}"))
     };
     // The account is created with the default limits, because a
     // certificate is larger than the tightest limit a test sets.

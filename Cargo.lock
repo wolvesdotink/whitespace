@@ -3802,8 +3802,10 @@ dependencies = [
  "ws-core",
  "ws-crypto",
  "ws-identity",
+ "ws-posts",
  "ws-profiles",
  "ws-protocol",
+ "ws-social",
 ]
 
 [[package]]
@@ -3818,6 +3820,7 @@ dependencies = [
  "tracing-subscriber",
  "ws-core",
  "ws-identity",
+ "ws-posts",
  "ws-profiles",
  "ws-social",
 ]
@@ -3890,6 +3893,27 @@ dependencies = [
  "serde_json",
  "thiserror",
  "ws-crypto",
+]
+
+[[package]]
+name = "ws-posts"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64",
+ "proptest",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tokio",
+ "tower",
+ "tracing",
+ "utoipa",
+ "utoipa-axum",
+ "ws-core",
+ "ws-crypto",
+ "ws-protocol",
+ "zeroize",
 ]
 
 [[package]]

@@ -41,6 +41,7 @@ describe("responses", () => {
         instance: "/identity/reservations",
         code: "malformed",
         pointer: "/root_key",
+        block: 2,
         retry_after: 5,
         field: { name: "root_key" },
       }),
@@ -57,6 +58,7 @@ describe("responses", () => {
       instance: "/identity/reservations",
       code: "malformed",
       pointer: "/root_key",
+      block: 2,
       // A declared member such as `pointer` is not an extension.
       extensions: { retry_after: 5, field: { name: "root_key" } },
     });
@@ -171,6 +173,7 @@ describe("responses", () => {
         detail: false,
         instance: 1,
         pointer: ["/handle"],
+        block: "2",
         code: 7,
         hint: "kept",
       }),
@@ -183,6 +186,7 @@ describe("responses", () => {
       detail: null,
       instance: null,
       pointer: null,
+      block: null,
       code: null,
       extensions: { hint: "kept" },
     });

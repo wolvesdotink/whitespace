@@ -486,6 +486,16 @@ impl RequestSignature {
         KeyId::from_bytes(id)
     }
 
+    /// The time the block claims, by the signing device's clock.
+    /// Unverified: a server that stored an accepted request verifies it
+    /// again later with this time as `now`, so that the time window of
+    /// [`verify`](Self::verify) holds as it did when it accepted it.
+    pub fn claimed_time(&self) -> UnixTime {
+        let mut time = [0u8; 8];
+        time.copy_from_slice(&self.block[49..57]);
+        UnixTime::from_secs(u64::from_be_bytes(time))
+    }
+
     /// Verifies the signature of `request` with the device key
     /// `device_key` of `account`, for `audience`, at `now`.
     ///

@@ -469,6 +469,20 @@ pub(crate) async fn page(
     })
 }
 
+/// Every account `account` follows, in no particular order, on the
+/// caller's connection. At most [`FOLLOWING_LIMIT`] rows.
+pub(crate) async fn following_all(
+    conn: &mut PgConnection,
+    account: &AccountId,
+) -> Result<Vec<AccountId>, Failure> {
+    let rows: Vec<Vec<u8>> =
+        sqlx::query_scalar("SELECT followee FROM social.follows WHERE follower = $1")
+            .bind(id(account))
+            .fetch_all(&mut *conn)
+            .await?;
+    rows.iter().map(|row| text::account_from_db(row)).collect()
+}
+
 /// The counts of `account`. An account without a row has none.
 pub(crate) async fn counts(pool: &PgPool, account: &AccountId) -> Result<Counts, Failure> {
     let mut tx = begin_read(pool).await?;

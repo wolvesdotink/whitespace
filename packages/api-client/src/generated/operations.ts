@@ -66,6 +66,43 @@ export const operationTable = {
       }
     }
   },
+  "/posts/by-account/{account}": {
+    "get": {
+      "signed": false,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/posts/feed": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/posts/{post_id}": {
+    "get": {
+      "signed": false,
+      "success": {
+        "200": "json"
+      }
+    },
+    "put": {
+      "signed": true,
+      "success": {
+        "200": "json",
+        "201": "json"
+      }
+    },
+    "delete": {
+      "signed": true,
+      "success": {
+        "204": "none"
+      }
+    }
+  },
   "/profiles/by-account/{account}": {
     "get": {
       "signed": false,

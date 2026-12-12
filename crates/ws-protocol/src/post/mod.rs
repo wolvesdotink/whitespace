@@ -152,7 +152,9 @@ pub use block::{
     VIDEO_BLOCK,
 };
 pub use directory::{DeviceKeyStanding, DirectoryAnswers, KeyStatus};
-pub use payload::{LanguageTag, POST_VERSION, Post, PublishedPost, SignedPost, VerifiedPost};
+pub use payload::{
+    LanguageTag, POST_VERSION, Post, PostError, PublishedPost, SignedPost, VerifiedPost,
+};
 pub use publication::{
     PUBLICATION_VERSION, Publication, Receipts, SignedPublication, VerifiedPublication,
 };

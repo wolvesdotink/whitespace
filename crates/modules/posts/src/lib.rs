@@ -1,0 +1,231 @@
+//! The posts module: publishing, reading and deleting text posts, a
+//! creator's posts and the following feed.
+//!
+//! A post is the signed envelope of section 5 of `docs/protocol/posts.md`.
+//! The hub publishes it by section 12.1, signs a publication record with
+//! its media key, serves both exactly as stored, and deletes the post by
+//! section 5.3. The module keeps posts, deleted post ids and the hub media
+//! keys that signed records, and nothing about who read what.
+//!
+//! The module reads key standings and the hub clock through
+//! [`ws_core::KeyDirectory`], which the identity module implements, and
+//! the follow graph through [`ws_core::FollowGraph`], which the social
+//! module implements. It reads no other module's tables and depends on no
+//! other module crate. The app puts both, and the [`HubMediaKey`], into the
+//! [`ws_core::AppState`].
+//!
+//! # Routes
+//!
+//! | Route | Signed | What it does |
+//! |---|---|---|
+//! | `PUT /posts/{post_id}` | yes | Publishes a post of the caller |
+//! | `GET /posts/{post_id}` | no | Reads a post and its record |
+//! | `DELETE /posts/{post_id}` | yes | Deletes a post of the caller |
+//! | `GET /posts/by-account/{account}` | no | A creator's posts, in pages |
+//! | `GET /posts/feed` | yes | The caller's following feed, in pages |
+//!
+//! # No key standing, for now
+//!
+//! The module serves no key standing: not the account and revocation time
+//! of the device key that signed a post, and not the hub media keys that
+//! sign records. Sections 11 and 15 of the protocol require a viewer to
+//! use signature-authenticated key standing even when the hub supplies it,
+//! and an unsigned answer would make that depend on TLS. So a viewer
+//! cannot complete section 11 from this module's answers alone. Signed
+//! directory answers, and the hub key that signs them, get their own
+//! protocol document and module change later.
+//!
+//! The hub itself still decides by key standing what it serves: a post
+//! whose signing key was revoked at or before its receipt time is not
+//! served. The module keeps every hub media key that signed a record in
+//! its own table, for later signing and serving decisions. Nothing public
+//! reads it yet.
+//!
+//! # Text only, for now
+//!
+//! The hub side of the storage protocol does not exist yet, so the hub
+//! receives no media manifest. A post that names one, which every post
+//! with an image block does, is refused with `media_not_supported` (422).
+//! This code is the module's own, not one of section 18, and goes away
+//! once the hub publishes posts with media.
+//!
+//! # Times
+//!
+//! The receipt time and the publication time come from the hub clock of
+//! the identity module. The receipt time is read after the shared lock on
+//! the post's signing key and before the wait for the publication counter,
+//! without storing it or locking the clock. The publication time is read
+//! under the counter and stored, never before the receipt time. A
+//! revocation of that key waits for the key's lock and then reads the same
+//! clock, so its time R is never before the receipt time of a post the hub
+//! accepted before it. Publications commit one after another through the
+//! counter, so their publication times never decrease along their
+//! sequence numbers. The two times differ when a publication waits for the
+//! counter while the clock moves on. The store's module docs explain the
+//! locks, why they cannot deadlock, and their cost. A retry that passes
+//! verification against the original receipt time, of a post that is still
+//! published, gets the original record with both timestamps intact. A
+//! revocation recorded at the original receipt time makes the retry fail
+//! with `wrong_signer`. A retry leaves the original record's timestamps
+//! unchanged.
+//!
+//! # The publication request
+//!
+//! The hub records the request that asked for a post (section 12.2): what
+//! the first accepted request carried, from
+//! [`ws_core::SignedRequest::signed_parts`]. That is the signature header
+//! value, the method, the path, the raw query, and the body with its
+//! BLAKE3 hash, enough to verify the signature again with the hub's
+//! audience. A retry keeps the first request. A deletion clears the body,
+//! which holds the post, and keeps the rest. No answer shows any of it.
+//!
+//! # Order
+//!
+//! Both lists use one rule, [`ordering::Rule::NewestFirst`]: newest first
+//! by publication time, and within a second the post the hub published
+//! later first. That is the order of the hub's publication sequence
+//! numbers, highest first, and every page is read in it. Every page names
+//! the rule in `rule`. The [`ordering`] module docs give the rule and what
+//! it may use. The following feed inserts nothing. Collapsing a run of
+//! posts of one account is left to the app.
+//!
+//! A cursor is the sequence number of the last post a page served. So a
+//! post published during a walk lands above the walk's place and is not
+//! on it, and a walk never skips or repeats a post.
+//!
+//! # New posts in the feed
+//!
+//! The feed's `mark` is the highest sequence number of the whole hub in
+//! the snapshot that served a page read without a cursor, also when that
+//! publication is withheld, deleted or of an account the caller does not
+//! follow. An answer with a withheld post equals the answer with that
+//! post deleted, the mark included, but not the answer had it never been
+//! published. The app passes the mark it kept as
+//! `since` on every page of a walk. A post is new if its number is above
+//! the mark, and the new posts of a walk come first, because the order is
+//! the order of the numbers. The answer says how many posts of the page
+//! are new (`new_posts`) and whether a new post follows (`caught_up`).
+//! `since` changes no post of a page. Each page shows the accounts the
+//! caller follows when it is read, so a newly followed account's posts
+//! above the walk's place are not on that walk, and they are not new
+//! against a mark taken after them: every new post is shown as new while
+//! the follows stay the same. The README gives the rule in full.
+//!
+//! Cursors and marks show sequence numbers, and so the number of
+//! publications on the whole hub between two posts, or between a post and
+//! a mark. A creator's list shows nothing about its account that the list
+//! does not show anyway.
+//!
+//! A page reads in batches. Each batch makes one bounded index read per
+//! followed account, at most the batch's rows, and merges them, so the
+//! cost of a batch grows with the number of followed accounts and the
+//! batch size, and not with their histories or the cursor's depth. A page
+//! with no withheld rows in its way takes one batch. Withheld rows can add
+//! batches, and nothing but the rows bounds how many: a run of withheld
+//! posts, which only a holder of that account's keys can make, costs the
+//! pages that pass it work that grows with the run. The store's module docs give the
+//! query and the batches, and the README gives measured numbers.
+//!
+//! # Who sees what
+//!
+//! No answer holds a count: not of posts, likes, views or followers. A
+//! creator's list is public, as posts are in version 1 of the protocol,
+//! and a list can be walked to the end, so the number of an account's
+//! public posts is not secret. The feed is the caller's own. A post that
+//! was never published, one that was deleted, and one whose signing key
+//! was revoked at or before its receipt time all read as `post_not_found`.
+//!
+//! # Answers
+//!
+//! Every refusal is an RFC 9457 problem with a `code` member, see
+//! [`Code`], and a `block` member with the index of the block at fault
+//! when one block is: for a refusal of the publish rule, and for a block
+//! that does not parse. Every answer carries
+//! `Cache-Control: no-store`, so a deleted post stops being served at
+//! once.
+//!
+//! # Events
+//!
+//! A publication publishes `posts.post_published` and a deletion
+//! `posts.post_deleted` through the outbox, in the same transaction, see
+//! [`events`]. A retry, a second deletion, and a refused or failed request
+//! publish nothing.
+//!
+//! # Tests
+//!
+//! The tests of races live in the crate's own unit test target, in
+//! `src/tests`, with the hooks of the module `hooks`, which exist only
+//! under `cfg(test)`. The tests of the routes live in `tests/`. Both share
+//! the helpers in `tests/common`, which stand in for the request verifier,
+//! the key directory and the follow graph: this crate may not depend on
+//! the identity or the social module. The tests in `bins/ws-api` run the
+//! routes with the real ones.
+
+mod check;
+mod env;
+mod error;
+pub mod events;
+mod hooks;
+mod keys;
+pub mod ordering;
+mod routes;
+mod store;
+#[cfg(test)]
+mod tests;
+mod text;
+
+// Lets the helpers in `tests/common`, which `src/tests` shares with the
+// integration tests, name this crate as `ws_posts` in both places.
+#[cfg(test)]
+extern crate self as ws_posts;
+
+use utoipa_axum::router::OpenApiRouter;
+use ws_core::{AppState, Migration, Module};
+
+use crate::env::Env;
+
+pub use error::Code;
+pub use keys::HubMediaKey;
+pub use routes::{
+    BODY_LIMIT_BYTES, DEFAULT_PAGE_LIMIT, FeedPage, MAX_PAGE_LIMIT, NO_STORE, NewPost, PostPage,
+    PostView, PublishedView,
+};
+
+/// The posts module.
+#[derive(Default)]
+pub struct Posts {
+    env: Env,
+}
+
+impl Posts {
+    /// The module.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The same module, pausing at the points `hooks` asks for. Only in
+    /// this crate's unit tests.
+    #[cfg(test)]
+    pub(crate) fn with_hooks(mut self, hooks: std::sync::Arc<dyn hooks::Hooks>) -> Self {
+        self.env = self.env.with_hooks(hooks);
+        self
+    }
+}
+
+impl Module for Posts {
+    fn name(&self) -> &'static str {
+        "posts"
+    }
+
+    fn migrations(&self) -> Vec<Migration> {
+        vec![Migration::new(
+            1,
+            "posts and hub media keys",
+            include_str!("../migrations/0001_posts.sql"),
+        )]
+    }
+
+    fn routes(&self) -> OpenApiRouter<AppState> {
+        routes::router(self.env.clone())
+    }
+}

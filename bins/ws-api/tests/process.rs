@@ -36,6 +36,8 @@ fn database_url(pool: &PgPool) -> String {
 
 /// A made-up audience: 64 lowercase hex digits.
 const AUDIENCE: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+/// A made-up hub media key seed for these tests only.
+const MEDIA_KEY_SEED: &str = "5eed5eed5eed5eed5eed5eed5eed5eed5eed5eed5eed5eed5eed5eed5eed5eed";
 
 /// The key of the advisory lock that ws-core's migration runner takes
 /// (`MIGRATION_LOCK_KEY` in `crates/ws-core/src/migrate.rs`).
@@ -81,6 +83,7 @@ impl Server {
             .env("DATABASE_URL", database_url)
             .env("WS_API_ADDR", "127.0.0.1:0")
             .env("WS_API_AUDIENCE", AUDIENCE)
+            .env("WS_HUB_MEDIA_KEY_SEED", MEDIA_KEY_SEED)
             .env("WS_LOG_FORMAT", "json")
             .env("RUST_LOG", "info")
             .stdout(Stdio::piped())
@@ -218,6 +221,7 @@ fn invalid_configuration_fails_without_showing_the_database_url() {
         )
         .env("WS_API_REQUEST_TIMEOUT_SECS", "forever")
         .env("WS_API_AUDIENCE", AUDIENCE)
+        .env("WS_HUB_MEDIA_KEY_SEED", MEDIA_KEY_SEED)
         .output()
         .unwrap_or_else(|err| panic!("cannot run ws-api: {err}"));
     assert_eq!(output.status.code(), Some(1), "{output:?}");
@@ -258,6 +262,41 @@ fn startup_fails_clearly_without_a_valid_audience() {
             .unwrap_or_else(|err| panic!("cannot run ws-api: {err}"));
         assert_eq!(output.status.code(), Some(1), "{output:?}");
         assert_eq!(String::from_utf8_lossy(&output.stderr).trim(), message);
+    }
+}
+
+#[test]
+fn startup_fails_without_a_valid_media_key_seed_and_never_shows_it() {
+    // Written in pieces so the secret scanner in CI does not take this
+    // made-up URL for a credential.
+    let database_url = concat!("postgres://app:", "hunter2", "@db.internal/whitespace");
+    let short = &MEDIA_KEY_SEED[..62];
+    for (value, message) in [
+        (
+            None,
+            "ws-api: invalid configuration: WS_HUB_MEDIA_KEY_SEED: is not set. Set it to a \
+             secret seed of 64 lowercase hex digits, such as the output of `openssl rand -hex 32`",
+        ),
+        (
+            Some(short),
+            "ws-api: invalid configuration: WS_HUB_MEDIA_KEY_SEED: is not 64 lowercase hex digits",
+        ),
+    ] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ws-api"));
+        command
+            .env("DATABASE_URL", database_url)
+            .env("WS_API_AUDIENCE", AUDIENCE)
+            .env_remove("WS_HUB_MEDIA_KEY_SEED");
+        if let Some(value) = value {
+            command.env("WS_HUB_MEDIA_KEY_SEED", value);
+        }
+        let output = command
+            .output()
+            .unwrap_or_else(|err| panic!("cannot run ws-api: {err}"));
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(stderr.trim(), message);
+        assert!(!stderr.contains(short));
     }
 }
 

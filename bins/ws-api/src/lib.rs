@@ -12,9 +12,13 @@
 //! A module route requires a request signed by a device key by taking a
 //! [`ws_core::SignedRequest`]. The verifier behind it is the identity
 //! module's [`IdentityVerifier`], which [`state`] puts into the app state
-//! with the audience from `WS_API_AUDIENCE`. This is the one place that
-//! connects the interface in ws-core with its implementation, so no module
-//! depends on the identity module.
+//! with the audience from `WS_API_AUDIENCE`. In the same way [`state`]
+//! adds the identity module's [`IdentityDirectory`] and the social
+//! module's [`SocialGraph`], which the posts module reads key standing and
+//! the follow graph through, and the hub media key from
+//! `WS_HUB_MEDIA_KEY_SEED`. This is the one place that connects the
+//! interfaces in ws-core with their implementations, so no module depends
+//! on another.
 //!
 //! # OpenAPI
 //!
@@ -52,8 +56,10 @@ use utoipa::{Modify, OpenApi};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{AppState, ModuleRegistry, Problem, SIGNATURE_SECURITY_SCHEME};
-use ws_identity::IdentityVerifier;
+use ws_identity::{IdentityDirectory, IdentityVerifier};
+use ws_posts::HubMediaKey;
 use ws_protocol::identity::Audience;
+use ws_social::SocialGraph;
 
 use crate::config::{Config, Limits};
 
@@ -85,6 +91,16 @@ const POOL_CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
             name = "social",
             description = "The follow graph. Every route answers about the caller's own follows \
                            only, and lists are newest follow first.",
+        ),
+        (
+            name = "posts",
+            description = "Text posts: publishing, reading, deleting, a creator's posts and the \
+                           following feed. See docs/protocol/posts.md. How this is sorted: every \
+                           list is newest first by the hub's publication time, and among posts of \
+                           the same second the one the hub published later first. Nothing else \
+                           counts and nothing is inserted. Each page names this rule in `rule` as \
+                           `newest_first`. Posts with images are refused with \
+                           `media_not_supported` for now.",
         ),
     ),
 )]
@@ -160,10 +176,16 @@ pub fn openapi_json(
     Ok(json)
 }
 
-/// The state the routes share: the pool, and the identity module's
-/// verifier of signed requests for `audience`.
-pub fn state(pool: PgPool, audience: Audience) -> AppState {
-    AppState::new(pool).with_request_verifier(IdentityVerifier::new(audience))
+/// The state the routes share: the pool, the identity module's verifier
+/// of signed requests for `audience`, the identity module's key directory,
+/// the social module's follow graph, and the hub media key that signs
+/// publication records.
+pub fn state(pool: PgPool, audience: Audience, media_key: HubMediaKey) -> AppState {
+    AppState::new(pool)
+        .with_request_verifier(IdentityVerifier::new(audience))
+        .with_key_directory(IdentityDirectory::new())
+        .with_follow_graph(SocialGraph::new())
+        .with_extension(media_key)
 }
 
 /// Builds the complete HTTP application.
@@ -300,7 +322,7 @@ pub async fn run(config: Config) -> Result<(), RunError> {
 
     let app = app(
         &registry,
-        state(pool.clone(), config.audience),
+        state(pool.clone(), config.audience, config.media_key),
         config.limits,
     )?;
     let server = axum::serve(listener, app)
