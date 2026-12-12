@@ -130,3 +130,17 @@ pub const MAX_GRANT_HEADER_LEN: usize = 7680;
 /// Largest grant envelope that fits the `Whitespace-Grant` header, in
 /// bytes: three bytes for every four characters.
 pub const MAX_GRANT_HEADER_ENVELOPE_LEN: usize = MAX_GRANT_HEADER_LEN / 4 * 3;
+
+/// Largest encoded extension list of an upload grant, in bytes, with its
+/// count byte and each extension's type and length. With the 42-byte
+/// envelope header, the 156-byte fixed payload and the 3310-byte ML-DSA-65
+/// signature, it makes the largest grant envelope exactly
+/// [`MAX_GRANT_HEADER_ENVELOPE_LEN`]: 42 + 156 + 3310 + 2252 = 5760.
+pub const MAX_GRANT_EXTENSION_LIST_LEN: usize = 2252;
+
+const _: () = assert!(
+    GRANT_ENVELOPE_FIXED_LEN + MAX_GRANT_EXTENSION_LIST_LEN == MAX_GRANT_HEADER_ENVELOPE_LEN
+);
+
+/// The envelope header, the fixed grant payload and an ML-DSA-65 signature.
+const GRANT_ENVELOPE_FIXED_LEN: usize = 42 + 156 + 3310;

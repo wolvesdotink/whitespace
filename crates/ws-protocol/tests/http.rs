@@ -12,8 +12,9 @@ use ws_protocol::{
         decode_grant_header, encode_grant_header,
     },
     limits::{
-        MAX_ACKNOWLEDGEMENT_LEN, MAX_ENVELOPE_LEN, MAX_GRANT_HEADER_ENVELOPE_LEN,
-        MAX_GRANT_HEADER_LEN, MAX_LEASE_BATCH, MAX_LEASE_BATCH_LEN, MAX_OBJECT_SIZE,
+        MAX_ACKNOWLEDGEMENT_LEN, MAX_ENVELOPE_LEN, MAX_GRANT_EXTENSION_LIST_LEN,
+        MAX_GRANT_HEADER_ENVELOPE_LEN, MAX_GRANT_HEADER_LEN, MAX_LEASE_BATCH, MAX_LEASE_BATCH_LEN,
+        MAX_OBJECT_SIZE,
     },
 };
 
@@ -419,6 +420,53 @@ fn largest_grant_header_fits_one_header_line() {
     let grant = simple_grant().sign(&key("hub-grant")).unwrap();
     assert_eq!(grant.as_bytes().len(), 3509);
     assert!(grant.as_bytes().len() - 1 + (1 + 2 * (4 + 1024)) <= MAX_GRANT_HEADER_ENVELOPE_LEN);
+}
+
+/// Three optional extensions whose encoded list, with the count byte and
+/// each type and length, is `list_len` bytes.
+fn grant_extensions(list_len: usize) -> Vec<Extension> {
+    let last = list_len - 1 - 3 * 4 - 2 * 1024;
+    vec![
+        Extension::new(1, &[0x11; 1024]).unwrap(),
+        Extension::new(3, &[0x33; 1024]).unwrap(),
+        Extension::new(5, &vec![0x55; last]).unwrap(),
+    ]
+}
+
+/// Storage section 10.2: a grant's extension list is at most 2252 bytes,
+/// so the largest grant envelope fills the header's 5760 bytes exactly.
+#[test]
+fn largest_grant_extension_list_fills_the_header() {
+    assert_eq!(MAX_GRANT_EXTENSION_LIST_LEN, 2252);
+    assert_eq!(
+        42 + 156 + 3310 + MAX_GRANT_EXTENSION_LIST_LEN,
+        MAX_GRANT_HEADER_ENVELOPE_LEN
+    );
+    let grant = simple_grant()
+        .with_extensions(grant_extensions(MAX_GRANT_EXTENSION_LIST_LEN))
+        .unwrap();
+    let signed = grant.sign(&key("hub-grant")).unwrap();
+    assert_eq!(signed.as_bytes().len(), MAX_GRANT_HEADER_ENVELOPE_LEN);
+    let value = encode_grant_header(signed.as_bytes()).unwrap();
+    assert_eq!(value.len(), MAX_GRANT_HEADER_LEN);
+    let bytes = decode_grant_header(&value).unwrap();
+    let verified = ws_protocol::SignedGrant::from_bytes(&bytes)
+        .unwrap()
+        .verify(
+            key("hub-grant").verifying_key(),
+            &provider_id("provider"),
+            now(),
+        )
+        .unwrap();
+    assert_eq!(verified.contents(), &grant);
+}
+
+#[test]
+fn grant_extension_list_above_the_limit_is_refused() {
+    assert_eq!(
+        simple_grant().with_extensions(grant_extensions(MAX_GRANT_EXTENSION_LIST_LEN + 1)),
+        Err(Error::OverLimit)
+    );
 }
 
 // Properties.

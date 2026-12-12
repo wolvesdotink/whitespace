@@ -916,11 +916,32 @@ fn header_cases() -> Vec<Case<String>> {
     let payload = simple_grant().to_payload_bytes().unwrap();
     let grant = EnvelopeSpec::new(StructureType::UploadGrant, payload, &key("hub-grant")).build();
     let value = encode_grant_header(&grant).unwrap();
+    // Storage section 10.2: the largest grant, with an extension list of
+    // 2252 bytes, is 5760 bytes and fills the header's 7680 characters.
+    let last = 2252 - 1 - 3 * 4 - 2 * 1024;
+    let largest = simple_grant()
+        .with_extensions(vec![
+            Extension::new(1, &[0x11; 1024]).unwrap(),
+            Extension::new(3, &[0x33; 1024]).unwrap(),
+            Extension::new(5, &vec![0x55; last]).unwrap(),
+        ])
+        .unwrap()
+        .to_payload_bytes()
+        .unwrap();
+    let largest = EnvelopeSpec::new(StructureType::UploadGrant, largest, &key("hub-grant")).build();
+    let largest = encode_grant_header(&largest).unwrap();
+    assert_eq!(largest.len(), MAX_GRANT_HEADER_LEN);
     vec![
         case(
             "header-valid",
             "a grant envelope in base64url without padding",
             value.clone(),
+            None,
+        ),
+        case(
+            "header-largest-grant",
+            "a grant with an extension list of 2252 bytes, an envelope of 5760 bytes in 7680 characters",
+            largest,
             None,
         ),
         case(

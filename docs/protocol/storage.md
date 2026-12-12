@@ -617,6 +617,8 @@ Why the exact hash and not only a size limit:
 
 Cost: the app reads each file one extra time to hash it before the upload. BLAKE3 is fast, and an upload reads the file anyway, so this adds local work and no network traffic.
 
+Size. An upload grant's encoded extension list, including its count byte and each extension's type and length, MUST be at most 2252 bytes. A larger list gives `over_limit`. The hub MUST NOT sign a grant with a larger list, and a verifier checks the limit when it parses the grant (section 10.2). So the largest grant envelope is 42 + 156 + 3310 + 2252 = 5760 bytes: the envelope header, the fixed payload, the signature and the extension list. That is exactly what the `Whitespace-Grant` header of the HTTP binding carries (its section 5.2), so every grant that verifies also fits the header. The general extension list of section 6.6 can reach 8225 bytes, which would not fit. The signature is 3310 bytes for every grant, because the hub grant key signs with ML-DSA-65, the one parameter set that section 6.3 allows it, and section 15 allows no other parameter set in version 1. A revision that allows another parameter set for the hub grant key MUST set this limit again so that the sum stays at most 5760 bytes.
+
 Rejected alternative: a grant with a maximum size and no hash, checked after upload. It lets a grant holder store any bytes up to the limit on the provider, and it lets the grant be used for content the hub never saw.
 
 ### 10.2 Layout
@@ -647,7 +649,9 @@ Parsing, in this order:
 6. Media type not in section 7.1: `unknown_media_type`.
 7. Expires at not after issued at: `malformed`.
 8. Expires at more than 3600 seconds after issued at: `over_limit`.
-9. The extension list, then no trailing bytes.
+9. The extension list.
+10. An encoded extension list above 2252 bytes, count byte, types and lengths included: `over_limit` (section 10.1).
+11. No trailing bytes.
 
 Checks after parsing. The verifier is a provider that knows its own provider id:
 
@@ -932,6 +936,7 @@ A parser MUST check each limit as soon as it has read the value the limit applie
 | locations per object              | 0 to 4                    |
 | extensions per list               | 0 to 8                    |
 | extension value                   | 0 to 1024 bytes           |
+| extension list of an upload grant | at most 2252 bytes, count byte, types and lengths included (section 10.1) |
 | object size, original or unknown role | 1 byte to 4 GiB       |
 | object size, rendition            | 1 byte to 1 GiB           |
 | object size, preview              | 1 byte to 64 KiB          |
