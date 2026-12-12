@@ -96,7 +96,7 @@ async fn verify_read(setup: &Setup, reply: &Reply) -> PublishedPost {
             )
         })
         .collect();
-    let mut answers = DirectoryAnswers::new()
+    let mut answers = DirectoryAnswers::from_hub_records()
         .with_hub_media_key(setup.media_key.verifying_key(), KeyStatus::Active);
     for (key, account, status) in &device_keys {
         answers = answers.with_device_key(key, *account, *status);

@@ -54,14 +54,14 @@ pub(crate) fn verify(
         })
         .transpose()?;
     let directory = match &key {
-        Some((record, key)) => DirectoryAnswers::new().with_device_key(
+        Some((record, key)) => DirectoryAnswers::from_hub_records().with_device_key(
             key,
             record.account,
             record
                 .revoked_at
                 .map_or(KeyStatus::Active, KeyStatus::RevokedAt),
         ),
-        None => DirectoryAnswers::new(),
+        None => DirectoryAnswers::from_hub_records(),
     };
     let receipts = Receipts::new(received_at, None);
     match signed.verify_detailed(&directory, account, &receipts, None, now) {
