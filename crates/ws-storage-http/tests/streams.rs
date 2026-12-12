@@ -286,7 +286,10 @@ mod socket_requests {
         let f = fixture(pool).await;
         let mut lim = limits();
         lim.upload_idle_timeout = Duration::from_millis(100);
-        let server = Server::start(api(&f, lim).router(), Duration::from_millis(100)).await;
+        let router = api(&f, lim).router();
+        // A server that gives every client time for its headers, so that
+        // only the idle timeout of the body can end the upload.
+        let server = Server::start(router.clone(), WAIT_LIMIT).await;
         // An upload that stops sending.
         let bytes = object(2, 1000);
         let grant = f.grant(&bytes);
@@ -299,7 +302,9 @@ mod socket_requests {
         assert_eq!(code_of(&body), "request_timeout");
         assert_eq!(conn.read_to_close().await, 0);
         wait_for_record(&f, &grant, None).await;
-        // A client that never finishes its request headers.
+        // A client that never finishes its request headers, at a server
+        // with a short header timeout.
+        let server = Server::start(router, Duration::from_millis(100)).await;
         let mut conn = server.connect().await;
         conn.send(b"GET /provider HTTP/1.1\r\nHost: provider\r\n")
             .await;
@@ -427,7 +432,8 @@ mod stalled_downloads {
 
     /// Serves `http` on a gated connection, asks for `id`, and returns
     /// once a write of the server is pending: the server is blocked on the
-    /// client, which takes no more bytes.
+    /// client, which takes no more bytes. With a short write deadline, the
+    /// connection may already be gone when this returns.
     async fn stalled(http: &Api, id: ContentId) -> (tokio::io::DuplexStream, Gate) {
         let (mut client, io, gate) = gated(BUDGET);
         tokio::spawn(ws_storage_http::serve_connection(
@@ -440,7 +446,6 @@ mod stalled_downloads {
             .await
             .unwrap();
         gate.write_pending().await;
-        assert!(!gate.is_dropped());
         (client, gate)
     }
 
@@ -457,6 +462,8 @@ mod stalled_downloads {
         let http = api(&f, limits());
         let id = put_large(&f, &object(6, 1 << 20)).await;
         let (_client, gate) = stalled(&http, id).await;
+        // The write deadline is a minute: only the delisting can end it.
+        assert!(!gate.is_dropped());
         f.provider.delist(id).await.unwrap();
         closed_while_blocked(&gate).await;
         assert_eq!(http.streams_reset(), 1);
@@ -468,6 +475,7 @@ mod stalled_downloads {
         let http = api(&f, limits());
         let id = put_large(&f, &object(7, 1 << 20)).await;
         let (_client, gate) = stalled(&http, id).await;
+        assert!(!gate.is_dropped());
         f.clock.set(live_until(&f, id).await);
         closed_while_blocked(&gate).await;
         assert_eq!(http.streams_reset(), 1);
@@ -506,7 +514,8 @@ mod stalled_downloads {
     /// [`ONE_CHUNK`] bytes of `id`. Returns once a write of the server is
     /// pending with the whole range in its hands: the server took the
     /// last chunk from the body, which it then drops, and holds most of
-    /// it in its own buffer.
+    /// it in its own buffer. With a short write deadline, the connection
+    /// may already be gone when this returns.
     async fn stalled_on_the_last_chunk(
         http: &Api,
         id: ContentId,
@@ -524,7 +533,6 @@ mod stalled_downloads {
             .unwrap();
         gate.write_pending().await;
         assert_eq!(http.bytes_sent(), ONE_CHUNK as u64);
-        assert!(!gate.is_dropped());
         (client, gate)
     }
 
@@ -539,6 +547,7 @@ mod stalled_downloads {
         let id = put_large(&f, &object(9, 1 << 20)).await;
         let other = f.put(&object(13, 100)).await;
         let (_client, gate) = stalled_on_the_last_chunk(&http, id).await;
+        assert!(!gate.is_dropped());
         // The stalled answer still holds the one download slot.
         call(&http.router(), get_range(other, "bytes=0-9"))
             .await
@@ -558,6 +567,7 @@ mod stalled_downloads {
         let http = api(&f, limits());
         let id = put_large(&f, &object(10, 1 << 20)).await;
         let (_client, gate) = stalled_on_the_last_chunk(&http, id).await;
+        assert!(!gate.is_dropped());
         f.clock.set(live_until(&f, id).await);
         gate.dropped().await;
         assert_eq!(gate.written(), SMALL_BUDGET);

@@ -511,16 +511,20 @@ async fn a_request_that_times_out_closes_its_connection(pool: PgPool) {
         let addr = listener.local_addr().unwrap();
         let source =
             HttpDelistSource::new(&format!("http://{addr}"), Duration::from_millis(100)).unwrap();
+        // The source may give up before the hub read the whole request or
+        // sent its part, if the test is slow; the hub then just stops, and
+        // the source's connection must close all the same.
         let accept = async {
             let (mut socket, _) = listener.accept().await.unwrap();
             let mut request = Vec::new();
             while !request.windows(4).any(|w| w == b"\r\n\r\n") {
                 let mut chunk = [0u8; 1024];
-                let n = socket.read(&mut chunk).await.unwrap();
-                assert!(n > 0, "the request did not arrive");
-                request.extend_from_slice(&chunk[..n]);
+                match socket.read(&mut chunk).await {
+                    Ok(0) | Err(_) => return socket,
+                    Ok(n) => request.extend_from_slice(&chunk[..n]),
+                }
             }
-            socket.write_all(partial).await.unwrap();
+            let _ = socket.write_all(partial).await;
             socket
         };
         let (result, mut socket) = tokio::join!(source.fetch(f.provider_id, 0), accept);

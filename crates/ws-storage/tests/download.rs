@@ -232,6 +232,31 @@ mod requests {
     /// Restarts the fixture with a provider whose downloads look again
     /// often.
     async fn quick_watch(f: &mut Fixture) -> TestProvider {
+        restart_with(
+            f,
+            WatchTimings {
+                tick: Duration::from_millis(5),
+                recheck: Duration::from_millis(20),
+            },
+        )
+        .await
+    }
+
+    /// Restarts the fixture with a provider whose downloads never look on
+    /// their own while a test runs: only a wake-up of the provider ends
+    /// them.
+    async fn woken_only(f: &mut Fixture) -> TestProvider {
+        restart_with(
+            f,
+            WatchTimings {
+                tick: Duration::from_secs(3600),
+                recheck: Duration::from_secs(3600),
+            },
+        )
+        .await
+    }
+
+    async fn restart_with(f: &mut Fixture, watch: WatchTimings) -> TestProvider {
         f.close_provider().await;
         let p = Provider::with_options(
             f.provider_id,
@@ -240,10 +265,7 @@ mod requests {
             HubKeys::new(f.hub.verifying_key().clone()),
             f.clock.clone(),
             ProviderOptions {
-                watch: WatchTimings {
-                    tick: Duration::from_millis(5),
-                    recheck: Duration::from_millis(20),
-                },
+                watch,
                 ..ProviderOptions::default()
             },
         )
@@ -260,13 +282,13 @@ mod requests {
 
     #[sqlx::test(migrations = false)]
     async fn a_delisting_ends_an_open_download_at_once(pool: PgPool) {
-        let f = Fixture::new(pool).await;
+        let mut f = Fixture::new(pool).await;
         let id = f.put(&object(1, 1000)).await;
-        // The default timings look again only every 30 seconds; the
-        // delisting wakes the download itself.
-        let download = f.provider.open(id, None).await.unwrap();
-        f.provider
-            .apply_delist_page(0, &f.page(0, &[id], false))
+        // The download never looks on its own while the test runs; the
+        // delisting wakes it.
+        let p = woken_only(&mut f).await;
+        let download = p.open(id, None).await.unwrap();
+        p.apply_delist_page(0, &f.page(0, &[id], false))
             .await
             .unwrap();
         ends(&download).await;

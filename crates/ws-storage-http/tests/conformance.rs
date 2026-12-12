@@ -397,11 +397,10 @@ async fn expect_100_continue_on_an_upload(pool: PgPool) {
 #[sqlx::test(migrations = false)]
 async fn requests_rejected_before_dispatch(pool: PgPool) {
     let f = fixture(pool).await;
-    let server = Server::start(
-        api(&f, limits()).router(),
-        std::time::Duration::from_millis(100),
-    )
-    .await;
+    let router = api(&f, limits()).router();
+    // A server that gives every client time for its headers, so that each
+    // request below is answered whenever it arrives.
+    let server = Server::start(router.clone(), WAIT_LIMIT).await;
     // Section 9: HTTP the server cannot parse gets the HTTP server's own
     // 4xx answer, without a problem body and without CORS headers, and
     // the connection closes.
@@ -431,6 +430,7 @@ async fn requests_rejected_before_dispatch(pool: PgPool) {
     }
     // A client that does not finish its header section in time loses its
     // connection without an answer.
+    let server = Server::start(router, std::time::Duration::from_millis(100)).await;
     let mut conn = server.connect().await;
     conn.send(b"GET /provider HTTP/1.1\r\nHost: provider\r\n")
         .await;
