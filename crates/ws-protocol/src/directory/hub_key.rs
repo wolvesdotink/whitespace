@@ -553,12 +553,28 @@ impl HubKeyring {
         id: &KeyId,
         now: UnixTime,
     ) -> Result<&HubKeyStanding, Error> {
+        match self.certified(role, id, now) {
+            Ok(held) if now < held.valid_until.saturating_add(MAX_CLOCK_SKEW_SECS) => Ok(held),
+            _ => Err(Error::WrongSigner),
+        }
+    }
+
+    /// As [`usable`](Self::usable), but without the end of the key's
+    /// validity: the key may be one whose certificates the verifier
+    /// learned have all ended, and that a renewal it has not learned yet
+    /// would make usable again. A key the keyring holds as revoked, for
+    /// another role, or only from a later time is still refused.
+    pub(crate) fn certified(
+        &self,
+        role: HubKeyRole,
+        id: &KeyId,
+        now: UnixTime,
+    ) -> Result<&HubKeyStanding, Error> {
         match self.keys.get(id) {
             Some(held)
                 if held.role == role
                     && !matches!(held.state, HubKeyState::Revoked(_))
-                    && check_not_future(held.issued_from, now).is_ok()
-                    && now < held.valid_until.saturating_add(MAX_CLOCK_SKEW_SECS) =>
+                    && check_not_future(held.issued_from, now).is_ok() =>
             {
                 Ok(held)
             }

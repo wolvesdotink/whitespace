@@ -1441,6 +1441,147 @@ fn a_candidate_the_cap_dropped_keeps_a_later_r_from_counting() {
     }
 }
 
+/// When the first certificate of `hub-directory-new` ends.
+const GAP_UNTIL: u64 = NOW + 1000;
+/// The first time a verifier finds that certificate ended.
+const GAP: u64 = GAP_UNTIL + 300;
+
+/// A certificate of `hub-directory-new` as a directory key.
+fn new_directory_cert(issued: u64, until: u64, state: HubKeyState) -> Vec<u8> {
+    HubKeyCertificate::new(
+        HubKeyRole::Directory,
+        dkey("hub-directory-new").verifying_key(),
+        t(issued),
+        t(until),
+        state,
+    )
+    .unwrap()
+    .sign(&dkey("hub-root"))
+    .unwrap()
+    .as_bytes()
+    .to_vec()
+}
+
+/// The base keyring with `hub-directory-new`, whose only certificate
+/// ends at [`GAP_UNTIL`].
+fn gap_keyring() -> HubKeyring {
+    let mut keyring = base_keyring();
+    keyring
+        .add(
+            &new_directory_cert(CERT_ISSUED, GAP_UNTIL, HubKeyState::Active),
+            t(NOW),
+        )
+        .unwrap();
+    keyring
+}
+
+/// The renewal of that certificate, issued before it ends.
+fn renewal() -> Vec<u8> {
+    new_directory_cert(NOW, CERT_UNTIL, HubKeyState::Active)
+}
+
+/// A revocation answer with R `r` signed by `hub-directory-new`.
+fn revoked_by_new(r: u64, answered: u64) -> Vec<u8> {
+    standing_as(
+        account(),
+        "root",
+        "device",
+        answered,
+        Some((r, device_revocation("device"))),
+        "hub-directory-new",
+    )
+}
+
+#[test]
+fn a_candidate_survives_a_gap_in_its_signers_certificates() {
+    let early = revoked_by_new(R, NOW - 60);
+    // A fresh answer with a later R from the other directory key.
+    let later_r = revoked_with(R + 100, GAP - 60);
+    let resolved = |state: &mut DirectoryState, now: u64| {
+        state
+            .resolve([later_r.as_slice()], t(now))
+            .unwrap()
+            .device_key(&device_id("device"))
+    };
+    let revoked_at = |r: u64| Some((account(), KeyStatus::RevokedAt(t(r))));
+
+    let mut state = DirectoryState::new(gap_keyring(), pins());
+    state.verify_standing(&early, t(NOW)).unwrap();
+    let evidence: Vec<Vec<u8>> = state.revocation_evidence().collect();
+    // The certificate of its signer has ended, the answer is still fresh:
+    // it does not count, and the later R does.
+    assert_eq!(resolved(&mut state, GAP), revoked_at(R + 100));
+    // The verifier learns the renewal: the earlier R counts again.
+    state.keyring_mut().add(&renewal(), t(GAP)).unwrap();
+    assert_eq!(resolved(&mut state, GAP), revoked_at(R));
+    let (record, post_bytes, manifest_bytes) = published("device", R + 50, "hub-media");
+    let result = state.verify_published_post(
+        &record,
+        &post_bytes,
+        Some(&manifest_bytes),
+        [later_r.as_slice()],
+        None,
+        None,
+        t(GAP),
+    );
+    assert_eq!(result.map(|_| ()), Err(Error::WrongSigner));
+
+    // The same when the verifier restarts in the gap and learns the
+    // renewal after it loaded the evidence.
+    let mut restarted = DirectoryState::new(gap_keyring(), pins()).with_clock_floor(t(GAP));
+    for e in &evidence {
+        restarted.restore_revocation(e, t(GAP)).unwrap();
+    }
+    assert_eq!(resolved(&mut restarted, GAP), revoked_at(R + 100));
+    restarted.keyring_mut().add(&renewal(), t(GAP)).unwrap();
+    assert_eq!(resolved(&mut restarted, GAP), revoked_at(R));
+
+    // And when the answer first arrives in the gap: it fails section 11.3
+    // then, and counts after the renewal.
+    let mut late = DirectoryState::new(gap_keyring(), pins());
+    assert_eq!(
+        late.verify_standing(&early, t(GAP)).map(|_| ()),
+        Err(Error::WrongSigner)
+    );
+    assert_eq!(resolved(&mut late, GAP), revoked_at(R + 100));
+    late.keyring_mut().add(&renewal(), t(GAP)).unwrap();
+    assert_eq!(resolved(&mut late, GAP), revoked_at(R));
+}
+
+#[test]
+fn a_pending_candidate_goes_when_its_signer_is_retired_or_revoked() {
+    let proof = revoked_with(R + 200, NOW - 600);
+    let early = revoked_by_new(R, NOW - 60);
+    for state_of_signer in [HubKeyState::Retired(t(NOW)), HubKeyState::Revoked(t(NOW))] {
+        let mut state = DirectoryState::new(gap_keyring(), pins());
+        state.verify_standing(&proof, t(NOW)).unwrap();
+        state.verify_standing(&early, t(NOW)).unwrap();
+        assert_eq!(state.revocation_evidence().count(), 2);
+        // In the gap the answer is pending and kept.
+        state.resolve([], t(GAP)).unwrap();
+        assert_eq!(state.revocation_evidence().count(), 2);
+        // The verifier learns that its signer is retired or revoked: the
+        // answer is dropped, and a renewal does not bring it back.
+        state
+            .keyring_mut()
+            .add(
+                &new_directory_cert(NOW, GAP_UNTIL + DAY, state_of_signer),
+                t(GAP),
+            )
+            .unwrap();
+        state.keyring_mut().add(&renewal(), t(GAP)).unwrap();
+        assert_eq!(
+            state
+                .resolve([], t(GAP))
+                .unwrap()
+                .device_key(&device_id("device")),
+            Some((account(), KeyStatus::RevokedAt(t(R + 200))))
+        );
+        let evidence: Vec<Vec<u8>> = state.revocation_evidence().collect();
+        assert_eq!(evidence, vec![proof.clone()]);
+    }
+}
+
 #[test]
 fn a_bound_record_cut_short_is_malformed() {
     let mut state = state();

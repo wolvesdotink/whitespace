@@ -7,7 +7,7 @@ use ws_crypto::{SigningKey, VerifyingKey};
 use crate::{
     AccountId, Error, KeyId, UnixTime,
     codec::{Reader, Writer, narrow},
-    directory::{HubKeyRole, HubKeyring, RootKeyPins, check_fresh},
+    directory::{HubKeyRole, HubKeyStanding, HubKeyring, RootKeyPins, check_fresh},
     envelope::{self, Codec, Signed, Structure, StructureType, Verified, private::Sealed},
     identity::{
         SignedDeviceCertificate, SignedDeviceRevocation, SignedSignOut, VerifiedDeviceCertificate,
@@ -379,6 +379,29 @@ impl Signed<KeyStanding> {
         now: UnixTime,
     ) -> Result<VerifiedKeyStanding, Error> {
         let signer = keyring.usable(HubKeyRole::Directory, &self.signer_key_id(), now);
+        self.verify_with(signer, pins, now)
+    }
+
+    /// Section 11.3 at `now`, except that the validity of the signer's
+    /// certificates may have ended: the answer passes section 11.3 once
+    /// the verifier learns a renewal of them, if it is still fresh then.
+    /// Every other check is the same as in [`verify`](Self::verify).
+    pub(crate) fn verify_through_gap(
+        &self,
+        keyring: &HubKeyring,
+        pins: &RootKeyPins,
+        now: UnixTime,
+    ) -> Result<VerifiedKeyStanding, Error> {
+        let signer = keyring.certified(HubKeyRole::Directory, &self.signer_key_id(), now);
+        self.verify_with(signer, pins, now)
+    }
+
+    fn verify_with(
+        &self,
+        signer: Result<&HubKeyStanding, Error>,
+        pins: &RootKeyPins,
+        now: UnixTime,
+    ) -> Result<VerifiedKeyStanding, Error> {
         let standing: KeyStanding = envelope::open_with(self, signer.map(|s| s.key()))?;
         signer?.check_answered(standing.answered_at)?;
         check_not_future(standing.answered_at, now)?;

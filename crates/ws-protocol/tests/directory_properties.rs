@@ -29,10 +29,17 @@ const SIGNING_CASES: u32 = 24;
 fn cached(name: &'static str) -> &'static SigningKey {
     static KEYS: OnceLock<Vec<(&'static str, SigningKey)>> = OnceLock::new();
     let keys = KEYS.get_or_init(|| {
-        ["hub-root", "hub-directory", "root", "provider", "device"]
-            .into_iter()
-            .map(|n| (n, dkey(n)))
-            .collect()
+        [
+            "hub-root",
+            "hub-directory",
+            "hub-directory-new",
+            "root",
+            "provider",
+            "device",
+        ]
+        .into_iter()
+        .map(|n| (n, dkey(n)))
+        .collect()
     });
     &keys.iter().find(|(n, _)| *n == name).expect("cached key").1
 }
@@ -377,6 +384,9 @@ enum Event {
         step_r: i64,
         /// How many seconds before its arrival the hub answered.
         lag: u64,
+        /// Whether `hub-directory-new`, whose certificate lapses, signed
+        /// it instead of `hub-directory`.
+        lapsing: bool,
         /// Whether the answer comes with a post, through `resolve`, or
         /// alone, through `verify_standing`.
         with_post: bool,
@@ -386,7 +396,13 @@ enum Event {
     },
     /// `len` answers, one [`STEP`] apart, each with the next R index: none
     /// makes another redundant, so the cap of four cannot keep them all.
-    Chain { len: u64, with_post: bool },
+    Chain {
+        len: u64,
+        lapsing: bool,
+        with_post: bool,
+    },
+    /// The verifier learns the renewal of the lapsing certificate.
+    Renew,
 }
 
 /// The pool step of the R property. Seven steps are less than the
@@ -395,12 +411,60 @@ enum Event {
 /// fresh.
 const STEP: u64 = 12_000;
 
-/// A revocation answer for the device key with R `R + 10 * r_index`,
-/// answered at `answered`, signed by `hub-directory`. Signing is slow, so
-/// answers are kept once signed.
-fn answer(answered: u64, r_index: u64) -> Vec<u8> {
+/// When the first certificate of `hub-directory-new` ends. A verifier
+/// that has not learned its renewal refuses the key from this time plus
+/// the skew.
+const LAPSE: u64 = NOW + 3 * STEP;
+
+fn lapsing_certificate(issued: u64, until: u64) -> Vec<u8> {
+    HubKeyCertificate::new(
+        HubKeyRole::Directory,
+        cached("hub-directory-new").verifying_key(),
+        t(issued),
+        t(until),
+        HubKeyState::Active,
+    )
+    .unwrap()
+    .sign(cached("hub-root"))
+    .unwrap()
+    .as_bytes()
+    .to_vec()
+}
+
+/// The keyring of [`keyring`] with `hub-directory-new`, whose only
+/// certificate ends at [`LAPSE`].
+fn lapsing_keyring() -> &'static HubKeyring {
+    static KEYRING: OnceLock<HubKeyring> = OnceLock::new();
+    KEYRING.get_or_init(|| {
+        let mut keyring = keyring().clone();
+        keyring
+            .add(&lapsing_certificate(CERT_ISSUED, LAPSE), t(NOW))
+            .unwrap();
+        keyring
+    })
+}
+
+/// The renewal of that certificate, issued before it ends.
+fn renewal() -> &'static [u8] {
+    static RENEWAL: OnceLock<Vec<u8>> = OnceLock::new();
+    RENEWAL.get_or_init(|| lapsing_certificate(NOW, CERT_UNTIL))
+}
+
+/// A received answer: when it was answered, its R index and whether
+/// `hub-directory-new` signed it.
+#[derive(Debug, Clone, Copy)]
+struct Received {
+    answered: u64,
+    r_index: u64,
+    lapsing: bool,
+}
+
+/// The revocation answer for the device key that `received` describes,
+/// with R `R + 10 * r_index`. Signing is slow, so answers are kept once
+/// signed.
+fn answer(received: Received) -> Vec<u8> {
     use std::{collections::HashMap, sync::Mutex};
-    type Signed = Mutex<HashMap<(u64, u64), Vec<u8>>>;
+    type Signed = Mutex<HashMap<(u64, u64, bool), Vec<u8>>>;
     static SIGNED: OnceLock<Signed> = OnceLock::new();
     static SIGN_OUT: OnceLock<SignedSignOut> = OnceLock::new();
     let sign_out = SIGN_OUT.get_or_init(|| {
@@ -411,9 +475,19 @@ fn answer(answered: u64, r_index: u64) -> Vec<u8> {
         );
         SignedSignOut::from_bytes(&bytes).unwrap()
     });
+    let Received {
+        answered,
+        r_index,
+        lapsing,
+    } = received;
+    let signer = if lapsing {
+        "hub-directory-new"
+    } else {
+        "hub-directory"
+    };
     let mut signed = SIGNED.get_or_init(Default::default).lock().unwrap();
     signed
-        .entry((answered, r_index))
+        .entry((answered, r_index, lapsing))
         .or_insert_with(|| {
             KeyStanding::new(
                 AccountId::from_bytes(ACCOUNT),
@@ -423,7 +497,7 @@ fn answer(answered: u64, r_index: u64) -> Vec<u8> {
                 Some((t(R + 10 * r_index), Revocation::SignOut(sign_out.clone()))),
             )
             .unwrap()
-            .sign(cached("hub-directory"))
+            .sign(cached(signer))
             .unwrap()
             .as_bytes()
             .to_vec()
@@ -435,26 +509,38 @@ fn event() -> impl Strategy<Value = Event> {
     let wait = prop::sample::select(vec![0, STEP, STEP, 7 * STEP, 7 * STEP, 7 * STEP]);
     let step_r = prop::sample::select(vec![1i64, 1, 1, 1, 0, -1, -3]);
     let lag = prop::sample::select(vec![0u64, 300]);
+    let lapsing = || prop_oneof![2 => Just(false), 1 => Just(true)];
     let restart = prop_oneof![5 => Just(None), 1 => any::<bool>().prop_map(Some)];
-    let single = (wait, step_r, lag, any::<bool>(), restart).prop_map(
-        |(wait, step_r, lag, with_post, restart)| Event::Single {
+    let single = (wait, step_r, lag, lapsing(), any::<bool>(), restart).prop_map(
+        |(wait, step_r, lag, lapsing, with_post, restart)| Event::Single {
             wait,
             step_r,
             lag,
+            lapsing,
             with_post,
             restart,
         },
     );
     let chain =
-        (5u64..7, any::<bool>()).prop_map(|(len, with_post)| Event::Chain { len, with_post });
-    prop_oneof![3 => single, 2 => chain]
+        (5u64..7, lapsing(), any::<bool>()).prop_map(|(len, lapsing, with_post)| Event::Chain {
+            len,
+            lapsing,
+            with_post,
+        });
+    prop_oneof![6 => single, 4 => chain, 1 => Just(Event::Renew)]
 }
 
-/// Section 11.3 for an answer of [`answer`] at `now`, by its times alone:
-/// the signer and the embedded envelopes pass at every time the property
-/// reaches. Checked against the real verification at each arrival.
-fn passes(answered: u64, now: u64) -> bool {
-    answered <= now + 300 && now < answered + FRESH
+/// Section 11.3 for an answer of [`answer`] at `now`, by its times and
+/// its signer's certificates alone: the embedded envelopes pass at every
+/// time the property reaches. Checked against the real verification at
+/// each arrival.
+fn passes(received: &Received, now: u64, renewed: bool) -> bool {
+    fresh(received, now) && (!received.lapsing || renewed || now < LAPSE + 300)
+}
+
+/// The time checks of section 11.3 alone.
+fn fresh(received: &Received, now: u64) -> bool {
+    received.answered <= now + 300 && now < received.answered + FRESH
 }
 
 fn restart(state: &DirectoryState, now: u64, reverse: bool) -> DirectoryState {
@@ -474,13 +560,14 @@ fn restart(state: &DirectoryState, now: u64, reverse: bool) -> DirectoryState {
 /// the earliest R among the authenticated answers that pass section 11.3.
 fn check(
     state: &mut DirectoryState,
-    authenticated: &[(u64, u64)],
+    authenticated: &[Received],
     now: u64,
+    renewed: bool,
 ) -> Result<(), TestCaseError> {
     let earliest = authenticated
         .iter()
-        .filter(|(answered, _)| passes(*answered, now))
-        .map(|(_, r)| R + 10 * r)
+        .filter(|a| passes(a, now, renewed))
+        .map(|a| R + 10 * a.r_index)
         .min();
     let device = KeyId::from_bytes(dkey_id("device"));
     let resolved = state.resolve([], t(now)).unwrap().device_key(&device);
@@ -505,61 +592,70 @@ proptest! {
     /// For any sequence of authenticated answers and any now, the R that
     /// resolution uses is never later than the earliest R among the
     /// answers received so far that pass section 11.3 at that now, and the
-    /// key is left out where the state cannot know it. The events favour
-    /// chains of answers whose answered at and R both increase, which the
-    /// cap of four candidates cannot all keep.
+    /// key is left out where the state cannot know it. An authenticated
+    /// answer is one that passed section 11.3 when it arrived, or failed
+    /// only because its signer's certificate had lapsed.
+    ///
+    /// The events favour chains of answers whose answered at and R both
+    /// increase, which the cap of four candidates cannot all keep, and
+    /// answers whose signer's certificate lapses before the verifier
+    /// learns its renewal.
     #[test]
     fn resolution_never_uses_a_later_r_than_a_passing_answer(
         start_r in 0u64..3,
         events in prop::collection::vec(event(), 1..5),
     ) {
-        let mut state = DirectoryState::new(keyring().clone(), pins());
+        let mut state = DirectoryState::new(lapsing_keyring().clone(), pins());
         // Late enough that every answer is answered after its R.
         let mut now = NOW + STEP;
         let mut r_index = start_r;
-        // Answered at and R index of each answer the state authenticated
-        // when it received it.
-        let mut authenticated: Vec<(u64, u64)> = Vec::new();
+        let mut renewed = false;
+        let mut authenticated: Vec<Received> = Vec::new();
         for event in events {
-            // The answers of the event: wait, answered at, R index, with a
-            // post; then the restart after them.
+            // The answers of the event: wait, answered at, R index, signer
+            // and whether with a post; then the restart after them.
             let (answers, restart_after) = match event {
-                Event::Single { wait, step_r, lag, with_post, restart } => {
+                Event::Single { wait, step_r, lag, lapsing, with_post, restart } => {
                     r_index = r_index.saturating_add_signed(step_r).min(20);
-                    (vec![(wait, lag, r_index, with_post)], restart)
+                    (vec![(wait, lag, r_index, lapsing, with_post)], restart)
                 }
-                Event::Chain { len, with_post } => {
+                Event::Chain { len, lapsing, with_post } => {
                     let answers = (0..len)
                         .map(|_| {
                             r_index = (r_index + 1).min(20);
-                            (STEP, 0, r_index, with_post)
+                            (STEP, 0, r_index, lapsing, with_post)
                         })
                         .collect();
                     (answers, None)
                 }
+                Event::Renew => {
+                    state.keyring_mut().add(renewal(), t(now)).unwrap();
+                    renewed = true;
+                    (Vec::new(), None)
+                }
             };
-            for (wait, lag, r_index, with_post) in answers {
+            for (wait, lag, r_index, lapsing, with_post) in answers {
                 now += wait;
-                let answered = now - lag;
-                let bytes = answer(answered, r_index);
+                let received = Received { answered: now - lag, r_index, lapsing };
+                let bytes = answer(received);
                 let verified = SignedKeyStanding::from_bytes(&bytes)
                     .and_then(|s| s.verify(state.keyring(), &pins(), t(now)))
                     .is_ok();
-                prop_assert_eq!(verified, passes(answered, now));
-                if verified {
-                    authenticated.push((answered, r_index));
+                prop_assert_eq!(verified, passes(&received, now, renewed));
+                if fresh(&received, now) {
+                    authenticated.push(received);
                 }
                 if with_post {
                     state.resolve([bytes.as_slice()], t(now)).unwrap();
                 } else {
                     let _ = state.verify_standing(&bytes, t(now));
                 }
-                check(&mut state, &authenticated, now)?;
+                check(&mut state, &authenticated, now, renewed)?;
             }
             if let Some(reverse) = restart_after {
                 state = restart(&state, now, reverse);
-                check(&mut state, &authenticated, now)?;
             }
+            check(&mut state, &authenticated, now, renewed)?;
         }
     }
 }

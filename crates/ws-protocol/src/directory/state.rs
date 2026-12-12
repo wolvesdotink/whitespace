@@ -17,8 +17,17 @@
 //!
 //! An answer the state authenticated is one it took, from a post's answers,
 //! from [`DirectoryState::verify_standing`] or from stored evidence, that
-//! passed section 11.3 when it took it. An answer that failed then is not
-//! covered: the state never kept it.
+//! passed section 11.3 when it took it, or failed only because the
+//! validity of its signer's certificates had ended. An answer that failed
+//! for another reason is not covered: the state never kept it. That
+//! includes an answer whose signer the keyring did not hold yet, which
+//! the state cannot authenticate.
+//!
+//! A kept candidate is in one of three states at `now`. It counts if it
+//! passes section 11.3 at `now`. It is pending if it fails only because
+//! the validity of its signer's certificates has ended: it counts again
+//! if the verifier learns a renewal while it is fresh. It is gone if it
+//! fails for any other reason. Only a candidate that counts gives an R.
 //!
 //! The invariant holds because at every `now` each authenticated answer A
 //! is in one of four places:
@@ -30,12 +39,13 @@
 //! 3. accounted for by the bound: the bound's minimum is no later than
 //!    A's R and its deadline no earlier than A's freshness deadline;
 //! 4. gone for good: A fails section 11.3 at `now` and at every later
-//!    time.
+//!    time, whatever certificates the keyring learns.
 //!
 //! Resolution takes the earliest R among the candidates and incoming
 //! answers that pass section 11.3 at `now`, so it is no later than the R
-//! of an A in place 1, and of an A in place 2 that passes, because B then
-//! passes too. While the bound is in force it leaves the key out unless
+//! of an A in place 1 that passes, and of an A in place 2 that passes,
+//! because B then passes too. A pending candidate does not pass, so it
+//! needs nothing while it is pending. While the bound is in force it leaves the key out unless
 //! that R is at or before the bound's minimum, which covers place 3. After
 //! the bound's deadline, every answer in place 3 has expired. Place 4
 //! needs nothing.
@@ -44,21 +54,29 @@
 //! the places:
 //!
 //! - Learning an answer, from a post's answers or from `verify_standing`:
-//!   an answer that passes section 11.3 is added. It goes to place 1, or
+//!   an answer that counts or is pending is added. It goes to place 1, or
 //!   to place 2 if a kept candidate covers it. A kept candidate it covers
-//!   moves to place 2 behind it.
+//!   moves to place 2 behind it. Covering holds for pending answers too:
+//!   the two answers share a signer, so they share its certificates.
 //! - Restoring evidence: the stored bound is merged into the record
 //!   before anything else, so the answers in place 3 stay there across a
-//!   restart. A stored answer that passes section 11.3 at `now` is then
-//!   learned as above. A stored answer that fails was in place 4 already,
-//!   or it would pass.
-//! - Pruning at use: only an answer in place 4 is removed. Failing is for
-//!   good: the floor never goes back and an answer stops passing when the
-//!   floor reaches its freshness deadline; a key the keyring holds as
-//!   retired or revoked stays so; the pins never change; and device
-//!   certificates and revocations have no end. If a covering B goes, the
-//!   answers it covers go with it: they have the same signer and no later
-//!   freshness deadline.
+//!   restart. A stored answer that counts or is pending at `now` is then
+//!   learned as above. A stored answer that is gone was in place 4
+//!   already.
+//! - Pruning at use: only a gone candidate is removed, which is place 4.
+//!   Gone is for good: the floor never goes back and an answer stops
+//!   passing when the floor reaches its freshness deadline; a key the
+//!   keyring holds as retired or revoked stays so; the pins never change;
+//!   device certificates and revocations have no end; and a key's role
+//!   and earliest issued at only change in a way that lets more answers
+//!   pass. If a covering B goes, the answers it covers go with it: they
+//!   have the same signer and no later freshness deadline.
+//! - The certificate gap: a candidate whose signer's certificates end
+//!   while it is fresh becomes pending and stays in place 1. It counts
+//!   again, still in place 1, once the keyring learns a renewal. Pending
+//!   candidates take part in covering and in the cap like any other, so
+//!   one the cap drops is in place 3 even if a renewal later makes it
+//!   pass.
 //! - The cap: above [`MAX_REVOCATION_CANDIDATES`], after pruning, the
 //!   candidate with the latest R goes to place 3, and the bound takes its
 //!   R and its freshness deadline. The answers it covered go with it: their
@@ -145,7 +163,8 @@ struct Revoked {
     /// Its hub signature and age do not matter for the fact.
     proof: SignedKeyStanding,
     /// Answers with a revocation that passed section 11.3 when the state
-    /// took them: the candidates for R. At most
+    /// took them, or failed only because the validity of their signer's
+    /// certificates had ended: the candidates for R. At most
     /// [`MAX_REVOCATION_CANDIDATES`].
     candidates: Vec<VerifiedKeyStanding>,
     /// The bound for the candidates the cap dropped, while one of them
@@ -179,6 +198,37 @@ fn r_of(s: &VerifiedKeyStanding) -> UnixTime {
     }
 }
 
+/// Whether a candidate counts at a time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Standing {
+    /// It passes section 11.3.
+    Counts,
+    /// It fails section 11.3 only because the validity of its signer's
+    /// certificates has ended. A renewal makes it count again while it is
+    /// fresh.
+    Pending,
+    /// It fails section 11.3 for good.
+    Gone,
+}
+
+/// Whether `answer` counts at `now`, by section 11.3 against `keyring`
+/// and `pins`. Every call verifies the answer again, signatures included,
+/// so a pending answer never counts without passing section 11.3.
+fn standing_of(
+    answer: &SignedKeyStanding,
+    keyring: &HubKeyring,
+    pins: &RootKeyPins,
+    now: UnixTime,
+) -> (Standing, Option<VerifiedKeyStanding>) {
+    if let Ok(verified) = answer.verify(keyring, pins, now) {
+        return (Standing::Counts, Some(verified));
+    }
+    match answer.verify_through_gap(keyring, pins, now) {
+        Ok(verified) => (Standing::Pending, Some(verified)),
+        Err(_) => (Standing::Gone, None),
+    }
+}
+
 impl Revoked {
     fn new(proof: SignedKeyStanding) -> Self {
         Self {
@@ -188,21 +238,27 @@ impl Revoked {
         }
     }
 
-    /// Drops what can never count again at `now` or later: candidates
-    /// that fail section 11.3 at `now`, and the bound once its deadline
-    /// has passed. Returns the candidates that count at `now`.
+    /// Drops what can never count again at `now` or later: gone
+    /// candidates, and the bound once its deadline has passed. Keeps
+    /// pending candidates. Returns the candidates that count at `now`.
     fn prune(
         &mut self,
         keyring: &HubKeyring,
         pins: &RootKeyPins,
         now: UnixTime,
     ) -> Vec<VerifiedKeyStanding> {
-        self.candidates
-            .retain(|c| c.signed().verify(keyring, pins, now).is_ok());
+        let mut counting = Vec::new();
+        self.candidates.retain(|c| {
+            let (standing, _) = standing_of(c.signed(), keyring, pins, now);
+            if standing == Standing::Counts {
+                counting.push(c.clone());
+            }
+            standing != Standing::Gone
+        });
         if self.dropped.is_some_and(|d| now >= d.until) {
             self.dropped = None;
         }
-        self.candidates.clone()
+        counting
     }
 
     /// Merges a bound for dropped candidates into the record.
@@ -213,8 +269,8 @@ impl Revoked {
         });
     }
 
-    /// Adds an answer with a revocation that passed section 11.3 at `now`
-    /// as a candidate for R. See the module documentation for why each
+    /// Adds an answer with a revocation that counts or is pending at
+    /// `now` as a candidate for R. See the module documentation for why each
     /// step keeps the invariant.
     ///
     /// Of two candidates from the same directory key, one whose R is no
@@ -386,6 +442,11 @@ impl DirectoryState {
     /// Verifies a key standing answer by section 11.3 at `now`, and keeps
     /// it as revocation evidence if it carries a revocation.
     ///
+    /// An answer with a revocation that fails only because the validity
+    /// of its signer's certificates has ended is kept too, as a pending
+    /// candidate for R, although this method returns the error: it counts
+    /// once the keyring learns a renewal, if it is still fresh then.
+    ///
     /// # Errors
     ///
     /// [`Error::ClockWentBack`] if `now` is earlier than the clock floor,
@@ -397,13 +458,22 @@ impl DirectoryState {
         now: UnixTime,
     ) -> Result<VerifiedKeyStanding, Error> {
         self.advance(now)?;
-        let verified =
-            SignedKeyStanding::from_bytes(bytes)?.verify(&self.keyring, &self.pins, now)?;
-        self.learn(&verified, now);
-        Ok(verified)
+        let answer = SignedKeyStanding::from_bytes(bytes)?;
+        let verified = answer.verify(&self.keyring, &self.pins, now);
+        match &verified {
+            Ok(v) => self.learn(v, now),
+            Err(_) => {
+                if let (Standing::Pending, Some(v)) =
+                    standing_of(&answer, &self.keyring, &self.pins, now)
+                {
+                    self.learn(&v, now);
+                }
+            }
+        }
+        verified
     }
 
-    /// Keeps an answer that passed section 11.3 at `now` as evidence and
+    /// Keeps an answer that counts or is pending at `now` as evidence and
     /// as a candidate for R, if it carries a revocation.
     fn learn(&mut self, standing: &VerifiedKeyStanding, now: UnixTime) {
         if standing.status() == KeyStatus::Active {
@@ -456,8 +526,11 @@ impl DirectoryState {
     /// by the device key, which are checked against the pinned root key
     /// at `now`. It holds for the answer's account and the certificate's
     /// device key only. The answer becomes a candidate for R only if it
-    /// passes section 11.3 at `now`, so an answer with a bad hub signature
-    /// or a stale one proves the revocation but never moves R. The bound
+    /// passes section 11.3 at `now`, or fails only because the validity of
+    /// its signer's certificates has ended, so an answer with a bad hub
+    /// signature or a stale one proves the revocation but never moves R.
+    /// A candidate of the second kind is pending: it counts only once it
+    /// passes section 11.3, after the keyring learns a renewal. The bound
     /// of a bound record is merged into what the state keeps for the key
     /// before the answer is taken, so an R that a dropped candidate
     /// accounted for before the restart stays accounted for. Restore the
@@ -480,7 +553,7 @@ impl DirectoryState {
         }
         let (certificate, _) = check_embedded(&standing, &self.pins, now)?;
         let key = (standing.account(), certificate.contents().device_key_id());
-        let candidate = answer.verify(&self.keyring, &self.pins, now).ok();
+        let (_, candidate) = standing_of(&answer, &self.keyring, &self.pins, now);
         let revoked = self
             .revocations
             .entry(key)
@@ -504,7 +577,9 @@ impl DirectoryState {
     /// Every answer is verified here at `now`, and one that fails is left
     /// out. An answer that carries a revocation is kept as evidence. The
     /// candidates for R that the state keeps count as answers while they
-    /// pass section 11.3 at `now`, and are dropped once they do not. A
+    /// pass section 11.3 at `now`. One whose signer's certificates have
+    /// ended while it is fresh is kept and counts again after a renewal;
+    /// any other that fails is dropped. A
     /// device key that the counting answers attribute to more than one
     /// account is left out, and so is one whose key id is a hub working
     /// key of the keyring. A device key whose revocation the state knows
