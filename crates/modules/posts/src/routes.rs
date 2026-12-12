@@ -379,10 +379,10 @@ fn post_views(served: &Served) -> Vec<PostView> {
         .collect()
 }
 
-/// How often a read is read again because the directory's answers
-/// withheld a post the read's own snapshot served, before it answers 503.
-/// Each time takes a revocation recorded in the moment between the two, in
-/// the second of a served post's receipt time.
+/// A read makes at most three attempts to assemble a page whose posts and
+/// lookahead agree with the directory's standings. The lookahead needs a
+/// device standing for eligibility and contributes no media certificate to
+/// the response.
 const READ_ATTEMPTS: usize = 3;
 
 /// Whether the directory's `standings` let the hub serve the post
@@ -593,9 +593,11 @@ fn media_key(state: &AppState) -> Result<&HubMediaKey, Failure> {
         ),
         (
             status = 503,
-            description = "`hub_key_unusable`: the certificates of the hub media key do not let \
-                           it sign at the publication time, so the hub signs no record and \
-                           stores nothing. Or the database did not answer.",
+            description = "`hub_key_unusable`: the hub media key cannot sign at the \
+                           publication time. The hub stores the clock reading and creates no \
+                           publication. It also answers `hub_key_unusable` without storing \
+                           anything when another process activated a different hub key \
+                           configuration. A database failure can also return 503.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -683,14 +685,25 @@ async fn put_post(
             content_type = "application/problem+json",
         ),
         (
-            status = 503,
-            description = "`hub_key_unusable`: a hub key the answer needs has no certificate \
-                           that lets it sign now, or none that lets a verifier use a media key \
-                           of a record. `busy`, with `Retry-After`: the directory signed part \
-                           of the answers, or the posts changed under each of 3 reads; ask \
-                           again. Or the database did not answer.",
+            status = 500,
+            description = "Internal error. The hub also answers 500 when a recorded device \
+                           certificate, revocation or sign-out of a signing key does not verify \
+                           at the time the hub recorded it: it signs no key standing for that \
+                           key and logs the evidence failure.",
             body = Problem,
             content_type = "application/problem+json",
+        ),
+        (
+            status = 503,
+            description = "`hub_key_unusable`: the directory cannot serve with its current \
+                           configuration or key, or a publication record needs a media key that \
+                           the hub cannot supply for verification. `busy`: the directory reached \
+                           its work limit or post eligibility changed during all three read \
+                           attempts. Retry after the number of seconds in `Retry-After`. A \
+                           database failure can also return 503.",
+            body = Problem,
+            content_type = "application/problem+json",
+            headers(("Retry-After" = u32, description = "Seconds to wait before asking again. Sent with `busy` only.")),
         ),
     ),
 )]
@@ -837,14 +850,25 @@ async fn delete_post(
             content_type = "application/problem+json",
         ),
         (
-            status = 503,
-            description = "`hub_key_unusable`: a hub key the answer needs has no certificate \
-                           that lets it sign now, or none that lets a verifier use a media key \
-                           of a record. `busy`, with `Retry-After`: the directory signed part \
-                           of the answers, or the posts changed under each of 3 reads; ask \
-                           again. Or the database did not answer.",
+            status = 500,
+            description = "Internal error. The hub also answers 500 when a recorded device \
+                           certificate, revocation or sign-out of a signing key does not verify \
+                           at the time the hub recorded it: it signs no key standing for that \
+                           key and logs the evidence failure.",
             body = Problem,
             content_type = "application/problem+json",
+        ),
+        (
+            status = 503,
+            description = "`hub_key_unusable`: the directory cannot serve with its current \
+                           configuration or key, or a publication record needs a media key that \
+                           the hub cannot supply for verification. `busy`: the directory reached \
+                           its work limit or post eligibility changed during all three read \
+                           attempts. Retry after the number of seconds in `Retry-After`. A \
+                           database failure can also return 503.",
+            body = Problem,
+            content_type = "application/problem+json",
+            headers(("Retry-After" = u32, description = "Seconds to wait before asking again. Sent with `busy` only.")),
         ),
     ),
 )]
@@ -942,14 +966,25 @@ async fn list_account_posts(
             content_type = "application/problem+json",
         ),
         (
-            status = 503,
-            description = "`hub_key_unusable`: a hub key the answer needs has no certificate \
-                           that lets it sign now, or none that lets a verifier use a media key \
-                           of a record. `busy`, with `Retry-After`: the directory signed part \
-                           of the answers, or the posts changed under each of 3 reads; ask \
-                           again. Or the database did not answer.",
+            status = 500,
+            description = "Internal error. The hub also answers 500 when a recorded device \
+                           certificate, revocation or sign-out of a signing key does not verify \
+                           at the time the hub recorded it: it signs no key standing for that \
+                           key and logs the evidence failure.",
             body = Problem,
             content_type = "application/problem+json",
+        ),
+        (
+            status = 503,
+            description = "`hub_key_unusable`: the directory cannot serve with its current \
+                           configuration or key, or a publication record needs a media key that \
+                           the hub cannot supply for verification. `busy`: the directory reached \
+                           its work limit or post eligibility changed during all three read \
+                           attempts. Retry after the number of seconds in `Retry-After`. A \
+                           database failure can also return 503.",
+            body = Problem,
+            content_type = "application/problem+json",
+            headers(("Retry-After" = u32, description = "Seconds to wait before asking again. Sent with `busy` only.")),
         ),
     ),
 )]

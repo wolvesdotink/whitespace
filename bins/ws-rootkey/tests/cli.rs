@@ -153,9 +153,8 @@ fn generate_writes_a_root_key_pair() {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let mode = |path: &std::path::Path| {
-            std::fs::metadata(path).unwrap().permissions().mode() & 0o777
-        };
+        let mode =
+            |path: &std::path::Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode(&out_dir), 0o700);
         assert_eq!(mode(&secret), 0o600);
     }

@@ -208,16 +208,15 @@ pub(crate) enum Failure {
     },
     /// The database failed.
     Database(sqlx::Error),
-    /// A hub key the answer needs may not sign now: its certificate ran
-    /// out, or was retired or revoked. The text names the key and the
-    /// reason, for the log. The client gets 503 with the code
+    /// A hub key cannot sign or be supplied for verification, or this
+    /// process's hub key configuration is not the active one. The text
+    /// names the reason, for the log. The client gets 503 with the code
     /// [`HUB_KEY_UNUSABLE`], which is not a [`Code`]: those are refusals of
     /// the request, and this is the hub's own fault.
     HubKeyUnusable(String),
-    /// The answer could not be put together now: the key directory stored
-    /// part of its work, or revocations kept changing what the hub may
-    /// serve while the answer was read. The client gets 503 with
-    /// `Retry-After`.
+    /// The directory reached its work limit, or post eligibility changed
+    /// during all three read attempts. The client gets 503 with
+    /// `Retry-After: 1`.
     Busy,
     /// The module's own records, or another module's, are inconsistent, or
     /// the app is wired wrong.
@@ -310,16 +309,18 @@ impl IntoResponse for Failure {
                     .into_response()
             }
             Self::HubKeyUnusable(why) => {
-                error!(why, "posts: a hub key may not sign");
+                error!(why, "posts: a hub key is unusable");
                 Problem::new(StatusCode::SERVICE_UNAVAILABLE)
                     .with_code(HUB_KEY_UNUSABLE)
-                    .with_detail("A hub key this answer needs has no usable certificate.")
+                    .with_detail("The hub cannot use a hub key this answer needs with its current configuration.")
                     .into_response()
             }
             Self::Busy => {
                 let mut response = Problem::new(StatusCode::SERVICE_UNAVAILABLE)
                     .with_code(ws_core::BUSY)
-                    .with_detail("The hub could not put this answer together now. Ask again.")
+                    .with_detail(
+                        "The hub could not finish this answer within its work limit. Ask again.",
+                    )
                     .into_response();
                 response.headers_mut().insert(
                     axum::http::header::RETRY_AFTER,
