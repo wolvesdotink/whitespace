@@ -34,8 +34,9 @@
 //! reservation rows, then device key rows, then the clock row, which
 //! [`hub_clock`] locks when it moves the clock forward. Another module that
 //! reads a key's standing through [`lock_key_standing`] and then the hub
-//! clock, in its own transaction, takes the same two in the same order. So no two
-//! transactions of this module wait for each other in a cycle.
+//! clock, in its own transaction, takes the same two in the same order, and
+//! so does one that reads a key's envelopes through [`lock_recorded_device`].
+//! So no two transactions of this module wait for each other in a cycle.
 //!
 //! [`peek_hub_clock`] reads the clock without the row lock, for a caller
 //! that must take a time before it waits for a lock of its own and must
@@ -701,6 +702,91 @@ pub(crate) async fn key_standings(
             ))
         })
         .collect()
+}
+
+/// What the hub records for one device key, with the envelopes: the
+/// account, the certificate as received, when the hub recorded it, and
+/// the revocation or sign-out as received with R, if one is recorded.
+pub(crate) struct RecordedDevice {
+    pub(crate) account: AccountId,
+    pub(crate) certificate: Vec<u8>,
+    pub(crate) certified_at: UnixTime,
+    pub(crate) revocation: Option<(Vec<u8>, UnixTime)>,
+}
+
+/// The records of `key_id` with their envelopes, locked against the
+/// recording of a revocation as [`lock_key_standing`] locks them: `FOR
+/// SHARE` on the key's row in the first statement, which reads only that
+/// row, and the revocation in a second statement, after the lock is held.
+pub(crate) async fn lock_recorded_device(
+    conn: &mut PgConnection,
+    key_id: &KeyId,
+) -> Result<Option<RecordedDevice>, Failure> {
+    let row: Option<(Vec<u8>, Vec<u8>, i64)> = sqlx::query_as(
+        "SELECT account, certificate, recorded_at FROM identity.device_keys
+         WHERE key_id = $1 FOR SHARE",
+    )
+    .bind(&key_id.as_bytes()[..])
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some((account, certificate, recorded_at)) = row else {
+        return Ok(None);
+    };
+    let revocation: Option<(Vec<u8>, i64)> =
+        sqlx::query_as("SELECT envelope, recorded_at FROM identity.revocations WHERE key_id = $1")
+            .bind(&key_id.as_bytes()[..])
+            .fetch_optional(&mut *conn)
+            .await?;
+    Ok(Some(RecordedDevice {
+        account: account_id(&account)?,
+        certificate,
+        certified_at: UnixTime::from_secs(from_db(recorded_at)?),
+        revocation: revocation
+            .map(|(envelope, at)| Ok::<_, Failure>((envelope, UnixTime::from_secs(from_db(at)?))))
+            .transpose()?,
+    }))
+}
+
+/// The key ids of every device key of `account`, revoked ones included,
+/// in ascending order, or `None` if the account does not exist. Accounts
+/// are never deleted, so the two statements agree on whether it exists.
+pub(crate) async fn account_device_keys(
+    conn: &mut PgConnection,
+    account: &AccountId,
+) -> Result<Option<Vec<KeyId>>, Failure> {
+    let exists: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM identity.accounts WHERE account = $1)")
+            .bind(&account.as_bytes()[..])
+            .fetch_one(&mut *conn)
+            .await?;
+    if !exists {
+        return Ok(None);
+    }
+    let ids: Vec<Vec<u8>> = sqlx::query_scalar(
+        "SELECT key_id FROM identity.device_keys WHERE account = $1 ORDER BY key_id",
+    )
+    .bind(&account.as_bytes()[..])
+    .fetch_all(&mut *conn)
+    .await?;
+    ids.iter()
+        .map(|id| key_id(id))
+        .collect::<Result<_, _>>()
+        .map(Some)
+}
+
+/// The root key of `account` and when the hub recorded it, if the
+/// account exists.
+pub(crate) async fn recorded_root_key(
+    conn: &mut PgConnection,
+    account: &AccountId,
+) -> Result<Option<(Vec<u8>, UnixTime)>, Failure> {
+    let row: Option<(Vec<u8>, i64)> =
+        sqlx::query_as("SELECT root_key, recorded_at FROM identity.accounts WHERE account = $1")
+            .bind(&account.as_bytes()[..])
+            .fetch_optional(&mut *conn)
+            .await?;
+    row.map(|(root_key, at)| Ok((root_key, UnixTime::from_secs(from_db(at)?))))
+        .transpose()
 }
 
 fn account_id(bytes: &[u8]) -> Result<AccountId, Failure> {

@@ -3,7 +3,7 @@
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use tracing::error;
-use ws_core::{LookupError, Problem};
+use ws_core::{HUB_KEY_UNUSABLE, LookupError, Problem};
 use ws_protocol::post::{PostError, PublishCode, PublishError};
 
 /// A machine-readable error code, the `code` member of a problem.
@@ -208,6 +208,12 @@ pub(crate) enum Failure {
     },
     /// The database failed.
     Database(sqlx::Error),
+    /// A hub key the answer needs may not sign now: its certificate ran
+    /// out, or was retired or revoked. The text names the key and the
+    /// reason, for the log. The client gets 503 with the code
+    /// [`HUB_KEY_UNUSABLE`], which is not a [`Code`]: those are refusals of
+    /// the request, and this is the hub's own fault.
+    HubKeyUnusable(String),
     /// The module's own records, or another module's, are inconsistent, or
     /// the app is wired wrong.
     Internal(&'static str),
@@ -269,6 +275,7 @@ impl From<LookupError> for Failure {
     fn from(error: LookupError) -> Self {
         match error {
             LookupError::Database(err) => Self::Database(err),
+            LookupError::HubKeyUnusable(why) => Self::HubKeyUnusable(why),
             LookupError::Internal(what) => Self::Internal(what),
         }
     }
@@ -294,6 +301,13 @@ impl IntoResponse for Failure {
                 error!(error = %err, "posts: database error");
                 Problem::new(StatusCode::SERVICE_UNAVAILABLE)
                     .with_detail("The database did not answer.")
+                    .into_response()
+            }
+            Self::HubKeyUnusable(why) => {
+                error!(why, "posts: a hub key may not sign");
+                Problem::new(StatusCode::SERVICE_UNAVAILABLE)
+                    .with_code(HUB_KEY_UNUSABLE)
+                    .with_detail("A hub key this answer needs has no usable certificate.")
                     .into_response()
             }
             Self::Internal(what) => {

@@ -10,7 +10,13 @@
 //!
 //! - [`KeyDirectory`]: what the identity module records about device keys,
 //!   and the hub clock.
+//! - [`KeyRecords`]: the envelopes behind those records, from the identity
+//!   module: device certificates, revocations and root keys, exactly as
+//!   received.
 //! - [`FollowGraph`]: whom an account follows, from the social module.
+//! - [`HubDirectory`]: the signed answers of the key directory
+//!   (`docs/protocol/directory.md`), from the directory module. Unlike the
+//!   others it runs its own transactions, see its docs.
 
 use std::any::Any;
 use std::future::Future;
@@ -18,6 +24,8 @@ use std::pin::Pin;
 
 use sqlx::PgConnection;
 use ws_protocol::{AccountId, KeyId, UnixTime};
+
+use crate::AppState;
 
 /// Why a call into another module's records failed.
 #[derive(Debug, thiserror::Error)]
@@ -28,10 +36,19 @@ pub enum LookupError {
     /// The other module's records are inconsistent.
     #[error("{0}")]
     Internal(&'static str),
+    /// The hub holds no working key it may sign with now, for example
+    /// because the certificate of its directory key ran out. The operator
+    /// has to install a new certificate. The detail says which key and why.
+    /// A route answers it with 503 and the code [`HUB_KEY_UNUSABLE`].
+    #[error("hub key unusable: {0}")]
+    HubKeyUnusable(String),
 }
 
-/// A future returned by the methods of [`KeyDirectory`] and
-/// [`FollowGraph`].
+/// The problem code of a 503 answer for [`LookupError::HubKeyUnusable`],
+/// the same in every module.
+pub const HUB_KEY_UNUSABLE: &str = "hub_key_unusable";
+
+/// A future returned by the methods of the traits of this module.
 pub type LookupFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, LookupError>> + Send + 'a>>;
 
 /// What the hub recorded about one device key: the account it acts for,
@@ -130,4 +147,125 @@ pub trait FollowGraph: Any + Send + Sync + 'static {
         conn: &'a mut PgConnection,
         account: &'a AccountId,
     ) -> LookupFuture<'a, Vec<AccountId>>;
+}
+
+/// A revocation or sign-out the hub recorded for a device key, exactly as
+/// received, and R, when the hub recorded it (section 9.4 of
+/// `docs/protocol/identity.md`). The first one recorded for a key stays.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordedRevocation {
+    /// The device revocation (structure type 17) or sign-out (structure
+    /// type 18) envelope, as received.
+    pub envelope: Vec<u8>,
+    /// R, by the hub clock.
+    pub revoked_at: UnixTime,
+}
+
+/// What the hub recorded for one device key: the account, the device
+/// certificate exactly as received, when the hub recorded it, and the
+/// first revocation it recorded, if any.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordedDevice {
+    /// The account the certificate certifies the key for.
+    pub account: AccountId,
+    /// The device certificate envelope (structure type 16), as received.
+    pub certificate: Vec<u8>,
+    /// When the hub recorded the certificate, by the hub clock.
+    pub certified_at: UnixTime,
+    /// The first revocation or sign-out the hub recorded for the key.
+    pub revocation: Option<RecordedRevocation>,
+}
+
+/// The root key the hub recorded for an account.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordedRootKey {
+    /// The encoded ML-DSA-87 verifying key, in the encoding of `ws-crypto`.
+    pub root_key: Vec<u8>,
+    /// When the hub recorded it, by the hub clock.
+    pub recorded_at: UnixTime,
+}
+
+/// The envelopes behind the identity module's records, for the module
+/// that signs directory answers about them.
+///
+/// The identity module implements it. Every method runs on the caller's
+/// connection, inside the caller's transaction. The hub clock that dates
+/// these records is [`KeyDirectory::hub_clock`].
+pub trait KeyRecords: Any + Send + Sync + 'static {
+    /// What the hub recorded for the device key `key_id`, or `None` if it
+    /// has no record of it.
+    ///
+    /// Locks the key as [`KeyDirectory::lock_device_key`] does: against
+    /// the recording of a revocation or sign-out until the caller's
+    /// transaction ends, waiting for one in progress, and without waiting
+    /// for other shared locks. Run it in a transaction at `READ
+    /// COMMITTED`, before the caller reads the hub clock, so that a
+    /// revocation recorded after the caller commits gets an R at or after
+    /// every time the caller read from the clock.
+    fn lock_recorded_device<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        key_id: &'a KeyId,
+    ) -> LookupFuture<'a, Option<RecordedDevice>>;
+
+    /// The key ids of every device key the hub recorded for `account`,
+    /// revoked ones included, in ascending order of key id, or `None` if
+    /// the account does not exist. Locks nothing.
+    fn account_device_keys<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        account: &'a AccountId,
+    ) -> LookupFuture<'a, Option<Vec<KeyId>>>;
+
+    /// The root key the hub recorded for `account`, or `None` if the
+    /// account does not exist. Locks nothing: version 1 of the identity
+    /// protocol has no operation that changes a recorded root key.
+    fn root_key<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        account: &'a AccountId,
+    ) -> LookupFuture<'a, Option<RecordedRootKey>>;
+}
+
+/// Signed answers of the key directory that a viewer needs next to what
+/// the hub serves.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SignedAnswers {
+    /// Key standing envelopes (structure type 49), one for each asked
+    /// device key the hub has a record of, in ascending order of key id.
+    pub key_standings: Vec<Vec<u8>>,
+    /// Hub key certificate envelopes (structure type 48), every one the hub
+    /// has for each asked hub working key and, when `key_standings` is not
+    /// empty, for the directory key that signed them, each once, in the
+    /// order the hub serves them.
+    pub hub_key_certificates: Vec<Vec<u8>>,
+}
+
+/// The key directory's signed answers, for modules that serve content a
+/// viewer verifies against the directory, as the posts module does
+/// (section 11 of `docs/protocol/posts.md`).
+///
+/// The directory module implements it. Unlike the other traits here, it
+/// runs its own transaction on the pool of `state`, after the caller's
+/// read: it may sign new answers and store them, which a reading
+/// transaction cannot do. So its answers can come from a later moment than
+/// the caller's records. A revocation recorded in between shows in the
+/// answers, which can then make a viewer refuse a post the caller still
+/// served. It never makes a viewer accept a post the hub would withhold.
+pub trait HubDirectory: Any + Send + Sync + 'static {
+    /// The key standing answers of the device keys `device_keys` and the
+    /// certificates of the hub working keys `hub_keys`. Each device key is
+    /// answered once, however often it is named, and a key the hub has no
+    /// record of gets no answer.
+    ///
+    /// # Errors
+    ///
+    /// [`LookupError::HubKeyUnusable`] when the hub may not sign with its
+    /// directory key now and a key needs a new answer.
+    fn answers<'a>(
+        &'a self,
+        state: &'a AppState,
+        device_keys: &'a [KeyId],
+        hub_keys: &'a [KeyId],
+    ) -> LookupFuture<'a, SignedAnswers>;
 }
