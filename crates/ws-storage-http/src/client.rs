@@ -72,7 +72,9 @@ impl HttpDelistSource {
         let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
             .await
             .map_err(|e| transport(&e))?;
-        let driver = tokio::spawn(connection);
+        // The driver ends with this future, whatever ends it: an answer,
+        // an error, or a timeout that drops it at an await point.
+        let _driver = AbortOnDrop(tokio::spawn(connection));
         let request = Request::get(path)
             .header(header::HOST, self.authority.as_str())
             .header(header::ACCEPT, "application/vnd.whitespace.delist-page")
@@ -107,9 +109,7 @@ impl HttpDelistSource {
                 Err(error) => Err(transport(&error)),
             }
         };
-        let result = result.await;
-        driver.abort();
-        result
+        result.await
     }
 }
 
@@ -127,6 +127,16 @@ impl DelistSource for HttpDelistSource {
     }
 }
 
+/// Aborts a task when dropped. A dropped [`tokio::task::JoinHandle`]
+/// detaches its task instead.
+struct AbortOnDrop<T>(tokio::task::JoinHandle<T>);
+
+impl<T> Drop for AbortOnDrop<T> {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 fn hex(bytes: &[u8]) -> String {
     use std::fmt::Write;
     bytes
@@ -140,6 +150,19 @@ fn hex(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn the_driver_guard_aborts_its_task() {
+        let (held, released) = tokio::sync::oneshot::channel::<()>();
+        let guard = AbortOnDrop(tokio::spawn(async move {
+            let _held = held;
+            std::future::pending::<()>().await;
+        }));
+        drop(guard);
+        // The task's sender goes with the aborted task.
+        let ended = tokio::time::timeout(Duration::from_secs(30), released).await;
+        assert!(matches!(ended, Ok(Err(_))), "the task outlived its guard");
+    }
 
     #[test]
     fn bases() {

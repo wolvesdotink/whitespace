@@ -488,3 +488,52 @@ async fn delist_page_vectors(pool: PgPool) {
         close(provider).await;
     }
 }
+
+#[sqlx::test(migrations = false)]
+async fn a_request_that_times_out_closes_its_connection(pool: PgPool) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use ws_storage_http::DelistSource;
+
+    let f = fixture(pool).await;
+    // A hub that reads the request and then withholds the answer's head,
+    // or sends the head and withholds most of the body.
+    for partial in [
+        &b""[..],
+        b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nab",
+    ] {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let source =
+            HttpDelistSource::new(&format!("http://{addr}"), Duration::from_millis(100)).unwrap();
+        let accept = async {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                let mut chunk = [0u8; 1024];
+                let n = socket.read(&mut chunk).await.unwrap();
+                assert!(n > 0, "the request did not arrive");
+                request.extend_from_slice(&chunk[..n]);
+            }
+            socket.write_all(partial).await.unwrap();
+            socket
+        };
+        let (result, mut socket) = tokio::join!(source.fetch(f.provider_id, 0), accept);
+        assert!(
+            matches!(result, Err(FetchError::Transport(_))),
+            "{result:?}"
+        );
+        // The request gave up, so its connection closes: the hub reads the
+        // end of the stream.
+        let closed = tokio::time::timeout(WAIT_LIMIT, async {
+            let mut chunk = [0u8; 64];
+            loop {
+                match socket.read(&mut chunk).await {
+                    Ok(0) | Err(_) => return,
+                    Ok(_) => {}
+                }
+            }
+        })
+        .await;
+        assert!(closed.is_ok(), "the connection outlived its request");
+    }
+}
