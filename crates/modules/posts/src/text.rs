@@ -95,6 +95,16 @@ pub(crate) fn time_to_db(secs: u64) -> Result<i64, Failure> {
     i64::try_from(secs).map_err(|_| Failure::Internal("a time beyond the range of the database"))
 }
 
+/// A sequence number as stored in a `bigint` column.
+pub(crate) fn seq_from_db(seq: i64) -> Result<u64, Failure> {
+    u64::try_from(seq).map_err(|_| Failure::Internal("a negative sequence number in the database"))
+}
+
+/// A sequence number for a `bigint` column.
+pub(crate) fn seq_to_db(seq: u64) -> Result<i64, Failure> {
+    i64::try_from(seq).map_err(|_| Failure::Internal("a sequence number beyond the database"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

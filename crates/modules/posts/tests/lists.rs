@@ -231,11 +231,12 @@ async fn the_feed_holds_followed_accounts_only_newest_first(pool: PgPool) {
         site.feed(me.account, "").await.post_ids(),
         [q2.clone(), s1.clone(), q1.clone()]
     );
-    // A reader who follows nobody has an empty feed that is caught up.
+    // A reader who follows nobody has an empty feed that is caught up. Its
+    // mark is the hub's, not the reader's.
     let empty = site.feed(account(9), "").await;
     assert!(empty.post_ids().is_empty());
     assert_eq!(empty.body["caught_up"], true);
-    assert!(empty.body["mark"].is_null());
+    assert_eq!(empty.body["mark"], reply.body["mark"]);
 }
 
 #[sqlx::test(migrations = false)]
@@ -272,7 +273,7 @@ async fn the_feed_follows_changes_of_the_graph_during_a_walk(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn since_ends_the_new_posts_and_leads_on_to_the_old(pool: PgPool) {
+async fn since_shows_the_new_posts_then_leads_on_to_the_old(pool: PgPool) {
     let site = Site::start(pool).await;
     let quill = site.creator(account(1), 1).await;
     let reader = account(3);
@@ -288,47 +289,165 @@ async fn since_ends_the_new_posts_and_leads_on_to_the_old(pool: PgPool) {
     );
     let mark = seen.text("mark").unwrap_or_else(|| panic!("no mark"));
 
-    // Nothing new yet: caught up at once, and the cursor leads to the
-    // posts at the mark and below.
+    // Nothing new yet: caught up at once, the same mark, and the cursor
+    // starts the walk of the older posts.
     let none = site.feed(reader, &format!("since={mark}")).await;
     assert!(none.post_ids().is_empty());
     assert_eq!(none.body["caught_up"], true);
+    assert_eq!(none.text("mark"), Some(mark.clone()));
     let on = none.text("next_cursor").unwrap_or_default();
+    let older = site.feed(reader, &format!("cursor={on}")).await;
     assert_eq!(
-        site.feed(reader, &format!("cursor={on}")).await.post_ids(),
+        older.post_ids(),
         [old[2].clone(), old[1].clone(), old[0].clone()]
     );
+    assert!(older.body["mark"].is_null());
+    assert_eq!(older.body["caught_up"], true);
+    assert!(older.body["next_cursor"].is_null());
 
-    // Two new posts, read one at a time.
+    // Two new posts, read one at a time, then the older posts.
     let n1 = publish_at(&site, &quill, "New 1.", START + 10).await;
     let n2 = publish_at(&site, &quill, "New 2.", START + 11).await;
     let page = site.feed(reader, &format!("since={mark}&limit=1")).await;
-    assert_eq!(page.post_ids(), [n2]);
+    assert_eq!(page.post_ids(), std::slice::from_ref(&n2));
     assert_eq!(page.body["caught_up"], false);
     let new_mark = page.text("mark").unwrap_or_default();
+    assert_ne!(new_mark, mark);
     let cursor = page.text("next_cursor").unwrap_or_default();
-    let page = site
-        .feed(reader, &format!("since={mark}&limit=1&cursor={cursor}"))
-        .await;
-    assert_eq!(page.post_ids(), [n1]);
+    // A post published during the walk is in neither walk, but in the
+    // next refresh.
+    let n3 = publish_at(&site, &quill, "New 3.", START + 11).await;
+    let page = site.feed(reader, &format!("limit=1&cursor={cursor}")).await;
+    assert_eq!(page.post_ids(), std::slice::from_ref(&n1));
     assert_eq!(page.body["caught_up"], true);
+    assert!(page.body["mark"].is_null());
     let on = page.text("next_cursor").unwrap_or_default();
     let page = site.feed(reader, &format!("cursor={on}&limit=2")).await;
     assert_eq!(page.post_ids(), [old[2].clone(), old[1].clone()]);
-
-    // The newer mark sees nothing new.
-    let page = site.feed(reader, &format!("since={new_mark}")).await;
-    assert!(page.post_ids().is_empty());
+    assert_eq!(page.body["caught_up"], false);
+    let cursor = page.text("next_cursor").unwrap_or_default();
+    let page = site.feed(reader, &format!("cursor={cursor}&limit=2")).await;
+    assert_eq!(page.post_ids(), [old[0].clone()]);
     assert_eq!(page.body["caught_up"], true);
 
-    // A mark at or above the cursor is behind the walk, and is ignored.
-    let low = site
-        .feed(reader, &format!("cursor={on}&since={new_mark}"))
-        .await;
-    assert_eq!(
-        low.post_ids(),
-        [old[2].clone(), old[1].clone(), old[0].clone()]
-    );
+    // The newer mark sees only the post published during the walk.
+    let page = site.feed(reader, &format!("since={new_mark}")).await;
+    assert_eq!(page.post_ids(), [n3]);
+    assert_eq!(page.body["caught_up"], true);
+    // since goes with the first page of a walk only.
+    site.feed(reader, &format!("cursor={on}&since={new_mark}"))
+        .await
+        .assert_refused(StatusCode::BAD_REQUEST, "malformed");
+}
+
+/// The mark of the first page of `reader`'s feed.
+async fn mark_of(site: &Site, reader: AccountId) -> String {
+    site.feed(reader, "")
+        .await
+        .text("mark")
+        .unwrap_or_else(|| panic!("no mark"))
+}
+
+/// Every post of the walk of new posts since `mark`, then every post of
+/// the walk of older posts its last page leads to, in pages of `limit`.
+async fn refresh(
+    site: &Site,
+    reader: AccountId,
+    mark: &str,
+    limit: u32,
+) -> (Vec<String>, Vec<String>) {
+    let mut new = Vec::new();
+    let mut query = format!("since={mark}&limit={limit}");
+    loop {
+        let reply = site.feed(reader, &query).await;
+        new.extend(reply.post_ids());
+        let next = reply.text("next_cursor").unwrap_or_default();
+        query = format!("cursor={next}&limit={limit}");
+        if reply.body["caught_up"] == true {
+            break;
+        }
+    }
+    let mut older = Vec::new();
+    loop {
+        let reply = site.feed(reader, &query).await;
+        older.extend(reply.post_ids());
+        match reply.text("next_cursor") {
+            Some(next) => query = format!("cursor={next}&limit={limit}"),
+            None => return (new, older),
+        }
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_post_of_the_same_second_with_a_smaller_id_is_new(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let quill = site.creator(account(1), 1).await;
+    let reader = account(3);
+    site.follow(reader, quill.account).await;
+    let first = publish_at(&site, &quill, "First.", START).await;
+    let mark = mark_of(&site, reader).await;
+
+    // A post in the same second whose id sorts below the first's, so it
+    // lands below the first post in the display order.
+    let smaller = (0..64)
+        .map(|i| quill.post_at(&[&format!("Same second {i}.")], START))
+        .find(|envelope| post_id(envelope) < first)
+        .unwrap_or_else(|| panic!("no smaller post id"));
+    site.publish(&quill, &smaller)
+        .await
+        .assert_status(StatusCode::CREATED);
+    for limit in [1, 20] {
+        let (new, older) = refresh(&site, reader, &mark, limit).await;
+        assert_eq!(new, [post_id(&smaller)], "{limit}");
+        assert_eq!(older, std::slice::from_ref(&first), "{limit}");
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_follow_between_two_refreshes_brings_old_posts_into_the_older_walk(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let quill = site.creator(account(1), 1).await;
+    let wren = site.creator(account(2), 2).await;
+    let reader = account(3);
+    site.follow(reader, quill.account).await;
+    let q1 = publish_at(&site, &quill, "Quill one.", START).await;
+    let w1 = publish_at(&site, &wren, "Wren one.", START + 1).await;
+    let mark = mark_of(&site, reader).await;
+
+    // Wren's post came before the mark, so it is not new, and it shows in
+    // the older walk at its place.
+    site.follow(reader, wren.account).await;
+    let (new, older) = refresh(&site, reader, &mark, 1).await;
+    assert!(new.is_empty());
+    assert_eq!(older, [w1.clone(), q1.clone()]);
+    // A post of wren after the mark is new.
+    let w2 = publish_at(&site, &wren, "Wren two.", START + 2).await;
+    let (new, older) = refresh(&site, reader, &mark, 1).await;
+    assert_eq!(new, [w2]);
+    assert_eq!(older, [w1, q1]);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_deletion_between_two_refreshes_leaves_both_walks(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let quill = site.creator(account(1), 1).await;
+    let reader = account(3);
+    site.follow(reader, quill.account).await;
+    let q1 = publish_at(&site, &quill, "One.", START).await;
+    let q2 = publish_at(&site, &quill, "Two.", START + 1).await;
+    let mark = mark_of(&site, reader).await;
+    let q3 = publish_at(&site, &quill, "Three.", START + 2).await;
+    let q4 = publish_at(&site, &quill, "Four.", START + 3).await;
+    for id in [&q1, &q3] {
+        site.delete(quill.account, id)
+            .await
+            .assert_status(StatusCode::NO_CONTENT);
+    }
+    for limit in [1, 20] {
+        let (new, older) = refresh(&site, reader, &mark, limit).await;
+        assert_eq!(new, std::slice::from_ref(&q4), "{limit}");
+        assert_eq!(older, std::slice::from_ref(&q2), "{limit}");
+    }
 }
 
 #[sqlx::test(migrations = false)]

@@ -248,15 +248,27 @@ export interface paths {
          *     placement. The caller's own posts are not in it. The answer names the
          *     rule in `rule`.
          *
-         *     Pages are read with `cursor`, as for a creator's posts. To learn where
-         *     the new posts end, the app keeps the `mark` of the first post it showed
-         *     last time, on the phone, and passes it as `since`: pages then hold only
-         *     posts above the mark, and the page that reaches it has `caught_up`
-         *     true. Its `next_cursor` leads on to the posts at and below the mark.
-         *     Without `since`, `caught_up` is true at the end of the feed. The hub
-         *     stores nothing about what the caller has seen.
+         *     A page read without `cursor` starts a walk and carries a `mark`. Pages
+         *     are then read with `cursor`, as for a creator's posts. A walk shows
+         *     only posts published before its first page was read: a post published
+         *     during the walk is in the next refresh instead.
+         *
+         *     To refresh, the app passes the `mark` it kept as `since`. That walk
+         *     holds exactly the posts of followed accounts published after the mark,
+         *     newest first by the same rule, wherever they land in that order: also
+         *     a post of the same second with a smaller post id, and a post whose
+         *     publication read the clock earlier but committed later. The page with
+         *     the last of them has `caught_up` true, and its `next_cursor` starts the
+         *     walk of the older posts, all posts published up to the mark, from the
+         *     top. The two walks together show every post of the feed once, so the
+         *     app can show the new posts, then a marker, then the older posts. The
+         *     new mark comes with the first page of the walk of new posts. Without
+         *     `since`, `caught_up` is true at the end of the feed. The hub stores
+         *     nothing about what the caller has seen.
          *
          *     Following or unfollowing an account changes the pages read after it.
+         *     The posts an account published before the mark, followed after it, are
+         *     not new: they are in the walk of the older posts.
          */
         get: operations["get_feed"];
         put?: never;
@@ -695,22 +707,23 @@ export interface components {
         /** @description One page of the following feed. */
         FeedPage: {
             /**
-             * @description True when no newer post than `since` is left below this page, or,
-             *     without `since`, when the feed ends here. With `since`, the
-             *     `next_cursor` of the page that catches up leads on to the posts at
-             *     and below the mark, which the app showed before.
+             * @description True on the page that ends the walk: with `since`, the page with
+             *     the last new post, or the first page if there is none; without it,
+             *     the last page of the feed.
              */
             caught_up: boolean;
             /**
-             * @description The place of the first post of this page, or null for an empty
-             *     page. The app keeps the mark of the newest post it showed, on the
-             *     phone, and passes it as `since` next time. The hub stores nothing
-             *     about what an account has seen.
+             * @description On a page read without `cursor`: the mark to pass as `since` next
+             *     time, to get exactly the posts published after this page was read.
+             *     Null on a page read with `cursor`. The app keeps it on the phone,
+             *     and the hub stores nothing about what an account has seen. Treat it
+             *     as opaque.
              */
             mark?: string | null;
             /**
-             * @description The cursor of the next page, older posts, or null at the end of the
-             *     feed. Treat it as opaque.
+             * @description The cursor of the next page, or null at the end of the feed. After
+             *     the last new post of a walk that began with `since`, it starts the
+             *     walk of the older posts. Treat it as opaque.
              */
             next_cursor?: string | null;
             /** @description The posts of this page, in the order of `rule`. */
@@ -1551,9 +1564,9 @@ export interface operations {
     get_feed: {
         parameters: {
             query?: {
-                /** @description A place in the feed, as the `next_cursor` of the page before gives it. Without it, the newest posts. */
+                /** @description The `next_cursor` of the page before. Without it, a new walk from the newest posts. */
                 cursor?: string;
-                /** @description A `mark` of an earlier page. Pages then end where the posts reach it. */
+                /** @description The `mark` of an earlier first page. The walk then holds the posts published after it. Only without `cursor`. */
                 since?: string;
                 /** @description How many posts a page holds at most: 1 to 50, by default 20. */
                 limit?: number;
@@ -1573,7 +1586,7 @@ export interface operations {
                     "application/json": components["schemas"]["FeedPage"];
                 };
             };
-            /** @description `malformed`: the query has another parameter, or one twice, or the request has a body. `invalid_cursor`: the cursor or the mark is malformed or of another kind. `invalid_limit`: the limit is not a whole number from 1 to 50. Or the signature header does not parse. */
+            /** @description `malformed`: the query has another parameter, or one twice, or both `cursor` and `since`, or the request has a body. `invalid_cursor`: the cursor or the mark is malformed or of another kind. `invalid_limit`: the limit is not a whole number from 1 to 50. Or the signature header does not parse. */
             400: {
                 headers: {
                     [name: string]: unknown;

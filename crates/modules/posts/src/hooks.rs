@@ -40,6 +40,9 @@ mod points {
         /// on the post's signing key, and has read the hub clock. It has
         /// checked nothing and written nothing yet.
         PublishLocked,
+        /// A publication took its sequence number and holds the counter
+        /// row. It has not inserted the post yet.
+        PublishCounted,
         /// A publication recorded the post and its event and is about to
         /// commit. It holds every lock it took.
         PublishRecorded,

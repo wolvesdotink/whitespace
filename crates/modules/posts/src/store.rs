@@ -27,13 +27,36 @@
 //! 3. the hub clock row, which the identity module locks when it moves the
 //!    clock forward, through [`KeyDirectory::hub_clock`];
 //! 4. the row of the hub media key in `media_keys` if it inserts it, and
-//!    the new post row.
+//!    the rows of the event in the outbox, which conflict with nobody;
+//! 5. the publication counter, the one row of `publication_counter`, as
+//!    the last lock: it increments the counter and keeps the row locked
+//!    until it commits. Only the insert of the new post row follows, and
+//!    it waits for no other transaction.
 //!
 //! The identity module takes a key's lock before the clock row too, and
 //! takes no lock of this module, so no two transactions wait for each
 //! other in a cycle. Two publications of different posts share the
-//! clock row and the media key row, and always ask for them in the same
-//! order.
+//! clock row, the media key row and the counter row, and always ask for
+//! them in the same order.
+//!
+//! # The publication sequence
+//!
+//! Every published post gets a sequence number from the counter, its
+//! `seq`. A publication holds the counter row from the moment it takes its
+//! number until it commits, and the next publication takes the row, and
+//! the next number, only after that. So publications commit in the order
+//! of their numbers, and a snapshot that sees number n sees every number
+//! below n: no lower number becomes visible after a higher one. The
+//! counter's value in a snapshot is the highest number that snapshot sees.
+//! The receipt and publication times, and the record the hub media key
+//! signs, are those of the protocol, and the number is in none of them.
+//!
+//! The cost: publications pass the counter one after another, for the
+//! short time from the counter update to the commit, an insert and a
+//! commit. Everything slow comes before it: the checks of the post, the
+//! signature of the protocol and the signature of the record. The feed
+//! uses the numbers to tell new posts from old ones, see the routes. The
+//! display order never uses them.
 //!
 //! The clock is read after the key's lock is held. So a revocation of the
 //! key is either recorded before, and the publication sees its R, which is
@@ -264,16 +287,32 @@ pub(crate) async fn publish(
     .bind(at)
     .execute(&mut *tx)
     .await?;
+    let event = PostPublished {
+        post_id: post_id.to_text(),
+        account: text::hex(account.as_bytes()),
+    };
+    publish_event(&mut tx, &event)
+        .await
+        .map_err(|_| Failure::Internal("publishing an event failed"))?;
+    // The last lock: the counter row, held until the commit. See the
+    // module docs.
+    let seq: i64 = sqlx::query_scalar(
+        "UPDATE posts.publication_counter SET value = value + 1 RETURNING value",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    hook!(env, PublishCounted);
     sqlx::query(
-        "INSERT INTO posts.posts (post_id, account, received_at, published_at, envelope,
+        "INSERT INTO posts.posts (post_id, account, received_at, published_at, seq, envelope,
                                   signer_key_id, record, media_key_id, request_key_id,
                                   request_signature, request_method, request_path,
                                   request_query, request_body_hash, request_body)
-         VALUES ($1, $2, $3, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)",
+         VALUES ($1, $2, $3, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)",
     )
     .bind(&post_id.to_bytes()[..])
     .bind(&account.as_bytes()[..])
     .bind(at)
+    .bind(seq)
     .bind(post.as_bytes())
     .bind(&post.signer().as_bytes()[..])
     .bind(record.as_bytes())
@@ -287,13 +326,6 @@ pub(crate) async fn publish(
     .bind(request.body)
     .execute(&mut *tx)
     .await?;
-    let event = PostPublished {
-        post_id: post_id.to_text(),
-        account: text::hex(account.as_bytes()),
-    };
-    publish_event(&mut tx, &event)
-        .await
-        .map_err(|_| Failure::Internal("publishing an event failed"))?;
     hook!(env, PublishRecorded);
     tx.commit().await?;
     Ok(Outcome::Published(record.as_bytes().to_vec()))
@@ -521,22 +553,38 @@ pub(crate) async fn read(
     Ok((!rows.is_empty()).then(|| served(rows)))
 }
 
-/// The bounds of a page in the order of the rule: the posts strictly below
-/// `before` and strictly above `after`.
-#[derive(Debug, Clone, Copy, Default)]
+/// The bounds of a page: the posts strictly below `before` in the order
+/// of the rule, or from the top without it, whose sequence number is
+/// above `seq_above` and at or below `seq_at_most`. Sequence numbers start
+/// at 1, so a `seq_above` of 0 leaves nothing out at the bottom.
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct Bounds {
     pub(crate) before: Option<Position>,
-    pub(crate) after: Option<Position>,
+    pub(crate) seq_above: u64,
+    pub(crate) seq_at_most: u64,
+}
+
+impl Bounds {
+    /// Every post, from the top.
+    pub(crate) const fn all() -> Self {
+        Self {
+            before: None,
+            seq_above: 0,
+            seq_at_most: i64::MAX.unsigned_abs(),
+        }
+    }
 }
 
 /// The query of a page. Its `ORDER BY` is the rule's, see
-/// `Rule::sql_order`, and a unit test holds the two together.
+/// `Rule::sql_order`, and a unit test holds the two together. Without a
+/// cursor the page starts below a place above every post: no post id is
+/// all ones, because its first byte names a hash algorithm.
 const PAGE_SQL: &str = concat!(
     select_posts!(),
     "
      WHERE NOT deleted AND account = ANY($1)
        AND (published_at, post_id) < ($2, $3)
-       AND (published_at, post_id) > ($4, $5)
+       AND seq > $4 AND seq <= $5
      ORDER BY published_at DESC, post_id DESC
      LIMIT $6"
 );
@@ -573,16 +621,11 @@ async fn page(
 ) -> Result<Page, Failure> {
     let ids: Vec<Vec<u8>> = accounts.iter().map(|a| a.as_bytes().to_vec()).collect();
     let mut below = bounds.before.unwrap_or(Position {
-        published_at: u64::try_from(i64::MAX).unwrap_or(u64::MAX),
+        published_at: i64::MAX.unsigned_abs(),
         post_id: [0xff; 33],
     });
-    let (after_time, after_id) = match bounds.after {
-        Some(after) => (
-            text::time_to_db(after.published_at)?,
-            after.post_id.to_vec(),
-        ),
-        None => (-1, Vec::new()),
-    };
+    let seq_above = text::seq_to_db(bounds.seq_above)?;
+    let seq_at_most = text::seq_to_db(bounds.seq_at_most)?;
     let take = usize::try_from(limit).unwrap_or(usize::MAX);
     let mut batch = i64::from(limit) + 1;
     let mut rows: Vec<Row> = Vec::with_capacity(take + 1);
@@ -591,8 +634,8 @@ async fn page(
             .bind(&ids)
             .bind(text::time_to_db(below.published_at)?)
             .bind(&below.post_id[..])
-            .bind(after_time)
-            .bind(after_id.clone())
+            .bind(seq_above)
+            .bind(seq_at_most)
             .bind(batch)
             .fetch_all(&mut *conn)
             .await?;
@@ -654,25 +697,54 @@ pub(crate) async fn account_page(
     let mut tx = begin_read(pool).await?;
     let bounds = Bounds {
         before,
-        after: None,
+        ..Bounds::all()
     };
     let page = page(&mut tx, directory, &[*account], None, bounds, limit).await?;
     tx.commit().await?;
     Ok(page)
 }
 
+/// The highest sequence number the snapshot of `conn` sees.
+async fn snapshot_mark(conn: &mut PgConnection) -> Result<u64, Failure> {
+    let value: i64 = sqlx::query_scalar("SELECT value FROM posts.publication_counter")
+        .fetch_one(&mut *conn)
+        .await?;
+    text::seq_from_db(value)
+}
+
+/// The place and the sequence bounds of a feed page, as a walk gives
+/// them. `seq_at_most` is `None` on the first page of a walk.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct FeedBounds {
+    pub(crate) before: Option<Position>,
+    pub(crate) seq_above: u64,
+    pub(crate) seq_at_most: Option<u64>,
+}
+
 /// One page of the following feed of `reader`: the posts of the accounts
-/// it follows, newest first, within `bounds`.
+/// it follows, newest first, within `bounds`. Without `seq_at_most`, the
+/// page is the first of a walk, and its upper bound is the highest
+/// sequence number of the snapshot, so that the walk shows no post
+/// published after it began. Returns the page and the upper bound.
 pub(crate) async fn feed_page(
     pool: &PgPool,
     directory: &dyn KeyDirectory,
     graph: &dyn FollowGraph,
     reader: &AccountId,
-    bounds: Bounds,
+    bounds: FeedBounds,
     limit: u32,
-) -> Result<Page, Failure> {
+) -> Result<(Page, u64), Failure> {
     let mut tx = begin_read(pool).await?;
     let follows = graph.following(&mut tx, reader).await?;
+    let seq_at_most = match bounds.seq_at_most {
+        Some(at_most) => at_most,
+        None => snapshot_mark(&mut tx).await?,
+    };
+    let bounds = Bounds {
+        before: bounds.before,
+        seq_above: bounds.seq_above,
+        seq_at_most,
+    };
     let page = page(
         &mut tx,
         directory,
@@ -683,7 +755,7 @@ pub(crate) async fn feed_page(
     )
     .await?;
     tx.commit().await?;
-    Ok(page)
+    Ok((page, seq_at_most))
 }
 
 #[cfg(test)]

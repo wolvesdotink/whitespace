@@ -22,8 +22,9 @@ Bodies. Envelopes are base64url without padding, post ids 66 lowercase hex digit
 - `GET /posts/{post_id}`: `{"post_id", "post", "publication"}`.
 - A creator's posts: `{"posts": [{"post_id", "post", "publication"}], "next_cursor": "…"|null, "rule": "newest_first"}`.
 - The feed: the same, plus `"mark": "…"|null` and `"caught_up": true|false`.
+- Cursors and marks are lowercase hex, and opaque to clients: a creator's cursor 84 digits, a feed cursor 118, a mark 18.
 
-Pages take `cursor` and `limit` (1 to 50, 20 by default). The feed also takes `since`.
+Pages take `cursor` and `limit` (1 to 50, 20 by default). The feed also takes `since`, on a first page only.
 
 ## Refusals
 
@@ -35,6 +36,7 @@ Every refusal is a problem detail with a `code`. When one block is at fault, the
 | `post_id_mismatch` | 400 | The path names another post id than the content id of the envelope |
 | `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type` | 400 | The envelope or the post, as section 18 says |
 | `invalid_cursor` | 400 | A cursor or mark is malformed or of another kind |
+| `malformed` | 400 | The feed gets both `cursor` and `since` |
 | `invalid_limit` | 400 | `limit` is not a whole number from 1 to 50 |
 | `wrong_signer` | 403 | The hub has no record of the post's key, the key acts for another account than the request, or its revocation is recorded at or before the receipt time |
 | `bad_signature` | 403 | The post's signature does not verify |
@@ -77,7 +79,22 @@ Both lists use one rule, `newest_first`: newest first by publication time, then 
 
 A page holds only posts the hub serves, and so do its end and its cursor. It reads on past withheld rows, in batches that double from `limit + 1` up to 1024 rows, until it holds `limit + 1` servable posts or the rows end. A withheld post is rare: its key's revocation must be recorded at or before its receipt time, in the very second it came in. Each one costs a page one row read more, and every 1024 of them in a row one query and one key directory lookup more.
 
-The feed holds the posts of the accounts the caller follows, and nothing else. The caller's own posts are not in it. To know where the new posts end, the app keeps the `mark` of the first post it showed and passes it back as `since`. The page that reaches the mark has `caught_up: true`, and its `next_cursor` leads on to the posts at and below the mark. The hub stores nothing about what anyone has seen.
+The feed holds the posts of the accounts the caller follows, and nothing else. The caller's own posts are not in it. The hub stores nothing about what anyone has seen.
+
+## New posts in the feed
+
+Which posts are new does not come from the display order. Every published post gets a hub-wide sequence number, and numbers become visible in the order of the commits: a publication takes its number from a single counter row as the last lock it takes, and holds the row until it commits. `src/store.rs` gives the lock order (post id, signer key, hub clock, counter) and the argument.
+
+- A page read without `cursor` starts a walk. Its `mark` is the highest sequence number of the snapshot that served it, and the walk shows only posts up to that number, so a post published during the walk is never shown twice.
+- `GET /posts/feed?since=<mark>` walks exactly the posts of followed accounts with a higher number, newest first by publication time and post id, in pages. A post of the same second with a smaller post id, and a post whose publication read the clock first and committed last, are new although they land below posts the app showed. The page with the last new post says `caught_up: true`, and its first page carries the new mark.
+- The `next_cursor` after the last new post starts the walk of the older posts: every post of a followed account up to the old mark, from the top. The two walks together show every post of the feed up to the new mark once. So the app shows the new posts, then a marker, then the older posts, and misses or repeats none.
+- A cursor carries its walk, so `since` goes only with a first page.
+- A follow adds the account's earlier posts to the walk of the older posts, at their places, not to the new ones. A deleted post is in neither walk.
+- The display order never uses the sequence number.
+
+Known property: the mark tells a signed-in caller how many publications the hub has had, and two marks tell how many came in between. Hiding it would need a keyed encoding, which is new cryptography, so the mark stays a plain number that clients treat as opaque.
+
+Cursors and marks are always accepted again: every field of one the server returns is copied from an accepted input, from a post it served or from the counter, and none is computed. A walk from the top says so with a flag instead of a made-up place.
 
 ## Key standing
 
@@ -110,6 +127,11 @@ These are the choices of the first version. The project owner may change any of 
 | Collapsing runs of one account | Left to the app | Doing it on the hub: it would be a second rule |
 | Page size | 20 by default, 50 at most | |
 | Withheld posts in a list | A page reads on past withheld rows until it holds `limit` servable posts and knows whether one more follows. The answers are the same with or without a withheld row, and a cursor names only a post the hub served | Dropping withheld rows after a fixed `LIMIT`: the cursor named a withheld post and its time, and a withheld row decided whether the page before it advertised a continuation |
+| What is new in the feed | Posts with a higher publication sequence number than the mark | The place in the display order: a post of the same second with a smaller id, or one that committed late, fell below the mark and was missed |
+| Publication sequence | One counter row, locked as the last lock until the commit, so publications commit one after another through that short section | A Postgres sequence: numbers are handed out at once, so a lower number could become visible after a higher one |
+| The mark | The plain sequence number, opaque to clients. It shows a signed-in caller the hub-wide number of publications | Hiding it: needs a keyed encoding, which is new cryptography |
+| After the last new post | The next cursor starts the walk of the older posts from the top, bounded by the old mark | A cursor just above the mark's place: it needed arithmetic on the place that could overflow, and it missed posts of accounts followed since |
+| `since` with a cursor | Refused as `malformed`: a cursor carries its walk | Ignoring one of them: the client could not tell which walk it got |
 | Counts | None in any answer | A creator's list is public and can be walked, so the number of public posts is not secret |
 
 ## Events
@@ -125,7 +147,8 @@ A retry, a second deletion, and a refused or failed request publish nothing.
 
 - `tests/publish.rs`: every refusal code of a publication, the order of checks when two things are wrong, retries, and a post that verifies with `PublishedPost::verify_bytes`. The post and the record come from the read route, and the directory answers from the hub's own records and the configured hub media key, as a stand-in for the signed key directory.
 - `tests/routes.rs`: reading, deleting, rotating the hub media key, the outbox, the API description, and that no answer holds a count or key standing.
-- `tests/lists.rs`: the order, cursors under inserts and deletes, ties in one second, the feed under follows and unfollows, `since`, and the same answers with and without a withheld post at the first place, in the middle, at a page boundary and at the end.
+- `tests/lists.rs`: the order, cursors under inserts and deletes, ties in one second, the feed under follows and unfollows, `since` with a post of the same second and a smaller id, a follow and a deletion between two refreshes, and the same answers with and without a withheld post at the first place, in the middle, at a page boundary and at the end.
+- `src/tests/feed.rs`: a publication that reads the clock first and commits last is new, and a publication that waits for the counter cannot make a lower number visible after a higher one.
 - `src/tests/concurrency.rs`: two copies of one publication, publication against deletion both ways, and publication against revocation both ways, with R at exactly the receipt time.
 - `bins/ws-api/tests/posts.rs`: the routes with real signatures, the real key directory and follow graph.
 

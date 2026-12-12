@@ -31,7 +31,7 @@ use crate::env::Env;
 use crate::error::{Code, Failure};
 use crate::keys::HubMediaKey;
 use crate::ordering::Rule;
-use crate::store::{self, Bounds, Outcome, Page, Position, Served};
+use crate::store::{self, Outcome, Page, Position, Served};
 use crate::text;
 
 /// The largest body the module reads: the JSON of a publication with the
@@ -125,18 +125,19 @@ pub struct PostPage {
 pub struct FeedPage {
     /// The posts of this page, in the order of `rule`.
     pub posts: Vec<PostView>,
-    /// The cursor of the next page, older posts, or null at the end of the
-    /// feed. Treat it as opaque.
+    /// The cursor of the next page, or null at the end of the feed. After
+    /// the last new post of a walk that began with `since`, it starts the
+    /// walk of the older posts. Treat it as opaque.
     pub next_cursor: Option<String>,
-    /// The place of the first post of this page, or null for an empty
-    /// page. The app keeps the mark of the newest post it showed, on the
-    /// phone, and passes it as `since` next time. The hub stores nothing
-    /// about what an account has seen.
+    /// On a page read without `cursor`: the mark to pass as `since` next
+    /// time, to get exactly the posts published after this page was read.
+    /// Null on a page read with `cursor`. The app keeps it on the phone,
+    /// and the hub stores nothing about what an account has seen. Treat it
+    /// as opaque.
     pub mark: Option<String>,
-    /// True when no newer post than `since` is left below this page, or,
-    /// without `since`, when the feed ends here. With `since`, the
-    /// `next_cursor` of the page that catches up leads on to the posts at
-    /// and below the mark, which the app showed before.
+    /// True on the page that ends the walk: with `since`, the page with
+    /// the last new post, or the first page if there is none; without it,
+    /// the last page of the feed.
     pub caught_up: bool,
     /// How the feed is sorted.
     pub rule: Rule,
@@ -220,13 +221,17 @@ fn page_limit(value: Option<&[u8]>) -> Result<u32, Failure> {
     }
 }
 
-// Cursors.
+// Cursors and marks.
 //
-// A cursor is a place in the order of the rule, the publication time and
-// the post id of a post, and nothing more. It names no account and counts
-// nothing, so it tells nobody how many posts came before. Any well-formed
-// cursor of the right kind is accepted, one the caller made up included:
-// it only moves the caller through a list it may read anyway.
+// A cursor names a place in a list, and a mark a point in the hub's
+// sequence of publications, and nothing about who reads them. Any
+// well-formed cursor or mark of the right kind is accepted, one the caller
+// made up included: it only moves the caller through a list it may read
+// anyway. Every cursor and mark an answer carries is one the server
+// accepts again: each field is copied from an accepted input, from a post
+// the hub served or from the publication counter, all of which lie in the
+// accepted range, and no field is computed. A walk that starts at the top
+// says so with a flag, not with a made-up place.
 
 /// What a cursor is for. Its first byte, so one kind is refused where
 /// another is expected.
@@ -240,65 +245,242 @@ enum Kind {
     Mark = 0x03,
 }
 
-/// A cursor: the kind, the publication time as 8 bytes in big-endian
-/// order and the post id, as 84 lowercase hex digits.
-const CURSOR_BYTES: usize = 1 + 8 + 33;
+/// The largest time or sequence number a cursor or mark carries: the
+/// largest value of a `bigint` column.
+const LARGEST: u64 = i64::MAX.unsigned_abs();
 
-fn encode_cursor(kind: Kind, position: Position) -> String {
-    let mut bytes = [0u8; CURSOR_BYTES];
-    bytes[0] = kind as u8;
-    bytes[1..9].copy_from_slice(&position.published_at.to_be_bytes());
-    bytes[9..].copy_from_slice(&position.post_id);
-    text::hex(&bytes)
+/// A creator's cursor: the kind, the publication time as 8 bytes in
+/// big-endian order and the post id, as 84 lowercase hex digits.
+const ACCOUNT_CURSOR_BYTES: usize = 1 + 8 + 33;
+
+/// A feed cursor: the kind, a flags byte, the upper and the lower sequence
+/// bound, and a place as in a creator's cursor, as 118 lowercase hex
+/// digits. Flag 1 says that the lower bound is there, flag 2 that the
+/// place is. A field that is not there is all zeros, and no other flag is
+/// set, so each cursor has one encoding.
+const FEED_CURSOR_BYTES: usize = 1 + 1 + 8 + 8 + 8 + 33;
+
+/// A mark: the kind and a sequence number, as 18 lowercase hex digits.
+const MARK_BYTES: usize = 1 + 8;
+
+const HAS_LOWER: u8 = 0x01;
+const HAS_POSITION: u8 = 0x02;
+
+/// Where a walk of the feed is: the bounds of the sequence numbers it
+/// shows, which it keeps from its first page on, and the last post it
+/// served.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct FeedCursor {
+    /// The highest sequence number the walk shows: the mark of its first
+    /// page, or for the walk of older posts, the `since` of the walk of
+    /// new posts before it.
+    upper: u64,
+    /// For a walk of new posts, its `since`: it shows only higher numbers.
+    lower: Option<u64>,
+    /// The last post served, or `None` before the first.
+    position: Option<Position>,
 }
 
-fn decode_cursor(kind: Kind, value: Option<&[u8]>) -> Result<Option<Position>, Failure> {
+fn invalid_cursor() -> Failure {
+    Failure::refuse(
+        Code::InvalidCursor,
+        "The cursor or mark is malformed, or it belongs to another list.",
+    )
+}
+
+fn put_u64(out: &mut Vec<u8>, value: u64) {
+    out.extend_from_slice(&value.to_be_bytes());
+}
+
+fn put_position(out: &mut Vec<u8>, position: Option<Position>) {
+    match position {
+        Some(position) => {
+            put_u64(out, position.published_at);
+            out.extend_from_slice(&position.post_id);
+        }
+        None => out.extend_from_slice(&[0; 8 + 33]),
+    }
+}
+
+/// Reads a value up to [`LARGEST`] from 8 bytes in big-endian order.
+fn get_u64(bytes: &[u8]) -> Result<u64, Failure> {
+    let array: [u8; 8] = bytes.try_into().map_err(|_| invalid_cursor())?;
+    let value = u64::from_be_bytes(array);
+    if value > LARGEST {
+        return Err(invalid_cursor());
+    }
+    Ok(value)
+}
+
+/// Reads a place: a time up to [`LARGEST`] and a post id with a known hash
+/// algorithm.
+fn get_position(bytes: &[u8]) -> Result<Position, Failure> {
+    let published_at = get_u64(&bytes[..8])?;
+    let post_id: [u8; 33] = bytes[8..].try_into().map_err(|_| invalid_cursor())?;
+    ContentId::from_bytes(&post_id).map_err(|_| invalid_cursor())?;
+    Ok(Position {
+        published_at,
+        post_id,
+    })
+}
+
+/// The hex digits of `value` as `N` bytes whose first byte is `kind`.
+fn get_kind<const N: usize>(kind: Kind, value: &[u8]) -> Result<[u8; N], Failure> {
+    let bytes = text::parse_hex::<N>(value).ok_or_else(invalid_cursor)?;
+    if bytes[0] != kind as u8 {
+        return Err(invalid_cursor());
+    }
+    Ok(bytes)
+}
+
+fn encode_account_cursor(position: Position) -> String {
+    let mut out = vec![Kind::Account as u8];
+    put_position(&mut out, Some(position));
+    text::hex(&out)
+}
+
+fn decode_account_cursor(value: Option<&[u8]>) -> Result<Option<Position>, Failure> {
+    value
+        .map(|value| {
+            let bytes = get_kind::<ACCOUNT_CURSOR_BYTES>(Kind::Account, value)?;
+            get_position(&bytes[1..])
+        })
+        .transpose()
+}
+
+fn encode_feed_cursor(cursor: FeedCursor) -> String {
+    let mut flags = 0;
+    if cursor.lower.is_some() {
+        flags |= HAS_LOWER;
+    }
+    if cursor.position.is_some() {
+        flags |= HAS_POSITION;
+    }
+    let mut out = vec![Kind::Feed as u8, flags];
+    put_u64(&mut out, cursor.upper);
+    put_u64(&mut out, cursor.lower.unwrap_or(0));
+    put_position(&mut out, cursor.position);
+    text::hex(&out)
+}
+
+fn decode_feed_cursor(value: Option<&[u8]>) -> Result<Option<FeedCursor>, Failure> {
     let Some(value) = value else {
         return Ok(None);
     };
-    let refused = || {
-        Failure::refuse(
-            Code::InvalidCursor,
-            "The cursor is malformed, or it belongs to another list.",
-        )
-    };
-    let bytes = text::parse_hex::<CURSOR_BYTES>(value).ok_or_else(refused)?;
-    let mut time = [0u8; 8];
-    time.copy_from_slice(&bytes[1..9]);
-    let published_at = u64::from_be_bytes(time);
-    let mut post_id = [0u8; 33];
-    post_id.copy_from_slice(&bytes[9..]);
-    if bytes[0] != kind as u8
-        || i64::try_from(published_at).is_err()
-        || ContentId::from_bytes(&post_id).is_err()
-    {
-        return Err(refused());
+    let bytes = get_kind::<FEED_CURSOR_BYTES>(Kind::Feed, value)?;
+    let flags = bytes[1];
+    if flags & !(HAS_LOWER | HAS_POSITION) != 0 {
+        return Err(invalid_cursor());
     }
-    Ok(Some(Position {
-        published_at,
-        post_id,
+    let upper = get_u64(&bytes[2..10])?;
+    let lower = get_u64(&bytes[10..18])?;
+    let place = &bytes[18..];
+    let lower = if flags & HAS_LOWER != 0 {
+        Some(lower)
+    } else if lower == 0 {
+        None
+    } else {
+        return Err(invalid_cursor());
+    };
+    let position = if flags & HAS_POSITION != 0 {
+        Some(get_position(place)?)
+    } else if place.iter().all(|b| *b == 0) {
+        None
+    } else {
+        return Err(invalid_cursor());
+    };
+    Ok(Some(FeedCursor {
+        upper,
+        lower,
+        position,
     }))
 }
 
-/// The place just above `position`, so that a page below it starts with
-/// the post at `position`. The post id's digest grows by one. Only if the
-/// digest is all ones does the time grow instead, with the smallest digest.
-fn just_above(position: Position) -> Position {
-    let mut next = position;
-    for byte in next.post_id[1..].iter_mut().rev() {
-        let (value, carry) = byte.overflowing_add(1);
-        *byte = value;
-        if !carry {
-            return next;
-        }
+fn encode_mark(seq: u64) -> String {
+    let mut out = vec![Kind::Mark as u8];
+    put_u64(&mut out, seq);
+    text::hex(&out)
+}
+
+fn decode_mark(value: Option<&[u8]>) -> Result<Option<u64>, Failure> {
+    value
+        .map(|value| {
+            let bytes = get_kind::<MARK_BYTES>(Kind::Mark, value)?;
+            get_u64(&bytes[1..])
+        })
+        .transpose()
+}
+
+/// The walk a feed request asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FeedWalk {
+    /// Where the walk goes on, or `None` at the top.
+    position: Option<Position>,
+    /// For a walk of new posts, the mark it shows only higher numbers than.
+    lower: Option<u64>,
+    /// The highest number the walk shows, or `None` for the first page of
+    /// a walk, which takes the highest number of its snapshot.
+    upper: Option<u64>,
+}
+
+/// The walk of a request with `cursor` and `since`. A cursor carries its
+/// walk, so `since` goes only with the first page.
+fn feed_walk(cursor: Option<FeedCursor>, since: Option<u64>) -> Result<FeedWalk, Failure> {
+    match (cursor, since) {
+        (Some(_), Some(_)) => Err(malformed(
+            "since starts a walk, and a cursor goes on with one: send one of them.",
+        )),
+        (Some(cursor), None) => Ok(FeedWalk {
+            position: cursor.position,
+            lower: cursor.lower,
+            upper: Some(cursor.upper),
+        }),
+        (None, since) => Ok(FeedWalk {
+            position: None,
+            lower: since,
+            upper: None,
+        }),
     }
-    Position {
-        published_at: position.published_at.saturating_add(1),
-        post_id: {
-            let mut smallest = [0u8; 33];
-            smallest[0] = position.post_id[0];
-            smallest
-        },
+}
+
+/// What a feed page links to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FeedLinks {
+    next_cursor: Option<FeedCursor>,
+    mark: Option<u64>,
+    caught_up: bool,
+}
+
+/// The links of a page of `walk` whose highest sequence number is `upper`,
+/// and whose last post is `next` if more follow:
+///
+/// - More follow: the next page of the same walk.
+/// - A walk of new posts that ends here: caught up, and the next cursor
+///   starts the walk of the older posts, from the top, with every number
+///   at or below the walk's `since`. The two walks together show every
+///   post of the feed up to the new mark once.
+/// - Any other walk that ends here: caught up, and no next cursor.
+///
+/// A page that starts a walk carries the mark, its `upper`, for the next
+/// `since`.
+fn feed_links(walk: &FeedWalk, upper: u64, next: Option<Position>) -> FeedLinks {
+    let next_cursor = match (next, walk.lower) {
+        (Some(position), lower) => Some(FeedCursor {
+            upper,
+            lower,
+            position: Some(position),
+        }),
+        (None, Some(lower)) => Some(FeedCursor {
+            upper: lower,
+            lower: None,
+            position: None,
+        }),
+        (None, None) => None,
+    };
+    FeedLinks {
+        next_cursor,
+        mark: walk.upper.is_none().then_some(upper),
+        caught_up: next.is_none(),
     }
 }
 
@@ -647,13 +829,13 @@ async fn list_account_posts(
     let account = path_account(account)?;
     let query = unsigned_query(&query)?;
     let [cursor, limit] = pick(query.pairs(), [b"cursor", b"limit"])?;
-    let before = decode_cursor(Kind::Account, cursor)?;
+    let before = decode_account_cursor(cursor)?;
     let limit = page_limit(limit)?;
     let page =
         store::account_page(state.pool(), directory(&state)?, &account, before, limit).await?;
     Ok(Json(PostPage {
         posts: post_views(&page.served),
-        next_cursor: page.next.map(|next| encode_cursor(Kind::Account, next)),
+        next_cursor: page.next.map(encode_account_cursor),
         rule: Rule::NewestFirst,
     }))
 }
@@ -666,22 +848,34 @@ async fn list_account_posts(
 /// placement. The caller's own posts are not in it. The answer names the
 /// rule in `rule`.
 ///
-/// Pages are read with `cursor`, as for a creator's posts. To learn where
-/// the new posts end, the app keeps the `mark` of the first post it showed
-/// last time, on the phone, and passes it as `since`: pages then hold only
-/// posts above the mark, and the page that reaches it has `caught_up`
-/// true. Its `next_cursor` leads on to the posts at and below the mark.
-/// Without `since`, `caught_up` is true at the end of the feed. The hub
-/// stores nothing about what the caller has seen.
+/// A page read without `cursor` starts a walk and carries a `mark`. Pages
+/// are then read with `cursor`, as for a creator's posts. A walk shows
+/// only posts published before its first page was read: a post published
+/// during the walk is in the next refresh instead.
+///
+/// To refresh, the app passes the `mark` it kept as `since`. That walk
+/// holds exactly the posts of followed accounts published after the mark,
+/// newest first by the same rule, wherever they land in that order: also
+/// a post of the same second with a smaller post id, and a post whose
+/// publication read the clock earlier but committed later. The page with
+/// the last of them has `caught_up` true, and its `next_cursor` starts the
+/// walk of the older posts, all posts published up to the mark, from the
+/// top. The two walks together show every post of the feed once, so the
+/// app can show the new posts, then a marker, then the older posts. The
+/// new mark comes with the first page of the walk of new posts. Without
+/// `since`, `caught_up` is true at the end of the feed. The hub stores
+/// nothing about what the caller has seen.
 ///
 /// Following or unfollowing an account changes the pages read after it.
+/// The posts an account published before the mark, followed after it, are
+/// not new: they are in the walk of the older posts.
 #[utoipa::path(
     get,
     path = "/feed",
     tag = "posts",
     params(
-        ("cursor" = Option<String>, Query, description = "A place in the feed, as the `next_cursor` of the page before gives it. Without it, the newest posts."),
-        ("since" = Option<String>, Query, description = "A `mark` of an earlier page. Pages then end where the posts reach it."),
+        ("cursor" = Option<String>, Query, description = "The `next_cursor` of the page before. Without it, a new walk from the newest posts."),
+        ("since" = Option<String>, Query, description = "The `mark` of an earlier first page. The walk then holds the posts published after it. Only without `cursor`."),
         ("limit" = Option<u32>, Query, description = "How many posts a page holds at most: 1 to 50, by default 20.", minimum = 1, maximum = 50),
     ),
     security(("whitespace_signature" = [])),
@@ -689,8 +883,8 @@ async fn list_account_posts(
         (status = 200, description = "One page of the feed, newest first.", body = FeedPage),
         (
             status = 400,
-            description = "`malformed`: the query has another parameter, or one twice, or the \
-                           request has a body. `invalid_cursor`: the cursor or the mark is \
+            description = "`malformed`: the query has another parameter, or one twice, or both \
+                           `cursor` and `since`, or the request has a body. `invalid_cursor`: the cursor or the mark is \
                            malformed or of another kind. `invalid_limit`: the limit is not a \
                            whole number from 1 to 50. Or the signature header does not parse.",
             body = Problem,
@@ -716,38 +910,29 @@ async fn get_feed(
 ) -> Result<Json<FeedPage>, Failure> {
     let [cursor, since, limit] = pick(signed.query_pairs(), [b"cursor", b"since", b"limit"])?;
     no_body(signed.body())?;
-    let before = decode_cursor(Kind::Feed, cursor)?;
-    let since = decode_cursor(Kind::Mark, since)?;
+    let cursor = decode_feed_cursor(cursor)?;
+    let since = decode_mark(since)?;
     let limit = page_limit(limit)?;
-    // A mark at or below the cursor is behind the walk already.
-    let since = since.filter(|mark| before.is_none_or(|before| *mark < before));
-    let bounds = Bounds {
-        before,
-        after: since,
-    };
-    let page: Page = store::feed_page(
+    let walk = feed_walk(cursor, since)?;
+    let (page, upper): (Page, u64) = store::feed_page(
         state.pool(),
         directory(&state)?,
         graph(&state)?,
         &signed.caller().account(),
-        bounds,
+        store::FeedBounds {
+            before: walk.position,
+            seq_above: walk.lower.unwrap_or(0),
+            seq_at_most: walk.upper,
+        },
         limit,
     )
     .await?;
-    let (next_cursor, caught_up) = match (page.next, since) {
-        (Some(next), _) => (Some(encode_cursor(Kind::Feed, next)), false),
-        (None, Some(mark)) => (Some(encode_cursor(Kind::Feed, just_above(mark))), true),
-        (None, None) => (None, true),
-    };
+    let links = feed_links(&walk, upper, page.next);
     Ok(Json(FeedPage {
-        mark: page
-            .served
-            .posts
-            .first()
-            .map(|post| encode_cursor(Kind::Mark, post.position)),
         posts: post_views(&page.served),
-        next_cursor,
-        caught_up,
+        next_cursor: links.next_cursor.map(encode_feed_cursor),
+        mark: links.mark.map(encode_mark),
+        caught_up: links.caught_up,
         rule: Rule::NewestFirst,
     }))
 }
@@ -768,50 +953,144 @@ mod tests {
     #[test]
     fn a_cursor_round_trips_in_its_own_kind_only() {
         let at = position(1_800_000_000, 0x42);
-        for kind in [Kind::Account, Kind::Feed, Kind::Mark] {
-            let cursor = encode_cursor(kind, at);
-            assert_eq!(cursor.len(), 2 * CURSOR_BYTES);
+        let account = encode_account_cursor(at);
+        assert_eq!(account.len(), 2 * ACCOUNT_CURSOR_BYTES);
+        assert_eq!(
+            decode_account_cursor(Some(account.as_bytes())).ok(),
+            Some(Some(at))
+        );
+        let walk = FeedCursor {
+            upper: 9,
+            lower: Some(4),
+            position: Some(at),
+        };
+        let feed = encode_feed_cursor(walk);
+        assert_eq!(feed.len(), 2 * FEED_CURSOR_BYTES);
+        assert_eq!(
+            decode_feed_cursor(Some(feed.as_bytes())).ok(),
+            Some(Some(walk))
+        );
+        let mark = encode_mark(7);
+        assert_eq!(mark.len(), 2 * MARK_BYTES);
+        assert_eq!(decode_mark(Some(mark.as_bytes())).ok(), Some(Some(7)));
+        for (text, kind) in [(&account, 1), (&feed, 2), (&mark, 3)] {
             assert_eq!(
-                decode_cursor(kind, Some(cursor.as_bytes())).ok(),
-                Some(Some(at))
+                decode_account_cursor(Some(text.as_bytes())).is_ok(),
+                kind == 1
             );
+            assert_eq!(decode_feed_cursor(Some(text.as_bytes())).is_ok(), kind == 2);
+            assert_eq!(decode_mark(Some(text.as_bytes())).is_ok(), kind == 3);
         }
-        let feed = encode_cursor(Kind::Feed, at);
-        assert!(decode_cursor(Kind::Mark, Some(feed.as_bytes())).is_err());
-        assert!(decode_cursor(Kind::Account, Some(feed.as_bytes())).is_err());
-        let mut bad_algorithm = position(5, 0x42);
+    }
+
+    #[test]
+    fn a_malformed_cursor_is_refused() {
+        let at = position(5, 0xab);
+        let feed = encode_feed_cursor(FeedCursor {
+            upper: 9,
+            lower: None,
+            position: Some(at),
+        });
+        let mut bad_algorithm = at;
         bad_algorithm.post_id[0] = 0x02;
         let too_late = Position {
             published_at: u64::MAX,
             ..at
         };
+        let unknown_flag = format!("{}{:02x}{}", &feed[..2], 0x06, &feed[4..]);
+        let lower_without_flag = format!("{}{:016x}{}", &feed[..20], 1, &feed[36..]);
+        let place_without_flag = encode_feed_cursor(FeedCursor {
+            upper: 9,
+            lower: None,
+            position: None,
+        })
+        .replace(&"0".repeat(82), &format!("{:0>82}", "1"));
         for bad in [
             String::new(),
             feed.to_uppercase(),
-            feed[..82].to_owned(),
+            feed[..116].to_owned(),
             format!("{feed}00"),
-            encode_cursor(Kind::Feed, bad_algorithm),
-            encode_cursor(Kind::Feed, too_late),
+            encode_feed_cursor(FeedCursor {
+                upper: 9,
+                lower: None,
+                position: Some(bad_algorithm),
+            }),
+            encode_feed_cursor(FeedCursor {
+                upper: 9,
+                lower: None,
+                position: Some(too_late),
+            }),
+            encode_feed_cursor(FeedCursor {
+                upper: u64::MAX,
+                lower: None,
+                position: None,
+            }),
+            encode_feed_cursor(FeedCursor {
+                upper: 1,
+                lower: Some(LARGEST + 1),
+                position: None,
+            }),
+            unknown_flag,
+            lower_without_flag,
+            place_without_flag,
         ] {
-            assert!(
-                decode_cursor(Kind::Feed, Some(bad.as_bytes())).is_err(),
-                "{bad}"
-            );
+            assert!(decode_feed_cursor(Some(bad.as_bytes())).is_err(), "{bad}");
         }
+        assert!(decode_mark(Some(encode_mark(LARGEST + 1).as_bytes())).is_err());
+        assert!(decode_account_cursor(Some(encode_account_cursor(too_late).as_bytes())).is_err());
     }
 
     #[test]
-    fn just_above_is_the_next_place_up() {
-        let at = position(10, 0x42);
-        let above = just_above(at);
-        assert!(above > at);
-        assert_eq!(above.published_at, 10);
-        assert_eq!(above.post_id[32], 0x43);
-        let last = position(10, 0xff);
-        let above = just_above(last);
-        assert_eq!(above.published_at, 11);
-        assert_eq!(above.post_id[0], 0x01);
-        assert!(above.post_id[1..].iter().all(|b| *b == 0));
+    fn since_goes_with_the_first_page_only() {
+        let cursor = FeedCursor {
+            upper: 3,
+            lower: None,
+            position: None,
+        };
+        assert!(feed_walk(Some(cursor), Some(1)).is_err());
+        assert_eq!(
+            feed_walk(None, Some(1)).ok(),
+            Some(FeedWalk {
+                position: None,
+                lower: Some(1),
+                upper: None,
+            })
+        );
+    }
+
+    #[test]
+    fn the_walk_of_new_posts_leads_on_to_the_older_ones() {
+        let at = position(5, 0x42);
+        let new = feed_walk(None, Some(4)).unwrap_or_else(|_| panic!("walk"));
+        // More new posts follow.
+        let links = feed_links(&new, 9, Some(at));
+        assert_eq!(links.mark, Some(9));
+        assert!(!links.caught_up);
+        assert_eq!(
+            links.next_cursor,
+            Some(FeedCursor {
+                upper: 9,
+                lower: Some(4),
+                position: Some(at),
+            })
+        );
+        // The last new post: the older posts follow, from the top.
+        let links = feed_links(&new, 9, None);
+        assert!(links.caught_up);
+        assert_eq!(
+            links.next_cursor,
+            Some(FeedCursor {
+                upper: 4,
+                lower: None,
+                position: None,
+            })
+        );
+        // The older walk ends at the end of the feed.
+        let older = feed_walk(links.next_cursor, None).unwrap_or_else(|_| panic!("walk"));
+        let links = feed_links(&older, 4, None);
+        assert_eq!(links.mark, None);
+        assert!(links.caught_up);
+        assert_eq!(links.next_cursor, None);
     }
 
     #[test]

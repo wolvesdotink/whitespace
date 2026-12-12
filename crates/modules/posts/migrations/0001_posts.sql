@@ -12,6 +12,16 @@ CREATE TABLE media_keys (
     first_used_at bigint NOT NULL CHECK (first_used_at >= 0)
 );
 
+-- The publication counter: one row whose value is the sequence number of
+-- the latest publication. A publication increments it as the last lock it
+-- takes and holds the row until it commits, so publications commit in the
+-- order of their numbers. src/store.rs explains why.
+CREATE TABLE publication_counter (
+    one boolean PRIMARY KEY DEFAULT true CHECK (one),
+    value bigint NOT NULL CHECK (value >= 0)
+);
+INSERT INTO publication_counter (value) VALUES (0);
+
 -- One row for every post id the hub published. A deleted post keeps its
 -- row, without its envelope and record, so its id is never published
 -- again (section 12.1). received_at stays because a retry of a deleted
@@ -24,6 +34,10 @@ CREATE TABLE posts (
     account bytea NOT NULL CHECK (octet_length(account) = 16),
     received_at bigint NOT NULL CHECK (received_at >= 0),
     published_at bigint NOT NULL CHECK (published_at >= received_at),
+    -- The publication's number from publication_counter. A deleted post
+    -- keeps it. The feed tells new posts from old ones by it, and nothing
+    -- orders by it.
+    seq bigint NOT NULL UNIQUE CHECK (seq > 0),
     deleted boolean NOT NULL DEFAULT false,
     -- The post envelope exactly as received, and the key id it names.
     envelope bytea,

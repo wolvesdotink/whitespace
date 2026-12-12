@@ -78,6 +78,18 @@
 //! following feed inserts nothing. Collapsing a run of posts of one
 //! account is left to the app.
 //!
+//! # New posts in the feed
+//!
+//! Every published post gets a hub-wide sequence number, and numbers
+//! become visible in commit order (see the store's module docs). The
+//! feed's `mark` is the highest number of the snapshot that served a first
+//! page. `since=<mark>` walks exactly the posts of followed accounts with
+//! a higher number, newest first by the display order, and its last page
+//! leads on to the walk of the older posts, those up to the mark. Which
+//! posts are new never depends on the display order, and the display
+//! order never uses the number. The mark shows a signed-in caller the
+//! hub-wide number of publications: a known property, see the README.
+//!
 //! # Who sees what
 //!
 //! No answer holds a count: not of posts, likes, views or followers. A
