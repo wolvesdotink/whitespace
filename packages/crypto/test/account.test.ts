@@ -1094,3 +1094,327 @@ test("a thrown reservation releases the root key", async () => {
     spy.mockRestore();
   }
 });
+
+/**
+ * A stored pending record whose creation answer was lost, its store, and
+ * the fake hub, which gives `later` to the next creation requests.
+ */
+async function lostRecord(later: Answer[] = []) {
+  const store = new MemorySecretStore();
+  const hub = fakeHub([lost, ...later]);
+  unknown(await createAccount(crypto, options(store, hub.fetch)));
+  const bytes = await store.get("account");
+  if (bytes === null) throw new Error("no record");
+  return { store, bytes, hub };
+}
+
+/** `bytes` with byte `at` set to `value`. */
+function withByte(bytes: Uint8Array, at: number, value: number): Uint8Array {
+  const copy = bytes.slice();
+  copy[at] = value;
+  return copy;
+}
+
+/** The finalized bytes of the record in `bytes`, made in a store of their own. */
+async function finalizedBytes(bytes: Uint8Array): Promise<Uint8Array> {
+  const store = new MemorySecretStore();
+  await store.set("account", bytes);
+  const record = await readAccountRecord(store);
+  if (record === null) throw new Error("no record");
+  await finalizeAccount(crypto, store, f.hubRootKey, record);
+  const finalized = await store.get("account");
+  if (finalized === null) throw new Error("no record");
+  return finalized;
+}
+
+describe("damaged-record removal", () => {
+  test("compares against the bytes it checked, not the caller's array", async () => {
+    const { store, bytes: good } = await lostRecord();
+    const [root] = partsOf(good) as [Uint8Array];
+    const seedAt = root.byteOffset - good.byteOffset + root.length - 1;
+    const snapshot = withByte(good, seedAt, (good[seedAt] ?? 0) ^ 1);
+    // A store that compares only after the caller has run on.
+    const reached = gate();
+    const compare = gate();
+    const deferred: SecretStore = {
+      get: (name) => store.get(name),
+      set: (name, value) => store.set(name, value),
+      delete: (name) => store.delete(name),
+      replace: async (name, expected, next) => {
+        reached.open();
+        await compare.promise;
+        return store.replace(name, expected, next);
+      },
+    };
+    const call = discardDamagedAccountRecord(crypto, deferred, f.hubRootKey, snapshot);
+    await reached.promise;
+    // The caller turns its array into the intact stored bytes.
+    snapshot.set(good);
+    compare.open();
+    expect(await call).toBe(false);
+    expect(await store.get("account")).toEqual(good);
+  });
+
+  test.each([
+    ["a root key restore that fails with unexpected", "root", new CryptoError("unexpected")],
+    ["a session restore that fails with unexpected", "session", new CryptoError("unexpected")],
+    ["a session restore that throws a RangeError", "session", new RangeError("out of memory")],
+    ["a root key restore that fails with randomness", "root", new CryptoError("randomness")],
+  ] as const)("%s keeps an intact record", async (_, which, failure) => {
+    const { store, bytes } = await lostRecord();
+    const method = which === "root" ? "restoreRootKey" : "restoreSession";
+    const spy = jest.spyOn(crypto, method).mockImplementation(() => {
+      throw failure;
+    });
+    try {
+      await expect(discardDamagedAccountRecord(crypto, store, f.hubRootKey, bytes)).rejects.toBe(
+        failure,
+      );
+      await expect(resumeAccount(crypto, options(store, fakeHub([]).fetch))).rejects.toBe(failure);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await store.get("account")).toEqual(bytes);
+  });
+
+  test("a damage code from a key restore counts as damage", async () => {
+    const { store, bytes } = await lostRecord();
+    const spy = jest.spyOn(crypto, "restoreRootKey").mockImplementation(() => {
+      throw new CryptoError("state_corrupt");
+    });
+    try {
+      expect(await discardDamagedAccountRecord(crypto, store, f.hubRootKey, bytes)).toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await store.get("account")).toBeNull();
+  });
+
+  test("a failure while parsing the body that is not a damage check keeps the record", async () => {
+    const { store, bytes } = await lostRecord();
+    const failure = new RangeError("Maximum call stack size exceeded");
+    const spy = jest.spyOn(JSON, "parse").mockImplementationOnce(() => {
+      throw failure;
+    });
+    try {
+      await expect(discardDamagedAccountRecord(crypto, store, f.hubRootKey, bytes)).rejects.toBe(
+        failure,
+      );
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await store.get("account")).toEqual(bytes);
+  });
+
+  test.each([false, true])(
+    "a store that rejects (wrote first: %s): a retry or a read shows the state",
+    async (wrote) => {
+      const { store, inner } = failingStore((c) => c.expected && !c.next, wrote);
+      const damaged = new TextEncoder().encode("not a record");
+      await inner.set("account", damaged);
+      await expect(
+        discardDamagedAccountRecord(crypto, store, f.hubRootKey, damaged),
+      ).rejects.toThrow("storage failed");
+      if (wrote) {
+        expect(await inner.get("account")).toBeNull();
+        expect(await discardDamagedAccountRecord(crypto, inner, f.hubRootKey, damaged)).toBe(false);
+      } else {
+        expect(await inner.get("account")).toEqual(damaged);
+        expect(await discardDamagedAccountRecord(crypto, inner, f.hubRootKey, damaged)).toBe(true);
+      }
+      // A stale call leaves a replacement untouched.
+      acknowledged(await createAccount(crypto, options(inner, fakeHub(["ack"]).fetch)));
+      const replacement = await inner.get("account");
+      expect(await discardDamagedAccountRecord(crypto, inner, f.hubRootKey, damaged)).toBe(false);
+      expect(await inner.get("account")).toEqual(replacement);
+    },
+  );
+});
+
+describe("signing out against a store that rejects", () => {
+  test.each([false, true])(
+    "(wrote first: %s): a retry or a read shows the state",
+    async (wrote) => {
+      let armed = false;
+      const { store, inner } = failingStore((c) => armed && c.expected && c.next, wrote);
+      const created = acknowledged(
+        await createAccount(crypto, options(store, fakeHub(["ack"]).fetch)),
+      );
+      const finalized = await finalizeAccount(crypto, store, f.hubRootKey, created.record);
+      if (finalized === null) throw new Error("not finalized");
+      armed = true;
+      await expect(markSignedOut(store, finalized)).rejects.toThrow("storage failed");
+      const current = await readAccountRecord(inner);
+      expect(current?.state).toBe(wrote ? "signed_out" : "finalized");
+      const retried = await markSignedOut(inner, finalized);
+      expect(retried).toMatchObject({ state: "signed_out", revision: finalized.revision + 1 });
+      if (wrote) expect(retried).toEqual(current);
+
+      // A stale call leaves a replacement untouched.
+      const other = await lostRecord();
+      await inner.set("account", other.bytes);
+      expect(await markSignedOut(inner, finalized)).toBeNull();
+      expect(await inner.get("account")).toEqual(other.bytes);
+    },
+  );
+});
+
+describe("finalizing an already finalized record", () => {
+  test("checks its keys on the fast path", async () => {
+    const { bytes } = await lostRecord();
+    const finalized = await finalizedBytes(bytes);
+    const [root, device, json] = partsOf(finalized) as [Uint8Array, Uint8Array, Uint8Array];
+    const store = new MemorySecretStore();
+    await store.set("account", withParts(finalized, [withByte(root, 0, 0), device, json]));
+    const record = await readAccountRecord(store);
+    if (record === null) throw new Error("no record");
+    await expect(finalizeAccount(crypto, store, f.hubRootKey, record)).rejects.toBeInstanceOf(
+      AccountRecordDamagedError,
+    );
+    await store.set("account", finalized);
+    const otherHub = crypto.generateRootKey().verifyingKey;
+    await expect(finalizeAccount(crypto, store, otherHub, record)).rejects.toMatchObject({
+      code: "wrong_hub",
+    });
+    expect(await finalizeAccount(crypto, store, f.hubRootKey, record)).toEqual(record);
+  });
+
+  test("checks its keys after losing the write to another finalize", async () => {
+    const { bytes } = await lostRecord();
+    const finalized = await finalizedBytes(bytes);
+    const [root, device, json] = partsOf(finalized) as [Uint8Array, Uint8Array, Uint8Array];
+    const cases: [Uint8Array, Uint8Array, unknown][] = [
+      [
+        f.hubRootKey,
+        withParts(finalized, [withByte(root, 0, 0), device, json]),
+        expect.any(AccountRecordDamagedError),
+      ],
+      [f.hubRootKey, finalized, null],
+    ];
+    for (const [hubRootKey, raced, expected] of cases) {
+      const inner = new MemorySecretStore();
+      await inner.set("account", bytes);
+      const pending = await readAccountRecord(inner);
+      if (pending === null) throw new Error("no record");
+      // Another finalize writes first: the store holds `raced` when this
+      // call's write compares.
+      const store: SecretStore = {
+        get: (name) => inner.get(name),
+        set: (name, value) => inner.set(name, value),
+        delete: (name) => inner.delete(name),
+        replace: async (name, expectedBytes, next) => {
+          await inner.set(name, raced);
+          return inner.replace(name, expectedBytes, next);
+        },
+      };
+      const outcome = await finalizeAccount(crypto, store, hubRootKey, pending).then(
+        (value) => value,
+        (error: unknown) => error,
+      );
+      if (expected === null) {
+        expect(outcome).toMatchObject({ id: pending.id, state: "finalized" });
+      } else {
+        expect(outcome).toEqual(expected);
+      }
+    }
+  });
+});
+
+/** Sets the revision in the header of `bytes` and reseals it. */
+function withRevision(bytes: Uint8Array, revision: number): Uint8Array {
+  const copy = bytes.slice();
+  new DataView(copy.buffer).setUint32(22, revision);
+  return resealed(copy);
+}
+
+describe("the revision limit", () => {
+  const max = 0xffff_ffff;
+
+  test("an attempt leaves room to acknowledge, finalize and sign out", async () => {
+    const { bytes, hub } = await lostRecord(["ack"]);
+    const store = new MemorySecretStore();
+    await store.set("account", withRevision(bytes, max - 4));
+    const created = acknowledged(await resumeAccount(crypto, options(store, hub.fetch)));
+    expect(created.record).toMatchObject({ state: "acknowledged", revision: max - 2 });
+    const finalized = await finalizeAccount(crypto, store, f.hubRootKey, created.record);
+    expect(finalized).toMatchObject({ state: "finalized", revision: max - 1 });
+    if (finalized === null) throw new Error("not finalized");
+    expect(await markSignedOut(store, finalized)).toMatchObject({
+      state: "signed_out",
+      revision: max,
+    });
+  });
+
+  test("an attempt that would take that room fails before sending, and the rest still works", async () => {
+    const { bytes, hub } = await lostRecord(["ack"]);
+    const store = new MemorySecretStore();
+    const limited = withRevision(bytes, max - 3);
+    await store.set("account", limited);
+    await expect(resumeAccount(crypto, options(store, hub.fetch))).rejects.toBeInstanceOf(
+      RangeError,
+    );
+    // Only the first, lost request reached the hub.
+    expect(hub.attempts).toHaveLength(1);
+    expect(await store.get("account")).toEqual(limited);
+    const record = await readAccountRecord(store);
+    if (record === null) throw new Error("no record");
+    const finalized = await finalizeAccount(crypto, store, f.hubRootKey, record);
+    expect(finalized).toMatchObject({ state: "finalized", revision: max - 2 });
+    if (finalized === null) throw new Error("not finalized");
+    expect(await markSignedOut(store, finalized)).toMatchObject({ revision: max - 1 });
+  });
+});
+
+describe("the write limit", () => {
+  /**
+   * A store whose first `losses` attempt writes lose their comparison
+   * without changing anything, as if another sender wrote the same bytes.
+   * Once all of them are lost, a read rejects.
+   */
+  function losingStore(losses: number) {
+    const inner = new MemorySecretStore();
+    let lost = 0;
+    let updates = 0;
+    const store: SecretStore = {
+      get: async (name) => {
+        if (lost === losses && losses === 32) throw new Error("read after the last write");
+        return inner.get(name);
+      },
+      set: (name, value) => inner.set(name, value),
+      delete: (name) => inner.delete(name),
+      replace: async (name, expected, next) => {
+        if (expected !== null && next !== null) {
+          updates += 1;
+          if (lost < losses) {
+            lost += 1;
+            return false;
+          }
+        }
+        return inner.replace(name, expected, next);
+      },
+    };
+    return { store, inner, updates: () => updates };
+  }
+
+  test("the 32nd write can still win", async () => {
+    const { store, updates } = losingStore(31);
+    const hub = fakeHub(["ack"]);
+    const created = acknowledged(await createAccount(crypto, options(store, hub.fetch)));
+    expect(hub.attempts).toHaveLength(1);
+    // 32 attempt writes and one acknowledgement.
+    expect(updates()).toBe(33);
+    expect(created.record).toMatchObject({ attempts: 1, state: "acknowledged" });
+  });
+
+  test("after 32 lost writes nothing is sent, and a fresh call can succeed", async () => {
+    const { store, inner, updates } = losingStore(32);
+    const hub = fakeHub(["ack"]);
+    await expect(createAccount(crypto, options(store, hub.fetch))).rejects.toBeInstanceOf(
+      AccountRecordChangedError,
+    );
+    expect(updates()).toBe(32);
+    expect(hub.attempts).toHaveLength(0);
+    expect(await readAccountRecord(inner)).toMatchObject({ state: "pending", attempts: 0 });
+    acknowledged(await resumeAccount(crypto, options(inner, hub.fetch)));
+  });
+});

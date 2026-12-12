@@ -19,7 +19,7 @@ import {
   unixSeconds,
   type WhitespaceCrypto,
 } from "./core.ts";
-import { CryptoError } from "./errors.ts";
+import { CryptoError, type ErrorCode } from "./errors.ts";
 import type { SecretStore } from "./store.ts";
 
 export interface CreateAccountOptions {
@@ -63,8 +63,10 @@ export interface AccountRecord {
   /** Random, fixed when the record is made. 32 lowercase hex digits. */
   readonly id: string;
   /**
-   * Starts at 0 and grows by one with every write of the record. A write
-   * that would take it past 2^32 - 1 fails with a `RangeError`.
+   * The initial write sets it to zero, and each replacement that updates the
+   * record increments it. A write that would leave fewer revisions below
+   * 2^32 - 1 than the record's later transitions need (acknowledge,
+   * finalize and sign out) throws a `RangeError`.
    */
   readonly revision: number;
   /**
@@ -94,7 +96,8 @@ export type AcknowledgementReason =
 /**
  * The hub answered the creation request with a success status, but the body
  * is not an acknowledgement of this account and these keys. An invalid
- * acknowledgement leaves the record unchanged by this call.
+ * acknowledgement leaves the record's state unchanged by this call, and the
+ * attempt remains recorded.
  */
 export class AcknowledgementError extends Error {
   readonly kind = "acknowledgement";
@@ -176,9 +179,10 @@ export class StoreOccupiedError extends Error {
 }
 
 /**
- * `AccountRecordChangedError` means the call observed that its record had
- * been discarded or replaced and did not store an acknowledgement. If it
- * observed this before sending, it sent no enrolment request.
+ * `AccountRecordChangedError` means the call could not obtain send
+ * permission or record the acknowledgement because the record was absent,
+ * replaced, in an incompatible state, or changed too often to complete the
+ * write.
  */
 export class AccountRecordChangedError extends Error {
   constructor() {
@@ -205,11 +209,12 @@ export class AccountRecordDamagedError extends Error {
   }
 }
 
-// Errors from the store and the clock pass through the account helpers
-// unchanged, and an invalid hub key fails with its own `CryptoError`. A
-// malformed record structure or a failed checksum throws
-// `AccountRecordDamagedError`, and a helper that restores a key also throws
-// it if a stored key cannot be loaded or does not match the record.
+// Store errors and clock exceptions during local certificate or body
+// construction propagate. A clock exception when the API client invokes the
+// signer becomes a `signer_failed` result. An invalid hub key fails with its
+// own `CryptoError`. A malformed record structure or a failed checksum
+// throws `AccountRecordDamagedError`, and a helper that restores a key also
+// throws it if a deterministic check of a stored key fails.
 
 /**
  * Generates a root key, reserves an account for it, generates the first
@@ -220,9 +225,13 @@ export class AccountRecordDamagedError extends Error {
  * state with no attempts, using `replace` so that it never overwrites
  * another record. After the client has built and signed the request, and
  * before it sends it, this call records its attempt in the record with a
- * compare-and-write on the version it holds. If that version is gone, it
- * sends nothing and throws `AccountRecordChangedError`. If the store
- * rejects that write, the store's error comes back and nothing was sent.
+ * compare-and-write on the version it holds. If the comparison loses to a
+ * write on the same sendable record with the same keys and enrolment body,
+ * the call retries on the newer bytes, up to 32 writes total. If the record
+ * disappears, is replaced, becomes unsendable, or the call exhausts those
+ * writes, it throws `AccountRecordChangedError` before invoking the
+ * transport. If the store rejects that write, the store's error comes back
+ * and nothing was sent.
  *
  * - A matching acknowledgement moves a pending record to `acknowledged`,
  *   or returns the same record if another call already acknowledged or
@@ -296,7 +305,18 @@ export async function createAccount(
  * Sends the enrolment of a `pending` or `acknowledged` account record
  * again, signed anew, and finishes as `createAccount` does. Before it
  * sends, it records its attempt with a compare-and-write, so a record that
- * was discarded in the meantime is not sent. A fresh retry of the same
+ * was discarded in the meantime is not sent.
+ *
+ * Discarding a version with zero attempts prevents any helper from sending
+ * its enrolment. With a recorded attempt, a sender may still invoke the
+ * transport after discard, or its request may already have reached the
+ * hub. A call whose result processing observes the missing or replaced
+ * record throws `AccountRecordChangedError` without writing an
+ * acknowledgement. Concurrent resumes can both succeed if they obtain send
+ * permission and observe a compatible record while processing their
+ * responses.
+ *
+ * A fresh retry of the same
  * certificate can return 200 if it passes the enrolment checks and the
  * device key has no recorded revocation (identity protocol section 10.8),
  * so this recovers an account whose creation answer was lost.
@@ -360,9 +380,10 @@ export async function readAccountRecord(store: SecretStore): Promise<AccountReco
  *
  * It takes a `pending` or `acknowledged` record and first checks that its
  * keys load for `hubRootKey`, belong to the record's account and match the
- * enrolment body. Returns the finalized record, including an already
- * finalized record with the same ID, or `null` if the requested version is
- * unavailable. A version read earlier can lose a race with a later write,
+ * enrolment body. Returns the finalized record, or `null` if the requested
+ * version is unavailable. It also returns an already finalized record with
+ * the same ID, after checking that its keys load for `hubRootKey` and
+ * belong to the record's account. A version read earlier can lose a race with a later write,
  * such as a resume that records its attempt, and `null` then asks the app
  * to read the record again.
  */
@@ -379,19 +400,30 @@ export async function finalizeAccount(
   try {
     const parsed = parseRecord(bytes);
     if (parsed.info.id !== record.id) return null;
-    if (parsed.info.state === "finalized") return parsed.info;
+    if (parsed.info.state === "finalized") {
+      checkKeys(crypto, hubRootKey, parsed);
+      return parsed.info;
+    }
     if (parsed.body === null || parsed.info.revision !== record.revision) return null;
-    const keys = openKeys(crypto, hubRootKey, parsed);
-    keys.rootKey.dispose();
-    keys.session?.dispose();
+    checkKeys(crypto, hubRootKey, parsed);
     next = reencode(parsed, { state: "finalized", json: new Uint8Array() });
     if (await store.replace("account", bytes, next)) return infoOf(next);
   } finally {
     bytes.fill(0);
     next?.fill(0);
   }
-  const current = await readAccountRecord(store);
-  return current?.id === record.id && current.state === "finalized" ? current : null;
+  // Another write came first. A same-ID finalized record is the result, once
+  // its keys pass the same checks.
+  const current = await store.get("account");
+  if (current === null) return null;
+  try {
+    const parsed = parseRecord(current);
+    if (parsed.info.id !== record.id || parsed.info.state !== "finalized") return null;
+    checkKeys(crypto, hubRootKey, parsed);
+    return parsed.info;
+  } finally {
+    current.fill(0);
+  }
 }
 
 /**
@@ -454,12 +486,17 @@ export async function markSignedOut(
 
 /**
  * Deletes a damaged account record, in any state, once the app chooses to.
- * `snapshot` is the value the app read with `store.get("account")`. It
- * deletes only if `snapshot` fails the checks of `resumeAccount` with
- * `AccountRecordDamagedError` and the store still holds exactly these
- * bytes, and returns whether it deleted. It returns `false` for an intact
- * record, and a record made for another hub fails with `wrong_hub`.
- * `snapshot` is not changed.
+ * `snapshot` is the value the app read with `store.get("account")`.
+ *
+ * The helper checks the snapshot's structure and checksum and restores the
+ * keys present in that state, including checking the session's account and
+ * any enrolment body. It deletes only the bytes it validated, and only after
+ * a deterministic damage check fails.
+ *
+ * It returns whether it deleted: `false` for an intact record or if the
+ * store no longer holds exactly these bytes. A record made for another hub
+ * fails with `wrong_hub`, and a failure of the module that is not a damage
+ * check, such as `unexpected`, passes through. `snapshot` is not changed.
  *
  * A damaged record can still hold a key the app can recover by other
  * means, so the app keeps the bytes it needs before it calls this.
@@ -472,18 +509,20 @@ export async function discardDamagedAccountRecord(
 ): Promise<boolean> {
   checkHubKey(crypto, hubRootKey);
   if (!(snapshot instanceof Uint8Array)) throw new CryptoError("invalid_input");
+  // The store compares against this private copy, so a change to
+  // `snapshot` after the check cannot change what is deleted.
   const copy = new Uint8Array(snapshot);
   try {
-    const keys = openKeys(crypto, hubRootKey, parseRecord(copy));
-    keys.rootKey.dispose();
-    keys.session?.dispose();
-    return false;
-  } catch (error: unknown) {
-    if (!(error instanceof AccountRecordDamagedError)) throw error;
+    try {
+      checkKeys(crypto, hubRootKey, parseRecord(copy));
+      return false;
+    } catch (error: unknown) {
+      if (!(error instanceof AccountRecordDamagedError)) throw error;
+    }
+    return await store.replace("account", copy, null);
   } finally {
     copy.fill(0);
   }
-  return store.replace("account", snapshot, null);
 }
 
 /**
@@ -541,16 +580,41 @@ function checkHubKey(crypto: WhitespaceCrypto, hubRootKey: Uint8Array): void {
 }
 
 /**
- * Restores a key from the record. A stored form that does not load is a
- * damaged record, except a session made for another hub, which stays
- * `wrong_hub`. The hub key was checked before.
+ * The codes with which the module rejects stored bytes deterministically: a
+ * stored key form that does not load (`state_corrupt`, `wrong_key_kind`),
+ * and a certificate that fails the checks of identity protocol section 8.
+ */
+const damageCodes: ReadonlySet<ErrorCode> = new Set<ErrorCode>([
+  "state_corrupt",
+  "wrong_key_kind",
+  "malformed",
+  "over_limit",
+  "unknown_version",
+  "unknown_critical_extension",
+  "unsupported_algorithm",
+  "wrong_structure_type",
+  "wrong_signer",
+  "bad_signature",
+  "not_yet_valid",
+  "expired",
+  "wrong_account",
+]);
+
+/**
+ * Restores a key from the record. Only a code of `damageCodes` makes the
+ * record damaged. Any other failure, such as `unexpected` from a trap in
+ * the module or `wrong_hub` for a session of another hub, passes through,
+ * so it never authorizes deleting the record. The hub key was checked
+ * before.
  */
 function fromRecord<T>(restore: () => T): T {
   try {
     return restore();
   } catch (error: unknown) {
-    if (error instanceof CryptoError && error.code === "wrong_hub") throw error;
-    throw new AccountRecordDamagedError();
+    if (error instanceof CryptoError && damageCodes.has(error.code)) {
+      throw new AccountRecordDamagedError();
+    }
+    throw error;
   }
 }
 
@@ -575,6 +639,11 @@ function openKeys(crypto: WhitespaceCrypto, hubRootKey: Uint8Array, parsed: Pars
     if (session.accountText !== parsed.info.account) throw new AccountRecordDamagedError();
     const body = parsed.body;
     if (body !== null) {
+      // Base64url without padding, as the module writes it, so decoding
+      // cannot fail.
+      if (!/^[A-Za-z0-9_-]*$/.test(body.certificate) || body.certificate.length % 4 === 1) {
+        throw new AccountRecordDamagedError();
+      }
       const own = session;
       // The certificate check is only that it is not from the future, so
       // the latest time leaves the signature, account and key checks.
@@ -593,6 +662,13 @@ function openKeys(crypto: WhitespaceCrypto, hubRootKey: Uint8Array, parsed: Pars
     session?.dispose();
     throw error;
   }
+}
+
+/** Checks that the keys of a parsed record load and belong to it, and releases them. */
+function checkKeys(crypto: WhitespaceCrypto, hubRootKey: Uint8Array, parsed: Parsed): void {
+  const keys = openKeys(crypto, hubRootKey, parsed);
+  keys.rootKey.dispose();
+  keys.session?.dispose();
 }
 
 /** The keys, the body and the parsed bytes of the record a call works on. */
@@ -661,7 +737,7 @@ async function submit(
   return { ok: true, record, rootKey: held.rootKey, session: held.session, client };
 }
 
-/** How often a helper writes again after another call changed the record. */
+/** How many writes a helper makes at most, the first one included. */
 const maxWriteRounds = 32;
 
 /** Reads the record of `id` again, also checking that it holds the held keys. */
@@ -699,13 +775,15 @@ function sameKeys(parsed: Parsed, held: Held): boolean {
 async function recordAttempt(store: SecretStore, held: Held): Promise<void> {
   let expected = encode(held.parsed.header, partsOf(held.parsed));
   try {
-    for (let round = 0; round < maxWriteRounds; round++) {
+    for (let write = 1; ; write++) {
       const next = reencode(parseRecord(expected), { attempt: true });
       try {
         if (await store.replace("account", expected, next)) return;
       } finally {
         next.fill(0);
       }
+      // The last write failed: no read follows, so nothing hides this error.
+      if (write === maxWriteRounds) throw new AccountRecordChangedError();
       expected.fill(0);
       const current = await reread(store, held);
       expected = current.bytes;
@@ -714,7 +792,6 @@ async function recordAttempt(store: SecretStore, held: Held): Promise<void> {
         throw new AccountRecordChangedError();
       }
     }
-    throw new AccountRecordChangedError();
   } finally {
     expected.fill(0);
   }
@@ -815,6 +892,18 @@ const checksumLength = 4;
 const states: readonly AccountState[] = ["pending", "acknowledged", "finalized", "signed_out"];
 const maxCounter = 0xffff_ffff;
 
+/**
+ * The writes a record in each state may still need: acknowledge, finalize
+ * and sign out. Every write keeps that many revisions free, so an attempt
+ * can never use up the revisions that finalizing or signing out needs.
+ */
+const laterWrites: Readonly<Record<AccountState, number>> = {
+  pending: 3,
+  acknowledged: 2,
+  finalized: 1,
+  signed_out: 0,
+};
+
 interface Header {
   readonly id: Uint8Array;
   readonly revision: number;
@@ -913,33 +1002,41 @@ function reencode(
   },
 ): Uint8Array {
   const { header } = parsed;
+  const state = change.state ?? header.state;
+  const revision = header.revision + 1;
   const attempts = header.attempts + (change.attempt === true ? 1 : 0);
-  if (header.revision >= maxCounter || attempts > maxCounter) {
+  if (revision + laterWrites[state] > maxCounter || attempts > maxCounter) {
     throw new RangeError("the account record's counters are at their limit");
   }
-  const next: Header = {
-    ...header,
-    state: change.state ?? header.state,
-    revision: header.revision + 1,
-    attempts,
-  };
+  const next: Header = { ...header, state, revision, attempts };
   return encode(next, [parsed.root, change.device ?? parsed.device, change.json ?? parsed.json]);
+}
+
+/**
+ * The UTF-8 JSON of an enrolment body. Invalid UTF-8 (a `TypeError` from the
+ * decoder) and invalid JSON (a `SyntaxError`) make the record damaged. The
+ * names are compared because the decoder of Node can throw errors of
+ * another realm.
+ */
+function parseJson(json: Uint8Array): unknown {
+  try {
+    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(json));
+  } catch (error: unknown) {
+    const name = (error as { name?: unknown } | null)?.name;
+    if (name === "TypeError" || name === "SyntaxError") throw new AccountRecordDamagedError();
+    throw error;
+  }
 }
 
 function infoOf(bytes: Uint8Array): AccountRecord {
   return parseRecord(bytes).info;
 }
 
-/** Parses a record. Every failure is the same `AccountRecordDamagedError`. */
+/**
+ * Parses a record. Bytes that break the layout or fail the checksum throw
+ * `AccountRecordDamagedError`. Any other failure passes through.
+ */
 function parseRecord(bytes: Uint8Array): Parsed {
-  try {
-    return parseUnchecked(bytes);
-  } catch {
-    throw new AccountRecordDamagedError();
-  }
-}
-
-function parseUnchecked(bytes: Uint8Array): Parsed {
   const damaged = () => new AccountRecordDamagedError();
   const length = bytes.length;
   if (length < headerLength + checksumLength) throw damaged();
@@ -975,7 +1072,7 @@ function parseUnchecked(bytes: Uint8Array): Parsed {
   if (state === "finalized" || state === "signed_out") {
     if (json.length !== 0) throw damaged();
   } else {
-    const value: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(json));
+    const value = parseJson(json);
     if (typeof value !== "object" || value === null) throw damaged();
     const fields = value as { account?: unknown; certificate?: unknown };
     if (typeof fields.certificate !== "string" || fields.account !== account) throw damaged();
