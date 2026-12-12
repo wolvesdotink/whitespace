@@ -74,7 +74,7 @@ The protocol has four roles. One party can hold several roles. Whitespace runs t
 
 ### Creator
 
-An account that publishes media. An account has one root signing key and one signing key per device. The root key certifies the device keys with device certificates, which the identity protocol defines and the key directory distributes. Device keys sign manifests. Root keys never sign storage structures.
+An account that publishes media. An account has one root signing key and one signing key per device. The root key certifies the device keys with device certificates, which the identity protocol defines and the key directory distributes. Device keys sign manifests, and posts as the posts protocol, `docs/protocol/posts.md`, defines. Root keys never sign storage structures.
 
 A creator is trusted for one thing: the choice of the original bytes of their own post. A manifest signed by a device key of an account means that the holder of that key chose exactly those bytes for that account.
 
@@ -83,7 +83,7 @@ A creator is trusted for one thing: the choice of the original bytes of their ow
 The central server. It runs the accounts, stores posts and manifests, issues upload grants, scans media, makes derived objects and can delist any content id. It holds two signing keys for this protocol:
 
 - The hub grant key signs upload grants, leases and delist pages.
-- The hub media key signs derivations.
+- The hub media key signs derivations. It also signs the publication records of the posts protocol (its section 12.4), which carry the hub's receipt time of a post's manifest.
 
 The two keys are separate so that a leak of the grant key, which an online service uses all the time, does not let anyone sign derived media.
 
@@ -335,7 +335,7 @@ Each structure type has its own type code and its own ML-DSA context string. The
 | 4         | lease           | hub grant key    | ML-DSA-65     | `whitespace/storage/v1/lease`            |
 | 5         | delist page     | hub grant key    | ML-DSA-65     | `whitespace/storage/v1/delist-page`      |
 
-The identity protocol uses the same envelope for its own structures. It assigns codes 16 to 18, reserves codes up to 31, and lists them with their parameter sets and contexts in its section 7.3. Codes 0, 6 to 15 and 32 to 255 are not assigned. No other protocol may use a context string that starts with `whitespace/storage/`.
+The identity protocol uses the same envelope for its own structures. It assigns codes 16 to 18, reserves codes up to 31, and lists them with their parameter sets and contexts in its section 7.3. The posts protocol, `docs/protocol/posts.md`, assigns codes 32 and 33, reserves codes up to 47, and lists them in its section 6.2. Codes 0, 6 to 15 and 48 to 255 are not assigned. No other protocol may use a context string that starts with `whitespace/storage/`.
 
 ### 6.6 Shared payload elements
 
@@ -464,7 +464,7 @@ The two checks cannot both fail, because expires at is after created at. A verif
 
 A retained copy. The creator's private archive and a collaboration record keep an expired story (section 17.3). Only for these, a verifier performs every check of this section except check 2. The result is a retained manifest, not a verified one: no derivation verifies against it (section 9.2), and a viewer MUST NOT display it anywhere but in that archive or record.
 
-The verifier MUST also check, through the directory, that the signing key is a device key of the account the manifest names, and was valid when the hub received the manifest. A manifest is not bound to a post id: the hub binds the manifest to the post it publishes.
+The verifier MUST also check, through the directory, that the signing key is a device key of the account the manifest names, and was valid when the hub received the manifest. A manifest is not bound to a post id and names no post. The post names its manifest by manifest id, signed by the creator, see section 10 of the posts protocol.
 
 What a viewer may conclude from a valid manifest: the holder of that device key chose exactly these bytes, with these media types and roles, for this account, suggested these locations, and, for a story, chose when it ends. Nothing more. It says nothing about whether the post still exists.
 
@@ -854,12 +854,14 @@ Rejected alternative: a separate request in which the hub asks a provider which 
 
 A viewer that wants to display an object:
 
-1. Gets the manifest envelope of a published post from the hub, looks up the signer key id in the directory, checks that the key is a device key of the manifest's account, and verifies the manifest by section 8 at its current time. The current time is the time from its time floor (section 13), here and in every later step.
+1. Gets the manifest envelope of a published post from the hub, looks up the signer key id in the directory, checks that the key is a device key of the manifest's account and was not revoked at or before the hub's signed receipt time of the manifest (section 12), and verifies the manifest by section 8 at its current time. The current time is the time from its time floor (section 13), here and in every later step.
 2. For derived objects, gets the derivation envelopes from the hub and verifies each one by section 9 with the hub media key and the verified manifest, at its current time.
 3. Takes the object only from an entry of the manifest verified in step 1 or of a derivation verified in step 2. It MUST NOT display any other object, whatever a provider, a link or a playlist offers. For HLS, section 9.3 narrows this to one derivation per playback.
 4. Skips objects with an unknown role or media type.
 5. Fetches the object from one of its locations, or from a source the hub names, and verifies it by section 5.3. On failure it tries the next source.
 6. Uses the bytes only after verification succeeds, and decodes them as the media type of the signed entry. It MUST ignore any media type that a provider sends with the bytes, such as an HTTP `Content-Type`.
+
+For a post, the posts protocol narrows step 3: a viewer shows only originals that an image block of the post names, and their derived objects (its section 10.3).
 
 A viewer MUST NOT display an object that the hub has marked as delisted, see section 16. Section 7.2 of the HTTP binding says how the hub marks it.
 
@@ -887,8 +889,8 @@ The directory MUST meet these requirements:
 Rotation and revocation, as this protocol needs them:
 
 - A creator can add a device key at any time, and manifests signed by it verify once the directory lists it.
-- A manifest signed by a device key that was revoked at time R stays valid only if the hub recorded receiving the manifest before R. R is the time the hub recorded receiving the revocation, see section 9.4 of the identity protocol. The created at field cannot decide this, because the holder of a stolen key can set it to any time. The directory or the hub MUST therefore provide the hub's receipt time for each published manifest.
-- After a rotation of the hub grant key, providers MUST accept grants signed by the old key until the old key's last grant has expired, leases signed by it until 3900 seconds after the rotation, and delist pages signed by it until 900 seconds after the rotation, and no longer. Leases a provider accepted and delistings it recorded before stay in force. A provider cannot see when the old key's last grant expires. It takes the three cut-offs, for grants, leases and delist pages, from the directory entry of the old key, or from its operator's configuration until the directory exists. Each cut-off is a provider clock value. The provider checks the key and its cut-off when it verifies the envelope, and again in the atomic step that accepts, under that step's locks: for a grant in step 4 before the first byte, under the grant id lock (section 10.3), and for a lease in step 2 of accepting a lease, under the content id locks (section 10.4). The second check uses the clock reading that step acts on and what the provider knows of the key at that moment, so a rotation that the provider learns of while a grant or lease waits for its locks counts. A grant or lease that passed the first verification before the cut-off and reaches that step at or after it is refused with `wrong_signer`, as the first verification would refuse it at that reading. A delist page is checked against its cut-off only when the provider verifies it, and section 16.3 says why once is enough. The steps after the bytes of an upload verify do not check the grant cut-off again: the provider accepted the grant at step 4, and the completion deadline bounds the rest of the upload. After a rotation of the hub media key, derivations signed by the old key stay valid unless the key is revoked.
+- A manifest signed by a device key that was revoked at time R stays valid only if the hub recorded receiving the manifest before R. R is the time the hub recorded receiving the revocation, see section 9.4 of the identity protocol. The created at field cannot decide this, because the holder of a stolen key can set it to any time. A verifier MUST therefore take the hub's receipt time of a manifest from a statement signed by the hub or the directory, never from an unsigned answer. For the manifest of a post, the publication record of the posts protocol carries this time, signed by the hub media key (its section 12.4).
+- After a rotation of the hub grant key, providers MUST accept grants signed by the old key until the old key's last grant has expired, leases signed by it until 3900 seconds after the rotation, and delist pages signed by it until 900 seconds after the rotation, and no longer. Leases a provider accepted and delistings it recorded before stay in force. A provider cannot see when the old key's last grant expires. It takes the three cut-offs, for grants, leases and delist pages, from the directory entry of the old key, or from its operator's configuration until the directory exists. Each cut-off is a provider clock value. The provider checks the key and its cut-off when it verifies the envelope, and again in the atomic step that accepts, under that step's locks: for a grant in step 4 before the first byte, under the grant id lock (section 10.3), and for a lease in step 2 of accepting a lease, under the content id locks (section 10.4). The second check uses the clock reading that step acts on and what the provider knows of the key at that moment, so a rotation that the provider learns of while a grant or lease waits for its locks counts. A grant or lease that passed the first verification before the cut-off and reaches that step at or after it is refused with `wrong_signer`, as the first verification would refuse it at that reading. A delist page is checked against its cut-off only when the provider verifies it, and section 16.3 says why once is enough. The steps after the bytes of an upload verify do not check the grant cut-off again: the provider accepted the grant at step 4, and the completion deadline bounds the rest of the upload. After a rotation of the hub media key, derivations and publication records signed by the old key stay valid unless the key is revoked.
 
 ## 13. Time
 
@@ -1148,7 +1150,7 @@ The plan asks the platform to check that a published story is the draft the bran
 
 The creator's device key signs the content id, size, media type and role of each original. The collaboration record stores the originals of the draft manifest the brand approved: content id and size of each. When the story is published, the hub compares the originals of the story's manifest with that list. The brand can check the same itself: it verifies the published manifest with the creator's device key from the directory, and compares. The comparison uses the originals, not the manifest id: the published manifest has its own created at and expires at, so its manifest id differs from the draft's.
 
-What the manifest does not cover: text, the mention, the paid-partnership label, and a text story that is not an object. Those are hub data. Approving them by hash needs signed post metadata, see section 20.
+What the manifest does not cover: text, the mention, the paid-partnership label, and a text story that is not an object. For a story, those are hub data, and approving them by hash needs signed story metadata, see section 20. For a post, the creator signs the text and the label in the post, and the brand approves the post by its post id (posts protocol, section 13).
 
 ### 17.5 Threats to expiry
 
@@ -1242,7 +1244,7 @@ Regenerating is only for deliberate changes to the format. A change that alters 
 These are undecided. None of them blocks version 1 of the formats.
 
 1. The HTTP API between app, hub and providers. Answered by the HTTP binding, `docs/protocol/storage-http.md`. Its own open questions are in its section 14.
-2. The key directory, section 12. Follow-up document: `docs/protocol/directory.md`. In particular: key transparency or pinning for root keys, and how the hub's receipt time of a manifest is published. Section 18 of the identity protocol lists the constraints it puts on the directory.
+2. The key directory, section 12. Follow-up document: `docs/protocol/directory.md`. In particular: key transparency or pinning for root keys, and how the receipt time of a manifest that no post names, such as a story's, is published. For the manifest of a post, the publication record of the posts protocol carries it (its section 12.4). Section 18 of the identity protocol lists the constraints it puts on the directory.
 3. A signed delisting notice from the hub, so that `ws-node` can act on delisting without trusting the transport. Answered: the delist page of section 16, structure type 5, signed by the hub grant key. What stays open is relisting, question 2 of the HTTP binding's section 14.
 4. Deleting a post, removing a highlight, and turning the archive off. A manifest without an expiry time has no revocation, and a lease cannot be ended early. Ending a lease needs a hub-signed release that names the lease, which a provider acts on only if no other lease keeps the object. That changes the provider's state from one time per content id to one record per lease. The delivery window of section 10.4 already bounds how long a provider must remember a released lease to refuse a replay of it.
 5. Access control for retained stories. The archive and collaboration records do not meet the plan's access rules against former viewers, section 17.3. Encrypted retained copies, signed download authorisation or a phone-only archive close the gap.
@@ -1250,7 +1252,7 @@ These are undecided. None of them blocks version 1 of the formats.
 7. Provider receipts. A provider could sign a receipt for each completed upload, and its lease acknowledgements, with its identity key, so that a lost object can be shown to be the provider's fault. The identity key exists for this, but nothing signs with it yet. Section 10.5 says why the acknowledgement of version 1 is not signed.
 8. Derivations made by providers. Version 1 has only the hub sign derivations. If `ws-node` transcodes, the hub fetches and checks its output and signs. Whether providers should ever sign derived media themselves.
 9. Spot checks of derivations. Whether the app should sometimes compare a rendition with the original to detect a hub that alters derived media.
-10. Signed post metadata. The blurhash and dominant colour are hub data. Whether the creator should sign them, or the preview, in the manifest. The same holds for the text, mention and paid-partnership label of a collaboration story, which the brand approves by hash today only for its media, section 17.4.
+10. Signed post metadata. The posts protocol, `docs/protocol/posts.md`, settles this for posts: the creator signs the text, the aspect ratio and alt text of each image, and the paid-partnership label in the post, Blurhash and dominant colour are hub data, and a preview is creator-signed when it is an entry in the creator's manifest (its section 10.4). The manifest stays as it is. Still open for stories: their text, mention and label stay hub data until the stories document exists (posts protocol, section 14), so a brand approves a collaboration story by hash only for its media, section 17.4.
 11. Verified streaming. Whether a later version adds Bao outboard verification for large single objects, section 5.4.
 12. Private media. Encryption of media for non-public posts is future work and changes the threat model.
 13. A cargo-fuzz target for the envelope and payload parsers, which the plan asks for and this version only covers with property tests.

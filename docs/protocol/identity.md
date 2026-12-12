@@ -154,12 +154,12 @@ None to the formats. `AccountId` stays 16 bytes. Storage section 12 now refers t
 | Key | Parameter set | Held by | Signs |
 |---|---|---|---|
 | root key | ML-DSA-87 | the account holder | device certificates, device revocations |
-| device key | ML-DSA-65 | one device | sign-outs, API requests, media manifests (storage section 8) |
+| device key | ML-DSA-65 | one device | sign-outs, API requests, media manifests (storage section 8), posts (posts protocol, section 6) |
 
 Rules:
 
 - An account has exactly one root key at a time. The hub records it when it creates the account.
-- A root key MUST NOT sign anything but the identity structures in its row. It never signs a storage structure or a request. The envelope enforces this: each structure type allows one parameter set (section 7.3).
+- A root key MUST NOT sign anything but the identity structures in its row. It never signs a storage structure, a post or a request. The envelope enforces this: each structure type allows one parameter set (section 7.3).
 - A device MUST generate its own device key and MUST NOT export it. A device MUST use a separate device key for each account it is signed in to.
 - The hub MUST refuse a certificate for a device key whose key id it has already certified for another account, and a certificate for any key id whose revocation it has recorded (section 9.4). So a key id names at most one account, and a revoked key never acts again.
 - The hub MUST record a certificate only from a request signed by the device key it certifies (section 10.8). So no one can make the hub record a key they do not hold, and the one account a key id names is the account its holder enrolled it in.
@@ -201,11 +201,13 @@ The canonical form starts with its own magic, ASCII `wsrq`. An envelope starts w
 | 16 | device certificate | root key | ML-DSA-87 | `whitespace/identity/v1/device-certificate` |
 | 17 | device revocation | root key | ML-DSA-87 | `whitespace/identity/v1/device-revocation` |
 | 18 | sign-out | device key | ML-DSA-65 | `whitespace/identity/v1/sign-out` |
+| 32 | post | device key | ML-DSA-65 | `whitespace/posts/v1/post` |
+| 33 | publication record | hub media key | ML-DSA-65 | `whitespace/posts/v1/publication` |
 | none | signed request | device key | ML-DSA-65 | `whitespace/identity/v1/api-request` |
 
-Codes 1 to 5 are defined in the storage protocol. Codes 16 to 31 are for identity structures, and 19 is reserved as section 6 says. No other protocol may use a context string that starts with `whitespace/identity/`.
+Codes 1 to 5 are defined in the storage protocol. Codes 32 and 33 are defined in the posts protocol, `docs/protocol/posts.md`, which reserves codes up to 47 (its section 6.2). Codes 16 to 31 are for identity structures, and 19 is reserved as section 6 says. No other protocol may use a context string that starts with `whitespace/identity/`.
 
-A device key signs four kinds of message: manifests, sign-outs, requests, and later messaging key certificates. Each has its own context, and each envelope type its own type code, so no signature of one kind verifies as another.
+A device key signs five kinds of message: manifests, posts, sign-outs, requests, and later messaging key certificates. Each has its own context, and each envelope type its own type code, so no signature of one kind verifies as another.
 
 ### 7.4 Shared payload rules
 
@@ -312,6 +314,7 @@ A revocation or sign-out takes effect at the time the hub records it. Call that 
 
 - Requests. From R on, the hub MUST refuse every request signed by the revoked key, including requests signed before R that arrive after it. What decides is the request's acceptance point, the atomic step of section 11, or of section 10.8 for an enrolment request: a request is accepted only if that step happens before the hub records the revocation.
 - Manifests. Storage section 12 states that a manifest signed by a device key revoked at R stays valid only if the hub recorded receiving the manifest before R. R is the time defined here.
+- Posts. Section 15 of the posts protocol states the same for posts, with the same R. A viewer takes the hub's receipt time of a post and of its manifest from the post's publication record, which the hub media key signs (posts protocol, section 12.4).
 - Certificates. Once it has recorded the revocation, the hub never certifies the key id again, for any account.
 - Later revocations. The first revocation or sign-out the hub records for a key decides R. A later one for the same key, of either kind, changes nothing: R stays, and the hub need not record it.
 
@@ -547,7 +550,8 @@ The directory document will define signed answers. This section states what the 
 - For each device key: its certificate envelope, exactly as received, and when the hub recorded it. The hub records it only together with the enrolment request of section 10.8 that brought it.
 - For each revoked device key: the envelope of the revocation or sign-out that revoked it, exactly as received, and R, the time the hub recorded it. Later ones for the same key need not be kept (section 9.4).
 - The replay records and the replay clock of section 11.
-- The receipt time of each manifest, which storage section 12 requires.
+- The receipt time of each manifest, which storage section 12 requires, and of each post, which section 15 of the posts protocol requires.
+- For each published post: its publication time and its publication record, as the posts protocol's section 12 defines them. The hub keeps the first publication time across retries.
 
 The hub MUST record each of these times by a clock that does not go back, such as the replay clock.
 

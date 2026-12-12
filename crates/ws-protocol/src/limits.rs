@@ -87,6 +87,34 @@ pub const MAX_QUERY_LEN: usize = 4096;
 /// Most name and value pairs in the query string of a signed request.
 pub const MAX_QUERY_PAIRS: usize = 128;
 
+/// Most blocks in one post.
+pub const MAX_POST_BLOCKS: usize = 32;
+
+/// Longest text of a text block, and longest alt text of an image block,
+/// in bytes of UTF-8. The length field has 16 bits.
+pub const MAX_TEXT_LEN: usize = 65_535;
+
+/// Longest language tag of a post, in bytes.
+pub const MAX_LANGUAGE_TAG_LEN: usize = 35;
+
+/// Most grapheme clusters in all text blocks of one post together. Not a
+/// parser limit: the hub checks it before it publishes, see section 9 of
+/// `docs/protocol/posts.md`.
+pub const MAX_POST_TEXT_CLUSTERS: usize = 5000;
+
+/// Most grapheme clusters in the alt text of one image block. Not a parser
+/// limit, like [`MAX_POST_TEXT_CLUSTERS`].
+pub const MAX_ALT_TEXT_CLUSTERS: usize = 1500;
+
+/// Most code points in one grapheme cluster of a post's text. Not a parser
+/// limit, like [`MAX_POST_TEXT_CLUSTERS`].
+pub const MAX_CLUSTER_CHARS: usize = 16;
+
+/// Most line breaks in a row in a post's text, so at most one empty line
+/// between paragraphs. Not a parser limit, like
+/// [`MAX_POST_TEXT_CLUSTERS`].
+pub const MAX_LINE_BREAKS_IN_A_ROW: usize = 2;
+
 /// Most leases in one lease batch, section 6 of
 /// `docs/protocol/storage-http.md`.
 pub const MAX_LEASE_BATCH: usize = 16;

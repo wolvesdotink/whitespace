@@ -1,6 +1,6 @@
 [package]
 name = "ws-protocol"
-description = "Data formats and verification rules of the Whitespace storage and identity protocols."
+description = "Data formats and verification rules of the Whitespace storage, identity and posts protocols."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,7 +9,12 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+# The publish rules for the text of posts: Unicode properties, NFC and
+# grapheme clusters. The same crates check display names and bios.
+icu_properties.workspace = true
 thiserror.workspace = true
+unicode-normalization.workspace = true
+unicode-segmentation.workspace = true
 ws-crypto = { path = "../ws-crypto" }
 
 [dev-dependencies]

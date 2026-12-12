@@ -4,8 +4,9 @@
 /// protocol structure, a signed request or a downloaded object.
 ///
 /// Each variant matches one error code in the specifications, section
-/// "Error codes" of `docs/protocol/storage.md` and of
-/// `docs/protocol/identity.md`. [`Error::code`] returns that code. The test
+/// "Error codes" of `docs/protocol/storage.md`, of
+/// `docs/protocol/identity.md` and of `docs/protocol/posts.md`.
+/// [`Error::code`] returns that code. The test
 /// vectors use the same codes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
 #[non_exhaustive]
@@ -46,7 +47,9 @@ pub enum Error {
     #[error("wrong structure type")]
     WrongStructureType,
 
-    /// The envelope names a signer key other than the expected key.
+    /// The envelope names a signer key other than the expected key, or
+    /// the key does not act for the expected account, or the hub recorded
+    /// its revocation at or before it received the envelope.
     #[error("wrong signer")]
     WrongSigner,
 
@@ -71,14 +74,33 @@ pub enum Error {
     #[error("wrong provider")]
     WrongProvider,
 
-    /// A derivation refers to another manifest than the one given.
+    /// A derivation or a post refers to another manifest than the one
+    /// given, or a post names a manifest and none was given, or the
+    /// reverse.
     #[error("manifest mismatch")]
     ManifestMismatch,
 
     /// A derivation names a source object that is not an original in its
-    /// manifest.
+    /// manifest, or an image block of a post names an object that is not
+    /// an original in the post's manifest.
     #[error("unknown source")]
     UnknownSource,
+
+    /// A post names a manifest that has an expiry time. A post's media
+    /// must not end.
+    #[error("expiring manifest")]
+    ExpiringManifest,
+
+    /// An image block of a post names an original whose media type is a
+    /// known type that is not an image.
+    #[error("media mismatch")]
+    MediaMismatch,
+
+    /// A publication record names another post than the one given or
+    /// requested, or another manifest than the post, or the post has no
+    /// record.
+    #[error("publication mismatch")]
+    PublicationMismatch,
 
     /// A lease acknowledgement names another lease, or has another number
     /// of states than the lease has objects.
@@ -98,8 +120,9 @@ pub enum Error {
     #[error("hash mismatch")]
     HashMismatch,
 
-    /// An identity structure or a signed request names another account
-    /// than the one the verifier expects.
+    /// An identity structure, a signed request or a post names another
+    /// account than the one the verifier expects, or a post's manifest
+    /// names another account than the post.
     #[error("wrong account")]
     WrongAccount,
 
@@ -140,6 +163,9 @@ impl Error {
             Self::WrongProvider => "wrong_provider",
             Self::ManifestMismatch => "manifest_mismatch",
             Self::UnknownSource => "unknown_source",
+            Self::ExpiringManifest => "expiring_manifest",
+            Self::MediaMismatch => "media_mismatch",
+            Self::PublicationMismatch => "publication_mismatch",
             Self::LeaseMismatch => "lease_mismatch",
             Self::CursorMismatch => "cursor_mismatch",
             Self::SizeMismatch => "size_mismatch",
@@ -173,6 +199,9 @@ mod tests {
             Error::WrongProvider,
             Error::ManifestMismatch,
             Error::UnknownSource,
+            Error::ExpiringManifest,
+            Error::MediaMismatch,
+            Error::PublicationMismatch,
             Error::LeaseMismatch,
             Error::CursorMismatch,
             Error::SizeMismatch,

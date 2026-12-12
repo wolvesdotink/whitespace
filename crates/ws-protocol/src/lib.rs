@@ -1,9 +1,10 @@
-//! Data formats and verification rules of the Whitespace storage and
-//! identity protocols.
+//! Data formats and verification rules of the Whitespace storage,
+//! identity and posts protocols.
 //!
 //! This crate is the reference implementation of
 //! `docs/protocol/storage.md`, in the [`identity`] module of
-//! `docs/protocol/identity.md`, and in the [`http`] module of the wire
+//! `docs/protocol/identity.md`, in the [`post`] module of
+//! `docs/protocol/posts.md`, and in the [`http`] module of the wire
 //! types of `docs/protocol/storage-http.md`. It has no I/O, no networking and no async
 //! code, so the hub, the storage node and the app bindings can all use it.
 //! Where this crate and a specification disagree, the committed test
@@ -31,12 +32,16 @@
 //! The [`identity`] module adds device certificates, revocations and signed
 //! API requests, which say which keys act for which account.
 //!
+//! The [`post`] module adds the signed post: an ordered list of typed
+//! blocks that names its media manifest, and the hub's signed
+//! publication record that a viewer needs before it shows a post.
+//!
 //! The [`http`] module holds the bodies and headers that the HTTP binding
 //! of the storage protocol, `docs/protocol/storage-http.md`, adds around
 //! the signed structures: lease batches and their answers, the provider
 //! description and the grant header.
 //!
-//! Each storage and identity structure travels in a signed envelope. Parsing an envelope gives a
+//! Each storage, identity and post structure travels in a signed envelope. Parsing an envelope gives a
 //! [`Signed`] value, whose contents cannot be read. Its `verify` method
 //! takes the expected key and the current time and returns a [`Verified`]
 //! value, which can. So code cannot use an unverified structure by
@@ -117,6 +122,7 @@ mod lease;
 pub mod limits;
 mod manifest;
 mod object;
+pub mod post;
 
 pub use acknowledgement::{ACKNOWLEDGEMENT_VERSION, LeaseAcknowledgement, ObjectState};
 pub use clock::TimeFloor;
