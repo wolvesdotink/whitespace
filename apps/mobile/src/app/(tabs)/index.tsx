@@ -1,12 +1,4 @@
-import {
-  EmptyState,
-  Logo,
-  logoSize,
-  Panel,
-  StoryRow,
-  type StoryRowItem,
-  useTheme,
-} from "@whitespace/ui";
+import { EmptyState, Panel, StoryRow, type StoryRowItem, useTheme } from "@whitespace/ui";
 import { useRouter } from "expo-router";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
@@ -39,11 +31,7 @@ export default function HomeScreen() {
       label={intl.formatMessage({ id: "feed.label" })}
       items={NO_ITEMS}
       header={
-        <View style={{ gap: theme.space.lg, paddingBottom: theme.space.sm }}>
-          {/* The mark is a quiet signature, in line with the first story. */}
-          <View style={{ paddingHorizontal: theme.space.lg, alignItems: "flex-start" }}>
-            <Logo width={logoSize.header} label={intl.formatMessage({ id: "app.name" })} />
-          </View>
+        <View style={{ paddingBottom: theme.space.sm }}>
           <StoryRow
             label={intl.formatMessage({ id: "stories.label" })}
             items={stories}

@@ -16,8 +16,13 @@ where
     /// and deletes its bytes. Later uploads of it are refused, and every
     /// lease acknowledgement reports it absent.
     ///
-    /// How the hub tells a provider about a delisting is open (section 20,
-    /// questions 1 and 3); the transport calls this when it learns of one.
+    /// The transport calls this for each content id of a delist page it
+    /// fetched from the hub, section 7.1 of
+    /// `docs/protocol/storage-http.md`, and only after the page verified
+    /// against the hub grant key, this provider's id and the cursor it
+    /// asked with (section 16.2 of the specification). This method does not
+    /// verify anything: a caller that passes an unverified content id lets
+    /// whoever sent it delete the object.
     ///
     /// # Errors
     ///

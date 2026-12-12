@@ -66,6 +66,9 @@ pub enum StructureType {
     Derivation,
     /// A lease, signed by the hub grant key. Code 4.
     Lease,
+    /// A page of a provider's delist list, signed by the hub grant key.
+    /// Code 5.
+    DelistPage,
     /// A device certificate, signed by an account root key. Code 16.
     DeviceCertificate,
     /// A device revocation, signed by an account root key. Code 17.
@@ -87,6 +90,7 @@ impl StructureType {
             Self::UploadGrant => 2,
             Self::Derivation => 3,
             Self::Lease => 4,
+            Self::DelistPage => 5,
             Self::DeviceCertificate => 16,
             Self::DeviceRevocation => 17,
             Self::SignOut => 18,
@@ -102,6 +106,7 @@ impl StructureType {
             Self::UploadGrant => SigningContext::new(b"whitespace/storage/v1/upload-grant"),
             Self::Derivation => SigningContext::new(b"whitespace/storage/v1/derivation"),
             Self::Lease => SigningContext::new(b"whitespace/storage/v1/lease"),
+            Self::DelistPage => SigningContext::new(b"whitespace/storage/v1/delist-page"),
             Self::DeviceCertificate => {
                 SigningContext::new(b"whitespace/identity/v1/device-certificate")
             }
@@ -126,6 +131,7 @@ impl StructureType {
             | Self::UploadGrant
             | Self::Derivation
             | Self::Lease
+            | Self::DelistPage
             | Self::SignOut
             | Self::Post
             | Self::Publication => SIGNATURE_ALGORITHM,
@@ -151,7 +157,7 @@ pub(crate) trait Codec: Sized {
 }
 
 /// A structure that travels in a signed envelope: [`Manifest`],
-/// [`UploadGrant`], [`Derivation`], [`Lease`], one of the identity structures
+/// [`UploadGrant`], [`Derivation`], [`Lease`], [`DelistPage`], one of the identity structures
 /// [`DeviceCertificate`], [`DeviceRevocation`] and [`SignOut`], a
 /// [`Post`] or a [`Publication`]. Other crates cannot implement it.
 ///
@@ -170,6 +176,7 @@ pub(crate) trait Codec: Sized {
 /// [`UploadGrant`]: crate::UploadGrant
 /// [`Derivation`]: crate::Derivation
 /// [`Lease`]: crate::Lease
+/// [`DelistPage`]: crate::DelistPage
 /// [`DeviceCertificate`]: crate::identity::DeviceCertificate
 /// [`DeviceRevocation`]: crate::identity::DeviceRevocation
 /// [`SignOut`]: crate::identity::SignOut

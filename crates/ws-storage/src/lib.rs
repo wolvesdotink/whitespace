@@ -4,8 +4,8 @@
 //! A storage provider takes uploads under hub-signed grants, keeps each
 //! object as long as hub-signed leases and the upload hold say, serves the
 //! bytes by content id, and deletes them afterwards. The hosted hub and the
-//! self-hostable `ws-node` both wrap this crate with HTTP. This crate has
-//! no HTTP.
+//! self-hostable `ws-node` both wrap this crate with the HTTP binding of
+//! `docs/protocol/storage-http.md`. This crate has no HTTP.
 //!
 //! # Parts
 //!
@@ -121,7 +121,9 @@
 //! - Call the provider inside a Tokio runtime. Every operation runs its
 //!   steps in a task of its own, so that a dropped request never stops a
 //!   step half way. See "Cancellation and cleanup" above.
-//! - Authenticate upload requests if the HTTP API document requires it.
+//! - Serve the HTTP binding, `docs/protocol/storage-http.md`. It
+//!   authenticates an upload by its grant alone, so the transport adds no
+//!   request signature.
 
 mod backend;
 mod clock;

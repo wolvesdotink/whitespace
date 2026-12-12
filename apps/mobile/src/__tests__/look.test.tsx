@@ -1,4 +1,4 @@
-import { type ColorScheme, logoSize, palettes, radius } from "@whitespace/ui";
+import { type ColorScheme, palettes, radius } from "@whitespace/ui";
 import { renderRouter, screen } from "expo-router/testing-library";
 import { StatusBar } from "expo-status-bar";
 import * as ReactNative from "react-native";
@@ -55,9 +55,7 @@ describe.each(["light", "dark"] as ColorScheme[])("in %s", (scheme) => {
 
   it("shows the empty feed as a panel on the frame", async () => {
     await renderRouter(routes, { initialUrl: "/" });
-    // The logo is a quiet mark, and nothing else labels the screen.
-    expect(screen.getByRole("img", { name: "Whitespace" })).toHaveStyle({ width: logoSize.header });
-    expect(logoSize.header).toBeLessThanOrEqual(48);
+    expect(screen.queryByRole("img", { name: "Whitespace" })).toBeNull();
     expect(screen.queryByText(/^home$/i)).toBeNull();
     expect(colorOf("Find people in Explore")).toBe(colors.panel);
     const panel = surfaceOf("Nothing here yet");

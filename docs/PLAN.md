@@ -280,6 +280,10 @@ Payments run on Stripe Connect with separate charges and transfers. Stripe handl
 
 Taken from the two references: near-black frame, warm off-white panels, corner radii of 28 to 36px, one grotesk typeface, monochrome UI, translucent pills over full-bleed photos. The UI has no colour of its own, so the content supplies it.
 
+The logo appears only at startup. Nature and equality guide one gesture. The open ring widens like a ripple and settles into a level horizon. Both ends move together around a fixed centre. The frame stays near black in both themes.
+
+Show the same centred mark from launch through the first app frame. Mount the screen and tabs underneath immediately. Aim for fully visible content within 600 to 900 ms of JavaScript starting. Shorten or skip the opening as startup uses that time, and lift every launch layer at the deadline, once the root has mounted, even if the opening never runs or its animation stops. A root that replaces the first one keeps the launch screen until its first layout, and without one until the deadline or 250 ms after it mounts, whichever is later. A touch ends it and reaches the screen. Never replay it on resume or navigation. Use only opacity and transforms on the native driver or browser compositor. With reduced motion, keep the mark still and fade within 150 ms.
+
 Rules that make it work with real uploads:
 
 - The composer crops to a fixed set of aspect ratios.
@@ -291,6 +295,7 @@ Rules that make it work with real uploads:
 - Phone first. Layouts start at a 360 pt wide screen. Primary actions sit within thumb reach at the bottom. Gestures have a visible alternative, and touch targets are at least 44 pt.
 - One surface per element. A surface does not sit inside another surface unless it is a photo. A selected tab shows its filled icon, not a box behind it, and an empty state is text on its panel, not a panel holding an illustration box.
 - Liquid Glass on iOS 26 and later, for chrome that floats over content only: the tab bar now, later a floating header or round buttons over a full-screen photo. Content (posts, text, photos) never goes on glass. Glass is tinted with the panel colour, strong enough that its icons stay readable over a white or a black photo in both themes. With Reduce Transparency on, on older iOS, on Android and on the web the same chrome is a solid panel with a hairline edge and a soft shadow. One primitive in `packages/ui` makes that choice.
+- The tab bar gets smaller while the user scrolls down a list and comes back when they scroll up, reach either end, switch tabs, press it or use the keyboard in it, and when the tabs return from a pushed screen or the app from the background. It stays one surface with all five tabs, shrinks and lowers by transform alone, and keeps 44 pt targets in a layer the transform does not scale; on iOS and Android it stays full while a screen reader runs, on every platform it stays full with Reduce Motion, and turning either on takes the full form at once. Browsers do not say whether a screen reader runs, so on the web the bar grows on keyboard use in the tab list and stays full until focus leaves it; a screen reader that moves without focus or key events can meet the compact bar, which keeps the same tabs, roles and names.
 
 **Icons.** coolicons v5, MIT licensed, 1,918 icons in five styles and three corner radii. We use Line with Round corners as the default and Fill with Round corners for active states. The source is `@coolicons/svg`. A build step turns the icons we use into `react-native-svg` components in `packages/ui`, so the app does not depend on whether `@coolicons/react` runs on native.
 

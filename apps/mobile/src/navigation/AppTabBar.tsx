@@ -1,7 +1,9 @@
 import { TabBar, type TabBarItem } from "@whitespace/ui";
 import type { BottomTabBarProps } from "expo-router/js-tabs";
+import { useContext, useEffect, useSyncExternalStore } from "react";
 import { useIntl } from "react-intl";
 import { panelIdOf, TABS, tabIdOf } from "./tabs";
+import { TabBarMinimizerContext } from "./useTabBarScroll";
 
 /**
  * Connects the design system's TabBar to the tab navigator. It sends the
@@ -11,6 +13,10 @@ import { panelIdOf, TABS, tabIdOf } from "./tabs";
  * The bar floats over the screens. It reports its height through
  * `onHeightChange`, and the tabs layout hands it to the screens, so they can
  * keep their end clear of it. See `useTabBarSpace`.
+ *
+ * It takes its form from the tabs layout's minimizer, which the screens'
+ * scrolling drives through `useTabBarScroll`. Opening another tab grows the
+ * bar, and so does a press on the compact bar.
  */
 export function AppTabBar({
   state,
@@ -40,6 +46,15 @@ export function AppTabBar({
     ];
   });
   const selected = state.routes[state.index];
+  const minimizer = useContext(TabBarMinimizerContext);
+  const compact = useSyncExternalStore(
+    minimizer?.subscribe ?? noSubscription,
+    minimizer?.compact ?? alwaysFull,
+  );
+  const selectedName = selected?.name;
+  useEffect(() => {
+    if (selectedName !== undefined) minimizer?.select(selectedName);
+  }, [minimizer, selectedName]);
   return (
     <TabBar
       testID="tab-bar"
@@ -47,6 +62,8 @@ export function AppTabBar({
       selectedKey={selected?.key ?? ""}
       bottomInset={insets.bottom}
       onHeightChange={onHeightChange}
+      compact={compact}
+      onExpand={() => minimizer?.expand()}
       positionLabel={(item, position, count) =>
         intl.formatMessage({ id: "tabs.position" }, { label: item.label, position, size: count })
       }
@@ -57,3 +74,6 @@ export function AppTabBar({
     />
   );
 }
+
+const noSubscription = () => () => {};
+const alwaysFull = () => false;

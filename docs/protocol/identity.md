@@ -197,6 +197,7 @@ The canonical form starts with its own magic, ASCII `wsrq`. An envelope starts w
 | 2 | upload grant | hub grant key | ML-DSA-65 | `whitespace/storage/v1/upload-grant` |
 | 3 | derivation | hub media key | ML-DSA-65 | `whitespace/storage/v1/derivation` |
 | 4 | lease | hub grant key | ML-DSA-65 | `whitespace/storage/v1/lease` |
+| 5 | delist page | hub grant key | ML-DSA-65 | `whitespace/storage/v1/delist-page` |
 | 16 | device certificate | root key | ML-DSA-87 | `whitespace/identity/v1/device-certificate` |
 | 17 | device revocation | root key | ML-DSA-87 | `whitespace/identity/v1/device-revocation` |
 | 18 | sign-out | device key | ML-DSA-65 | `whitespace/identity/v1/sign-out` |
@@ -204,7 +205,7 @@ The canonical form starts with its own magic, ASCII `wsrq`. An envelope starts w
 | 33 | publication record | hub media key | ML-DSA-65 | `whitespace/posts/v1/publication` |
 | none | signed request | device key | ML-DSA-65 | `whitespace/identity/v1/api-request` |
 
-Codes 1 to 4 are defined in the storage protocol. Codes 32 and 33 are defined in the posts protocol, `docs/protocol/posts.md`, which reserves codes up to 47 (its section 6.2). Codes 16 to 31 are for identity structures, and 19 is reserved as section 6 says. No other protocol may use a context string that starts with `whitespace/identity/`.
+Codes 1 to 5 are defined in the storage protocol. Codes 32 and 33 are defined in the posts protocol, `docs/protocol/posts.md`, which reserves codes up to 47 (its section 6.2). Codes 16 to 31 are for identity structures, and 19 is reserved as section 6 says. No other protocol may use a context string that starts with `whitespace/identity/`.
 
 A device key signs five kinds of message: manifests, posts, sign-outs, requests, and later messaging key certificates. Each has its own context, and each envelope type its own type code, so no signature of one kind verifies as another.
 
@@ -651,6 +652,6 @@ These are undecided. None of them blocks version 1 of the formats. Each lists th
 7. Device suspension by another device. A user who loses a phone and has another device signed in, but no access to the root key, cannot revoke the lost device under section 9.3. The hub MAY offer to refuse requests from a device key at the request of another device of the account. That is a hub decision, not a revocation, and other verifiers do not see it. Whether to offer it, and how it relates to question 3, is open.
 8. Certificate expiry. Certificates do not expire (section 8). If the root key ends up online on devices, an expiry with automatic renewal limits how long a forgotten key acts. It would come as a critical extension or a new payload version.
 9. Signing more of a request. `Content-Type` and other headers are not signed, and section 10.6 makes servers ignore them for meaning. If an endpoint ever needs a header to decide what to do, the canonical form must grow a field for it.
-10. Storage providers that verify requests. The audience already allows it (section 10.2). The storage HTTP document decides whether upload requests are signed.
+10. Storage providers that verify requests. The audience already allows it (section 10.2). Version 1 of the storage HTTP binding signs no request to a provider, see section 5.7 of `docs/protocol/storage-http.md`.
 11. A cargo-fuzz target for the identity parsers and the query canonicalisation, which this version covers with property tests.
 12. The concrete limits in section 14 need checking against real API usage before version 1 is frozen.

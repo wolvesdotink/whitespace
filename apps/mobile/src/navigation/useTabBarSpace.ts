@@ -19,6 +19,10 @@ export const TabBarHeightContext = createContext<number | undefined>(undefined);
  * Screens reserve the height of the fallback bar, `TAB_BAR_MIN_CLEARANCE`,
  * plus the bottom inset from the first render. A larger measured height
  * takes over.
+ *
+ * It is the full bar's height in both forms. The compact bar is a transform
+ * of the full one, so its layout and its measured height do not change, and
+ * the bar grows again at the end of a list, where this room matters.
  */
 export function useTabBarSpace(): number {
   const reported = useContext(TabBarHeightContext);

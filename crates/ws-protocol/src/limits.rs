@@ -114,3 +114,61 @@ pub const MAX_CLUSTER_CHARS: usize = 16;
 /// between paragraphs. Not a parser limit, like
 /// [`MAX_POST_TEXT_CLUSTERS`].
 pub const MAX_LINE_BREAKS_IN_A_ROW: usize = 2;
+
+/// Most leases in one lease batch, section 6 of
+/// `docs/protocol/storage-http.md`.
+pub const MAX_LEASE_BATCH: usize = 16;
+
+/// Largest lease batch in bytes: [`MAX_LEASE_BATCH`] envelopes of the
+/// largest size, each with its four-byte length, after the version and the
+/// count, and the largest extension list.
+pub const MAX_LEASE_BATCH_LEN: usize =
+    1 + 2 + MAX_LEASE_BATCH * (4 + MAX_ENVELOPE_LEN) + MAX_EXTENSION_LIST_LEN;
+
+/// Largest lease acknowledgement in bytes: version, lease id, count,
+/// [`MAX_LEASE_OBJECTS`] states and the largest extension list.
+pub const MAX_ACKNOWLEDGEMENT_LEN: usize = 1 + 33 + 2 + MAX_LEASE_OBJECTS + MAX_EXTENSION_LIST_LEN;
+
+/// Largest extension list in bytes: the count and [`MAX_EXTENSIONS`]
+/// entries with the largest value.
+pub const MAX_EXTENSION_LIST_LEN: usize = 1 + MAX_EXTENSIONS * (2 + 2 + MAX_EXTENSION_LEN);
+
+/// Longest problem code in a lease batch answer, in bytes.
+pub const MAX_PROBLEM_CODE_LEN: usize = 32;
+
+/// Most protocol versions a provider description lists.
+pub const MAX_PROTOCOL_VERSIONS: usize = 8;
+
+/// Most content ids on one delist page. The largest page, with the
+/// largest extension list, has a payload of 42077 bytes, far below
+/// [`MAX_PAYLOAD_LEN`].
+pub const MAX_DELIST_PAGE: usize = 1024;
+
+/// How old a delist page may be, by its issued at, before the clock skew,
+/// in seconds: ten minutes, two poll intervals of the HTTP binding.
+pub const MAX_DELIST_PAGE_AGE_SECS: u64 = 600;
+
+/// Longest value of the `Whitespace-Grant` header, in characters. It
+/// carries a grant envelope of at most [`MAX_GRANT_HEADER_ENVELOPE_LEN`]
+/// bytes, and its field line, with the name, the separator and the line
+/// end, is 7700 bytes: below the 8 KiB that common servers allow for one
+/// header line by default.
+pub const MAX_GRANT_HEADER_LEN: usize = 7680;
+
+/// Largest grant envelope that fits the `Whitespace-Grant` header, in
+/// bytes: three bytes for every four characters.
+pub const MAX_GRANT_HEADER_ENVELOPE_LEN: usize = MAX_GRANT_HEADER_LEN / 4 * 3;
+
+/// Largest encoded extension list of an upload grant, in bytes, with its
+/// count byte and each extension's type and length. With the 42-byte
+/// envelope header, the 156-byte fixed payload and the 3310-byte ML-DSA-65
+/// signature, it makes the largest grant envelope exactly
+/// [`MAX_GRANT_HEADER_ENVELOPE_LEN`]: 42 + 156 + 3310 + 2252 = 5760.
+pub const MAX_GRANT_EXTENSION_LIST_LEN: usize = 2252;
+
+const _: () = assert!(
+    GRANT_ENVELOPE_FIXED_LEN + MAX_GRANT_EXTENSION_LIST_LEN == MAX_GRANT_HEADER_ENVELOPE_LEN
+);
+
+/// The envelope header, the fixed grant payload and an ML-DSA-65 signature.
+const GRANT_ENVELOPE_FIXED_LEN: usize = 42 + 156 + 3310;

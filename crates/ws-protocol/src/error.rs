@@ -63,12 +63,14 @@ pub enum Error {
     NotYetValid,
 
     /// An upload grant or a manifest has expired, a lease can no longer
-    /// be accepted, or a story is too old for the hub to publish, each
-    /// after the allowance the specification gives.
+    /// be accepted, a delist page is too old, or a story is too old for
+    /// the hub to publish, each after the allowance the specification
+    /// gives.
     #[error("expired")]
     Expired,
 
-    /// An upload grant or a lease names another storage provider.
+    /// An upload grant, a lease or a delist page names another storage
+    /// provider.
     #[error("wrong provider")]
     WrongProvider,
 
@@ -104,6 +106,11 @@ pub enum Error {
     /// of states than the lease has objects.
     #[error("lease mismatch")]
     LeaseMismatch,
+
+    /// A delist page answers another cursor than the one the provider
+    /// asked with.
+    #[error("cursor mismatch")]
+    CursorMismatch,
 
     /// A downloaded or uploaded object has a different size than declared.
     #[error("size mismatch")]
@@ -160,6 +167,7 @@ impl Error {
             Self::MediaMismatch => "media_mismatch",
             Self::PublicationMismatch => "publication_mismatch",
             Self::LeaseMismatch => "lease_mismatch",
+            Self::CursorMismatch => "cursor_mismatch",
             Self::SizeMismatch => "size_mismatch",
             Self::HashMismatch => "hash_mismatch",
             Self::WrongAccount => "wrong_account",
@@ -195,6 +203,7 @@ mod tests {
             Error::MediaMismatch,
             Error::PublicationMismatch,
             Error::LeaseMismatch,
+            Error::CursorMismatch,
             Error::SizeMismatch,
             Error::HashMismatch,
             Error::WrongAccount,

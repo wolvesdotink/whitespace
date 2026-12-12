@@ -85,6 +85,14 @@ function renderFeed(
 const EMPTY = <Text testID="empty">empty</Text>;
 
 describe("Feed", () => {
+  // The feed pads its content for the safe area and the tab bar, and a
+  // scroll event does not report insets that iOS adds, so the tab bar would
+  // misread the list's ends.
+  it("turns off the insets iOS would add on its own", async () => {
+    await renderFeed(<Feed items={ITEMS} empty={EMPTY} label="Feed" testID="feed" />);
+    expect(screen.getByTestId("feed")).toHaveProp("contentInsetAdjustmentBehavior", "never");
+  });
+
   it("renders photo and text items in the order given", async () => {
     await renderFeed(<Feed items={ITEMS} empty={EMPTY} label="Feed" />);
     const photos = screen.getAllByRole("img");

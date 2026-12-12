@@ -6,8 +6,8 @@ mod support;
 use support::*;
 use ws_crypto::{ContentHash, SigningContext, SigningKey, VerifyingKey};
 use ws_protocol::{
-    AccountId, Error, Extension, KeyId, ProviderId, SignedDerivation, SignedGrant, SignedLease,
-    SignedManifest, StructureType, UnixTime,
+    AccountId, Error, Extension, KeyId, ProviderId, SignedDelistPage, SignedDerivation,
+    SignedGrant, SignedLease, SignedManifest, StructureType, UnixTime,
     identity::{
         Audience, CanonicalQuery, DeviceCertificate, DeviceRevocation, HttpRequest,
         REQUEST_CONTEXT, RequestNonce, RequestSignature, SIGNATURE_BLOCK_HEADER_LEN, SignOut,
@@ -54,11 +54,12 @@ fn verify_sign_out(bytes: &[u8]) -> Result<ws_protocol::identity::VerifiedSignOu
 }
 
 /// The structures signed in envelopes, with the key that signs each.
-const ENVELOPE_TYPES: [(StructureType, &str); 7] = [
+const ENVELOPE_TYPES: [(StructureType, &str); 8] = [
     (StructureType::MediaManifest, "device"),
     (StructureType::UploadGrant, "device"),
     (StructureType::Derivation, "device"),
     (StructureType::Lease, "device"),
+    (StructureType::DelistPage, "device"),
     (StructureType::DeviceCertificate, "root"),
     (StructureType::DeviceRevocation, "root"),
     (StructureType::SignOut, "device"),
@@ -78,7 +79,8 @@ fn payload(structure: StructureType) -> Vec<u8> {
         StructureType::Lease => simple_lease(ws_protocol::ContentId::of(b"m"), UnixTime::NEVER)
             .to_payload_bytes()
             .unwrap(),
-        _ => unreachable!("seven structure types"),
+        StructureType::DelistPage => simple_delist_page().to_payload_bytes().unwrap(),
+        _ => unreachable!("eight structure types"),
     }
 }
 
@@ -115,7 +117,10 @@ fn verify_as(structure: StructureType, bytes: &[u8], key: &VerifyingKey) -> Resu
         StructureType::Lease => SignedLease::from_bytes(bytes)?
             .verify(key, &provider_id("provider"), now())
             .map(|_| ()),
-        _ => unreachable!("seven structure types"),
+        StructureType::DelistPage => SignedDelistPage::from_bytes(bytes)?
+            .verify(key, &provider_id("provider"), 0, now())
+            .map(|_| ()),
+        _ => unreachable!("eight structure types"),
     }
 }
 
@@ -150,6 +155,12 @@ fn identity_type_codes_contexts_and_parameter_sets() {
             "whitespace/storage/v1/lease",
         ),
         (
+            StructureType::DelistPage,
+            5,
+            MlDsa65,
+            "whitespace/storage/v1/delist-page",
+        ),
+        (
             StructureType::DeviceCertificate,
             16,
             MlDsa87,
@@ -181,7 +192,7 @@ fn identity_type_codes_contexts_and_parameter_sets() {
     contexts.push(REQUEST_CONTEXT.as_bytes());
     contexts.sort_unstable();
     contexts.dedup();
-    assert_eq!(contexts.len(), 8);
+    assert_eq!(contexts.len(), 9);
 }
 
 #[test]

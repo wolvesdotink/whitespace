@@ -11,8 +11,9 @@ use support::*;
 use ws_crypto::SigningKey;
 use ws_protocol::{
     AccountId, ContentId, Derivation, Error, Extension, GrantId, KeyId, Lease, Manifest, MediaType,
-    ObjectEntry, ObjectRole, ObjectVerifier, ProviderId, SignedDerivation, SignedGrant,
-    SignedLease, SignedManifest, StructureType, UnixTime, UploadGrant, UploadGrantFields,
+    ObjectEntry, ObjectRole, ObjectVerifier, ProviderId, SignedDelistPage, SignedDerivation,
+    SignedGrant, SignedLease, SignedManifest, StructureType, UnixTime, UploadGrant,
+    UploadGrantFields,
     limits::{
         MAX_CLOCK_SKEW_SECS, MAX_GRANT_LIFETIME_SECS, MAX_LEASE_DELIVERY_SECS,
         MAX_MANIFEST_LIFETIME_SECS, MAX_OBJECT_SIZE,
@@ -212,12 +213,23 @@ fn opens_as_anything_at(bytes: &[u8], at: UnixTime) -> bool {
         .and_then(|s| s.verify(hub_grant, &provider_id("provider"), at));
     let lease = SignedLease::from_bytes(bytes)
         .and_then(|s| s.verify(hub_grant, &provider_id("provider"), at));
+    // A page answers the cursor in its own payload, if the bytes reach it.
+    let after = bytes
+        .get(42 + 33..42 + 41)
+        .map_or(0, |b| u64::from_be_bytes(b.try_into().unwrap()));
+    let page = SignedDelistPage::from_bytes(bytes)
+        .and_then(|s| s.verify(hub_grant, &provider_id("provider"), after, at));
     let derivation_ok = manifest.as_ref().ok().is_some_and(|m| {
         SignedDerivation::from_bytes(bytes)
             .and_then(|s| s.verify(hub_media, m, at))
             .is_ok()
     });
-    manifest.is_ok() || retained.is_ok() || grant.is_ok() || lease.is_ok() || derivation_ok
+    manifest.is_ok()
+        || retained.is_ok()
+        || grant.is_ok()
+        || lease.is_ok()
+        || page.is_ok()
+        || derivation_ok
 }
 
 /// A change to a byte string: flip a bit, cut it short, insert a byte, or
@@ -391,12 +403,13 @@ proptest! {
         let _ = SignedGrant::from_bytes(&bytes);
         let _ = SignedDerivation::from_bytes(&bytes);
         let _ = SignedLease::from_bytes(&bytes);
+        let _ = SignedDelistPage::from_bytes(&bytes);
     }
 
     // Arbitrary bytes after a valid header never panic, at any stage.
     #[test]
     fn arbitrary_envelopes_with_valid_header_never_panic(
-        structure in 1u8..=4,
+        structure in 1u8..=5,
         payload in prop::collection::vec(any::<u8>(), 1..400),
         tail in prop::collection::vec(any::<u8>(), 0..64),
         tag in prop::sample::select(vec![0x32u8, 0x42, 0x31, 0x00]),

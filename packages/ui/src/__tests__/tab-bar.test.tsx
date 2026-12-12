@@ -40,7 +40,9 @@ const show = (selectedKey = "home", onSelect = jest.fn(), direction: "ltr" | "rt
   );
 
 const styleOf = (id: string) => {
-  const { style } = screen.getByTestId(id).props as { style?: unknown };
+  const { style } = screen.getByTestId(id, { includeHiddenElements: true }).props as {
+    style?: unknown;
+  };
   return Object.assign({}, ...[style].flat()) as { backgroundColor?: unknown };
 };
 
@@ -224,8 +226,21 @@ describe("TabBar", () => {
   it("draws the create action like every other tab, with no shape of its own", async () => {
     await show();
     expect(screen.queryByTestId("tab-create-primary", { includeHiddenElements: true })).toBeNull();
-    const styles = ITEMS.map((item) => styleOf(`tab-${item.key}`));
-    for (const style of styles) expect(style).toEqual(styles[0]);
+    const slots = ITEMS.map((item) => styleOf(`tab-${item.key}-slot`));
+    for (const style of slots) expect(style).toEqual(slots[0]);
+    // The targets differ only in how they share the width: see tabHitFlex.
+    const targets = ITEMS.map((item) => {
+      const {
+        flexGrow: _grow,
+        flexBasis: _basis,
+        ...rest
+      } = styleOf(`tab-${item.key}`) as object & {
+        flexGrow?: unknown;
+        flexBasis?: unknown;
+      };
+      return rest;
+    });
+    for (const style of targets) expect(style).toEqual(targets[0]);
   });
 
   // One surface: the bar is a Glass capsule holding the tabs directly. The
@@ -234,6 +249,7 @@ describe("TabBar", () => {
     await show("explore");
     for (const item of ITEMS) {
       expect(styleOf(`tab-${item.key}`).backgroundColor).toBeUndefined();
+      expect(styleOf(`tab-${item.key}-slot`).backgroundColor).toBeUndefined();
     }
   });
 
@@ -293,7 +309,7 @@ describe("TabBar", () => {
     const flat = (id: string) => styleOf(id) as Box;
     const gap = (flat("bar").paddingBottom ?? 0) - bottomInset;
     const capsule = flat("bar-capsule");
-    const tabHeight = flat("tab-home").minHeight ?? 0;
+    const tabHeight = flat("tab-home-slot").minHeight ?? 0;
     expect(gap).toBeGreaterThan(0);
     expect(tabHeight).toBe(touch.min);
     expect(gap + 2 * (capsule.padding ?? 0) + 2 * (capsule.borderWidth ?? 0) + tabHeight).toBe(

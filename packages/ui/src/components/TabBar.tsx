@@ -1,11 +1,21 @@
-import { useRef } from "react";
-import { Platform, Pressable, type PressableProps, View } from "react-native";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
+import {
+  Animated,
+  type FocusEvent,
+  Platform,
+  Pressable,
+  type PressableProps,
+  View,
+  type ViewStyle,
+} from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useAccessibilitySetting } from "../accessibility";
 import { Icon } from "../icons/Icon";
 import type { IconName } from "../icons/icon-list";
 import { useSurface } from "../theme/surface";
 import { useTheme } from "../theme/ThemeProvider";
-import { borderWidth, type SpaceName, space, touch } from "../tokens/scale";
+import { tabBarMotion } from "../tokens/motion";
+import { borderWidth, type SpaceName, space, tabBarCompact, touch } from "../tokens/scale";
 import { Glass } from "./Glass";
 
 /** The space between the capsule's edge and the tabs. */
@@ -24,6 +34,28 @@ const GAP_BELOW: SpaceName = "sm";
  */
 export const TAB_BAR_MIN_CLEARANCE =
   touch.min + 2 * space[CAPSULE_PADDING] + 2 * borderWidth.thin + space[GAP_BELOW];
+
+/**
+ * How the tabs share the width of the bar, as flex values for each tab's
+ * touch target. The targets sit in a layer above the capsule that the
+ * compact form does not scale, so they keep their size in both forms and
+ * all the way between them.
+ *
+ * The icons do move: they sit in the capsule and scale with it towards its
+ * centre. So the border between two targets is not where the full bar's
+ * slots meet, but between that point and where the compact slots meet. Each
+ * icon then lies inside its own target in the full form, in the compact form
+ * and at every step between. The inner targets are `(1 + scale) / 2` of a
+ * slot wide, and the two outer ones take the rest, plus the capsule's
+ * padding, so the targets cover the capsule from edge to edge.
+ */
+export function tabHitFlex(index: number, count: number): { flexGrow: number; flexBasis: number } {
+  if (count <= 1) return { flexGrow: 1, flexBasis: 0 };
+  const inner = (1 + tabBarCompact.scale) / 2;
+  const outer = index === 0 || index === count - 1;
+  if (!outer) return { flexGrow: inner, flexBasis: 0 };
+  return { flexGrow: (count / 2) * (1 - inner) + inner, flexBasis: space[CAPSULE_PADDING] };
+}
 
 export type TabBarItem = {
   key: string;
@@ -64,6 +96,23 @@ export type TabBarProps = {
    * `TAB_BAR_MIN_CLEARANCE` plus the bottom inset.
    */
   onHeightChange?: (height: number) => void;
+  /**
+   * Asks for the compact form, such as while the user scrolls down a list.
+   * The bar stays full anyway while a screen reader runs on iOS or Android,
+   * while Reduce Motion is on, until the system reports these settings, and
+   * on the web while the keyboard is in use in the tab list.
+   */
+  compact?: boolean;
+  /**
+   * Called when the bar drops a request for the compact form, so the caller
+   * stops asking until the next scroll asks again: a press on any compact
+   * tab, keyboard use in the tab list on the web, and a change of whether
+   * the compact form is allowed while the caller asks for it. Reduce Motion
+   * and the screen reader decide that together, so a second one turning on
+   * while the first already keeps the bar full changes nothing and calls
+   * nothing.
+   */
+  onExpand?: () => void;
   testID?: string;
 };
 
@@ -84,6 +133,38 @@ export type TabBarProps = {
  * in the reading direction, Home and End move to the first and last tab, and
  * Enter or Space opens the focused one. The row takes the theme's direction
  * on the web, so the keys and the order on screen agree.
+ *
+ * Structure: the icons sit in the capsule, and the tabs that take touches,
+ * focus and the screen reader sit in a layer of the same size over it. The
+ * layer is a sibling of the capsule, not a child, so the compact form never
+ * scales it. See `tabHitFlex` for how the tabs share the width.
+ *
+ * Compact form: while `compact` is set, the capsule shrinks around its bottom
+ * centre and lowers a little, with all five icons still in it, so the content
+ * gets more room and every tab is still one tap away. A press on a compact
+ * tab grows the bar and opens that tab at once. The change is a transform of
+ * the capsule only: a spring on the native driver on iOS and Android, and a
+ * CSS transition on the web. The bar's layout does not change, so the height
+ * it reports, and the room screens reserve, is the full bar's in both forms.
+ * The tab layer keeps the full bar's size, and reaches `tabBarCompact.lower`
+ * below it, so each tab's target is at least 44 pt in both forms and between
+ * them, on Liquid Glass too, and covers the compact capsule. The layer is a
+ * rectangle in both forms, so it also takes touches where no capsule shows:
+ * beside the capsule's rounded ends, in the `tabBarCompact.lower` under it,
+ * and around the smaller compact capsule. The compact bar has the same tabs,
+ * roles, names and selected state as the full one.
+ *
+ * The bar stays full while a screen reader runs on iOS or Android, so its
+ * users always get the full bar, and while Reduce Motion is on, or
+ * `prefers-reduced-motion` on the web, so the bar does not move for them at
+ * all. Until the system reports these settings, the bar stays full. When one
+ * of them turns on, the bar takes the full form at once, without motion. When
+ * one changes while `compact` is set, the bar drops that request, so only a
+ * new scroll makes it compact again. The first report is not a change: a
+ * request made before it takes effect once the settings allow it. Browsers
+ * do not say whether a screen reader runs, so the web relies on the tabs
+ * keeping their roles and names in both forms, and grows the bar on any key
+ * press in the tab list, until focus leaves it.
  */
 export function TabBar({
   items,
@@ -92,6 +173,8 @@ export function TabBar({
   positionLabel,
   bottomInset,
   onHeightChange,
+  compact = false,
+  onExpand,
   testID,
 }: TabBarProps) {
   const theme = useTheme();
@@ -99,12 +182,54 @@ export function TabBar({
   const refs = useRef(new Map<string, Focusable>());
   const web = Platform.OS === "web";
   const inset = bottomInset ?? insets.bottom;
+  const status = useCompactStatus(web);
+  const stale = useStaleRequest(status, compact, onExpand);
+  const [keyboardInside, setKeyboardInside] = useState(false);
+  const isCompact = compact && status === "allowed" && !stale && !keyboardInside;
+  const motion = useCompactMotion(isCompact, status === "allowed", web);
+  const [pressed, setPressed] = useState<string | null>(null);
+  const list = useRef<unknown>(null);
+
+  // A tap, Enter and Space all open a tab this way, so the compact bar
+  // grows first.
+  const activate = (key: string) => {
+    if (isCompact) onExpand?.();
+    onSelect(key);
+  };
+
+  // On the web, the keyboard in use in the tab list grows the bar, so the
+  // tab a keyboard user works with is full size. A click also focuses a
+  // tab, but the pointer is already there, so it leaves the form to the
+  // scroll until a key is pressed.
+  const keyboardUsed = () => {
+    setKeyboardInside(true);
+    if (isCompact) onExpand?.();
+  };
+  const onFocus = (event: FocusEvent) => {
+    if (focusVisible(event.target)) keyboardUsed();
+  };
+  const onBlur = (event: FocusEvent) => {
+    const next = (event.nativeEvent as { relatedTarget?: unknown }).relatedTarget;
+    if (!contains(list.current, next)) setKeyboardInside(false);
+  };
 
   // Moves focus by key, as the tabs pattern of WAI-ARIA describes. Focus
   // moves without opening the tab, so a keyboard user can pass a tab
   // without loading its screen.
   const onKeyDown = (index: number) => (event: KeyEvent) => {
     const { key } = event.nativeEvent;
+    const item = items[index];
+    if (key === " " || key === "Spacebar") {
+      // react-native-web opens a pressable on Enter, but on Space only for
+      // buttons, and a tab is not one.
+      event.preventDefault();
+      setKeyboardInside(true);
+      if (item !== undefined) activate(item.key);
+      return;
+    }
+    // Enter reaches `activate` through the press that react-native-web
+    // fires on key up, after this has grown the bar.
+    keyboardUsed();
     const last = items.length - 1;
     // In right to left the row is mirrored, so the right arrow goes back.
     const forward = theme.direction === "rtl" ? "ArrowLeft" : "ArrowRight";
@@ -114,26 +239,27 @@ export function TabBar({
     else if (key === back) target = index === 0 ? last : index - 1;
     else if (key === "Home") target = 0;
     else if (key === "End") target = last;
-    else if (key === " " || key === "Spacebar") {
-      // react-native-web opens a pressable on Enter, but on Space only for
-      // buttons, and a tab is not one.
-      event.preventDefault();
-      const item = items[index];
-      if (item !== undefined) onSelect(item.key);
-      return;
-    }
     if (target === null) return;
     event.preventDefault();
     const next = items[target];
     if (next !== undefined) refs.current.get(next.key)?.focus();
   };
 
+  // On the web the row takes the theme's direction, which the arrow keys
+  // follow too, so the order on screen and the keys agree wherever the bar
+  // is mounted. Native rows follow I18nManager. Both rows share it, so each
+  // tab stays over its icon.
+  const row: ViewStyle = { flexDirection: "row", ...(web && { direction: theme.direction }) };
+
   return (
     <View
       testID={testID}
       onLayout={(event) => onHeightChange?.(event.nativeEvent.layout.height)}
       style={{
-        // Touches beside the capsule reach the content under the bar.
+        // Touches outside the tab layer, in the side padding and in the gap
+        // and safe area below, reach the content under the bar. The layer
+        // itself is a rectangle, so it takes touches beside the capsule's
+        // rounded ends and just under it too.
         pointerEvents: "box-none",
         position: "absolute",
         start: 0,
@@ -147,67 +273,279 @@ export function TabBar({
         paddingBottom: inset + theme.space[GAP_BELOW],
       }}
     >
-      <View style={{ width: "100%", maxWidth: theme.layout.maxContentWidth, alignSelf: "center" }}>
-        <Glass
-          padding={CAPSULE_PADDING}
-          {...(testID !== undefined && { testID: `${testID}-capsule` })}
+      <View
+        {...(testID !== undefined && { testID: `${testID}-frame` })}
+        style={{
+          pointerEvents: "box-none",
+          width: "100%",
+          maxWidth: theme.layout.maxContentWidth,
+          alignSelf: "center",
+        }}
+      >
+        <Animated.View
+          {...(testID !== undefined && { testID: `${testID}-motion` })}
+          style={[
+            {
+              // The tab layer above takes every touch meant for the bar, so
+              // the capsule takes none.
+              pointerEvents: "none",
+              // The capsule shrinks towards the home indicator, and stays
+              // centred in both directions of text.
+              transformOrigin: "bottom",
+            },
+            motion,
+          ]}
         >
-          <View
-            {...(testID !== undefined && { testID: `${testID}-list` })}
-            role="tablist"
-            style={{
-              flexDirection: "row",
-              // On the web the row takes the theme's direction, which the
-              // arrow keys follow too, so the order on screen and the keys
-              // agree wherever the bar is mounted. Native rows follow
-              // I18nManager.
-              ...(web && { direction: theme.direction }),
-            }}
+          <Glass
+            padding={CAPSULE_PADDING}
+            {...(testID !== undefined && { testID: `${testID}-capsule` })}
           >
-            {items.map((item, index) => (
-              <Tab
-                key={item.key}
-                item={item}
-                selected={item.key === selectedKey}
-                onPress={() => onSelect(item.key)}
-                spokenLabel={
-                  Platform.OS === "ios" ? positionLabel(item, index + 1, items.length) : item.label
-                }
-                setRef={(view) => {
-                  if (view === null) refs.current.delete(item.key);
-                  else refs.current.set(item.key, view);
-                }}
-                {...(web && { onKeyDown: onKeyDown(index) })}
-              />
-            ))}
-          </View>
-        </Glass>
+            <View
+              {...(testID !== undefined && { testID: `${testID}-icons` })}
+              aria-hidden
+              style={row}
+            >
+              {items.map((item) => (
+                <IconSlot
+                  key={item.key}
+                  item={item}
+                  selected={item.key === selectedKey}
+                  pressed={item.key === pressed}
+                />
+              ))}
+            </View>
+          </Glass>
+        </Animated.View>
+        <View
+          {...(testID !== undefined && { testID: `${testID}-list` })}
+          ref={list as never}
+          role="tablist"
+          {...(web && { onFocus, onBlur })}
+          style={{
+            ...row,
+            pointerEvents: "box-none",
+            position: "absolute",
+            top: 0,
+            start: 0,
+            end: 0,
+            // The compact capsule lowers by this much, and the tabs still
+            // cover it.
+            bottom: -tabBarCompact.lower,
+          }}
+        >
+          {items.map((item, index) => (
+            <Tab
+              key={item.key}
+              item={item}
+              selected={item.key === selectedKey}
+              flex={tabHitFlex(index, items.length)}
+              onPress={() => activate(item.key)}
+              onPressIn={() => setPressed(item.key)}
+              onPressOut={() => setPressed((key) => (key === item.key ? null : key))}
+              spokenLabel={
+                Platform.OS === "ios" ? positionLabel(item, index + 1, items.length) : item.label
+              }
+              setRef={(view) => {
+                if (view === null) refs.current.delete(item.key);
+                else refs.current.set(item.key, view);
+              }}
+              {...(web && { onKeyDown: onKeyDown(index) })}
+            />
+          ))}
+        </View>
       </View>
     </View>
   );
+}
+
+type CompactStatus = "unknown" | "allowed" | "blocked";
+
+/**
+ * Whether the bar may take its compact form now. A screen reader keeps it
+ * full on iOS and Android, so its users always meet the full bar. Reduce
+ * Motion keeps it full everywhere, so it never moves for someone who asked
+ * for less motion. A setting the system has not reported yet counts against
+ * the compact form. Browsers do not report screen readers, and
+ * react-native-web answers yes, so the web skips that check.
+ */
+function useCompactStatus(web: boolean): CompactStatus {
+  const reduceMotion = useAccessibilitySetting("reduceMotion");
+  const screenReader = useAccessibilitySetting("screenReader", !web);
+  if (reduceMotion === true || (!web && screenReader === true)) return "blocked";
+  if (reduceMotion === null || (!web && screenReader === null)) return "unknown";
+  return "allowed";
+}
+
+/**
+ * Whether the caller's compact request predates a change of whether the
+ * settings allow the compact form, in either direction. A setting that
+ * changes without changing that answer does not count. Such a request is
+ * dropped: the bar shows full
+ * and asks the caller, through `onExpand`, to stop asking. Otherwise Reduce
+ * Motion turned on and off again would bring back a compact bar that no new
+ * scroll asked for. The first report of the settings at start is not a
+ * change.
+ */
+function useStaleRequest(
+  status: CompactStatus,
+  compact: boolean,
+  onExpand: (() => void) | undefined,
+): boolean {
+  const [seen, setSeen] = useState(status);
+  const [stale, setStale] = useState(false);
+  if (status !== seen) {
+    setSeen(status);
+    if (seen !== "unknown" && compact) setStale(true);
+  }
+  if (stale && !compact) setStale(false);
+  const drop = useEffectEvent(() => onExpand?.());
+  useEffect(() => {
+    if (stale) drop();
+  }, [stale]);
+  return stale;
+}
+
+/**
+ * The transform of the compact or full form, and how it gets there. On iOS
+ * and Android a spring on the native driver moves it, so no JavaScript runs
+ * per frame. On the web the style changes at once and a CSS transition on the
+ * transform moves it, which the browser runs on the compositor. Opacity
+ * stays at 1 on both: see `Glass`.
+ *
+ * Without `animate`, which is while the compact form is not allowed, the bar
+ * jumps to its form: a running spring stops, and the web transition lasts 0
+ * ms. So turning Reduce Motion on mid-way never plays the rest of the motion.
+ */
+function useCompactMotion(compact: boolean, animate: boolean, web: boolean): ViewStyle | object {
+  const [progress] = useState(() => new Animated.Value(compact ? 1 : 0));
+  useEffect(() => {
+    if (web) return;
+    const toValue = compact ? 1 : 0;
+    if (!animate) {
+      progress.stopAnimation();
+      progress.setValue(toValue);
+      return;
+    }
+    const animation = Animated.spring(progress, {
+      toValue,
+      ...tabBarMotion.spring,
+      useNativeDriver: true,
+    });
+    animation.start();
+    return () => animation.stop();
+  }, [compact, animate, web, progress]);
+  if (web) {
+    return {
+      transform: compact
+        ? [{ translateY: tabBarCompact.lower }, { scale: tabBarCompact.scale }]
+        : [{ translateY: 0 }, { scale: 1 }],
+      // react-native-web passes these on as CSS. React Native has no type
+      // for them, so the object is typed loosely.
+      transitionProperty: "transform",
+      transitionDuration: `${animate ? tabBarMotion.durationMs : 0}ms`,
+      transitionTimingFunction: tabBarMotion.easing,
+    };
+  }
+  return {
+    transform: [
+      {
+        translateY: progress.interpolate({
+          inputRange: [0, 1],
+          outputRange: [0, tabBarCompact.lower],
+        }),
+      },
+      {
+        scale: progress.interpolate({ inputRange: [0, 1], outputRange: [1, tabBarCompact.scale] }),
+      },
+    ],
+  };
+}
+
+/**
+ * Whether focus came from the keyboard: the browser shows a focus ring for
+ * it. A browser without `:focus-visible` counts as keyboard, so the bar errs
+ * towards full.
+ */
+function focusVisible(target: unknown): boolean {
+  const element = target as { matches?: (selector: string) => boolean } | null;
+  try {
+    return element?.matches?.(":focus-visible") ?? true;
+  } catch {
+    return true;
+  }
+}
+
+function contains(parent: unknown, child: unknown): boolean {
+  const node = parent as { contains?: (other: unknown) => boolean } | null;
+  return child != null && (node?.contains?.(child) ?? false);
 }
 
 // React Native and react-native-web both put the key on the native event.
 type KeyEvent = Parameters<NonNullable<PressableProps["onKeyDown"]>>[0];
 type Focusable = { focus: () => void };
 
+/**
+ * One icon in the capsule, with the shape a press shows behind it. It sits
+ * on the capsule's panel surface, so it takes that surface's pressed colour.
+ */
+function IconSlot({
+  item,
+  selected,
+  pressed,
+}: {
+  item: TabBarItem;
+  selected: boolean;
+  pressed: boolean;
+}) {
+  const theme = useTheme();
+  const surface = useSurface();
+  return (
+    <View
+      testID={`tab-${item.key}-slot`}
+      style={{
+        flex: 1,
+        minWidth: theme.touch.min,
+        minHeight: theme.touch.min,
+        alignItems: "center",
+        justifyContent: "center",
+        borderRadius: theme.radius.pill,
+        // Only a press shows a shape behind the icon, while the finger is
+        // down. Selection shows in the icon.
+        backgroundColor: pressed ? surface.pressed : undefined,
+      }}
+    >
+      <Icon name={item.icon} active={selected} decorative testID={`tab-${item.key}-icon`} />
+    </View>
+  );
+}
+
+/**
+ * One tab's target in the layer over the capsule. It holds no icon: the icon
+ * is in the capsule, under it. It fills the layer's height, which is the
+ * full capsule's plus `tabBarCompact.lower`, and never less than 44 pt.
+ */
 function Tab({
   item,
   selected,
+  flex,
   onPress,
+  onPressIn,
+  onPressOut,
   spokenLabel,
   setRef,
   onKeyDown,
 }: {
   item: TabBarItem;
   selected: boolean;
+  flex: { flexGrow: number; flexBasis: number };
   onPress: () => void;
+  onPressIn: () => void;
+  onPressOut: () => void;
   spokenLabel: string;
   setRef: (view: Focusable | null) => void;
   onKeyDown?: (event: KeyEvent) => void;
 }) {
   const theme = useTheme();
-  const surface = useSurface();
   return (
     <Pressable
       ref={setRef}
@@ -233,19 +571,14 @@ function Tab({
         onKeyDown,
       })}
       onPress={onPress}
-      style={({ pressed }) => ({
-        flex: 1,
+      onPressIn={onPressIn}
+      onPressOut={onPressOut}
+      style={{
+        ...flex,
         minWidth: theme.touch.min,
         minHeight: theme.touch.min,
-        alignItems: "center",
-        justifyContent: "center",
         borderRadius: theme.radius.pill,
-        // Only a press shows a shape behind the icon, while the finger is
-        // down. Selection shows in the icon.
-        backgroundColor: pressed ? surface.pressed : undefined,
-      })}
-    >
-      <Icon name={item.icon} active={selected} decorative testID={`tab-${item.key}-icon`} />
-    </Pressable>
+      }}
+    />
   );
 }
