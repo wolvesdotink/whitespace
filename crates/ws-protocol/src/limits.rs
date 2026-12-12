@@ -176,7 +176,7 @@ const GRANT_ENVELOPE_FIXED_LEN: usize = 42 + 156 + 3310;
 /// The freshness bound of the key directory, in seconds: how long after
 /// its answered at a verifier may use a key standing answer, a root key
 /// statement it pins or a provider entry, before the clock skew. 24 hours.
-/// Section 8 of `docs/protocol/directory.md`.
+/// Section 10 of `docs/protocol/directory.md`.
 pub const MAX_DIRECTORY_ANSWER_AGE_SECS: u64 = 86_400;
 
 /// How old a directory answer the hub serves may be, in seconds: 12 hours,
