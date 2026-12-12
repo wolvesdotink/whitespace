@@ -67,6 +67,13 @@ pub struct Problem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<String>, example = "/handle")]
     pointer: Option<Box<str>>,
+    /// The index of the block of a post that caused the problem, counted
+    /// from 0. An extension member in the sense of RFC 9457, as section
+    /// 12.1 of `docs/protocol/posts.md` defines it. Set only when one block
+    /// is at fault.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(minimum = 0, example = 2)]
+    block: Option<u32>,
 }
 
 impl Problem {
@@ -80,6 +87,7 @@ impl Problem {
             instance: None,
             code: None,
             pointer: None,
+            block: None,
         }
     }
 
@@ -119,6 +127,13 @@ impl Problem {
         self
     }
 
+    /// Sets the index of the block of a post that caused the problem,
+    /// counted from 0.
+    pub fn with_block(mut self, block: u32) -> Self {
+        self.block = Some(block);
+        self
+    }
+
     /// The problem type URI.
     pub fn problem_type(&self) -> &str {
         &self.problem_type
@@ -153,6 +168,11 @@ impl Problem {
     /// The JSON Pointer to the member of the body at fault, if any.
     pub fn pointer(&self) -> Option<&str> {
         self.pointer.as_deref()
+    }
+
+    /// The index of the block at fault, if one is.
+    pub fn block(&self) -> Option<u32> {
+        self.block
     }
 }
 
@@ -189,8 +209,10 @@ mod tests {
             .with_detail("The name is in use.")
             .with_instance("/posts/1")
             .with_code("name_taken")
-            .with_pointer("/name");
+            .with_pointer("/name")
+            .with_block(2);
         assert_eq!(problem.pointer(), Some("/name"));
+        assert_eq!(problem.block(), Some(2));
         assert_eq!(
             serde_json::to_value(&problem)?,
             serde_json::json!({
@@ -201,6 +223,7 @@ mod tests {
                 "instance": "/posts/1",
                 "code": "name_taken",
                 "pointer": "/name",
+                "block": 2,
             })
         );
         assert_eq!(

@@ -1,6 +1,7 @@
 //! The `Module` trait and the registry that assembles modules into an app.
 
-use std::collections::HashSet;
+use std::any::{Any, TypeId};
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::sync::Arc;
 
@@ -11,6 +12,7 @@ use crate::auth::RequestVerifier;
 use crate::dispatch::Subscription;
 use crate::migrate::{self, Migration};
 use crate::name::{validate_handler_name, validate_module_name, validate_topic};
+use crate::records::{FollowGraph, KeyDirectory};
 use crate::{Error, dispatch};
 
 /// Shared state for route handlers and event handlers.
@@ -18,11 +20,17 @@ use crate::{Error, dispatch};
 /// Modules publish events with [`publish`](crate::publish) on a transaction
 /// they open from [`AppState::pool`]. Routes that require a signed request
 /// use the [`RequestVerifier`] through the
-/// [`SignedRequest`](crate::SignedRequest) extractor.
+/// [`SignedRequest`](crate::SignedRequest) extractor. A module that needs
+/// another module's records takes the [`KeyDirectory`] or the
+/// [`FollowGraph`] from here, and a module's own settings, such as a key,
+/// travel as an extension of their own type ([`AppState::with_extension`]).
 #[derive(Clone)]
 pub struct AppState {
     pool: PgPool,
     verifier: Option<Arc<dyn RequestVerifier>>,
+    key_directory: Option<Arc<dyn KeyDirectory>>,
+    follow_graph: Option<Arc<dyn FollowGraph>>,
+    extensions: Arc<HashMap<TypeId, Arc<dyn Any + Send + Sync>>>,
 }
 
 impl AppState {
@@ -32,12 +40,35 @@ impl AppState {
         Self {
             pool,
             verifier: None,
+            key_directory: None,
+            follow_graph: None,
+            extensions: Arc::default(),
         }
     }
 
     /// Sets the verifier that [`SignedRequest`](crate::SignedRequest) uses.
     pub fn with_request_verifier(mut self, verifier: impl RequestVerifier) -> Self {
         self.verifier = Some(Arc::new(verifier));
+        self
+    }
+
+    /// Sets the directory of device keys.
+    pub fn with_key_directory(mut self, directory: impl KeyDirectory) -> Self {
+        self.key_directory = Some(Arc::new(directory));
+        self
+    }
+
+    /// Sets the follow graph.
+    pub fn with_follow_graph(mut self, graph: impl FollowGraph) -> Self {
+        self.follow_graph = Some(Arc::new(graph));
+        self
+    }
+
+    /// Adds `value`, found again by its type with [`AppState::extension`].
+    /// It replaces an earlier value of the same type. A module defines the
+    /// type, so that only it and the binary that sets the value name it.
+    pub fn with_extension<T: Any + Send + Sync>(mut self, value: T) -> Self {
+        Arc::make_mut(&mut self.extensions).insert(TypeId::of::<T>(), Arc::new(value));
         self
     }
 
@@ -50,6 +81,23 @@ impl AppState {
     pub fn request_verifier(&self) -> Option<&dyn RequestVerifier> {
         self.verifier.as_deref()
     }
+
+    /// The directory of device keys, if one is set.
+    pub fn key_directory(&self) -> Option<&dyn KeyDirectory> {
+        self.key_directory.as_deref()
+    }
+
+    /// The follow graph, if one is set.
+    pub fn follow_graph(&self) -> Option<&dyn FollowGraph> {
+        self.follow_graph.as_deref()
+    }
+
+    /// The extension of type `T`, if one is set.
+    pub fn extension<T: Any + Send + Sync>(&self) -> Option<&T> {
+        self.extensions
+            .get(&TypeId::of::<T>())
+            .and_then(|value| value.downcast_ref::<T>())
+    }
 }
 
 impl fmt::Debug for AppState {
@@ -57,6 +105,9 @@ impl fmt::Debug for AppState {
         f.debug_struct("AppState")
             .field("pool", &self.pool)
             .field("request_verifier", &self.verifier.is_some())
+            .field("key_directory", &self.key_directory.is_some())
+            .field("follow_graph", &self.follow_graph.is_some())
+            .field("extensions", &self.extensions.len())
             .finish()
     }
 }
@@ -65,7 +116,8 @@ impl fmt::Debug for AppState {
 ///
 /// A module owns the Postgres schema named after it. Its migrations run in
 /// that schema, and it must not read or write another module's schema.
-/// Modules talk to each other only through events.
+/// Modules talk to each other through events, or through an interface in
+/// ws-core that the module owning the records implements.
 ///
 /// [`ModuleRegistry::register`] calls each method once, so they should
 /// return the same values every time and do no I/O.
@@ -367,6 +419,26 @@ mod tests {
             .map(ModuleSubscription::qualified_handler)
             .collect();
         assert_eq!(names, ["a.on_ping", "b.on_ping"]);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn extensions_are_found_by_their_type() -> Result<(), sqlx::Error> {
+        #[derive(Debug, PartialEq)]
+        struct Seed(u8);
+        #[derive(Debug, PartialEq)]
+        struct Other(u8);
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .connect_lazy("postgres://unused@localhost/unused")?;
+        let state = AppState::new(pool);
+        assert_eq!(state.extension::<Seed>(), None);
+        let state = state.with_extension(Seed(1)).with_extension(Seed(2));
+        let copy = state.clone().with_extension(Other(3));
+        assert_eq!(state.extension::<Seed>(), Some(&Seed(2)));
+        assert_eq!(state.extension::<Other>(), None);
+        assert_eq!(copy.extension::<Other>(), Some(&Other(3)));
+        assert!(state.key_directory().is_none());
+        assert!(state.follow_graph().is_none());
         Ok(())
     }
 
