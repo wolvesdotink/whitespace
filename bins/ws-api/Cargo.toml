@@ -42,3 +42,8 @@ ws-profiles.workspace = true
 
 [lints]
 workspace = true
+
+# The example's tests check its database protocol against Postgres.
+[[example]]
+name = "test_hub"
+test = true

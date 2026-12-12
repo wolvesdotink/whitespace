@@ -7,9 +7,9 @@ import { createInterface } from "node:readline";
 import { fromBase64 } from "../src/index.ts";
 
 export interface TestHub {
-  /** `http://127.0.0.1:PORT`. */
+  /** `http://127.0.0.1:PORT`, checked before startup resolves. */
   url: string;
-  /** The encoded ML-DSA-87 hub root key. */
+  /** The encoded ML-DSA-87 hub root key, checked for its tag and length. */
   rootKey: Uint8Array;
   /** The database the launcher named for this hub. */
   database: string;
@@ -18,13 +18,25 @@ export interface TestHub {
 
 /** What `startHub` runs and how long it waits. The defaults run the real hub. */
 export interface HubLaunch {
-  /** The hub's command. It gets the database name in `WS_TEST_HUB_DATABASE`. */
+  /**
+   * The hub's command. It gets the database name in `WS_TEST_HUB_DATABASE`
+   * and the owner token in `WS_TEST_HUB_OWNER`.
+   */
   readonly command: string;
   readonly args: readonly string[];
-  /** Drops the database, after the hub has exited and its process group got SIGKILL. */
-  readonly dropDatabase: (database: string) => Promise<void>;
-  /** How long the hub may take to print its address. */
+  /**
+   * Drops the database with its owner token, after the hub has exited and
+   * its process group got SIGKILL.
+   */
+  readonly dropDatabase: (database: string, owner: string) => Promise<void>;
+  /** How long the hub may take to print its address, once the deadline is armed. */
   readonly startupDeadline: number;
+  /**
+   * Resolves when the startup deadline starts counting. By default it
+   * counts from the call. A test passes a handshake from its stand-in hub,
+   * so a short deadline cannot expire before that hub runs.
+   */
+  readonly armDeadline: () => Promise<void>;
   /** How long the hub may take to exit once its stdin closes. */
   readonly stopGrace: number;
 }
@@ -36,8 +48,10 @@ const cargoArgs = ["run", "--quiet", "--locked", "-p", "ws-api", "--example", "t
 const defaults: HubLaunch = {
   command: "cargo",
   args: cargoArgs,
-  dropDatabase: (database) => runToEnd("cargo", [...cargoArgs, "--", "--drop", database], 540_000),
+  dropDatabase: (database, owner) =>
+    runToEnd("cargo", [...cargoArgs, "--", "--drop", database, owner], 540_000),
   startupDeadline: 540_000,
+  armDeadline: () => Promise.resolve(),
   stopGrace: 30_000,
 };
 
@@ -137,19 +151,47 @@ function newDatabaseName(): string {
   return `ws_test_hub_${randomBytes(8).toString("hex")}`;
 }
 
+/** The address the hub prints: HTTP on 127.0.0.1 and a port. */
+function isLoopbackUrl(url: string): boolean {
+  const match = /^http:\/\/127\.0\.0\.1:([1-9][0-9]{0,4})$/.exec(url);
+  return match !== null && Number(match[1]) <= 65_535;
+}
+
+/** An encoded ML-DSA-87 verifying key: the tag 0x41 and 2592 bytes. */
+const hubKeyTag = 0x41;
+const hubKeyLength = 1 + 2592;
+
+/** The stop functions of the hubs that have not stopped yet. */
+const running = new Set<() => Promise<void>>();
+
 /**
- * Starts the hub and resolves once it printed its address and the database
- * name the launcher chose. The hub runs as the leader of its own process
- * group (Linux and macOS).
+ * Stops every hub `startHub` started that has not stopped, including those
+ * still starting, for test teardown. It rejects with the first failure
+ * once every stop has settled.
+ */
+export async function stopAllHubs(): Promise<void> {
+  const results = await Promise.allSettled([...running].map((stop) => stop()));
+  const failed = results.find((result) => result.status === "rejected");
+  if (failed !== undefined) throw failed.reason;
+}
+
+/**
+ * Starts the hub and resolves once it printed a loopback HTTP address, an
+ * encoded ML-DSA-87 key and the database name the launcher chose. The hub
+ * runs as the leader of its own process group (Linux and macOS).
  *
  * `stop`, and every failure to start, a deadline included, closes the
  * hub's stdin, sends SIGKILL to the hub's process group if the hub has not
  * exited within the grace period, and waits for the hub to exit. It then
  * sends SIGKILL to the group again, for any process that outlived the hub.
- * Unless the command could not be spawned, the launcher then drops the
- * database itself, so a killed hub leaves no database behind. Startup
- * rejects, or `stop` resolves, only after that. If dropping fails, the
- * error names the database.
+ *
+ * After stopping the process group, the launcher attempts to drop the
+ * configured database and reports the database name if that command
+ * fails. The real hub's drop command waits for a creation in progress and
+ * removes the database only if it carries the owner token the launcher
+ * passed to the hub (see bins/ws-api/examples/test_hub.rs). Nothing is
+ * dropped if the command could not be spawned. Startup rejects, or `stop`
+ * settles, only after that.
  */
 export function startHub(overrides: Partial<HubLaunch> = {}): Promise<TestHub> {
   const launch = { ...defaults, ...overrides };
@@ -163,31 +205,45 @@ export function startHub(overrides: Partial<HubLaunch> = {}): Promise<TestHub> {
     return Promise.reject(new Error("the test hub launcher runs on Linux and macOS"));
   }
   const database = newDatabaseName();
+  const owner = randomBytes(8).toString("hex");
   const started = start(launch.command, launch.args, {
     ...process.env,
     WS_TEST_HUB_DATABASE: database,
+    WS_TEST_HUB_OWNER: owner,
   });
 
   let stopping: Promise<void> | undefined;
   const stop = (): Promise<void> => {
     stopping ??= (async () => {
-      await stopGroup(started, launch.stopGrace);
-      if (!(await started.spawned)) return;
       try {
-        await launch.dropDatabase(database);
-      } catch (error: unknown) {
-        const reason = error instanceof Error ? error.message : String(error);
-        throw new Error(`could not drop the test database ${database}: ${reason}`);
+        await stopGroup(started, launch.stopGrace);
+        if (!(await started.spawned)) return;
+        try {
+          await launch.dropDatabase(database, owner);
+        } catch (error: unknown) {
+          const reason = error instanceof Error ? error.message : String(error);
+          throw new Error(`could not drop the test database ${database}: ${reason}`);
+        }
+      } finally {
+        running.delete(stop);
       }
     })();
     return stopping;
   };
+  running.add(stop);
 
   return new Promise<TestHub>((resolve, reject) => {
     let settled = false;
-    const deadline = setTimeout(
-      () => fail(new Error(`test_hub did not start within ${launch.startupDeadline} ms`)),
-      launch.startupDeadline,
+    let deadline: NodeJS.Timeout | undefined;
+    launch.armDeadline().then(
+      () => {
+        if (settled) return;
+        deadline = setTimeout(
+          () => fail(new Error(`test_hub did not start within ${launch.startupDeadline} ms`)),
+          launch.startupDeadline,
+        );
+      },
+      (error: unknown) => fail(error instanceof Error ? error : new Error(String(error))),
     );
     function fail(error: Error): void {
       if (settled) return;
@@ -230,11 +286,19 @@ export function startHub(overrides: Partial<HubLaunch> = {}): Promise<TestHub> {
         fail(new Error("test_hub printed no url, hub_root_key and database"));
         return;
       }
+      if (!isLoopbackUrl(value.url)) {
+        fail(new Error("test_hub printed a url other than http://127.0.0.1:PORT"));
+        return;
+      }
       let rootKey: Uint8Array;
       try {
         rootKey = fromBase64(value.hub_root_key);
       } catch {
         fail(new Error("test_hub printed an unreadable hub_root_key"));
+        return;
+      }
+      if (rootKey.length !== hubKeyLength || rootKey[0] !== hubKeyTag) {
+        fail(new Error("test_hub printed a hub_root_key that is not an encoded ML-DSA-87 key"));
         return;
       }
       settled = true;

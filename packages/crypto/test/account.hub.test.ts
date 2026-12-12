@@ -22,7 +22,7 @@ import {
   unixSeconds,
   type WhitespaceCrypto,
 } from "../src/index.ts";
-import { startHub, type TestHub } from "./hub.ts";
+import { startHub, stopAllHubs, type TestHub } from "./hub.ts";
 
 let hub: TestHub | undefined;
 let crypto: WhitespaceCrypto;
@@ -87,7 +87,8 @@ async function expectListed(created: Extract<CreateAccountResult, { ok: true }>)
 }
 
 afterAll(async () => {
-  await hub?.stop();
+  // Also stops a hub whose startup has not finished.
+  await stopAllHubs();
 });
 
 function connect(signer?: Parameters<typeof createApiClient>[0]["signer"], fetch?: FetchFunction) {
