@@ -449,8 +449,10 @@ impl HubKeyStanding {
 /// The keyring only learns: a key's state never goes back from revoked
 /// to retired or from retired to active, and a certificate that names a
 /// key for another role than an earlier one is refused. A verifier stores
-/// every certificate it added and adds them again after a restart, which
-/// gives the same keyring in any order.
+/// every certificate it added and adds them again after a restart. For
+/// certificates that agree on a key's role, the merged state and validity
+/// do not depend on the order; of certificates that disagree, the first
+/// one added fixes the role.
 #[derive(Debug, Clone)]
 pub struct HubKeyring {
     root: VerifyingKey,

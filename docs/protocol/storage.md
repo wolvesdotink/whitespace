@@ -876,7 +876,9 @@ The directory MUST answer these questions:
 1. Given a key id, which verifying key has it, and what is the key for: a device key of an account (and which account), the hub grant key, the hub media key, or a provider identity key (and which provider id).
 2. Since when the key is valid, and whether and since when it is revoked.
 3. Given a provider id, the provider's identity key and current addresses, which are the base URLs of section 3.1 of the HTTP binding.
-4. The current hub grant key and hub media key.
+4. The currently usable hub grant and media verification keys.
+
+The directory MUST provide the currently usable hub grant and media verification keys. During rotation, version 1 may expose more than one active key per role and does not identify which one the hub uses for new signatures.
 
 The directory MUST meet these requirements:
 
