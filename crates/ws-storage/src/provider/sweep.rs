@@ -51,21 +51,11 @@ where
     /// [`Upload`](crate::Upload). The sweep runs in a task of its own,
     /// which finishes even if this future is dropped.
     pub async fn sweep(&self) -> Result<SweepReport, ProviderError> {
-        let result = self
-            .detached(|p| async move {
-                p.drain().await;
-                p.sweep_now().await
-            })
-            .await?;
-        // Downloads check at once whether their object ended. A failed
-        // sweep may have detached objects too.
-        if result
-            .as_ref()
-            .map_or(true, |report| report.objects_deleted > 0)
-        {
-            self.objects_ended();
-        }
-        result
+        self.detached(|p| async move {
+            p.drain().await;
+            p.sweep_now().await
+        })
+        .await?
     }
 
     async fn sweep_now(&self) -> Result<SweepReport, ProviderError> {
@@ -105,6 +95,10 @@ where
                     } => {
                         progress += 1;
                         report.objects_deleted += 1;
+                        // Downloads check at once whether their object
+                        // ended: before the bytes are deleted, which may
+                        // block or fail.
+                        self.objects_ended();
                         hook!(self.inner.hooks, Decided);
                         if self.delete_listed_noting(generation, failures).await {
                             report.generations_deleted += 1;

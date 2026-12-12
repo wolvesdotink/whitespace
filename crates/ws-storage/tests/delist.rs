@@ -37,7 +37,10 @@ async fn a_verified_page_delists_and_moves_the_cursor(pool: PgPool) {
     assert_eq!(code(f.read(a).await), "not_found");
     assert_eq!(code(f.read(b).await), "not_found");
     f.read(kept).await.unwrap();
-    // The bytes are gone, and a new upload is refused.
+    // The bytes go in a task of their own after the page; a sweep waits
+    // for whatever is left. Then the bytes are gone, and a new upload is
+    // refused.
+    f.provider.sweep().await.unwrap();
     assert_eq!(f.files().objects.len(), 1);
     let again = object(1, 100);
     assert_eq!(code(f.upload(&f.grant(&again), &again).await), "delisted");

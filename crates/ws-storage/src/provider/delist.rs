@@ -5,7 +5,9 @@ use ws_protocol::{ContentId, SignedDelistPage, StructureType, UnixTime};
 
 use super::Provider;
 use crate::rules;
-use crate::{KeySource, ProviderError, StateStore, StorageBackend, SystemClock};
+use crate::{
+    GenerationId, KeySource, ProviderError, StateStore, StorageBackend, StorageError, SystemClock,
+};
 
 /// Where the delist feed stands, for the alert of section 16.3.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,7 +35,11 @@ pub struct DelistApplied {
     pub next: u64,
     /// Whether more entries follow: ask again at once.
     pub more: bool,
-    /// How many content ids the page delisted. Each is durable.
+    /// How many content ids the page delisted. Each is durable, and none
+    /// is served any more. The bytes of the objects they detached are on
+    /// the list of generations to delete; a task of their own deletes
+    /// them after the page was applied, and the sweep retries a deletion
+    /// that failed.
     pub delisted: usize,
     /// Whether the stored cursor is `next` now. False if another process
     /// moved it on, or an operator reset it, while this page was applied.
@@ -62,24 +68,40 @@ where
     ///
     /// [`ProviderError::Storage`] if storage fails.
     ///
+    /// The object stops being served once the delisting is durable, also
+    /// if the deletion of its bytes then fails: the generation stays on
+    /// the list of generations to delete, and the sweep tries it again.
+    ///
     /// The steps run in a task of their own, which finishes even if this
     /// future is dropped.
     pub async fn delist(&self, content_id: ContentId) -> Result<(), ProviderError> {
-        self.detached(move |p| async move { p.delist_now(content_id).await })
-            .await??;
-        self.objects_ended();
+        self.detached(move |p| async move {
+            if let Some(generation) = p.record_delisting(content_id).await? {
+                p.delete_listed(generation).await?;
+            }
+            Ok::<_, ProviderError>(())
+        })
+        .await??;
         Ok(())
     }
 
-    /// The atomic step of section 16 for one content id, then the deletion
-    /// of the detached bytes.
-    async fn delist_now(&self, content_id: ContentId) -> Result<(), ProviderError> {
-        // The step lists the detached generation for deletion, so a
-        // failed delete below leaves it to the next cleanup.
-        if let Some(generation) = self.inner.state.delist(content_id).await? {
-            self.delete_listed(generation).await?;
+    /// The atomic step of section 16 for one content id, which lists the
+    /// detached generation for deletion, then a wake-up of every download
+    /// of this provider. Returns the detached generation, whose bytes are
+    /// still to delete.
+    ///
+    /// The wake-up comes right after the step, inside the task that runs
+    /// it: before any deletion of bytes, which may block or fail, and
+    /// whether or not the caller is still there.
+    async fn record_delisting(
+        &self,
+        content_id: ContentId,
+    ) -> Result<Option<GenerationId>, StorageError> {
+        let detached = self.inner.state.delist(content_id).await?;
+        if detached.is_some() {
+            self.objects_ended();
         }
-        Ok(())
+        Ok(detached)
     }
 
     /// The stored delist cursor and the time the alert counts from. A
@@ -114,10 +136,17 @@ where
     ///    `after` and the provider clock: `wrong_provider`,
     ///    `cursor_mismatch`, `not_yet_valid`, and `expired` for a page older
     ///    than the age bound.
-    /// 3. Records each delisting in one atomic step per content id.
+    /// 3. Records each delisting in one atomic step per content id. Each
+    ///    step lists the generation it detached for deletion, and wakes
+    ///    the downloads, which stop serving the object.
     /// 4. Stores next durably, only after every delisting is durable, and
     ///    only if the stored cursor is still `after`. It also restarts the
     ///    count of the alert of section 16.3.
+    /// 5. Deletes the bytes of the detached generations, in a task of its
+    ///    own that this call does not wait for. No deletion starts before
+    ///    every entry of the page is recorded, so a deletion that blocks
+    ///    or fails holds up no entry and no cursor. A failed deletion
+    ///    leaves its generation on the list for the sweep.
     ///
     /// A page that fails changes nothing.
     ///
@@ -139,13 +168,8 @@ where
     ) -> Result<DelistApplied, ProviderError> {
         self.check_recovered()?;
         let envelope = envelope.to_vec();
-        let result = self
-            .detached(move |p| async move { p.apply_delist_page_now(after, &envelope).await })
-            .await?;
-        if result.as_ref().is_ok_and(|applied| applied.delisted > 0) {
-            self.objects_ended();
-        }
-        result
+        self.detached(move |p| async move { p.apply_delist_page_now(after, &envelope).await })
+            .await?
     }
 
     async fn apply_delist_page_now(
@@ -162,8 +186,11 @@ where
             .hub_grant_key(&signer, StructureType::DelistPage, clock);
         let page = signed.verify(&key.key, &self.inner.id, after, clock)?;
         let page = page.contents();
+        let mut detached = Vec::new();
         for content_id in page.content_ids() {
-            self.delist_now(*content_id).await?;
+            if let Some(generation) = self.record_delisting(*content_id).await? {
+                detached.push(generation);
+            }
         }
         // A lost cursor is cursor 0: store the feed first if none exists.
         self.inner.state.delist_feed(&self.inner.clock).await?;
@@ -172,6 +199,14 @@ where
             .state
             .advance_delist_cursor(after, page.next(), clock)
             .await?;
+        if !detached.is_empty() {
+            let provider = self.clone();
+            tokio::spawn(async move {
+                for generation in detached {
+                    provider.try_delete_listed(generation).await;
+                }
+            });
+        }
         Ok(DelistApplied {
             after,
             next: page.next(),

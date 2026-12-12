@@ -318,6 +318,18 @@ where
         )
     }
 
+    /// Like [`with_options`](Self::with_options), with test hooks. Tests
+    /// only.
+    #[cfg(test)]
+    pub(crate) fn with_options_and_hooks(
+        parts: (ProviderId, B, S, K, C),
+        options: ProviderOptions,
+        hooks: Hooks,
+    ) -> Result<Self, StorageError> {
+        let (id, backend, state, keys, clock) = parts;
+        Self::build(id, backend, state, keys, clock, options, hooks)
+    }
+
     fn build(
         id: ProviderId,
         backend: B,
@@ -539,6 +551,7 @@ where
         }
         let backend = &self.inner.backend;
         let fence = backend.fence(generation).await?;
+        crate::hooks::hook!(self.inner.hooks, Deleting);
         backend.delete(generation, fence).await?;
         self.inner.state.forget_generation(generation).await?;
         Ok(true)

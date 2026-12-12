@@ -98,6 +98,10 @@ mod imp {
         ChunkRead,
         /// After a deletion decision, before the cleanup of its generation.
         Decided,
+        /// The deletion of a listed generation holds its fence and has not
+        /// yet asked the backend to delete the bytes. A crash here stands
+        /// for a deletion that fails.
+        Deleting,
         /// After a reserved record was removed for expiry, before the
         /// cleanup of its staged generation.
         Removed,

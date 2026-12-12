@@ -120,7 +120,11 @@
 //!   See [`Provider::recover`].
 //! - Run [`Provider::sweep`] every few minutes. It also releases the
 //!   reservations of uploads that were dropped on a thread without a
-//!   Tokio runtime, see [`Upload`].
+//!   Tokio runtime, see [`Upload`], and deletes the bytes of every
+//!   generation whose deletion failed before, such as one a delisting
+//!   detached. A step that stops serving an object wakes the downloads
+//!   at once, before it deletes any bytes, so a deletion that blocks or
+//!   fails never keeps an object served.
 //! - Call the provider inside a Tokio runtime. Every operation runs its
 //!   steps in a task of its own, so that a dropped request never stops a
 //!   step half way. See "Cancellation and cleanup" above.

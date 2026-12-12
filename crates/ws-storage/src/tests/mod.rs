@@ -9,6 +9,7 @@ mod accounts;
 mod cancel;
 mod claim;
 mod concurrency;
+mod delist;
 mod download;
 mod fence;
 mod keys;
@@ -35,15 +36,23 @@ pub(crate) struct Hooked {
 
 impl Hooked {
     pub(crate) async fn new(pool: PgPool) -> Self {
+        Self::with_options(pool, crate::ProviderOptions::default()).await
+    }
+
+    /// Like [`new`](Self::new), with providers built with `options`.
+    pub(crate) async fn with_options(pool: PgPool, options: crate::ProviderOptions) -> Self {
         let hooks = Hooks::new();
         let h = hooks.clone();
         let setup: common::Setup = Arc::new(move |p: Parts| {
-            Provider::with_hooks(
-                p.id,
-                p.backend,
-                p.store.with_hooks(h.clone()),
-                p.keys,
-                p.clock,
+            Provider::with_options_and_hooks(
+                (
+                    p.id,
+                    p.backend,
+                    p.store.with_hooks(h.clone()),
+                    p.keys,
+                    p.clock,
+                ),
+                options.clone(),
                 h.clone(),
             )
             .expect("the backend is free")

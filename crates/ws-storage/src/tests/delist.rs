@@ -1,0 +1,136 @@
+//! Delistings and deletion decisions whose deletion of bytes blocks or
+//! fails: every entry of a page is recorded and the cursor moves first,
+//! and downloads learn that their object ended before any deletion.
+
+use std::time::Duration;
+
+use super::common::*;
+use super::{Hooked, Pause, crash_at};
+use crate::hooks::HookPoint;
+use crate::{ProviderOptions, WatchTimings};
+use sqlx::PgPool;
+
+/// Options whose downloads notice that their object ended only when the
+/// provider wakes them: they never look at the clock or the state store
+/// on their own while a test runs.
+fn woken_only() -> ProviderOptions {
+    ProviderOptions {
+        watch: WatchTimings {
+            tick: Duration::from_secs(3600),
+            recheck: Duration::from_secs(3600),
+        },
+        ..ProviderOptions::default()
+    }
+}
+
+/// Waits until `ended` ends. Only a wake-up of the provider ends it with
+/// [`woken_only`].
+async fn woken(ended: impl std::future::Future<Output = ()>) {
+    tokio::time::timeout(WAIT_LIMIT, ended)
+        .await
+        .expect("the download was not woken");
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_blocked_deletion_holds_up_no_entry_of_a_page(pool: PgPool) {
+    let f = Hooked::new(pool).await;
+    let a = f.put(&object(1, 100)).await;
+    let b = f.put(&object(2, 100)).await;
+    let blocked = Pause::install(&f.hooks, HookPoint::Deleting, 1);
+    let provider = f.provider.clone();
+    let page = f.page(0, &[a, b], false);
+    let applying = tokio::spawn(async move { provider.apply_delist_page(0, &page).await });
+    // While the deletion of the first object's bytes is blocked, both
+    // delistings are recorded and the cursor has moved.
+    blocked.reached(1).await;
+    assert_eq!(code(f.read(a).await), "not_found");
+    assert_eq!(code(f.read(b).await), "not_found");
+    assert_eq!(f.provider.delist_status().await.unwrap().cursor, 2);
+    let applied = join(applying).await.unwrap();
+    assert_eq!((applied.next, applied.delisted), (2, 2));
+    assert!(applied.cursor_stored);
+    // Once the deletion goes on, a sweep leaves no bytes behind.
+    blocked.release(1);
+    f.provider.sweep().await.unwrap();
+    assert!(f.files().objects.is_empty());
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_failed_deletion_holds_up_no_entry_of_a_page(pool: PgPool) {
+    let f = Hooked::new(pool).await;
+    let a = f.put(&object(1, 100)).await;
+    let b = f.put(&object(2, 100)).await;
+    crash_at(&f.hooks, HookPoint::Deleting);
+    let applied = f
+        .provider
+        .apply_delist_page(0, &f.page(0, &[a, b], false))
+        .await
+        .unwrap();
+    assert_eq!((applied.next, applied.delisted), (2, 2));
+    assert_eq!(code(f.read(a).await), "not_found");
+    assert_eq!(code(f.read(b).await), "not_found");
+    assert_eq!(f.provider.delist_status().await.unwrap().cursor, 2);
+    // The generations stay on the list, and the sweep deletes them once
+    // the backend works again.
+    f.hooks.clear(HookPoint::Deleting);
+    f.provider.sweep().await.unwrap();
+    assert!(f.files().objects.is_empty());
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_delisting_wakes_downloads_before_it_deletes(pool: PgPool) {
+    let f = Hooked::with_options(pool, woken_only()).await;
+    let id = f.put(&object(1, 100)).await;
+    let download = f.provider.open(id, None).await.unwrap();
+    let blocked = Pause::install(&f.hooks, HookPoint::Deleting, 1);
+    let provider = f.provider.clone();
+    let delisting = tokio::spawn(async move { provider.delist(id).await });
+    blocked.reached(1).await;
+    woken(download.ended()).await;
+    blocked.release(1);
+    join(delisting).await.unwrap();
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_delisting_whose_deletion_fails_still_wakes_downloads(pool: PgPool) {
+    let f = Hooked::with_options(pool, woken_only()).await;
+    let id = f.put(&object(1, 100)).await;
+    let download = f.provider.open(id, None).await.unwrap();
+    crash_at(&f.hooks, HookPoint::Deleting);
+    assert!(f.provider.delist(id).await.is_err());
+    woken(download.ended()).await;
+    assert_eq!(code(f.read(id).await), "not_found");
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_page_wakes_downloads_before_it_deletes(pool: PgPool) {
+    let f = Hooked::with_options(pool, woken_only()).await;
+    let id = f.put(&object(1, 100)).await;
+    let download = f.provider.open(id, None).await.unwrap();
+    let blocked = Pause::install(&f.hooks, HookPoint::Deleting, 1);
+    let provider = f.provider.clone();
+    let page = f.page(0, &[id], false);
+    let caller = tokio::spawn(async move { provider.apply_delist_page(0, &page).await });
+    blocked.reached(1).await;
+    // The caller goes away after the page was recorded. Nothing it would
+    // still have done is needed to wake the download.
+    caller.abort();
+    woken(download.ended()).await;
+    blocked.release(1);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_sweep_wakes_downloads_before_it_deletes(pool: PgPool) {
+    let f = Hooked::with_options(pool, woken_only()).await;
+    let id = f.put(&object(1, 100)).await;
+    let download = f.provider.open(id, None).await.unwrap();
+    let held = f.retain_until(id).await.unwrap();
+    f.clock.set(crate::rules::live_until(t(held)));
+    let blocked = Pause::install(&f.hooks, HookPoint::Deleting, 1);
+    let provider = f.provider.clone();
+    let sweep = tokio::spawn(async move { provider.sweep().await });
+    blocked.reached(1).await;
+    woken(download.ended()).await;
+    blocked.release(1);
+    assert_eq!(join(sweep).await.unwrap().objects_deleted, 1);
+}
