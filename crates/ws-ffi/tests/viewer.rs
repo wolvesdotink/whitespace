@@ -5,7 +5,7 @@ mod support;
 
 use std::path::PathBuf;
 
-use support::{Fixture, NOW};
+use support::{Boundary, Fixture, MAX_JS_TIME, NOW};
 use ws_ffi::{BlockKind, ErrorCode, ViewerState};
 
 fn code<T: core::fmt::Debug>(result: ws_ffi::Result<T>) -> ErrorCode {
@@ -345,4 +345,33 @@ fn hub_key_certificates_are_checked() {
         code(ViewerState::new(&f.active.post[..10])),
         ErrorCode::InvalidInput
     );
+}
+
+#[test]
+fn the_boundary_answers_verify_with_their_times() {
+    // The core takes these times as they are. The WebAssembly adapter
+    // refuses to return the two past the bound, which the viewer tests of
+    // packages/crypto check with the same answers.
+    let f = Fixture::build();
+    let b = Boundary::build();
+    let state = ViewerState::new(&f.hub_root_key).unwrap();
+    for certificate in &b.hub_key_certificates {
+        state.add_hub_key_certificate(certificate, b.now).unwrap();
+    }
+    state
+        .pin_root_key(f.account.as_bytes(), &b.root_key_statement, b.now)
+        .unwrap();
+    let times = |p: &support::Published| {
+        let post = verify(&state, p, b.now).unwrap();
+        (post.created_at, post.received_at, post.published_at)
+    };
+    let max = MAX_JS_TIME;
+    assert_eq!(times(&b.at_bound), (max, max, max));
+    assert_eq!(times(&b.published_past_bound), (max, max, max + 1));
+    assert_eq!(times(&b.created_past_bound), (max + 1, max, max));
+
+    let at = ViewerState::restore(&f.hub_root_key, &b.floor_at_bound, 0).unwrap();
+    assert_eq!(at.clock_floor(), max);
+    let past = ViewerState::restore(&f.hub_root_key, &b.floor_past_bound, 0).unwrap();
+    assert_eq!(past.clock_floor(), max + 1);
 }

@@ -19,6 +19,34 @@ interface FixtureJson {
   root_key_statement: string;
   active: PublishedJson;
   revoked: PublishedJson;
+  boundary: BoundaryJson;
+}
+
+interface BoundaryJson {
+  now: number;
+  hub_key_certificates: string[];
+  root_key_statement: string;
+  at_bound: PublishedJson;
+  published_past_bound: PublishedJson;
+  created_past_bound: PublishedJson;
+  floor_at_bound: string;
+  floor_past_bound: string;
+}
+
+/**
+ * Answers for a viewer whose clock reads `maxUnixSeconds`, with the keys and
+ * the hub of the main fixture. Two posts carry a time one second past it,
+ * within the allowed clock skew, and one stored state has a floor past it.
+ */
+export interface Boundary {
+  now: UnixSeconds;
+  hubKeyCertificates: Uint8Array[];
+  rootKeyStatement: Uint8Array;
+  atBound: Published;
+  publishedPastBound: Published;
+  createdPastBound: Published;
+  floorAtBound: Uint8Array;
+  floorPastBound: Uint8Array;
 }
 
 export interface Published {
@@ -39,6 +67,7 @@ export interface Fixture {
   rootKeyStatement: Uint8Array;
   active: Published;
   revoked: Published;
+  boundary: Boundary;
 }
 
 function published(p: PublishedJson): Published {
@@ -69,6 +98,16 @@ export function loadFixture(): Fixture {
     rootKeyStatement: fromHex(json.root_key_statement),
     active: published(json.active),
     revoked: published(json.revoked),
+    boundary: {
+      now: unixSeconds(json.boundary.now),
+      hubKeyCertificates: json.boundary.hub_key_certificates.map(fromHex),
+      rootKeyStatement: fromHex(json.boundary.root_key_statement),
+      atBound: published(json.boundary.at_bound),
+      publishedPastBound: published(json.boundary.published_past_bound),
+      createdPastBound: published(json.boundary.created_past_bound),
+      floorAtBound: fromHex(json.boundary.floor_at_bound),
+      floorPastBound: fromHex(json.boundary.floor_past_bound),
+    },
   };
 }
 

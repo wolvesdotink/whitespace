@@ -41,11 +41,15 @@ export const maxUnixSeconds = 253_402_300_799;
 
 /**
  * Checks that `value` is whole seconds from 0 to `maxUnixSeconds` and marks
- * it as such. Anything else, such as `1.5`, `NaN` or a millisecond reading,
- * fails with `invalid_input`.
+ * it as such. Values outside that range and values that are not numbers fail with `invalid_input`.
  */
 export function unixSeconds(value: number): UnixSeconds {
-  if (!Number.isInteger(value) || value < 0 || value > maxUnixSeconds) {
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 0 ||
+    value > maxUnixSeconds
+  ) {
     throw new CryptoError("invalid_input");
   }
   return value as UnixSeconds;
@@ -241,9 +245,11 @@ function verifiedPost(made: wasm.VerifiedPost): VerifiedPost {
       account: made.account,
       accountText: made.accountText,
       signerKeyId: made.signerKeyId,
-      createdAt: made.createdAt as UnixSeconds,
-      receivedAt: made.receivedAt as UnixSeconds,
-      publishedAt: made.publishedAt as UnixSeconds,
+      // The module refuses times past `maxUnixSeconds`, and this checks
+      // again before the brand is given.
+      createdAt: unixSeconds(made.createdAt),
+      receivedAt: unixSeconds(made.receivedAt),
+      publishedAt: unixSeconds(made.publishedAt),
       language: made.language ?? null,
       paidPartnership: made.paidPartnership,
       blocks: Object.freeze(blocks),
@@ -296,7 +302,8 @@ export class RootKey {
 
   /** Certifies `deviceKey` (from `Session.deviceKey`) for `account`. */
   certifyDevice(account: Uint8Array, deviceKey: Uint8Array, issuedAt: UnixSeconds): Uint8Array {
-    return call(() => this.#key.certifyDevice(account, deviceKey, issuedAt));
+    const time = unixSeconds(issuedAt);
+    return call(() => this.#key.certifyDevice(account, deviceKey, time));
   }
 
   /** Revokes a device key. The result is the body of `POST .../revocations`. */
@@ -305,7 +312,8 @@ export class RootKey {
     deviceKeyId: Uint8Array,
     signedAt: UnixSeconds,
   ): SignedStatement<NewRevocationBody> {
-    const made = call(() => this.#key.revokeDevice(account, deviceKeyId, signedAt));
+    const time = unixSeconds(signedAt);
+    const made = call(() => this.#key.revokeDevice(account, deviceKeyId, time));
     return statement<NewRevocationBody>(made, ["revocation"]);
   }
 
@@ -324,8 +332,9 @@ export class RootKey {
 }
 
 /**
- * A device key fixed to one account and one hub: the hub whose root key
- * made it. It signs requests, enrolment bodies, posts and its own sign-out.
+ * A locally generated device key fixed to one account and to the audience
+ * derived from the configured hub root key. It signs requests, posts and its
+ * own sign-out, and builds enrolment bodies from verified certificates.
  */
 export class Session {
   #session: wasm.Session;
@@ -378,7 +387,8 @@ export class Session {
     const method = wellFormed(input.method);
     const path = wellFormed(input.path);
     const rawQuery = wellFormed(input.rawQuery);
-    return call(() => this.#session.signRequest(method, path, rawQuery, input.body, deviceTime));
+    const time = unixSeconds(deviceTime);
+    return call(() => this.#session.signRequest(method, path, rawQuery, input.body, time));
   }
 
   /**
@@ -400,7 +410,7 @@ export class Session {
     deviceTime: UnixSeconds,
   ): NewAccountBody {
     return parse<NewAccountBody>(
-      call(() => this.#session.createAccountBody(certificate, rootKey, deviceTime)),
+      call(() => this.#session.createAccountBody(certificate, rootKey, unixSeconds(deviceTime))),
       ["account", "certificate"],
     );
   }
@@ -412,7 +422,7 @@ export class Session {
     deviceTime: UnixSeconds,
   ): NewCertificateBody {
     return parse<NewCertificateBody>(
-      call(() => this.#session.addDeviceBody(certificate, rootKey, deviceTime)),
+      call(() => this.#session.addDeviceBody(certificate, rootKey, unixSeconds(deviceTime))),
       ["certificate"],
     );
   }
@@ -425,7 +435,8 @@ export class Session {
   signTextPost(text: string, options: { language?: string; createdAt: UnixSeconds }): SignedPost {
     const checked = wellFormed(text);
     const language = options.language === undefined ? undefined : wellFormed(options.language);
-    return signedPost(call(() => this.#session.signTextPost(checked, language, options.createdAt)));
+    const createdAt = unixSeconds(options.createdAt);
+    return signedPost(call(() => this.#session.signTextPost(checked, language, createdAt)));
   }
 
   /**
@@ -435,7 +446,8 @@ export class Session {
    * handle. Delete any stored session copy.
    */
   signOut(deviceTime: UnixSeconds): SignedStatement<NewSignOutBody> {
-    const made = call(() => this.#session.signOut(deviceTime));
+    const time = unixSeconds(deviceTime);
+    const made = call(() => this.#session.signOut(time));
     return statement<NewSignOutBody>(made, ["sign_out"]);
   }
 
@@ -459,11 +471,12 @@ export class Session {
  * `exportForDeviceStorage` and restore it only from storage this device
  * trusts (directory protocol section 10.4).
  *
- * The state reads the clock it was made with, the device's system clock in
- * whole Unix seconds, once per call. No method takes a time, so a call
- * cannot pass another clock by mistake. The state uses the greater of that
- * reading and its stored floor, so a clock set back cannot make an old
- * answer look fresh.
+ * The viewer reads its configured clock once per time-dependent operation.
+ * Restore reads it once to load the stored state, and reading `clockFloor`
+ * or exporting the state leaves the floor unchanged. No method takes a
+ * time, so a call cannot pass another clock by mistake. The state uses the
+ * greater of each reading and its floor, so a clock set back cannot make an
+ * old answer look fresh.
  */
 export class ViewerState {
   #state: wasm.ViewerState;
@@ -484,8 +497,9 @@ export class ViewerState {
     return call(() => this.#state.exportForDeviceStorage());
   }
 
+  /** The directory time floor. A restored state's floor fits `UnixSeconds`. */
   get clockFloor(): UnixSeconds {
-    return call(() => this.#state.clockFloor()) as UnixSeconds;
+    return unixSeconds(call(() => this.#state.clockFloor()));
   }
 
   addHubKeyCertificate(envelope: Uint8Array): void {
@@ -597,8 +611,11 @@ export class WhitespaceCrypto {
   }
 
   /**
-   * An empty viewer state for the hub `hubRootKey`. It reads `clock`, the
-   * device's system clock, once per call.
+   * An empty viewer state for the hub `hubRootKey`. `clock` defaults to
+   * `systemClock`. The viewer reads its configured clock once per
+   * time-dependent operation. Restore reads it once to load the stored
+   * state, and reading `clockFloor` or exporting the state leaves the floor
+   * unchanged.
    */
   createViewerState(hubRootKey: Uint8Array, clock: Clock = systemClock): ViewerState {
     return new ViewerState(
@@ -610,8 +627,12 @@ export class WhitespaceCrypto {
 
   /**
    * Loads a viewer state from `ViewerState.exportForDeviceStorage`. Only pass
-   * bytes from storage this device trusts. It reads `clock`, the device's
-   * system clock, now and once per later call.
+   * bytes from storage this device trusts. `clock` defaults to
+   * `systemClock`. The viewer reads its configured clock once per
+   * time-dependent operation. Restore reads it once to load the stored
+   * state, and reading `clockFloor` or exporting the state leaves the floor
+   * unchanged. A stored floor past `maxUnixSeconds` fails with
+   * `invalid_input`.
    */
   restoreViewerState(
     hubRootKey: Uint8Array,

@@ -143,10 +143,22 @@ test("times must be whole seconds up to the year 9999", () => {
   const root = crypto.generateRootKey();
   const input = { method: "GET", path: "/profiles/me", rawQuery: "", body: new Uint8Array() };
   const millis = Date.now();
-  for (const bad of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, maxUnixSeconds + 1, millis]) {
-    expect(codeOf(() => unixSeconds(bad))).toBe("invalid_input");
-    // The module checks again, for a caller that casts a plain number.
-    const cast = bad as UnixSeconds;
+  // Values that are not numbers, which an untyped caller can pass. The
+  // generated glue would coerce "1700000000" and `true` to numbers.
+  const notNumbers: unknown[] = ["1700000000", true, null, undefined, 1_700_000_000n, [1], {}];
+  const bad: unknown[] = [
+    -1,
+    1.5,
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    maxUnixSeconds + 1,
+    millis,
+    ...notNumbers,
+  ];
+  for (const value of bad) {
+    expect(codeOf(() => unixSeconds(value as number))).toBe("invalid_input");
+    // The signing methods check too, for a caller that casts past the type.
+    const cast = value as UnixSeconds;
     expect(codeOf(() => session.signRequest(input, cast))).toBe("invalid_input");
     expect(codeOf(() => root.certifyDevice(account, session.deviceKey, cast))).toBe(
       "invalid_input",
@@ -156,6 +168,14 @@ test("times must be whole seconds up to the year 9999", () => {
     );
     expect(codeOf(() => session.signTextPost("Hi.", { createdAt: cast }))).toBe("invalid_input");
     expect(codeOf(() => session.signOut(cast))).toBe("invalid_input");
+    const certificate = root.certifyDevice(account, session.deviceKey, unixSeconds(1_800_000_000));
+    expect(codeOf(() => session.createAccountBody(certificate, root.verifyingKey, cast))).toBe(
+      "invalid_input",
+    );
+    expect(codeOf(() => session.addDeviceBody(certificate, root.verifyingKey, cast))).toBe(
+      "invalid_input",
+    );
+    expect(codeOf(() => session.signer(() => cast)(input))).toBe("invalid_input");
   }
   expect(session.isSignedOut).toBe(false);
   expect(session.signRequest(input, unixSeconds(maxUnixSeconds))).toHaveLength(4511);

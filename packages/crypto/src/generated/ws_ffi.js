@@ -673,7 +673,7 @@ export class SignedStatement {
 if (Symbol.dispose) SignedStatement.prototype[Symbol.dispose] = SignedStatement.prototype.free;
 
 /**
- * A verified post.
+ * A verified post, with its times checked by [`number`].
  */
 export class VerifiedPost {
     static __wrap(ptr) {
@@ -852,7 +852,10 @@ export class ViewerState {
      */
     clockFloor() {
         const ret = wasm.viewerstate_clockFloor(this.__wbg_ptr);
-        return ret;
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return ret[0];
     }
     /**
      * The stored form of the state.
@@ -969,7 +972,9 @@ export class ViewerState {
         return v2;
     }
     /**
-     * Loads a stored state.
+     * Loads a stored state. A stored floor past [`MAX_TIME`] fails with
+     * [`InvalidInput`](ErrorCode::InvalidInput), so every later reading
+     * of the floor fits a JavaScript time.
      * @param {Uint8Array | number[]} hub_root_key
      * @param {Uint8Array | number[]} stored
      * @param {number} system_time

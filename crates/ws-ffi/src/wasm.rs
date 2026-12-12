@@ -1,22 +1,27 @@
 //! The `wasm-bindgen` adapter that `packages/crypto` builds and wraps.
 //!
-//! It adds nothing to the interface. It renames to JavaScript conventions,
-//! turns times into JavaScript numbers, and turns errors into a JavaScript
-//! `Error` whose message is the error code and nothing else.
+//! The adapter checks JavaScript time inputs, marshals values, and wipes
+//! temporary Rust storage buffers on normal return. It renames to
+//! JavaScript conventions and turns errors into a JavaScript `Error` whose
+//! message is the error code and nothing else.
 //!
 //! Secret bytes. A secret that goes out ([`RootKey::export`],
 //! [`Session::export`]) is copied into a new JavaScript `Uint8Array` and the
-//! copy in WebAssembly memory is wiped. A secret that comes in
-//! ([`RootKey::restore`], [`Session::restore`]) arrives as an owned buffer
-//! in WebAssembly memory, which is wiped after use. A secret is always the
-//! last argument the glue copies in, so no failed conversion of another
-//! argument leaves an unwiped copy behind. The key itself lives in
-//! WebAssembly memory while its handle lives: script on the same origin can
-//! read that memory, as it can read any JavaScript value.
+//! Rust buffer is wiped. A secret that comes in ([`RootKey::restore`],
+//! [`Session::restore`]) arrives as an owned buffer in WebAssembly memory,
+//! which Rust wipes when the call reaches cleanup. The restore glue copies
+//! the public hub key first, so a failure converting that argument occurs
+//! before the secret is copied into WebAssembly memory. Key derivation can
+//! leave seed copies on the WebAssembly stack, and a trap can bypass Rust
+//! cleanup. The key itself lives in WebAssembly memory while its handle
+//! lives: script on the same origin can read that memory, as it can read
+//! any JavaScript value.
 //!
-//! Times. Every time is whole Unix seconds up to [`MAX_TIME`]. A larger
-//! value, such as a reading of `Date.now()` in milliseconds, fails with
-//! [`InvalidInput`](ErrorCode::InvalidInput).
+//! Times. Every time that goes in or out is whole Unix seconds up to
+//! [`MAX_TIME`]. A larger input, such as a reading of `Date.now()` in
+//! milliseconds, fails with [`InvalidInput`](ErrorCode::InvalidInput). A
+//! protocol time past it, which a stored viewer state or a signed answer
+//! can carry, fails the call that would return it with the same code.
 
 use js_sys::Uint8Array;
 use wasm_bindgen::prelude::*;
@@ -52,12 +57,17 @@ fn time(value: f64) -> JsResult<u64> {
     }
 }
 
-/// A time for JavaScript. Every time this adapter returns is a reading of
-/// a floor raised only by [`time`] inputs, or was checked against such a
-/// reading plus the clock skew, so it is far below 2^53.
-#[allow(clippy::cast_precision_loss)]
-fn number(value: u64) -> f64 {
-    value as f64
+/// Converts a protocol timestamp to a JavaScript number after checking that it fits the JavaScript timestamp range.
+fn number(value: u64) -> JsResult<f64> {
+    // `MAX_TIME` is below 2^53, so every value it lets through converts
+    // exactly.
+    #[allow(clippy::cast_precision_loss)]
+    let converted = value as f64;
+    if converted <= MAX_TIME {
+        Ok(converted)
+    } else {
+        Err(js_error(ErrorCode::InvalidInput.into()))
+    }
 }
 
 /// Copies a secret into a new JavaScript array and wipes the original.
@@ -306,14 +316,17 @@ impl ViewerState {
         wrap(crate::ViewerState::new(hub_root_key)).map(Self)
     }
 
-    /// Loads a stored state.
+    /// Loads a stored state. A stored floor past [`MAX_TIME`] fails with
+    /// [`InvalidInput`](ErrorCode::InvalidInput), so every later reading
+    /// of the floor fits a JavaScript time.
     pub fn restore(hub_root_key: &[u8], stored: &[u8], system_time: f64) -> JsResult<ViewerState> {
-        wrap(crate::ViewerState::restore(
+        let state = wrap(crate::ViewerState::restore(
             hub_root_key,
             stored,
             time(system_time)?,
-        ))
-        .map(Self)
+        ))?;
+        number(state.clock_floor())?;
+        Ok(Self(state))
     }
 
     /// The stored form of the state.
@@ -324,7 +337,7 @@ impl ViewerState {
 
     /// The directory time floor.
     #[wasm_bindgen(js_name = clockFloor)]
-    pub fn clock_floor(&self) -> f64 {
+    pub fn clock_floor(&self) -> JsResult<f64> {
         number(self.0.clock_floor())
     }
 
@@ -378,7 +391,7 @@ impl ViewerState {
         system_time: f64,
     ) -> JsResult<VerifiedPost> {
         let standings = standings.iter().map(Uint8Array::to_vec).collect();
-        wrap(self.0.verify_post(
+        let verified = wrap(self.0.verify_post(
             record,
             post,
             manifest,
@@ -386,8 +399,15 @@ impl ViewerState {
             requested_post,
             requested_account,
             time(system_time)?,
-        ))
-        .map(VerifiedPost)
+        ))?;
+        // Each of these times can be up to the clock skew past the viewer's
+        // reading, and the creation time is the author's claim.
+        Ok(VerifiedPost {
+            created_at: number(verified.created_at)?,
+            received_at: number(verified.received_at)?,
+            published_at: number(verified.published_at)?,
+            post: verified,
+        })
     }
 }
 
@@ -453,76 +473,81 @@ impl SignedPost {
     }
 }
 
-/// A verified post.
+/// A verified post, with its times checked by [`number`].
 #[wasm_bindgen]
-pub struct VerifiedPost(crate::VerifiedPost);
+pub struct VerifiedPost {
+    post: crate::VerifiedPost,
+    created_at: f64,
+    received_at: f64,
+    published_at: f64,
+}
 
 #[wasm_bindgen]
 impl VerifiedPost {
     /// The post id, 33 bytes.
     #[wasm_bindgen(getter, js_name = postId)]
     pub fn post_id(&self) -> Vec<u8> {
-        self.0.post_id.clone()
+        self.post.post_id.clone()
     }
 
     /// The post id in hex.
     #[wasm_bindgen(getter, js_name = postIdText)]
     pub fn post_id_text(&self) -> String {
-        self.0.post_id_text.clone()
+        self.post.post_id_text.clone()
     }
 
     /// The creator's account id.
     #[wasm_bindgen(getter)]
     pub fn account(&self) -> Vec<u8> {
-        self.0.account.clone()
+        self.post.account.clone()
     }
 
     /// The creator's account id in hex.
     #[wasm_bindgen(getter, js_name = accountText)]
     pub fn account_text(&self) -> String {
-        self.0.account_text.clone()
+        self.post.account_text.clone()
     }
 
     /// The key id of the signing device key.
     #[wasm_bindgen(getter, js_name = signerKeyId)]
     pub fn signer_key_id(&self) -> Vec<u8> {
-        self.0.signer_key_id.clone()
+        self.post.signer_key_id.clone()
     }
 
     /// When the creator's device says it made the post.
     #[wasm_bindgen(getter, js_name = createdAt)]
     pub fn created_at(&self) -> f64 {
-        number(self.0.created_at)
+        self.created_at
     }
 
     /// When the hub first received the post.
     #[wasm_bindgen(getter, js_name = receivedAt)]
     pub fn received_at(&self) -> f64 {
-        number(self.0.received_at)
+        self.received_at
     }
 
     /// When the hub published the post.
     #[wasm_bindgen(getter, js_name = publishedAt)]
     pub fn published_at(&self) -> f64 {
-        number(self.0.published_at)
+        self.published_at
     }
 
     /// The language tag, if any.
     #[wasm_bindgen(getter)]
     pub fn language(&self) -> Option<String> {
-        self.0.language.clone()
+        self.post.language.clone()
     }
 
     /// Whether the post carries the paid-partnership label.
     #[wasm_bindgen(getter, js_name = paidPartnership)]
     pub fn paid_partnership(&self) -> bool {
-        self.0.paid_partnership
+        self.post.paid_partnership
     }
 
     /// The blocks, in order.
     #[wasm_bindgen(getter)]
     pub fn blocks(&self) -> Vec<PostBlock> {
-        self.0.blocks.iter().cloned().map(PostBlock).collect()
+        self.post.blocks.iter().cloned().map(PostBlock).collect()
     }
 }
 

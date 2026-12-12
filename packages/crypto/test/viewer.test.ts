@@ -5,6 +5,7 @@ import {
   type Clock,
   CryptoError,
   loadCrypto,
+  maxUnixSeconds,
   type UnixSeconds,
   unixSeconds,
   type ViewerState,
@@ -150,4 +151,46 @@ test("stored state refuses damage and another hub", () => {
   );
   const otherHub = crypto.generateRootKey().verifyingKey;
   expect(codeOf(() => crypto.restoreViewerState(otherHub, stored, fixed))).toBe("wrong_hub");
+});
+
+describe("protocol times at the JavaScript bound", () => {
+  const b = f.boundary;
+  const atBound: Clock = () => b.now;
+
+  function readyAtBound(): ViewerState {
+    const state = crypto.createViewerState(f.hubRootKey, atBound);
+    for (const certificate of b.hubKeyCertificates) state.addHubKeyCertificate(certificate);
+    state.pinRootKey(f.account, b.rootKeyStatement);
+    return state;
+  }
+
+  test("the boundary fixture is made for the bound", () => {
+    expect(b.now).toBe(maxUnixSeconds);
+  });
+
+  test("a post at the bound verifies with its times", () => {
+    const post = verify(readyAtBound(), b.atBound);
+    expect([post.createdAt, post.receivedAt, post.publishedAt]).toEqual([
+      maxUnixSeconds,
+      maxUnixSeconds,
+      maxUnixSeconds,
+    ]);
+  });
+
+  test("a publication time past the bound fails instead of leaving the range", () => {
+    // Valid for the viewer: within the clock skew of its reading.
+    expect(codeOf(() => verify(readyAtBound(), b.publishedPastBound))).toBe("invalid_input");
+  });
+
+  test("an author's creation time past the bound fails instead of leaving the range", () => {
+    expect(codeOf(() => verify(readyAtBound(), b.createdPastBound))).toBe("invalid_input");
+  });
+
+  test("a stored floor at the bound restores, and one past it fails", () => {
+    const restored = crypto.restoreViewerState(f.hubRootKey, b.floorAtBound, fixed);
+    expect(restored.clockFloor).toBe(maxUnixSeconds);
+    expect(codeOf(() => crypto.restoreViewerState(f.hubRootKey, b.floorPastBound, fixed))).toBe(
+      "invalid_input",
+    );
+  });
 });

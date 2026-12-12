@@ -46,8 +46,14 @@ pub fn envelope(structure: StructureType, payload: &[u8], signer: &SigningKey) -
     out
 }
 
-fn t(offset: i64) -> UnixTime {
-    UnixTime::from_secs(NOW.checked_add_signed(offset).unwrap())
+/// The latest time the WebAssembly adapter of `ws-ffi` takes and returns,
+/// 9999-12-31T23:59:59Z. `packages/crypto` checks the conversion of
+/// protocol times at this bound with the boundary fixture.
+pub const MAX_JS_TIME: u64 = 253_402_300_799;
+
+/// `now` moved by `offset` seconds.
+fn at(now: u64, offset: i64) -> UnixTime {
+    UnixTime::from_secs(now.checked_add_signed(offset).unwrap())
 }
 
 pub fn hex(bytes: &[u8]) -> String {
@@ -84,123 +90,191 @@ pub struct Fixture {
     pub revoked: Published,
 }
 
-impl Fixture {
-    pub fn build() -> Self {
-        let hub_root = key(SignatureAlgorithm::MlDsa87, 0xa1);
-        let directory = key(SignatureAlgorithm::MlDsa65, 0xa2);
-        let media = key(SignatureAlgorithm::MlDsa65, 0xa3);
-        let account_root = key(SignatureAlgorithm::MlDsa87, 0xb1);
-        let device = key(SignatureAlgorithm::MlDsa65, 0xb2);
-        let lost_device = key(SignatureAlgorithm::MlDsa65, 0xb3);
-        let account = AccountId::from_bytes([0xac; 16]);
+/// The seeded keys every fixture signs with.
+struct Keys {
+    hub_root: SigningKey,
+    directory: SigningKey,
+    media: SigningKey,
+    account_root: SigningKey,
+    device: SigningKey,
+    lost_device: SigningKey,
+    account: AccountId,
+}
 
-        let hub_key_certificate = |role, key: &SigningKey| {
+impl Keys {
+    fn new() -> Self {
+        Self {
+            hub_root: key(SignatureAlgorithm::MlDsa87, 0xa1),
+            directory: key(SignatureAlgorithm::MlDsa65, 0xa2),
+            media: key(SignatureAlgorithm::MlDsa65, 0xa3),
+            account_root: key(SignatureAlgorithm::MlDsa87, 0xb1),
+            device: key(SignatureAlgorithm::MlDsa65, 0xb2),
+            lost_device: key(SignatureAlgorithm::MlDsa65, 0xb3),
+            account: AccountId::from_bytes([0xac; 16]),
+        }
+    }
+
+    /// The hub key certificates of the directory and media keys, valid
+    /// from a day before `now` to 30 days after it.
+    fn hub_key_certificates(&self, now: u64) -> Vec<Vec<u8>> {
+        let certificate = |role, key: &SigningKey| {
             let certificate = HubKeyCertificate::new(
                 role,
                 key.verifying_key(),
-                t(-86_400),
-                t(30 * 86_400),
+                at(now, -86_400),
+                at(now, 30 * 86_400),
                 HubKeyState::Active,
             )
             .unwrap();
             envelope(
                 StructureType::HubKeyCertificate,
                 &certificate.to_payload_bytes().unwrap(),
-                &hub_root,
+                &self.hub_root,
             )
         };
-        let hub_key_certificates = vec![
-            hub_key_certificate(HubKeyRole::Directory, &directory),
-            hub_key_certificate(HubKeyRole::Media, &media),
-        ];
+        vec![
+            certificate(HubKeyRole::Directory, &self.directory),
+            certificate(HubKeyRole::Media, &self.media),
+        ]
+    }
 
-        let statement =
-            RootKeyStatement::new(account, account_root.verifying_key(), t(-3_600), t(-60))
-                .unwrap();
-        let root_key_statement = envelope(
+    fn root_key_statement(&self, now: u64) -> Vec<u8> {
+        let statement = RootKeyStatement::new(
+            self.account,
+            self.account_root.verifying_key(),
+            at(now, -3_600),
+            at(now, -60),
+        )
+        .unwrap();
+        envelope(
             StructureType::RootKeyStatement,
             &statement.to_payload_bytes().unwrap(),
-            &directory,
+            &self.directory,
+        )
+    }
+
+    fn certificate(&self, now: u64, device: &SigningKey) -> SignedDeviceCertificate {
+        let c =
+            DeviceCertificate::new(self.account, device.verifying_key(), at(now, -3_000)).unwrap();
+        let bytes = envelope(
+            StructureType::DeviceCertificate,
+            &c.to_payload_bytes().unwrap(),
+            &self.account_root,
+        );
+        SignedDeviceCertificate::from_bytes(&bytes).unwrap()
+    }
+
+    fn standing(
+        &self,
+        now: u64,
+        device: &SigningKey,
+        revocation: Option<(UnixTime, Revocation)>,
+    ) -> Vec<u8> {
+        let answer = KeyStanding::new(
+            self.account,
+            at(now, -60),
+            at(now, -2_900),
+            self.certificate(now, device),
+            revocation,
+        )
+        .unwrap();
+        let bytes = envelope(
+            StructureType::KeyStanding,
+            &answer.to_payload_bytes().unwrap(),
+            &self.directory,
+        );
+        SignedKeyStanding::from_bytes(&bytes).unwrap();
+        bytes
+    }
+
+    /// A post of `text` by `device`, created, received and published at
+    /// the offsets of `times` from `now`.
+    fn publish(
+        &self,
+        now: u64,
+        device: &SigningKey,
+        text: &str,
+        times: [i64; 3],
+        standing: Vec<u8>,
+    ) -> Published {
+        let [created, received, published] = times;
+        let post = Post::new(
+            self.account,
+            at(now, created),
+            None,
+            vec![Block::Text(TextBlock::new(text).unwrap())],
+        )
+        .unwrap()
+        .with_language(Some(LanguageTag::parse("en").unwrap()));
+        let post = envelope(
+            StructureType::Post,
+            &post.to_payload_bytes().unwrap(),
+            device,
+        );
+        let post_id = ContentId::of(&post);
+        let record = Publication::new(
+            post_id,
+            self.account,
+            Receipts::new(at(now, received), None),
+            at(now, published),
+        )
+        .unwrap();
+        let record = envelope(
+            StructureType::Publication,
+            &record.to_payload_bytes().unwrap(),
+            &self.media,
+        );
+        Published {
+            post,
+            post_id,
+            record,
+            standing,
+            device_key_id: KeyId::of(device.verifying_key()),
+        }
+    }
+}
+
+impl Fixture {
+    pub fn build() -> Self {
+        let k = Keys::new();
+        let active = k.publish(
+            NOW,
+            &k.device,
+            "Hello from the fixture.",
+            [-600, -500, -400],
+            k.standing(NOW, &k.device, None),
         );
 
-        let certificate = |device: &SigningKey| {
-            let c = DeviceCertificate::new(account, device.verifying_key(), t(-3_000)).unwrap();
-            let bytes = envelope(
-                StructureType::DeviceCertificate,
-                &c.to_payload_bytes().unwrap(),
-                &account_root,
-            );
-            SignedDeviceCertificate::from_bytes(&bytes).unwrap()
-        };
-        let standing = |device: &SigningKey, revocation: Option<(UnixTime, Revocation)>| {
-            let answer =
-                KeyStanding::new(account, t(-60), t(-2_900), certificate(device), revocation)
-                    .unwrap();
-            let bytes = envelope(
-                StructureType::KeyStanding,
-                &answer.to_payload_bytes().unwrap(),
-                &directory,
-            );
-            SignedKeyStanding::from_bytes(&bytes).unwrap();
-            bytes
-        };
-        let publish = |device: &SigningKey, text: &str, standing: Vec<u8>| {
-            let post = Post::new(
-                account,
-                t(-600),
-                None,
-                vec![Block::Text(TextBlock::new(text).unwrap())],
-            )
-            .unwrap()
-            .with_language(Some(LanguageTag::parse("en").unwrap()));
-            let post = envelope(
-                StructureType::Post,
-                &post.to_payload_bytes().unwrap(),
-                device,
-            );
-            let post_id = ContentId::of(&post);
-            let record =
-                Publication::new(post_id, account, Receipts::new(t(-500), None), t(-400)).unwrap();
-            let record = envelope(
-                StructureType::Publication,
-                &record.to_payload_bytes().unwrap(),
-                &media,
-            );
-            Published {
-                post,
-                post_id,
-                record,
-                standing,
-                device_key_id: KeyId::of(device.verifying_key()),
-            }
-        };
-
-        let active = publish(&device, "Hello from the fixture.", standing(&device, None));
-
-        let revocation =
-            DeviceRevocation::new(account, KeyId::of(lost_device.verifying_key()), t(-1_000));
+        let revocation = DeviceRevocation::new(
+            k.account,
+            KeyId::of(k.lost_device.verifying_key()),
+            at(NOW, -1_000),
+        );
         let revocation = SignedDeviceRevocation::from_bytes(&envelope(
             StructureType::DeviceRevocation,
             &revocation.to_payload_bytes().unwrap(),
-            &account_root,
+            &k.account_root,
         ))
         .unwrap();
         // R is before the receipt time of the post: the post does not count.
-        let revoked = publish(
-            &lost_device,
+        let revoked = k.publish(
+            NOW,
+            &k.lost_device,
             "Posted from a lost phone.",
-            standing(
-                &lost_device,
-                Some((t(-900), Revocation::Device(revocation))),
+            [-600, -500, -400],
+            k.standing(
+                NOW,
+                &k.lost_device,
+                Some((at(NOW, -900), Revocation::Device(revocation))),
             ),
         );
 
         Self {
-            hub_root_key: hub_root.verifying_key().as_bytes().to_vec(),
-            hub_key_certificates,
-            account,
-            account_root_key: account_root.verifying_key().as_bytes().to_vec(),
-            root_key_statement,
+            hub_root_key: k.hub_root.verifying_key().as_bytes().to_vec(),
+            hub_key_certificates: k.hub_key_certificates(NOW),
+            account: k.account,
+            account_root_key: k.account_root.verifying_key().as_bytes().to_vec(),
+            root_key_statement: k.root_key_statement(NOW),
             active,
             revoked,
         }
@@ -209,15 +283,7 @@ impl Fixture {
     /// The fixture as JSON, every byte string in hex. `packages/crypto`
     /// runs its viewer tests on the committed copy.
     pub fn to_json(&self) -> Value {
-        let published = |p: &Published| {
-            json!({
-                "post": hex(&p.post),
-                "post_id": p.post_id.to_text(),
-                "record": hex(&p.record),
-                "standing": hex(&p.standing),
-                "device_key_id": hex(p.device_key_id.as_bytes()),
-            })
-        };
+        let boundary = Boundary::build();
         json!({
             "about": "A published post and the hub answers a viewer needs, signed deterministically from test seeds by crates/ws-ffi/tests/viewer.rs. Regenerate with WS_FFI_WRITE_FIXTURES=1 cargo test -p ws-ffi --test viewer.",
             "now": NOW,
@@ -228,6 +294,89 @@ impl Fixture {
             "root_key_statement": hex(&self.root_key_statement),
             "active": published(&self.active),
             "revoked": published(&self.revoked),
+            "boundary": boundary.to_json(),
+        })
+    }
+}
+
+fn published(p: &Published) -> Value {
+    json!({
+        "post": hex(&p.post),
+        "post_id": p.post_id.to_text(),
+        "record": hex(&p.record),
+        "standing": hex(&p.standing),
+        "device_key_id": hex(p.device_key_id.as_bytes()),
+    })
+}
+
+/// Answers made for a viewer whose clock reads [`MAX_JS_TIME`], with the
+/// keys and the hub of [`Fixture`]. Each post is valid for such a viewer,
+/// and two of them carry a time just past the bound, within the allowed
+/// clock skew.
+pub struct Boundary {
+    pub now: u64,
+    pub hub_key_certificates: Vec<Vec<u8>>,
+    pub root_key_statement: Vec<u8>,
+    /// Created, received and published at the bound.
+    pub at_bound: Published,
+    /// Published one second past the bound.
+    pub published_past_bound: Published,
+    /// Created one second past the bound, by the author's clock.
+    pub created_past_bound: Published,
+    /// A stored viewer state whose floor is the bound.
+    pub floor_at_bound: Vec<u8>,
+    /// A stored viewer state whose floor is one second past the bound,
+    /// which only a caller without the adapter's input check can make.
+    pub floor_past_bound: Vec<u8>,
+}
+
+impl Boundary {
+    pub fn build() -> Self {
+        let k = Keys::new();
+        let now = MAX_JS_TIME;
+        let post = |text: &str, times| {
+            k.publish(
+                now,
+                &k.device,
+                text,
+                times,
+                k.standing(now, &k.device, None),
+            )
+        };
+        let hub_key_certificates = k.hub_key_certificates(now);
+        let stored = |floor: u64| {
+            let hub_root_key = k.hub_root.verifying_key().as_bytes().to_vec();
+            let state = ws_ffi::ViewerState::new(&hub_root_key).unwrap();
+            for certificate in &hub_key_certificates {
+                state.add_hub_key_certificate(certificate, floor).unwrap();
+            }
+            assert_eq!(state.clock_floor(), floor);
+            state.export_for_device_storage()
+        };
+        Self {
+            now,
+            floor_at_bound: stored(now),
+            floor_past_bound: stored(now + 1),
+            hub_key_certificates,
+            root_key_statement: k.root_key_statement(now),
+            at_bound: post("At the bound.", [0, 0, 0]),
+            published_past_bound: post("Published past the bound.", [0, 0, 1]),
+            created_past_bound: post("Created past the bound.", [1, 0, 0]),
+        }
+    }
+}
+
+impl Boundary {
+    fn to_json(&self) -> Value {
+        json!({
+            "now": self.now,
+            "hub_key_certificates": self.hub_key_certificates.iter().map(|c| hex(c)).collect::<Vec<_>>(),
+            "root_key_statement": hex(&self.root_key_statement),
+            "at_bound": published(&self.at_bound),
+            "published_past_bound": published(&self.published_past_bound),
+            "created_past_bound": published(&self.created_past_bound),
+            "floor_at_bound": hex(&self.floor_at_bound),
+            "floor_past_bound": hex(&self.floor_past_bound),
         })
     }
 }
