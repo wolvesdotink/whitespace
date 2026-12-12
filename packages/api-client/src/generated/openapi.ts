@@ -313,9 +313,11 @@ export interface paths {
          *     Deletion stops renewal for this manifest. If no other lease or upload
          *     hold keeps the bytes, a healthy, running provider stops serving them
          *     when retention ends plus clock skew and must remove them within one
-         *     hour of that point. Retention ends at the end of the manifest's latest
-         *     lease (section 10.4 of docs/protocol/storage.md). A manifest id the hub
-         *     never accepted and a manifest of another account get the same 404.
+         *     hour of that point. Retention ends at the greatest deadline the
+         *     provider acknowledged for the manifest's leases, which can reflect an
+         *     older, longer term than the last renewal's (section 10.4 of
+         *     docs/protocol/storage.md). A manifest id the hub never accepted and a
+         *     manifest of another account get the same 404.
          */
         delete: operations["delete_manifest"];
         options?: never;

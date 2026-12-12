@@ -227,11 +227,16 @@
 //! those objects lost, and tries again after a backoff. A read names no
 //! location for a lost object. After the creator uploads a missing object
 //! under a new grant, renewal restores its location once the provider
-//! confirms that the replacement bytes are available.
+//! confirms that the replacement bytes are available. A file loss reaches
+//! a read only when a renewal acknowledgement reporting absence is
+//! successfully recorded. Stories have no renewals, and an attempted
+//! renewal can fail.
 //!
-//! Deleting a manifest stops its renewals. The provider stops serving its
-//! objects after all leases and upload holds end, including clock skew,
-//! and removes the bytes through cleanup. An object that another live
+//! Deleting a manifest stops future renewals. The provider stops serving
+//! its objects after every lease and upload hold that keeps them ends,
+//! including clock skew, and removes the bytes through cleanup. The
+//! manifest's recorded retention follows its greatest acknowledged
+//! deadline, which can reflect an older, longer term. An object that another live
 //! manifest names, of any account, stays, because that manifest's leases
 //! keep being renewed, and the provider charges it to the accounts whose
 //! leases or upload holds keep it.

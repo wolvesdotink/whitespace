@@ -55,9 +55,11 @@
 //! renews while the manifest is live. Renewal transactions for a manifest
 //! run one at a time. If a transaction ends before recording its outcome,
 //! a later failure update applies only if the attempt counter still
-//! matches. Deleting a manifest stops its renewals. The provider stops
-//! serving its objects after all leases and upload holds end, including
-//! clock skew, and removes the bytes through cleanup.
+//! matches. Deleting a manifest stops future renewals. The provider stops
+//! serving its objects after every lease and upload hold that keeps them
+//! ends, including clock skew, and removes the bytes through cleanup. The
+//! manifest's recorded retention follows its greatest acknowledged
+//! deadline, which can reflect an older, longer term.
 //!
 //! # Not done yet
 //!
