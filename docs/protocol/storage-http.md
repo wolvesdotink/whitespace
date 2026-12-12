@@ -163,7 +163,7 @@ The attacker can read, change, replay, delay and drop every message between any 
 | upload | the grant | Read the grant and the object bytes, which belong to a post that is not published yet; media is public once published, and storage section 4 does not protect the confidentiality of media. A reader of the grant, here or from a log, learns the account, the device key id, the content id, the size and the media type, and can probe and fetch the object by its content id during the upload hold, before the post is published. It cannot upload other bytes with the grant. Replay the upload: the provider refuses the copy with `grant_in_use`, or accepts it in place of a failed original, which stores the same bytes. Hold a stolen grant's reservation with a slow upload until the grant ends, so that the app needs a new grant (section 5.5). Change the bytes: the provider refuses them with `hash_mismatch`. Change the answer: a forged failure makes the app retry and find the object present (section 5.5); a forged success is caught when the hub fetches the object (storage section 8). |
 | lease batch | each lease | Replay a batch: the provider refuses leases past their delivery window and repeats the others without effect (storage section 10.4). Drop or delay it: the hub sends it again, and objects fail toward deletion. Forge an acknowledgement in the answer: storage section 10.5 covers it. Change, swap or replace refusals, also with an older answer of the same length: refusals are not signed, so the hub treats them as hints and sends the leases again (section 6.4). |
 | download | nothing | See which content ids each address fetches. Change the bytes or any header: the viewer detects it by storage section 5.3 and tries another location. Forge a 404: the viewer tries another location. |
-| delist page | the hub grant key | Withhold or delay pages, or replay an earlier page for the same provider and cursor, which delays delistings and does nothing else (section 7.3). It cannot add, remove or skip an entry, or pass off a page for another provider or another cursor. |
+| delist page | the hub grant key | Withhold or delay pages, or replay an earlier page for the same provider and cursor, which delays delistings and does nothing else (section 7.3). Forge an error answer: the provider treats it as a failed poll and retries the same cursor (section 7.1). It cannot add, remove or skip an entry, move the provider's cursor back, or pass off a page for another provider or another cursor. |
 
 ### 4.2 Hostile clients
 
@@ -423,12 +423,11 @@ GET {hub}/storage/v1/providers/{provider id}/delistings?after={cursor}
 
 `after` is a decimal number without leading zeros, 0 to the largest `u64`. Any other form is `malformed`. The hub answers 200 with a delist page envelope, media type `application/vnd.whitespace.delist-page`, exactly as it signed it. The page names the provider id of the path and the cursor of the request, and holds the first entries whose sequence numbers are above the cursor, at most 1024, in the order of their sequence numbers. Its next is the sequence number of the last entry on the page, or the cursor itself for an empty page. The hub makes entries visible in sequence order and never skips one (storage section 16.2).
 
-The hub answers 404 with `not_found`:
+For a known provider, the hub accepts cursor 0, including for an empty list, or a cursor equal to an existing entry's sequence number. It answers `404 not_found` for any other cursor. For a provider id it keeps no list for, it answers `404 not_found` whatever the cursor.
 
-- for a provider id it keeps no list for;
-- for a cursor above the sequence number of the last entry of that provider's list, which the hub never handed out.
+Every cursor a provider stores is 0 or an existing entry's sequence number: next is the sequence number of the last entry of a page, or the cursor itself for an empty page, and an entry, once in a list, stays. So a provider that follows this section never asks with a cursor the hub refuses.
 
-Decision: 404 for a provider id the hub does not know. Signing an empty page for any provider id that anyone names would make the endpoint a service that signs statements with the hub grant key on request, and would let anyone make the hub spend a signature per request. With the rule above, the hub signs only for providers it works with and for cursors it handed out, so each provider has at most one distinct request per entry of its list, plus one, and the hub may answer repeats with the same signed page for 60 seconds. What the 404 reveals is that the hub keeps no list for that provider id. Provider ids are public already: every manifest names its locations, and the key directory lists providers. So the answer tells an attacker nothing it could not learn from the posts. Rejected alternative: a signed empty page for every provider id, which hides that fact at the cost above.
+Decision: 404 for a provider id the hub does not know, and for a cursor that is neither 0 nor an entry's sequence number. Signing an empty page for any provider id that anyone names would make the endpoint a service that signs statements with the hub grant key on request, and would let anyone make the hub spend a signature per request. Accepting every cursor up to the last sequence number would do the same within one list, since each such cursor gets a page with its own signature. With the rule above, the hub signs only for providers it works with and for cursors it handed out, so each provider has at most one distinct request per entry of its list, plus one for cursor 0, and the hub may answer repeats with the same signed page for 60 seconds. What the 404 reveals is that the hub keeps no list for that provider id. Provider ids are public already: every manifest names its locations, and the key directory lists providers. So the answer tells an attacker nothing it could not learn from the posts. Rejected alternative: a signed empty page for every provider id, which hides that fact at the cost above.
 
 A provider:
 
@@ -438,7 +437,11 @@ A provider:
 4. Stores next durably, only after every delisting of the page is durable.
 5. Asks again at once while more is set, and otherwise after a pause.
 
-A provider SHOULD ask at least every five minutes. Recording a delisting twice changes nothing, so a provider that loses its cursor starts again at 0. A provider that gets `not_found` for a cursor above 0 SHOULD alert its operator, and starts again at 0: either the hub lost entries, or the answer is forged, and starting again costs only a longer fetch. A provider that has verified no fresh page for 1800 seconds SHOULD alert its operator (storage section 16.3).
+A provider SHOULD ask at least every five minutes.
+
+A provider MUST treat every non-200 response as a failed poll and retry the same cursor with backoff. On `404 not_found` it SHOULD alert its operator. It MUST reset to cursor 0 only when its saved cursor is lost or an operator explicitly orders recovery. Recording a delisting twice changes nothing, so a reset is safe and costs only a longer fetch. A `404 not_found` for a saved cursor means that the hub lost entries or its record of this provider, or that the answer is forged. The answer is not signed, so the provider cannot tell which. A provider that reset on it would let a forged 404 send it back to cursor 0 again and again: it would never reach newer entries, while the early pages it fetched stayed fresh.
+
+A provider that has verified no fresh page for 1800 seconds SHOULD alert its operator (storage section 16.3). A failed poll yields no fresh page, so this alert also covers a provider whose polls keep failing, whether from forged errors, a blocked network or an outage of the hub.
 
 The hub MUST send `Cache-Control: no-store` on every answer of this endpoint. A cache on the way could otherwise serve an old page or an old 404 to a provider that asks on time, and the provider would learn delistings late.
 
@@ -476,7 +479,7 @@ What remains:
 
 - Withholding. The attacker can block the requests or the answers. The provider applies no new delisting meanwhile and keeps serving delisted objects. It notices: after 1800 seconds without a fresh page it alerts its operator.
 - Delay by replay. The attacker can send an earlier page for the same provider and cursor while it is fresh, at most 900 seconds after the hub signed it. It lists the first entries of a fresh answer, or nothing, so the provider records true delistings and asks again. That delays and does nothing else, as blocking the request would.
-- Forged errors. Error answers are not signed. A forged `rate_limited` or `unavailable` delays, as blocking does. A forged `not_found` for a cursor above 0 makes the provider start again at 0, which costs a longer fetch.
+- Forged errors. Error answers are not signed. The provider treats every one, `not_found` included, as a failed poll: it retries the same cursor with backoff and keeps its saved cursor (section 7.1). So a forged error delays, as blocking does, and the 1800-second alert covers it. A forged `not_found` also makes the provider alert its operator, if it follows the SHOULD of section 7.1.
 - Reading. The pages are signed, not encrypted, and anyone can fetch them (section 7.4).
 
 A provider SHOULD still fetch its list over HTTPS, which keeps the list from the network. No security property depends on it.
@@ -633,7 +636,7 @@ Codes of this document:
 | `provider_failure` | 500 | a failure of the provider's own storage, such as its disk or database; sending again may succeed |
 | `unavailable` | 503 | the provider is not ready, overloaded or shutting down; the answer SHOULD carry `Retry-After` |
 
-The hub's delist endpoint uses the same codes: `malformed` for a bad cursor or provider id, `not_found` for a provider id the hub keeps no list for or a cursor above the end of the list (section 7.1), `rate_limited` and `unavailable`.
+The hub's delist endpoint uses the same codes: `malformed` for a bad cursor or provider id, `not_found` for a provider id the hub keeps no list for or a cursor that is neither 0 nor the sequence number of an entry of that provider's list (section 7.1), `rate_limited` and `unavailable`. A provider treats each of them as a failed poll.
 
 The codes `manifest_mismatch`, `unknown_source`, `lease_mismatch` and `cursor_mismatch` are never sent over HTTP. They are the results of checks that a viewer or the hub makes on what it received. A refusal inside a lease batch answer (section 6.3) uses the codes of this section without a status.
 

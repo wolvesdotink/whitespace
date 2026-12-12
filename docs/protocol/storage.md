@@ -171,6 +171,7 @@ It can:
 - race a legitimate upload with a stolen grant. The provider accepts one upload per grant id, and both uploads carry the same bytes, so the race changes nothing that is stored.
 - forge or change a lease acknowledgement, which is not signed (section 10.5). A false present makes the hub publish a post whose bytes a provider does not hold. That is a loss of availability, which the attacker can cause anyway by blocking the fetches. A false absent makes the app upload again.
 - withhold or delay delist pages, so that a provider applies delistings late and serves delisted objects meanwhile. A replayed page is an earlier answer to the provider's own request, so it delays and nothing more, the same as blocking the request. A provider that verifies no fresh page for 1800 seconds alerts its operator (section 16.3).
+- forge error answers to a provider's requests for delist pages, which are not signed. The provider treats each as a failed poll, retries the same cursor and never moves its cursor back because of one (HTTP binding, section 7.1), so a forged error delays like blocking does.
 - read the delist pages, which are signed but not encrypted, and learn which delisted content ids a provider held. Anyone who knows the provider id can fetch them anyway (HTTP binding, section 7.4).
 
 ### Clocks
@@ -1058,7 +1059,7 @@ So a provider accepts a page while `issued_at - 300 <= now < issued_at + 900`. T
 What the hub does:
 
 - It keeps a list for each provider: every content id it delisted for which it issued a grant to that provider, sent that provider a lease, or saw that provider as a location of an entry it serves. Each entry has a sequence number in that list, which only grows.
-- It MUST make entries visible in sequence order, and MUST answer a cursor with the first entries after it, without skipping any. So two pages that answer the same cursor at different times agree on every entry the earlier one lists.
+- It MUST make entries visible in sequence order, and MUST answer a cursor with the first entries after it, without skipping any. It answers only cursor 0 and the sequence numbers of entries of the list (HTTP binding, section 7.1). So two pages that answer the same cursor at different times agree on every entry the earlier one lists.
 - It sets issued at to its clock when it signs. It MAY answer the same request with the same signed page for up to 60 seconds, so that a burst of requests costs one signature.
 
 ### 16.3 What a provider does with a page
