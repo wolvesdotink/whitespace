@@ -25,9 +25,15 @@ use crate::text;
 /// The server-wide limit of `ws-api` is larger, and this one applies first.
 pub const BODY_LIMIT_BYTES: usize = 96 * 1024;
 
-/// `Cache-Control` of public reads that found something, found nothing or
-/// could never find anything. One minute: a shared cache may serve a
-/// changed or deleted profile for at most that long.
+/// `Cache-Control` of a public read that found a profile. A cache may keep
+/// it but must ask the hub again before each use, so a profile that its
+/// account changed, deleted, or lost with an account deletion is not served
+/// from a cache after the hub stops returning it.
+pub const PROFILE_CACHE: &str = "public, no-cache";
+
+/// `Cache-Control` of public reads that found nothing or could never find
+/// anything. One minute: a shared cache may answer "not found" for a handle
+/// or account for at most that long after a profile appears.
 pub const PUBLIC_CACHE: &str = "public, max-age=60";
 
 /// `Cache-Control` of every answer to a signed route, and of public reads
@@ -76,7 +82,7 @@ async fn private_cache(mut response: Response) -> Response {
 async fn public_cache(mut response: Response) -> Response {
     let refused = response.extensions().get::<Refused>().is_some();
     let value = match response.status() {
-        StatusCode::OK => PUBLIC_CACHE,
+        StatusCode::OK => PROFILE_CACHE,
         StatusCode::BAD_REQUEST | StatusCode::NOT_FOUND if refused => PUBLIC_CACHE,
         _ => NO_STORE,
     };
@@ -457,7 +463,7 @@ async fn delete_own(
             status = 200,
             description = "The profile.",
             body = ProfileView,
-            headers(("Cache-Control" = String, description = "`public, max-age=60`")),
+            headers(("Cache-Control" = String, description = "`public, no-cache`")),
         ),
         (
             status = 404,
@@ -495,7 +501,7 @@ async fn by_handle(
             status = 200,
             description = "The profile.",
             body = ProfileView,
-            headers(("Cache-Control" = String, description = "`public, max-age=60`")),
+            headers(("Cache-Control" = String, description = "`public, no-cache`")),
         ),
         (
             status = 400,
@@ -569,7 +575,10 @@ mod tests {
 
     #[tokio::test]
     async fn only_the_modules_own_refusals_are_public() {
-        assert_eq!(cache_of(StatusCode::OK.into_response()).await, PUBLIC_CACHE);
+        assert_eq!(
+            cache_of(StatusCode::OK.into_response()).await,
+            PROFILE_CACHE
+        );
         assert_eq!(
             cache_of(Failure::not_found().into_response()).await,
             PUBLIC_CACHE

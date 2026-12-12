@@ -8,7 +8,7 @@ use axum::http::{Request, StatusCode};
 use common::*;
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use ws_profiles::{BODY_LIMIT_BYTES, NO_STORE, PUBLIC_CACHE};
+use ws_profiles::{BODY_LIMIT_BYTES, NO_STORE, PROFILE_CACHE, PUBLIC_CACHE};
 
 fn body(handle: &str, name: &str, bio: Option<&str>) -> Value {
     json!({"handle": handle, "display_name": name, "bio": bio})
@@ -57,7 +57,7 @@ async fn the_first_put_creates_the_profile_and_every_read_finds_it(pool: PgPool)
     ] {
         let reply = site.get(&path).await;
         assert_eq!(reply.assert_status(StatusCode::OK), &public, "{path}");
-        assert_eq!(reply.header("cache-control"), Some(PUBLIC_CACHE), "{path}");
+        assert_eq!(reply.header("cache-control"), Some(PROFILE_CACHE), "{path}");
         assert_no_count_keys(&reply.body);
     }
 

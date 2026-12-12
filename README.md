@@ -182,7 +182,7 @@ curl http://127.0.0.1:8080/readyz        # 200 while the database answers, 503 o
 curl http://127.0.0.1:8080/openapi.json  # the API description
 ```
 
-Every error response is an RFC 9457 problem details object (`application/problem+json`). An error that a module or the API builds as a problem keeps its `detail`. Any other error response, such as an unknown route or a body that does not parse, becomes a problem with only the status and its standard title. The API never sends the original error body. Every response carries an `x-request-id` header. The API keeps a valid incoming `x-request-id` and generates one otherwise. A response that sets no `Cache-Control` header gets `Cache-Control: no-store`, errors from the API's own limits and timeout included. A route that may be cached sets its own header, as the public profile reads do with `public, max-age=60`.
+Every error response is an RFC 9457 problem details object (`application/problem+json`). An error that a module or the API builds as a problem keeps its `detail`. Any other error response, such as an unknown route or a body that does not parse, becomes a problem with only the status and its standard title. The API never sends the original error body. Every response carries an `x-request-id` header. The API keeps a valid incoming `x-request-id` and generates one otherwise. A response that sets no `Cache-Control` header gets `Cache-Control: no-store`, errors from the API's own limits and timeout included. A route that may be cached sets its own header, as the public profile reads do: `public, no-cache` for a profile found, so a cache asks again before each use, and `public, max-age=60` for not found.
 
 Both processes read their settings from environment variables:
 

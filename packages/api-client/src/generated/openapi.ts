@@ -2236,7 +2236,7 @@ export interface operations {
             /** @description The profile. */
             200: {
                 headers: {
-                    /** @description `public, max-age=60` */
+                    /** @description `public, no-cache` */
                     "Cache-Control"?: string;
                     [name: string]: unknown;
                 };
@@ -2475,7 +2475,7 @@ export interface operations {
             /** @description The profile. */
             200: {
                 headers: {
-                    /** @description `public, max-age=60` */
+                    /** @description `public, no-cache` */
                     "Cache-Control"?: string;
                     [name: string]: unknown;
                 };

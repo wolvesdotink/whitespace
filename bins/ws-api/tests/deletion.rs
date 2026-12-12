@@ -273,6 +273,13 @@ async fn a_deleted_account_leaves_only_what_the_deletion_keeps(pool: PgPool) {
         );
     }
 
+    // Through the production middleware, a found profile may be stored by
+    // a cache only if the cache asks the hub again before each use, so the
+    // deletion below ends what any cache serves.
+    let profile = setup.send(get(&format!("/profiles/{HANDLE}"))).await;
+    assert_status(&profile, StatusCode::OK);
+    assert_eq!(profile.header("cache-control"), "public, no-cache");
+
     // The unsigned status route answers no-store through the production
     // middleware, before the deletion and after it, so no cache keeps an
     // answer that the deletion or the cleanup changes.

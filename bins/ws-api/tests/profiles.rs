@@ -38,7 +38,7 @@ async fn a_signed_put_creates_a_profile_that_anyone_can_read(pool: PgPool) {
 
     let reply = setup.send(common::get("/profiles/quill.fern")).await;
     assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.body);
-    assert_eq!(reply.header("cache-control"), "public, max-age=60");
+    assert_eq!(reply.header("cache-control"), "public, no-cache");
     assert_eq!(reply.json()["handle"], "quill.fern");
 
     let reply = setup
@@ -203,11 +203,12 @@ async fn public_reads_keep_their_cache_policy(pool: PgPool) {
         "/profiles/by-account/%FF".to_owned(),
     ] {
         let reply = setup.send(common::get(&path)).await;
-        assert_eq!(
-            reply.header("cache-control"),
-            "public, max-age=60",
-            "{path}"
-        );
+        let expected = if reply.status == StatusCode::OK {
+            "public, no-cache"
+        } else {
+            "public, max-age=60"
+        };
+        assert_eq!(reply.header("cache-control"), expected, "{path}");
         assert_eq!(
             reply.headers.get_all("cache-control").iter().count(),
             1,

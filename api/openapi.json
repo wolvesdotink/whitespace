@@ -1312,7 +1312,7 @@
                 "schema": {
                   "type": "string"
                 },
-                "description": "`public, max-age=60`"
+                "description": "`public, no-cache`"
               }
             },
             "content": {
@@ -1625,7 +1625,7 @@
                 "schema": {
                   "type": "string"
                 },
-                "description": "`public, max-age=60`"
+                "description": "`public, no-cache`"
               }
             },
             "content": {

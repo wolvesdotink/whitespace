@@ -64,11 +64,14 @@
 //!
 //! # Caching
 //!
-//! The public reads answer with `Cache-Control: public, max-age=60` when
-//! they find a profile, find none or get a malformed account id: a shared
-//! cache may then serve a changed or deleted profile for up to a minute.
-//! The answer for a held handle is cached exactly like the answer for a
-//! handle never used. Every answer to a signed route, and a public read
+//! A public read that finds a profile answers with `Cache-Control: public,
+//! no-cache`: a cache may store it but must ask the hub again before each
+//! use, so it never serves a profile that the hub stopped returning, for
+//! example after an account deletion. Answers cached before this rule, with
+//! `max-age=60`, can still be served until they expire. A public read that
+//! finds no profile or gets a malformed account id answers with
+//! `public, max-age=60`. The answer for a held handle is cached exactly
+//! like the answer for a handle never used. Every answer to a signed route, and a public read
 //! that failed for a reason that may pass, carries `no-store`. So does a
 //! public 400 or 404 that the module did not build itself.
 //!
@@ -165,8 +168,8 @@ pub use clock::{Clock, ManualClock, SystemClock};
 pub use error::Code;
 pub use reserved::RESERVED_HANDLES;
 pub use routes::{
-    BODY_LIMIT_BYTES, HeldHandleView, NO_STORE, OwnProfileView, PUBLIC_CACHE, ProfileInput,
-    ProfileView,
+    BODY_LIMIT_BYTES, HeldHandleView, NO_STORE, OwnProfileView, PROFILE_CACHE, PUBLIC_CACHE,
+    ProfileInput, ProfileView,
 };
 pub use store::{HANDLE_CHANGE_INTERVAL_SECS, HOLD_SECS};
 
