@@ -250,11 +250,12 @@ impl Signed<Publication> {
     ///
     /// # What the caller must have checked
     ///
-    /// The answer in `directory` for the hub media key is
-    /// signature-authenticated key standing within the directory's
-    /// freshness bound for that key, also when the hub supplied the answer
-    /// directly. Without such an answer the caller leaves the key out, and
-    /// the record fails with [`Error::WrongSigner`].
+    /// `directory` comes from the trusted path
+    /// [`DirectoryAnswers::from_hub_records`], and its answer for the hub
+    /// media key holds at `now`. A viewer verifies records through
+    /// [`DirectoryState::verify_published_post`](crate::directory::DirectoryState::verify_published_post)
+    /// instead. Without an answer the key is left out, and the record
+    /// fails with [`Error::WrongSigner`].
     ///
     /// # Errors
     ///

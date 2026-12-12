@@ -48,7 +48,7 @@ The hub runs the directory. Four kinds of statement make it up:
 3. A root key statement (structure type 50). The hub directory key states, at a time, which root key the hub recorded for an account.
 4. A provider entry (structure type 51). The hub directory key states, at a time, a provider's identity key and addresses.
 
-A verifier holds the hub root key, a keyring of the hub working keys it learned from certificates (section 6.5), and pinned root keys of accounts (section 8.2). It verifies an answer with the hub directory key from its keyring, checks that the answer is fresh (section 10), and checks the device certificate and revocation inside it with the pinned root key. The result is what the posts protocol and the storage protocol take as the directory's answer.
+A verifier holds the hub root key, a keyring of the hub working keys it learned from certificates (section 6.5), pinned root keys of accounts (section 8.2), and the device revocations it authenticated (section 10.4). It verifies an answer with the hub directory key from its keyring, checks that the answer is fresh (section 10), and checks the device certificate and revocation inside it with the pinned root key. The result is what the posts protocol and the storage protocol take as the directory's answer.
 
 What the hub signs is never the only evidence for a device key. A device key acts for an account only through a certificate signed by the account's root key, and a revocation counts only through an envelope signed by the root key or by the revoked key. The directory adds the time: that the hub still stood by the certificate at the answered at, and the R of a revocation.
 
@@ -454,14 +454,33 @@ The hub serves answers at most 43200 seconds old (section 13), so a verifier tha
 
 ### 10.3 Directory answers for posts
 
-The posts protocol takes the directory's answers as one value, one answer per key (posts section 11). A verifier builds it from its keyring and the key standing answers it verified, at the time it verifies a post:
+The posts protocol takes the directory's answers as one value, one answer per key (posts section 11). A verifier resolves it from its keyring, its known revocations (section 10.4) and the key standing answers it has, at the time it verifies a post, with the now of that verification:
 
-1. For each hub media key in the keyring: a revoked key is listed as revoked at its since; an active or retired key that the keyring still lets it use at now (section 6.5) is listed as active; any other is left out.
-2. For each key standing answer it verified: the answer is left out unless, at now, its signer is a directory key the keyring still lets it use, the signer is not retired, the answer is not more than the skew in the future, and it is within the bound of section 10.1. A kept answer is checked again here, so a stale one drops out, and a post signed by its key is refused with `wrong_signer`.
+1. For each hub media key in the keyring: a revoked key is listed as revoked at its since; an active or retired key that the keyring lets it use at now (section 6.5) is listed as active; any other is left out.
+2. Each key standing answer, received now or kept from earlier, is verified by section 11.3 at now, and one that fails is left out. So a stale answer drops out, and a post signed by its key is refused with `wrong_signer`. The answers kept as revocation evidence (section 10.4) take part like any other.
 3. Of several answers for the same device key: one with a revocation wins over one without; of two with a revocation, the earlier R; of two without, the later answered at.
-4. Each remaining device key is listed with its account and, if revoked, R.
+4. A device key whose revocation the verifier knows is left out if the answer that won shows it active.
+5. Each remaining device key is listed with its account and, if revoked, R.
 
-The reference implementation offers this as `directory_answers`. Posts section 11 asks for "signature-authenticated key standing within the directory's freshness bound for that signer, including when the hub supplies the answer directly". This section is that bound, and these steps meet the duty.
+Post verification MUST resolve signer standing from the current keyring and authenticated answers using the same now as the post verification, and MUST refuse a signer when its standing cannot be authenticated at that time.
+
+A verifier MUST keep authenticated device revocation evidence across restarts and MUST NOT treat that device key as active on the strength of a later lookup or a replay. If it lacks fresh standing that accounts for the known revocation, it MUST omit the key.
+
+Posts section 11 asks for "signature-authenticated key standing within the directory's freshness bound for that signer, including when the hub supplies the answer directly". These steps meet that duty. The reference implementation offers them as `DirectoryState::verify_published_post`, which takes the raw record, post and manifest, the signed key standing answers and one now, and as `DirectoryState::resolve` for inspecting the standing at a time. Its `DirectoryAnswers` value, which post verification takes underneath, is built from raw answers only through `DirectoryAnswers::from_hub_records`, the trusted path for the hub's own records.
+
+### 10.4 What a verifier keeps
+
+A verifier keeps three things durably and loads them again after a restart:
+
+- every hub key certificate it added to its keyring (section 6.5);
+- its root key pins (section 8.2);
+- its revocation evidence: for each device key it learned was revoked, the key standing answer that carried the revocation.
+
+The evidence has two parts with different strength. The embedded device certificate is signed by the account's root key, and the embedded revocation by that root key or, for a sign-out, by the device key itself (identity section 9). Checked against the pinned root key, they prove on their own that the device key was revoked, whatever the hub's signature and the answer's age. R is different: it is the hub's statement, and it counts only while the answer that carries it passes section 11.3 at now, including the freshness bound. So a verifier uses a stored R while that answer is fresh, and after that only an R from a fresh answer. A device key with evidence but no fresh answer with a revocation is left out, by step 4 of section 10.3, so everything it signed is refused at the signer lookup until such an answer comes.
+
+When it loads evidence after a restart, a verifier checks the embedded certificate and revocation by steps 6 to 8 of section 11.3 against its pins, and keeps the answer even if it is stale. It loads its pins before its evidence. A verifier that loses its stored state loses its evidence with it, as it loses its pins (section 8.4).
+
+The reference implementation has a type for this state, `DirectoryState`, next to the keyring and the pins. As for the keyring, the caller stores the bytes: the certificates it added, the pins, and the evidence that `DirectoryState::revocation_evidence` returns.
 
 ## 11. Verification
 
@@ -624,7 +643,7 @@ The file is JSON with these members:
 - `key_standings`: each has `envelope` (hex), `now` and `expected`, with the account, device key id, signer, times, certificate and revocation content ids, and revocation kind. A case with `pad_with_zeros_to_len` is padded with zero bytes to that length first.
 - `root_key_statements`: each has `envelope`, `account` (the account the verifier asked about, by name), `pinned` (the root key pinned for that account before the case, by name, or `null`), `now` and `expected`. A case passes when pinning by section 8.2, which verifies the statement and compares its account first, gives the outcome.
 - `provider_entries`: each has `envelope`, `provider` (the name of the key whose key id is the provider id looked up), `now` and `expected`.
-- `directory_answers`: the steps of section 10.3. Each has `standings` (the names of cases of `key_standings`, each verified at its own `now`), `now`, and `expected`: for each listed key, its device key answer (account and revoked at, or `null`) and whether a publication record signed by it would find a hub media key (`ok` or the error code).
+- `directory_answers`: the steps of section 10.3, for a verifier that holds the keyring and the pins above and no revocation evidence. Each has `standings` (the names of cases of `key_standings`, each verified at the case's `now`, and left out if it fails), `now`, and `expected`: for each listed key, its device key answer (account and revoked at, or `null`) and whether a publication record signed by it would find a hub media key (`ok` or the error code).
 
 The signatures were made in the deterministic mode of FIPS 204, so an implementation can reproduce every envelope byte for byte from the seeds. The command that regenerates the file is in its `regenerate` member:
 

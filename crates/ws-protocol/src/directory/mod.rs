@@ -19,17 +19,18 @@
 //! - [`ProviderEntry`]: the hub directory key states a storage provider's
 //!   identity key and addresses.
 //!
-//! [`directory_answers`] turns the verified answers into the
-//! [`DirectoryAnswers`](crate::post::DirectoryAnswers) that post
-//! verification takes, and checks the freshness bound at the time it is
-//! given.
+//! A verifier keeps its keyring, its pins and the device revocations it
+//! authenticated in a [`DirectoryState`]. A viewer verifies a post with
+//! [`DirectoryState::verify_published_post`], which verifies the signed
+//! answers and resolves the standing of every signer at the same time as
+//! the post.
 //!
 //! ```
 //! use ws_crypto::{SignatureAlgorithm, SigningKey};
-//! use ws_protocol::{AccountId, UnixTime};
+//! use ws_protocol::{AccountId, KeyId, UnixTime};
 //! use ws_protocol::directory::{
-//!     HubKeyCertificate, HubKeyRole, HubKeyState, HubKeyring, KeyStanding, RootKeyPins,
-//!     RootKeyStatement, SignedKeyStanding, SignedRootKeyStatement, directory_answers,
+//!     DirectoryState, HubKeyCertificate, HubKeyRole, HubKeyState, HubKeyring, KeyStanding,
+//!     RootKeyPins, RootKeyStatement, SignedRootKeyStatement,
 //! };
 //! use ws_protocol::identity::DeviceCertificate;
 //!
@@ -58,18 +59,18 @@
 //! let standing = KeyStanding::new(account, now, now, device_certificate, None)?
 //!     .sign(&directory_key)?;
 //!
-//! // A viewer that ships with the hub root key verifies all of it.
+//! // A viewer that ships with the hub root key verifies all of it. It
+//! // stores the certificate, the pin and the revocation evidence durably.
 //! let mut keyring = HubKeyring::new(hub_root.verifying_key())?;
 //! keyring.add(certificate.as_bytes(), now)?;
-//! let mut pins = RootKeyPins::new();
+//! let mut state = DirectoryState::new(keyring, RootKeyPins::new());
 //! let statement = SignedRootKeyStatement::from_bytes(root_statement.as_bytes())?;
-//! pins.pin(&account, &statement, &keyring, now)?;
-//! let standing = SignedKeyStanding::from_bytes(standing.as_bytes())?
-//!     .verify(&keyring, &pins, now)?;
+//! state.pin(&account, &statement, now)?;
 //!
-//! // The answers for post verification, fresh at the time given.
-//! let answers = directory_answers(&keyring, [&standing], now);
-//! assert!(answers.device_key(&standing.device_key_id()).is_some());
+//! // The standing of the device key at this time. Post verification
+//! // resolves it again at its own time.
+//! let resolved = state.resolve([standing.as_bytes()], now);
+//! assert!(resolved.device_key(&KeyId::of(device.verifying_key())).is_some());
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 //!
@@ -77,22 +78,25 @@
 //!
 //! - Ship the hub root key with the build and pass it to
 //!   [`HubKeyring::new`].
-//! - Keep state. Store every hub key certificate added to the keyring and
-//!   every root key pinned, durably, and load them again after a restart.
+//! - Keep state. Store every hub key certificate added to the keyring,
+//!   every root key pinned and the revocation evidence of
+//!   [`DirectoryState::revocation_evidence`], durably, and load them
+//!   again after a restart.
 //! - Fetch new hub key certificates at least once per freshness bound, and
 //!   fresh answers for each key before the old ones pass the bound.
 //! - On the account's own devices, compare the hub's root key statement
 //!   for the account with the root key they know, and warn the user on a
 //!   mismatch (section 8.3 of the specification).
-//! - Pass a current time from a [`TimeFloor`](crate::TimeFloor).
+//! - Pass the reading of a [`TimeFloor`](crate::TimeFloor) as every
+//!   `now`.
 
 mod answers;
 mod hub_key;
 mod provider;
 mod root_key;
 mod standing;
+mod state;
 
-pub use answers::directory_answers;
 pub(crate) use hub_key::read_working_key;
 pub use hub_key::{
     GrantKeyCutoffs, HUB_KEY_CERTIFICATE_VERSION, HUB_ROOT_KEY_ALGORITHM,
@@ -110,6 +114,7 @@ pub use standing::{
     KEY_STANDING_VERSION, KeyStanding, Revocation, SignedKeyStanding, VerifiedKeyStanding,
     VerifiedRevocation,
 };
+pub use state::{DirectoryState, ResolvedDirectory};
 
 use crate::{Error, UnixTime, limits::MAX_CLOCK_SKEW_SECS, limits::MAX_DIRECTORY_ANSWER_AGE_SECS};
 

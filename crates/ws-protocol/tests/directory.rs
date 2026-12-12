@@ -11,13 +11,13 @@ use ws_protocol::{
     AccountId, ContentId, Error, KeyId, Manifest, MediaType, ObjectEntry, ObjectRole, ProviderId,
     StructureType, UnixTime,
     directory::{
-        HubKeyCertificate, HubKeyRole, HubKeyState, HubKeyring, KeyStanding, ProviderEntry,
-        Revocation, RootKeyPins, RootKeyStatement, SignedKeyStanding, SignedRootKeyStatement,
-        directory_answers,
+        DirectoryState, HubKeyCertificate, HubKeyRole, HubKeyState, HubKeyring, KeyStanding,
+        ProviderEntry, Revocation, RootKeyPins, RootKeyStatement, SignedKeyStanding,
+        SignedRootKeyStatement,
     },
     identity::{DeviceCertificate, DeviceRevocation, SignOut, SignedDeviceCertificate},
     post::{
-        AspectRatio, Block, ImageBlock, KeyStatus, Post, Publication, PublishedPost, Receipts,
+        AspectRatio, Block, DirectoryAnswers, ImageBlock, KeyStatus, Post, Publication, Receipts,
         SignedPost, TextBlock,
     },
 };
@@ -144,23 +144,40 @@ fn post(device: &SigningKey, received: u64) -> (Vec<u8>, Vec<u8>, Receipts) {
     )
 }
 
+fn state() -> DirectoryState {
+    DirectoryState::new(base_keyring(), pins())
+}
+
+/// A post by `device` received at `received`, its manifest, and the
+/// publication record the hub media key signed for it.
+fn published(device: &str, received: u64, media: &str) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+    let (post_bytes, manifest_bytes, receipts) = post(&dkey(device), received);
+    let record = Publication::new(ContentId::of(&post_bytes), account(), receipts, t(received))
+        .unwrap()
+        .sign(&dkey(media))
+        .unwrap();
+    (record.as_bytes().to_vec(), post_bytes, manifest_bytes)
+}
+
+fn device_id(device: &str) -> KeyId {
+    KeyId::of(dkey(device).verifying_key())
+}
+
 #[test]
 fn chain_from_hub_root_to_a_published_post() {
-    let keyring = base_keyring();
-    let pins = pins();
-    let bytes = standing("device", NOW - 60, None);
-    let verified = SignedKeyStanding::from_bytes(&bytes)
-        .unwrap()
-        .verify(&keyring, &pins, t(NOW))
-        .unwrap();
-    let answers = directory_answers(&keyring, [&verified], t(NOW));
-
     let device = dkey("device");
     let (post_bytes, manifest_bytes, receipts) = post(&device, NOW - 100);
+
+    // The hub checks the post against the standing it recorded itself.
+    let records = DirectoryAnswers::from_hub_records().with_device_key(
+        device.verifying_key(),
+        account(),
+        KeyStatus::Active,
+    );
     let (accepted, _) = SignedPost::from_bytes(&post_bytes)
         .unwrap()
         .verify(
-            &answers,
+            &records,
             &account(),
             &receipts,
             Some(&manifest_bytes),
@@ -171,68 +188,86 @@ fn chain_from_hub_root_to_a_published_post() {
         .unwrap()
         .sign(&dkey("hub-media"))
         .unwrap();
-    let shown = PublishedPost::verify_bytes(
-        record.as_bytes(),
+
+    // A viewer verifies it with its state and the signed answer.
+    let answer = standing("device", NOW - 60, None);
+    let mut state = state();
+    let shown = state
+        .verify_published_post(
+            record.as_bytes(),
+            &post_bytes,
+            Some(&manifest_bytes),
+            [answer.as_slice()],
+            None,
+            Some(&account()),
+            t(NOW),
+        )
+        .unwrap();
+    assert_eq!(shown.post().contents().blocks().len(), 2);
+}
+
+#[test]
+fn standing_is_resolved_at_the_time_of_post_verification() {
+    // The viewer got the answer at t and verifies two days later.
+    let (record, post_bytes, manifest_bytes) = published("device", NOW - 100, "hub-media");
+    let answer = standing("device", NOW - 60, None);
+    let mut state = state();
+    let at_t = state.resolve([answer.as_slice()], t(NOW));
+    assert_eq!(
+        at_t.device_key(&device_id("device")),
+        Some((account(), KeyStatus::Active))
+    );
+    assert_eq!(at_t.now(), t(NOW));
+    let later = NOW + 2 * DAY;
+    let result = state.verify_published_post(
+        &record,
         &post_bytes,
         Some(&manifest_bytes),
-        &answers,
+        [answer.as_slice()],
         None,
         Some(&account()),
-        t(NOW),
-    )
-    .unwrap();
-    assert_eq!(shown.post().contents().blocks().len(), 2);
-
-    // The same answers a day later are stale: the device key is gone and
-    // the post no longer verifies.
-    let later = NOW - 60 + FRESH;
-    let stale = directory_answers(&keyring, [&verified], t(later));
-    assert!(
-        stale
-            .device_key(&KeyId::of(device.verifying_key()))
-            .is_none()
-    );
-    let result = SignedPost::from_bytes(&post_bytes).unwrap().verify(
-        &stale,
-        &account(),
-        &receipts,
-        Some(&manifest_bytes),
         t(later),
     );
     assert_eq!(result.map(|_| ()), Err(Error::WrongSigner));
+    // One second before the bound it still verifies.
+    let result = state.verify_published_post(
+        &record,
+        &post_bytes,
+        Some(&manifest_bytes),
+        [answer.as_slice()],
+        None,
+        Some(&account()),
+        t(NOW - 60 + FRESH - 1),
+    );
+    assert!(result.is_ok());
 }
 
 #[test]
 fn revocation_keeps_what_the_hub_received_before_r() {
-    let keyring = base_keyring();
-    let bytes = standing("device", NOW - 60, Some((R, device_revocation("device"))));
-    let verified = SignedKeyStanding::from_bytes(&bytes)
-        .unwrap()
-        .verify(&keyring, &pins(), t(NOW))
-        .unwrap();
-    assert_eq!(verified.status(), KeyStatus::RevokedAt(t(R)));
-    let answers = directory_answers(&keyring, [&verified], t(NOW));
-    let device = dkey("device");
-
-    let (before, before_manifest, before_receipts) = post(&device, R - 1);
+    let answer = standing("device", NOW - 60, Some((R, device_revocation("device"))));
+    let mut state = state();
+    let (record, post_bytes, manifest_bytes) = published("device", R - 1, "hub-media");
     assert!(
-        SignedPost::from_bytes(&before)
-            .unwrap()
-            .verify(
-                &answers,
-                &account(),
-                &before_receipts,
-                Some(&before_manifest),
-                t(NOW)
+        state
+            .verify_published_post(
+                &record,
+                &post_bytes,
+                Some(&manifest_bytes),
+                [answer.as_slice()],
+                None,
+                None,
+                t(NOW),
             )
             .is_ok()
     );
-    let (at, at_manifest, at_receipts) = post(&device, R);
-    let result = SignedPost::from_bytes(&at).unwrap().verify(
-        &answers,
-        &account(),
-        &at_receipts,
-        Some(&at_manifest),
+    let (record, post_bytes, manifest_bytes) = published("device", R, "hub-media");
+    let result = state.verify_published_post(
+        &record,
+        &post_bytes,
+        Some(&manifest_bytes),
+        [answer.as_slice()],
+        None,
+        None,
         t(NOW),
     );
     assert_eq!(result.map(|_| ()), Err(Error::WrongSigner));
@@ -251,37 +286,24 @@ fn a_sign_out_revokes_like_a_device_revocation() {
 
 #[test]
 fn a_later_revocation_answer_wins_over_an_earlier_active_one() {
-    let keyring = base_keyring();
-    let active = SignedKeyStanding::from_bytes(&standing("device", NOW - 600, None))
-        .unwrap()
-        .verify(&keyring, &pins(), t(NOW))
-        .unwrap();
-    let revoked = SignedKeyStanding::from_bytes(&standing(
-        "device",
-        NOW - 60,
-        Some((R, device_revocation("device"))),
-    ))
-    .unwrap()
-    .verify(&keyring, &pins(), t(NOW))
-    .unwrap();
-    let id = KeyId::of(dkey("device").verifying_key());
+    let active = standing("device", NOW - 600, None);
+    let revoked = standing("device", NOW - 60, Some((R, device_revocation("device"))));
     for order in [[&active, &revoked], [&revoked, &active]] {
-        let answers = directory_answers(&keyring, order, t(NOW));
+        let resolved = state().resolve(order.map(|b| b.as_slice()), t(NOW));
         assert_eq!(
-            answers.device_key(&id).unwrap().status(),
-            KeyStatus::RevokedAt(t(R))
+            resolved.device_key(&device_id("device")),
+            Some((account(), KeyStatus::RevokedAt(t(R))))
         );
     }
 }
 
 #[test]
 fn an_answer_stops_counting_when_its_signer_is_revoked() {
-    let mut keyring = base_keyring();
-    let verified = SignedKeyStanding::from_bytes(&standing("device", NOW - 60, None))
-        .unwrap()
-        .verify(&keyring, &pins(), t(NOW))
-        .unwrap();
-    keyring
+    let answer = standing("device", NOW - 60, None);
+    let mut state = state();
+    assert!(state.verify_standing(&answer, t(NOW)).is_ok());
+    state
+        .keyring_mut()
         .add(
             &hub_cert(
                 HubKeyRole::Directory,
@@ -291,11 +313,129 @@ fn an_answer_stops_counting_when_its_signer_is_revoked() {
             t(NOW),
         )
         .unwrap();
-    let answers = directory_answers(&keyring, [&verified], t(NOW));
-    assert!(
-        answers
-            .device_key(&KeyId::of(dkey("device").verifying_key()))
-            .is_none()
+    let resolved = state.resolve([answer.as_slice()], t(NOW));
+    assert_eq!(resolved.device_key(&device_id("device")), None);
+}
+
+#[test]
+fn a_restarted_verifier_keeps_a_revocation_it_authenticated() {
+    let active = standing("device", NOW - 600, None);
+    let revoked = standing("device", NOW - 60, Some((R, device_revocation("device"))));
+    let mut state = state();
+    assert_eq!(
+        state
+            .resolve([revoked.as_slice()], t(NOW))
+            .device_key(&device_id("device")),
+        Some((account(), KeyStatus::RevokedAt(t(R))))
+    );
+    assert!(state.knows_revocation(&device_id("device")));
+    let evidence: Vec<Vec<u8>> = state.revocation_evidence().map(<[u8]>::to_vec).collect();
+    assert_eq!(evidence, vec![revoked.clone()]);
+
+    // Restart: the keyring and the pins come back, and so does the
+    // evidence.
+    let mut restarted = DirectoryState::new(base_keyring(), pins());
+    for e in &evidence {
+        restarted.restore_revocation(e, t(NOW)).unwrap();
+    }
+    // A network attacker replays the older answer that shows the key
+    // active, within the freshness bound. The stored revocation answer is
+    // still fresh, so the key stays revoked at R.
+    let resolved = restarted.resolve([active.as_slice()], t(NOW));
+    assert_eq!(
+        resolved.device_key(&device_id("device")),
+        Some((account(), KeyStatus::RevokedAt(t(R))))
+    );
+    let (record, post_bytes, manifest_bytes) = published("device", R + 10, "hub-media");
+    let result = restarted.verify_published_post(
+        &record,
+        &post_bytes,
+        Some(&manifest_bytes),
+        [active.as_slice()],
+        None,
+        None,
+        t(NOW),
+    );
+    assert_eq!(result.map(|_| ()), Err(Error::WrongSigner));
+    // Without the evidence, the replay would have worked.
+    let forgetful = DirectoryState::new(base_keyring(), pins())
+        .resolve([active.as_slice()], t(NOW))
+        .device_key(&device_id("device"));
+    assert_eq!(forgetful, Some((account(), KeyStatus::Active)));
+}
+
+#[test]
+fn a_known_revocation_outlives_the_signer_of_its_answer() {
+    // The revocation answer is signed by one directory key and the older
+    // active answer by another. The first key then becomes unusable.
+    let mut keyring = base_keyring();
+    keyring
+        .add(
+            &hub_cert(
+                HubKeyRole::Directory,
+                "hub-directory-new",
+                HubKeyState::Active,
+            ),
+            t(NOW),
+        )
+        .unwrap();
+    let active = KeyStanding::new(
+        account(),
+        t(NOW - 600),
+        t(CERTIFIED_AT),
+        device_certificate("device"),
+        None,
+    )
+    .unwrap()
+    .sign(&dkey("hub-directory-new"))
+    .unwrap();
+    let revoked = standing("device", NOW - 60, Some((R, device_revocation("device"))));
+    let mut state = DirectoryState::new(keyring, pins());
+    state.verify_standing(&revoked, t(NOW)).unwrap();
+    state
+        .keyring_mut()
+        .add(
+            &hub_cert(
+                HubKeyRole::Directory,
+                "hub-directory",
+                HubKeyState::Retired(t(NOW - 30)),
+            ),
+            t(NOW),
+        )
+        .unwrap();
+    let resolved = state.resolve([active.as_bytes(), revoked.as_slice()], t(NOW));
+    assert_eq!(resolved.device_key(&device_id("device")), None);
+}
+
+#[test]
+fn restoring_evidence_needs_a_revocation_the_pinned_root_proves() {
+    let mut state = state();
+    // An answer without a revocation is no evidence.
+    assert_eq!(
+        state.restore_revocation(&standing("device", NOW - 60, None), t(NOW)),
+        Err(Error::Malformed)
+    );
+    // A revocation signed by another root key proves nothing.
+    let forged = Revocation::Device(
+        DeviceRevocation::new(account(), device_id("device"), t(R - 10))
+            .sign(&dkey("other-root"))
+            .unwrap(),
+    );
+    assert_eq!(
+        state.restore_revocation(&standing("device", NOW - 60, Some((R, forged))), t(NOW)),
+        Err(Error::WrongSigner)
+    );
+    assert!(!state.knows_revocation(&device_id("device")));
+    // A stale answer still proves the revocation, though not R.
+    let old = standing("device", R, Some((R, device_revocation("device"))));
+    state.restore_revocation(&old, t(NOW + 3 * DAY)).unwrap();
+    assert!(state.knows_revocation(&device_id("device")));
+    let fresh_active = standing("device", NOW + 3 * DAY - 60, None);
+    assert_eq!(
+        state
+            .resolve([fresh_active.as_slice()], t(NOW + 3 * DAY))
+            .device_key(&device_id("device")),
+        None
     );
 }
 
@@ -813,7 +953,8 @@ fn media_key_answers_follow_the_keyring() {
         ),
         hub_cert(HubKeyRole::Grant, "hub-grant-retired", HubKeyState::Active),
     ]);
-    let answers = directory_answers(&keyring, [], t(NOW));
+    let mut state = DirectoryState::new(keyring, RootKeyPins::new());
+    let answers = state.resolve([], t(NOW));
     // A retired media key still verifies the records it signed.
     assert!(
         answers
@@ -822,14 +963,12 @@ fn media_key_answers_follow_the_keyring() {
     );
     for name in ["hub-media-revoked", "hub-grant-retired"] {
         assert_eq!(
-            answers
-                .hub_media_key(&KeyId::of(dkey(name).verifying_key()))
-                .map(|_| ()),
+            answers.hub_media_key(&KeyId::of(dkey(name).verifying_key())),
             Err(Error::WrongSigner)
         );
     }
     // Past the certificate's validity the key is gone.
-    let ended = directory_answers(&keyring, [], t(CERT_UNTIL + 300));
+    let ended = state.resolve([], t(CERT_UNTIL + 300));
     assert!(
         ended
             .hub_media_key(&KeyId::of(dkey("hub-media").verifying_key()))
@@ -884,28 +1023,17 @@ fn a_renewed_certificate_keeps_a_retired_media_key_verifying_old_records() {
 
     // After the first certificate's end plus the skew.
     let later = MEDIA_FIRST_UNTIL + 300;
-    let answer = KeyStanding::new(
-        account(),
-        t(later - 60),
-        t(CERTIFIED_AT),
-        device_certificate("device"),
-        None,
-    )
-    .unwrap()
-    .sign(&dkey("hub-directory"))
-    .unwrap();
+    let answer = standing("device", later - 60, None);
     for (certificates, expected) in [
         (vec![directory.clone(), first.clone(), renewal], Ok(())),
         (vec![directory, first], Err(Error::WrongSigner)),
     ] {
-        let keyring = keyring_with(&certificates);
-        let verified = answer.verify(&keyring, &pins(), t(later)).unwrap();
-        let answers = directory_answers(&keyring, [&verified], t(later));
-        let result = PublishedPost::verify_bytes(
+        let mut state = DirectoryState::new(keyring_with(&certificates), pins());
+        let result = state.verify_published_post(
             record.as_bytes(),
             &post_bytes,
             Some(&manifest_bytes),
-            &answers,
+            [answer.as_slice()],
             None,
             Some(&account()),
             t(later),

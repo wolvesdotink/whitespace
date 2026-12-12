@@ -25,14 +25,20 @@
 //! post signed by a revoked key counts, and when it published the post.
 //! A viewer shows a post only with a verified record. It verifies the
 //! bytes it received, record, post and manifest, with
-//! [`PublishedPost::verify_bytes`], which follows section 11 of the
-//! specification step by step. The typed calls underneath it,
-//! [`SignedPublication::verify`], [`SignedPost::verify_published`] and
-//! [`SignedPost::verify`], remain available.
+//! [`DirectoryState::verify_published_post`](crate::directory::DirectoryState::verify_published_post):
+//! the one entry point for a viewer, which verifies the signed answers of
+//! the key directory and resolves the standing of every signer at the
+//! same time as the post, then follows section 11 of the specification
+//! step by step with [`PublishedPost::verify_bytes`].
 //!
-//! The key directory's answers reach every call as one
+//! [`PublishedPost::verify_bytes`] and the typed calls underneath it,
+//! [`SignedPublication::verify`], [`SignedPost::verify_published`] and
+//! [`SignedPost::verify`], take the key directory's answers as one
 //! [`DirectoryAnswers`], kept by key id, so each key has one answer and a
-//! key without one is refused.
+//! key without one is refused. Its constructor,
+//! [`DirectoryAnswers::from_hub_records`], is the trusted path for the
+//! hub's own records of key standing: the hub runs these calls when it
+//! receives a post, and tests use them.
 //!
 //! ```
 //! use ws_crypto::{SignatureAlgorithm, SigningKey};
@@ -63,9 +69,10 @@
 //! ];
 //! let post = Post::new(account, now, Some(manifest.content_id()), blocks)?.sign(&device_key)?;
 //!
-//! // What the key directory answered, fresh and authenticated, about
-//! // each key: one answer per key.
-//! let directory = DirectoryAnswers::new()
+//! // The hub's own records of each key: one answer per key. A viewer
+//! // verifies a post with `DirectoryState::verify_published_post`
+//! // instead, from the signed answers of the key directory.
+//! let directory = DirectoryAnswers::from_hub_records()
 //!     .with_device_key(device_key.verifying_key(), account, KeyStatus::Active)
 //!     .with_hub_media_key(hub_media_key.verifying_key(), KeyStatus::Active);
 //!
@@ -77,8 +84,8 @@
 //! verified.contents().check_publishable(verified_manifest.as_ref().map(|m| m.contents()))?;
 //! let record = Publication::new(verified.id(), account, receipts, now)?.sign(&hub_media_key)?;
 //!
-//! // A viewer verifies the record, the post and its manifest from the
-//! // bytes it received.
+//! // The record, the post and its manifest verify together from their
+//! // bytes.
 //! let shown = PublishedPost::verify_bytes(
 //!     record.as_bytes(),
 //!     post.as_bytes(),
@@ -108,16 +115,16 @@
 //! The caller supplies what needs the key directory, the network or
 //! state:
 //!
-//! - the [`DirectoryAnswers`]: for the hub media key that signed the
-//!   record, the post's signer key and the manifest's signer key, what
-//!   the directory says (the key, the account a device key acts for, and
-//!   when the hub recorded its revocation, if it did). Each answer MUST
-//!   be signature-authenticated key standing within the directory's
-//!   freshness bound for that key, also when the hub supplies the answer
-//!   directly. A key without such an answer is left out, and the post is
-//!   then refused at the step that looks the key up.
-//!   [`directory_answers`](crate::directory::directory_answers) builds
-//!   them from verified directory answers and checks the bound;
+//! - the key directory's answers: a viewer passes its
+//!   [`DirectoryState`](crate::directory::DirectoryState) and the signed
+//!   key standing answers, which are verified and resolved at the same
+//!   `now` as the post. The hub passes a [`DirectoryAnswers`] built from
+//!   its own records with [`DirectoryAnswers::from_hub_records`]: for the
+//!   hub media key that signed the record, the post's signer key and the
+//!   manifest's signer key, the key, the account a device key acts for,
+//!   and when the hub recorded its revocation, if it did. A key without
+//!   an answer is left out, and the post is then refused at the step that
+//!   looks the key up;
 //! - the manifest envelope the post names, fetched from the hub;
 //! - the post id or account it asked the hub for;
 //! - a current time from its [`TimeFloor`](crate::TimeFloor).

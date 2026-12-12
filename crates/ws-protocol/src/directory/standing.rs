@@ -290,6 +290,11 @@ impl VerifiedKeyStanding {
         self.standing.as_bytes()
     }
 
+    /// The envelope, for verifying it again later.
+    pub fn signed(&self) -> &SignedKeyStanding {
+        self.standing.signed()
+    }
+
     /// The account the device key acts for.
     pub fn account(&self) -> AccountId {
         self.contents().account
@@ -378,30 +383,44 @@ impl Signed<KeyStanding> {
         signer?.check_answered(standing.answered_at)?;
         check_not_future(standing.answered_at, now)?;
         check_fresh(standing.answered_at, now)?;
-        let account = standing.account;
-        let root = pins.root_key(&account).ok_or(Error::WrongSigner)?;
-        let certificate = standing.certificate.verify(root, &account, now)?;
-        check_not_future(certificate.contents().issued_at(), standing.certified_at)?;
-        let revocation = match &standing.revocation {
-            None => None,
-            Some((revoked_at, Revocation::Device(r))) => {
-                let verified = r.verify(root, &account, now)?;
-                if verified.contents().device_key() != certificate.contents().device_key_id() {
-                    return Err(Error::RevocationMismatch);
-                }
-                check_not_future(verified.contents().signed_at(), *revoked_at)?;
-                Some(VerifiedRevocation::Device(verified))
-            }
-            Some((revoked_at, Revocation::SignOut(s))) => {
-                let verified = s.verify(certificate.contents().device_key(), &account, now)?;
-                check_not_future(verified.contents().signed_at(), *revoked_at)?;
-                Some(VerifiedRevocation::SignOut(verified))
-            }
-        };
+        let (certificate, revocation) = check_embedded(&standing, pins, now)?;
         Ok(VerifiedKeyStanding {
             standing: Verified::new(self.clone(), standing),
             certificate,
             revocation,
         })
     }
+}
+
+/// Steps 6 to 8 of section 11.3: the certificate and the revocation
+/// inside an answer, against the root key `pins` holds for its account.
+/// They prove on their own that the device key acts for the account and,
+/// if there is a revocation, that it was revoked, whatever the hub's
+/// signature on the answer.
+pub(crate) fn check_embedded(
+    standing: &KeyStanding,
+    pins: &RootKeyPins,
+    now: UnixTime,
+) -> Result<(VerifiedDeviceCertificate, Option<VerifiedRevocation>), Error> {
+    let account = standing.account;
+    let root = pins.root_key(&account).ok_or(Error::WrongSigner)?;
+    let certificate = standing.certificate.verify(root, &account, now)?;
+    check_not_future(certificate.contents().issued_at(), standing.certified_at)?;
+    let revocation = match &standing.revocation {
+        None => None,
+        Some((revoked_at, Revocation::Device(r))) => {
+            let verified = r.verify(root, &account, now)?;
+            if verified.contents().device_key() != certificate.contents().device_key_id() {
+                return Err(Error::RevocationMismatch);
+            }
+            check_not_future(verified.contents().signed_at(), *revoked_at)?;
+            Some(VerifiedRevocation::Device(verified))
+        }
+        Some((revoked_at, Revocation::SignOut(s))) => {
+            let verified = s.verify(certificate.contents().device_key(), &account, now)?;
+            check_not_future(verified.contents().signed_at(), *revoked_at)?;
+            Some(VerifiedRevocation::SignOut(verified))
+        }
+    };
+    Ok((certificate, revocation))
 }

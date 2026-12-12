@@ -40,8 +40,9 @@
 //! The [`directory`] module adds the signed answers of the key directory:
 //! hub key certificates from the hub root key, key standing answers for
 //! device keys, root key statements that verifiers pin, and provider
-//! entries. It turns verified answers into the directory answers that
-//! post verification takes.
+//! entries. Its [`DirectoryState`](directory::DirectoryState) keeps what a
+//! verifier must remember across restarts and is the entry point through
+//! which a viewer verifies a post.
 //!
 //! The [`http`] module holds the bodies and headers that the HTTP binding
 //! of the storage protocol, `docs/protocol/storage-http.md`, adds around

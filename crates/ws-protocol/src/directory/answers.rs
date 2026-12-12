@@ -1,18 +1,21 @@
-//! Turning verified directory answers into the [`DirectoryAnswers`] that
-//! post verification takes.
+//! Which hub media keys and device key answers count at a time: the steps
+//! of section 10.3 of the specification that need no state beyond the
+//! keyring.
 
 use std::collections::BTreeMap;
+
+use ws_crypto::VerifyingKey;
 
 use crate::{
     KeyId, UnixTime,
     directory::{HubKeyRole, HubKeyState, HubKeyring, VerifiedKeyStanding, check_fresh},
     ids::check_not_future,
-    post::{DirectoryAnswers, KeyStatus},
+    post::KeyStatus,
 };
 
 /// Whether `standing` still counts at `now`: the directory key that
-/// signed it is still usable and not retired, and
-/// the answer is within the freshness bound.
+/// signed it is still usable and not retired, the answer is not dated
+/// before the key was certified, and it is within the freshness bound.
 fn counts_at(keyring: &HubKeyring, standing: &VerifiedKeyStanding, now: UnixTime) -> bool {
     let answered_at = standing.answered_at();
     keyring
@@ -47,34 +50,12 @@ fn prefer<'a>(a: &'a VerifiedKeyStanding, b: &'a VerifiedKeyStanding) -> &'a Ver
     }
 }
 
-/// The [`DirectoryAnswers`] for verifying posts at `now`, built from what
-/// a verifier knows: its hub keyring and the key standing answers it
-/// verified. Section 10.3 of the specification.
-///
-/// - Every hub media key of `keyring` whose certificates still hold at
-///   `now` is listed: as active if it is active or retired, because what
-///   a retired media key signed stays valid, and as revoked at its time
-///   if it is revoked. A media key whose certificates expired is left
-///   out.
-/// - Every device key of `standings` is listed with its account and
-///   status, but only from answers that still count at `now`: signed by a
-///   hub directory key that `keyring` still holds as usable and not
-///   retired, and within the freshness
-///   bound. An answer verified earlier and kept is checked again here, so
-///   a stale answer drops out, and a post signed by its key is then
-///   refused with [`Error::WrongSigner`](crate::Error::WrongSigner).
-/// - Of several answers for one key, a revocation wins over none, the
-///   earlier receipt time R over a later one, and of two without a
-///   revocation the later answer.
-///
-/// So the caller's duty in [`DirectoryAnswers`], that each answer is
-/// authenticated and within the freshness bound, is met.
-pub fn directory_answers<'a>(
-    keyring: &'a HubKeyring,
-    standings: impl IntoIterator<Item = &'a VerifiedKeyStanding>,
-    now: UnixTime,
-) -> DirectoryAnswers<'a> {
-    let mut answers = DirectoryAnswers::new();
+/// Step 1 of section 10.3: every hub media key of `keyring`, as revoked
+/// at its time if it is revoked, and as active if it is active or retired
+/// and the keyring lets the verifier use it at `now`. A media key outside
+/// its certificates' bounds is left out.
+pub(crate) fn media_keys(keyring: &HubKeyring, now: UnixTime) -> Vec<(VerifyingKey, KeyStatus)> {
+    let mut out = Vec::new();
     for (id, held) in keyring.keys() {
         if held.role() != HubKeyRole::Media {
             continue;
@@ -88,8 +69,20 @@ pub fn directory_answers<'a>(
                 KeyStatus::Active
             }
         };
-        answers = answers.with_hub_media_key(held.key(), status);
+        out.push((held.key().clone(), status));
     }
+    out
+}
+
+/// Steps 2 and 3 of section 10.3: of `standings`, the answers that still
+/// count at `now`, one per device key, a revocation over none, the
+/// earlier R of two revocations, and the later of two answers without
+/// one.
+pub(crate) fn best_standings<'a>(
+    keyring: &HubKeyring,
+    standings: &'a [VerifiedKeyStanding],
+    now: UnixTime,
+) -> Vec<&'a VerifiedKeyStanding> {
     let mut best: BTreeMap<KeyId, &'a VerifiedKeyStanding> = BTreeMap::new();
     for standing in standings {
         if !counts_at(keyring, standing, now) {
@@ -102,9 +95,5 @@ pub fn directory_answers<'a>(
         };
         best.insert(id, chosen);
     }
-    for standing in best.into_values() {
-        answers =
-            answers.with_device_key(standing.device_key(), standing.account(), standing.status());
-    }
-    answers
+    best.into_values().collect()
 }

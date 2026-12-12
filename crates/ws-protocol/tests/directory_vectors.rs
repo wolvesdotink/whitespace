@@ -23,10 +23,9 @@ use support::{DAY, EnvelopeSpec, NOW, hex, unhex};
 use ws_protocol::{
     AccountId, Error, Extension, KeyId, ProviderId, StructureType, UnixTime,
     directory::{
-        HubKeyCertificate, HubKeyRole, HubKeyState, HubKeyring, KeyStanding, ProviderEntry,
-        RootKeyPins, RootKeyStatement, SignedHubKeyCertificate, SignedKeyStanding,
+        DirectoryState, HubKeyCertificate, HubKeyRole, HubKeyState, HubKeyring, KeyStanding,
+        ProviderEntry, RootKeyPins, RootKeyStatement, SignedHubKeyCertificate, SignedKeyStanding,
         SignedProviderEntry, SignedRootKeyStatement, VerifiedKeyStanding, VerifiedRevocation,
-        directory_answers,
     },
     identity::{SignedDeviceCertificate, SignedDeviceRevocation, SignedSignOut},
     post::KeyStatus,
@@ -257,25 +256,16 @@ const ANSWER_KEYS: [&str; 7] = [
     "hub-directory",
 ];
 
-fn answers_outcome(keyring: &HubKeyring, standings: &[(Vec<u8>, u64)], now: u64) -> Value {
-    let pins = base_pins();
-    let verified: Vec<VerifiedKeyStanding> = standings
-        .iter()
-        .filter_map(|(bytes, at)| {
-            SignedKeyStanding::from_bytes(bytes)
-                .unwrap()
-                .verify(keyring, &pins, t(*at))
-                .ok()
-        })
-        .collect();
-    let answers = directory_answers(keyring, &verified, t(now));
+fn answers_outcome(keyring: &HubKeyring, standings: &[Vec<u8>], now: u64) -> Value {
+    let mut state = DirectoryState::new(keyring.clone(), base_pins());
+    let answers = state.resolve(standings.iter().map(Vec::as_slice), t(now));
     let mut out = serde_json::Map::new();
     for name in ANSWER_KEYS {
         let id = KeyId::from_bytes(dkey_id(name));
-        let device = answers.device_key(&id).map(|d| {
+        let device = answers.device_key(&id).map(|(account, status)| {
             json!({
-                "account": hex(d.account().as_bytes()),
-                "revoked_at": match d.status() {
+                "account": hex(account.as_bytes()),
+                "revoked_at": match status {
                     KeyStatus::Active => Value::Null,
                     KeyStatus::RevokedAt(r) => json!(r.as_secs()),
                 },
@@ -1515,13 +1505,10 @@ fn generate() -> String {
 
     let mut answers_json = Vec::new();
     for a in answers_cases() {
-        let inputs: Vec<(Vec<u8>, u64)> = a
+        let inputs: Vec<Vec<u8>> = a
             .standings
             .iter()
-            .map(|n| {
-                let c = standings.iter().find(|c| c.name == *n).unwrap();
-                (c.bytes(), c.now)
-            })
+            .map(|n| standings.iter().find(|c| c.name == *n).unwrap().bytes())
             .collect();
         answers_json.push(json!({
             "name": a.name,
@@ -1708,14 +1695,11 @@ fn committed_vectors_pass() {
     }
 
     for a in file["directory_answers"].as_array().unwrap() {
-        let inputs: Vec<(Vec<u8>, u64)> = a["standings"]
+        let inputs: Vec<Vec<u8>> = a["standings"]
             .as_array()
             .unwrap()
             .iter()
-            .map(|n| {
-                let c = standings.iter().find(|c| c["name"] == *n).unwrap();
-                (case_bytes(c), c["now"].as_u64().unwrap())
-            })
+            .map(|n| case_bytes(standings.iter().find(|c| c["name"] == *n).unwrap()))
             .collect();
         assert_eq!(
             answers_outcome(&keyring, &inputs, a["now"].as_u64().unwrap()),

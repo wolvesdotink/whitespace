@@ -391,6 +391,18 @@ pub(crate) fn open_with<T: Structure + Codec>(
     T::read_payload(&signed.bytes[ENVELOPE_HEADER_LEN..signed_len])
 }
 
+/// Checks the structure type of `signed` and parses its payload without
+/// checking the signature. Only for stored evidence whose meaning rests on
+/// other signatures inside the payload, which the caller verifies: the
+/// device certificate and revocation inside a key standing answer that a
+/// verifier kept as proof of a revocation.
+pub(crate) fn read_unverified<T: Structure + Codec>(signed: &Signed<T>) -> Result<T, Error> {
+    if signed.structure_type_code() != T::STRUCTURE_TYPE.code() {
+        return Err(Error::WrongStructureType);
+    }
+    T::read_payload(&signed.bytes[ENVELOPE_HEADER_LEN..ENVELOPE_HEADER_LEN + signed.payload_len])
+}
+
 impl<T> Clone for Signed<T> {
     fn clone(&self) -> Self {
         Self {

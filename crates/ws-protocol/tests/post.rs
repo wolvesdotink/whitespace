@@ -41,7 +41,8 @@ fn directory_of(keys: &[(&str, AccountId, Option<u64>)], f: impl FnOnce(&Directo
     let signing: Vec<_> = keys.iter().map(|(name, ..)| key(name)).collect();
     let hub = key("hub-media");
     let directory = keys.iter().zip(&signing).fold(
-        DirectoryAnswers::new().with_hub_media_key(hub.verifying_key(), KeyStatus::Active),
+        DirectoryAnswers::from_hub_records()
+            .with_hub_media_key(hub.verifying_key(), KeyStatus::Active),
         |d, ((_, account, revoked_at), k)| {
             d.with_device_key(k.verifying_key(), *account, status(*revoked_at))
         },
@@ -585,7 +586,7 @@ fn media_types_of_images() {
         )
         .unwrap();
         let receipts = Receipts::new(now(), Some((signed.content_id(), now())));
-        let directory = DirectoryAnswers::new().with_device_key(
+        let directory = DirectoryAnswers::from_hub_records().with_device_key(
             creator.verifying_key(),
             account(),
             KeyStatus::Active,
@@ -660,7 +661,8 @@ fn verify_record(
     status: KeyStatus,
 ) -> Result<ws_protocol::post::VerifiedPublication, Error> {
     let hub = key("hub-media");
-    let directory = DirectoryAnswers::new().with_hub_media_key(hub.verifying_key(), status);
+    let directory =
+        DirectoryAnswers::from_hub_records().with_hub_media_key(hub.verifying_key(), status);
     SignedPublication::from_bytes(record)?.verify(&directory, now())
 }
 
@@ -817,7 +819,7 @@ fn record_envelope_and_time_errors() {
         .unwrap()
         .sign(&creator)
         .unwrap();
-    let directory = DirectoryAnswers::new()
+    let directory = DirectoryAnswers::from_hub_records()
         .with_hub_media_key(hub.verifying_key(), KeyStatus::Active)
         .with_device_key(creator.verifying_key(), account(), KeyStatus::Active);
     assert_eq!(
@@ -875,7 +877,7 @@ fn a_post_in_the_future_with_a_bad_manifest_fails_on_its_time_first() {
     let mut truncated = signed_manifest("photo").as_bytes().to_vec();
     truncated.pop();
     let creator = key("creator");
-    let directory = DirectoryAnswers::new().with_device_key(
+    let directory = DirectoryAnswers::from_hub_records().with_device_key(
         creator.verifying_key(),
         account(),
         KeyStatus::Active,
