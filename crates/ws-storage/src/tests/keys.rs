@@ -21,6 +21,7 @@ async fn rotated(f: &mut Hooked) -> TestProvider {
     let current = SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap();
     let keys = HubKeys::new(current.verifying_key().clone()).with_retired(
         f.hub.verifying_key().clone(),
+        t(T0),
         Cutoffs {
             grants: t(CUT_OFF),
             leases: t(CUT_OFF),
@@ -117,6 +118,9 @@ fn rotated_keys(f: &Hooked, until: u64) -> HubKeys {
     let current = SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap();
     HubKeys::new(current.verifying_key().clone()).with_retired(
         f.hub.verifying_key().clone(),
+        // Retired 900 seconds before, so no bound of section 12 lies
+        // before `until`.
+        t(until - 900),
         Cutoffs {
             grants: t(until),
             leases: t(until),

@@ -105,9 +105,10 @@ impl Cutoffs {
 /// says how long a retired key still counts: a provider refuses grants
 /// and leases it signed at or after T plus 3900 seconds and delist pages
 /// at or after T plus 900 seconds, where T is the retirement time. The
-/// operator gives the three cut-offs, see [`Cutoffs`]: this crate does not
-/// read hub key certificates yet, from which section 12 takes T (section
-/// 6.4 of the directory protocol). A revoked hub grant key has no
+/// operator gives T and the three cut-offs, see [`Cutoffs`], and a cut-off
+/// later than its bound counts as the bound: this crate does not read hub
+/// key certificates yet, from which section 12 takes T (section 6.4 of
+/// the directory protocol). A revoked hub grant key has no
 /// cut-offs: a provider refuses it from the moment it learns of the
 /// revocation, whatever its since, so the operator leaves it out of this
 /// set. A retired key never counts for a structure that the hub grant key
@@ -133,10 +134,27 @@ impl HubKeys {
         }
     }
 
-    /// Adds a retired key that verifies each structure while the provider
-    /// clock is before that structure's cut-off.
+    /// Adds a key retired at `retired_at`, which verifies each structure
+    /// while the provider clock is before that structure's cut-off.
+    ///
+    /// No cut-off counts later than the bound of section 12: a cut-off in
+    /// `cutoffs` that lies after it is replaced by the bound, 3900 seconds
+    /// after `retired_at` for grants and leases and 900 seconds after it
+    /// for delist pages. So no configuration makes the provider accept
+    /// what section 12 says it must refuse. An earlier cut-off stays.
     #[must_use]
-    pub fn with_retired(mut self, key: VerifyingKey, cutoffs: Cutoffs) -> Self {
+    pub fn with_retired(
+        mut self,
+        key: VerifyingKey,
+        retired_at: UnixTime,
+        cutoffs: Cutoffs,
+    ) -> Self {
+        let bound = Cutoffs::after_rotation(retired_at, UnixTime::NEVER);
+        let cutoffs = Cutoffs {
+            grants: cutoffs.grants.min(bound.grants),
+            leases: cutoffs.leases.min(bound.leases),
+            delist_pages: cutoffs.delist_pages.min(bound.delist_pages),
+        };
         self.retired.push(RetiredKey { key, cutoffs });
         self
     }
@@ -201,6 +219,7 @@ mod tests {
         let old_id = KeyId::of(old.verifying_key());
         let keys = HubKeys::new(current.verifying_key().clone()).with_retired(
             old.verifying_key().clone(),
+            t(0),
             Cutoffs {
                 grants: t(100),
                 leases: t(300),
@@ -223,5 +242,34 @@ mod tests {
         // not the cut-off of grants.
         assert!(!signs(StructureType::Derivation, 0));
         assert!(!signs(StructureType::MediaManifest, 0));
+    }
+
+    #[test]
+    fn a_configured_cut_off_never_counts_after_the_bound_of_section_12() {
+        let current = SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap();
+        let old = SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap();
+        let old_id = KeyId::of(old.verifying_key());
+        let retired_at = 10_000;
+        let keys = HubKeys::new(current.verifying_key().clone()).with_retired(
+            old.verifying_key().clone(),
+            t(retired_at),
+            Cutoffs {
+                grants: UnixTime::NEVER,
+                leases: UnixTime::NEVER,
+                delist_pages: UnixTime::NEVER,
+            },
+        );
+        for (structure, bound) in [
+            (StructureType::UploadGrant, retired_at + 3900),
+            (StructureType::Lease, retired_at + 3900),
+            (StructureType::DelistPage, retired_at + 900),
+        ] {
+            let before = keys.hub_grant_key(&old_id, structure, t(bound - 1));
+            assert_eq!(KeyId::of(&before.key), old_id, "{structure:?}");
+            assert_eq!(before.until, Some(t(bound)), "{structure:?}");
+            let at = keys.hub_grant_key(&old_id, structure, t(bound));
+            assert_ne!(KeyId::of(&at.key), old_id, "{structure:?}");
+            assert_eq!(at.until, None, "{structure:?}");
+        }
     }
 }

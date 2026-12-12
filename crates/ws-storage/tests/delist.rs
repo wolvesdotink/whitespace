@@ -114,9 +114,10 @@ async fn a_retired_key_signs_pages_until_its_cut_off_for_pages(pool: PgPool) {
     // Grants and leases would still pass; only the page cut-off counts.
     let keys = HubKeys::new(current.verifying_key().clone()).with_retired(
         f.hub.verifying_key().clone(),
+        t(T0),
         Cutoffs {
-            grants: t(T0 + 5000),
-            leases: t(T0 + 5000),
+            grants: t(T0 + 3900),
+            leases: t(T0 + 3900),
             delist_pages: t(T0 + 900),
         },
     );
