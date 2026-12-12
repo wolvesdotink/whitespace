@@ -5,6 +5,7 @@
 #[path = "../../tests/common/mod.rs"]
 mod common;
 
+mod accounts;
 mod cancel;
 mod claim;
 mod concurrency;

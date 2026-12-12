@@ -21,6 +21,9 @@
 //!   [`PgStateStore`] keeps them in Postgres.
 //! - [`KeySource`]: the hub grant key, standing in for the key directory
 //!   of section 12. [`HubKeys`] takes it from configuration.
+//! - [`ProviderOptions`]: which accounts the provider stores for and their
+//!   limits ([`UploadPolicy`]), and how a download watches whether its
+//!   object is still live ([`WatchTimings`]).
 //! - [`SystemClock`]: the system time, injected so tests control it.
 //!   [`OsClock`] reads the operating system clock.
 //!
@@ -131,6 +134,7 @@ mod error;
 mod hooks;
 mod ids;
 mod keys;
+mod policy;
 mod provider;
 pub mod rules;
 mod state;
@@ -142,6 +146,7 @@ pub use clock::{ManualClock, OsClock, SystemClock};
 pub use error::{ProviderError, Refusal, StorageError};
 pub use ids::{GenerationId, UploadId};
 pub use keys::{Cutoffs, HubGrantKey, HubKeys, KeySource};
+pub use policy::{AccountLimits, AccountUsage, ProviderOptions, UploadPolicy, WatchTimings};
 pub use provider::{
     ByteRange, CHUNK_LEN, DelistApplied, DelistStatus, Download, Provider, RecoveryReport,
     SweepReport, Upload, UploadReceipt,

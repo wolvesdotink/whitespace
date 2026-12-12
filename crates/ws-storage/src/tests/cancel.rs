@@ -109,6 +109,9 @@ async fn a_release_waits_for_a_reservation_that_has_not_committed(pool: PgPool) 
         upload_id: UploadId::random().unwrap(),
         generation: GenerationId::random().unwrap(),
         grant_expires_at: t(T0 + GRANT_LIFETIME),
+        account: ws_protocol::AccountId::from_bytes([1; 16]),
+        size: 1,
+        limits: crate::AccountLimits::default(),
     };
     let locked = Pause::install(&f.hooks, HookPoint::ReserveLocked, 1);
     let (s, clock) = (store.clone(), f.clock.clone());

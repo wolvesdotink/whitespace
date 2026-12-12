@@ -35,11 +35,11 @@ mod postgres;
 
 use std::future::Future;
 
-use ws_protocol::{ContentId, GrantId, MediaType, ObjectState, UnixTime};
+use ws_protocol::{AccountId, ContentId, GrantId, MediaType, ObjectState, UnixTime};
 
 pub use postgres::{MIGRATIONS, PgStateStore, SCHEMA};
 
-use crate::{GenerationId, StorageError, SystemClock, UploadId};
+use crate::{AccountLimits, AccountUsage, GenerationId, StorageError, SystemClock, UploadId};
 
 /// A held backend fence of a generation, see
 /// [`StorageBackend`](crate::StorageBackend). Dropping it releases the
@@ -75,6 +75,12 @@ pub struct Reservation {
     pub generation: GenerationId,
     /// The grant's expires at.
     pub grant_expires_at: UnixTime,
+    /// The account the grant names, for accounting and its limits.
+    pub account: AccountId,
+    /// The grant's size.
+    pub size: u64,
+    /// The limits of the account, checked in the same step.
+    pub limits: AccountLimits,
 }
 
 /// The result of [`StateStore::reserve`].
@@ -92,6 +98,9 @@ pub enum ReserveOutcome {
     /// A record for the grant id exists, reserved or completed. Nothing
     /// was changed and no clock was read.
     InUse,
+    /// The upload would pass a limit of its account. Nothing was changed
+    /// and no clock was read.
+    Limited,
 }
 
 /// Verified staged bytes and the grant they came with. Step 1 notes this
@@ -111,6 +120,9 @@ pub struct StagedObject {
     pub media_type: MediaType,
     /// The grant's expires at, which fixes the completion deadline.
     pub grant_expires_at: UnixTime,
+    /// The account the grant names. `None` for a record stored before
+    /// accounts were noted.
+    pub account: Option<AccountId>,
 }
 
 /// The result of [`StateStore::complete_reservation`].
@@ -240,10 +252,17 @@ pub trait StateStore: Send + Sync + 'static {
     ) -> impl Future<Output = Result<UnixTime, StorageError>> + Send;
 
     /// Section 10.3 step 4. Takes the grant id lock. If a record exists,
-    /// refuses without reading the clock. Otherwise reads the provider
-    /// clock, asks `signer_eligible` whether the key that signed the grant
-    /// may still sign grants at that reading (section 12), then checks the
-    /// completion deadline, and creates a reserved record.
+    /// refuses without reading the clock. If the reservation's account has
+    /// limits, takes a lock of the account, which only this step takes,
+    /// and refuses without reading the clock if the new upload would pass
+    /// one of them, counted as [`account_usage`](Self::account_usage)
+    /// counts. Otherwise reads the provider clock, asks `signer_eligible`
+    /// whether the key that signed the grant may still sign grants at that
+    /// reading (section 12), then checks the completion deadline, and
+    /// creates a reserved record that notes the account and the size.
+    ///
+    /// The account lock orders the steps that reserve for one account, in
+    /// every process, so the limits hold across processes.
     fn reserve(
         &self,
         reservation: &Reservation,
@@ -510,6 +529,15 @@ pub trait StateStore: Send + Sync + 'static {
     /// Sets the stored cursor to 0, when an operator orders recovery
     /// (section 7.1 of the HTTP binding).
     fn reset_delist_cursor(&self) -> impl Future<Output = Result<(), StorageError>> + Send;
+
+    /// How much `account` uses: the bytes of the objects attached under its
+    /// grants, the bytes and number of its uploads that hold a
+    /// reservation, and the bytes of those that completed step 1 and wait
+    /// for step 2.
+    fn account_usage(
+        &self,
+        account: AccountId,
+    ) -> impl Future<Output = Result<AccountUsage, StorageError>> + Send;
 
     /// Whether the content id is on the delist list, section 10.3 step 3.
     fn is_delisted(

@@ -1,0 +1,135 @@
+//! What a provider accepts uploads for, and how much: the abuse limits of
+//! section 10 of the HTTP binding that the provider decides.
+
+use std::collections::HashSet;
+use std::sync::Arc;
+use std::time::Duration;
+
+use ws_protocol::AccountId;
+
+/// Per-account limits that the state store enforces in the atomic step
+/// that reserves a grant id, so that they hold across every process that
+/// shares the state store. `None` means no limit.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AccountLimits {
+    /// The most uploads of one account that may hold a reservation at the
+    /// same time.
+    pub max_uploads: Option<u32>,
+    /// The most bytes one account may have stored: the objects attached
+    /// under its grants, plus the uploads of it that hold a reservation or
+    /// wait for step 2, plus the new upload.
+    pub max_bytes: Option<u64>,
+}
+
+impl AccountLimits {
+    /// Whether any limit is set.
+    pub fn any(&self) -> bool {
+        self.max_uploads.is_some() || self.max_bytes.is_some()
+    }
+}
+
+/// How much one account uses, as the state store counts it for
+/// [`AccountLimits`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AccountUsage {
+    /// Bytes of the objects attached under the account's grants: each
+    /// object counts for the account whose upload first made it servable.
+    pub stored_bytes: u64,
+    /// Bytes of the account's uploads that hold a reservation, or that
+    /// completed step 1 and wait for step 2.
+    pub pending_bytes: u64,
+    /// The account's uploads that hold a reservation now.
+    pub uploads: u32,
+}
+
+/// The options of a [`Provider`](crate::Provider), see
+/// [`Provider::with_options`](crate::Provider::with_options).
+#[derive(Debug, Clone, Default)]
+pub struct ProviderOptions {
+    /// Which accounts the provider stores for, and their limits.
+    pub uploads: UploadPolicy,
+    /// How a download watches whether its object is still live, see
+    /// [`Download::ended`](crate::Download::ended).
+    pub watch: WatchTimings,
+}
+
+/// Which accounts a provider stores for, and how much each may use.
+///
+/// The default serves every account without limits.
+#[derive(Debug, Clone, Default)]
+pub struct UploadPolicy {
+    served: Option<Arc<HashSet<AccountId>>>,
+    limits: AccountLimits,
+}
+
+impl UploadPolicy {
+    /// Every account, no limits.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Stores only for these accounts, as a self-hosted provider that
+    /// serves only its operator's accounts does. An upload under a grant
+    /// for any other account is refused with `account_not_served` before
+    /// the grant id is reserved.
+    #[must_use]
+    pub fn serve_only(mut self, accounts: impl IntoIterator<Item = AccountId>) -> Self {
+        self.served = Some(Arc::new(accounts.into_iter().collect()));
+        self
+    }
+
+    /// Lets at most `max` uploads of one account hold a reservation at the
+    /// same time. One more is refused with `rate_limited`.
+    #[must_use]
+    pub fn max_concurrent_uploads(mut self, max: u32) -> Self {
+        self.limits.max_uploads = Some(max);
+        self
+    }
+
+    /// Lets one account store at most `max` bytes, see
+    /// [`AccountLimits::max_bytes`]. An upload that would pass it is
+    /// refused with `rate_limited`.
+    #[must_use]
+    pub fn max_stored_bytes(mut self, max: u64) -> Self {
+        self.limits.max_bytes = Some(max);
+        self
+    }
+
+    /// Whether the provider stores for `account`.
+    pub fn serves(&self, account: &AccountId) -> bool {
+        self.served
+            .as_ref()
+            .is_none_or(|served| served.contains(account))
+    }
+
+    /// The per-account limits.
+    pub fn limits(&self) -> AccountLimits {
+        self.limits
+    }
+}
+
+/// How often a download looks again at whether its object is still live,
+/// while it waits in [`Download::ended`](crate::Download::ended).
+///
+/// A delisting or a deletion decision of the same provider wakes every
+/// download at once. These timings cover the rest: an object whose retain
+/// until passes by the clock, and a delisting by another process that
+/// shares the state store.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WatchTimings {
+    /// How often the download compares the system time with the time its
+    /// object stops being live, which costs nothing, and asks the state
+    /// store once that time has come.
+    pub tick: Duration,
+    /// How often the download asks the state store in any case.
+    pub recheck: Duration,
+}
+
+impl Default for WatchTimings {
+    fn default() -> Self {
+        Self {
+            tick: Duration::from_secs(1),
+            recheck: Duration::from_secs(30),
+        }
+    }
+}

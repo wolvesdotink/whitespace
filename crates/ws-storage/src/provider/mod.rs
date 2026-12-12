@@ -28,8 +28,8 @@ pub use upload::{Upload, UploadReceipt};
 use crate::hooks::Hooks;
 use crate::state::{Fencer, HeldFence, TryFencer};
 use crate::{
-    ClaimReleased, GenerationId, KeySource, ProviderError, StateStore, StorageBackend,
-    StorageError, SystemClock, UploadId,
+    ClaimReleased, GenerationId, KeySource, ProviderError, ProviderOptions, StateStore,
+    StorageBackend, StorageError, SystemClock, UploadId,
 };
 
 /// How many bytes a download reads per chunk, and restart recovery per
@@ -93,6 +93,7 @@ struct Inner<B, S, K, C> {
     state: S,
     keys: K,
     clock: C,
+    options: ProviderOptions,
     recovered: AtomicBool,
     /// Held while a recovery pass runs. Holds the report of the pass that
     /// succeeded, once one has.
@@ -246,8 +247,10 @@ where
     K: KeySource,
     C: SystemClock,
 {
-    /// A provider whose identity key has the key id `id`. It takes no
-    /// uploads, leases or downloads before [`recover`](Self::recover) ran.
+    /// A provider whose identity key has the key id `id`, with the default
+    /// [`ProviderOptions`]: it stores for every account without limits. It
+    /// takes no uploads, leases or downloads before
+    /// [`recover`](Self::recover) ran.
     ///
     /// It claims `backend` until its last clone is gone, see "One provider
     /// per backend" above. To restart a provider inside one process,
@@ -265,24 +268,33 @@ where
         keys: K,
         clock: C,
     ) -> Result<Self, StorageError> {
-        let claim = Claim::new(backend.claim()?);
-        Ok(Self {
-            inner: Arc::new(Inner {
-                id,
-                backend,
-                state,
-                keys,
-                clock,
-                recovered: AtomicBool::new(false),
-                recovery: tokio::sync::Mutex::new(None),
-                abandoned: Mutex::new(VecDeque::new()),
-                draining: tokio::sync::Mutex::new(()),
-                ended: tokio::sync::watch::Sender::new(0),
-                #[cfg(test)]
-                hooks: Hooks::new(),
-                claim,
-            }),
-        })
+        Self::with_options(id, backend, state, keys, clock, ProviderOptions::default())
+    }
+
+    /// Like [`new`](Self::new), with `options`: which accounts the provider
+    /// stores for and their limits, and how downloads watch their object.
+    ///
+    /// # Errors
+    ///
+    /// As for [`new`](Self::new).
+    pub fn with_options(
+        id: ProviderId,
+        backend: B,
+        state: S,
+        keys: K,
+        clock: C,
+        options: ProviderOptions,
+    ) -> Result<Self, StorageError> {
+        Self::build(
+            id,
+            backend,
+            state,
+            keys,
+            clock,
+            options,
+            #[cfg(test)]
+            Hooks::new(),
+        )
     }
 
     /// Like [`new`](Self::new), with test hooks. Tests only.
@@ -295,6 +307,26 @@ where
         clock: C,
         hooks: Hooks,
     ) -> Result<Self, StorageError> {
+        Self::build(
+            id,
+            backend,
+            state,
+            keys,
+            clock,
+            ProviderOptions::default(),
+            hooks,
+        )
+    }
+
+    fn build(
+        id: ProviderId,
+        backend: B,
+        state: S,
+        keys: K,
+        clock: C,
+        options: ProviderOptions,
+        #[cfg(test)] hooks: Hooks,
+    ) -> Result<Self, StorageError> {
         let claim = Claim::new(backend.claim()?);
         Ok(Self {
             inner: Arc::new(Inner {
@@ -303,11 +335,13 @@ where
                 state,
                 keys,
                 clock,
+                options,
                 recovered: AtomicBool::new(false),
                 recovery: tokio::sync::Mutex::new(None),
                 abandoned: Mutex::new(VecDeque::new()),
                 draining: tokio::sync::Mutex::new(()),
                 ended: tokio::sync::watch::Sender::new(0),
+                #[cfg(test)]
                 hooks,
                 claim,
             }),
@@ -340,6 +374,31 @@ where
     /// The provider clock, read and stored durably, section 10.3.
     async fn provider_clock(&self) -> Result<UnixTime, StorageError> {
         self.inner.state.clock(&self.inner.clock).await
+    }
+
+    /// The options this provider was built with.
+    pub fn options(&self) -> &ProviderOptions {
+        &self.inner.options
+    }
+
+    /// Whether restart recovery has succeeded, so that the provider takes
+    /// uploads, leases and downloads. Until then a transport answers every
+    /// request with `unavailable`.
+    pub fn recovered(&self) -> bool {
+        self.inner.recovered.load(Ordering::Acquire)
+    }
+
+    /// How much `account` uses, as the limits of its
+    /// [`UploadPolicy`](crate::UploadPolicy) count it.
+    ///
+    /// # Errors
+    ///
+    /// [`ProviderError::Storage`] if storage fails.
+    pub async fn account_usage(
+        &self,
+        account: ws_protocol::AccountId,
+    ) -> Result<crate::AccountUsage, ProviderError> {
+        Ok(self.inner.state.account_usage(account).await?)
     }
 
     fn check_recovered(&self) -> Result<(), ProviderError> {

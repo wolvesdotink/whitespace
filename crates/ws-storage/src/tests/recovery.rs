@@ -632,6 +632,7 @@ async fn step_two_for_a_removed_record_attaches_nothing(pool: PgPool) {
         size: bytes.len() as u64,
         media_type: MediaType::Jpeg,
         grant_expires_at: t(T0 + GRANT_LIFETIME),
+        account: None,
     };
     let store = PgStateStore::new(f.pool.clone());
     assert_eq!(

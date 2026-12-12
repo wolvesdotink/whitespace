@@ -101,6 +101,10 @@ mod imp {
         /// After a reserved record was removed for expiry, before the
         /// cleanup of its staged generation.
         Removed,
+        /// Step 4 of section 10.3 holds the grant id lock and the lock of
+        /// the grant's account, and has not yet counted the account's
+        /// usage.
+        AccountLocked,
         /// Step 4 of section 10.3 holds the grant id lock.
         ReserveLocked,
         /// The staging step holds the grant id lock, has found the reserved

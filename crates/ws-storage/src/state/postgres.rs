@@ -40,8 +40,16 @@
 //!   it is false. So two sequences that handle the same pending record
 //!   decide its generation once.
 //!
-//! The order is: the grant id lock, then content id locks in ascending
-//! order, then the grant record row, then the provider clock row. No step
+//! - The account lock is a transaction-scoped advisory lock keyed by the
+//!   account, see [`lock_account`]. Only the reservation step takes it,
+//!   after the grant id lock and before the provider clock row, when the
+//!   account has limits. While it holds it, the step runs only plain
+//!   reads, so no holder of an account lock waits for another lock but
+//!   the clock row.
+//!
+//! The order is: the grant id lock, then the account lock, then content
+//! id locks in ascending order, then the grant record row, then the
+//! provider clock row. No step
 //! holds a grant id lock and a content id lock together, and a grant id
 //! lock is always the first lock of its transaction, so two grant ids
 //! whose advisory keys collide only wait for each other. No step that
@@ -135,7 +143,7 @@ use std::future::Future;
 use sqlx::{PgPool, Postgres, Transaction};
 use ws_core::Migration;
 use ws_protocol::limits::{MAX_CLOCK_SKEW_SECS, MAX_LEASE_DELIVERY_SECS};
-use ws_protocol::{ContentId, GrantId, MediaType, ObjectState, UnixTime};
+use ws_protocol::{AccountId, ContentId, GrantId, MediaType, ObjectState, UnixTime};
 
 #[cfg(test)]
 use crate::hooks::Hooks;
@@ -145,7 +153,7 @@ use crate::state::{
     CompleteOutcome, Decision, DelistFeed, Fencer, LeaseOutcome, RemovalOutcome, Reservation,
     ReserveOutcome, ServableOutcome, Served, StagedObject, StateStore, TryFencer,
 };
-use crate::{GenerationId, StorageError, SystemClock, UploadId};
+use crate::{AccountLimits, AccountUsage, GenerationId, StorageError, SystemClock, UploadId};
 
 /// The schema that holds the provider's tables.
 pub const SCHEMA: &str = "storage";
@@ -161,6 +169,11 @@ pub const MIGRATIONS: &[Migration] = &[
         2,
         "delist_feed",
         include_str!("../../migrations/0002_delist_feed.sql"),
+    ),
+    Migration::new(
+        3,
+        "account_accounting",
+        include_str!("../../migrations/0003_account_accounting.sql"),
     ),
 ];
 
@@ -246,6 +259,77 @@ async fn lock_grant(
         .execute(&mut **tx)
         .await?;
     Ok(())
+}
+
+/// The first key of every account lock, apart from the grant id locks.
+const ACCOUNT_LOCK_SPACE: i32 = 0x5753_4132;
+
+/// Takes the lock of an account: an advisory lock that Postgres releases
+/// when the transaction ends. Only the reservation step takes it, after
+/// the grant id lock and before the provider clock row, and it waits for
+/// no other lock while it holds it. Two accounts whose keys fold to the
+/// same value only wait for each other.
+async fn lock_account(
+    tx: &mut Transaction<'static, Postgres>,
+    account: AccountId,
+) -> Result<(), StorageError> {
+    let mut folded = [0u8; 4];
+    for (i, byte) in account.as_bytes().iter().enumerate() {
+        folded[i % 4] ^= byte;
+    }
+    sqlx::query("SELECT pg_advisory_xact_lock($1, $2)")
+        .bind(ACCOUNT_LOCK_SPACE)
+        .bind(i32::from_be_bytes(folded))
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
+
+/// The usage of an account, read with plain statements inside `tx`.
+/// `except` is a grant id whose record is left out.
+async fn usage_in(
+    tx: &mut Transaction<'static, Postgres>,
+    account: AccountId,
+    except: Option<GrantId>,
+) -> Result<AccountUsage, StorageError> {
+    let key = account.as_bytes().to_vec();
+    let except = except.map_or_else(Vec::new, |g| g.as_bytes().to_vec());
+    let stored: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(SUM(size), 0)::bigint FROM storage.objects \
+         WHERE account = $1 AND generation IS NOT NULL",
+    )
+    .bind(&key)
+    .fetch_one(&mut **tx)
+    .await?;
+    let (pending, uploads): (i64, i64) = sqlx::query_as(
+        "SELECT COALESCE(SUM(upload_size), 0)::bigint, \
+                count(*) FILTER (WHERE state = 'reserved') \
+         FROM storage.grant_records \
+         WHERE account = $1 AND (state = 'reserved' OR pending) AND grant_id <> $2",
+    )
+    .bind(&key)
+    .bind(&except)
+    .fetch_one(&mut **tx)
+    .await?;
+    Ok(AccountUsage {
+        stored_bytes: decode_size(stored)?,
+        pending_bytes: decode_size(pending)?,
+        uploads: u32::try_from(uploads).unwrap_or(u32::MAX),
+    })
+}
+
+/// Whether a new upload of `size` bytes passes a limit, with `usage` that
+/// leaves it out.
+fn passes_limit(limits: &AccountLimits, usage: &AccountUsage, size: u64) -> bool {
+    let uploads = limits.max_uploads.is_some_and(|max| usage.uploads >= max);
+    let bytes = limits.max_bytes.is_some_and(|max| {
+        usage
+            .stored_bytes
+            .saturating_add(usage.pending_bytes)
+            .saturating_add(size)
+            > max
+    });
+    uploads || bytes
 }
 
 /// The row of a content id, locked.
@@ -519,19 +603,32 @@ impl StateStore for PgStateStore {
         // section 10.3 step 4.
         let inserted: Option<bool> = sqlx::query_scalar(
             "INSERT INTO storage.grant_records \
-             (grant_id, state, grant_expires_at, upload_id, generation) \
-             VALUES ($1, 'reserved', $2, $3, $4) \
+             (grant_id, state, grant_expires_at, upload_id, generation, account, upload_size) \
+             VALUES ($1, 'reserved', $2, $3, $4, $5, $6) \
              ON CONFLICT (grant_id) DO NOTHING RETURNING true",
         )
         .bind(&grant_id)
         .bind(encode_time(reservation.grant_expires_at))
         .bind(reservation.upload_id.as_bytes().to_vec())
         .bind(reservation.generation.as_bytes().to_vec())
+        .bind(reservation.account.as_bytes().to_vec())
+        .bind(encode_size(reservation.size)?)
         .fetch_optional(&mut *tx)
         .await?;
         if inserted.is_none() {
             tx.commit().await?;
             return Ok(ReserveOutcome::InUse);
+        }
+        if reservation.limits.any() {
+            // Every reservation of this account, in every process, waits
+            // here for the one before it to commit, and then counts it.
+            lock_account(&mut tx, reservation.account).await?;
+            hook!(self.hooks, AccountLocked);
+            let usage = usage_in(&mut tx, reservation.account, Some(reservation.grant_id)).await?;
+            if passes_limit(&reservation.limits, &usage, reservation.size) {
+                tx.rollback().await?;
+                return Ok(ReserveOutcome::Limited);
+            }
         }
         hook!(self.hooks, ReserveLocked);
         let clock = read_clock(&mut tx, system).await?;
@@ -768,7 +865,8 @@ impl StateStore for PgStateStore {
             None => {
                 sqlx::query(
                     "UPDATE storage.objects \
-                     SET retain_until = $2, generation = $3, size = $4, media_type = $5 \
+                     SET retain_until = $2, generation = $3, size = $4, media_type = $5, \
+                         account = $6 \
                      WHERE content_id = $1",
                 )
                 .bind(&key)
@@ -776,6 +874,7 @@ impl StateStore for PgStateStore {
                 .bind(staged.generation.as_bytes().to_vec())
                 .bind(encode_size(staged.size)?)
                 .bind(i32::from(staged.media_type.code()))
+                .bind(staged.account.map(|a| a.as_bytes().to_vec()))
                 .execute(&mut *tx)
                 .await?;
                 ServableOutcome::Attached
@@ -821,7 +920,7 @@ impl StateStore for PgStateStore {
 
     async fn pending_records(&self) -> Result<Vec<StagedObject>, StorageError> {
         let rows: Vec<RecordTuple> = sqlx::query_as(
-            "SELECT grant_id, generation, content_id, size, media_type, grant_expires_at \
+            "SELECT grant_id, generation, content_id, size, media_type, grant_expires_at, account \
              FROM storage.grant_records WHERE pending ORDER BY grant_id",
         )
         .fetch_all(&self.pool)
@@ -1114,7 +1213,8 @@ impl StateStore for PgStateStore {
         }
         if pending {
             let record: RecordTuple = sqlx::query_as(
-                "SELECT grant_id, generation, content_id, size, media_type, grant_expires_at \
+                "SELECT grant_id, generation, content_id, size, media_type, grant_expires_at, \
+                        account \
                  FROM storage.grant_records WHERE grant_id = $1",
             )
             .bind(&key)
@@ -1237,6 +1337,13 @@ impl StateStore for PgStateStore {
         Ok(())
     }
 
+    async fn account_usage(&self, account: AccountId) -> Result<AccountUsage, StorageError> {
+        let mut tx = self.begin().await?;
+        let usage = usage_in(&mut tx, account, None).await?;
+        tx.commit().await?;
+        Ok(usage)
+    }
+
     async fn is_delisted(&self, content_id: ContentId) -> Result<bool, StorageError> {
         Ok(sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM storage.delisted WHERE content_id = $1)",
@@ -1254,10 +1361,11 @@ type RecordTuple = (
     Option<i64>,
     Option<i32>,
     i64,
+    Option<Vec<u8>>,
 );
 
 fn staged_object(tuple: RecordTuple) -> Result<StagedObject, StorageError> {
-    let (grant_id, generation, content_id, size, media_type, expires_at) = tuple;
+    let (grant_id, generation, content_id, size, media_type, expires_at, account) = tuple;
     let (Some(content_id), Some(size), Some(media_type)) = (content_id, size, media_type) else {
         return Err(StorageError::Corrupt("completed record without its object"));
     };
@@ -1268,7 +1376,14 @@ fn staged_object(tuple: RecordTuple) -> Result<StagedObject, StorageError> {
         size: decode_size(size)?,
         media_type: decode_media_type(media_type)?,
         grant_expires_at: decode_time(expires_at),
+        account: account.map(|a| decode_account(&a)).transpose()?,
     })
+}
+
+fn decode_account(bytes: &[u8]) -> Result<AccountId, StorageError> {
+    <[u8; 16]>::try_from(bytes)
+        .map(AccountId::from_bytes)
+        .map_err(|_| StorageError::Corrupt("account"))
 }
 
 /// Maps a u64 time to a bigint with the same order: `secs - 2^63`.

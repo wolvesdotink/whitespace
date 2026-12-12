@@ -389,6 +389,14 @@ impl GrantSpec {
     }
 }
 
+impl GrantSpec {
+    /// The same grant for another account.
+    pub fn account(mut self, account: [u8; 16]) -> Self {
+        self.fields.account = AccountId::from_bytes(account);
+        self
+    }
+}
+
 pub fn grant_id_of(grant: &[u8]) -> GrantId {
     // The grant id is the 16 bytes after the payload version byte.
     let start = ws_protocol::ENVELOPE_HEADER_LEN + 1;
