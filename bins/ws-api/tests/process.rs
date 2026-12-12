@@ -79,7 +79,13 @@ struct Server {
 
 impl Server {
     fn start(database_url: &str) -> Self {
+        Self::start_with(database_url, &[])
+    }
+
+    /// Starts `ws-api` with the settings of [`Server::start`] and `extra`.
+    fn start_with(database_url: &str, extra: &[(&str, String)]) -> Self {
         let mut child = Command::new(env!("CARGO_BIN_EXE_ws-api"))
+            .envs(extra.iter().map(|(name, value)| (*name, value.as_str())))
             .env("DATABASE_URL", database_url)
             .env("WS_API_ADDR", "127.0.0.1:0")
             .env("WS_API_AUDIENCE", AUDIENCE)
@@ -390,4 +396,174 @@ fn print_grant_key_prints_the_verification_key_of_the_seed() {
         String::from_utf8_lossy(&output.stderr).trim_end(),
         "ws-api: WS_HUB_GRANT_KEY_SEED: is not set"
     );
+}
+
+/// The provider id of the hosted storage tests. A test value.
+const PROVIDER: [u8; 32] = [0x70; 32];
+/// The seed of the hub grant key of the hosted storage tests. A test value.
+const GRANT_SEED: [u8; 32] = [0x67; 32];
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// A directory under the system temp directory, removed on drop.
+struct TempDir(std::path::PathBuf);
+
+impl TempDir {
+    fn new() -> Self {
+        let name: [u8; 16] = ws_crypto::random_bytes().unwrap_or_else(|err| panic!("{err}"));
+        let path = std::env::temp_dir().join(format!("ws-api-process-{}", hex(&name)));
+        std::fs::create_dir_all(&path).unwrap_or_else(|err| panic!("{err}"));
+        Self(path)
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The settings of hosted storage on `dir`.
+fn hosted_env(dir: &TempDir) -> Vec<(&'static str, String)> {
+    vec![
+        ("WS_STORAGE_DIR", dir.0.display().to_string()),
+        ("WS_STORAGE_PROVIDER_ID", hex(&PROVIDER)),
+        (
+            "WS_STORAGE_BASE_URL",
+            "https://hub.example/hosted-storage".to_owned(),
+        ),
+        ("WS_HUB_GRANT_KEY_SEED", hex(&GRANT_SEED)),
+    ]
+}
+
+/// Runs `ws-api --adopt-storage` with the hosted storage settings of `dir`.
+fn adopt(database_url: &str, dir: &TempDir) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_ws-api"))
+        .arg("--adopt-storage")
+        .envs(hosted_env(dir))
+        .env("DATABASE_URL", database_url)
+        .env("WS_API_AUDIENCE", AUDIENCE)
+        .env("WS_HUB_MEDIA_KEY_SEED", MEDIA_KEY_SEED)
+        .output()
+        .unwrap_or_else(|err| panic!("cannot run ws-api: {err}"))
+}
+
+/// Storage from before the binding: a provider without a claim stores one
+/// object, so the database has no owner row and the directory no instance
+/// id. Returns the object's bytes and the path of its file.
+async fn unbound_storage(pool: &PgPool, dir: &TempDir) -> (Vec<u8>, std::path::PathBuf) {
+    use ws_protocol::{
+        AccountId, ContentId, GrantId, KeyId, MediaType, ProviderId, UnixTime, UploadGrant,
+        UploadGrantFields,
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
+    let key = ws_crypto::SigningKey::from_random_seed(
+        ws_crypto::SignatureAlgorithm::MlDsa65,
+        &GRANT_SEED,
+    );
+    ws_storage::PgStateStore::new(pool.clone())
+        .migrate()
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let provider = ws_storage::Provider::new(
+        ProviderId::from_bytes(PROVIDER),
+        ws_storage::FsBackend::open(&dir.0)
+            .await
+            .unwrap_or_else(|err| panic!("{err}")),
+        ws_storage::PgStateStore::new(pool.clone()),
+        ws_storage::HubKeys::new(key.verifying_key().clone()),
+        ws_storage::ManualClock::new(UnixTime::from_secs(now)),
+    )
+    .unwrap_or_else(|err| panic!("{err}"));
+    provider
+        .recover()
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let bytes = b"stored before the owner row".to_vec();
+    let fields = UploadGrantFields {
+        id: GrantId::from_bytes([9; 16]),
+        account: AccountId::from_bytes([1; 16]),
+        device_key: KeyId::from_bytes([2; 32]),
+        provider: ProviderId::from_bytes(PROVIDER),
+        object: ContentId::of(&bytes),
+        size: u64::try_from(bytes.len()).unwrap_or(0),
+        media_type: MediaType::Jpeg,
+        issued_at: UnixTime::from_secs(now),
+        expires_at: UnixTime::from_secs(now + 3600),
+    };
+    let grant = UploadGrant::new(fields)
+        .and_then(|grant| grant.sign(&key))
+        .unwrap_or_else(|err| panic!("{err}"));
+    let mut upload = provider
+        .start_upload(
+            grant.as_bytes(),
+            Some(u64::try_from(bytes.len()).unwrap_or(0)),
+        )
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    upload
+        .write(&bytes)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    upload.finish().await.unwrap_or_else(|err| panic!("{err}"));
+    tokio::time::timeout(WAIT_LIMIT, provider.close())
+        .await
+        .unwrap_or_else(|_| panic!("the provider did not close"));
+    // A provider used without a claim records no owner, as an older
+    // version did.
+    let owners: i64 = sqlx::query_scalar("SELECT count(*) FROM storage.provider_owner")
+        .fetch_one(pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(owners, 0);
+    assert!(!dir.0.join("instance").exists());
+    let file = std::fs::read_dir(dir.0.join("objects"))
+        .unwrap_or_else(|err| panic!("{err}"))
+        .map(|entry| entry.unwrap_or_else(|err| panic!("{err}")).path())
+        .next()
+        .unwrap_or_else(|| panic!("no file"));
+    (bytes, file)
+}
+
+/// `ws-api --adopt-storage` through the binary: it refuses storage whose
+/// file has another length than the recorded size and binds nothing, then
+/// adopts the storage once the file matches, and `ws-api` then starts with
+/// it as usual.
+#[sqlx::test(migrations = false)]
+async fn adopt_storage_refuses_then_adopts_then_the_api_starts(pool: PgPool) {
+    let dir = TempDir::new();
+    let (bytes, file) = unbound_storage(&pool, &dir).await;
+    let url = database_url(&pool);
+
+    std::fs::remove_file(&file).unwrap_or_else(|err| panic!("{err}"));
+    std::fs::write(&file, &bytes[1..]).unwrap_or_else(|err| panic!("{err}"));
+    let refused = adopt(&url, &dir);
+    assert!(!refused.status.success(), "{refused:?}");
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        stderr.contains("adoption refused: 1 attached generations"),
+        "{stderr}"
+    );
+    assert!(!dir.0.join("instance").exists());
+
+    std::fs::remove_file(&file).unwrap_or_else(|err| panic!("{err}"));
+    std::fs::write(&file, &bytes).unwrap_or_else(|err| panic!("{err}"));
+    let adopted = adopt(&url, &dir);
+    assert!(adopted.status.success(), "{adopted:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&adopted.stdout).trim_end(),
+        "ws-api: hosted storage adopted"
+    );
+    assert!(dir.0.join("instance").exists());
+
+    let mut server = Server::start_with(&url, &hosted_env(&dir));
+    server.wait_for_log("hosted storage recovered");
+    server.wait_for_log("listening");
+    server.terminate();
+    let status = server.wait_for_exit();
+    assert!(status.success(), "ws-api exited with {status}");
 }

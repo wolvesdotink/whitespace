@@ -2,10 +2,13 @@
 //! settings of hosted storage.
 //!
 //! The module talks to the provider only through [`HostedStorage`]: it
-//! reads an account's usage, fetches and verifies an object (steps 1 and 2
-//! of the publish gate of section 8 of `docs/protocol/storage.md`), and
-//! delivers a lease and gets its acknowledgement back as bytes (step 4 and
-//! section 10.5). [`ProviderStorage`] implements it over a
+//! reads an account's usage and the size an account's hold charges,
+//! fetches and verifies an object (steps 1 and 2 of the publish gate of
+//! section 8 of `docs/protocol/storage.md`), and delivers a lease and gets
+//! its acknowledgement back as bytes (step 4 and section 10.5). A
+//! registration delivers its lease on the condition that every listed
+//! object is present, an operation of the in-process provider that the
+//! protocol and its HTTP binding do not have. [`ProviderStorage`] implements it over a
 //! [`ws_storage::Provider`] in the same process. The module parses and
 //! checks every acknowledgement itself, as it would one from a provider
 //! across the network.
@@ -18,8 +21,8 @@ use std::sync::Arc;
 use ws_protocol::limits::{MAX_CLOCK_SKEW_SECS, MAX_OBJECT_SIZE};
 use ws_protocol::{AccountId, ContentId, ObjectVerifier, ProviderId, check_base_url};
 use ws_storage::{
-    AccountUsage, KeySource, Provider, ProviderError, Refusal, StateStore, StorageBackend,
-    SystemClock,
+    AccountUsage, Conditional, KeySource, Provider, ProviderError, Refusal, StateStore,
+    StorageBackend, SystemClock,
 };
 
 use crate::keys::GrantKey;
@@ -60,6 +63,22 @@ pub enum LeaseAnswer {
     Acknowledged(Vec<u8>),
     /// The provider refused the lease with this error code.
     Refused(&'static str),
+    /// The lease was delivered with [`Apply::IfAllPresent`] and these
+    /// listed objects are absent, so the provider applied nothing.
+    NotApplied(Vec<ContentId>),
+}
+
+/// When the provider applies a delivered lease.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Apply {
+    /// As section 10.5 says: to every listed content id, present or not.
+    Always,
+    /// Only if every listed object is present, with its file, in the same
+    /// step that applies the lease. Otherwise the provider changes no
+    /// hold and answers [`LeaseAnswer::NotApplied`]. Only the in-process
+    /// provider offers this; neither the protocol nor its HTTP binding
+    /// has it.
+    IfAllPresent,
 }
 
 /// The hosted provider, as the module uses it.
@@ -70,11 +89,15 @@ pub trait HostedStorage: Send + Sync + 'static {
     /// How much `account` uses at the provider.
     fn account_usage(&self, account: AccountId) -> StorageFuture<'_, AccountUsage>;
 
+    /// The size the live hold of `account` on `id` charges, if it has one
+    /// with a size. A grant for that object adds no bytes to the account.
+    fn charged_size(&self, account: AccountId, id: ContentId) -> StorageFuture<'_, Option<u64>>;
+
     /// Fetches the object `id` and verifies it against `id` and `size`.
     fn check_object(&self, id: ContentId, size: u64) -> StorageFuture<'_, ObjectCheck>;
 
-    /// Delivers the lease envelope `envelope`.
-    fn deliver_lease(&self, envelope: Vec<u8>) -> StorageFuture<'_, LeaseAnswer>;
+    /// Delivers the lease envelope `envelope`, applied as `apply` says.
+    fn deliver_lease(&self, envelope: Vec<u8>, apply: Apply) -> StorageFuture<'_, LeaseAnswer>;
 }
 
 /// [`HostedStorage`] over a provider in the same process.
@@ -109,6 +132,15 @@ where
 
     fn account_usage(&self, account: AccountId) -> StorageFuture<'_, AccountUsage> {
         Box::pin(async move { self.provider.account_usage(account).await.map_err(failure) })
+    }
+
+    fn charged_size(&self, account: AccountId, id: ContentId) -> StorageFuture<'_, Option<u64>> {
+        Box::pin(async move {
+            self.provider
+                .charged_size(account, id)
+                .await
+                .map_err(failure)
+        })
     }
 
     fn check_object(&self, id: ContentId, size: u64) -> StorageFuture<'_, ObjectCheck> {
@@ -146,13 +178,22 @@ where
         })
     }
 
-    fn deliver_lease(&self, envelope: Vec<u8>) -> StorageFuture<'_, LeaseAnswer> {
+    fn deliver_lease(&self, envelope: Vec<u8>, apply: Apply) -> StorageFuture<'_, LeaseAnswer> {
         Box::pin(async move {
-            match self.provider.accept_lease(&envelope).await {
-                Ok(acknowledgement) => acknowledgement
+            let answer = match apply {
+                Apply::Always => self
+                    .provider
+                    .accept_lease(&envelope)
+                    .await
+                    .map(Conditional::Applied),
+                Apply::IfAllPresent => self.provider.accept_lease_if_present(&envelope).await,
+            };
+            match answer {
+                Ok(Conditional::Applied(acknowledgement)) => acknowledgement
                     .to_bytes()
                     .map(LeaseAnswer::Acknowledged)
                     .map_err(|err| StorageFailure::Failed(err.to_string())),
+                Ok(Conditional::NotApplied { absent }) => Ok(LeaseAnswer::NotApplied(absent)),
                 Err(ProviderError::Refused(refusal)) => Ok(LeaseAnswer::Refused(refusal.code())),
                 Err(other) => Err(failure(other)),
             }
@@ -181,10 +222,12 @@ pub const DEFAULT_MAX_UPLOADS: u32 = 8;
 pub const MAX_MAX_UPLOADS: u32 = 1024;
 
 /// The limits of hosted storage. The hosted provider enforces the two
-/// account limits itself, in the step that reserves a grant (its
-/// [`ws_storage::UploadPolicy`]), and the binary builds that policy from
-/// the same values. The module checks them before it signs a grant, so
-/// that an app learns early that an upload cannot succeed.
+/// account limits itself (its [`ws_storage::UploadPolicy`]): both in the
+/// step that reserves a grant, and the byte limit also when it admits a
+/// lease and when the bytes of a hold without a size attach. The binary
+/// builds that policy from the same values. The module checks them before
+/// it signs a grant, so that an app learns early that an upload cannot
+/// succeed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
     /// The most bytes one account may store, counting uploads in progress.
@@ -335,10 +378,13 @@ mod tests {
         fn account_usage(&self, _: AccountId) -> StorageFuture<'_, AccountUsage> {
             Box::pin(async { Err(StorageFailure::Unavailable) })
         }
+        fn charged_size(&self, _: AccountId, _: ContentId) -> StorageFuture<'_, Option<u64>> {
+            Box::pin(async { Err(StorageFailure::Unavailable) })
+        }
         fn check_object(&self, _: ContentId, _: u64) -> StorageFuture<'_, ObjectCheck> {
             Box::pin(async { Err(StorageFailure::Unavailable) })
         }
-        fn deliver_lease(&self, _: Vec<u8>) -> StorageFuture<'_, LeaseAnswer> {
+        fn deliver_lease(&self, _: Vec<u8>, _: Apply) -> StorageFuture<'_, LeaseAnswer> {
             Box::pin(async { Err(StorageFailure::Unavailable) })
         }
     }

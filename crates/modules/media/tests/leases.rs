@@ -6,7 +6,7 @@ mod common;
 use axum::http::StatusCode;
 use sqlx::PgPool;
 use ws_media::{
-    GATE_LEASE_SECS, RENEW_INTERVAL_SECS, RENEW_MARGIN_SECS, RENEW_RETRY_MIN_SECS, RenewReport,
+    RENEW_INTERVAL_SECS, RENEW_MARGIN_SECS, RENEW_RETRY_MAX_SECS, RENEW_RETRY_MIN_SECS, RenewReport,
 };
 use ws_protocol::ContentId;
 
@@ -40,13 +40,10 @@ async fn a_manifest_without_expiry_gets_a_lease_of_the_term(pool: PgPool) {
         Some((START + 5 + TERM - TERM / 2 - RENEW_MARGIN_SECS, 0))
     );
     assert_eq!(site.storage.retain_until(object_id), Some(START + 5 + TERM));
-    // The gate lease, then the full lease of the term.
+    // One lease, of the term.
     assert_eq!(
         site.storage.leases_for(ContentId::of(&envelope)),
-        vec![
-            (START + 5, START + 5 + GATE_LEASE_SECS),
-            (START + 5, START + 5 + TERM)
-        ]
+        vec![(START + 5, START + 5 + TERM)]
     );
 }
 
@@ -128,8 +125,8 @@ async fn a_story_is_never_renewed(pool: PgPool) {
     site.set_clock(START + 86_399).await;
     assert_eq!(site.renew().await, RenewReport::default());
     assert_eq!(site.storage.retain_until(object_id), Some(START + 86_400));
-    // Only the gate lease and the full lease of the registration.
-    assert_eq!(site.storage.leases_for(ContentId::of(&envelope)).len(), 2);
+    // Only the lease of the registration.
+    assert_eq!(site.storage.leases_for(ContentId::of(&envelope)).len(), 1);
 }
 
 #[sqlx::test(migrations = false)]
@@ -157,8 +154,8 @@ async fn an_object_of_two_manifests_stays_while_either_is_live(pool: PgPool) {
     site.set_clock(now).await;
     assert_eq!(site.renew().await, renewed(1));
     assert_eq!(site.storage.retain_until(object_id), Some(now + TERM));
-    assert_eq!(site.storage.leases_for(ContentId::of(&first)).len(), 2);
-    assert_eq!(site.storage.leases_for(ContentId::of(&second)).len(), 3);
+    assert_eq!(site.storage.leases_for(ContentId::of(&first)).len(), 1);
+    assert_eq!(site.storage.leases_for(ContentId::of(&second)).len(), 2);
 
     // Once it is deleted too, nothing renews the object, and its last
     // lease runs out.
@@ -356,9 +353,9 @@ async fn an_object_is_unconfirmed_once_its_acknowledged_retention_passes(pool: P
     assert_eq!(after["unconfirmed"], false);
 }
 
-/// The provider refuses the gate lease for the account's byte limit: the
-/// registration gets `storage_full`, records nothing, and delivers no full
-/// lease.
+/// The provider refuses the lease for the account's byte limit: the
+/// registration gets `storage_full` and records nothing, and the provider
+/// changed nothing.
 #[sqlx::test(migrations = false)]
 async fn a_lease_refused_for_the_byte_limit_refuses_the_registration(pool: PgPool) {
     let site = Site::start(pool).await;
@@ -380,10 +377,12 @@ async fn a_lease_refused_for_the_byte_limit_refuses_the_registration(pool: PgPoo
         .assert_status(StatusCode::CREATED);
 }
 
-/// The gate lease of a registration that fails for a missing object keeps
-/// the present objects no longer than the gate lease, not for a term.
+/// A registration that fails for a missing object leaves no hold: the
+/// provider applies its lease only if every object is present, so the
+/// present object keeps the retention it had and nothing is charged for
+/// the refused manifest.
 #[sqlx::test(migrations = false)]
-async fn a_registration_refused_for_a_missing_object_delivers_only_the_gate_lease(pool: PgPool) {
+async fn a_registration_refused_for_a_missing_object_applies_no_lease(pool: PgPool) {
     let site = Site::start(pool).await;
     let quill = site.creator(account(1), 1).await;
     let present = object(1, 10);
@@ -391,21 +390,24 @@ async fn a_registration_refused_for_a_missing_object_delivers_only_the_gate_leas
     site.storage.put(&present);
     let missing_id = site.storage.put(&missing);
     // A first manifest gets both objects verified, so a later one skips
-    // the fetch and finds the loss only at the gate lease.
+    // the fetch and finds the loss only at the lease.
     site.register(&quill, &quill.manifest(&[&present, &missing]))
         .await
         .assert_status(StatusCode::CREATED);
     site.storage.lose(missing_id);
+    site.set_clock(START + 10).await;
     let other = quill.manifest(&[&present, &missing]);
     site.register(&quill, &other).await.assert_refused_objects(
         StatusCode::CONFLICT,
         "objects_missing",
         &[missing_id],
     );
+    assert!(site.storage.leases_for(ContentId::of(&other)).is_empty());
     assert_eq!(
-        site.storage.leases_for(ContentId::of(&other)),
-        vec![(START, START + GATE_LEASE_SECS)]
+        site.storage.retain_until(ContentId::of(&present)),
+        Some(START + TERM)
     );
+    assert_eq!(site.rows().await, 1);
 }
 
 /// The operator lowers the lease term and restarts the hub. A renewal at
@@ -456,4 +458,100 @@ async fn a_lower_term_after_a_restart_defers_the_renewal(pool: PgPool) {
     site.set_clock(next).await;
     assert_eq!(site.renew().await, renewed(1));
     assert_eq!(site.lease(&id).await, Some((next, next + TERM, true)));
+}
+
+/// A lease with a lost object, after the operator lowered the term and
+/// restarted the hub. A lease of the new term extends nothing, and the
+/// renewal still rechecks presence on the backoff of an incomplete
+/// renewal, at most [`RENEW_RETRY_MAX_SECS`] apart. Once the bytes are
+/// back, it restores the location and returns to the schedule of the
+/// stored retain until.
+#[sqlx::test(migrations = false)]
+async fn a_lower_term_keeps_rechecking_a_lost_object(pool: PgPool) {
+    let long = 5 * TERM;
+    let site = Site::build(
+        pool.clone(),
+        |media| media,
+        Some(ws_media::Limits {
+            lease_term_secs: long,
+            ..ws_media::Limits::default()
+        }),
+    )
+    .await;
+    let quill = site.creator(account(1), 1).await;
+    let bytes = object(1, 10);
+    let object_id = site.storage.put(&bytes);
+    let envelope = quill.manifest(&[&bytes]);
+    let id = manifest_id(&envelope);
+    site.register(&quill, &envelope)
+        .await
+        .assert_status(StatusCode::CREATED);
+    let due = START + long - long / 2 - RENEW_MARGIN_SECS;
+    site.storage.lose(object_id);
+    site.set_clock(due).await;
+    let incomplete = RenewReport {
+        incomplete: 1,
+        ..RenewReport::default()
+    };
+    assert_eq!(site.renew().await, incomplete);
+    let until = due + long;
+    assert_eq!(site.lost(&id).await, vec![object_id]);
+    drop(site);
+
+    // The restart, with the shortest term. The object is still absent.
+    let site = Site::start(pool).await;
+    let mut now = due;
+    for failures in 2..=4 {
+        let (next, _) = site.schedule(&id).await.unwrap_or_default();
+        assert!(next - now <= RENEW_RETRY_MAX_SECS);
+        now = next;
+        site.set_clock(now).await;
+        assert_eq!(site.renew().await, incomplete);
+        assert_eq!(site.schedule(&id).await.map(|s| s.1), Some(failures));
+        assert!(now + TERM < until);
+    }
+    assert_eq!(site.storage.leases_for(ContentId::of(&envelope)).len(), 3);
+    // The stored lease keeps the longer acknowledged retention.
+    assert_eq!(site.lease(&id).await, Some((due, until, true)));
+
+    // The creator uploads the bytes again.
+    site.storage.put(&bytes);
+    let (next, _) = site.schedule(&id).await.unwrap_or_default();
+    site.set_clock(next).await;
+    assert_eq!(site.renew().await, renewed(1));
+    assert!(site.lost(&id).await.is_empty());
+    let view = site.read(&id).await;
+    let objects = &view.assert_status(StatusCode::OK)["objects"];
+    assert_eq!(objects[0]["locations"][0]["base_url"], BASE_URL);
+    assert_eq!(
+        site.schedule(&id).await,
+        Some((until - TERM / 2 - RENEW_MARGIN_SECS, 0))
+    );
+}
+
+/// A read past the acknowledged retention withholds the location, and
+/// stores the hub clock reading it acted on: with the system clock set
+/// back afterwards, the object stays unconfirmed.
+#[sqlx::test(migrations = false)]
+async fn a_clock_set_back_never_restores_an_unconfirmed_location(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let quill = site.creator(account(1), 1).await;
+    let bytes = object(1, 10);
+    site.storage.put(&bytes);
+    let envelope = quill.manifest(&[&bytes]);
+    let id = manifest_id(&envelope);
+    site.register(&quill, &envelope)
+        .await
+        .assert_status(StatusCode::CREATED);
+    site.set_system_time(START + TERM).await;
+    let view = site.read(&id).await;
+    let object = &view.assert_status(StatusCode::OK)["objects"][0];
+    assert_eq!(object["unconfirmed"], true);
+    assert_eq!(site.stored_clock().await, START + TERM);
+
+    site.set_system_time(START + TERM - 100).await;
+    let view = site.read(&id).await;
+    let object = &view.assert_status(StatusCode::OK)["objects"][0];
+    assert_eq!(object["unconfirmed"], true);
+    assert_eq!(object["locations"], serde_json::json!([]));
 }

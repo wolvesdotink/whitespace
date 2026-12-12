@@ -220,9 +220,16 @@ The provider runs in the API process, with its restart recovery before the API l
 
 An invalid value stops the process at startup with a message that names the variable. Messages and logs never show the database URL.
 
-Startup automatically binds an empty database to an empty backend, and existing unbound storage requires validated adoption before recovery. Storage from before the binding (a storage database without an owner row, or a directory without an instance id, that holds anything) does not start on its own. Run `ws-api --adopt-storage` once with the same settings: it checks the directory's files against the database, every attached object has its file and every file is attached, listed for deletion or named by an upload record, and binds them only if they match. A mismatch binds nothing and says how many files are missing or unnamed. Then start `ws-api` as usual.
+Startup automatically binds an empty database to an empty backend, and existing unbound storage requires validated adoption before recovery. Storage from before the binding (a storage database without an owner row, or a directory without an instance id, that holds anything) does not start on its own. Run `ws-api --adopt-storage` once with the same settings. Adoption requires a published file for each attachment and a state reference for each published file. A published file counts only if it is a regular file, not a link or a directory, and its length is the recorded size. A state reference is an attachment, an entry listed for deletion or an upload record. Recovery handles staged files when the provider next starts. A mismatch binds nothing and says how many files are missing or unnamed. Then start `ws-api` as usual. Adopting storage already bound to this provider and directory advances the claim epoch and releases the claim.
 
-An interrupted first start, for example a crash between recording the binding in the database and writing the instance id into the directory, resumes at the next start: the database records the binding intent, and the next start checks the directory again before it finishes the binding. A directory or database that does not match fails the start.
+These are the invariants of the binding between the storage database and the directory:
+
+- A bound directory holds a file `instance` with a random instance id, and the database's owner row names the same id. The provider starts only if both match, so a directory is never used with another database, and a database never with another directory.
+- A new binding first writes and syncs a file `instance.binding` with a fresh id in the directory, then commits that id as the database's binding intent, then makes the `instance` file visible by linking the synced intent file, syncs the directory, and only then marks the owner row bound. Owner row changes commit synchronously, whatever the database's `synchronous_commit` default is.
+- An interrupted binding resumes only in a directory whose `instance.binding` or `instance` file names the recorded id. Any other directory fails the start. So an interrupted first start can never give two directories the same instance id.
+- One process holds the claim on the owner row at a time, and a process that loses it stops new provider state steps.
+
+What the binding cannot guarantee: it relies on the database's and the filesystem's own durability, so `fsync` must stay on. A copy of both the database and the directory is a second provider with the same id, which the binding cannot tell apart from the first. Restoring only one of the two from a backup fails the start.
 
 A lost claim stops new provider state steps, and the API shuts down so a replacement can acquire the backend root. The process stops accepting connections, lets the ones in progress finish within `WS_API_SHUTDOWN_TIMEOUT_SECS`, and exits with a failure, so a supervisor restarts it.
 
@@ -305,7 +312,14 @@ The hub checks a post in the order of section 12.1, with its own receipt time an
 
 ## Storage provider
 
-The crate `crates/ws-storage` is the provider side of the storage protocol in `docs/protocol/storage.md`. It takes uploads under grants the hub signed, keeps each object as long as its leases and the upload hold say, serves the bytes by content id, and deletes them afterwards. It keeps its state in the Postgres schema `storage` and the bytes in a directory. It has no HTTP yet: the hosted hub and the self-hostable `ws-node` will wrap it, following the HTTP binding in [docs/protocol/storage-http.md](docs/protocol/storage-http.md).
+The crate `crates/ws-storage` is the provider side of the storage protocol in `docs/protocol/storage.md`. It takes uploads under grants the hub signed, keeps each object as long as its leases and the upload hold say, serves the bytes by content id, and deletes them afterwards. It keeps its state in the Postgres schema `storage` and the bytes in a directory. The hosted provider is served by `ws-storage-http` in `ws-api`. The self-hostable `ws-node` binary is future work.
+
+Per-account holds and admission keep these invariants:
+
+- An account pays for an object while its own upload hold or one of its leases keeps it, once per object, however many holds of the account keep it. A pending upload counts its expected size unless a live hold of the account with a size already covers the same object.
+- An account's usage is the sum of its live holds with a size plus its pending uploads not covered that way. Every step that adds to it (reserving a grant, admitting a lease, activating a hold) runs under the account's lock and computes the net increment from the same snapshot it checks against the byte limit. No step takes the account above its limit.
+- A lease that names an absent object records a hold without a size, which charges nothing. When the bytes attach, the hold activates only if the account's byte limit admits the size at that moment; a hold that does not fit does not activate and is removed, and keeps nothing for that account. The object itself keeps the retention that lease gave it, charged to no account if no other hold covers it.
+- An upload over the byte limit is refused with `rate_limited` at the grant's reservation. A lease over it is refused per lease with `storage_full` inside a 200 batch answer. The provider never uses an absent acknowledgement to enforce a limit.
 
 One directory belongs to one provider process, and opening a directory that another process holds fails. A provider runs restart recovery once at start and refuses uploads, leases and downloads until it succeeded. The crate docs (`cargo doc -p ws-storage --open`) list the operations, the locks and the invariants the code keeps when a request is dropped half way.
 

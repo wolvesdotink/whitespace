@@ -5,11 +5,11 @@
 //! `docs/protocol/storage.md`), uploads the bytes to the hosted provider
 //! with it, signs a media manifest (section 8) that lists the objects, and
 //! registers the manifest with the hub. The hub runs the publish gate of
-//! section 8: it fetches and verifies every object, sends the provider a
-//! short gate lease and then the lease that keeps them, and accepts the
-//! manifest only once the provider's acknowledgements report every object
-//! present. It records the
-//! receipt time from the hub clock and keeps the exact envelope.
+//! section 8: it fetches and verifies every object, sends the provider the
+//! lease that keeps them on the condition that every object is present,
+//! and accepts the manifest only once the provider's acknowledgement
+//! reports every object present. It records the receipt time from the hub
+//! clock and keeps the exact envelope.
 //!
 //! The module reads key standings and the hub clock through
 //! [`ws_core::KeyDirectory`], which the identity module implements, and
@@ -25,14 +25,15 @@
 //! | `POST /media/grants` | yes | Signs an upload grant for the caller |
 //! | `PUT /media/manifests/{manifest_id}` | yes | Registers a manifest of the caller |
 //! | `GET /media/manifests/{manifest_id}` | yes | Reads a manifest of the caller, its receipt and its objects |
+//! | `DELETE /media/manifests/{manifest_id}` | yes | Deletes a manifest of the caller |
 //!
 //! The hub authorizes `GET /media/manifests/{manifest_id}` only for the
-//! creating account. The request signature does not provide transport
-//! confidentiality. An observer of the creator's own traffic can learn
-//! envelope and content ids before the gate passes, and the provider
-//! serves bytes to anyone who presents a content id: the gate governs what
-//! the hub shows, not what an on-path observer of the creator can learn.
-//! | `DELETE /media/manifests/{manifest_id}` | yes | Deletes a manifest of the caller |
+//! creating account. An observer who can read the application messages
+//! can learn content ids from grant requests and uploads and the signed
+//! manifest envelope from registration. A provider serves any available
+//! object to a requester who knows its content id. The gate controls what
+//! the hub serves. Confidentiality of unpublished media is outside this
+//! version's application-layer guarantees.
 //!
 //! # Hosted storage off
 //!
@@ -50,7 +51,12 @@
 //! how leases keep and then release objects. In short: a story's lease
 //! ends at its expiry time and is never renewed; a manifest without an
 //! expiry time gets a lease of the configured term that [`renew_leases`]
-//! renews while the manifest is live. Deleting a manifest stops its renewals. The provider stops serving its objects after all leases and upload holds end, including clock skew, and removes the bytes through cleanup.
+//! renews while the manifest is live. Renewal transactions for a manifest
+//! run one at a time. If a transaction ends before recording its outcome,
+//! a later failure update applies only if the attempt counter still
+//! matches. Deleting a manifest stops its renewals. The provider stops
+//! serving its objects after all leases and upload holds end, including
+//! clock skew, and removes the bytes through cleanup.
 //!
 //! # Not done yet
 //!
@@ -60,10 +66,13 @@
 //! - Providers other than the hosted one. An entry that lists another
 //!   provider is refused with `unsupported_location`.
 //! - Delisting, derivations and usage metering.
-//! - Application-layer confidentiality for unpublished media. Before the
-//!   gate passes, an observer of the creator's traffic can learn the
-//!   envelope and the content ids, and fetch the bytes by content id. This
-//!   needs an owner decision.
+//! - Application-layer confidentiality for unpublished media. An observer
+//!   who can read the application messages can learn content ids from
+//!   grant requests and uploads and the signed manifest envelope from
+//!   registration. A provider serves any available object to a requester
+//!   who knows its content id. The gate controls what the hub serves.
+//!   Confidentiality of unpublished media is outside this version's
+//!   application-layer guarantees. This needs an owner decision.
 //!
 //! # Answers
 //!
@@ -112,7 +121,7 @@ use crate::env::Env;
 
 pub use error::{Code, RETRY_AFTER_SECS};
 pub use hosted::{
-    DEFAULT_LEASE_TERM_SECS, DEFAULT_MAX_STORED_BYTES, DEFAULT_MAX_UPLOADS, HostedMedia,
+    Apply, DEFAULT_LEASE_TERM_SECS, DEFAULT_MAX_STORED_BYTES, DEFAULT_MAX_UPLOADS, HostedMedia,
     HostedStorage, LeaseAnswer, Limits, MAX_LEASE_TERM_SECS, MAX_MAX_UPLOADS, MIN_LEASE_TERM_SECS,
     ObjectCheck, ProviderStorage, SettingsError, StorageFailure, StorageFuture,
 };
@@ -123,8 +132,8 @@ pub use routes::{
     ObjectView, ReceiptView,
 };
 pub use store::{
-    GATE_LEASE_SECS, GRANT_UPLOAD_RATE, MAX_OPEN_GRANTS, MIN_GRANT_LIFETIME_SECS, RENEW_BATCH,
-    RENEW_MARGIN_SECS, RENEW_RETRY_MAX_SECS, RENEW_RETRY_MIN_SECS, RenewReport, grant_lifetime,
+    GRANT_UPLOAD_RATE, MAX_OPEN_GRANTS, MIN_GRANT_LIFETIME_SECS, RENEW_BATCH, RENEW_MARGIN_SECS,
+    RENEW_RETRY_MAX_SECS, RENEW_RETRY_MIN_SECS, RenewReport, grant_lifetime,
 };
 
 /// How often the binary should call [`renew_leases`]: every ten minutes.

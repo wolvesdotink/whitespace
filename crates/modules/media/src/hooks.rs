@@ -39,7 +39,7 @@ mod points {
         /// A registration of a new manifest id holds the lock of the id,
         /// has signed its lease and has not delivered it. It holds no
         /// other lock.
-        RegisterGated,
+        RegisterSigned,
         /// A registration of a new manifest id holds the lock of the id
         /// and the shared lock on the manifest's signing key. Every
         /// acknowledgement arrived. It has not read the receipt time.
@@ -50,8 +50,8 @@ mod points {
         /// A deletion holds the lock of its manifest id and has read
         /// nothing yet.
         DeleteLocked,
-        /// A renewal holds the shared lock of a manifest id and has read
-        /// nothing yet.
+        /// A renewal holds the exclusive lock of a manifest id and has
+        /// read nothing yet.
         RenewLocked,
         /// A renewal delivered its lease and has not stored it.
         RenewDelivered,

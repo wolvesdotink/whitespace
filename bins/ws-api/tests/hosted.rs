@@ -20,7 +20,7 @@ use ws_api::config::{HostedConfig, RetiredGrantKey};
 use ws_api::hosted::{self, Hosted};
 use ws_core::CancellationToken;
 use ws_crypto::{SignatureAlgorithm, SigningKey};
-use ws_media::{GrantKey, LeaseAnswer};
+use ws_media::{Apply, GrantKey, LeaseAnswer};
 use ws_protocol::http::{GRANT_HEADER, encode_grant_header};
 use ws_protocol::{
     AccountId, ContentId, GrantId, KeyId, Lease, MediaType, ProviderId, UnixTime, UploadGrant,
@@ -161,7 +161,7 @@ async fn deliver(hosted: &Hosted, lease: Vec<u8>) -> LeaseAnswer {
     hosted
         .media
         .storage()
-        .deliver_lease(lease)
+        .deliver_lease(lease, Apply::Always)
         .await
         .unwrap_or_else(|err| panic!("{err:?}"))
 }
@@ -561,11 +561,10 @@ async fn a_lost_claim_shuts_the_server_down(pool: PgPool) {
     let refused = hosted
         .media
         .storage()
-        .deliver_lease(lease(
-            &signer(&NEW_SEED),
-            vec![ContentId::of(b"x")],
-            ROTATED_AT,
-        ))
+        .deliver_lease(
+            lease(&signer(&NEW_SEED), vec![ContentId::of(b"x")], ROTATED_AT),
+            Apply::Always,
+        )
         .await;
     assert!(refused.is_err(), "{refused:?}");
     assert!(!hosted.holds_claim());

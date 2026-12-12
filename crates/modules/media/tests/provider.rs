@@ -732,3 +732,145 @@ async fn a_lease_over_the_byte_limit_refuses_the_registration(pool: PgPool) {
         .assert_status(StatusCode::CREATED);
     assert_eq!(world.usage(quill.account).await.stored_bytes, 2500);
 }
+
+/// The path of a loss at the exact byte limit: a grant, an upload, a
+/// registration, the loss of the file, and a grant for the replacement.
+/// The account's hold still charges the lost object's size, so the hub's
+/// check adds nothing for the replacement and signs the grant, and the
+/// provider admits the upload against that hold.
+#[sqlx::test(migrations = false)]
+async fn a_replacement_grant_at_the_exact_limit_is_signed(pool: PgPool) {
+    let world = World::with_limits(
+        pool,
+        Limits {
+            max_stored_bytes: 2500,
+            ..WORLD_LIMITS
+        },
+    )
+    .await;
+    let quill = world.site.creator(account(1), 1).await;
+    let bytes = object(1, 2500);
+    let id = world.upload(&quill, &bytes).await;
+    let envelope = quill.manifest(&[&bytes]);
+    let manifest = manifest_id(&envelope);
+    world
+        .site
+        .register(&quill, &envelope)
+        .await
+        .assert_status(StatusCode::CREATED);
+    assert_eq!(world.usage(quill.account).await.stored_bytes, 2500);
+
+    for entry in std::fs::read_dir(world.dir.0.join("objects")).unwrap_or_else(|e| panic!("{e}")) {
+        std::fs::remove_file(entry.unwrap_or_else(|e| panic!("{e}")).path())
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+    let due = START + TERM - TERM / 2 - ws_media::RENEW_MARGIN_SECS;
+    world.set_clock(due).await;
+    assert_eq!(world.site.renew().await.incomplete, 1);
+    assert_eq!(world.site.lost(&manifest).await, vec![id]);
+    assert_eq!(world.usage(quill.account).await.stored_bytes, 2500);
+
+    // A different object of one byte is over the limit.
+    world
+        .site
+        .grant(quill.account, ContentId::of(&object(2, 1)), 1, 1, 1)
+        .await
+        .assert_refused(StatusCode::CONFLICT, "storage_full");
+    // The replacement is not.
+    world.upload(&quill, &bytes).await;
+    assert_eq!(world.usage(quill.account).await.stored_bytes, 2500);
+    world.set_clock(due + ws_media::RENEW_RETRY_MIN_SECS).await;
+    assert_eq!(world.site.renew().await.renewed, 1);
+    assert!(world.site.lost(&manifest).await.is_empty());
+    assert_eq!(bytes_of(&world.provider, id).await, bytes);
+}
+
+/// A registration whose lease names an object the provider lost after the
+/// hub verified it: the provider applies the lease only if every object is
+/// present, so the refused registration charges the account nothing, not
+/// even for the present object.
+#[sqlx::test(migrations = false)]
+async fn a_registration_refused_for_a_missing_object_charges_nothing(pool: PgPool) {
+    let world = World::new(pool).await;
+    let quill = world.site.creator(account(1), 1).await;
+    let wren = world.site.creator(account(2), 2).await;
+    let present = object(1, 2500);
+    let lost = object(2, 1800);
+    world.upload(&wren, &present).await;
+    let files_before = world.stored_files();
+    let lost_id = world.upload(&wren, &lost).await;
+    assert_eq!(world.stored_files(), files_before + 1);
+    // Wren's manifest records both objects as verified.
+    world
+        .site
+        .register(&wren, &wren.manifest(&[&present, &lost]))
+        .await
+        .assert_status(StatusCode::CREATED);
+    let generation: Vec<u8> =
+        sqlx::query_scalar("SELECT generation FROM storage.objects WHERE content_id = $1")
+            .bind(&lost_id.to_bytes()[..])
+            .fetch_one(&world.pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+    let name = ws_storage::GenerationId::from_slice(&generation)
+        .unwrap_or_else(|err| panic!("{err}"))
+        .to_text();
+    std::fs::remove_file(world.dir.0.join("objects").join(name))
+        .unwrap_or_else(|err| panic!("{err}"));
+
+    let envelope = quill.manifest(&[&present, &lost]);
+    world
+        .site
+        .register(&quill, &envelope)
+        .await
+        .assert_refused_objects(StatusCode::CONFLICT, "objects_missing", &[lost_id]);
+    assert_eq!(world.site.rows().await, 1);
+    assert_eq!(world.usage(quill.account).await.stored_bytes, 0);
+}
+
+/// The orphan-hold policy: the provider applied the registration's lease
+/// and the hub failed to record the registration. The hub keeps no record
+/// of the lease and never renews it, and the holds stay chargeable through
+/// the lease's deadline plus the clock skew, then the provider releases
+/// them.
+#[sqlx::test(migrations = false)]
+async fn holds_of_a_lease_the_hub_failed_to_record_end_with_the_lease(pool: PgPool) {
+    let world = World::new(pool).await;
+    let quill = world.site.creator(account(1), 1).await;
+    let wren = world.site.creator(account(2), 2).await;
+    let bytes = object(1, 2500);
+    world.upload(&wren, &bytes).await;
+    // Recording a lease fails, as a database failure after the delivery.
+    sqlx::query(
+        "CREATE FUNCTION media.test_refuse() RETURNS trigger LANGUAGE plpgsql AS
+         $$ BEGIN RAISE EXCEPTION 'refused by the test'; END $$",
+    )
+    .execute(&world.pool)
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
+    sqlx::query(
+        "CREATE TRIGGER test_refuse BEFORE INSERT ON media.leases
+         FOR EACH ROW EXECUTE FUNCTION media.test_refuse()",
+    )
+    .execute(&world.pool)
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
+
+    let envelope = quill.manifest(&[&bytes]);
+    let reply = world.site.register(&quill, &envelope).await;
+    assert!(reply.status.is_server_error(), "{}", reply.status);
+    assert_eq!(world.site.rows().await, 0);
+    assert_eq!(world.usage(quill.account).await.stored_bytes, 2500);
+
+    let end = START + TERM + MAX_CLOCK_SKEW_SECS;
+    world.set_clock(end - 1).await;
+    let report = world.site.renew().await;
+    assert_eq!(
+        (report.renewed, report.incomplete, report.failed),
+        (0, 0, 0)
+    );
+    assert_eq!(world.usage(quill.account).await.stored_bytes, 2500);
+    world.set_clock(end).await;
+    world.sweep().await;
+    assert_eq!(world.usage(quill.account).await.stored_bytes, 0);
+}

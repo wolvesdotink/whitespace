@@ -94,10 +94,9 @@ async fn two_copies_of_one_registration_register_it_once(pool: PgPool) {
     assert_eq!(second.body, first.body);
     assert_eq!(site.rows().await, 1);
     assert_eq!(site.events("media.manifest_registered").await, 1);
-    // The retry ran no gate: only the gate lease and the full lease of the
-    // first copy.
+    // The retry ran no gate: only the lease of the first copy.
     let id = ContentId::of(&envelope);
-    assert_eq!(site.storage.leases_for(id).len(), 2);
+    assert_eq!(site.storage.leases_for(id).len(), 1);
 }
 
 #[sqlx::test(migrations = false)]
@@ -192,8 +191,12 @@ async fn a_registration_that_waits_for_a_revocation_is_refused(pool: PgPool) {
     assert_eq!(site.events("media.manifest_registered").await, 0);
 }
 
+/// A deletion while the first registration of the manifest id holds its
+/// lock: the row is not committed, so the deletion finds nothing and
+/// answers at once, without waiting for the lock. The registration then
+/// commits, and a later deletion deletes it.
 #[sqlx::test(migrations = false)]
-async fn a_deletion_that_waits_for_a_registration_deletes_the_manifest(pool: PgPool) {
+async fn a_deletion_during_a_registration_finds_nothing_without_waiting(pool: PgPool) {
     let (site, gates) = gated_site(pool).await;
     let (quill, envelope, _) = one_manifest(&site).await;
     let id = manifest_id(&envelope);
@@ -201,15 +204,16 @@ async fn a_deletion_that_waits_for_a_registration_deletes_the_manifest(pool: PgP
     let gate = gates.arm(Point::RegisterRecorded);
     let register = spawn_register(&site, &quill, &envelope);
     gate.reached().await;
-    let delete = spawn_delete(&site, &quill, &id);
-    site.wait_for_lock_waiters(1).await;
+    tokio::time::timeout(WAIT_LIMIT, site.delete(quill.account, &id))
+        .await
+        .unwrap_or_else(|_| panic!("the deletion waited for the registration"))
+        .assert_refused(StatusCode::NOT_FOUND, "manifest_not_found");
     gate.release();
 
     join(register).await.assert_status(StatusCode::CREATED);
-    join(delete).await.assert_status(StatusCode::NO_CONTENT);
-    site.read(&id)
+    site.delete(quill.account, &id)
         .await
-        .assert_refused(StatusCode::NOT_FOUND, "manifest_not_found");
+        .assert_status(StatusCode::NO_CONTENT);
     site.register(&quill, &envelope)
         .await
         .assert_refused(StatusCode::CONFLICT, "manifest_deleted");
@@ -241,24 +245,30 @@ async fn a_retry_that_waits_for_a_deletion_of_its_manifest_is_refused(pool: PgPo
     assert_eq!(site.rows().await, 1);
 }
 
+/// The owner's deletion holds the manifest id's lock. A deletion of the
+/// same id by another account answers `manifest_not_found` at once: its
+/// ownership check comes before the lock, so its timing does not depend
+/// on what the owner is doing.
 #[sqlx::test(migrations = false)]
-async fn a_deletion_before_the_first_registration_finds_nothing(pool: PgPool) {
+async fn a_deletion_by_another_account_never_waits_for_the_lock(pool: PgPool) {
     let (site, gates) = gated_site(pool).await;
     let (quill, envelope, _) = one_manifest(&site).await;
     let id = manifest_id(&envelope);
+    site.register(&quill, &envelope)
+        .await
+        .assert_status(StatusCode::CREATED);
+    let wren = site.creator(account(2), 2).await;
 
     let gate = gates.arm(Point::DeleteLocked);
     let delete = spawn_delete(&site, &quill, &id);
     gate.reached().await;
-    let register = spawn_register(&site, &quill, &envelope);
-    site.wait_for_lock_waiters(1).await;
+    tokio::time::timeout(WAIT_LIMIT, site.delete(wren.account, &id))
+        .await
+        .unwrap_or_else(|_| panic!("the foreign deletion waited for the lock"))
+        .assert_refused(StatusCode::NOT_FOUND, "manifest_not_found");
     gate.release();
 
-    join(delete)
-        .await
-        .assert_refused(StatusCode::NOT_FOUND, "manifest_not_found");
-    join(register).await.assert_status(StatusCode::CREATED);
-    site.read(&id).await.assert_status(StatusCode::OK);
+    join(delete).await.assert_status(StatusCode::NO_CONTENT);
 }
 
 /// The provider deletes an object after the hub fetched and verified it
@@ -269,7 +279,7 @@ async fn an_object_lost_after_its_check_fails_the_lease_step(pool: PgPool) {
     let (site, gates) = gated_site(pool).await;
     let (quill, envelope, object_id) = one_manifest(&site).await;
 
-    let gate = gates.arm(Point::RegisterGated);
+    let gate = gates.arm(Point::RegisterSigned);
     let register = spawn_register(&site, &quill, &envelope);
     gate.reached().await;
     site.storage.lose(object_id);
@@ -281,9 +291,9 @@ async fn an_object_lost_after_its_check_fails_the_lease_step(pool: PgPool) {
         &[object_id],
     );
     assert_eq!(site.rows().await, 0);
-    // The object was fetched once, and the lease was delivered.
+    // The object was fetched once, and the provider applied no lease.
     assert_eq!(site.storage.state().fetches, 1);
-    assert_eq!(site.storage.leases_for(ContentId::of(&envelope)).len(), 1);
+    assert!(site.storage.leases_for(ContentId::of(&envelope)).is_empty());
     // Uploaded again, the same manifest passes, and the hub does not fetch
     // the object again: its content id and size were verified before.
     site.storage.put(&object(1, 3000));
@@ -316,14 +326,14 @@ async fn a_deletion_that_waits_for_a_renewal_ends_the_renewals(pool: PgPool) {
     assert_eq!(join(renew).await.renewed, 1);
     join(delete).await.assert_status(StatusCode::NO_CONTENT);
     let manifest = ContentId::of(&envelope);
-    assert_eq!(site.storage.leases_for(manifest).len(), 3);
+    assert_eq!(site.storage.leases_for(manifest).len(), 2);
     assert_eq!(
         site.storage.retain_until(object_id),
         Some(START + TERM / 2 + TERM)
     );
     site.set_clock(START + TERM).await;
     assert_eq!(site.renew_all_due().await, store::RenewReport::default());
-    assert_eq!(site.storage.leases_for(manifest).len(), 3);
+    assert_eq!(site.storage.leases_for(manifest).len(), 2);
 }
 
 /// A deletion holds the manifest id's lock. A renewal that picked the
@@ -348,7 +358,7 @@ async fn a_renewal_that_waits_for_a_deletion_signs_no_lease(pool: PgPool) {
 
     join(delete).await.assert_status(StatusCode::NO_CONTENT);
     assert_eq!(join(renew).await, store::RenewReport::default());
-    assert_eq!(site.storage.leases_for(ContentId::of(&envelope)).len(), 2);
+    assert_eq!(site.storage.leases_for(ContentId::of(&envelope)).len(), 1);
 }
 
 fn site_env(gates: &std::sync::Arc<super::Gates>) -> Env {
@@ -371,7 +381,7 @@ async fn the_receipt_time_is_read_after_the_acknowledgement(pool: PgPool) {
     let (quill, envelope, _) = one_manifest(&site).await;
     let id = manifest_id(&envelope);
 
-    let gate = gates.arm(Point::RegisterGated);
+    let gate = gates.arm(Point::RegisterSigned);
     let register = spawn_register(&site, &quill, &envelope);
     gate.reached().await;
     site.set_clock(START + 10).await;
@@ -382,14 +392,10 @@ async fn the_receipt_time_is_read_after_the_acknowledgement(pool: PgPool) {
         reply.assert_status(StatusCode::CREATED)["received_at"],
         START + 10
     );
-    // Both leases carry the earlier reading they were signed at: the gate
-    // lease and then the full lease.
+    // The lease carries the earlier reading it was signed at.
     assert_eq!(
         site.storage.leases_for(ContentId::of(&envelope)),
-        vec![
-            (START, START + store::GATE_LEASE_SECS),
-            (START, START + TERM)
-        ]
+        vec![(START, START + TERM)]
     );
     assert_eq!(site.lease(&id).await, Some((START, START + TERM, true)));
 }
@@ -405,7 +411,7 @@ async fn the_age_of_a_story_is_checked_at_the_receipt_time(pool: PgPool) {
     let object_id = site.storage.put(&bytes);
     let envelope = quill.manifest_with(&[Item::of(&bytes)], START, Some(START + 3600));
 
-    let gate = gates.arm(Point::RegisterGated);
+    let gate = gates.arm(Point::RegisterSigned);
     let register = spawn_register(&site, &quill, &envelope);
     gate.reached().await;
     site.set_clock(START + 300).await;
@@ -444,7 +450,7 @@ async fn a_second_renewal_pass_waits_and_finds_the_lease_renewed(pool: PgPool) {
 
     assert_eq!(join(first).await.renewed, 1);
     assert_eq!(join(second).await, store::RenewReport::default());
-    assert_eq!(site.storage.leases_for(ContentId::of(&envelope)).len(), 3);
+    assert_eq!(site.storage.leases_for(ContentId::of(&envelope)).len(), 2);
     assert_eq!(
         site.schedule(&id).await,
         Some((due + TERM - TERM / 2 - store::RENEW_MARGIN_SECS, 0))

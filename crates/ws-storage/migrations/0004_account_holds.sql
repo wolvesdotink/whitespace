@@ -15,8 +15,10 @@ CREATE TABLE account_holds (
     retain_until bigint NOT NULL,
     -- The bytes the hold charges, or NULL for a lease hold on an object
     -- whose size the provider did not know when it admitted the hold. A
-    -- NULL hold charges nothing; the account's next lease that names the
-    -- object, once it is present, is admitted as a new hold.
+    -- NULL size charges nothing until an upload attaches the object. Then
+    -- the hold gets the size if the account's byte limit admits it, and is
+    -- removed if not; the account's next lease that names the object is
+    -- then admitted as a new hold.
     size bigint CHECK (size > 0),
     PRIMARY KEY (content_id, account)
 );
@@ -29,4 +31,5 @@ CREATE INDEX account_holds_retain_until ON account_holds (retain_until);
 ALTER TABLE grant_records
     ADD COLUMN upload_content_id bytea CHECK (length(upload_content_id) = 33);
 
--- Legacy retain-until values lack account provenance. These objects remain unattributed until a new per-account hold is recorded.
+-- Legacy retain-until values lack account provenance. These objects
+-- remain unattributed until a new per-account hold is recorded.

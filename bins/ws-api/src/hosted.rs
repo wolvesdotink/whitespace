@@ -133,11 +133,12 @@ pub enum HostedError {
 /// The claim binds the state to the provider id and to the backend
 /// directory's instance id. Startup fails if another process holds the
 /// state, or if the state and the directory were not kept together.
-/// Startup automatically binds an empty database to an empty backend, and existing unbound storage requires validated adoption before recovery.
+/// Startup automatically binds an empty database to an empty backend, and
+/// existing unbound storage requires validated adoption before recovery.
 /// [`adopt`] is that adoption, which `ws-api --adopt-storage` runs. A
-/// binding that an earlier start began and did not finish resumes here:
-/// the owner row records the binding intent, and the start checks it
-/// against the directory before it finishes the binding.
+/// binding that an earlier start began and did not finish resumes here,
+/// and only in the directory whose binding intent file names the id the
+/// owner row records.
 ///
 /// # Errors
 ///
@@ -253,12 +254,15 @@ pub async fn start_with_clock<C: SystemClock>(
 /// that an older version wrote before the state recorded its owner. It
 /// migrates the provider's schema, opens the directory, checks the
 /// directory's generation files against the state's attachments, and binds
-/// them only if they match: every attached generation has its file, and
-/// every published file is attached, listed for deletion or named by an
-/// upload record. Then it releases the claim, so the next start recovers
-/// the adopted storage as usual. Storage that is already bound to this
-/// provider and directory is left as it is. `ws-api --adopt-storage` runs
-/// it.
+/// them only if they match. Adoption requires a published file for each
+/// attachment and a state reference for each published file: a regular
+/// file, not a link or a directory, whose length is the recorded size, and
+/// an attachment, an entry listed for deletion or an upload record.
+/// Recovery handles staged files when the provider next starts. Then it
+/// releases the claim, so the next start recovers the adopted storage as
+/// usual. Adopting storage already bound to this provider and directory
+/// advances the claim epoch and releases the claim. `ws-api
+/// --adopt-storage` runs it.
 ///
 /// # Errors
 ///

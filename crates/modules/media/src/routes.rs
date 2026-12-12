@@ -143,17 +143,16 @@ pub struct ObjectView {
     /// content id and size, wherever they come from. Empty for an object
     /// that is lost or unconfirmed.
     pub locations: Vec<LocationView>,
-    /// Whether the hosted provider reported the object absent at the
-    /// latest renewal: a confirmed loss. A lost object has no location.
-    /// After the creator uploads a missing object under a new grant,
-    /// renewal restores its location once the provider confirms that the
-    /// replacement bytes are available.
+    /// `lost` means the latest recorded acknowledgement reported the
+    /// object absent. A lost object has no location. A newer
+    /// acknowledgement can restore the location if it reports the object
+    /// present and its retention is still current.
     pub lost: bool,
-    /// Whether the retention the hosted provider last acknowledged has
-    /// passed by the hub clock without a newer acknowledgement, such as
-    /// after renewals kept failing. The provider may have removed the
-    /// object, so it has no location, but no provider reported it absent.
-    /// A renewal that the provider acknowledges clears this.
+    /// `unconfirmed` means the latest recorded acknowledgement reported
+    /// the object present and its acknowledged retention has since passed.
+    /// An unconfirmed object has no location. A newer acknowledgement can
+    /// restore the location if it reports the object present and its
+    /// retention is still current.
     pub unconfirmed: bool,
 }
 
@@ -247,9 +246,11 @@ fn receipt_view(manifest_id: &ContentId, receipt: &Receipt) -> ReceiptView {
 /// from the hub clock's reading for the time an upload of the size takes
 /// at 1 Mbit/s plus a minute, at least 15 minutes and at most an hour.
 ///
-/// The limits are checked against the usage the provider reports now. The
-/// provider checks them again when the upload starts and refuses one that
-/// would pass a limit.
+/// The limits are checked against the usage the provider reports now. An
+/// object whose bytes a live hold of the account already charges, such as
+/// one uploaded again after the provider lost it, adds no bytes. The
+/// provider checks the limits again when the upload starts and refuses one
+/// that would pass a limit.
 #[utoipa::path(
     post,
     path = "/grants",
@@ -347,17 +348,25 @@ async fn post_grant(
 /// 2. The manifest id in the path against the content id of the envelope:
 ///    `manifest_id_mismatch`.
 /// 3. The envelope layout.
-/// 4. For a known manifest id, the hub verifies the signature and account against the recorded acceptance and returns the original receipt or `manifest_deleted`.
-/// 5. For a new manifest id, it verifies the signature, account and time bounds before continuing.
+/// 4. For a known manifest id, the hub verifies the signature and account
+///    against the recorded acceptance and returns the original receipt or
+///    `manifest_deleted`.
+/// 5. For a new manifest id, it verifies the signature, account and time
+///    bounds before continuing.
 /// 6. Every entry lists no location or only the hosted provider:
 ///    `unsupported_location`.
-/// 7. The publish gate: the hub fetches each object from the hosted
-///    provider and verifies it (`objects_missing`, `size_mismatch`,
-///    `hash_mismatch`), then sends the provider a short gate lease and the
-///    full lease for all of them and checks each acknowledgement
-///    (`objects_missing`, or `storage_full` when the provider refuses a
-///    lease for the account's byte limit). The objects at fault are listed
-///    in `objects`.
+/// 7. The publish gate. For a new registration, the hub verifies objects
+///    it has no recorded verification for (`objects_missing`,
+///    `size_mismatch`, `hash_mismatch`). It then sends one lease for the
+///    intended retention, which the in-process provider applies only if
+///    every listed object is present; if one is absent, the provider
+///    changes no hold (`objects_missing`). `storage_full` means the
+///    provider refused the lease for the account's byte limit and changed
+///    nothing. If the provider applies a lease and the hub later refuses
+///    or fails to record the registration, the resulting holds can remain
+///    chargeable through the applied lease's deadline plus provider clock
+///    skew. Missing-object, size-mismatch, and hash-mismatch responses
+///    list the affected content ids in `objects`.
 /// 8. The hub reads its clock for the receipt time and checks step 5 again
 ///    at it.
 ///
@@ -493,22 +502,23 @@ async fn put_manifest(
 ///
 /// The exact manifest envelope, when the hub received it, and where its
 /// objects are. The request is signed by a device key of the manifest's
-/// account. The hub authorizes this endpoint only for the creating account. The request signature does not provide transport confidentiality.
-/// A manifest of another account, a manifest id the hub never accepted,
-/// and one it no longer serves get the same 404. The hub serves a manifest while it is not
-/// deleted, the signing key's revocation, if any, is recorded after the
+/// account. The hub authorizes this endpoint only for the creating
+/// account. A manifest of another account, a manifest id the hub never
+/// accepted, and one it no longer serves get the same 404. The hub serves
+/// a manifest while it is not deleted, the signing key's revocation, if any, is recorded after the
 /// receipt time, and, for a story, the hub clock is before its expiry time.
 ///
 /// The JSON receipt is for creator workflow. A viewer must obtain a
 /// hub-signed or directory-signed receipt before checking the signer's
 /// standing.
 ///
-/// An object that the hosted provider reported absent at a renewal has
-/// `lost` set and no location. After the creator uploads a missing object
-/// under a new grant, renewal restores its location once the provider
-/// confirms that the replacement bytes are available. An object whose
-/// acknowledged retention has passed without a newer acknowledgement has
-/// `unconfirmed` set and no location.
+/// `lost` means the latest recorded acknowledgement reported the object
+/// absent. `unconfirmed` means the latest recorded acknowledgement
+/// reported it present and its acknowledged retention has since passed. A
+/// newer acknowledgement can restore the location if it reports the
+/// object present and its retention is still current. Either way the
+/// object has no location. An object reported absent has `lost` set, even
+/// after its acknowledged retention passes.
 #[utoipa::path(
     get,
     path = "/manifests/{manifest_id}",
@@ -588,7 +598,9 @@ async fn get_manifest(
             unconfirmed: object.unconfirmed,
             // Every object is at the hosted provider, the one the lease
             // named. A lost or unconfirmed object has no location until a
-            // renewal is acknowledged with it present.
+            // renewal is acknowledged with it present. An object reported
+            // absent has `lost` set, even after its acknowledged retention
+            // passes.
             locations: (object.available() && hosted.provider_id() == object.provider_id)
                 .then(|| LocationView {
                     provider_id: text::hex(object.provider_id.as_bytes()),

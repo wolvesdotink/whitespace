@@ -46,8 +46,8 @@ use ws_core::{
 };
 use ws_crypto::{SignatureAlgorithm, SigningKey, VerifyingKey};
 use ws_media::{
-    GrantKey, HostedMedia, HostedStorage, LeaseAnswer, Limits, Media, MediaRecords, ObjectCheck,
-    StorageFailure, StorageFuture,
+    Apply, GrantKey, HostedMedia, HostedStorage, LeaseAnswer, Limits, Media, MediaRecords,
+    ObjectCheck, StorageFailure, StorageFuture,
 };
 use ws_protocol::{
     AccountId, ContentId, KeyId, LeaseAcknowledgement, Manifest, MediaType, ObjectEntry,
@@ -357,12 +357,16 @@ pub struct FakeState {
     pub failing: Vec<ContentId>,
     /// A refusal code it answers every valid lease with, changing nothing.
     pub refusing: Option<&'static str>,
+    /// The size each account's live hold charges, by account and object.
+    pub charged: HashMap<(AccountId, ContentId), u64>,
 }
 
 /// The stand-in hosted provider. It verifies each lease with the hub grant
 /// key at its own clock, which [`Site::set_clock`] moves with the hub
 /// clock, raises the retain until of each object, and answers with an
-/// acknowledgement that reports an object present if it holds it.
+/// acknowledgement that reports an object present if it holds it. A lease
+/// delivered with [`Apply::IfAllPresent`] changes nothing unless it holds
+/// every listed object.
 pub struct FakeStorage {
     grant_key: VerifyingKey,
     clock: AtomicU64,
@@ -434,6 +438,16 @@ impl HostedStorage for FakeStorage {
         })
     }
 
+    fn charged_size(&self, account: AccountId, id: ContentId) -> StorageFuture<'_, Option<u64>> {
+        Box::pin(async move {
+            let state = self.state();
+            if state.unavailable {
+                return Err(StorageFailure::Unavailable);
+            }
+            Ok(state.charged.get(&(account, id)).copied())
+        })
+    }
+
     fn check_object(&self, id: ContentId, size: u64) -> StorageFuture<'_, ObjectCheck> {
         Box::pin(async move {
             let mut state = self.state();
@@ -452,7 +466,7 @@ impl HostedStorage for FakeStorage {
         })
     }
 
-    fn deliver_lease(&self, envelope: Vec<u8>) -> StorageFuture<'_, LeaseAnswer> {
+    fn deliver_lease(&self, envelope: Vec<u8>, apply: Apply) -> StorageFuture<'_, LeaseAnswer> {
         Box::pin(async move {
             let now = t(self.clock.load(Ordering::SeqCst));
             let verified = match SignedLease::from_bytes(&envelope)
@@ -473,6 +487,15 @@ impl HostedStorage for FakeStorage {
                 return Ok(LeaseAnswer::Refused(code));
             }
             let until = lease.retain_until().map_or(u64::MAX, UnixTime::as_secs);
+            let absent: Vec<ContentId> = lease
+                .objects()
+                .iter()
+                .filter(|id| !state.objects.contains_key(id))
+                .copied()
+                .collect();
+            if apply == Apply::IfAllPresent && !absent.is_empty() {
+                return Ok(LeaseAnswer::NotApplied(absent));
+            }
             let mut states = Vec::new();
             for id in lease.objects() {
                 let retain = state.retain.entry(*id).or_insert(0);
