@@ -457,6 +457,21 @@ describe("TabBar compact form", () => {
     expect(isCompact()).toBe(false);
   });
 
+  it("honours a request made before the first report once the settings allow it", async () => {
+    let answer: (value: boolean) => void = () => {};
+    jest.spyOn(AccessibilityInfo, "isReduceMotionEnabled").mockImplementation(
+      () =>
+        new Promise<boolean>((resolve) => {
+          answer = resolve;
+        }),
+    );
+    const { onExpand } = await show(true);
+    expect(isCompact()).toBe(false);
+    await act(async () => answer(false));
+    expect(isCompact()).toBe(true);
+    expect(onExpand).not.toHaveBeenCalled();
+  });
+
   it("takes the full form at once, without motion, when Reduce Motion turns on", async () => {
     const change = liveSettings();
     const { onExpand } = await show(false);
