@@ -167,6 +167,121 @@ fn generate_never_overwrites_a_file() {
     assert!(!public.exists());
 }
 
+/// The names in `dir`, so a test sees every file a command left behind.
+fn entries(dir: &TempDir) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(&dir.0)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn generate_leaves_nothing_when_an_output_cannot_be_created() {
+    let dir = TempDir::new();
+    let secret = dir.join("root.secret");
+    // One name for both outputs.
+    let err = refused(&["generate", s(&secret), s(&secret)], 1);
+    assert!(err.contains("Name two different files"), "{err}");
+    assert!(entries(&dir).is_empty(), "{:?}", entries(&dir));
+    // The same file under two spellings: the second link fails, and the
+    // first output is removed again.
+    std::fs::create_dir(dir.join("sub")).unwrap();
+    let spelled = dir.join("sub").join("..").join("root.secret");
+    let err = refused(&["generate", s(&secret), s(&spelled)], 1);
+    assert!(err.contains("exists already"), "{err}");
+    assert_eq!(entries(&dir), ["sub"]);
+    std::fs::remove_dir(dir.join("sub")).unwrap();
+    // A public output in a directory that does not exist.
+    let public = dir.join("missing").join("root.public");
+    refused(&["generate", s(&secret), s(&public)], 1);
+    assert!(entries(&dir).is_empty(), "{:?}", entries(&dir));
+    // A public output that is a directory.
+    let taken = dir.join("taken");
+    std::fs::create_dir(&taken).unwrap();
+    refused(&["generate", s(&secret), s(&taken)], 1);
+    assert_eq!(entries(&dir), ["taken"]);
+}
+
+#[test]
+fn inputs_are_bounded_and_regular() {
+    let k = keys();
+    // A seed file far larger than a seed.
+    let big = k.dir.join("big.seed");
+    std::fs::write(&big, "2a".repeat(1 << 20)).unwrap();
+    let out = k.dir.join("out.public");
+    let err = refused(&["public-key", s(&big), s(&out)], 1);
+    assert!(err.contains("is not a seed"), "{err}");
+    // A public key file with one byte too many.
+    let mut long = std::fs::read(&k.working_public).unwrap();
+    long.push(0);
+    let long_public = k.dir.join("long.public");
+    std::fs::write(&long_public, &long).unwrap();
+    let cert = k.dir.join("long.cert");
+    let err = refused(
+        &[
+            "certify",
+            s(&k.root_secret),
+            s(&long_public),
+            s(&cert),
+            "--role",
+            "media",
+            "--valid-until",
+            "2000000000",
+            "--issued-at",
+            "1999999000",
+        ],
+        1,
+    );
+    assert!(err.contains("is not an encoded ML-DSA-65"), "{err}");
+    // A certificate larger than the envelope limit.
+    let huge = k.dir.join("huge.cert");
+    std::fs::write(&huge, vec![0u8; 600_000]).unwrap();
+    let err = refused(&["show", s(&huge), s(&k.root_public)], 1);
+    assert!(err.contains("is larger than"), "{err}");
+    // A directory is not a seed file.
+    let err = refused(&["public-key", s(&k.dir.0), s(&out)], 1);
+    assert!(err.contains("is not a regular file"), "{err}");
+    #[cfg(unix)]
+    {
+        let fifo = k.dir.join("seed.fifo");
+        let made = Command::new("mkfifo").arg(&fifo).status().unwrap();
+        assert!(made.success());
+        let err = refused(&["public-key", s(&fifo), s(&out)], 1);
+        assert!(err.contains("is not a regular file"), "{err}");
+    }
+    assert!(!out.exists());
+}
+
+#[test]
+fn certify_refuses_a_working_key_made_from_the_root_seed() {
+    let k = keys();
+    // The operator copied the root secret into a working seed setting.
+    let copied = k.dir.join("copied.public");
+    ok(&["public-key", s(&k.root_secret), s(&copied)]);
+    let out = k.dir.join("copied.cert");
+    let err = refused(
+        &[
+            "certify",
+            s(&k.root_secret),
+            s(&copied),
+            s(&out),
+            "--role",
+            "directory",
+            "--valid-until",
+            "2000000000",
+            "--issued-at",
+            "1999999000",
+        ],
+        1,
+    );
+    assert!(err.contains("seed of its own"), "{err}");
+    assert!(!out.exists());
+    let secret = std::fs::read_to_string(&k.root_secret).unwrap();
+    assert!(!err.contains(secret.trim_end()));
+}
+
 #[test]
 fn public_key_derives_the_working_key() {
     let dir = TempDir::new();
@@ -397,12 +512,30 @@ fn certify_refuses_the_wrong_key() {
     ]);
     assert_eq!(out.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&out.stderr).contains("ML-DSA-65"));
-    // A working key seed in place of the root secret signs nothing:
-    // the seed reads, but the result does not verify under the root key.
+    // The working key's own seed in place of the root secret: refused,
+    // since the key would then come from the seed that signs.
     let seed = k.dir.join("working.seed");
     let out = run(&[
         "certify",
         s(&seed),
+        s(&k.working_public),
+        s(&k.dir.join("d")),
+        "--role",
+        "grant",
+        "--valid-until",
+        "2000",
+        "--issued-at",
+        "1000",
+    ]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("seed of its own"));
+    // Another seed in place of the root secret signs nothing: the seed
+    // reads, but the result does not verify under the root key.
+    let other = k.dir.join("other.seed");
+    write_seed(&other, 0x08);
+    let out = run(&[
+        "certify",
+        s(&other),
         s(&k.working_public),
         s(&k.dir.join("d")),
         "--role",
