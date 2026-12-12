@@ -928,8 +928,11 @@ fn any_changed_block_field_fails() {
         now(),
     );
     assert_eq!(as_other.map(|_| ()), Err(Error::BadSignature));
-    // A changed signature byte.
-    let t = tampered_header(&header, 200, &[0x55]);
+    // A changed signature byte. The signature is randomized, so the test
+    // flips bits of the byte it finds. A fixed value could equal that byte
+    // and leave the block unchanged.
+    let found = RequestSignature::from_header(&header).unwrap().as_bytes()[200];
+    let t = tampered_header(&header, 200, &[found ^ 0x55]);
     assert_eq!(
         verify_request(&t, &request, &device).map(|_| ()),
         Err(Error::BadSignature)
