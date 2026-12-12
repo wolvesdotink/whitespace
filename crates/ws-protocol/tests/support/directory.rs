@@ -23,10 +23,12 @@ pub const CERTIFIED_AT: u64 = NOW - 10 * DAY;
 pub const R: u64 = NOW - 3000;
 /// The answered at of the answers that do not change it.
 pub const ANSWERED: u64 = NOW - 60;
+/// When the hub root key certified the newest directory key.
+pub const NEW_ISSUED: u64 = NOW - 1000;
 
 /// Every key the directory tests and vectors use. Separate from the other
 /// key lists, so the other vector files stay as they are.
-pub const DIRECTORY_KEYS: [TestKey; 15] = [
+pub const DIRECTORY_KEYS: [TestKey; 16] = [
     k("hub-root", SignatureAlgorithm::MlDsa87, 0x71),
     k("other-hub-root", SignatureAlgorithm::MlDsa87, 0x72),
     k("hub-directory", SignatureAlgorithm::MlDsa65, 0x73),
@@ -37,6 +39,7 @@ pub const DIRECTORY_KEYS: [TestKey; 15] = [
     k("hub-media-revoked", SignatureAlgorithm::MlDsa65, 0x78),
     k("hub-grant-retired", SignatureAlgorithm::MlDsa65, 0x79),
     k("unknown", SignatureAlgorithm::MlDsa65, 0x7a),
+    k("hub-directory-new", SignatureAlgorithm::MlDsa65, 0x7b),
     k("root", SignatureAlgorithm::MlDsa87, 0x81),
     k("other-root", SignatureAlgorithm::MlDsa87, 0x82),
     k("device", SignatureAlgorithm::MlDsa65, 0x91),

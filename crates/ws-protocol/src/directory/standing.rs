@@ -357,12 +357,15 @@ impl Signed<KeyStanding> {
     /// 6. [`Error::WrongSigner`] if `pins` holds no root key for the
     ///    account.
     /// 7. The errors of [`SignedDeviceCertificate::verify`] with that root
-    ///    key and the account.
+    ///    key and the account, then [`Error::NotYetValid`] if the
+    ///    certificate's issued at lies more than the clock skew after the
+    ///    answer's certified at.
     /// 8. For a device revocation, the errors of
     ///    [`SignedDeviceRevocation::verify`] with that root key, then
     ///    [`Error::RevocationMismatch`] if it names another device key;
     ///    for a sign-out, the errors of [`SignedSignOut::verify`] with the
-    ///    certified device key.
+    ///    certified device key. Then [`Error::NotYetValid`] if the
+    ///    revocation's signed at lies more than the clock skew after R.
     pub fn verify(
         &self,
         keyring: &HubKeyring,
@@ -377,20 +380,22 @@ impl Signed<KeyStanding> {
         let account = standing.account;
         let root = pins.root_key(&account).ok_or(Error::WrongSigner)?;
         let certificate = standing.certificate.verify(root, &account, now)?;
+        check_not_future(certificate.contents().issued_at(), standing.certified_at)?;
         let revocation = match &standing.revocation {
             None => None,
-            Some((_, Revocation::Device(r))) => {
+            Some((revoked_at, Revocation::Device(r))) => {
                 let verified = r.verify(root, &account, now)?;
                 if verified.contents().device_key() != certificate.contents().device_key_id() {
                     return Err(Error::RevocationMismatch);
                 }
+                check_not_future(verified.contents().signed_at(), *revoked_at)?;
                 Some(VerifiedRevocation::Device(verified))
             }
-            Some((_, Revocation::SignOut(s))) => Some(VerifiedRevocation::SignOut(s.verify(
-                certificate.contents().device_key(),
-                &account,
-                now,
-            )?)),
+            Some((revoked_at, Revocation::SignOut(s))) => {
+                let verified = s.verify(certificate.contents().device_key(), &account, now)?;
+                check_not_future(verified.contents().signed_at(), *revoked_at)?;
+                Some(VerifiedRevocation::SignOut(verified))
+            }
         };
         Ok(VerifiedKeyStanding {
             standing: Verified::new(self.clone(), standing),

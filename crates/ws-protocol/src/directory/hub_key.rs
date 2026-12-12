@@ -369,6 +369,7 @@ pub struct HubKeyStanding {
     role: HubKeyRole,
     key: VerifyingKey,
     state: HubKeyState,
+    issued_from: UnixTime,
     valid_until: UnixTime,
 }
 
@@ -389,43 +390,49 @@ impl HubKeyStanding {
         self.state
     }
 
+    /// The earliest issued at among the certificates for the key: the
+    /// lower bound of the time in which the key is certified.
+    pub fn issued_from(&self) -> UnixTime {
+        self.issued_from
+    }
+
     /// The latest valid until among the certificates for the key.
     pub fn valid_until(&self) -> UnixTime {
         self.valid_until
     }
 
-    /// For a retired or revoked hub grant key, the three cut-offs of a
-    /// provider: for a key retired at `T`, grants and leases at `T` plus
-    /// 3900 seconds and delist pages at `T` plus 900 seconds; for a key
-    /// revoked at `T`, all three at `T`. `None` for an active key or a key
-    /// of another role.
+    /// For a retired hub grant key, the three cut-offs of a provider: for
+    /// a key retired at `T`, grants and leases at `T` plus 3900 seconds
+    /// and delist pages at `T` plus 900 seconds, also when `T` lies after
+    /// the provider's clock. `None` for an active key, a key of another
+    /// role, and a revoked key: [`HubKeyring::usable`] refuses a revoked
+    /// key at once, whatever its since says (section 6.4 of the
+    /// specification).
     pub fn grant_cutoffs(&self) -> Option<GrantKeyCutoffs> {
-        if self.role != HubKeyRole::Grant {
-            return None;
-        }
-        match self.state {
-            HubKeyState::Active => None,
-            HubKeyState::Retired(t) => Some(GrantKeyCutoffs {
+        match (self.role, self.state) {
+            (HubKeyRole::Grant, HubKeyState::Retired(t)) => Some(GrantKeyCutoffs {
                 grants: t.saturating_add(MAX_GRANT_LIFETIME_SECS + MAX_CLOCK_SKEW_SECS),
                 leases: t.saturating_add(MAX_LEASE_DELIVERY_SECS + MAX_CLOCK_SKEW_SECS),
                 delist_pages: t.saturating_add(MAX_DELIST_PAGE_AGE_SECS + MAX_CLOCK_SKEW_SECS),
             }),
-            HubKeyState::Revoked(t) => Some(GrantKeyCutoffs {
-                grants: t,
-                leases: t,
-                delist_pages: t,
-            }),
+            _ => None,
         }
     }
 
     /// Checks that a directory answer this key signed with answered at
-    /// `answered_at` counts: the key was not retired at that time.
+    /// `answered_at` counts: the key was not retired at that time, and
+    /// `answered_at` is not more than the clock skew before the earliest
+    /// issued at of the key's certificates.
     ///
     /// # Errors
     ///
     /// [`Error::WrongSigner`] if the key was retired at or before
-    /// `answered_at`.
+    /// `answered_at`, or the answer is dated before the key was
+    /// certified.
     pub fn check_answered(&self, answered_at: UnixTime) -> Result<(), Error> {
+        if check_not_future(self.issued_from, answered_at).is_err() {
+            return Err(Error::WrongSigner);
+        }
         match self.state {
             HubKeyState::Retired(t) if t <= answered_at => Err(Error::WrongSigner),
             _ => Ok(()),
@@ -487,6 +494,7 @@ impl HubKeyring {
             Some(held) if held.role != c.role => return Err(Error::RoleConflict),
             Some(held) => {
                 held.state = held.state.merge(c.state);
+                held.issued_from = held.issued_from.min(c.issued_at);
                 held.valid_until = held.valid_until.max(c.valid_until);
             }
             None => {
@@ -496,6 +504,7 @@ impl HubKeyring {
                         role: c.role,
                         key: c.key.clone(),
                         state: c.state,
+                        issued_from: c.issued_at,
                         valid_until: c.valid_until,
                     },
                 );
@@ -523,11 +532,17 @@ impl HubKeyring {
     /// [`HubKeyStanding::check_answered`] or
     /// [`HubKeyStanding::grant_cutoffs`].
     ///
+    /// A revoked key is never returned: learning a revocation disables the
+    /// key at once, and its since records the event without allowing
+    /// further use.
+    ///
     /// # Errors
     ///
     /// [`Error::WrongSigner`] if the keyring holds no key of `role` with
-    /// that id, if the key is revoked, or if `now` is at or after the
-    /// latest valid until of its certificates plus the clock skew.
+    /// that id, if the key is revoked, if `now` is more than the clock
+    /// skew before the earliest issued at of its certificates, or if
+    /// `now` is at or after the latest valid until of its certificates
+    /// plus the clock skew.
     pub fn usable(
         &self,
         role: HubKeyRole,
@@ -538,6 +553,7 @@ impl HubKeyring {
             Some(held)
                 if held.role == role
                     && !matches!(held.state, HubKeyState::Revoked(_))
+                    && check_not_future(held.issued_from, now).is_ok()
                     && now < held.valid_until.saturating_add(MAX_CLOCK_SKEW_SECS) =>
             {
                 Ok(held)

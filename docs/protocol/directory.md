@@ -35,7 +35,7 @@ The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY have the meanings of st
 
 Also:
 
-- "Now" is the verifier's current time.
+- For every directory verification, pin, and cached-answer use, now is the reading of the verifier's durable time floor, or its provider clock, under storage section 13. So now never goes back, also across restarts, and every check of one verification uses the same reading.
 - An answer is a signed directory statement about one subject: one hub working key, one device key, one account's root key, or one provider.
 - The answered at of an answer is the time, by the hub's clock, at which the hub states that what the answer says was true.
 
@@ -211,7 +211,7 @@ Parsing, in this order:
 5. The state and since fields. State other than 1, 2 or 3, active with since other than 0, or retired or revoked with since 0: `malformed`.
 6. The extension list, then no trailing bytes.
 
-Since may lie before issued at: a revocation names the time from which the key is no longer trusted, which is often before the root could sign. Since may lie after valid until.
+Since may lie before issued at: a revocation names the time from which the key is no longer trusted, which is often before the root could sign. Since may lie after valid until, and after now. What a since in the future means depends on the state (section 6.4): a revocation disables the key at once whatever its since, and a retirement in the future moves the grant cut-offs after it.
 
 ### 6.3 What the offline root signs, and how often
 
@@ -230,9 +230,11 @@ A verifier SHOULD fetch the hub's current certificates (section 13) at least onc
 
 A rotation certifies a new key as active, moves the hub to it, and then certifies the old key as retired, with since set to the time the hub stopped signing with it. Retired means that what the key signed before stays valid within the rules of its role. Revoked means that nothing the key signed counts, whatever its time.
 
+Learning a revocation disables the working key immediately for all roles. The since field records the event and MUST NOT authorize further use. So a verifier refuses a key from the moment it adds a certificate that revokes it, also when its since lies in the future, and a revoked key has no cut-offs.
+
 For each role:
 
-- Grant key. A provider takes the three cut-offs of storage section 12 from the keyring. For a key retired at T, it accepts grants until T plus 3900 seconds (the grant lifetime of 3600 seconds plus the skew), leases until T plus 3900 seconds (the lease delivery window plus the skew) and delist pages until T plus 900 seconds (the delist page age of storage section 16 plus the skew), and no longer. For a key revoked at T, all three cut-offs are T. Each cut-off is compared with the provider's clock, at the points storage section 12 names. This replaces the operator configuration that storage section 12 allowed until the directory existed.
+- Grant key. A provider takes the three cut-offs of storage section 12 from the keyring. For a key retired at T, it accepts grants until T plus 3900 seconds (the grant lifetime of 3600 seconds plus the skew), leases until T plus 3900 seconds (the lease delivery window plus the skew) and delist pages until T plus 900 seconds (the delist page age of storage section 16 plus the skew), and no longer. The cut-offs are computed from T as the certificate states it, also when T lies after the provider's clock: a retirement in the future announces when the hub stops signing, and the key counts as before until then. A key revoked at any T is refused at once, by the rule above, and has no cut-offs. Each cut-off is compared with the provider's clock, at the points storage section 12 names. This replaces the operator configuration that storage section 12 allowed until the directory existed.
 - Media key. Derivations and publication records signed by a retired media key stay valid. A verifier refuses every publication record signed by a revoked media key, whatever since says, because a record carries no time of its own signature (posts section 12.5). The hub signs those records again with its current media key.
 - Directory key. An answer counts only if its answered at is before the retirement time T. An answer with answered at T or later is refused with `wrong_signer`, because the hub no longer signs with the key and only a thief would. Answers from before T stop counting at their freshness bound, at most a day later. Nothing a revoked directory key signed counts.
 
@@ -240,16 +242,16 @@ The hub MUST stop signing with a key at the time it names as since in the key's 
 
 ### 6.5 The keyring
 
-A verifier keeps a keyring: the hub root key it was built with, and, for each hub working key it learned, the role, the key, the state and the latest valid until. Adding a certificate:
+A verifier keeps a keyring: the hub root key it was built with, and, for each hub working key it learned, the role, the key, the state, the earliest issued at and the latest valid until. Adding a certificate:
 
 1. Verifies the certificate (section 11.1).
-2. If the keyring does not know the key, records it with the certificate's role, state and valid until.
+2. If the keyring does not know the key, records it with the certificate's role, state, issued at and valid until.
 3. If the keyring knows the key for another role: `role_conflict`, and the keyring is unchanged.
-4. Otherwise merges: of the held state and the certificate's state, revoked wins over retired and retired over active, and of two states of the same kind the earlier since wins. Valid until becomes the later of the two.
+4. Otherwise merges: of the held state and the certificate's state, revoked wins over retired and retired over active, and of two states of the same kind the earlier since wins. The earliest issued at becomes the earlier of the two, and valid until the later of the two.
 
 So the keyring only learns. A key's state never goes back from revoked to retired or from retired to active, and the result does not depend on the order in which certificates arrive. A verifier stores every certificate it added and adds them again after a restart. The keyring does not refuse an expired certificate: an expired certificate still tells a verifier that a key was retired or revoked.
 
-Using a key of a role at now (section 11.2) needs that the keyring holds the key for that role, that it is not revoked, and that now is before the latest valid until plus the skew.
+Using a key of a role at now (section 11.2) needs that the keyring holds the key for that role, that it is not revoked, that now is at most 300 seconds before the earliest issued at, and that now is before the latest valid until plus the skew. The keyring keeps both bounds, so a verifier that added a certificate and then restarts, or whose clock reading is earlier than the certificate's issued at for another reason, does not use the key outside the time it is certified for.
 
 Rejected alternative: the latest certificate decides. A network attacker could replay an older active certificate after a revocation and bring the key back.
 
@@ -462,7 +464,7 @@ The valid until is not checked here. Adding the certificate to the keyring then 
 
 To verify an envelope signed by a hub working key of a role, the verifier takes the envelope's signer key id and, at now:
 
-1. The keyring holds no key with that id, holds it for another role, holds it as revoked, or now is at or after its latest valid until plus 300 seconds: `wrong_signer`.
+1. The keyring holds no key with that id, holds it for another role, holds it as revoked, now is more than 300 seconds before its earliest issued at, or now is at or after its latest valid until plus 300 seconds: `wrong_signer`.
 2. Otherwise it verifies the envelope with that key, then applies the rule of the role: the grant cut-offs of section 6.4 for a grant key, the publication record rule of posts section 12.5 for a media key, and the retirement check of sections 11.3 to 11.5 for a directory key.
 
 ### 11.3 Verifying a key standing answer
@@ -471,14 +473,16 @@ The verifier has its keyring and its pins. It MUST, in this order:
 
 1. Look up the directory key under the envelope's signer key id by section 11.2, then verify the envelope by storage section 6.2 as structure type 49 with it. The type check, the parameter set check and the signer check come in the order of storage section 6.2, so a wrong type gives `wrong_structure_type` before anything else, an envelope signed by an ML-DSA-87 key `unsupported_algorithm`, and an unusable signer `wrong_signer` before the signature.
 2. Parse the payload by section 7.2.
-3. The directory key was retired at or before the answered at: `wrong_signer`.
+3. The directory key was retired at or before the answered at, or the answered at lies more than 300 seconds before the key's earliest issued at: `wrong_signer`. An answer dated before the root certified its signer is not legal, because the hub uses a key only after the root certified it (section 6.3).
 4. Answered at more than 300 seconds after now: `not_yet_valid`.
 5. Now at or after answered at plus 86400 plus 300 seconds: `expired`.
 6. No pinned root key for the answer's account: `wrong_signer`.
-7. Verify the certificate by identity section 8 with the pinned root key and the answer's account. This gives `wrong_structure_type`, `unsupported_algorithm`, `wrong_signer`, `bad_signature`, the payload errors, `wrong_account` or `not_yet_valid`.
-8. If revoked is 1, for a device revocation: verify it by identity section 9.1 with the pinned root key and the answer's account, then, if it names another key id than the certificate's device key, `revocation_mismatch`. For a sign-out: verify it by identity section 9.2 with the certificate's device key and the answer's account.
+7. Verify the certificate by identity section 8 with the pinned root key and the answer's account. This gives `wrong_structure_type`, `unsupported_algorithm`, `wrong_signer`, `bad_signature`, the payload errors, `wrong_account` or `not_yet_valid`. Then the certificate's issued at more than 300 seconds after certified at: `not_yet_valid`.
+8. If revoked is 1, for a device revocation: verify it by identity section 9.1 with the pinned root key and the answer's account, then, if it names another key id than the certificate's device key, `revocation_mismatch`. For a sign-out: verify it by identity section 9.2 with the certificate's device key and the answer's account. Then the revocation's signed at more than 300 seconds after R: `not_yet_valid`.
 
 The answer then says that the certificate's device key acts for the account, with no revocation or revoked at R. The time checks come before the certificate, so a stale answer gives `expired` whatever its certificate holds, and a check that needs no network comes before one that does.
+
+Steps 7 and 8 compare the signed times inside the embedded envelopes twice: with now, by the identity protocol, and with the hub's receipt time in the answer, plus the skew. A certificate is signed before the hub records it, and a revocation or sign-out before the hub receives it, so an inner time more than the skew after the receipt time shows an answer that cannot be true. The comparison with now comes first, so an inner time more than the skew after now gives `not_yet_valid` from the identity check, whatever the receipt time.
 
 ### 11.4 Verifying a root key statement
 
@@ -486,7 +490,7 @@ The verifier MUST, in this order:
 
 1. Look up the directory key and verify the envelope as structure type 50, as step 1 of section 11.3.
 2. Parse the payload by section 8.1.
-3. The directory key was retired at or before the answered at: `wrong_signer`.
+3. The directory key was retired at or before the answered at, or the answered at lies more than 300 seconds before the key's earliest issued at: `wrong_signer`, as step 3 of section 11.3.
 4. Answered at more than 300 seconds after now: `not_yet_valid`.
 5. Now at or after answered at plus 86400 plus 300 seconds: `expired`.
 
@@ -498,7 +502,7 @@ The verifier knows the provider id it looks up. It MUST, in this order:
 
 1. Look up the directory key and verify the envelope as structure type 51, as step 1 of section 11.3.
 2. Parse the payload by section 9.1.
-3. The directory key was retired at or before the answered at: `wrong_signer`.
+3. The directory key was retired at or before the answered at, or the answered at lies more than 300 seconds before the key's earliest issued at: `wrong_signer`, as step 3 of section 11.3.
 4. The provider differs from the one it looks up: `wrong_provider`.
 5. Answered at more than 300 seconds after now: `not_yet_valid`.
 6. Now at or after answered at plus 86400 plus 300 seconds: `expired`.
@@ -579,9 +583,9 @@ This document uses the codes of storage section 18 and identity section 16, and 
 | `unknown_critical_extension` | a critical extension of unknown type |
 | `unsupported_algorithm` | a key or signature of a parameter set the structure or field does not allow |
 | `wrong_structure_type` | the envelope holds another structure type than expected; also a revocation that is neither a device revocation nor a sign-out |
-| `wrong_signer` | the envelope names a key the keyring or pin does not allow for it; a directory key retired at or before the answered at; no pin for the account; no answer for a key |
+| `wrong_signer` | the envelope names a key the keyring or pin does not allow for it; a directory key retired at or before the answered at; an answer dated more than the skew before its signer's earliest issued at; no pin for the account; no answer for a key |
 | `bad_signature` | a signature does not verify |
-| `not_yet_valid` | an issued at or answered at more than the skew in the future |
+| `not_yet_valid` | an issued at or answered at more than the skew in the future; a device certificate issued, or a revocation signed, more than the skew after the hub's receipt time in the answer |
 | `expired` | an answer at or past the freshness bound |
 | `wrong_account` | a certificate or revocation names another account than the answer |
 | `wrong_provider` | a provider entry for another provider than the one looked up |
@@ -601,7 +605,7 @@ The file is JSON with these members:
 - `hub_key_certificates`: certificate cases. Each has `envelope` (hex), `keyring` (the names of earlier cases of this list that the keyring holds before this one is added), `now`, and `expected`: either `{"result": "error", "code": ...}`, or `{"result": "ok", "id": ..., "contents": ...}` with the content id of the envelope and every parsed field. A case passes when adding it to that keyring gives the outcome.
 - `keyring`: the keyring every later case uses. `certificates` names the cases of `hub_key_certificates` it adds, in order, at `now`.
 - `pins`: the root key pinned for each account, by name, for the key standing cases.
-- `hub_key_lookups`: using a hub key (section 11.2). Each has `role`, `key` (by name) and `now`, and `expected` with the merged state, since, valid until and grant cut-offs.
+- `hub_key_lookups`: using a hub key (section 11.2). Each has `role`, `key` (by name) and `now`, and `expected` with the merged state, since, earliest issued at (`issued_from`), latest valid until and grant cut-offs.
 - `key_standings`: each has `envelope` (hex), `now` and `expected`, with the account, device key id, signer, times, certificate and revocation content ids, and revocation kind. A case with `pad_with_zeros_to_len` is padded with zero bytes to that length first.
 - `root_key_statements`: each has `envelope`, `pinned` (the root key pinned for `account` before the case, by name, or `null`), `now` and `expected`. A case passes when verifying and then pinning give the outcome.
 - `provider_entries`: each has `envelope`, `provider` (the name of the key whose key id is the provider id looked up), `now` and `expected`.

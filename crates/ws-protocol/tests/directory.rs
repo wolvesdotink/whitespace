@@ -326,7 +326,7 @@ fn keyring_after_a_restart_is_the_same_in_any_order() {
     let backward = keyring_with(&reversed);
     let summary = |k: &HubKeyring| {
         k.keys()
-            .map(|(id, s)| (*id, s.role(), s.state(), s.valid_until()))
+            .map(|(id, s)| (*id, s.role(), s.state(), s.issued_from(), s.valid_until()))
             .collect::<Vec<_>>()
     };
     assert_eq!(summary(&forward), summary(&backward));
@@ -338,10 +338,106 @@ fn keyring_after_a_restart_is_the_same_in_any_order() {
         .standing(&KeyId::of(dkey("hub-grant-retired").verifying_key()))
         .unwrap();
     assert_eq!(grant.state(), HubKeyState::Revoked(t(NOW - 5)));
-    let cutoffs = grant.grant_cutoffs().unwrap();
+    // A revoked grant key has no cut-offs: it is refused at once.
+    assert_eq!(grant.grant_cutoffs(), None);
+}
+
+fn cert_at(role: HubKeyRole, key: &str, issued: u64, state: HubKeyState) -> Vec<u8> {
+    HubKeyCertificate::new(
+        role,
+        dkey(key).verifying_key(),
+        t(issued),
+        t(issued + 30 * DAY),
+        state,
+    )
+    .unwrap()
+    .sign(&dkey("hub-root"))
+    .unwrap()
+    .as_bytes()
+    .to_vec()
+}
+
+#[test]
+fn a_key_is_not_usable_before_its_first_certificate() {
+    // The verifier adds a certificate issued at NOW, then its clock goes
+    // back or it restarts with an earlier reading.
+    let mut keyring = HubKeyring::new(dkey("hub-root").verifying_key()).unwrap();
+    keyring
+        .add(
+            &cert_at(HubKeyRole::Media, "hub-media", NOW, HubKeyState::Active),
+            t(NOW),
+        )
+        .unwrap();
+    let id = KeyId::of(dkey("hub-media").verifying_key());
+    assert_eq!(keyring.standing(&id).unwrap().issued_from(), t(NOW));
+    assert!(keyring.usable(HubKeyRole::Media, &id, t(NOW - 300)).is_ok());
+    assert_eq!(
+        keyring
+            .usable(HubKeyRole::Media, &id, t(NOW - 301))
+            .map(|_| ()),
+        Err(Error::WrongSigner)
+    );
+    // A later certificate for the same key does not move the lower bound.
+    keyring
+        .add(
+            &cert_at(
+                HubKeyRole::Media,
+                "hub-media",
+                NOW + 100,
+                HubKeyState::Active,
+            ),
+            t(NOW + 100),
+        )
+        .unwrap();
+    assert_eq!(keyring.standing(&id).unwrap().issued_from(), t(NOW));
+}
+
+#[test]
+fn a_revocation_dated_in_the_future_disables_the_key_at_once() {
+    let future = HubKeyState::Revoked(t(NOW + DAY));
+    let keyring = keyring_with(&[
+        hub_cert(HubKeyRole::Grant, "hub-grant-retired", future),
+        hub_cert(HubKeyRole::Media, "hub-media", future),
+        hub_cert(HubKeyRole::Directory, "hub-directory", future),
+    ]);
+    for (role, key) in [
+        (HubKeyRole::Grant, "hub-grant-retired"),
+        (HubKeyRole::Media, "hub-media"),
+        (HubKeyRole::Directory, "hub-directory"),
+    ] {
+        let id = KeyId::of(dkey(key).verifying_key());
+        assert_eq!(
+            keyring.usable(role, &id, t(NOW)).map(|_| ()),
+            Err(Error::WrongSigner),
+            "{key}"
+        );
+        assert_eq!(keyring.standing(&id).unwrap().grant_cutoffs(), None);
+    }
+    assert_eq!(
+        SignedKeyStanding::from_bytes(&standing("device", NOW - 60, None))
+            .unwrap()
+            .verify(&keyring, &pins(), t(NOW))
+            .map(|_| ()),
+        Err(Error::WrongSigner)
+    );
+}
+
+#[test]
+fn a_retirement_dated_in_the_future_gives_cutoffs_after_it() {
+    let keyring = keyring_with(&[hub_cert(
+        HubKeyRole::Grant,
+        "hub-grant-retired",
+        HubKeyState::Retired(t(NOW + DAY)),
+    )]);
+    let id = KeyId::of(dkey("hub-grant-retired").verifying_key());
+    let cutoffs = keyring
+        .usable(HubKeyRole::Grant, &id, t(NOW))
+        .unwrap()
+        .grant_cutoffs()
+        .unwrap();
     assert_eq!(
         (cutoffs.grants, cutoffs.leases, cutoffs.delist_pages),
-        (t(NOW - 5), t(NOW - 5), t(NOW - 5))
+        (t(NOW + DAY + 3900), t(NOW + DAY + 3900), t(NOW + DAY + 900))
     );
 }
 

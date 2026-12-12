@@ -149,6 +149,7 @@ fn lookup_outcome(
     let id = KeyId::from_bytes(dkey_id(key));
     let s = keyring.usable(role, &id, t(now))?;
     let mut out = state_json(s.state());
+    out["issued_from"] = json!(s.issued_from().as_secs());
     out["valid_until"] = json!(s.valid_until().as_secs());
     out["grant_cutoffs"] = match s.grant_cutoffs() {
         None => Value::Null,
@@ -375,8 +376,9 @@ fn cert_payload(role: u8, key: &str, issued: u64, until: u64, state: u8, since: 
 }
 
 /// The valid hub key certificates, in the order the keyring adds them.
-const KEYRING: [&str; 10] = [
+const KEYRING: [&str; 11] = [
     "directory",
+    "directory-new",
     "directory-retired",
     "directory-retired-renewed",
     "directory-revoked",
@@ -410,6 +412,7 @@ fn certificate_cases() -> Vec<Case> {
     let future = cert_payload(2, "hub-media", NOW + 301, NOW + 301 + DAY, 1, 0);
     vec![
         case("directory", "The hub root key certifies the active hub directory key.", hc(directory.clone()), None),
+        case("directory-new", "A second active directory key, first certified 1000 seconds before now.", hc(cert_payload(3, "hub-directory-new", NEW_ISSUED, NEW_ISSUED + 80 * DAY, 1, 0)), None),
         case("directory-retired", "A directory key retired an hour before now.", hc(cert_payload(3, "hub-directory-retired", CERT_ISSUED, CERT_UNTIL, 2, RETIRED_AT)), None),
         case("directory-retired-renewed", "An active certificate for the retired directory key, issued later than its retirement certificate. A keyring that holds both keeps the key retired.", hc(cert_payload(3, "hub-directory-retired", NOW - 1000, NOW - 1000 + 80 * DAY, 1, 0)), None),
         case("directory-revoked", "A directory key revoked two hours before now.", hc(cert_payload(3, "hub-directory-revoked", CERT_ISSUED, CERT_UNTIL, 3, REVOKED_AT)), None),
@@ -470,6 +473,22 @@ fn lookup_cases() -> Vec<Lookup> {
             "hub-directory",
             NOW,
             None,
+        ),
+        l(
+            "directory-new-in-skew",
+            "The second directory key at the clock skew before its first issued at.",
+            Directory,
+            "hub-directory-new",
+            NEW_ISSUED - 300,
+            None,
+        ),
+        l(
+            "directory-new-before-issued",
+            "The second directory key more than the clock skew before its first issued at: the keyring holds the lower bound and refuses the key.",
+            Directory,
+            "hub-directory-new",
+            NEW_ISSUED - 301,
+            Some(WrongSigner),
         ),
         l(
             "directory-retired",
@@ -633,6 +652,11 @@ fn standing_cases() -> Vec<Case> {
     );
     let sign_out_other = envelope(SO, sign_out_payload(ACCOUNT, R - 10), "other-device");
     let sign_out_future = envelope(SO, sign_out_payload(ACCOUNT, NOW + 301), "device");
+    let cert_after_recorded =
+        |issued: u64| envelope(DC, device_cert_payload(ACCOUNT, "device", issued), "root");
+    let rev_signed =
+        |signed: u64| envelope(DR, revocation_payload(ACCOUNT, "device", signed), "root");
+    let sign_out_signed = |signed: u64| envelope(SO, sign_out_payload(ACCOUNT, signed), "device");
     let not_pinned = standing_payload(
         OTHER_ACCOUNT,
         ANSWERED,
@@ -665,6 +689,13 @@ fn standing_cases() -> Vec<Case> {
         case("answered-in-skew", "Answered 300 seconds after now.", ks(sp(NOW + 300, CERTIFIED_AT, &cert, None)), None),
         case("last-fresh-second", "One second before the answer passes the freshness bound plus the skew.", ks(active.clone()), None).at(ANSWERED + FRESH - 1),
         case("retired-key-before-retirement", "Signed by the retired directory key, answered one second before its retirement.", envelope(KS, sp(RETIRED_AT - 1, CERTIFIED_AT, &cert, None), "hub-directory-retired"), None),
+        case("new-key-in-skew-of-issuance", "Signed by the second directory key, answered at the clock skew before the key's first issued at.", envelope(KS, sp(NEW_ISSUED - 300, CERTIFIED_AT, &cert, None), "hub-directory-new"), None),
+        case("new-key-before-issuance", "Signed by the second directory key, answered more than the clock skew before the key's first issued at.", envelope(KS, sp(NEW_ISSUED - 301, CERTIFIED_AT, &cert, None), "hub-directory-new"), Some(WrongSigner)),
+        case("certificate-in-skew-of-recording", "The certificate is issued 300 seconds after the hub recorded it.", ks(sp(ANSWERED, CERTIFIED_AT, &cert_after_recorded(CERTIFIED_AT + 300), None)), None),
+        case("certificate-after-recording", "The certificate is issued 301 seconds after the hub recorded it, and before now.", ks(sp(ANSWERED, CERTIFIED_AT, &cert_after_recorded(CERTIFIED_AT + 301), None)), Some(NotYetValid)),
+        case("revocation-in-skew-of-r", "The device revocation is signed 300 seconds after R.", ks(sp(ANSWERED, CERTIFIED_AT, &cert, Some((R, &rev_signed(R + 300))))), None),
+        case("revocation-after-r", "The device revocation is signed 301 seconds after R, and before now.", ks(sp(ANSWERED, CERTIFIED_AT, &cert, Some((R, &rev_signed(R + 301))))), Some(NotYetValid)),
+        case("sign-out-after-r", "The sign-out is signed 301 seconds after R, and before now.", ks(sp(ANSWERED, CERTIFIED_AT, &cert, Some((R, &sign_out_signed(R + 301))))), Some(NotYetValid)),
         case("stale", "At the answered at plus the freshness bound plus the skew.", ks(active.clone()), Some(Expired)).at(ANSWERED + FRESH),
         case("answered-in-future", "Answered 301 seconds after now.", ks(sp(NOW + 301, CERTIFIED_AT, &cert, None)), Some(NotYetValid)),
         case("retired-key-after-retirement", "Signed by the retired directory key, answered at its retirement.", envelope(KS, sp(RETIRED_AT, CERTIFIED_AT, &cert, None), "hub-directory-retired"), Some(WrongSigner)),
@@ -694,12 +725,12 @@ fn standing_cases() -> Vec<Case> {
         case("certificate-other-root", "The certificate is signed by another root key than the pinned one.", ks(sp(ANSWERED, CERTIFIED_AT, &cert_other_root, None)), Some(WrongSigner)),
         case("certificate-other-account", "The certificate names another account than the answer.", ks(sp(ANSWERED, CERTIFIED_AT, &cert_other_account, None)), Some(WrongAccount)),
         case("certificate-bad-signature", "The last byte of the certificate's signature changed.", ks(sp(ANSWERED, CERTIFIED_AT, &flip_last(cert.clone()), None)), Some(BadSignature)),
-        case("certificate-in-future", "The certificate is issued 301 seconds after now.", ks(sp(ANSWERED, CERTIFIED_AT, &cert_future, None)), Some(NotYetValid)),
+        case("certificate-in-future", "The certificate is issued 301 seconds after now, and so also after the hub recorded it. The check against now comes first.", ks(sp(ANSWERED, CERTIFIED_AT, &cert_future, None)), Some(NotYetValid)),
         case("revocation-other-device", "The device revocation names the other device key.", ks(sp(ANSWERED, CERTIFIED_AT, &cert, Some((R, &rev_other_device)))), Some(RevocationMismatch)),
         case("revocation-other-root", "The device revocation is signed by another root key.", ks(sp(ANSWERED, CERTIFIED_AT, &cert, Some((R, &rev_other_root)))), Some(WrongSigner)),
         case("revocation-other-account", "The device revocation names another account.", ks(sp(ANSWERED, CERTIFIED_AT, &cert, Some((R, &rev_other_account)))), Some(WrongAccount)),
         case("sign-out-other-device", "The sign-out is signed by the other device key.", ks(sp(ANSWERED, CERTIFIED_AT, &cert, Some((R, &sign_out_other)))), Some(WrongSigner)),
-        case("sign-out-in-future", "The sign-out is signed 301 seconds after now.", ks(sp(ANSWERED, CERTIFIED_AT, &cert, Some((R, &sign_out_future)))), Some(NotYetValid)),
+        case("sign-out-in-future", "The sign-out is signed 301 seconds after now, and so also after R. The check against now comes first.", ks(sp(ANSWERED, CERTIFIED_AT, &cert, Some((R, &sign_out_future)))), Some(NotYetValid)),
         case("stale-and-bad-certificate", "Stale, with a changed certificate signature. The time checks come before the certificate.", ks(sp(ANSWERED, CERTIFIED_AT, &flip_last(cert.clone()), None)), Some(Expired)).at(ANSWERED + FRESH),
         case("retired-and-stale", "Signed by the retired directory key after its retirement, and stale. The retirement check comes first.", envelope(KS, sp(RETIRED_AT, CERTIFIED_AT, &cert, None), "hub-directory-retired"), Some(WrongSigner)).at(RETIRED_AT + FRESH),
         case("unknown-version-and-stale", "Payload version 2, and stale. The payload is parsed before the time checks.", ks(patch(active.clone(), 0, &[2])), Some(UnknownVersion)).at(ANSWERED + FRESH),
