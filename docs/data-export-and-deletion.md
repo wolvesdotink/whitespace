@@ -57,6 +57,29 @@ Nothing else stays in the hub's database. A test fills every module with an acco
 - A background step that fails is retried. After 20 failures, which takes about nine hours, it stops and the deletion stays not complete. The data stays hidden but stored until an operator fixes the cause and starts the step again. The operator must watch for this.
 - If an export of the account is running, the deletion waits up to five seconds and then refuses with `account_busy`. The person can send a new deletion when the export is done.
 
+## Recovering a stopped background step
+
+A background step is a delivery of the outbox: one event and one handler. List the deliveries that stopped:
+
+```sql
+-- Dead deliveries, oldest first.
+SELECT event_id, handler, attempts, last_error, updated_at
+FROM ws_core.deliveries
+WHERE status = 'dead'
+ORDER BY updated_at;
+```
+
+`last_error` names the kind of failure and, for a database error, its SQLSTATE; it never quotes the data. After fixing the cause, identify the delivery by event ID and handler, reset its attempt count, set its next attempt time to now, and return it to `pending`. Bind the event ID as `$1` and the handler as `$2`, for example with `\bind` in psql:
+
+```sql
+-- Start one dead delivery again.
+UPDATE ws_core.deliveries
+SET status = 'pending', attempts = 0, next_attempt_at = now(), updated_at = now()
+WHERE event_id = $1 AND handler = $2 AND status = 'dead';
+```
+
+The statement changes exactly one row, or none if the delivery is not dead. A running dispatcher picks the delivery up at its next poll, and the deletion turns `complete` once every delivery of the account is done. The test `an_operator_restarts_a_dead_delivery` in `crates/ws-core/tests/outbox.rs` runs both statements from this page.
+
 ## Where it is implemented
 
 | Part | Where |

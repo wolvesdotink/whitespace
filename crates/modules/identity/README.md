@@ -42,7 +42,7 @@ From the commit on, no route serves the account's data and no request of its key
 
 Post ids are not kept, deleted ones included: a publication needs an accepted request of the post's account, and the hub accepts no request of a deleted account again (posts section 12.1, identity section 9.5).
 
-**A crash.** The deletion is one transaction: before it commits nothing changed, after it the account is deleted for every route, and the outbox holds the event and the erasure row, so the handlers run after a restart. A handler that crashes is retried. One that fails 20 times (about 9 hours) is marked `dead`; the data stays hidden but stored, and the deletion stays not `complete`, until an operator fixes the handler and sets the delivery back to `pending`.
+**A crash.** The deletion is one transaction: before it commits nothing changed, after it the account is deleted for every route, and the outbox holds the event and the erasure row, so the handlers run after a restart. A handler that crashes is retried. With the default settings, a delivery stops after 20 failed attempts, with about eight hours of scheduled backoff plus handler runtime and dispatcher delays, and is marked `dead`; the data stays hidden but stored, and the deletion stays not `complete`. After fixing the cause, identify the delivery by event ID and handler, reset its attempt count, set its next attempt time to now, and return it to `pending`. The statements are in [`docs/data-export-and-deletion.md`](../../../docs/data-export-and-deletion.md#recovering-a-stopped-background-step), and a test runs them.
 
 ## The account export
 
