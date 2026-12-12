@@ -146,8 +146,11 @@ jobs:
     timeout-minutes: 25
     env:
       # Keep in step with the wasm-bindgen crate in Cargo.lock and with
-      # packages/crypto/scripts/build-wasm.sh.
+      # packages/crypto/scripts/build-wasm.sh. The digest is the SHA-256 of
+      # the crate archive on crates.io, the `cksum` of its registry index
+      # entry.
       WASM_BINDGEN_VERSION: 0.2.130
+      WASM_BINDGEN_CLI_SHA256: c37f6904387d19a319525c74af274c73912f3871c35555aa49f3ea64ebb2fc7a
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -157,8 +160,16 @@ jobs:
           rustup toolchain install
           rustup target add wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - name: Install wasm-bindgen-cli
-        run: cargo install wasm-bindgen-cli --version "$WASM_BINDGEN_VERSION" --locked
+      - name: Install wasm-bindgen-cli from its checked crate archive
+        run: |
+          name="wasm-bindgen-cli-${WASM_BINDGEN_VERSION}"
+          curl --proto '=https' --tlsv1.2 -sSfL -o "$RUNNER_TEMP/${name}.crate" \
+            "https://static.crates.io/crates/wasm-bindgen-cli/${name}.crate"
+          echo "${WASM_BINDGEN_CLI_SHA256}  $RUNNER_TEMP/${name}.crate" | sha256sum --check --strict
+          tar -xzf "$RUNNER_TEMP/${name}.crate" -C "$RUNNER_TEMP"
+          # From the repository, so the toolchain of rust-toolchain.toml
+          # builds it, with the lock file the archive ships.
+          cargo install --locked --path "$RUNNER_TEMP/${name}"
       - name: Rebuild the module
         run: packages/crypto/scripts/build-wasm.sh
       - name: Compare with the committed module
