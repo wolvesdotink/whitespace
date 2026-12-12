@@ -1,13 +1,17 @@
 // Where the device keeps its keys and its viewer state.
 
-import type { Clock, RootKey, Session, ViewerState, WhitespaceCrypto } from "./core.ts";
+import type { Clock, ViewerState, WhitespaceCrypto } from "./core.ts";
 
 /**
- * The names this package stores under. `pending-account` holds the keys and
- * the enrolment body of an account creation whose outcome is not known yet
- * (see `createAccount`).
+ * The names this package stores under.
+ *
+ * - `account` holds the account record: the root key, the session and a
+ *   state. It holds the enrolment body too until account creation has been
+ *   finalized locally, and it is gone once the record has been discarded.
+ *   Only the account helpers write it (see `createAccount`).
+ * - `viewer-state` holds the stored `ViewerState`.
  */
-export type StoreName = "root-key" | "session" | "viewer-state" | "pending-account";
+export type StoreName = "account" | "viewer-state";
 
 /**
  * Storage for secret bytes on this device. The app implements it over the
@@ -15,19 +19,54 @@ export type StoreName = "root-key" | "session" | "viewer-state" | "pending-accou
  * storage, or on the web whatever the app decides (see the README for what
  * each one protects).
  *
- * `get` returns a copy the caller may wipe, and `set` keeps a copy, so the
- * caller can wipe what it passed in.
+ * An implementation must guarantee:
+ *
+ * - Atomicity. Each call acts on one name in one step. A reader sees the
+ *   value before a change or the value after it, never part of one.
+ *   `replace` compares and writes in that same step, so of two calls that
+ *   expect the same value at most one resolves `true`. This must hold for
+ *   every caller that shares the storage, such as two tabs or two
+ *   processes, not only within one JavaScript realm.
+ * - Durability. When a call that changes a value resolves, the change is
+ *   stored as durably as the platform's storage allows, and a later `get`
+ *   returns it, also after a restart.
+ * - Failure. A call that rejects has either changed nothing or made its
+ *   whole change. It never leaves part of a value. The caller cannot tell
+ *   which, so it reads the value again before it relies on either.
+ * - Copies. `get` returns a new array the caller may wipe. `set` and
+ *   `replace` copy their arguments before they resolve, so the caller can
+ *   wipe what it passed in.
  */
 export interface SecretStore {
+  /** The value under `name`, or `null` if there is none. */
   get(name: StoreName): Promise<Uint8Array | null>;
+  /** Stores `value` under `name`, whatever was there. */
   set(name: StoreName, value: Uint8Array): Promise<void>;
+  /** Removes the value under `name`, if there is one. */
   delete(name: StoreName): Promise<void>;
+  /**
+   * If the value under `name` is byte for byte `expected`, or there is no
+   * value and `expected` is `null`, replaces it with `next` (removes it if
+   * `next` is `null`) and resolves `true`. Otherwise changes nothing and
+   * resolves `false`. `replace(name, null, value)` creates a value only if
+   * none exists.
+   */
+  replace(name: StoreName, expected: Uint8Array | null, next: Uint8Array | null): Promise<boolean>;
+}
+
+function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  let difference = 0;
+  for (let i = 0; i < a.length; i++) difference |= (a[i] ?? 0) ^ (b[i] ?? 0);
+  return difference === 0;
 }
 
 /**
  * A `SecretStore` in JavaScript memory, for tests and for sessions that
- * should end with the page. It protects nothing: any script in the realm
- * can reach what it holds, and the bytes are gone when the realm ends.
+ * should end with the page. Each call completes in one step of the
+ * JavaScript event loop, which makes it atomic within one realm. It
+ * protects nothing: any script in the realm can reach what it holds, and
+ * the bytes are gone when the realm ends.
  */
 export class MemorySecretStore implements SecretStore {
   #values = new Map<StoreName, Uint8Array>();
@@ -42,13 +81,36 @@ export class MemorySecretStore implements SecretStore {
   async set(name: StoreName, value: Uint8Array): Promise<void> {
     // The copy comes first, so a copy that fails leaves the old value.
     const copy = new Uint8Array(value);
-    this.#values.get(name)?.fill(0);
-    this.#values.set(name, copy);
+    this.#store(name, copy);
   }
 
   async delete(name: StoreName): Promise<void> {
+    this.#store(name, null);
+  }
+
+  async replace(
+    name: StoreName,
+    expected: Uint8Array | null,
+    next: Uint8Array | null,
+  ): Promise<boolean> {
+    // Both copies come first, so a copy that fails changes nothing.
+    const want = expected === null ? null : new Uint8Array(expected);
+    const copy = next === null ? null : new Uint8Array(next);
+    const current = this.#values.get(name) ?? null;
+    const matches = current === null || want === null ? current === want : sameBytes(current, want);
+    want?.fill(0);
+    if (!matches) {
+      copy?.fill(0);
+      return false;
+    }
+    this.#store(name, copy);
+    return true;
+  }
+
+  #store(name: StoreName, value: Uint8Array | null): void {
     this.#values.get(name)?.fill(0);
-    this.#values.delete(name);
+    if (value === null) this.#values.delete(name);
+    else this.#values.set(name, value);
   }
 
   toJSON(): { readonly type: "MemorySecretStore" } {
@@ -80,32 +142,14 @@ export async function take<T>(
   }
 }
 
-export function saveRootKey(store: SecretStore, key: RootKey): Promise<void> {
-  return put(store, "root-key", key.exportForDeviceStorage());
-}
-
-export function loadRootKey(crypto: WhitespaceCrypto, store: SecretStore): Promise<RootKey | null> {
-  return take(store, "root-key", (bytes) => crypto.restoreRootKey(bytes));
-}
-
-export function saveSession(store: SecretStore, session: Session): Promise<void> {
-  return put(store, "session", session.exportForDeviceStorage());
-}
-
-/** Loads the session. Fails with `wrong_hub` if it belongs to another hub. */
-export function loadSession(
-  crypto: WhitespaceCrypto,
-  store: SecretStore,
-  hubRootKey: Uint8Array,
-): Promise<Session | null> {
-  return take(store, "session", (bytes) => crypto.restoreSession(bytes, hubRootKey));
-}
-
 export function saveViewerState(store: SecretStore, state: ViewerState): Promise<void> {
   return put(store, "viewer-state", state.exportForDeviceStorage());
 }
 
-/** Loads the viewer state. It reads `clock`, the device's system clock. */
+/**
+ * Loads the viewer state. `clock` defaults to `systemClock`, and restore
+ * reads it once to load the stored state.
+ */
 export function loadViewerState(
   crypto: WhitespaceCrypto,
   store: SecretStore,

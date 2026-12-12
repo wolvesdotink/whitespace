@@ -4,13 +4,17 @@
 
 import { createApiClient, type FetchFunction } from "@whitespace/api-client";
 import {
+  type CreateAccountResult,
   createAccount,
+  discardPendingAccount,
+  finalizeAccount,
   fromBase64,
   loadCrypto,
   loadSession,
   MemorySecretStore,
+  readAccountRecord,
   resumeAccount,
-  saveSession,
+  type SecretStore,
   systemClock,
   toHex,
   unixSeconds,
@@ -22,13 +26,10 @@ let hub: TestHub | undefined;
 let crypto: WhitespaceCrypto;
 
 beforeAll(async () => {
-  // `hub` is set as soon as the hub runs, so `afterAll` stops it even if
-  // loading the module fails.
-  const starting = startHub().then((started) => {
-    hub = started;
-    return started;
-  });
-  [, crypto] = await Promise.all([starting, loadCrypto()]);
+  // The module loads before the hub starts, so a failure to load it leaves
+  // no hub behind. `startHub` stops the child itself if it fails to start.
+  crypto = await loadCrypto();
+  hub = await startHub();
 });
 
 function running(): TestHub {
@@ -36,14 +37,51 @@ function running(): TestHub {
   return hub;
 }
 
-function newAccount(fetch?: FetchFunction) {
-  return createAccount(crypto, {
+function settings(store: SecretStore, fetch?: FetchFunction) {
+  return {
     baseUrl: running().url,
     hubRootKey: running().rootKey,
-    store: new MemorySecretStore(),
+    store,
     allowCleartextSigning: true,
     ...(fetch === undefined ? {} : { fetch }),
+  };
+}
+
+function newAccount(store: SecretStore = new MemorySecretStore()) {
+  return createAccount(crypto, settings(store));
+}
+
+/**
+ * A transport that sends the creation request to the hub and then hands the
+ * client `replace(status)` in place of the hub's answer, as a network
+ * attacker can. Other requests pass unchanged.
+ */
+function replacingCreation(statuses: number[], replace: (status: number) => Response) {
+  const transport: FetchFunction = async (url, init) => {
+    const response = await fetch(url, init);
+    if (new URL(String(url)).pathname !== "/identity/accounts") return response;
+    statuses.push(response.status);
+    await response.arrayBuffer();
+    return replace(response.status);
+  };
+  return transport;
+}
+
+function problem(status: number, code: string): Response {
+  return new Response(JSON.stringify({ type: "about:blank", title: code, status, code }), {
+    status,
+    headers: { "Content-Type": "application/problem+json" },
   });
+}
+
+/** Checks that the hub lists the root key and the one device key of `created`. */
+async function expectListed(created: Extract<CreateAccountResult, { ok: true }>) {
+  const keys = await created.client.get("/identity/accounts/{account}/keys", {
+    path: { account: created.session.accountText },
+  });
+  if (!keys.ok) throw new Error(keys.error.message);
+  expect(toHex(fromBase64(keys.data.root_key))).toBe(toHex(created.rootKey.verifyingKey));
+  expect(keys.data.devices.map((d) => d.key_id)).toEqual([toHex(created.session.deviceKeyId)]);
 }
 
 afterAll(async () => {
@@ -62,7 +100,8 @@ function connect(signer?: Parameters<typeof createApiClient>[0]["signer"], fetch
 test("create an account, then update my profile", async () => {
   const created = await newAccount();
   if (!created.ok) throw new Error(`${created.step}: ${created.error.message}`);
-  const { client, session, rootKey } = created;
+  expect(created.record).toMatchObject({ state: "acknowledged" });
+  const { client, session } = created;
   expect(toHex(session.audience)).toBe(toHex(crypto.hubAudience(running().rootKey)));
 
   const profile = await client.put("/profiles/me", {
@@ -80,16 +119,12 @@ test("create an account, then update my profile", async () => {
   expect(read.ok && read.data.display_name).toBe("Crypto e2e");
 
   // The hub lists the root key and the device key it certified.
-  const keys = await client.get("/identity/accounts/{account}/keys", {
-    path: { account: session.accountText },
-  });
-  if (!keys.ok) throw new Error(keys.error.message);
-  expect(toHex(fromBase64(keys.data.root_key))).toBe(toHex(rootKey.verifyingKey));
-  expect(keys.data.devices.map((d) => d.key_id)).toEqual([toHex(session.deviceKeyId)]);
+  await expectListed(created);
 });
 
 test("publish a post, keep the session across a restart and sign out", async () => {
-  const created = await newAccount();
+  const store = new MemorySecretStore();
+  const created = await newAccount(store);
   if (!created.ok) throw new Error(`${created.step}: ${created.error.message}`);
 
   const post = created.session.signTextPost("Hello from the crypto package.", {
@@ -106,9 +141,9 @@ test("publish a post, keep the session across a restart and sign out", async () 
   if (!fetched.ok) throw new Error(fetched.error.message);
   expect(toHex(fromBase64(fetched.data.post))).toBe(toHex(post.envelope));
 
-  // The session survives a store and restore, and signs for the same hub.
-  const store = new MemorySecretStore();
-  await saveSession(store, created.session);
+  // Once the app finalizes the record, the session survives a restore and
+  // signs for the same hub.
+  expect(await finalizeAccount(store, created.record)).toMatchObject({ state: "finalized" });
   const restored = await loadSession(crypto, store, running().rootKey);
   if (restored === null) throw new Error("no session");
   const following = await connect(restored.signer()).get("/social/following", {
@@ -147,49 +182,45 @@ test("the hub refuses a session made for another hub", async () => {
     store,
     allowCleartextSigning: true,
   });
-  expect(created).toMatchObject({ ok: false, step: "account", outcome: "not_created" });
-  if (!created.ok) {
-    expect(created.error.kind === "problem" && created.error.is("bad_signature")).toBe(true);
-  }
-  // The hub refused the only copy, so nothing exists and nothing is kept.
-  expect(await store.get("pending-account")).toBeNull();
+  expect(created).toMatchObject({ ok: false, step: "account", outcome: "unknown" });
+  if (created.ok || created.step !== "account" || created.outcome !== "unknown") return;
+  expect(created.error.kind === "problem" && created.error.is("bad_signature")).toBe(true);
+  // An unsigned refusal does not remove the keys. The app does, on purpose.
+  expect(await readAccountRecord(store)).toEqual(created.record);
+  expect(await discardPendingAccount(store, created.record)).toBe(true);
+  expect(await readAccountRecord(store)).toBeNull();
 });
 
-test("an account whose creation answer was lost is recovered by resuming", async () => {
-  const store = new MemorySecretStore();
-  // The creation request reaches the hub, and its answer is lost.
-  const lost: number[] = [];
-  const losing: FetchFunction = async (url, init) => {
-    const response = await fetch(url, init);
-    if (new URL(String(url)).pathname === "/identity/accounts") {
-      lost.push(response.status);
+test.each([
+  [
+    "lost",
+    (): Response => {
       throw new TypeError("connection reset");
-    }
-    return response;
-  };
-  const settings = {
-    baseUrl: running().url,
-    hubRootKey: running().rootKey,
-    store,
-    allowCleartextSigning: true,
-  };
-  const first = await createAccount(crypto, { ...settings, fetch: losing });
+    },
+  ],
+  ["replaced with a 404 unknown_account", () => problem(404, "unknown_account")],
+  ["replaced with a 400 problem", () => problem(400, "malformed")],
+  [
+    "replaced with an acknowledgement of nothing",
+    () => new Response("null", { status: 201, headers: { "Content-Type": "application/json" } }),
+  ],
+])("an account whose creation answer was %s is recovered by resuming", async (_, replace) => {
+  const store = new MemorySecretStore();
+  const statuses: number[] = [];
+  const first = await createAccount(crypto, settings(store, replacingCreation(statuses, replace)));
   expect(first).toMatchObject({ ok: false, step: "account", outcome: "unknown" });
-  // The hub created the account.
-  expect(lost).toEqual([201]);
-  expect(await store.get("pending-account")).not.toBeNull();
+  // The hub created the account, and the client never saw that answer.
+  expect(statuses).toEqual([201]);
+  expect(await readAccountRecord(store)).toMatchObject({ state: "pending" });
 
   // The hub accepts the same certificate again under a new signature.
-  const resumed = await resumeAccount(crypto, settings);
+  const resumed = await resumeAccount(crypto, settings(store));
   if (resumed === null || !resumed.ok) throw new Error("not resumed");
-  expect(await store.get("pending-account")).toBeNull();
-  const keys = await resumed.client.get("/identity/accounts/{account}/keys", {
-    path: { account: resumed.session.accountText },
-  });
-  if (!keys.ok) throw new Error(keys.error.message);
-  expect(toHex(fromBase64(keys.data.root_key))).toBe(toHex(resumed.rootKey.verifyingKey));
-  expect(keys.data.devices.map((d) => d.key_id)).toEqual([toHex(resumed.session.deviceKeyId)]);
-  // The restored session from the store signs for the account too.
+  expect(resumed.record).toMatchObject({ state: "acknowledged" });
+  await expectListed(resumed);
+
+  // The app finalizes, and the stored session signs for the account.
+  await finalizeAccount(store, resumed.record);
   const stored = await loadSession(crypto, store, running().rootKey);
   if (stored === null) throw new Error("no session stored");
   const again = await connect(stored.signer()).get("/identity/accounts/{account}/keys", {

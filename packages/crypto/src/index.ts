@@ -1,10 +1,18 @@
 export {
-  type AccountOutcome,
+  type AccountRecord,
+  AccountRecordChangedError,
+  AccountRecordDamagedError,
+  type AccountState,
+  AcknowledgementError,
+  type AcknowledgementReason,
   type CreateAccountOptions,
   type CreateAccountResult,
   createAccount,
   discardPendingAccount,
-  hasPendingAccount,
+  finalizeAccount,
+  loadRootKey,
+  loadSession,
+  readAccountRecord,
   resumeAccount,
   StoreOccupiedError,
 } from "./account.ts";
@@ -35,13 +43,9 @@ export {
 export { CryptoError, type ErrorCode, errorCodes, isErrorCode } from "./errors.ts";
 export { loadCrypto } from "./load.ts";
 export {
-  loadRootKey,
-  loadSession,
   loadViewerState,
   MemorySecretStore,
   type SecretStore,
   type StoreName,
-  saveRootKey,
-  saveSession,
   saveViewerState,
 } from "./store.ts";
