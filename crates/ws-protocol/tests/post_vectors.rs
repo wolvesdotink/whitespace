@@ -1146,6 +1146,14 @@ fn post_cases() -> Vec<Case> {
             E(NotYetValid),
         ),
         Case::new(
+            "post-photo-manifest-truncated-given",
+            "The post photo, given the manifest truncated, whose envelope does not parse: the content id of the raw manifest bytes is compared with the post before the envelope is parsed.",
+            ph().sign("creator"),
+            Some("truncated"),
+            E(ManifestMismatch),
+        )
+        .received(Some("photo")),
+        Case::new(
             "post-photo-second-device-manifest",
             "The photo and caption of post-photo, signed by creator, with the manifest photo-second-device, which second-device, another device key of account, signed.",
             {

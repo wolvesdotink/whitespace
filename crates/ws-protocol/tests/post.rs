@@ -896,6 +896,24 @@ fn a_post_in_the_future_with_a_bad_manifest_fails_on_its_time_first() {
         };
         // Each failure on its own.
         assert_eq!(post_at(NOW), Err(alone));
+        // The same broken envelope given for a post that names another
+        // manifest: its content id is compared before it is parsed.
+        let photo_bytes = sign_post(&photo_post(), &creator);
+        let photo_receipts =
+            Receipts::new(now(), Some((signed_manifest("photo").content_id(), now())));
+        assert_eq!(
+            SignedPost::from_bytes(&photo_bytes)
+                .unwrap()
+                .verify(
+                    &directory,
+                    &account(),
+                    &photo_receipts,
+                    Some(&manifest),
+                    now()
+                )
+                .map(|_| ()),
+            Err(Error::ManifestMismatch)
+        );
         // Together: the time check of the post comes before the manifest.
         assert_eq!(
             post_at(NOW + MAX_CLOCK_SKEW_SECS + 1),
