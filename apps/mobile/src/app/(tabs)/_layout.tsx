@@ -1,9 +1,12 @@
+import { useFocusEffect } from "expo-router";
 import { Tabs } from "expo-router/js-tabs";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import { useIntl } from "react-intl";
-import { Platform, View } from "react-native";
+import { AppState, Platform, View } from "react-native";
 import { AppTabBar } from "../../navigation/AppTabBar";
+import { createTabBarMinimizer, type TabBarMinimizer } from "../../navigation/tabBarMinimizer";
 import { panelIdOf, TABS, tabIdOf } from "../../navigation/tabs";
+import { TabBarMinimizerContext, TabScreenContext } from "../../navigation/useTabBarScroll";
 import { TabBarHeightContext } from "../../navigation/useTabBarSpace";
 
 const web = Platform.OS === "web";
@@ -26,30 +29,72 @@ const web = Platform.OS === "web";
  *
  * The bar's measured height reaches the screens through
  * `TabBarHeightContext`, on every platform. See `useTabBarSpace`.
+ *
+ * The bar shrinks while a screen's list scrolls down. The layout holds one
+ * minimizer for all tabs and names each screen's tab in `TabScreenContext`,
+ * so a list that spreads `useTabBarScroll` changes its own tab's state. The
+ * bar grows when the tabs lose focus to a screen pushed over them, and when
+ * the app comes back from the background, so the user never returns to a
+ * compact bar that no list on screen asked for.
  */
 export default function TabsLayout() {
   const intl = useIntl();
   const [barHeight, setBarHeight] = useState(0);
+  const [minimizer] = useState(createTabBarMinimizer);
+  useFullBarOnReturn(minimizer);
   return (
-    <TabBarHeightContext value={barHeight}>
-      <Tabs
-        screenOptions={{ headerShown: false, ...(web && { tabBarPosition: "top" }) }}
-        tabBar={(props) => <AppTabBar {...props} onHeightChange={setBarHeight} />}
-        {...(web && { screenLayout: TabPanel })}
-      >
-        {TABS.map((tab) => (
-          <Tabs.Screen
-            key={tab.name}
-            name={tab.name}
-            options={{ title: intl.formatMessage({ id: tab.label }) }}
-          />
-        ))}
-      </Tabs>
-    </TabBarHeightContext>
+    <TabBarMinimizerContext value={minimizer}>
+      <TabBarHeightContext value={barHeight}>
+        <Tabs
+          screenOptions={{ headerShown: false, ...(web && { tabBarPosition: "top" }) }}
+          tabBar={(props) => <AppTabBar {...props} onHeightChange={setBarHeight} />}
+          // The navigator calls this as a function, not as a component, so
+          // it returns elements and holds no hooks of its own.
+          screenLayout={(props) => (web ? <TabPanel {...props} /> : <TabScreen {...props} />)}
+        >
+          {TABS.map((tab) => (
+            <Tabs.Screen
+              key={tab.name}
+              name={tab.name}
+              options={{ title: intl.formatMessage({ id: tab.label }) }}
+            />
+          ))}
+        </Tabs>
+      </TabBarHeightContext>
+    </TabBarMinimizerContext>
   );
 }
 
-function TabPanel({ route, children }: { route: { name: string }; children: ReactNode }) {
+/** Grows the bar when the tabs lose focus and when the app becomes active. */
+function useFullBarOnReturn(minimizer: TabBarMinimizer) {
+  useFocusEffect(useCallback(() => () => minimizer.expand(), [minimizer]));
+  useEffect(() => {
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state === "active") minimizer.expand();
+    });
+    return () => subscription.remove();
+  }, [minimizer]);
+}
+
+type ScreenLayoutProps = {
+  route: { name: string };
+  navigation: { isFocused: () => boolean };
+  children: ReactNode;
+};
+
+/**
+ * Names the screen's tab for `useTabBarScroll`, and tells it whether the
+ * screen is on screen. Native screens get no view.
+ */
+function TabScreen({ route, navigation, children }: ScreenLayoutProps) {
+  const screen = useMemo(
+    () => ({ name: route.name, isFocused: () => navigation.isFocused() }),
+    [route.name, navigation],
+  );
+  return <TabScreenContext value={screen}>{children}</TabScreenContext>;
+}
+
+function TabPanel({ route, navigation, children }: ScreenLayoutProps) {
   return (
     <View
       role="tabpanel"
@@ -58,7 +103,9 @@ function TabPanel({ route, children }: { route: { name: string }; children: Reac
       tabIndex={0}
       style={{ flex: 1 }}
     >
-      {children}
+      <TabScreen route={route} navigation={navigation}>
+        {children}
+      </TabScreen>
     </View>
   );
 }

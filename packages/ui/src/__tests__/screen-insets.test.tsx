@@ -1,4 +1,4 @@
-import { render } from "@testing-library/react-native";
+import { render, screen } from "@testing-library/react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { Screen } from "../components/Screen";
 import { Text } from "../components/Text";
@@ -89,5 +89,28 @@ describe("Screen under floating chrome", () => {
   it("adds nothing without it", async () => {
     const style = await renderScreen(NOTCH_LEFT, "ltr");
     expect(style.paddingBottom).toBe(NOTCH_LEFT.bottom + layout.gutter);
+  });
+});
+
+describe("Screen and iOS inset adjustment", () => {
+  // The padding already keeps content in the safe area, and a scroll event
+  // does not report insets that iOS adds, so the tab bar would misread the
+  // list's ends.
+  it("turns off the insets iOS would add on its own", async () => {
+    await render(
+      <SafeAreaProvider
+        initialMetrics={{ frame: { x: 0, y: 0, width: 390, height: 844 }, insets: NOTCH_LEFT }}
+      >
+        <ThemeProvider>
+          <Screen testID="screen">
+            <Text>Content</Text>
+          </Screen>
+        </ThemeProvider>
+      </SafeAreaProvider>,
+    );
+    expect(screen.getByTestId("screen-scroll")).toHaveProp(
+      "contentInsetAdjustmentBehavior",
+      "never",
+    );
   });
 });

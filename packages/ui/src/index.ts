@@ -1,3 +1,4 @@
+export { type AccessibilitySetting, useAccessibilitySetting } from "./accessibility";
 export { Avatar, type AvatarProps } from "./components/Avatar";
 export { EmptyState, type EmptyStateProps } from "./components/EmptyState";
 export { Glass, type GlassProps } from "./components/Glass";
@@ -23,6 +24,7 @@ export {
   TabBar,
   type TabBarItem,
   type TabBarProps,
+  tabHitFlex,
 } from "./components/TabBar";
 export { Text, type TextProps, type TextTone } from "./components/Text";
 export {
@@ -66,5 +68,6 @@ export {
   nearestAspect,
   TEXT_POST_LAYOUT,
 } from "./tokens/media";
+export { tabBarMotion } from "./tokens/motion";
 export * from "./tokens/scale";
 export { fontWeight, type TextVariant, typeface, typeScale } from "./tokens/typography";

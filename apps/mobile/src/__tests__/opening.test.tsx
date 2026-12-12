@@ -33,9 +33,7 @@ it("catches a refused splash hold so startup goes on", () => {
 });
 
 it("mounts the app under the opening, lets the first touch through and never plays it twice", async () => {
-  const preference = jest
-    .spyOn(AccessibilityInfo, "isReduceMotionEnabled")
-    .mockResolvedValue(false);
+  jest.spyOn(AccessibilityInfo, "isReduceMotionEnabled").mockResolvedValue(false);
   const ROUTES = loadRoutes();
   await renderRouter(ROUTES, { initialUrl: "/" });
   expect(opening()).toBeOnTheScreen();
@@ -58,9 +56,14 @@ it("mounts the app under the opening, lets the first touch through and never pla
   expect(SplashScreen.hide).toHaveBeenCalledTimes(1);
   await fireEvent.press(action);
   expect(screen).toHavePathname("/explore");
+  // The tab layer over the bar takes a press as well.
+  await fireEvent.press(screen.getByRole("button", { name: "Profile, tab, 5 of 5" }));
+  expect(screen).toHavePathname("/profile");
 
   await screen.unmount();
   await renderRouter(ROUTES, { initialUrl: "/" });
+  // The tab bar reads the motion setting on every mount, so the reads do not
+  // tell whether the opening ran. The overlay and the splash do.
   expect(opening()).toBeNull();
-  expect(preference).toHaveBeenCalledTimes(1);
+  expect(SplashScreen.hide).toHaveBeenCalledTimes(1);
 });
