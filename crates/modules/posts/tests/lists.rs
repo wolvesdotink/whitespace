@@ -69,7 +69,7 @@ async fn walk(site: &Site, reader: AccountId, since: Option<&str>, limit: u32) -
         mark: String::new(),
     };
     let mut cursor: Option<String> = None;
-    loop {
+    for _ in 0..100 {
         let mut query = format!("limit={limit}{since}");
         if let Some(cursor) = &cursor {
             query.push_str(&format!("&cursor={cursor}"));
@@ -116,6 +116,7 @@ async fn walk(site: &Site, reader: AccountId, since: Option<&str>, limit: u32) -
             return walk;
         }
     }
+    panic!("the walk did not end within 100 pages: {walk:?}");
 }
 
 #[sqlx::test(migrations = false)]
@@ -608,7 +609,9 @@ async fn a_mark_from_the_future_makes_nothing_new_and_shows_nothing_twice(pool: 
     let n = publish_at(&site, &quill, "Published during the walk.", START + 5).await;
     let mut rest = Vec::new();
     let mut cursor = Some(cursor);
-    while let Some(at) = cursor {
+    // At most one page per post, so a walk that went back up fails here.
+    for _ in 0..4 {
+        let Some(at) = cursor.take() else { break };
         let page = site
             .feed(reader, &format!("since={future}&limit=1&cursor={at}"))
             .await;
