@@ -607,6 +607,88 @@ mod stalled_downloads {
     }
 }
 
+/// Downloads whose storage is slow while their client keeps reading.
+mod storage_stalls {
+    use super::*;
+    use common::gate::gated;
+    use common::stall::{Stall, StallingBackend};
+    use common::wire::Conn;
+    use tokio::io::AsyncWriteExt;
+    use ws_storage::{CHUNK_LEN, HubKeys, PgStateStore, Provider, ProviderOptions};
+    use ws_storage_http::StorageHttp;
+
+    #[sqlx::test(migrations = false)]
+    async fn a_slow_storage_read_does_not_end_a_download_whose_client_reads(pool: PgPool) {
+        let mut f = fixture(pool).await;
+        let bytes = object(14, 3 * CHUNK_LEN);
+        let id = put_large(&f, &bytes).await;
+        let witness = put_large(&f, &object(15, 1 << 20)).await;
+        // The same provider, over a backend that holds the read of the
+        // second chunk.
+        f.close_provider().await;
+        let stall = Stall::at(CHUNK_LEN as u64);
+        let provider = Provider::with_options(
+            f.provider_id,
+            StallingBackend {
+                inner: f.backend.clone(),
+                stall: stall.clone(),
+            },
+            PgStateStore::new(f.pool.clone()),
+            HubKeys::new(f.hub.verifying_key().clone()),
+            f.clock.clone(),
+            ProviderOptions {
+                uploads: UploadPolicy::new(),
+                watch: WATCH,
+            },
+        )
+        .unwrap();
+        provider.recover().await.unwrap();
+        let mut lim = limits();
+        lim.download_write_timeout = Duration::from_millis(100);
+        let http = StorageHttp::new(provider, config(lim)).unwrap();
+
+        // A client that reads the whole answer as it comes.
+        let (client, io, gate) = gated(64 << 20);
+        tokio::spawn(ws_storage_http::serve_connection(
+            io,
+            http.router(),
+            WAIT_LIMIT,
+        ));
+        let mut conn = Conn::over(client);
+        conn.send(&get_head(&object_path(id), "")).await;
+        let reading = tokio::spawn(async move {
+            let answer = conn.answer().await;
+            (conn, answer)
+        });
+        stall.reached().await;
+
+        // The witness: a download that starts after the read was held and
+        // whose client takes no bytes. Its write deadline closes it, so by
+        // then the read has been held longer than the deadline.
+        let (mut stuck, stuck_io, stuck_gate) = gated(64 << 10);
+        tokio::spawn(ws_storage_http::serve_connection(
+            stuck_io,
+            http.router(),
+            WAIT_LIMIT,
+        ));
+        stuck
+            .write_all(&get_head(&object_path(witness), ""))
+            .await
+            .unwrap();
+        stuck_gate.write_pending().await;
+        stuck_gate.dropped().await;
+
+        // The reading client still gets every byte.
+        stall.release();
+        let (_conn, (head, body)) = join(reading).await;
+        assert_eq!(head.status, 200);
+        assert_eq!(body.len(), bytes.len());
+        assert!(body == bytes, "the body differs");
+        // The connection stays open for the next request.
+        assert!(!gate.is_dropped());
+    }
+}
+
 /// The limits of section 10 that bound what unauthenticated clients and
 /// lease batches can hold.
 mod limits {

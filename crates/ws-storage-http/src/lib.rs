@@ -45,8 +45,10 @@
 //!   `429 rate_limited`.
 //! - A lease batch body that takes longer than
 //!   [`Limits::lease_body_timeout`] in all gives `408 request_timeout`. A
-//!   download whose client takes no bytes for
-//!   [`Limits::download_write_timeout`] loses its connection.
+//!   download whose bytes wait for the transport for
+//!   [`Limits::download_write_timeout`] without it taking any loses its
+//!   connection. Time spent reading storage does not count, and storage
+//!   reads have no deadline of their own.
 //! - Conformance to section 8.3 needs a server that drops a connection
 //!   when a download asks it to. [`StorageHttp::serve`] is that server;
 //!   see [`serve()`] for what another server must do.

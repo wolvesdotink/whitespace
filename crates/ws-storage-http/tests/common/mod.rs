@@ -9,6 +9,7 @@ mod storage;
 
 pub mod gate;
 pub mod hub;
+pub mod stall;
 pub mod wire;
 
 use std::sync::Arc;

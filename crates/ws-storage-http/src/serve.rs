@@ -48,7 +48,8 @@ use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::service::TowerToHyperService;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{Notify, Semaphore};
+use tokio::sync::{Notify, Semaphore, watch};
+use tokio::time::Instant;
 use tower::ServiceExt;
 
 use crate::Limits;
@@ -81,6 +82,10 @@ struct Link {
     notify: Notify,
     /// What answers hold until the transport took their last byte.
     held: Mutex<Held>,
+    /// Since when bytes have waited for the transport: set when a write
+    /// or flush finds it full, cleared when it takes bytes again. `None`
+    /// while nothing waits, such as while the body waits on storage.
+    blocked: watch::Sender<Option<Instant>>,
 }
 
 /// What answers hold until the transport took their last byte, and
@@ -92,6 +97,33 @@ struct Held {
 }
 
 impl Link {
+    /// Notes that bytes wait for the transport, from now if they did not
+    /// wait before.
+    fn blocked(&self) {
+        self.blocked.send_if_modified(|since| {
+            let first = since.is_none();
+            if first {
+                *since = Some(Instant::now());
+            }
+            first
+        });
+    }
+
+    /// Notes that the transport took bytes.
+    fn moving(&self) {
+        self.blocked
+            .send_if_modified(|since| since.take().is_some());
+    }
+
+    /// Notes what a write to the transport gave.
+    fn wrote(&self, written: &Poll<std::io::Result<usize>>) {
+        match written {
+            Poll::Pending => self.blocked(),
+            Poll::Ready(Ok(n)) if *n > 0 => self.moving(),
+            Poll::Ready(_) => {}
+        }
+    }
+
     /// Drops what answers hold, and with `close`, everything they hand
     /// over later too.
     fn release(&self, close: bool) {
@@ -128,6 +160,7 @@ impl ConnectionAbort {
             aborted: AtomicBool::new(false),
             notify: Notify::new(),
             held: Mutex::default(),
+            blocked: watch::Sender::new(None),
         });
         let io = TrackedIo {
             io,
@@ -150,6 +183,28 @@ impl ConnectionAbort {
     /// closes. A download hands over its slot and its liveness watch when
     /// its body is dropped, which the server does once the last chunk is
     /// in its buffer, before the transport took it.
+    /// Ends once bytes have waited `limit` for the transport, without the
+    /// transport taking any of them meanwhile. Time in which nothing
+    /// waits for the transport does not count, such as while an answer's
+    /// body waits on storage.
+    pub(crate) async fn write_stalled(&self, limit: Duration) {
+        let mut blocked = self.0.blocked.subscribe();
+        loop {
+            let since = *blocked.borrow_and_update();
+            // The sender lives as long as the link, which `self` holds,
+            // so `changed` never fails.
+            match since {
+                None => {
+                    let _ = blocked.changed().await;
+                }
+                Some(since) => tokio::select! {
+                    () = tokio::time::sleep_until(since + limit) => return,
+                    _ = blocked.changed() => {}
+                },
+            }
+        }
+    }
+
     pub(crate) fn hold_until_sent(&self, item: Box<dyn Send>) {
         let mut held = self.0.held.lock().unwrap_or_else(PoisonError::into_inner);
         if held.closed {
@@ -188,6 +243,8 @@ impl ConnectionAborted {
 /// the server flushes it with nothing left in its own buffer, the
 /// transport has taken every byte the server had, and it lets go of what
 /// answers held until then. When it is dropped, it lets go of everything.
+/// It also notes since when bytes have waited for the transport, which
+/// is what the write-idle deadline of downloads measures.
 pub struct TrackedIo<I> {
     io: I,
     link: Arc<Link>,
@@ -238,7 +295,9 @@ impl<I: AsyncWrite + Unpin> AsyncWrite for TrackedIo<I> {
         if let Some(error) = self.refused() {
             return Poll::Ready(Err(error));
         }
-        Pin::new(&mut self.io).poll_write(cx, buf)
+        let written = Pin::new(&mut self.io).poll_write(cx, buf);
+        self.link.wrote(&written);
+        written
     }
 
     fn poll_write_vectored(
@@ -249,7 +308,9 @@ impl<I: AsyncWrite + Unpin> AsyncWrite for TrackedIo<I> {
         if let Some(error) = self.refused() {
             return Poll::Ready(Err(error));
         }
-        Pin::new(&mut self.io).poll_write_vectored(cx, bufs)
+        let written = Pin::new(&mut self.io).poll_write_vectored(cx, bufs);
+        self.link.wrote(&written);
+        written
     }
 
     fn is_write_vectored(&self) -> bool {
@@ -264,8 +325,13 @@ impl<I: AsyncWrite + Unpin> AsyncWrite for TrackedIo<I> {
             return Poll::Ready(Err(error));
         }
         let flushed = Pin::new(&mut self.io).poll_flush(cx);
-        if let Poll::Ready(Ok(())) = flushed {
-            self.link.release(false);
+        match flushed {
+            Poll::Ready(Ok(())) => {
+                self.link.moving();
+                self.link.release(false);
+            }
+            Poll::Pending => self.link.blocked(),
+            Poll::Ready(Err(_)) => {}
         }
         flushed
     }

@@ -580,32 +580,23 @@ where
     };
     // Ends once the transport took the last byte of the answer, or the
     // connection closed. Without a connection, it ends with the body.
-    let (done, mut sent) = tokio::sync::oneshot::channel::<()>();
-    // Notified each time the server takes a chunk.
-    let progress = Arc::new(tokio::sync::Notify::new());
+    let (done, sent) = tokio::sync::oneshot::channel::<()>();
     if let Some(abort) = abort.cloned() {
         let ended = download.ended();
         let note_reset = note_reset.clone();
-        let progress = Arc::clone(&progress);
         let write_timeout = shared.limits.download_write_timeout;
         tokio::spawn(async move {
-            let mut ended = std::pin::pin!(ended);
-            loop {
-                tokio::select! {
-                    biased;
-                    () = &mut ended => {
-                        note_reset();
-                        abort.abort();
-                        return;
-                    }
-                    _ = &mut sent => return,
-                    () = progress.notified() => {}
-                    // The client took no bytes for too long.
-                    () = tokio::time::sleep(write_timeout) => {
-                        abort.abort();
-                        return;
-                    }
+            tokio::select! {
+                biased;
+                () = ended => {
+                    note_reset();
+                    abort.abort();
                 }
+                _ = sent => {}
+                // The transport took no bytes for too long while bytes
+                // waited for it. Time the body spends on storage does not
+                // count.
+                () = abort.write_stalled(write_timeout) => abort.abort(),
             }
         });
     }
@@ -623,9 +614,7 @@ where
     let stream = futures_util::stream::unfold(Some(state), move |state| {
         let note_reset = note_reset.clone();
         let counters = Arc::clone(&counters);
-        let progress = Arc::clone(&progress);
         async move {
-            progress.notify_one();
             let mut state = state?;
             let next = tokio::select! {
                 biased;

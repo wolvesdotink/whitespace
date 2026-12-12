@@ -105,11 +105,18 @@ pub struct Limits {
     /// it the adapter answers `408 request_timeout`, also to a client that
     /// keeps sending a byte now and then.
     pub lease_body_timeout: Duration,
-    /// How long a download may wait for its client to take more bytes.
-    /// Past it the adapter closes the connection, which frees the
-    /// download's slot. It needs a server that drops a connection on a
-    /// [`ConnectionAbort`](crate::ConnectionAbort), such as
+    /// How long a download's bytes may wait for the transport without it
+    /// taking any. Past it the adapter closes the connection, which frees
+    /// the download's slot. The time counts only while bytes wait for the
+    /// transport: time the download spends reading storage, or a client
+    /// that keeps taking bytes, never ends it. It needs a server that
+    /// drops a connection on a [`ConnectionAbort`](crate::ConnectionAbort)
+    /// and serves it over the [`TrackedIo`](crate::TrackedIo), such as
     /// [`serve`](crate::serve).
+    ///
+    /// The adapter sets no deadline on storage reads: a read that stalls
+    /// holds its download slot until it ends, or until the object stops
+    /// being live.
     pub download_write_timeout: Duration,
     /// The most uploads the adapter runs at once. One more is refused with
     /// `unavailable`, as an overload.
