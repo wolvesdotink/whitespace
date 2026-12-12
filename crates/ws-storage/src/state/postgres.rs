@@ -17,7 +17,13 @@
 //! LEVEL REPEATABLE READ` instead, so that its clock reading and its count
 //! come from one snapshot. It changes nothing. Every transaction, usage
 //! reads included, takes the ownership fence first: the owner row of a
-//! claimed store or the shared-mode lock of a shared one, see below.
+//! claimed store or the shared-mode lock of a shared one, see below. For a
+//! usage read in shared mode the fence is weaker than for a step: the
+//! transaction fixes its snapshot when it asks for the shared-mode lock,
+//! so a read that waits there behind a first claim can get the lock after
+//! the claim commits and still see no owner row, and return the usage
+//! from before the claim. No step that changes state has this gap,
+//! because each one checks ownership at read committed.
 //!
 //! The locks:
 //!

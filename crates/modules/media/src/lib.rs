@@ -58,8 +58,10 @@
 //! matches. Deleting a manifest stops future renewals. The provider stops
 //! serving its objects after every lease and upload hold that keeps them
 //! ends, including clock skew, and removes the bytes through cleanup. The
-//! manifest's recorded retention follows its greatest acknowledged
-//! deadline, which can reflect an older, longer term.
+//! hub records the greatest lease deadline whose acknowledgement it
+//! successfully stored. The provider continues to honor every applied
+//! lease and upload hold through its deadline plus clock skew, including a
+//! lease whose acknowledgement the hub failed to record.
 //!
 //! # Not done yet
 //!

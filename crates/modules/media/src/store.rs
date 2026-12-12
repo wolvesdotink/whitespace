@@ -234,12 +234,14 @@
 //!
 //! Deleting a manifest stops future renewals. The provider stops serving
 //! its objects after every lease and upload hold that keeps them ends,
-//! including clock skew, and removes the bytes through cleanup. The
-//! manifest's recorded retention follows its greatest acknowledged
-//! deadline, which can reflect an older, longer term. An object that another live
-//! manifest names, of any account, stays, because that manifest's leases
-//! keep being renewed, and the provider charges it to the accounts whose
-//! leases or upload holds keep it.
+//! including clock skew, and removes the bytes through cleanup. The hub
+//! records the greatest lease deadline whose acknowledgement it
+//! successfully stored. The provider continues to honor every applied
+//! lease and upload hold through its deadline plus clock skew, including a
+//! lease whose acknowledgement the hub failed to record. An object that
+//! another live manifest names, of any account, stays, because that
+//! manifest's leases keep being renewed, and the provider charges it to
+//! the accounts whose leases or upload holds keep it.
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use tracing::{error, warn};
