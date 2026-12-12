@@ -28,6 +28,14 @@ pub(crate) struct ExportLimits {
     /// How long a statement of the export waits for a lock: five seconds.
     /// Only a deletion holds the account's row for long.
     pub(crate) lock_timeout: Duration,
+    /// How often the server checks, during a running statement, whether
+    /// the export's client socket closed: one second. The export closes
+    /// that socket when its reader leaves, so the server ends the
+    /// statement, the transaction and the session within about this
+    /// interval, also when the statement waits for a lock. `None` leaves
+    /// the setting alone, so only the server-side deadline ends a
+    /// statement that runs on.
+    pub(crate) client_check_interval: Option<Duration>,
 }
 
 impl Default for ExportLimits {
@@ -37,6 +45,7 @@ impl Default for ExportLimits {
             chunk_len: 32 * 1024,
             channel_chunks: 8,
             lock_timeout: Duration::from_secs(5),
+            client_check_interval: Some(Duration::from_secs(1)),
         }
     }
 }

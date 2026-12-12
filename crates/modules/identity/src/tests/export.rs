@@ -353,8 +353,8 @@ async fn end_block(mut blocker: PgConnection) {
 
 #[sqlx::test(migrations = false)]
 async fn a_reader_that_leaves_during_a_query_frees_the_export_at_once(pool: PgPool) {
-    // One connection in the hub's pool, which the export holds: the cancel
-    // must not need another one.
+    // One connection in the hub's pool, which the export holds: ending the
+    // export must not need another one.
     let single = single_connection_pool(&pool).await;
     let (hub, gates) = gated_hub_with(single.clone(), |identity| {
         identity.with_export_limits(patient_locks())
@@ -363,8 +363,9 @@ async fn a_reader_that_leaves_during_a_query_frees_the_export_at_once(pool: PgPo
     let account = hub.create_account().await;
     let ((_, response), blocker) = export_blocked_in_a_query(&hub, &gates, &account).await;
     // The reader goes away while the export's query waits. The export
-    // cancels the query and releases its slot and locks before the table
-    // lock ends, long before the deadline.
+    // closes its connection, the server finds the socket closed at its
+    // next check, ends the query and the session, and the slot and locks
+    // come back before the table lock ends, long before the deadline.
     drop(response);
     wait_until_released(&hub.pool).await;
     end_block(blocker).await;
@@ -377,6 +378,23 @@ async fn a_reader_that_leaves_during_a_query_frees_the_export_at_once(pool: PgPo
 }
 
 #[sqlx::test(migrations = false)]
+async fn a_server_that_refuses_the_client_check_still_exports(pool: PgPool) {
+    // An interval beyond the setting's range: the server refuses it, as a
+    // server without the check refuses any nonzero value.
+    let (hub, _gates) = gated_hub_with(pool, |identity| {
+        identity.with_export_limits(ExportLimits {
+            client_check_interval: Some(Duration::from_secs(30 * 24 * 3600)),
+            ..ExportLimits::default()
+        })
+    })
+    .await;
+    let account = hub.create_account().await;
+    let lines = hub.export_lines(&account).await;
+    assert_eq!(lines.last().map(|l| l["type"].clone()), Some("end".into()));
+    wait_until_released(&hub.pool).await;
+}
+
+#[sqlx::test(migrations = false)]
 async fn the_server_ends_an_export_blocked_past_its_deadline(pool: PgPool) {
     // One connection in the hub's pool, and the export's query waits for a
     // lock that is held beyond the deadline. The reader stays. The server
@@ -385,6 +403,7 @@ async fn the_server_ends_an_export_blocked_past_its_deadline(pool: PgPool) {
     let (hub, gates) = gated_hub_with(single.clone(), |identity| {
         identity.with_export_limits(ExportLimits {
             deadline: Duration::from_secs(3),
+            client_check_interval: None,
             ..patient_locks()
         })
     })
@@ -537,6 +556,7 @@ async fn the_server_ends_a_blocked_export(
 ) {
     let limits = ExportLimits {
         deadline,
+        client_check_interval: None,
         ..patient_locks()
     };
     let options = (*pool.connect_options()).clone();

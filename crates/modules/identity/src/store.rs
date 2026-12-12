@@ -1358,6 +1358,22 @@ const EXPORT_TIMERS: [&str; 4] = [
     "transaction_timeout",
 ];
 
+/// Asks the server to check every `interval`, during a running statement,
+/// whether the client socket of `conn` closed, for the rest of the
+/// session. Run it outside a transaction: a server that refuses the
+/// setting, for example on an operating system that cannot report a
+/// closed socket, fails only this statement.
+pub(crate) async fn watch_client(
+    conn: &mut PgConnection,
+    interval: std::time::Duration,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("SELECT set_config('client_connection_check_interval', $1, false)")
+        .bind(interval.as_millis().max(1).to_string())
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
+}
+
 /// The result of [`lock_for_export`].
 pub(crate) enum ExportLock {
     /// The export holds a slot, the account's standing lock and the

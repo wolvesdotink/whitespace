@@ -1,7 +1,6 @@
 //! The route that serves the sealed account export.
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use axum::Extension;
 use axum::body::{Body, Bytes};
@@ -9,9 +8,8 @@ use axum::extract::{Path, State};
 use axum::http::{StatusCode, header};
 use axum::response::Response;
 use serde::{Deserialize, Serialize};
+use sqlx::Postgres;
 use sqlx::pool::PoolConnection;
-use sqlx::postgres::PgConnectOptions;
-use sqlx::{Connection, PgConnection, Postgres};
 use tokio::time::Instant;
 use tracing::{debug, warn};
 use utoipa::ToSchema;
@@ -211,11 +209,7 @@ pub(crate) async fn export(
                 Failure::Database(err) if store::is_export_timeout(&err) => busy(),
                 other => other,
             })?;
-    let Prepared {
-        conn,
-        pid,
-        exported_at,
-    } = prepared;
+    let Prepared { conn, exported_at } = prepared;
     // The directory key and its certificate must be usable at the time the
     // header carries, by the hub clock, however long the hub has run.
     // Dropping the connection ends the export transaction.
@@ -249,8 +243,6 @@ pub(crate) async fn export(
     let (sink, chunks) = ExportSink::channel(limits.channel_chunks, limits.chunk_len);
     let writer = Writer {
         conn,
-        pid,
-        connect: state.pool().connect_options(),
         env: shared.env.clone(),
         account,
         header: bundle_header,
@@ -295,8 +287,6 @@ struct Prepared {
     /// The connection that holds the export transaction. It never goes
     /// back to the pool.
     conn: PoolConnection<Postgres>,
-    /// The backend process of `conn`, for a cancel request.
-    pid: i32,
     /// The time of the export, by the hub clock.
     exported_at: UnixTime,
 }
@@ -314,18 +304,21 @@ async fn prepare(
     // the session, its transaction and its locks, whatever state the
     // export stopped in.
     conn.close_on_drop();
+    // Before the transaction, so a server that refuses the setting fails
+    // only that statement. The export then relies on the server-side
+    // deadline alone.
+    if let Some(interval) = env.export.client_check_interval
+        && let Err(err) = store::watch_client(&mut conn, interval).await
+    {
+        debug!(
+            error = %ws_core::loggable_database_error(&err),
+            "the server does not check an export's client connection"
+        );
+    }
     lock(&mut conn, account, env, deadline).await?;
-    let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
-        .fetch_one(&mut *conn)
-        .await
-        .map_err(Failure::from)?;
     let exported_at = store::peek_hub_clock(&mut conn, env).await?;
     hook!(env, ExportLocked);
-    Ok(Prepared {
-        conn,
-        pid,
-        exported_at,
-    })
+    Ok(Prepared { conn, exported_at })
 }
 
 /// Takes the export's locks on `conn`, which then holds the open export
@@ -427,58 +420,10 @@ fn describe(error: &ExportError) -> String {
     }
 }
 
-/// How long the cancel request of a writer whose reader left may take to
-/// connect, and then to run.
-const CANCEL_LIMIT: Duration = Duration::from_secs(2);
-
-/// Asks the server to cancel the statement that backend `pid` runs, on a
-/// connection of its own opened with `connect`, never one of the pool. The
-/// export must not wait for the pool it holds a connection of. Returns
-/// whether the server sent the cancel signal.
-async fn cancel_statement(connect: &PgConnectOptions, pid: i32) -> bool {
-    let mut conn = match tokio::time::timeout(CANCEL_LIMIT, PgConnection::connect_with(connect))
-        .await
-    {
-        Ok(Ok(conn)) => conn,
-        Ok(Err(err)) => {
-            debug!(error = %ws_core::loggable_database_error(&err), "no connection to cancel an export");
-            return false;
-        }
-        Err(_) => {
-            debug!("connecting to cancel an export timed out");
-            return false;
-        }
-    };
-    let sent = tokio::time::timeout(
-        CANCEL_LIMIT,
-        sqlx::query_scalar::<_, bool>("SELECT pg_cancel_backend($1)")
-            .bind(pid)
-            .fetch_one(&mut conn),
-    )
-    .await;
-    let sent = match sent {
-        Ok(Ok(sent)) => sent,
-        Ok(Err(err)) => {
-            debug!(error = %ws_core::loggable_database_error(&err), "cancelling an export failed");
-            false
-        }
-        Err(_) => {
-            debug!("cancelling an export timed out");
-            false
-        }
-    };
-    // Closing does not wait for the server: the cancel is sent or not.
-    drop(conn);
-    sent
-}
-
 /// The task that writes the bundle into the channel, on the connection
 /// that holds the export transaction.
 struct Writer {
     conn: PoolConnection<Postgres>,
-    pid: i32,
-    /// How to reach the database outside the pool, for a cancel request.
-    connect: Arc<PgConnectOptions>,
     /// Only the test hooks read it.
     #[cfg_attr(not(test), allow(dead_code))]
     env: Env,
@@ -524,13 +469,7 @@ impl Writer {
                 () = closed => Ending::ReaderGone,
             }
         };
-        let Self {
-            mut conn,
-            pid,
-            connect,
-            sink,
-            ..
-        } = self;
+        let Self { mut conn, sink, .. } = self;
         // The response ends as soon as the channel closes: without the
         // last chunk, unless the bundle was complete.
         drop(sink);
@@ -552,16 +491,13 @@ impl Writer {
                 warn!("an export ran past its deadline");
             }
             Ending::ReaderGone => {
-                debug!("the reader closed an export");
                 // The writer may have stopped in the middle of a statement,
-                // which can be waiting for a lock and would not notice the
-                // closed connection. Cancel it from outside the pool. If the
-                // cancel fails, closing the connection below still ends the
-                // session once the statement returns, at the latest when the
-                // server-side timeouts end it at the deadline.
-                if !cancel_statement(&connect, pid).await {
-                    warn!("an export's statement could not be cancelled");
-                }
+                // which can be waiting for a lock. Closing the connection
+                // below closes its socket, and the server, which checks
+                // the socket every `client_check_interval`, ends the
+                // statement and the session. A server without that check
+                // ends them at the deadline.
+                debug!("the reader closed an export");
             }
         }
         // Closing the connection ends the session, its transaction, its
