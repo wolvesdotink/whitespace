@@ -7,6 +7,7 @@
 #[path = "../../../ws-storage/tests/common/mod.rs"]
 mod storage;
 
+pub mod gate;
 pub mod hub;
 pub mod wire;
 
@@ -262,6 +263,28 @@ pub fn channel_body() -> (
         receiver.recv().await.map(|item| (item, receiver))
     });
     (sender, Body::from_stream(stream))
+}
+
+/// A body that sends what the test puts into the channel, as
+/// [`channel_body`] does, and tells the test when the server first asks it
+/// for data.
+pub fn watched_body() -> (
+    tokio::sync::mpsc::UnboundedSender<Result<bytes::Bytes, std::io::Error>>,
+    tokio::sync::oneshot::Receiver<()>,
+    Body,
+) {
+    let (sender, receiver) = tokio::sync::mpsc::unbounded_channel();
+    let (polled, first_poll) = tokio::sync::oneshot::channel();
+    let stream = futures_util::stream::unfold(
+        (receiver, Some(polled)),
+        |(mut receiver, mut polled)| async move {
+            if let Some(polled) = polled.take() {
+                let _ = polled.send(());
+            }
+            receiver.recv().await.map(|item| (item, (receiver, None)))
+        },
+    );
+    (sender, first_poll, Body::from_stream(stream))
 }
 
 /// An upload request under `grant` that declares `len` bytes and sends

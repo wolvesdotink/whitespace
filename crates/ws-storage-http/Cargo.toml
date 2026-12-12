@@ -18,7 +18,7 @@ http-body-util = "0.1.5"
 # The delist poller's HTTP client and the connection loop of `serve`.
 hyper = { version = "1.13.1", default-features = false, features = ["client", "http1", "server"] }
 hyper-util = { version = "0.1.22", default-features = false, features = ["service", "tokio"] }
-tokio = { workspace = true, features = ["macros", "net", "rt", "sync", "time"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 tower = { workspace = true, features = ["util"] }
 tracing.workspace = true
 ws-core.workspace = true

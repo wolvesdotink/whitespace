@@ -20,13 +20,22 @@ pub struct Server {
 
 impl Server {
     pub async fn start(router: Router, header_read_timeout: Duration) -> Self {
+        let limits = super::Limits {
+            header_read_timeout,
+            ..super::limits()
+        };
+        Self::start_with(router, limits).await
+    }
+
+    /// The router on a socket, served with `limits`.
+    pub async fn start_with(router: Router, limits: super::Limits) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let (stop, stopped) = oneshot::channel::<()>();
         tokio::spawn(ws_storage_http::serve(
             listener,
             router,
-            header_read_timeout,
+            limits,
             async move {
                 let _ = stopped.await;
             },

@@ -97,7 +97,7 @@ impl FakeHub {
         tokio::spawn(ws_storage_http::serve(
             listener,
             router,
-            std::time::Duration::from_secs(30),
+            ws_storage_http::Limits::default(),
             async move {
                 let _ = stopped.await;
             },

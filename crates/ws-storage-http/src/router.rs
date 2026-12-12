@@ -372,6 +372,10 @@ where
     if !shared.provider.recovered() {
         return shared.problem(&method, "unavailable");
     }
+    // Section 10: an overload refuses the whole batch, before its body.
+    let Ok(permit) = Arc::clone(&shared.lease_batches).try_acquire_owned() else {
+        return shared.problem(&method, "unavailable");
+    };
     let headers = request.headers();
     // Section 6.1: a body above the cap is refused before parsing, here
     // even before reading it when its length says so. Every other check
@@ -385,15 +389,19 @@ where
         _ => {}
     }
     let media_type_ok = content_type_is(headers, LEASE_BATCH);
-    let body = match read_capped(
-        request.into_body(),
-        MAX_LEASE_BATCH_LEN,
-        shared.limits.upload_idle_timeout,
+    let body = match tokio::time::timeout(
+        shared.limits.lease_body_timeout,
+        read_capped(
+            request.into_body(),
+            MAX_LEASE_BATCH_LEN,
+            shared.limits.upload_idle_timeout,
+        ),
     )
     .await
     {
-        Ok(body) => body,
-        Err(code) => return shared.problem(&method, code),
+        Ok(Ok(body)) => body,
+        Ok(Err(code)) => return shared.problem(&method, code),
+        Err(_) => return shared.problem(&method, "request_timeout"),
     };
     if !media_type_ok {
         return shared.problem(&method, "unsupported_media_type");
@@ -403,16 +411,27 @@ where
         Err(code) => return shared.problem(&method, code.as_str()),
     };
     // Each lease after the one before it, each durable before the answer.
-    let mut results = Vec::with_capacity(batch.leases().len());
-    for lease in batch.leases() {
-        let result = match shared.provider.accept_lease(lease).await {
-            Ok(acknowledgement) => LeaseResult::Acknowledged(acknowledgement),
-            Err(error) => LeaseResult::Refused(
-                ProblemCode::new(code_of(&error)).unwrap_or_else(|_| ProblemCode::too_large()),
-            ),
-        };
-        results.push(result);
-    }
+    // The leases are handled in a task that holds the permit, so a batch
+    // whose client went away still counts until its last lease was
+    // handled, and the work the provider does for batches stays bounded.
+    let provider = shared.provider.clone();
+    let handled = tokio::spawn(async move {
+        let _permit = permit;
+        let mut results = Vec::with_capacity(batch.leases().len());
+        for lease in batch.leases() {
+            let result = match provider.accept_lease(lease).await {
+                Ok(acknowledgement) => LeaseResult::Acknowledged(acknowledgement),
+                Err(error) => LeaseResult::Refused(
+                    ProblemCode::new(code_of(&error)).unwrap_or_else(|_| ProblemCode::too_large()),
+                ),
+            };
+            results.push(result);
+        }
+        results
+    });
+    let Ok(results) = handled.await else {
+        return shared.problem(&method, "provider_failure");
+    };
     let answer = match LeaseBatchAnswer::new(results).and_then(|answer| answer.to_bytes()) {
         Ok(answer) => answer,
         Err(_) => return shared.problem(&method, "provider_failure"),
@@ -556,17 +575,31 @@ where
     };
     // Ends when the body is dropped: at its end, or when the server gives
     // up on it.
-    let (done, body_gone) = tokio::sync::oneshot::channel::<()>();
+    let (done, mut body_gone) = tokio::sync::oneshot::channel::<()>();
+    // Notified each time the server takes a chunk.
+    let progress = Arc::new(tokio::sync::Notify::new());
     if let Some(abort) = abort.cloned() {
         let ended = download.ended();
         let note_reset = note_reset.clone();
+        let progress = Arc::clone(&progress);
+        let write_timeout = shared.limits.download_write_timeout;
         tokio::spawn(async move {
-            tokio::select! {
-                () = ended => {
-                    note_reset();
-                    abort.abort();
+            let mut ended = std::pin::pin!(ended);
+            loop {
+                tokio::select! {
+                    () = &mut ended => {
+                        note_reset();
+                        abort.abort();
+                        return;
+                    }
+                    _ = &mut body_gone => return,
+                    () = progress.notified() => {}
+                    // The client took no bytes for too long.
+                    () = tokio::time::sleep(write_timeout) => {
+                        abort.abort();
+                        return;
+                    }
                 }
-                _ = body_gone => {}
             }
         });
     }
@@ -579,7 +612,9 @@ where
     let stream = futures_util::stream::unfold(Some(state), move |state| {
         let note_reset = note_reset.clone();
         let counters = Arc::clone(&counters);
+        let progress = Arc::clone(&progress);
         async move {
+            progress.notify_one();
             let mut state = state?;
             let next = tokio::select! {
                 biased;

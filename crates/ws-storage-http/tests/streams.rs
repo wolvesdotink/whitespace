@@ -22,9 +22,6 @@ use ws_storage::UploadPolicy;
 /// Large enough that a socket cannot buffer all of it.
 const LARGE: usize = 16 << 20;
 
-/// Large enough that the socket buffers fill long before its end.
-const HUGE: usize = 64 << 20;
-
 /// When the object `id` stops being live by time.
 async fn live_until(f: &Fixture, id: ContentId) -> ws_protocol::UnixTime {
     ws_storage::rules::live_until(t(f.retain_until(id).await.unwrap()))
@@ -414,70 +411,167 @@ mod socket_requests {
         })
         .await;
     }
+}
 
-    /// A client that reads the head and a little, then stops reading. It
-    /// returns once the server has stopped handing bytes to the socket,
-    /// whose buffers are full: from then on only the adapter's own watch
-    /// of the object can end the answer.
-    async fn stalled_download(server: &Server, http: &Api, id: ContentId) -> common::wire::Conn {
-        let mut conn = server.connect_small().await;
-        conn.send(&get_head(&object_path(id), "")).await;
-        let head = conn.head().await;
-        assert_eq!(head.status, 200);
-        assert_eq!(head.content_length(), HUGE);
-        conn.read_up_to(1000).await;
-        let mut last = 0;
-        let mut same = 0;
-        wait_until("the server stops writing", || {
-            let sent = http.bytes_sent();
-            same = if sent == last && sent > 0 {
-                same + 1
-            } else {
-                0
-            };
-            last = sent;
-            let stalled = same >= 20;
-            async move { stalled }
-        })
-        .await;
-        assert!(http.bytes_sent() < HUGE as u64, "the whole object was sent");
-        conn
+/// Downloads whose client stops taking bytes, over a transport that tells
+/// the test when the server's write is pending and when the server drops
+/// the connection.
+mod stalled_downloads {
+    use super::*;
+    use common::gate::{Gate, gated};
+    use tokio::io::AsyncWriteExt;
+
+    /// What the server may write before its writes are pending: the head
+    /// and a part of the body.
+    const BUDGET: usize = 64 << 10;
+
+    /// Serves `http` on a gated connection, asks for `id`, and returns
+    /// once a write of the server is pending: the server is blocked on the
+    /// client, which takes no more bytes.
+    async fn stalled(http: &Api, id: ContentId) -> (tokio::io::DuplexStream, Gate) {
+        let (mut client, io, gate) = gated(BUDGET);
+        tokio::spawn(ws_storage_http::serve_connection(
+            io,
+            http.router(),
+            WAIT_LIMIT,
+        ));
+        client
+            .write_all(&get_head(&object_path(id), ""))
+            .await
+            .unwrap();
+        gate.write_pending().await;
+        assert!(!gate.is_dropped());
+        (client, gate)
+    }
+
+    /// The connection is gone, and the server wrote nothing past its
+    /// budget: the gate never opened.
+    async fn closed_while_blocked(gate: &Gate) {
+        gate.dropped().await;
+        assert_eq!(gate.written(), BUDGET);
     }
 
     #[sqlx::test(migrations = false)]
     async fn a_delisting_closes_a_stalled_download(pool: PgPool) {
         let f = fixture(pool).await;
         let http = api(&f, limits());
-        let server = Server::start(http.router(), WAIT_LIMIT).await;
-        let id = put_large(&f, &object(6, HUGE)).await;
-        let mut conn = stalled_download(&server, &http, id).await;
+        let id = put_large(&f, &object(6, 1 << 20)).await;
+        let (_client, gate) = stalled(&http, id).await;
         f.provider.delist(id).await.unwrap();
-        // The connection closes while the client reads nothing.
-        wait_until("the stream is reset", || async {
-            http.streams_reset() == 1
-        })
-        .await;
-        let received = 1000 + conn.read_to_close().await;
-        assert!(received < HUGE, "the whole object arrived");
+        closed_while_blocked(&gate).await;
+        assert_eq!(http.streams_reset(), 1);
     }
 
     #[sqlx::test(migrations = false)]
     async fn an_expiry_closes_a_stalled_download(pool: PgPool) {
         let f = fixture(pool).await;
         let http = api(&f, limits());
-        let server = Server::start(http.router(), WAIT_LIMIT).await;
-        let id = put_large(&f, &object(7, HUGE)).await;
-        let mut conn = stalled_download(&server, &http, id).await;
+        let id = put_large(&f, &object(7, 1 << 20)).await;
+        let (_client, gate) = stalled(&http, id).await;
         f.clock.set(live_until(&f, id).await);
-        wait_until("the stream is reset", || async {
-            http.streams_reset() == 1
-        })
-        .await;
-        let received = 1000 + conn.read_to_close().await;
-        assert!(received < HUGE, "the whole object arrived");
+        closed_while_blocked(&gate).await;
+        assert_eq!(http.streams_reset(), 1);
         // And the object is not found any more.
-        let mut conn = server.connect().await;
-        conn.send(&get_head(&object_path(id), "")).await;
-        assert_eq!(conn.answer().await.0.status, 404);
+        call(&http.router(), get(&object_path(id)))
+            .await
+            .expect(404, "not_found");
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn a_client_that_takes_no_bytes_loses_its_download(pool: PgPool) {
+        let f = fixture(pool).await;
+        let mut lim = limits();
+        lim.download_write_timeout = Duration::from_millis(100);
+        lim.max_concurrent_downloads = 1;
+        let http = api(&f, lim);
+        let id = put_large(&f, &object(8, 1 << 20)).await;
+        let (_client, gate) = stalled(&http, id).await;
+        // The object stays live; only the write-idle deadline ends it.
+        closed_while_blocked(&gate).await;
+        assert_eq!(http.streams_reset(), 0);
+        // Its slot is free again.
+        let answer = call(&http.router(), get_range(id, "bytes=0-9")).await;
+        assert_eq!(answer.status, StatusCode::PARTIAL_CONTENT);
+    }
+}
+
+/// The limits of section 10 that bound what unauthenticated clients and
+/// lease batches can hold.
+mod limits {
+    use super::*;
+    use axum::body::Body;
+    use axum::http::Request;
+
+    #[sqlx::test(migrations = false)]
+    async fn a_connection_over_the_cap_is_unavailable(pool: PgPool) {
+        let f = fixture(pool).await;
+        let mut lim = limits();
+        lim.max_connections = 1;
+        let server = Server::start_with(api(&f, lim).router(), lim).await;
+        // The first connection holds the one place, sending nothing yet.
+        let mut first = server.connect().await;
+        let mut second = server.connect().await;
+        second.send(&get_head("/provider", "")).await;
+        let (head, body) = second.answer().await;
+        assert_eq!((head.status, code_of(&body).as_str()), (503, "unavailable"));
+        assert_eq!(head.header("retry-after"), Some("5"));
+        assert_eq!(head.header("connection"), Some("close"));
+        assert_eq!(second.read_to_close().await, 0);
+        // The first connection is served.
+        first.send(&get_head("/provider", "")).await;
+        assert_eq!(first.answer().await.0.status, 200);
+    }
+
+    fn lease_request(body: Body) -> Request<Body> {
+        Request::post("/v1/leases")
+            .header(
+                header::CONTENT_TYPE,
+                "application/vnd.whitespace.lease-batch",
+            )
+            .body(body)
+            .unwrap()
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn a_lease_batch_over_the_cap_is_unavailable(pool: PgPool) {
+        let f = fixture(pool).await;
+        let mut lim = limits();
+        lim.max_concurrent_lease_batches = 1;
+        let router = api(&f, lim).router();
+        let (sender, first_poll, body) = watched_body();
+        let running = tokio::spawn({
+            let router = router.clone();
+            async move { call(&router, lease_request(body)).await }
+        });
+        // The first batch is being read, and holds the one place.
+        tokio::time::timeout(WAIT_LIMIT, first_poll)
+            .await
+            .unwrap()
+            .unwrap();
+        let answer = call(&router, lease_request(Body::from(vec![1u8, 0, 0]))).await;
+        answer.expect(503, "unavailable");
+        assert_eq!(answer.header(header::RETRY_AFTER), Some("5"));
+        // Once the first batch ends, the next one is taken.
+        drop(sender);
+        join(running).await.expect(400, "malformed");
+        call(&router, lease_request(Body::from(vec![1u8, 0, 0])))
+            .await
+            .expect(400, "malformed");
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn a_lease_body_that_takes_too_long_in_all_times_out(pool: PgPool) {
+        let f = fixture(pool).await;
+        let mut lim = limits();
+        // The idle timeout is past the time the test waits for an answer:
+        // only the total deadline can end the request.
+        lim.upload_idle_timeout = WAIT_LIMIT * 2;
+        lim.lease_body_timeout = Duration::from_millis(100);
+        let router = api(&f, lim).router();
+        let (sender, body) = channel_body();
+        sender.send(Ok(vec![1u8].into())).unwrap();
+        let answer = call(&router, lease_request(body)).await;
+        answer.expect(408, "request_timeout");
+        drop(sender);
     }
 }

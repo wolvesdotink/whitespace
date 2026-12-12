@@ -84,6 +84,26 @@ pub struct Limits {
     /// How long a connection may take to send its request headers, for
     /// [`serve`](crate::serve). The binding asks for at least 30 seconds.
     pub header_read_timeout: Duration,
+    /// The most connections [`serve`](crate::serve) keeps open at once,
+    /// whatever they do. One more gets `503 unavailable` with
+    /// `Retry-After` and is closed before its request is read.
+    pub max_connections: usize,
+    /// The most lease batches the adapter takes at once, from the first
+    /// byte of the body until every lease of the batch was handled, also
+    /// when the client went away meanwhile. One more is refused with
+    /// `unavailable` before its body is read. Each batch holds up to
+    /// 8659044 bytes of body.
+    pub max_concurrent_lease_batches: usize,
+    /// How long the body of a lease batch may take to arrive, in all. Past
+    /// it the adapter answers `408 request_timeout`, also to a client that
+    /// keeps sending a byte now and then.
+    pub lease_body_timeout: Duration,
+    /// How long a download may wait for its client to take more bytes.
+    /// Past it the adapter closes the connection, which frees the
+    /// download's slot. It needs a server that drops a connection on a
+    /// [`ConnectionAbort`](crate::ConnectionAbort), such as
+    /// [`serve`](crate::serve).
+    pub download_write_timeout: Duration,
     /// The most uploads the adapter runs at once. One more is refused with
     /// `unavailable`, as an overload.
     pub max_concurrent_uploads: usize,
@@ -102,6 +122,10 @@ impl Default for Limits {
             max_lease_batch: u16::try_from(MAX_LEASE_BATCH).unwrap_or(u16::MAX),
             upload_idle_timeout: Duration::from_secs(60),
             header_read_timeout: Duration::from_secs(30),
+            max_connections: 8192,
+            max_concurrent_lease_batches: 8,
+            lease_body_timeout: Duration::from_secs(60),
+            download_write_timeout: Duration::from_secs(60),
             max_concurrent_uploads: 256,
             max_concurrent_downloads: 4096,
             retry_after: Duration::from_secs(5),
@@ -122,10 +146,18 @@ impl Limits {
         if self.max_lease_batch == 0 || usize::from(self.max_lease_batch) > MAX_LEASE_BATCH {
             return Err(ConfigError("the max lease batch is not 1 to 16"));
         }
-        if self.upload_idle_timeout.is_zero() || self.header_read_timeout.is_zero() {
+        if self.upload_idle_timeout.is_zero()
+            || self.header_read_timeout.is_zero()
+            || self.lease_body_timeout.is_zero()
+            || self.download_write_timeout.is_zero()
+        {
             return Err(ConfigError("a timeout is zero"));
         }
-        if self.max_concurrent_uploads == 0 || self.max_concurrent_downloads == 0 {
+        if self.max_concurrent_uploads == 0
+            || self.max_concurrent_downloads == 0
+            || self.max_connections == 0
+            || self.max_concurrent_lease_batches == 0
+        {
             return Err(ConfigError("a concurrency limit is zero"));
         }
         Ok(())

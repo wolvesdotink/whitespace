@@ -31,9 +31,17 @@
 //!   that receives no byte for [`Limits::upload_idle_timeout`] gives
 //!   `408 request_timeout`. An upload that runs past its grant's completion
 //!   deadline gives `403 expired`.
-//! - More uploads or downloads than [`Limits`] allows at once give
-//!   `503 unavailable` with `Retry-After`. Per-account limits come from the
-//!   provider's [`ws_storage::UploadPolicy`] and give `429 rate_limited`.
+//! - More connections, uploads, downloads or lease batches than [`Limits`]
+//!   allows at once give `503 unavailable` with `Retry-After`. Per-account
+//!   limits come from the provider's [`ws_storage::UploadPolicy`] and give
+//!   `429 rate_limited`.
+//! - A lease batch body that takes longer than
+//!   [`Limits::lease_body_timeout`] in all gives `408 request_timeout`. A
+//!   download whose client takes no bytes for
+//!   [`Limits::download_write_timeout`] loses its connection.
+//! - Conformance to section 8.3 needs a server that drops a connection
+//!   when a download asks it to. [`StorageHttp::serve`] is that server;
+//!   see [`serve()`] for what another server must do.
 //! - `If-Match` that matches no entity tag gives `412` with the code
 //!   `precondition_failed` (section 9). Every field line of `If-Match` and
 //!   of `If-None-Match` counts, as one list (RFC 9110 section 5.3).
@@ -60,12 +68,14 @@ mod range;
 mod router;
 mod serve;
 
+use std::future::Future;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use axum::Router;
 use bytes::Bytes;
+use tokio::net::TcpListener;
 use tokio::sync::Semaphore;
 use tokio::task::JoinHandle;
 use ws_protocol::http::ProviderDescription;
@@ -78,7 +88,9 @@ pub use config::{
 pub use poller::{DelistPoller, DelistSource, FetchError, PollOutcome, PollStep};
 pub use problem::status_of;
 pub use range::parse_range;
-pub use serve::{ConnectionAbort, serve};
+pub use serve::{
+    ConnectionAbort, ConnectionAborted, MAX_CONNECTION_BUFFER, serve, serve_connection,
+};
 
 /// The protocol versions the adapter speaks.
 pub const PROTOCOL_VERSIONS: [u8; 1] = [1];
@@ -90,6 +102,7 @@ pub(crate) struct Shared<B, S, K, C> {
     pub(crate) description: Bytes,
     pub(crate) uploads: Arc<Semaphore>,
     pub(crate) downloads: Arc<Semaphore>,
+    pub(crate) lease_batches: Arc<Semaphore>,
     pub(crate) counters: Arc<Counters>,
 }
 
@@ -170,6 +183,7 @@ where
             description: Bytes::from(description),
             uploads: Arc::new(Semaphore::new(limits.max_concurrent_uploads)),
             downloads: Arc::new(Semaphore::new(limits.max_concurrent_downloads)),
+            lease_batches: Arc::new(Semaphore::new(limits.max_concurrent_lease_batches)),
             counters: Arc::default(),
         });
         Ok(Self {
@@ -179,12 +193,26 @@ where
         })
     }
 
-    /// The router of every endpoint. Mount it at the provider's base URL,
-    /// with [`serve`] or any other server.
+    /// The router of every endpoint, to mount at the provider's base URL.
+    ///
+    /// To serve it conformantly, use [`serve`](Self::serve). A server of
+    /// the host's own, such as `axum::serve`, must also drop a connection
+    /// when a download asks it to, through a [`ConnectionAbort`] in each
+    /// request's extensions: see the documentation of [`serve`](crate::serve()).
+    /// Without that, a download whose client stopped reading is not
+    /// stopped when its object stops being live (section 8.3), and the
+    /// write-idle deadline does nothing.
     pub fn router(&self) -> Router {
         Router::new()
             .fallback(router::dispatch::<B, S, K, C>)
             .with_state(Arc::clone(&self.shared))
+    }
+
+    /// Serves the router on `listener` until `shutdown` ends, with the
+    /// connection limits of the configuration: the conformant way to run
+    /// the API. See [`serve`](crate::serve()).
+    pub async fn serve(&self, listener: TcpListener, shutdown: impl Future<Output = ()> + Send) {
+        serve::serve(listener, self.router(), self.config.limits, shutdown).await;
     }
 
     /// The provider.
