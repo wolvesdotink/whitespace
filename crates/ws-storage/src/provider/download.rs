@@ -76,9 +76,11 @@ impl RangeRequest {
 /// generation it reads is still the one attached to the content id and
 /// that the object is live and not delisted. So once an object is no
 /// longer live, the download stops at the next chunk, section 10.4
-/// "Deleting". A chunk handed out before can still go out; a transport
-/// that must stop such a write at once registers a callback with
-/// [`on_end`](Self::on_end).
+/// "Deleting". A chunk handed out before the download ends may still be
+/// buffered by the transport adapter. An adapter that needs to stop
+/// admitting transport calls for the download registers a callback with
+/// [`on_end`](Self::on_end). A call already admitted may run to
+/// completion.
 ///
 /// # The end signal
 ///
@@ -301,10 +303,10 @@ where
     /// The callback runs synchronously inside the call that sets the
     /// signal: that call returns only after the callback returned. For a
     /// step of this provider that detaches the object, that is inside the
-    /// step's task, right after the step is durable. So a transport that
-    /// stops its writes in the callback stops them in the same step in
-    /// which the provider publishes its decision, without waiting for a
-    /// task of its own to be scheduled.
+    /// step's task, right after the step is durable. A transport adapter
+    /// can use the callback to stop admitting further transport calls in
+    /// the same step, without waiting for a task of its own to be
+    /// scheduled. A call already admitted may run to completion.
     ///
     /// The callback must be short, and must not block, panic, or call
     /// back into the provider or this download: no lock of the provider is

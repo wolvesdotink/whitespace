@@ -31,14 +31,15 @@
 //!   after it read that the generation is detached, which is durable,
 //!   and before it takes the backend fence and deletes the bytes.
 //! - Expiry watch and recheck, `Download::ended`: when a fresh read finds
-//!   the object no longer served; its bytes go only after a sweep
-//!   decision, which sets it first.
+//!   the object no longer served. Before deleting the generation's bytes,
+//!   a sweep sets the end signals in its own provider instance's
+//!   registry.
 //! - State store error, in `Download::ended` and in
 //!   `Download::next_chunk`: when the read fails; it deletes nothing.
 //! - Check before a chunk, `Download::next_chunk`: when the check finds
-//!   the object no longer served, or the bytes missing. Missing bytes come
-//!   after a deletion, which set the signal before it started, so this is
-//!   only a fallback.
+//!   the object no longer served or the bytes missing. The deleting
+//!   instance signals its own registry before deleting bytes. A download
+//!   in another instance can discover the deletion through its own check.
 //!
 //! # Locks
 //!

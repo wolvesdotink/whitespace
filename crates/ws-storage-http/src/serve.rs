@@ -1,7 +1,7 @@
 //! The connection loop of the router, with the per-connection abort that
-//! lets a download close its connection at once when its object stops
-//! being live (section 8.3 of the binding), or when its client stops
-//! taking bytes.
+//! lets a download close its connection when the provider observes that
+//! its object stopped being live (section 8.3 of the binding), or when
+//! its client stops taking bytes.
 //!
 //! # What a host must use to be conformant
 //!

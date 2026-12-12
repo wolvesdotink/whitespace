@@ -80,7 +80,8 @@ where
         match outcome {
             LeaseOutcome::Accepted { states, ended } => {
                 // Objects that the step deleted because they were no
-                // longer live: their open downloads learn it at once.
+                // longer live: this task sets the end signals of their
+                // open downloads in this provider instance.
                 for generation in ended {
                     self.objects_ended(generation);
                 }

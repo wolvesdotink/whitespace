@@ -382,7 +382,8 @@ where
         // Step 2.
         let outcome = state.make_servable(&staged, &self.inner.clock).await?;
         // An object that was no longer live and that the step deleted
-        // first: its open downloads learn it at once.
+        // first: this task sets the end signals of its open downloads in
+        // this provider instance.
         if let ServableOutcome::Attached {
             ended: Some(generation),
         } = outcome

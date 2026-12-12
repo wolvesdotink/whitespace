@@ -1,6 +1,7 @@
 //! Delistings and deletion decisions whose deletion of bytes blocks or
 //! fails: every entry of a page is recorded and the cursor moves first,
-//! and downloads learn that their object ended before any deletion.
+//! and cleanup signals the downloads registered in the deleting provider
+//! instance before deleting bytes.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};

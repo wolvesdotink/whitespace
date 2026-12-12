@@ -545,9 +545,10 @@ fn insert_etag(headers: &mut HeaderMap, etag: &str) {
     }
 }
 
-/// The body of a download. It stops at once, with an error that makes the
-/// server close the connection or reset the stream, when the object stops
-/// being live (section 8.3). With a [`ConnectionAbort`] from
+/// The body of a download. It ends, with an error that makes the server
+/// close the connection or reset the stream, when the provider observes
+/// that the object stopped being live (section 8.3). With a
+/// [`ConnectionAbort`] from
 /// [`serve`](crate::serve), the download's end signal also closes the
 /// connection, inside the step that sets it, while a slow client keeps
 /// the body from being polled.

@@ -90,10 +90,11 @@ where
     /// download of that generation. Returns the detached generation, whose
     /// bytes are still to delete.
     ///
-    /// The signal comes right after the step is durable, inside the task
-    /// that runs it: before any deletion of bytes, which may block or
-    /// fail, and whether or not the caller is still there. The downloads'
-    /// callbacks have run when this returns.
+    /// After the step is durable, its task sets the end signals in this
+    /// provider instance's registry, even if the caller has dropped the
+    /// future. Those callbacks have run when this method returns. A
+    /// cleanup in another provider instance can delete the bytes before
+    /// this task signals its downloads.
     async fn record_delisting(
         &self,
         content_id: ContentId,
@@ -155,8 +156,10 @@ where
     /// Step 3 lists each generation durably as it goes, so a sweep that
     /// runs meanwhile may delete the bytes of a generation this page
     /// already listed while later entries are still being recorded and
-    /// before next is stored. That deletion is safe, since the object
-    /// stopped being served and its downloads were signalled first.
+    /// before next is stored. The generation is durably detached before
+    /// the sweep can delete it. Before deleting the bytes, the sweeping
+    /// instance signals the downloads of that generation in its own
+    /// registry.
     ///
     /// A page that fails changes nothing.
     ///
