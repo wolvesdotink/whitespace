@@ -32,10 +32,10 @@
 //!
 //! Startup loads the certificates already committed to the database when
 //! it reads them, then adds the configured files. Omitting a file from a
-//! sequential restart preserves its stored certificate. The start records
-//! the fingerprint of its hub key configuration. Each fenced operation
-//! checks the active fingerprint, and a mismatch at that check returns
-//! 503 `hub_key_unusable`.
+//! sequential restart preserves its stored certificate. A successful
+//! activation records the fingerprint of the process's hub key
+//! configuration. Each fenced operation checks the active fingerprint,
+//! and a mismatch at that check returns 503 `hub_key_unusable`.
 //!
 //! The certificates are read once. When one runs out while the server
 //! runs, the hub stops signing with that key: a new publication outside

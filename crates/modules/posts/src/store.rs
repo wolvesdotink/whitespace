@@ -28,12 +28,14 @@
 //!    to commit;
 //! 2. the shared lock on the post's signing key, through
 //!    [`KeyDirectory::lock_device_key`], which a revocation of that key
-//!    waits for. Then whether a hub key certificate the hub retained
-//!    names that key, through [`HubDirectory::certified_hub_keys`], which
-//!    reads the certificates this process loaded: under the configuration
-//!    row they are the retained ones, because a start that stores a
-//!    certificate holds that row exclusively and either activates a
-//!    configuration that loaded it or marks the active one unusable;
+//!    waits for. The publication then uses
+//!    [`HubDirectory::certified_hub_keys`] to check whether a retained hub
+//!    certificate names the signing key. Once the publication passes the
+//!    configuration check, the process's loaded certificates match the
+//!    retained set. A start that commits new certificates holds the
+//!    configuration row exclusively and either activates its fingerprint,
+//!    marks a previously activated configuration unusable, or preserves
+//!    the never-activated fingerprint;
 //! 3. no lock: it reads the receipt time with
 //!    [`KeyDirectory::peek_hub_clock`], a plain read of the stored clock
 //!    that takes no lock, waits for none and stores nothing;

@@ -50,15 +50,16 @@ CREATE TABLE provider_entries (
 
 -- The hub key configuration that may serve and sign: the BLAKE3
 -- fingerprint of the hub root key, the working keys and their roles, the
--- directory key, the provider settings and the certificate set. A process
--- stores its own at start, holding this row exclusively. Each fenced
--- operation checks its fingerprint while holding this row shared and
--- returns 503 `hub_key_unusable` on mismatch. A response based on a
--- transaction that completed before cutover can arrive after cutover. A
--- working-key refusal that commits new certificates sets the fingerprint
--- to the unusable value if the configuration was previously activated.
--- Before the first successful activation, the row keeps its
--- never-activated value. This table holds one row.
+-- directory key, the provider settings and the certificate set. Startup
+-- holds this row exclusively. A successful activation records the
+-- process's fingerprint here. Each fenced operation checks its
+-- fingerprint while holding this row shared and returns 503
+-- `hub_key_unusable` on mismatch. A response based on a transaction that
+-- completed before cutover can arrive after cutover. A working-key
+-- refusal that commits new certificates sets the fingerprint to the
+-- unusable value if the configuration was previously activated. Before
+-- the first successful activation, the row keeps its never-activated
+-- value. This table holds one row.
 CREATE TABLE configuration (
     singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
     fingerprint bytea NOT NULL CHECK (octet_length(fingerprint) = 32),
