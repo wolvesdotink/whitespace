@@ -8,7 +8,7 @@
 
 `storage-http-v1.json` holds the test vectors for the bodies and headers of the HTTP binding of the storage protocol, and for the signed delist page of section 16 of the storage protocol, whose cases need the cursor of a request. Section 12 of [docs/protocol/storage-http.md](../../../../docs/protocol/storage-http.md) explains it.
 
-`directory-v1.json` holds the test vectors for version 1 of the key directory: hub key certificates and the keyring, key standing answers, root key statements and pinning, provider entries, and the conversion of verified answers into the answers that post verification takes. Section 17 of [docs/protocol/directory.md](../../../../docs/protocol/directory.md) explains it.
+`directory-v1.json` holds the test vectors for version 1 of the key directory: hub key certificates and the keyring, key standing answers, root key statements and pinning, provider entries, and the signer standing that post verification resolves from them. Section 17 of [docs/protocol/directory.md](../../../../docs/protocol/directory.md) explains it.
 
 All five files are generated from fixed key seeds with deterministic ML-DSA signing, so generating them again gives the same bytes. The tests `tests/vectors.rs`, `tests/identity_vectors.rs`, `tests/post_vectors.rs`, `tests/http_vectors.rs` and `tests/directory_vectors.rs` fail when a committed file differs from what its generator produces. After a deliberate format change, regenerate them with:
 
