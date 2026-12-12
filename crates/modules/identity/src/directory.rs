@@ -1,0 +1,110 @@
+//! The hub's records of device keys and its clock, for other modules:
+//! the identity module's implementation of [`ws_core::KeyDirectory`].
+
+use std::sync::Arc;
+
+use sqlx::PgConnection;
+use ws_core::{DeviceKeyRecord, KeyDirectory, LookupError, LookupFuture};
+use ws_protocol::{KeyId, UnixTime};
+
+use crate::clock::{Clock, SystemClock};
+use crate::env::Env;
+use crate::error::Failure;
+use crate::store::{self, KeyStanding};
+
+/// The identity module's [`KeyDirectory`]. Put it into the app state with
+/// [`AppState::with_key_directory`](ws_core::AppState::with_key_directory).
+///
+/// - [`KeyDirectory::lock_device_key`] takes a shared lock on the key's
+///   row. The recording of a revocation or sign-out takes an exclusive
+///   lock on the same row first and reads the hub clock after it holds it.
+///   So a revocation either is recorded before the caller locks the key,
+///   and the caller sees it, or waits until the caller commits and then
+///   records an R at or after every hub clock reading the caller took.
+/// - [`KeyDirectory::hub_clock`] is the hub clock of section 11 of
+///   `docs/protocol/identity.md`, the same one that dates revocations, so
+///   a time another module records compares with R.
+///
+/// Locks are taken in the module's order: device key rows, then the clock
+/// row.
+pub struct IdentityDirectory {
+    env: Env,
+}
+
+impl IdentityDirectory {
+    /// The directory, reading the system time from the operating system.
+    pub fn new() -> Self {
+        Self::with_clock(Arc::new(SystemClock))
+    }
+
+    /// The directory, reading the system time from `clock`. For tests.
+    pub fn with_clock(clock: Arc<dyn Clock>) -> Self {
+        Self {
+            env: Env::new(clock),
+        }
+    }
+}
+
+impl Default for IdentityDirectory {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl std::fmt::Debug for IdentityDirectory {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("IdentityDirectory").finish_non_exhaustive()
+    }
+}
+
+fn lookup_error(failure: Failure) -> LookupError {
+    match failure {
+        Failure::Database(err) => LookupError::Database(err),
+        Failure::Internal(what) => LookupError::Internal(what),
+        Failure::Refused(_) => LookupError::Internal("a lookup was refused"),
+    }
+}
+
+fn record((account, key, revoked_at): KeyStanding) -> DeviceKeyRecord {
+    DeviceKeyRecord {
+        account,
+        key,
+        revoked_at,
+    }
+}
+
+impl KeyDirectory for IdentityDirectory {
+    fn lock_device_key<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        key_id: &'a KeyId,
+    ) -> LookupFuture<'a, Option<DeviceKeyRecord>> {
+        Box::pin(async move {
+            store::lock_key_standing(conn, key_id)
+                .await
+                .map(|standing| standing.map(record))
+                .map_err(lookup_error)
+        })
+    }
+
+    fn device_keys<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        key_ids: &'a [KeyId],
+    ) -> LookupFuture<'a, Vec<(KeyId, DeviceKeyRecord)>> {
+        Box::pin(async move {
+            store::key_standings(conn, key_ids)
+                .await
+                .map(|rows| rows.into_iter().map(|(id, s)| (id, record(s))).collect())
+                .map_err(lookup_error)
+        })
+    }
+
+    fn hub_clock<'a>(&'a self, conn: &'a mut PgConnection) -> LookupFuture<'a, UnixTime> {
+        Box::pin(async move {
+            store::hub_clock(conn, &self.env)
+                .await
+                .map_err(lookup_error)
+        })
+    }
+}

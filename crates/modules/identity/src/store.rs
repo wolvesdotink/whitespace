@@ -32,7 +32,9 @@
 //! stale once the wait ends. It then decides, with that reading, whether to
 //! create, change or delete rows. Locks are taken in one order:
 //! reservation rows, then device key rows, then the clock row, which
-//! [`hub_clock`] locks when it moves the clock forward. So no two
+//! [`hub_clock`] locks when it moves the clock forward. Another module that
+//! reads a key's standing through [`lock_key_standing`] and then the hub
+//! clock, in its own transaction, takes the same two in the same order. So no two
 //! transactions of this module wait for each other in a cycle.
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
@@ -590,6 +592,82 @@ pub(crate) async fn device_key(
     .bind(&account.as_bytes()[..])
     .fetch_optional(pool)
     .await?)
+}
+
+/// What the hub records about one device key, for another module: the
+/// account, the encoded verifying key and R, if a revocation is recorded.
+pub(crate) type KeyStanding = (AccountId, Vec<u8>, Option<UnixTime>);
+
+/// The standing of `key_id`, locked against the recording of a revocation
+/// until the caller's transaction ends. `FOR SHARE` conflicts with the
+/// `FOR NO KEY UPDATE` that [`record_revocation`] takes first, and not with
+/// another `FOR SHARE`. The statement that waits for the lock reads only
+/// the key's row, and the revocation is read in a second statement, after
+/// the lock is held, as the module docs explain.
+pub(crate) async fn lock_key_standing(
+    conn: &mut PgConnection,
+    key_id: &KeyId,
+) -> Result<Option<KeyStanding>, Failure> {
+    let row: Option<(Vec<u8>, Vec<u8>)> = sqlx::query_as(
+        "SELECT account, device_key FROM identity.device_keys WHERE key_id = $1 FOR SHARE",
+    )
+    .bind(&key_id.as_bytes()[..])
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some((account, device_key)) = row else {
+        return Ok(None);
+    };
+    let revoked_at: Option<i64> =
+        sqlx::query_scalar("SELECT recorded_at FROM identity.revocations WHERE key_id = $1")
+            .bind(&key_id.as_bytes()[..])
+            .fetch_optional(&mut *conn)
+            .await?;
+    Ok(Some((
+        account_id(&account)?,
+        device_key,
+        revoked_at
+            .map(from_db)
+            .transpose()?
+            .map(UnixTime::from_secs),
+    )))
+}
+
+/// The standing of each key of `key_ids` that the hub has a record of,
+/// without locking.
+pub(crate) async fn key_standings(
+    conn: &mut PgConnection,
+    key_ids: &[KeyId],
+) -> Result<Vec<(KeyId, KeyStanding)>, Failure> {
+    let ids: Vec<Vec<u8>> = key_ids.iter().map(|id| id.as_bytes().to_vec()).collect();
+    let rows: Vec<(Vec<u8>, Vec<u8>, Vec<u8>, Option<i64>)> = sqlx::query_as(
+        "SELECT d.key_id, d.account, d.device_key, r.recorded_at
+         FROM identity.device_keys d LEFT JOIN identity.revocations r ON r.key_id = d.key_id
+         WHERE d.key_id = ANY($1)",
+    )
+    .bind(&ids)
+    .fetch_all(&mut *conn)
+    .await?;
+    rows.into_iter()
+        .map(|(id, account, device_key, revoked_at)| {
+            Ok((
+                key_id(&id)?,
+                (
+                    account_id(&account)?,
+                    device_key,
+                    revoked_at
+                        .map(from_db)
+                        .transpose()?
+                        .map(UnixTime::from_secs),
+                ),
+            ))
+        })
+        .collect()
+}
+
+fn account_id(bytes: &[u8]) -> Result<AccountId, Failure> {
+    <[u8; 16]>::try_from(bytes)
+        .map(AccountId::from_bytes)
+        .map_err(|_| Failure::Internal("account id of the wrong length in the database"))
 }
 
 /// Records the revocation or sign-out of `key_id`, which must be a device

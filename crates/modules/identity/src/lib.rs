@@ -70,6 +70,16 @@
 //! the app state, configured with the audience of the hub. No module
 //! depends on this crate for that.
 //!
+//! # Device keys for other modules
+//!
+//! [`IdentityDirectory`] implements [`ws_core::KeyDirectory`]: another
+//! module reads the standing of a device key and the hub clock inside its
+//! own transaction, through this crate's queries. Its shared lock on a key
+//! orders the read against the recording of a revocation, so a module that
+//! dates something by the hub clock while it holds the lock never gets a
+//! time after R for a key it saw unrevoked. The posts module relies on it
+//! for the receipt time of a post.
+//!
 //! # Concurrency
 //!
 //! Every writing transaction runs at `READ COMMITTED`, whatever the
@@ -94,6 +104,7 @@
 //! [`Clock`], which tests replace with a [`ManualClock`].
 
 mod clock;
+mod directory;
 mod env;
 mod error;
 mod hooks;
@@ -117,6 +128,7 @@ use ws_core::{AppState, Migration, Module};
 use crate::env::Env;
 
 pub use clock::{Clock, ManualClock, SystemClock};
+pub use directory::IdentityDirectory;
 pub use error::{Code, Place, Refusal, status};
 pub use routes::{
     AccountCreated, AccountKeysView, DeviceView, NewAccount, NewCertificate, NewRevocation,
