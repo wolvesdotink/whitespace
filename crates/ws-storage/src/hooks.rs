@@ -96,13 +96,30 @@ mod imp {
         /// After a download read a chunk, before it checks that the object is
         /// still served.
         ChunkRead,
+        /// A download's check before a chunk found the object served, and
+        /// the download has not yet looked at its end signal again.
+        ChunkChecked,
+        /// Opening a download found the object served, and has not yet
+        /// registered the download's end signal.
+        DownloadServed,
         /// After a deletion decision, before the cleanup of its generation.
         Decided,
+        /// The deletion of a listed generation holds its fence and has not
+        /// yet asked the backend to delete the bytes. A crash here stands
+        /// for a deletion that fails.
+        Deleting,
         /// After a reserved record was removed for expiry, before the
         /// cleanup of its staged generation.
         Removed,
+        /// Step 4 of section 10.3 holds the grant id lock and the lock of
+        /// the grant's account, and has not yet counted the account's
+        /// usage.
+        AccountLocked,
         /// Step 4 of section 10.3 holds the grant id lock.
         ReserveLocked,
+        /// Counting an account's usage has read its stored and pending
+        /// bytes, and has not yet used them.
+        UsageRead,
         /// The staging step holds the grant id lock, has found the reserved
         /// record and has not yet waited for the fence of the generation.
         StagingLocked,
@@ -133,6 +150,10 @@ mod imp {
         /// A delisting holds the content id lock and has not yet put the
         /// content id on the delist list.
         DelistLocked,
+        /// A delisting that detached a generation is durable, and its task
+        /// has not yet set the end signal of the generation's downloads.
+        /// Only pauses.
+        Detached,
     }
 
     /// What an operation does after a hook returns.

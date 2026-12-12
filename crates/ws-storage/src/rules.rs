@@ -37,6 +37,15 @@ pub fn is_live(retain_until: UnixTime, clock: UnixTime) -> bool {
     retain_until == UnixTime::NEVER || clock < retain_until.saturating_add(MAX_CLOCK_SKEW_SECS)
 }
 
+/// The first clock value at which an object with this retain until is no
+/// longer live: the retain until plus the clock skew, saturated.
+/// [`UnixTime::NEVER`] for a retain until without end, which never passes.
+/// At a result of [`UnixTime::NEVER`] that comes from saturation, the
+/// object ends only at the largest clock value; [`is_live`] decides.
+pub fn live_until(retain_until: UnixTime) -> UnixTime {
+    retain_until.saturating_add(MAX_CLOCK_SKEW_SECS)
+}
+
 /// The retain until after raising `current` to `to`, section 10.4. A
 /// retain until only moves later. `None` means that the content id has no
 /// retain until yet, which the raise creates.
@@ -79,6 +88,19 @@ pub fn passed_bound(clock: UnixTime) -> Option<UnixTime> {
         .as_secs()
         .checked_sub(MAX_CLOCK_SKEW_SECS)
         .map(UnixTime::from_secs)
+}
+
+/// How long a provider may go without a fresh delist page before it
+/// alerts its operator, in seconds of its provider clock: six poll
+/// intervals, section 16.3. Not a parser limit.
+pub const DELIST_ALERT_SECS: u64 = 1800;
+
+/// Whether a provider that last verified a fresh delist page at
+/// `fresh_since` should alert its operator at `clock`, section 16.3: once
+/// the clock is at or after `fresh_since` plus [`DELIST_ALERT_SECS`]. The
+/// sum saturates.
+pub fn delist_feed_stale(fresh_since: UnixTime, clock: UnixTime) -> bool {
+    clock >= fresh_since.saturating_add(DELIST_ALERT_SECS)
 }
 
 #[cfg(test)]
@@ -124,6 +146,13 @@ mod tests {
     }
 
     #[test]
+    fn live_until_is_the_first_clock_reading_that_is_not_live() {
+        assert_eq!(live_until(t(1000)), t(1300));
+        assert!(is_live(t(1000), t(1299)) && !is_live(t(1000), live_until(t(1000))));
+        assert_eq!(live_until(UnixTime::NEVER), UnixTime::NEVER);
+    }
+
+    #[test]
     fn raise_creates_and_only_moves_later() {
         assert_eq!(raise(None, t(5)), t(5));
         assert_eq!(raise(Some(t(9)), t(5)), t(9));
@@ -156,6 +185,14 @@ mod tests {
         assert!(!is_live(t(u64::MAX - 301), t(u64::MAX - 1)));
         assert_eq!(passed_bound(t(299)), None);
         assert_eq!(passed_bound(t(300)), Some(t(0)));
+    }
+
+    #[test]
+    fn the_delist_alert_comes_after_half_an_hour() {
+        assert!(!delist_feed_stale(t(1000), t(2799)));
+        assert!(delist_feed_stale(t(1000), t(2800)));
+        assert!(!delist_feed_stale(UnixTime::NEVER, t(u64::MAX - 1)));
+        assert!(delist_feed_stale(UnixTime::NEVER, UnixTime::NEVER));
     }
 
     proptest! {

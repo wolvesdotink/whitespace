@@ -78,7 +78,15 @@ where
             )
             .await?;
         match outcome {
-            LeaseOutcome::Accepted(states) => Ok(LeaseAcknowledgement::new(&lease, states)?),
+            LeaseOutcome::Accepted { states, ended } => {
+                // Objects that the step deleted because they were no
+                // longer live: this task sets the end signals of their
+                // open downloads in this provider instance.
+                for generation in ended {
+                    self.objects_ended(generation);
+                }
+                Ok(LeaseAcknowledgement::new(&lease, states)?)
+            }
             LeaseOutcome::Expired => Err(ws_protocol::Error::Expired.into()),
             LeaseOutcome::KeyRetired => Err(ws_protocol::Error::WrongSigner.into()),
         }

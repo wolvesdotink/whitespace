@@ -5,6 +5,7 @@
 
 mod delist;
 mod download;
+mod end;
 mod lease;
 mod recovery;
 mod sweep;
@@ -18,7 +19,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use tracing::warn;
 use ws_protocol::{GrantId, KeyId, ProviderId, StructureType, UnixTime};
 
-pub use download::{ByteRange, Download};
+pub use delist::{DelistApplied, DelistStatus};
+pub use download::{ByteRange, Download, RangeRequest};
 pub use recovery::RecoveryReport;
 pub use sweep::SweepReport;
 pub use upload::{Upload, UploadReceipt};
@@ -27,8 +29,8 @@ pub use upload::{Upload, UploadReceipt};
 use crate::hooks::Hooks;
 use crate::state::{Fencer, HeldFence, TryFencer};
 use crate::{
-    ClaimReleased, GenerationId, KeySource, ProviderError, StateStore, StorageBackend,
-    StorageError, SystemClock, UploadId,
+    ClaimReleased, GenerationId, KeySource, ProviderError, ProviderOptions, StateStore,
+    StorageBackend, StorageError, SystemClock, UploadId,
 };
 
 /// How many bytes a download reads per chunk, and restart recovery per
@@ -52,8 +54,11 @@ const BATCH: u32 = 256;
 /// - [`open`](Self::open), then [`Download::next_chunk`] (section 11);
 /// - [`sweep`](Self::sweep) regularly, at least every few minutes, so that
 ///   bytes are deleted within the hour section 10.4 allows;
-/// - [`delist`](Self::delist) when the hub delists a content id
-///   (section 16).
+/// - [`delist_status`](Self::delist_status) for the cursor to ask the
+///   hub with, then [`apply_delist_page`](Self::apply_delist_page) with the
+///   page the hub sent (section 16.3 and section 7.1 of the HTTP binding);
+/// - [`delist`](Self::delist), only in the hub's own hosted provider, when
+///   the hub delists a content id (section 16).
 ///
 /// Clones share everything.
 ///
@@ -89,6 +94,7 @@ struct Inner<B, S, K, C> {
     state: S,
     keys: K,
     clock: C,
+    options: ProviderOptions,
     recovered: AtomicBool,
     /// Held while a recovery pass runs. Holds the report of the pass that
     /// succeeded, once one has.
@@ -98,6 +104,10 @@ struct Inner<B, S, K, C> {
     /// Held while a drain runs, so that an operation that drains waits for
     /// a drain that already took the queue.
     draining: tokio::sync::Mutex<()>,
+    /// The open downloads, whose end signal a step of this provider sets
+    /// when it detaches their generation: a delisting or a deletion
+    /// decision.
+    downloads: end::Downloads,
     #[cfg(test)]
     hooks: Hooks,
     /// The claim on the backend. The last field, so that it is released
@@ -238,8 +248,10 @@ where
     K: KeySource,
     C: SystemClock,
 {
-    /// A provider whose identity key has the key id `id`. It takes no
-    /// uploads, leases or downloads before [`recover`](Self::recover) ran.
+    /// A provider whose identity key has the key id `id`, with the default
+    /// [`ProviderOptions`]: it stores for every account without limits. It
+    /// takes no uploads, leases or downloads before
+    /// [`recover`](Self::recover) ran.
     ///
     /// It claims `backend` until its last clone is gone, see "One provider
     /// per backend" above. To restart a provider inside one process,
@@ -257,23 +269,33 @@ where
         keys: K,
         clock: C,
     ) -> Result<Self, StorageError> {
-        let claim = Claim::new(backend.claim()?);
-        Ok(Self {
-            inner: Arc::new(Inner {
-                id,
-                backend,
-                state,
-                keys,
-                clock,
-                recovered: AtomicBool::new(false),
-                recovery: tokio::sync::Mutex::new(None),
-                abandoned: Mutex::new(VecDeque::new()),
-                draining: tokio::sync::Mutex::new(()),
-                #[cfg(test)]
-                hooks: Hooks::new(),
-                claim,
-            }),
-        })
+        Self::with_options(id, backend, state, keys, clock, ProviderOptions::default())
+    }
+
+    /// Like [`new`](Self::new), with `options`: which accounts the provider
+    /// stores for and their limits, and how downloads watch their object.
+    ///
+    /// # Errors
+    ///
+    /// As for [`new`](Self::new).
+    pub fn with_options(
+        id: ProviderId,
+        backend: B,
+        state: S,
+        keys: K,
+        clock: C,
+        options: ProviderOptions,
+    ) -> Result<Self, StorageError> {
+        Self::build(
+            id,
+            backend,
+            state,
+            keys,
+            clock,
+            options,
+            #[cfg(test)]
+            Hooks::new(),
+        )
     }
 
     /// Like [`new`](Self::new), with test hooks. Tests only.
@@ -286,6 +308,38 @@ where
         clock: C,
         hooks: Hooks,
     ) -> Result<Self, StorageError> {
+        Self::build(
+            id,
+            backend,
+            state,
+            keys,
+            clock,
+            ProviderOptions::default(),
+            hooks,
+        )
+    }
+
+    /// Like [`with_options`](Self::with_options), with test hooks. Tests
+    /// only.
+    #[cfg(test)]
+    pub(crate) fn with_options_and_hooks(
+        parts: (ProviderId, B, S, K, C),
+        options: ProviderOptions,
+        hooks: Hooks,
+    ) -> Result<Self, StorageError> {
+        let (id, backend, state, keys, clock) = parts;
+        Self::build(id, backend, state, keys, clock, options, hooks)
+    }
+
+    fn build(
+        id: ProviderId,
+        backend: B,
+        state: S,
+        keys: K,
+        clock: C,
+        options: ProviderOptions,
+        #[cfg(test)] hooks: Hooks,
+    ) -> Result<Self, StorageError> {
         let claim = Claim::new(backend.claim()?);
         Ok(Self {
             inner: Arc::new(Inner {
@@ -294,10 +348,13 @@ where
                 state,
                 keys,
                 clock,
+                options,
                 recovered: AtomicBool::new(false),
                 recovery: tokio::sync::Mutex::new(None),
                 abandoned: Mutex::new(VecDeque::new()),
                 draining: tokio::sync::Mutex::new(()),
+                downloads: end::Downloads::default(),
+                #[cfg(test)]
                 hooks,
                 claim,
             }),
@@ -319,9 +376,48 @@ where
         &self.inner.state
     }
 
+    /// Sets the end signal of every open download of `generation`, which
+    /// a step of this provider has just detached durably, and runs their
+    /// callbacks before it returns. See [`Download::on_end`].
+    fn objects_ended(&self, generation: GenerationId) {
+        self.inner.downloads.ended(generation);
+    }
+
     /// The provider clock, read and stored durably, section 10.3.
     async fn provider_clock(&self) -> Result<UnixTime, StorageError> {
         self.inner.state.clock(&self.inner.clock).await
+    }
+
+    /// The system clock this provider reads, for a transport that must
+    /// stop work at a time the protocol sets, such as an upload's
+    /// completion deadline. The provider clock is never earlier than it.
+    pub fn system_clock(&self) -> &C {
+        &self.inner.clock
+    }
+
+    /// The options this provider was built with.
+    pub fn options(&self) -> &ProviderOptions {
+        &self.inner.options
+    }
+
+    /// Whether restart recovery has succeeded, so that the provider takes
+    /// uploads, leases and downloads. Until then a transport answers every
+    /// request with `unavailable`.
+    pub fn recovered(&self) -> bool {
+        self.inner.recovered.load(Ordering::Acquire)
+    }
+
+    /// How much `account` uses, as the limits of its
+    /// [`UploadPolicy`](crate::UploadPolicy) count it.
+    ///
+    /// # Errors
+    ///
+    /// [`ProviderError::Storage`] if storage fails.
+    pub async fn account_usage(
+        &self,
+        account: ws_protocol::AccountId,
+    ) -> Result<crate::AccountUsage, ProviderError> {
+        Ok(self.inner.state.account_usage(account).await?)
     }
 
     fn check_recovered(&self) -> Result<(), ProviderError> {
@@ -448,13 +544,24 @@ where
     /// released its locks, finishes first and its file is deleted here.
     /// The fence is held only around the deletion of the bytes, and no
     /// state store call runs while it is held.
+    ///
+    /// Once it found the generation detached, and before it takes the
+    /// fence, it sets the end signal of the generation's open downloads
+    /// itself. The step that detached the generation sets them too, but
+    /// its entry on the list is visible to every cleanup from its commit
+    /// on, while that step's task may still wait for its commit result.
+    /// So no cleanup of this provider instance deletes bytes before it
+    /// signalled the downloads in its own registry. A cleanup in another
+    /// process signals only the downloads of that process.
     async fn delete_listed(&self, generation: GenerationId) -> Result<bool, StorageError> {
         if self.inner.state.generation_attached(generation).await? {
             warn!(%generation, "an attached generation is on the deletion list; kept");
             return Ok(false);
         }
+        self.objects_ended(generation);
         let backend = &self.inner.backend;
         let fence = backend.fence(generation).await?;
+        crate::hooks::hook!(self.inner.hooks, Deleting);
         backend.delete(generation, fence).await?;
         self.inner.state.forget_generation(generation).await?;
         Ok(true)

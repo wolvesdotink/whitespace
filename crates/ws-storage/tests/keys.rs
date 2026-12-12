@@ -10,12 +10,14 @@ use common::*;
 use sqlx::PgPool;
 use ws_crypto::{SignatureAlgorithm, SigningKey};
 use ws_protocol::{ContentId, ObjectState, UnixTime};
-use ws_storage::HubKeys;
+use ws_storage::{Cutoffs, HubKeys};
 
 /// The cut-off of the retired key for grants.
 const GRANTS_UNTIL: u64 = T0 + 600;
 /// The cut-off of the retired key for leases.
 const LEASES_UNTIL: u64 = T0 + 900;
+/// The cut-off of the retired key for delist pages.
+const DELIST_PAGES_UNTIL: u64 = T0 + 300;
 
 /// A provider whose current key is new and for which the fixture's hub
 /// key, which signs every grant and lease of the fixture, is retired.
@@ -23,8 +25,11 @@ async fn rotated(f: &mut Fixture) -> TestProvider {
     let current = SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap();
     let keys = HubKeys::new(current.verifying_key().clone()).with_retired(
         f.hub.verifying_key().clone(),
-        t(GRANTS_UNTIL),
-        t(LEASES_UNTIL),
+        Cutoffs {
+            grants: t(GRANTS_UNTIL),
+            leases: t(LEASES_UNTIL),
+            delist_pages: t(DELIST_PAGES_UNTIL),
+        },
     );
     f.with_keys(keys).await
 }

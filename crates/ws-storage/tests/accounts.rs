@@ -1,0 +1,197 @@
+//! The abuse limits of section 10 of the HTTP binding that the provider
+//! decides: which accounts it stores for, how many uploads of one account
+//! run at once, and how many bytes one account stores.
+
+// Every test here uses the filesystem backend, which is Unix only.
+#![cfg(unix)]
+
+mod common;
+
+use common::*;
+use sqlx::PgPool;
+use ws_protocol::AccountId;
+use ws_storage::{FsBackend, HubKeys, PgStateStore, Provider, ProviderOptions, UploadPolicy};
+
+const SERVED: [u8; 16] = [1; 16];
+const OTHER: [u8; 16] = [5; 16];
+
+/// Restarts the fixture with a provider that has `policy`.
+async fn with_policy(f: &mut Fixture, policy: UploadPolicy) -> TestProvider {
+    f.close_provider().await;
+    let p = Provider::with_options(
+        f.provider_id,
+        f.backend.clone(),
+        PgStateStore::new(f.pool.clone()),
+        HubKeys::new(f.hub.verifying_key().clone()),
+        f.clock.clone(),
+        ProviderOptions {
+            uploads: policy,
+            ..ProviderOptions::default()
+        },
+    )
+    .unwrap();
+    p.recover().await.unwrap();
+    p
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_account_the_provider_does_not_serve_is_refused_before_the_reservation(pool: PgPool) {
+    let mut f = Fixture::new(pool).await;
+    let p = with_policy(
+        &mut f,
+        UploadPolicy::new().serve_only([AccountId::from_bytes(SERVED)]),
+    )
+    .await;
+    let bytes = object(1, 300);
+    let grant = f.grant_with(GrantSpec::new(&f, &bytes).account(OTHER));
+    assert_eq!(code(upload(&p, &grant, &bytes).await), "account_not_served");
+    assert_eq!(f.record_state(&grant).await, None);
+    assert_eq!(
+        f.sql_count("SELECT count(*) FROM storage.grant_records")
+            .await,
+        0
+    );
+
+    // A served account uploads as usual.
+    let grant = f.grant_with(GrantSpec::new(&f, &bytes).account(SERVED));
+    upload(&p, &grant, &bytes).await.unwrap();
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_account_check_comes_after_the_grant_checks_and_before_the_delist_list(pool: PgPool) {
+    let mut f = Fixture::new(pool).await;
+    let bytes = object(1, 300);
+    f.provider
+        .apply_delist_page(0, &f.page(0, &[ws_protocol::ContentId::of(&bytes)], false))
+        .await
+        .unwrap();
+    let p = with_policy(
+        &mut f,
+        UploadPolicy::new().serve_only([AccountId::from_bytes(SERVED)]),
+    )
+    .await;
+    let grant = f.grant_with(GrantSpec::new(&f, &bytes).account(OTHER));
+    // A wrong declared length is found first.
+    assert_eq!(code(p.start_upload(&grant, Some(1)).await), "size_mismatch");
+    // A delisted content id of an account not served: the account first.
+    assert_eq!(
+        code(p.start_upload(&grant, Some(300)).await),
+        "account_not_served"
+    );
+    let grant = f.grant_with(GrantSpec::new(&f, &bytes).account(SERVED));
+    assert_eq!(code(p.start_upload(&grant, Some(300)).await), "delisted");
+    // A grant that fails verification is never asked about its account.
+    let mut other = GrantSpec::new(&f, &bytes).account(OTHER);
+    other.fields.provider = ws_protocol::ProviderId::from_bytes([3; 32]);
+    let grant = f.grant_with(other);
+    assert_eq!(code(p.start_upload(&grant, None).await), "wrong_provider");
+}
+
+#[sqlx::test(migrations = false)]
+async fn concurrent_uploads_of_one_account_are_limited(pool: PgPool) {
+    let mut f = Fixture::new(pool).await;
+    let p = with_policy(&mut f, UploadPolicy::new().max_concurrent_uploads(2)).await;
+    let mut held = Vec::new();
+    for seed in 0..2 {
+        let bytes = object(seed, 100);
+        held.push(p.start_upload(&f.grant(&bytes), None).await.unwrap());
+    }
+    let bytes = object(9, 100);
+    let grant = f.grant(&bytes);
+    assert_eq!(code(p.start_upload(&grant, None).await), "rate_limited");
+    // The refusal reserved nothing: the same grant works once a slot is
+    // free.
+    assert_eq!(f.record_state(&grant).await, None);
+    let usage = p
+        .account_usage(AccountId::from_bytes(SERVED))
+        .await
+        .unwrap();
+    assert_eq!((usage.uploads, usage.pending_bytes), (2, 200));
+    // Another account has its own count.
+    let other = object(10, 100);
+    let other_grant = f.grant_with(GrantSpec::new(&f, &other).account(OTHER));
+    upload(&p, &other_grant, &other).await.unwrap();
+
+    held.pop().unwrap().abort().await;
+    upload(&p, &grant, &bytes).await.unwrap();
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_upload_limit_holds_across_processes(pool: PgPool) {
+    let mut f = Fixture::new(pool).await;
+    let policy = UploadPolicy::new().max_concurrent_uploads(1);
+    let first = with_policy(&mut f, policy.clone()).await;
+    // A second process: its own byte store, the same state store. It
+    // recovers before the first one starts any upload.
+    let dir = TempDir::new();
+    let second = Provider::with_options(
+        f.provider_id,
+        FsBackend::open(dir.path()).await.unwrap(),
+        PgStateStore::new(f.pool.clone()),
+        HubKeys::new(f.hub.verifying_key().clone()),
+        f.clock.clone(),
+        ProviderOptions {
+            uploads: policy,
+            ..ProviderOptions::default()
+        },
+    )
+    .unwrap();
+    second.recover().await.unwrap();
+
+    let a = object(1, 100);
+    let running = first.start_upload(&f.grant(&a), None).await.unwrap();
+    let b = object(2, 100);
+    let grant = f.grant(&b);
+    assert_eq!(
+        code(second.start_upload(&grant, None).await),
+        "rate_limited"
+    );
+    running.abort().await;
+    upload(&second, &grant, &b).await.unwrap();
+}
+
+#[sqlx::test(migrations = false)]
+async fn stored_bytes_count_per_account(pool: PgPool) {
+    let mut f = Fixture::new(pool).await;
+    let p = with_policy(&mut f, UploadPolicy::new().max_stored_bytes(250)).await;
+    let account = AccountId::from_bytes(SERVED);
+
+    let first = object(1, 100);
+    let first_id = upload(&p, &f.grant(&first), &first)
+        .await
+        .unwrap()
+        .content_id;
+    let usage = p.account_usage(account).await.unwrap();
+    assert_eq!((usage.stored_bytes, usage.pending_bytes), (100, 0));
+
+    // An upload in flight counts too.
+    let second = object(2, 100);
+    let running = p.start_upload(&f.grant(&second), None).await.unwrap();
+    let third = object(3, 100);
+    let grant = f.grant(&third);
+    assert_eq!(code(p.start_upload(&grant, None).await), "rate_limited");
+    running.abort().await;
+    // An upload of bytes the provider holds already attaches nothing and
+    // adds nothing.
+    upload(&p, &f.grant(&first), &first).await.unwrap();
+    assert_eq!(p.account_usage(account).await.unwrap().stored_bytes, 100);
+
+    upload(&p, &grant, &third).await.unwrap();
+    assert_eq!(p.account_usage(account).await.unwrap().stored_bytes, 200);
+    let fourth = object(4, 100);
+    assert_eq!(
+        code(upload(&p, &f.grant(&fourth), &fourth).await),
+        "rate_limited"
+    );
+
+    // A delisted object no longer counts.
+    p.apply_delist_page(0, &f.page(0, &[first_id], false))
+        .await
+        .unwrap();
+    assert_eq!(p.account_usage(account).await.unwrap().stored_bytes, 100);
+    upload(&p, &f.grant(&fourth), &fourth).await.unwrap();
+    // So does an object that ended and was swept.
+    f.clock.set(t(T0 + 21_600 + 300 + GRANT_LIFETIME + 300));
+    p.sweep().await.unwrap();
+    assert_eq!(p.account_usage(account).await.unwrap().stored_bytes, 0);
+}

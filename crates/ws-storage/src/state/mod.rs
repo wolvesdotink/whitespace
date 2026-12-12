@@ -35,11 +35,11 @@ mod postgres;
 
 use std::future::Future;
 
-use ws_protocol::{ContentId, GrantId, MediaType, ObjectState, UnixTime};
+use ws_protocol::{AccountId, ContentId, GrantId, MediaType, ObjectState, UnixTime};
 
 pub use postgres::{MIGRATIONS, PgStateStore, SCHEMA};
 
-use crate::{GenerationId, StorageError, SystemClock, UploadId};
+use crate::{AccountLimits, AccountUsage, GenerationId, StorageError, SystemClock, UploadId};
 
 /// A held backend fence of a generation, see
 /// [`StorageBackend`](crate::StorageBackend). Dropping it releases the
@@ -75,6 +75,12 @@ pub struct Reservation {
     pub generation: GenerationId,
     /// The grant's expires at.
     pub grant_expires_at: UnixTime,
+    /// The account the grant names, for accounting and its limits.
+    pub account: AccountId,
+    /// The grant's size.
+    pub size: u64,
+    /// The limits of the account, checked in the same step.
+    pub limits: AccountLimits,
 }
 
 /// The result of [`StateStore::reserve`].
@@ -92,6 +98,9 @@ pub enum ReserveOutcome {
     /// A record for the grant id exists, reserved or completed. Nothing
     /// was changed and no clock was read.
     InUse,
+    /// The upload would pass a limit of its account. Nothing was changed
+    /// and no clock was read.
+    Limited,
 }
 
 /// Verified staged bytes and the grant they came with. Step 1 notes this
@@ -111,6 +120,9 @@ pub struct StagedObject {
     pub media_type: MediaType,
     /// The grant's expires at, which fixes the completion deadline.
     pub grant_expires_at: UnixTime,
+    /// The account the grant names. `None` for a record stored before
+    /// accounts were noted.
+    pub account: Option<AccountId>,
 }
 
 /// The result of [`StateStore::complete_reservation`].
@@ -128,7 +140,12 @@ pub enum CompleteOutcome {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ServableOutcome {
     /// The staged generation is now attached and the upload hold started.
-    Attached,
+    Attached {
+        /// The generation of an object that was no longer live and that
+        /// this step deleted first, as the deletion decision does, if it
+        /// had one attached. It is on the list of generations to delete.
+        ended: Option<GenerationId>,
+    },
     /// Another generation was attached already. The staged one is on the
     /// list of generations to delete, and the upload hold started.
     AlreadyAttached,
@@ -153,9 +170,15 @@ pub enum ServableOutcome {
 /// The result of [`StateStore::accept_lease`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LeaseOutcome {
-    /// Every retain until was raised. The states are in the order of the
-    /// content ids passed in.
-    Accepted(Vec<ObjectState>),
+    /// Every retain until was raised.
+    Accepted {
+        /// The states, in the order of the content ids passed in.
+        states: Vec<ObjectState>,
+        /// The generations of objects that were no longer live and that
+        /// this step deleted first, as the deletion decision does. They
+        /// are on the list of generations to delete.
+        ended: Vec<GenerationId>,
+    },
     /// Check 3 or 4 of section 10.4 failed at the provider clock read
     /// under the locks. Nothing changed.
     Expired,
@@ -213,6 +236,22 @@ pub struct Served {
     pub size: u64,
     /// The stored media type, section 10.3 "Media type". A hint only.
     pub media_type: MediaType,
+    /// The first provider clock value at which the object is no longer
+    /// live by its retain until, see [`rules::live_until`](crate::rules::live_until).
+    /// A later lease can move it later; a delisting ends the object before.
+    pub live_until: UnixTime,
+}
+
+/// The delist feed of section 7.1 of the HTTP binding, as stored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DelistFeed {
+    /// The cursor to ask the hub with next: 0, or the next of the last
+    /// page whose delistings are all durable.
+    pub cursor: u64,
+    /// The provider clock value from which the alert of section 16.3
+    /// counts: when the provider last verified a fresh page, or when it
+    /// first stored the feed.
+    pub fresh_since: UnixTime,
 }
 
 /// The provider's durable state. See the module documentation for the
@@ -228,10 +267,17 @@ pub trait StateStore: Send + Sync + 'static {
     ) -> impl Future<Output = Result<UnixTime, StorageError>> + Send;
 
     /// Section 10.3 step 4. Takes the grant id lock. If a record exists,
-    /// refuses without reading the clock. Otherwise reads the provider
-    /// clock, asks `signer_eligible` whether the key that signed the grant
-    /// may still sign grants at that reading (section 12), then checks the
-    /// completion deadline, and creates a reserved record.
+    /// refuses without reading the clock. If the reservation's account has
+    /// limits, takes a lock of the account, which only this step takes,
+    /// and refuses without reading the clock if the new upload would pass
+    /// one of them, counted as [`account_usage`](Self::account_usage)
+    /// counts. Otherwise reads the provider clock, asks `signer_eligible`
+    /// whether the key that signed the grant may still sign grants at that
+    /// reading (section 12), then checks the completion deadline, and
+    /// creates a reserved record that notes the account and the size.
+    ///
+    /// The account lock orders the steps that reserve for one account, in
+    /// every process, so the limits hold across processes.
     fn reserve(
         &self,
         reservation: &Reservation,
@@ -473,6 +519,40 @@ pub trait StateStore: Send + Sync + 'static {
         &self,
         content_id: ContentId,
     ) -> impl Future<Output = Result<Option<GenerationId>, StorageError>> + Send;
+
+    /// The stored delist feed. If none is stored, because the cursor was
+    /// lost or never stored, stores and returns cursor 0, with the provider
+    /// clock as the time the alert counts from.
+    fn delist_feed(
+        &self,
+        system: &dyn SystemClock,
+    ) -> impl Future<Output = Result<DelistFeed, StorageError>> + Send;
+
+    /// Stores the cursor of a verified page, section 16.3, after every
+    /// delisting of the page is durable. Moves the cursor from `after` to
+    /// `next` only if it still is `after`, so a cursor that another
+    /// process moved on, or that an operator reset, is kept. Raises the
+    /// time the alert counts from to `fresh_at` in any case. Returns
+    /// whether the stored cursor is `next` now.
+    fn advance_delist_cursor(
+        &self,
+        after: u64,
+        next: u64,
+        fresh_at: UnixTime,
+    ) -> impl Future<Output = Result<bool, StorageError>> + Send;
+
+    /// Sets the stored cursor to 0, when an operator orders recovery
+    /// (section 7.1 of the HTTP binding).
+    fn reset_delist_cursor(&self) -> impl Future<Output = Result<(), StorageError>> + Send;
+
+    /// How much `account` uses: the bytes of the objects attached under its
+    /// grants, the bytes and number of its uploads that hold a
+    /// reservation, and the bytes of those that completed step 1 and wait
+    /// for step 2.
+    fn account_usage(
+        &self,
+        account: AccountId,
+    ) -> impl Future<Output = Result<AccountUsage, StorageError>> + Send;
 
     /// Whether the content id is on the delist list, section 10.3 step 3.
     fn is_delisted(
