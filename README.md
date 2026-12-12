@@ -59,6 +59,8 @@ export DATABASE_URL=postgres://whitespace:whitespace@localhost:54320/whitespace
 
 The database listens on localhost port 54320, so it does not clash with a Postgres you may already run on 5432. The credentials are for local development only. Stop it with `docker compose down`, and add `--volumes` to delete its data.
 
+The hub needs Postgres 17 or later: the account export sets `transaction_timeout`, which older versions do not have, so every export fails on them. `compose.yaml` and CI pin Postgres 19.
+
 Rust:
 
 ```sh
