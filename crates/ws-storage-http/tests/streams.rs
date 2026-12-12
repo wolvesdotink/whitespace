@@ -493,6 +493,118 @@ mod stalled_downloads {
         let answer = call(&http.router(), get_range(id, "bytes=0-9")).await;
         assert_eq!(answer.status, StatusCode::PARTIAL_CONTENT);
     }
+
+    /// What the server may write before its writes are pending, when it
+    /// stalls on the last chunk: the head and a part of that chunk.
+    const SMALL_BUDGET: usize = 1 << 10;
+
+    /// A range the provider reads as one chunk, so its first chunk is its
+    /// last.
+    const ONE_CHUNK: usize = 16 << 10;
+
+    /// Serves `http` on a gated connection and asks for the first
+    /// [`ONE_CHUNK`] bytes of `id`. Returns once a write of the server is
+    /// pending with the whole range in its hands: the server took the
+    /// last chunk from the body, which it then drops, and holds most of
+    /// it in its own buffer.
+    async fn stalled_on_the_last_chunk(
+        http: &Api,
+        id: ContentId,
+    ) -> (tokio::io::DuplexStream, Gate) {
+        let (mut client, io, gate) = gated(SMALL_BUDGET);
+        tokio::spawn(ws_storage_http::serve_connection(
+            io,
+            http.router(),
+            WAIT_LIMIT,
+        ));
+        let range = format!("Range: bytes=0-{}\r\n", ONE_CHUNK - 1);
+        client
+            .write_all(&get_head(&object_path(id), &range))
+            .await
+            .unwrap();
+        gate.write_pending().await;
+        assert_eq!(http.bytes_sent(), ONE_CHUNK as u64);
+        assert!(!gate.is_dropped());
+        (client, gate)
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn a_delisting_closes_a_download_stalled_on_its_last_chunk(pool: PgPool) {
+        let f = fixture(pool).await;
+        let mut lim = limits();
+        lim.max_concurrent_downloads = 1;
+        // Only the delisting can end the stalled answer.
+        lim.download_write_timeout = WAIT_LIMIT * 2;
+        let http = api(&f, lim);
+        let id = put_large(&f, &object(9, 1 << 20)).await;
+        let other = f.put(&object(13, 100)).await;
+        let (_client, gate) = stalled_on_the_last_chunk(&http, id).await;
+        // The stalled answer still holds the one download slot.
+        call(&http.router(), get_range(other, "bytes=0-9"))
+            .await
+            .expect(503, "unavailable");
+        f.provider.delist(id).await.unwrap();
+        gate.dropped().await;
+        assert_eq!(gate.written(), SMALL_BUDGET);
+        assert_eq!(http.streams_reset(), 1);
+        // The slot is free again.
+        let answer = call(&http.router(), get_range(other, "bytes=0-9")).await;
+        assert_eq!(answer.status, StatusCode::PARTIAL_CONTENT);
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn an_expiry_closes_a_download_stalled_on_its_last_chunk(pool: PgPool) {
+        let f = fixture(pool).await;
+        let http = api(&f, limits());
+        let id = put_large(&f, &object(10, 1 << 20)).await;
+        let (_client, gate) = stalled_on_the_last_chunk(&http, id).await;
+        f.clock.set(live_until(&f, id).await);
+        gate.dropped().await;
+        assert_eq!(gate.written(), SMALL_BUDGET);
+        assert_eq!(http.streams_reset(), 1);
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn the_write_deadline_closes_a_download_stalled_on_its_last_chunk(pool: PgPool) {
+        let f = fixture(pool).await;
+        let mut lim = limits();
+        lim.download_write_timeout = Duration::from_millis(100);
+        lim.max_concurrent_downloads = 1;
+        let http = api(&f, lim);
+        let id = put_large(&f, &object(11, 1 << 20)).await;
+        let (_client, gate) = stalled_on_the_last_chunk(&http, id).await;
+        // The write-idle deadline closes it, and frees the slot.
+        gate.dropped().await;
+        assert_eq!(gate.written(), SMALL_BUDGET);
+        assert_eq!(http.streams_reset(), 0);
+        let answer = call(&http.router(), get_range(id, "bytes=0-9")).await;
+        assert_eq!(answer.status, StatusCode::PARTIAL_CONTENT);
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn a_download_frees_its_slot_once_the_transport_took_its_last_byte(pool: PgPool) {
+        let f = fixture(pool).await;
+        let mut lim = limits();
+        lim.max_concurrent_downloads = 1;
+        let http = api(&f, lim);
+        let bytes = object(12, 1000);
+        let id = f.put(&bytes).await;
+        let (client, io, _gate) = gated(1 << 20);
+        tokio::spawn(ws_storage_http::serve_connection(
+            io,
+            http.router(),
+            WAIT_LIMIT,
+        ));
+        // Two downloads in a row on one connection: the second finds the
+        // slot of the first free.
+        let mut conn = common::wire::Conn::over(client);
+        for _ in 0..2 {
+            conn.send(&get_head(&object_path(id), "")).await;
+            let (head, body) = conn.answer().await;
+            assert_eq!(head.status, 200);
+            assert_eq!(body, bytes);
+        }
+    }
 }
 
 /// The limits of section 10 that bound what unauthenticated clients and

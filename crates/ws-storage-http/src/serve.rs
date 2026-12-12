@@ -14,18 +14,31 @@
 //! in the extensions of each request, and a server that drops the
 //! connection when it fires.
 //!
+//! The server also holds the last chunk of a download in its own buffer
+//! after it dropped the body, until the transport takes it. Those bytes
+//! are not yet handed to the transport, so the download must still be
+//! stoppable then. The [`TrackedIo`] that wraps the transport tells the
+//! download when the transport took them, and refuses every byte once the
+//! connection is aborted.
+//!
 //! - [`StorageHttp::serve`](crate::StorageHttp::serve), or [`serve`] and
 //!   [`serve_connection`], do that. Use them.
 //! - A host that mounts [`StorageHttp::router`](crate::StorageHttp::router)
-//!   in a server of its own, such as `axum::serve`, must do the same: make
-//!   a pair with [`ConnectionAbort::new`] for each connection, put the
+//!   in a server of its own, such as `axum::serve`, must do the same: call
+//!   [`ConnectionAbort::new`] with each connection's transport, serve the
+//!   connection over the [`TrackedIo`] it returns, put the
 //!   [`ConnectionAbort`] in every request's extensions, and drop the
-//!   connection when [`ConnectionAborted::wait`] ends. Without that, the
+//!   connection when [`ConnectionAborted::wait`] ends, before it polls
+//!   the connection again. Its server must flush the transport only once
+//!   its own write buffer is empty, as hyper does. Without that, the
 //!   router is not conformant to section 8.3, and the write-idle deadline
 //!   of downloads, [`Limits::download_write_timeout`], has no effect.
 
 use std::future::Future;
-use std::sync::Arc;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use axum::Router;
@@ -33,7 +46,7 @@ use axum::extract::Request;
 use hyper::server::conn::http1;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::service::TowerToHyperService;
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Notify, Semaphore};
 use tower::ServiceExt;
@@ -60,36 +73,205 @@ const MAX_REFUSALS: usize = 64;
 /// reset the connection and lose the answer at the client.
 const REFUSAL_LINGER: Duration = Duration::from_secs(5);
 
-/// Closes the connection a request came on. [`serve_connection`] puts one
-/// in the extensions of every request.
-#[derive(Debug, Clone)]
-pub struct ConnectionAbort(Arc<Notify>);
+/// What a connection's transport and the requests on it share.
+struct Link {
+    /// Whether the connection must close.
+    aborted: AtomicBool,
+    /// Wakes the owner of the connection when it must close.
+    notify: Notify,
+    /// What answers hold until the transport took their last byte.
+    held: Mutex<Held>,
+}
+
+/// What answers hold until the transport took their last byte, and
+/// whether the transport is gone.
+#[derive(Default)]
+struct Held {
+    closed: bool,
+    items: Vec<Box<dyn Send>>,
+}
+
+impl Link {
+    /// Drops what answers hold, and with `close`, everything they hand
+    /// over later too.
+    fn release(&self, close: bool) {
+        let items = {
+            let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
+            held.closed |= close;
+            std::mem::take(&mut held.items)
+        };
+        drop(items);
+    }
+}
+
+/// Closes the connection a request came on, and tells a download what the
+/// connection's transport took. [`serve_connection`] puts one in the
+/// extensions of every request.
+#[derive(Clone)]
+pub struct ConnectionAbort(Arc<Link>);
+
+impl std::fmt::Debug for ConnectionAbort {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ConnectionAbort")
+            .field("aborted", &self.0.aborted.load(Ordering::SeqCst))
+            .finish_non_exhaustive()
+    }
+}
 
 impl ConnectionAbort {
-    /// A new abort and the wait that ends when it fires, for a host that
-    /// runs its own server: see the module documentation.
-    pub fn new() -> (Self, ConnectionAborted) {
-        let notify = Arc::new(Notify::new());
-        (Self(Arc::clone(&notify)), ConnectionAborted(notify))
+    /// A new abort for the connection over `io`, the wait that ends when
+    /// it fires, and `io` wrapped so that the abort sees what the
+    /// transport takes. Serve the connection over the returned
+    /// [`TrackedIo`]; see the module documentation.
+    pub fn new<I>(io: I) -> (Self, ConnectionAborted, TrackedIo<I>) {
+        let link = Arc::new(Link {
+            aborted: AtomicBool::new(false),
+            notify: Notify::new(),
+            held: Mutex::default(),
+        });
+        let io = TrackedIo {
+            io,
+            link: Arc::clone(&link),
+        };
+        (Self(Arc::clone(&link)), ConnectionAborted(link), io)
     }
 
     /// Closes the connection: in HTTP/1.1, the one way to end an answer
-    /// early. Bytes handed to the transport before can still arrive.
+    /// early. From this call on, the [`TrackedIo`] refuses every read and
+    /// write, so no byte reaches the transport after it, whichever task
+    /// runs first. Bytes handed to the transport before can still arrive.
     pub fn abort(&self) {
-        self.0.notify_one();
+        self.0.aborted.store(true, Ordering::SeqCst);
+        self.0.notify.notify_one();
+    }
+
+    /// Keeps `item` until the transport took every byte that was handed to
+    /// the connection before the next flush, or until the connection
+    /// closes. A download hands over its slot and its liveness watch when
+    /// its body is dropped, which the server does once the last chunk is
+    /// in its buffer, before the transport took it.
+    pub(crate) fn hold_until_sent(&self, item: Box<dyn Send>) {
+        let mut held = self.0.held.lock().unwrap_or_else(PoisonError::into_inner);
+        if held.closed {
+            drop(held);
+            drop(item);
+        } else {
+            held.items.push(item);
+        }
     }
 }
 
 /// Ends when the [`ConnectionAbort`] of its pair fires. The owner of the
 /// connection then drops it.
-#[derive(Debug)]
-pub struct ConnectionAborted(Arc<Notify>);
+pub struct ConnectionAborted(Arc<Link>);
+
+impl std::fmt::Debug for ConnectionAborted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ConnectionAborted").finish_non_exhaustive()
+    }
+}
 
 impl ConnectionAborted {
     /// Waits until the connection must close. An abort that came before
     /// the wait counts.
     pub async fn wait(self) {
-        self.0.notified().await;
+        if self.0.aborted.load(Ordering::SeqCst) {
+            return;
+        }
+        self.0.notify.notified().await;
+    }
+}
+
+/// The transport of a connection, wrapped by [`ConnectionAbort::new`].
+///
+/// It refuses every read and write once the connection is aborted. When
+/// the server flushes it with nothing left in its own buffer, the
+/// transport has taken every byte the server had, and it lets go of what
+/// answers held until then. When it is dropped, it lets go of everything.
+pub struct TrackedIo<I> {
+    io: I,
+    link: Arc<Link>,
+}
+
+impl<I> std::fmt::Debug for TrackedIo<I> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TrackedIo").finish_non_exhaustive()
+    }
+}
+
+impl<I> TrackedIo<I> {
+    fn refused(&self) -> Option<std::io::Error> {
+        self.link.aborted.load(Ordering::SeqCst).then(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::ConnectionAborted,
+                "the connection was aborted",
+            )
+        })
+    }
+}
+
+impl<I> Drop for TrackedIo<I> {
+    fn drop(&mut self) {
+        self.link.release(true);
+    }
+}
+
+impl<I: AsyncRead + Unpin> AsyncRead for TrackedIo<I> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        if let Some(error) = self.refused() {
+            return Poll::Ready(Err(error));
+        }
+        Pin::new(&mut self.io).poll_read(cx, buf)
+    }
+}
+
+impl<I: AsyncWrite + Unpin> AsyncWrite for TrackedIo<I> {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        if let Some(error) = self.refused() {
+            return Poll::Ready(Err(error));
+        }
+        Pin::new(&mut self.io).poll_write(cx, buf)
+    }
+
+    fn poll_write_vectored(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        bufs: &[std::io::IoSlice<'_>],
+    ) -> Poll<std::io::Result<usize>> {
+        if let Some(error) = self.refused() {
+            return Poll::Ready(Err(error));
+        }
+        Pin::new(&mut self.io).poll_write_vectored(cx, bufs)
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        self.io.is_write_vectored()
+    }
+
+    /// Hyper flushes the transport only once its own write buffer is
+    /// empty, so a flush that succeeds means the transport took every
+    /// byte of the answers so far.
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        if let Some(error) = self.refused() {
+            return Poll::Ready(Err(error));
+        }
+        let flushed = Pin::new(&mut self.io).poll_flush(cx);
+        if let Poll::Ready(Ok(())) = flushed {
+            self.link.release(false);
+        }
+        flushed
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.io).poll_shutdown(cx)
     }
 }
 
@@ -164,7 +346,7 @@ pub async fn serve_connection<I>(io: I, router: Router, header_read_timeout: Dur
 where
     I: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
-    let (handle, aborted) = ConnectionAbort::new();
+    let (handle, aborted, io) = ConnectionAbort::new(io);
     let service = tower::service_fn(move |mut request: Request<hyper::body::Incoming>| {
         request.extensions_mut().insert(handle.clone());
         router.clone().oneshot(request.map(axum::body::Body::new))
@@ -176,13 +358,15 @@ where
         .max_header_size(MAX_CONNECTION_BUFFER)
         .serve_connection(TokioIo::new(io), TowerToHyperService::new(service));
     tokio::select! {
+        // An abort that fired wins over another poll of the connection.
+        // Dropping the connection closes the transport.
+        biased;
+        () = aborted.wait() => {}
         result = connection => {
             if let Err(error) = result {
                 tracing::debug!(%error, "connection ended with an error");
             }
         }
-        // Dropping the connection closes the transport.
-        () = aborted.wait() => {}
     }
 }
 
@@ -210,4 +394,61 @@ async fn refuse(mut stream: TcpStream, retry_after: Duration) {
         Ok::<_, std::io::Error>(())
     };
     let _ = tokio::time::timeout(REFUSAL_LINGER, answered).await;
+}
+
+#[cfg(test)]
+mod tests {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    use super::*;
+
+    #[tokio::test]
+    async fn an_abort_refuses_every_byte_after_it() {
+        let (mut peer, io) = tokio::io::duplex(1024);
+        let (abort, aborted, mut io) = ConnectionAbort::new(io);
+        io.write_all(b"before").await.unwrap();
+        abort.abort();
+        // The wait ends for an abort that came before it.
+        aborted.wait().await;
+        let error = io.write_all(b"after").await.unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::ConnectionAborted);
+        assert!(io.flush().await.is_err());
+        assert!(io.read(&mut [0u8; 8]).await.is_err());
+        drop(io);
+        let mut got = Vec::new();
+        peer.read_to_end(&mut got).await.unwrap();
+        assert_eq!(got, b"before");
+    }
+
+    #[tokio::test]
+    async fn what_an_answer_holds_goes_at_a_flush_or_when_the_transport_closes() {
+        let (_peer, io) = tokio::io::duplex(1024);
+        let (abort, _aborted, mut io) = ConnectionAbort::new(io);
+        let (held, mut released) = tokio::sync::oneshot::channel::<()>();
+        abort.hold_until_sent(Box::new(held));
+        assert!(released.try_recv().is_err());
+        io.flush().await.unwrap();
+        assert!(
+            released
+                .try_recv()
+                .is_err_and(|e| e == tokio::sync::oneshot::error::TryRecvError::Closed)
+        );
+
+        let (held, mut released) = tokio::sync::oneshot::channel::<()>();
+        abort.hold_until_sent(Box::new(held));
+        drop(io);
+        assert!(
+            released
+                .try_recv()
+                .is_err_and(|e| e == tokio::sync::oneshot::error::TryRecvError::Closed)
+        );
+        // After the transport closed, nothing is held any more.
+        let (held, mut released) = tokio::sync::oneshot::channel::<()>();
+        abort.hold_until_sent(Box::new(held));
+        assert!(
+            released
+                .try_recv()
+                .is_err_and(|e| e == tokio::sync::oneshot::error::TryRecvError::Closed)
+        );
+    }
 }

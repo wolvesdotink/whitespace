@@ -104,7 +104,7 @@ pub use poller::{DelistPoller, DelistSource, FetchError, PollOutcome, PollStep};
 pub use problem::status_of;
 pub use range::parse_range;
 pub use serve::{
-    ConnectionAbort, ConnectionAborted, MAX_CONNECTION_BUFFER, serve, serve_connection,
+    ConnectionAbort, ConnectionAborted, MAX_CONNECTION_BUFFER, TrackedIo, serve, serve_connection,
 };
 
 /// The protocol versions the adapter speaks.
@@ -213,7 +213,9 @@ where
     /// To serve it conformantly, use [`serve`](Self::serve). A server of
     /// the host's own, such as `axum::serve`, must also drop a connection
     /// when a download asks it to, through a [`ConnectionAbort`] in each
-    /// request's extensions: see the documentation of [`serve`](crate::serve()).
+    /// request's extensions, and serve the connection over the
+    /// [`TrackedIo`] that comes with it: see the documentation of
+    /// [`serve`](crate::serve()).
     /// Without that, a download whose client stopped reading is not
     /// stopped when its object stops being live (section 8.3), and the
     /// write-idle deadline does nothing.

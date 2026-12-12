@@ -6,7 +6,7 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use axum::Router;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpSocket, TcpStream};
 use tokio::sync::oneshot;
 
@@ -44,7 +44,7 @@ impl Server {
     }
 
     pub async fn connect(&self) -> Conn {
-        Conn(TcpStream::connect(self.addr).await.unwrap())
+        Conn::over(TcpStream::connect(self.addr).await.unwrap())
     }
 
     /// A connection with a small receive buffer, for a client that reads
@@ -52,12 +52,17 @@ impl Server {
     pub async fn connect_small(&self) -> Conn {
         let socket = TcpSocket::new_v4().unwrap();
         socket.set_recv_buffer_size(4096).unwrap();
-        Conn(socket.connect(self.addr).await.unwrap())
+        Conn::over(socket.connect(self.addr).await.unwrap())
     }
 }
 
-/// One connection.
-pub struct Conn(pub TcpStream);
+/// One connection, over a socket or another transport.
+pub struct Conn(pub Box<dyn Transport>);
+
+/// What a [`Conn`] runs over.
+pub trait Transport: AsyncRead + AsyncWrite + Unpin + Send {}
+
+impl<T: AsyncRead + AsyncWrite + Unpin + Send> Transport for T {}
 
 /// The head of an answer, and what came of its body.
 #[derive(Debug)]
@@ -84,6 +89,11 @@ impl Head {
 }
 
 impl Conn {
+    /// A connection over `transport`.
+    pub fn over(transport: impl Transport + 'static) -> Self {
+        Self(Box::new(transport))
+    }
+
     pub async fn send(&mut self, bytes: &[u8]) {
         self.0.write_all(bytes).await.unwrap();
     }

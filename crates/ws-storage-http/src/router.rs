@@ -550,6 +550,11 @@ fn insert_etag(headers: &mut HeaderMap, etag: &str) {
 /// being live (section 8.3). With a [`ConnectionAbort`] from
 /// [`serve`](crate::serve), a task of its own also closes the connection
 /// at that moment, while a slow client keeps the body from being polled.
+///
+/// That task and the download's slot last until the transport took the
+/// last byte of the answer, or the connection closed: the server drops
+/// the body as soon as the last chunk is in its buffer, and those bytes
+/// are not yet handed to the transport.
 fn stream_body<B, S, K, C>(
     shared: &Shared<B, S, K, C>,
     download: Download<B, S, K, C>,
@@ -573,9 +578,9 @@ where
             }
         }
     };
-    // Ends when the body is dropped: at its end, or when the server gives
-    // up on it.
-    let (done, mut body_gone) = tokio::sync::oneshot::channel::<()>();
+    // Ends once the transport took the last byte of the answer, or the
+    // connection closed. Without a connection, it ends with the body.
+    let (done, mut sent) = tokio::sync::oneshot::channel::<()>();
     // Notified each time the server takes a chunk.
     let progress = Arc::new(tokio::sync::Notify::new());
     if let Some(abort) = abort.cloned() {
@@ -587,12 +592,13 @@ where
             let mut ended = std::pin::pin!(ended);
             loop {
                 tokio::select! {
+                    biased;
                     () = &mut ended => {
                         note_reset();
                         abort.abort();
                         return;
                     }
-                    _ = &mut body_gone => return,
+                    _ = &mut sent => return,
                     () = progress.notified() => {}
                     // The client took no bytes for too long.
                     () = tokio::time::sleep(write_timeout) => {
@@ -606,8 +612,13 @@ where
     let state = Streaming {
         ended: Box::pin(download.ended()),
         download,
-        _done: done,
-        _permit: permit,
+        _release: Release {
+            tail: Some(Tail {
+                _done: done,
+                _permit: permit,
+            }),
+            connection: abort.cloned(),
+        },
     };
     let stream = futures_util::stream::unfold(Some(state), move |state| {
         let note_reset = note_reset.clone();
@@ -653,8 +664,30 @@ where
 struct Streaming<B, S, K, C> {
     download: Download<B, S, K, C>,
     ended: std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>,
+    _release: Release,
+}
+
+/// What a download holds until the transport took its last byte: its
+/// slot, and the sender whose drop ends its liveness watch.
+struct Tail {
     _done: tokio::sync::oneshot::Sender<()>,
     _permit: tokio::sync::OwnedSemaphorePermit,
+}
+
+/// Hands the [`Tail`] to the connection when the body is dropped, which
+/// keeps it until the transport took the bytes still in the server's
+/// buffer. Without a connection, the tail goes with the body.
+struct Release {
+    tail: Option<Tail>,
+    connection: Option<ConnectionAbort>,
+}
+
+impl Drop for Release {
+    fn drop(&mut self) {
+        if let (Some(tail), Some(connection)) = (self.tail.take(), &self.connection) {
+            connection.hold_until_sent(Box::new(tail));
+        }
+    }
 }
 
 impl<B, S, K, C> Shared<B, S, K, C>
