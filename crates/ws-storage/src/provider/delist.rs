@@ -86,20 +86,21 @@ where
     }
 
     /// The atomic step of section 16 for one content id, which lists the
-    /// detached generation for deletion, then a wake-up of every download
-    /// of this provider. Returns the detached generation, whose bytes are
-    /// still to delete.
+    /// detached generation for deletion, then the end signal of every open
+    /// download of that generation. Returns the detached generation, whose
+    /// bytes are still to delete.
     ///
-    /// The wake-up comes right after the step, inside the task that runs
-    /// it: before any deletion of bytes, which may block or fail, and
-    /// whether or not the caller is still there.
+    /// The signal comes right after the step is durable, inside the task
+    /// that runs it: before any deletion of bytes, which may block or
+    /// fail, and whether or not the caller is still there. The downloads'
+    /// callbacks have run when this returns.
     async fn record_delisting(
         &self,
         content_id: ContentId,
     ) -> Result<Option<GenerationId>, StorageError> {
         let detached = self.inner.state.delist(content_id).await?;
-        if detached.is_some() {
-            self.objects_ended();
+        if let Some(generation) = detached {
+            self.objects_ended(generation);
         }
         Ok(detached)
     }
@@ -137,8 +138,9 @@ where
     ///    `cursor_mismatch`, `not_yet_valid`, and `expired` for a page older
     ///    than the age bound.
     /// 3. Records each delisting in one atomic step per content id. Each
-    ///    step lists the generation it detached for deletion, and wakes
-    ///    the downloads, which stop serving the object.
+    ///    step lists the generation it detached for deletion, and sets
+    ///    the end signal of the open downloads of that generation, which
+    ///    stop serving the object.
     /// 4. Stores next durably, only after every delisting is durable, and
     ///    only if the stored cursor is still `after`. It also restarts the
     ///    count of the alert of section 16.3.
@@ -152,7 +154,7 @@ where
     /// runs meanwhile may delete the bytes of a generation this page
     /// already listed while later entries are still being recorded and
     /// before next is stored. That deletion is safe, since the object
-    /// stopped being served and its downloads were woken first.
+    /// stopped being served and its downloads were signalled first.
     ///
     /// A page that fails changes nothing.
     ///

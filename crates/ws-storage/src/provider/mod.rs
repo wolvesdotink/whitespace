@@ -5,6 +5,7 @@
 
 mod delist;
 mod download;
+mod end;
 mod lease;
 mod recovery;
 mod sweep;
@@ -103,10 +104,10 @@ struct Inner<B, S, K, C> {
     /// Held while a drain runs, so that an operation that drains waits for
     /// a drain that already took the queue.
     draining: tokio::sync::Mutex<()>,
-    /// Counts the steps of this provider that stopped serving objects: a
-    /// delisting or a deletion decision. A download watches it to notice
-    /// soon that its object may have ended.
-    ended: tokio::sync::watch::Sender<u64>,
+    /// The open downloads, whose end signal a step of this provider sets
+    /// when it detaches their generation: a delisting or a deletion
+    /// decision.
+    downloads: end::Downloads,
     #[cfg(test)]
     hooks: Hooks,
     /// The claim on the backend. The last field, so that it is released
@@ -352,7 +353,7 @@ where
                 recovery: tokio::sync::Mutex::new(None),
                 abandoned: Mutex::new(VecDeque::new()),
                 draining: tokio::sync::Mutex::new(()),
-                ended: tokio::sync::watch::Sender::new(0),
+                downloads: end::Downloads::default(),
                 #[cfg(test)]
                 hooks,
                 claim,
@@ -375,12 +376,11 @@ where
         &self.inner.state
     }
 
-    /// Tells every download of this provider that an object may have
-    /// stopped being served, so that each checks its own.
-    fn objects_ended(&self) {
-        self.inner
-            .ended
-            .send_modify(|count| *count = count.wrapping_add(1));
+    /// Sets the end signal of every open download of `generation`, which
+    /// a step of this provider has just detached durably, and runs their
+    /// callbacks before it returns. See [`Download::on_end`].
+    fn objects_ended(&self, generation: GenerationId) {
+        self.inner.downloads.ended(generation);
     }
 
     /// The provider clock, read and stored durably, section 10.3.

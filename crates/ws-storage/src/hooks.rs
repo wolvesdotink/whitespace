@@ -96,6 +96,9 @@ mod imp {
         /// After a download read a chunk, before it checks that the object is
         /// still served.
         ChunkRead,
+        /// Opening a download found the object served, and has not yet
+        /// registered the download's end signal.
+        DownloadServed,
         /// After a deletion decision, before the cleanup of its generation.
         Decided,
         /// The deletion of a listed generation holds its fence and has not

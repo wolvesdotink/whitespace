@@ -546,7 +546,15 @@ A provider that serves an object answers 200 for the whole object or 206 for a r
 
 `X-Content-Type-Options` and `Content-Security-Policy` keep a browser from running an object as a page. The last three let a web app fetch it and read the headers it needs (section 3.4). The stored media type is a hint for other software (storage section 10.3). Storage section 7.1 keeps every media type code away from types such as `text/html`.
 
-If the object stops being live while the provider sends it, because it expired or was delisted, the provider stops sending at once (storage section 10.4) and ends the answer early: it closes the connection in HTTP/1.1 and resets the stream in HTTP/2 and HTTP/3. The HTTP adapter MUST stop scheduling writes and reset an active stream when it observes that the object is no longer live. Bytes already handed to the transport can still arrive. The client receives fewer bytes than the size and gets `size_mismatch` by storage section 5.3.
+If the object stops being live while the provider sends it, because it expired or was delisted, the provider stops sending at once (storage section 10.4) and ends the answer early: it closes the connection in HTTP/1.1 and resets the stream in HTTP/2 and HTTP/3. The HTTP adapter MUST stop scheduling writes and reset an active stream when it observes that the object is no longer live. Observing it and stopping the writes are one step: from the moment the adapter observes it, no write of the answer to the transport starts, also for bytes the adapter took from storage before. Bytes whose write to the transport had already started, and bytes handed to the transport before, can still arrive. The client receives fewer bytes than the size and gets `size_mismatch` by storage section 5.3.
+
+When the adapter observes the change depends on where it comes from:
+
+- A delisting or a deletion decision recorded by the provider process that sends the answer: in the step that records it, as soon as it is durable and before any bytes are deleted.
+- An expiry: when the provider's clock passes the time the object stops being live, within the interval at which the provider compares the two.
+- A delisting recorded by another process that shares the provider's stored state: when the sending process next reads the object's state, so the interval of those reads bounds the delay.
+
+In the reference provider (section 13), the clock comparison runs every `WatchTimings::tick`, 1 second by default, and the read of the stored state every `WatchTimings::recheck`, 30 seconds by default; the host sets both in the provider's options.
 
 A provider MUST NOT redirect a download. A client MUST NOT follow a redirect from a provider, and treats it as a failure of that location. A redirect would hand the viewer's address to a party that no location names (section 11).
 
@@ -726,12 +734,12 @@ What the provider does that this binding relies on:
 4. It checks the grant's account before the reservation, so `account_not_served` costs no reservation (section 10).
 5. It counts stored and pending bytes and concurrent uploads per account, in the state store, so the limits hold across processes (section 10). Objects and records from before this accounting count for no account.
 6. It opens an object for an open-ended or suffix range without knowing the size first (section 8.2).
-7. It tells a download at once when its object stops being live, by a delisting, a deletion decision or the clock, before it deletes any bytes (section 8.3).
+7. It tells a download when its object stops being live, by setting the download's end signal: for a delisting or a deletion decision of its own, in the step that records it, before it deletes any bytes; for an expiry or a delisting by another process, when the download's own check observes it (section 8.3). Setting the signal runs the transport's callback before the step goes on.
 
 What the adapter adds:
 
 - The order of checks of sections 5.3 and 6.1, the answers of section 9, CORS (section 3.4), conditional requests and ranges (section 8.2), and `HEAD` answers with the headers of the `GET` (section 8.1).
-- Ending an active download when its object stops being live, also while its client reads nothing: its connection loop drops the connection. The download stays stoppable until the transport has taken its last byte, also after the HTTP server dropped the body with the last chunk still in its own buffer, and once the connection is aborted no further byte reaches the transport. A host that runs the router in a server of its own must do the same, as the crate documentation says.
+- Ending an active download when its object stops being live, also while its client reads nothing: the download's end signal marks the connection aborted, under the lock that every write to the transport holds, before the provider's step goes on, and the connection loop then drops the connection. So once the signal is set, no write of the connection to the transport starts; a write already in progress finishes first. The download stays stoppable until the transport has taken its last byte, also after the HTTP server dropped the body with the last chunk still in its own buffer. A host that runs the router in a server of its own must do the same, as the crate documentation says.
 - Limits on connections, uploads, downloads and lease batches at once, a total deadline for a lease body, and a write-idle deadline for downloads that counts only while bytes wait for the transport, so a slow storage read never ends a download whose client keeps reading (section 10). Each overload answers `unavailable` with `Retry-After` where an answer is still possible.
 - A deadline for each delist poll, whatever the source of pages, and the alert of storage section 16.3 also while a poll is outstanding.
 - Answers before dispatch, as section 9 allows: HTTP that the connection loop cannot parse gets the empty `400`, `414` or `431` of the HTTP server, without CORS headers, and the connection closes. A client that does not send its header section within the header read timeout loses its connection without an answer. A connection over the connection limit gets `503 unavailable` with a problem body, `Retry-After` and `Access-Control-Allow-Origin: *`, unless 64 such refusals already wait for their clients; it is then closed without an answer.

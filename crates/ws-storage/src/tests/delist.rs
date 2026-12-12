@@ -3,6 +3,7 @@
 //! and downloads learn that their object ended before any deletion.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use super::common::*;
@@ -25,7 +26,22 @@ fn woken_only() -> ProviderOptions {
     }
 }
 
-/// Waits until `ended` ends. Only a wake-up of the provider ends it with
+/// Registers a callback on `download`'s end signal, and returns the flag
+/// it sets.
+fn on_end_flag<B, S, K, C>(download: &crate::Download<B, S, K, C>) -> Arc<AtomicBool>
+where
+    B: crate::StorageBackend,
+    S: crate::StateStore,
+    K: crate::KeySource,
+    C: crate::SystemClock,
+{
+    let called = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&called);
+    download.on_end(move || flag.store(true, Ordering::SeqCst));
+    called
+}
+
+/// Waits until `ended` ends. Only the provider's signal ends it with
 /// [`woken_only`].
 async fn woken(ended: impl std::future::Future<Output = ()>) {
     tokio::time::timeout(WAIT_LIMIT, ended)
@@ -116,10 +132,14 @@ async fn a_delisting_wakes_downloads_before_it_deletes(pool: PgPool) {
     let f = Hooked::with_options(pool, woken_only()).await;
     let id = f.put(&object(1, 100)).await;
     let download = f.provider.open(id, None).await.unwrap();
+    let called = on_end_flag(&download);
     let blocked = Pause::install(&f.hooks, HookPoint::Deleting, 1);
     let provider = f.provider.clone();
     let delisting = tokio::spawn(async move { provider.delist(id).await });
     blocked.reached(1).await;
+    // The delisting's own task ran the callback before it went on to the
+    // deletion.
+    assert!(called.load(Ordering::SeqCst));
     woken(download.ended()).await;
     blocked.release(1);
     join(delisting).await.unwrap();
@@ -130,8 +150,10 @@ async fn a_delisting_whose_deletion_fails_still_wakes_downloads(pool: PgPool) {
     let f = Hooked::with_options(pool, woken_only()).await;
     let id = f.put(&object(1, 100)).await;
     let download = f.provider.open(id, None).await.unwrap();
+    let called = on_end_flag(&download);
     crash_at(&f.hooks, HookPoint::Deleting);
     assert!(f.provider.delist(id).await.is_err());
+    assert!(called.load(Ordering::SeqCst));
     woken(download.ended()).await;
     assert_eq!(code(f.read(id).await), "not_found");
 }
@@ -141,11 +163,13 @@ async fn a_page_wakes_downloads_before_it_deletes(pool: PgPool) {
     let f = Hooked::with_options(pool, woken_only()).await;
     let id = f.put(&object(1, 100)).await;
     let download = f.provider.open(id, None).await.unwrap();
+    let called = on_end_flag(&download);
     let blocked = Pause::install(&f.hooks, HookPoint::Deleting, 1);
     let provider = f.provider.clone();
     let page = f.page(0, &[id], false);
     let caller = tokio::spawn(async move { provider.apply_delist_page(0, &page).await });
     blocked.reached(1).await;
+    assert!(called.load(Ordering::SeqCst));
     // The caller goes away after the page was recorded. Nothing it would
     // still have done is needed to wake the download.
     caller.abort();
@@ -158,13 +182,45 @@ async fn a_sweep_wakes_downloads_before_it_deletes(pool: PgPool) {
     let f = Hooked::with_options(pool, woken_only()).await;
     let id = f.put(&object(1, 100)).await;
     let download = f.provider.open(id, None).await.unwrap();
+    let called = on_end_flag(&download);
     let held = f.retain_until(id).await.unwrap();
     f.clock.set(crate::rules::live_until(t(held)));
     let blocked = Pause::install(&f.hooks, HookPoint::Deleting, 1);
     let provider = f.provider.clone();
     let sweep = tokio::spawn(async move { provider.sweep().await });
     blocked.reached(1).await;
+    assert!(called.load(Ordering::SeqCst));
     woken(download.ended()).await;
     blocked.release(1);
     assert_eq!(join(sweep).await.unwrap().objects_deleted, 1);
+}
+
+/// A delisting whose signal comes after an open's serving check and
+/// before the open registered the download: the open sees it and refuses,
+/// so no download is left whose signal the delisting missed.
+#[sqlx::test(migrations = false)]
+async fn a_delisting_between_the_serving_check_and_the_registration_refuses_the_open(pool: PgPool) {
+    let f = Hooked::with_options(pool, woken_only()).await;
+    let id = f.put(&object(1, 100)).await;
+    let served = Pause::install(&f.hooks, HookPoint::DownloadServed, 1);
+    let provider = f.provider.clone();
+    let opening = tokio::spawn(async move { provider.open(id, None).await });
+    served.reached(1).await;
+    f.provider.delist(id).await.unwrap();
+    served.release(1);
+    assert_eq!(code(join(opening).await), "not_found");
+}
+
+/// A signal that the provider sets reaches a download only through its
+/// own generation: a delisting of another object leaves it alone.
+#[sqlx::test(migrations = false)]
+async fn a_delisting_signals_only_the_downloads_of_its_object(pool: PgPool) {
+    let f = Hooked::with_options(pool, woken_only()).await;
+    let a = f.put(&object(1, 100)).await;
+    let b = f.put(&object(2, 100)).await;
+    let download_a = f.provider.open(a, None).await.unwrap();
+    let download_b = f.provider.open(b, None).await.unwrap();
+    f.provider.delist(a).await.unwrap();
+    assert!(download_a.has_ended());
+    assert!(!download_b.has_ended());
 }

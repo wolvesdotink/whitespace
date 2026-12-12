@@ -6,28 +6,33 @@
 //! # What a host must use to be conformant
 //!
 //! Section 8.3 asks the adapter to stop scheduling writes and reset an
-//! active stream once its object stops being live. The router stops a
-//! download at its next write by itself. But a client that stops reading
-//! keeps the server from writing, so the body is not polled and that
-//! write never comes. Only the connection's owner can then end the answer,
-//! by dropping the connection. So the router needs a [`ConnectionAbort`]
-//! in the extensions of each request, and a server that drops the
-//! connection when it fires.
+//! active stream once it observes that the object is no longer live. The
+//! adapter observes it when the provider sets the download's end signal
+//! (see [`ws_storage::Download`]), and stops the connection's writes in
+//! the same step: the signal runs a callback that closes the connection
+//! under the lock that every write to the transport holds. A client that
+//! stops reading keeps the server from writing, so the body is not polled
+//! and the answer does not end by itself. Only the connection's owner can
+//! then end it, by dropping the connection. So the router needs a
+//! [`ConnectionAbort`] in the extensions of each request, and a server
+//! that drops the connection when it fires.
 //!
-//! The server also holds the last chunk of a download in its own buffer
-//! after it dropped the body, until the transport takes it. Those bytes
+//! The server also holds chunks of a download in its own buffer, also
+//! after it dropped the body, until the transport takes them. Those bytes
 //! are not yet handed to the transport, so the download must still be
 //! stoppable then. The [`TrackedIo`] that wraps the transport tells the
 //! download when the transport took them, and refuses every byte once the
-//! connection is aborted. It shares one lock with the abort, so after
-//! [`ConnectionAbort::abort`] returns, no byte reaches the transport.
+//! connection is aborted. It shares one lock with the abort, so once the
+//! provider has signalled that an object ended, no transport write of an
+//! active download of it starts; see [`ConnectionAbort`].
 //!
 //! - [`StorageHttp::serve`](crate::StorageHttp::serve), or [`serve`] and
 //!   [`serve_connection`], do that. Use them.
 //! - A host that mounts [`StorageHttp::router`](crate::StorageHttp::router)
 //!   in a server of its own, such as `axum::serve`, must do the same: call
 //!   [`ConnectionAbort::new`] with each connection's transport, serve the
-//!   connection over the [`TrackedIo`] it returns, put the
+//!   connection over the [`TrackedIo`] it returns, and only over it (no
+//!   write, flush or shutdown of the transport may bypass it), put the
 //!   [`ConnectionAbort`] in every request's extensions, and drop the
 //!   connection when [`ConnectionAborted::wait`] ends, before it polls
 //!   the connection again. Its server must flush the transport only once
@@ -105,14 +110,14 @@ struct Gate {
     /// or flush finds it full, cleared when it takes bytes again. `None`
     /// while nothing waits, such as while the body waits on storage.
     blocked_since: Option<Instant>,
-    /// The downloads whose body ended, with what each holds until the
-    /// transport took its last byte.
+    /// The downloads whose body handed over its last chunk, with what each
+    /// holds until the transport took its last byte.
     held: Vec<Held>,
 }
 
-/// A download whose body ended, and what it holds until the transport
-/// took its last byte: its slot and the sender whose drop ends its
-/// watcher.
+/// A download whose body handed over its last chunk, and what it holds
+/// until the transport took its last byte: its slot and the sender whose
+/// drop ends its watcher.
 struct Held {
     stage: Arc<StageCell>,
     _tail: Box<dyn Send>,
@@ -126,7 +131,8 @@ enum Stage {
     Active,
     /// The transport took its last byte, or the connection closed.
     Completed,
-    /// A watcher closed the connection for it.
+    /// The connection was closed for it: its object ended, or its bytes
+    /// waited too long for the transport.
     Aborted,
 }
 
@@ -315,12 +321,37 @@ impl Link {
 ///
 /// # Invariant
 ///
-/// After [`abort`](Self::abort) returns, no byte reaches the transport.
-/// The [`TrackedIo`] of the pair holds a lock shared with the abort for
-/// the length of each write, flush and shutdown call it passes to the
-/// transport, and refuses them once the abort ran. An abort that comes
-/// while such a call runs waits until that call returned. The lock is
-/// never held across an await.
+/// Once the provider has signalled that the object of an active download
+/// on this connection ended, no transport write starts. "Signalled" means
+/// that the download's end signal was set (see [`ws_storage::Download`]):
+///
+/// - for a local delisting, a delisting of a delist page and a deletion
+///   decision of the sweep, inside the provider's step, right after the
+///   step is durable;
+/// - for an expiry, when the download's watch sees its retain until pass
+///   by the system clock, within one watch tick;
+/// - for a delisting by another process that shares the state store,
+///   when the download's periodic recheck of the state store finds it;
+/// - and when the check before a chunk finds the object no longer served.
+///
+/// The signal runs a callback, inside the setter, that takes the lock
+/// shared with the [`TrackedIo`] of the pair, moves the download from
+/// active to aborted and marks the connection aborted, all under that
+/// lock, and only if the download is still active. The [`TrackedIo`]
+/// holds the same lock for the length of each write, flush and shutdown
+/// call it passes to the transport, and refuses them once the connection
+/// is aborted. So from the instant the signal is set, either one such
+/// call is in progress and the setter waits until it returned, or no
+/// further byte of the connection reaches the transport. Bytes whose
+/// transport call had started before can still go out. The lock is never
+/// held across an await.
+///
+/// A download is active from the moment the router starts to watch it
+/// until the transport took the last byte of its answer, or the
+/// connection closed. A completed download aborts nothing: its signal
+/// leaves the connection and the requests after it alone. The same holds
+/// for [`abort`](Self::abort): after it returns, no byte reaches the
+/// transport.
 #[derive(Clone)]
 pub struct ConnectionAbort(Arc<Link>);
 
@@ -360,17 +391,28 @@ impl ConnectionAbort {
     /// its last byte or the connection closed, and returns the download's
     /// ticket, which its body keeps.
     ///
-    /// While the download is active, a task of its own closes the
-    /// connection when `ended` ends, and then runs `on_ended`, or when
-    /// bytes have waited `write_timeout` for the transport. The ticket
-    /// hands `hold` to the connection when it is dropped, which the
-    /// server does once the last chunk is in its buffer, before the
-    /// transport took it; the connection drops `hold` once the transport
-    /// took every byte or closed, exactly once, and then the download is
-    /// completed. Completion and an abort are decided under the gate, so
-    /// once a download completed, nothing closes the connection for it.
+    /// `register` receives a callback and must register it on the
+    /// download's end signal, which runs it synchronously when the signal
+    /// is set, or at once if it is set already. The callback closes the
+    /// connection, if the download is still active, and then runs
+    /// `on_ended`; it takes the connection's lock only for that step.
+    /// `ended` drives the download's own checks and ends only after the
+    /// signal was set; a task of its own polls it while the download is
+    /// active, and closes the connection when bytes have waited
+    /// `write_timeout` for the transport. The abort for an ended object
+    /// does not wait for that task.
+    ///
+    /// The ticket hands `hold` to the connection when it is dropped,
+    /// which the body does when it hands over its last chunk, before the
+    /// server buffers that chunk. The connection drops `hold` once the
+    /// transport took every byte or closed, exactly once, and then the
+    /// download is completed: the next flush of the transport that finds
+    /// the server's buffer empty completes it. Completion and an abort are
+    /// decided under the lock, so once a download completed, nothing
+    /// closes the connection for it.
     pub(crate) fn watch_download(
         &self,
+        register: impl FnOnce(Box<dyn FnOnce() + Send>),
         ended: impl Future<Output = ()> + Send + 'static,
         write_timeout: Duration,
         hold: Box<dyn Send>,
@@ -383,15 +425,19 @@ impl ConnectionAbort {
         tokio::spawn(async move {
             tokio::select! {
                 biased;
-                () = ended => {
-                    if link.abort_download(&watched) {
-                        on_ended();
-                    }
-                }
+                // The signal's callback closed the connection already.
+                () = ended => {}
                 _ = sent => {}
                 () = link.abort_when_stalled(&watched, write_timeout) => {}
             }
         });
+        let link = Arc::clone(&self.0);
+        let signalled = Arc::clone(&stage);
+        register(Box::new(move || {
+            if link.abort_download(&signalled) {
+                on_ended();
+            }
+        }));
         DownloadTicket {
             link: Arc::clone(&self.0),
             stage,
@@ -734,12 +780,90 @@ mod tests {
     fn ticket(abort: &ConnectionAbort) -> (DownloadTicket, tokio::sync::oneshot::Receiver<()>) {
         let (held, released) = tokio::sync::oneshot::channel::<()>();
         let ticket = abort.watch_download(
+            |_| {},
             std::future::pending(),
             Duration::from_secs(3600),
             Box::new(held),
             || {},
         );
         (ticket, released)
+    }
+
+    type Callback = Box<dyn FnOnce() + Send>;
+
+    /// A stand-in for the end signal of a download, with the contract of
+    /// `ws_storage::Download::on_end`: setting it runs every registered
+    /// callback before `set` returns, and a callback registered after it
+    /// was set runs at once.
+    #[derive(Clone, Default)]
+    struct Signal(Arc<Mutex<(bool, Vec<Callback>)>>);
+
+    impl Signal {
+        fn register(&self) -> impl FnOnce(Callback) + use<> {
+            let signal = self.clone();
+            move |callback| {
+                let mut state = signal.0.lock().unwrap();
+                if state.0 {
+                    drop(state);
+                    callback();
+                } else {
+                    state.1.push(callback);
+                }
+            }
+        }
+
+        fn set(&self) {
+            let mut state = self.0.lock().unwrap();
+            state.0 = true;
+            for callback in std::mem::take(&mut state.1) {
+                callback();
+            }
+        }
+    }
+
+    /// A runtime that is never driven. A task spawned while it is entered
+    /// is never polled, so a watcher spawned there never runs.
+    fn never_driven() -> tokio::runtime::Runtime {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+    }
+
+    /// Counts how often the connection was closed for an ended object.
+    #[derive(Clone, Default)]
+    struct Resets(Arc<std::sync::atomic::AtomicUsize>);
+
+    impl Resets {
+        fn note(&self) -> impl FnOnce() + Send + 'static + use<> {
+            let resets = Arc::clone(&self.0);
+            move || {
+                resets.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+
+        fn get(&self) -> usize {
+            self.0.load(std::sync::atomic::Ordering::SeqCst)
+        }
+    }
+
+    /// Watches a download whose end signal is `signal`, with its watcher
+    /// on `idle`, where it never runs. Only the signal's callback can
+    /// close the connection then.
+    fn watched_with_idle_watcher(
+        abort: &ConnectionAbort,
+        signal: &Signal,
+        idle: &tokio::runtime::Runtime,
+        resets: &Resets,
+    ) -> DownloadTicket {
+        let _entered = idle.enter();
+        abort.watch_download(
+            signal.register(),
+            std::future::pending(),
+            Duration::from_secs(3600),
+            Box::new(()),
+            resets.note(),
+        )
     }
 
     fn is_released(released: &mut tokio::sync::oneshot::Receiver<()>) -> bool {
@@ -790,15 +914,16 @@ mod tests {
         assert_eq!(stage.get(&abort.0.lock()), Stage::Aborted);
     }
 
-    /// Takes what the object sends when it is dropped: its object ends the
-    /// moment the connection lets go of what the download held, that is
-    /// right after the download completed.
-    struct EndsWhenDropped(Option<tokio::sync::oneshot::Sender<()>>);
+    /// Sets the object's end signal when it is dropped: its object ends
+    /// the moment the connection lets go of what the download held, that
+    /// is right after the download completed.
+    struct EndsWhenDropped(Signal, Option<tokio::sync::mpsc::UnboundedSender<()>>);
 
     impl Drop for EndsWhenDropped {
         fn drop(&mut self) {
-            if let Some(end) = self.0.take() {
-                let _ = end.send(());
+            self.0.set();
+            if let Some(ended) = self.1.take() {
+                let _ = ended.send(());
             }
         }
     }
@@ -833,35 +958,28 @@ mod tests {
         (status.trim_end().to_owned(), body)
     }
 
-    /// The download completes, and its object ends right after: the
-    /// watcher finds both the end of the object and the completion when it
-    /// next runs, and takes the end of the object first. The pipelined
-    /// request after the download is answered, and the connection stays
-    /// open for one more.
+    /// The download completes, and its object's end signal is set right
+    /// after, by the drop of what the download held: the signal finds the
+    /// download completed and closes nothing. The pipelined request after
+    /// the download is answered, and the connection stays open for one
+    /// more.
     #[tokio::test]
     async fn an_object_that_ends_right_after_its_download_completed_leaves_the_connection_open() {
         use axum::response::IntoResponse;
 
-        let resets = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let resets = Resets::default();
         let (observed, mut end_observed) = tokio::sync::mpsc::unbounded_channel::<()>();
         let download = {
-            let resets = Arc::clone(&resets);
+            let resets = resets.clone();
             move |request: Request| async move {
                 let abort = request.extensions().get::<ConnectionAbort>().unwrap();
-                let (end, ending) = tokio::sync::oneshot::channel::<()>();
-                let ended = async move {
-                    if ending.await.is_err() {
-                        std::future::pending::<()>().await;
-                    }
-                    let _ = observed.send(());
-                };
+                let signal = Signal::default();
                 let ticket = abort.watch_download(
-                    ended,
+                    signal.register(),
+                    std::future::pending(),
                     Duration::from_secs(3600),
-                    Box::new(EndsWhenDropped(Some(end))),
-                    move || {
-                        resets.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                    },
+                    Box::new(EndsWhenDropped(signal.clone(), Some(observed))),
+                    resets.note(),
                 );
                 // One chunk, then the end, which drops the ticket.
                 let body = futures_util::stream::unfold(Some(ticket), |ticket| async move {
@@ -901,7 +1019,7 @@ mod tests {
         );
         let (status, _) = read_answer(&mut client, true).await;
         assert_eq!(status, "HTTP/1.1 200 OK");
-        // The watcher saw the object end, and has done what it does then.
+        // The signal was set, and its callback has returned.
         end_observed.recv().await.unwrap();
         client
             .get_mut()
@@ -913,7 +1031,7 @@ mod tests {
             (status.as_str(), body.as_slice()),
             ("HTTP/1.1 200 OK", &b"other"[..])
         );
-        assert_eq!(resets.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert_eq!(resets.get(), 0);
     }
 
     /// What the paused transport and the aborting thread saw, in order.
@@ -922,6 +1040,7 @@ mod tests {
         WriteStarted,
         WriteEnded,
         AbortReturned,
+        SignalReturned,
     }
 
     /// A transport whose first write tells the test that it started, and
@@ -1020,6 +1139,148 @@ mod tests {
             *seen.lock().unwrap(),
             [Seen::WriteStarted, Seen::WriteEnded, Seen::AbortReturned]
         );
+    }
+
+    /// The end signal of a download is set on one thread while a write
+    /// of its connection is inside the transport on a worker thread of the
+    /// runtime. The download's watcher is on a runtime that never runs, so
+    /// only the signal's own callback can close the connection. The
+    /// setter returns only after that write returned, and no write starts
+    /// after it returned.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_signal_waits_for_a_write_in_progress_and_no_write_starts_after_it() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let (started, write_started) = std::sync::mpsc::channel();
+        let (go, wait) = std::sync::mpsc::channel();
+        let transport = PausedWrite {
+            seen: Arc::clone(&seen),
+            started,
+            go: wait,
+            pause: true,
+        };
+        let (abort, _aborted, mut io) = ConnectionAbort::new(transport);
+        let (events, event) = std::sync::mpsc::channel::<&str>();
+        let contended = std::sync::Mutex::new(events.clone());
+        assert!(
+            abort
+                .0
+                .contended
+                .set(Box::new(move || {
+                    let _ = contended.lock().unwrap().send("contended");
+                }))
+                .is_ok()
+        );
+        let signal = Signal::default();
+        let idle = never_driven();
+        let resets = Resets::default();
+        let ticket = watched_with_idle_watcher(&abort, &signal, &idle, &resets);
+        let (again, write_again) = tokio::sync::oneshot::channel::<()>();
+        let writing = tokio::spawn(async move {
+            let first = io.write(b"first").await.map_err(|e| e.kind());
+            write_again.await.unwrap();
+            let second = io.write(b"second").await.map_err(|e| e.kind());
+            (first, second)
+        });
+        let observed = Arc::clone(&seen);
+        // The blocking waits run off the runtime's threads.
+        tokio::task::spawn_blocking(move || {
+            write_started.recv().unwrap();
+            let setting = std::thread::spawn(move || {
+                signal.set();
+                observed.lock().unwrap().push(Seen::SignalReturned);
+                let _ = events.send("returned");
+            });
+            assert_eq!(
+                event.recv().unwrap(),
+                "contended",
+                "the signal returned while a write was inside the transport"
+            );
+            go.send(()).unwrap();
+            setting.join().unwrap();
+            while event.recv().unwrap() != "returned" {}
+        })
+        .await
+        .unwrap();
+        // A write that starts after the setter returned is refused.
+        again.send(()).unwrap();
+        let (first, second) = writing.await.unwrap();
+        assert_eq!(first, Ok(5));
+        assert_eq!(second, Err(std::io::ErrorKind::ConnectionAborted));
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [Seen::WriteStarted, Seen::WriteEnded, Seen::SignalReturned]
+        );
+        assert_eq!(resets.get(), 1);
+        drop(ticket);
+        idle.shutdown_background();
+    }
+
+    /// The end signal is set between two writes, with the watcher on a
+    /// runtime that never runs: the next write is refused.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_signal_between_two_writes_refuses_the_next_one() {
+        let (mut peer, io) = tokio::io::duplex(1024);
+        let (abort, aborted, mut io) = ConnectionAbort::new(io);
+        let signal = Signal::default();
+        let idle = never_driven();
+        let resets = Resets::default();
+        let ticket = watched_with_idle_watcher(&abort, &signal, &idle, &resets);
+        io.write_all(b"first").await.unwrap();
+        signal.set();
+        let error = io.write(b"second").await.unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::ConnectionAborted);
+        assert_eq!(resets.get(), 1);
+        assert_eq!(ticket.stage.get(&abort.0.lock()), Stage::Aborted);
+        aborted.wait().await;
+        drop(io);
+        let mut got = Vec::new();
+        peer.read_to_end(&mut got).await.unwrap();
+        assert_eq!(got, b"first");
+        drop(ticket);
+        idle.shutdown_background();
+    }
+
+    /// A download watched after its end signal was set closes the
+    /// connection at once, in the registration, with the watcher on a
+    /// runtime that never runs.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_download_whose_signal_was_set_before_it_was_watched_aborts_at_once() {
+        let (_peer, io) = tokio::io::duplex(1024);
+        let (abort, aborted, mut io) = ConnectionAbort::new(io);
+        let signal = Signal::default();
+        signal.set();
+        let idle = never_driven();
+        let resets = Resets::default();
+        let ticket = watched_with_idle_watcher(&abort, &signal, &idle, &resets);
+        assert!(abort.0.lock().aborted);
+        assert_eq!(ticket.stage.get(&abort.0.lock()), Stage::Aborted);
+        assert_eq!(resets.get(), 1);
+        let error = io.write(b"x").await.unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::ConnectionAborted);
+        aborted.wait().await;
+        drop(ticket);
+        idle.shutdown_background();
+    }
+
+    /// A completed download's signal closes nothing, also with no task
+    /// between the completion and the signal.
+    #[tokio::test]
+    async fn a_signal_after_completion_closes_nothing() {
+        let (_peer, io) = tokio::io::duplex(1024);
+        let (abort, _aborted, mut io) = ConnectionAbort::new(io);
+        let signal = Signal::default();
+        let idle = never_driven();
+        let resets = Resets::default();
+        let ticket = watched_with_idle_watcher(&abort, &signal, &idle, &resets);
+        let stage = Arc::clone(&ticket.stage);
+        drop(ticket);
+        io.flush().await.unwrap();
+        signal.set();
+        assert_eq!(stage.get(&abort.0.lock()), Stage::Completed);
+        assert!(!abort.0.lock().aborted);
+        assert_eq!(resets.get(), 0);
+        io.write_all(b"next").await.unwrap();
+        idle.shutdown_background();
     }
 
     /// A transport that takes every byte while open and none while shut.

@@ -124,10 +124,13 @@ impl UploadPolicy {
 /// How often a download looks again at whether its object is still live,
 /// while it waits in [`Download::ended`](crate::Download::ended).
 ///
-/// A delisting or a deletion decision of the same provider wakes every
-/// download at once. These timings cover the rest: an object whose retain
-/// until passes by the clock, and a delisting by another process that
-/// shares the state store.
+/// A delisting or a deletion decision of the same provider sets the end
+/// signal of every open download of the object at once, see
+/// [`Download::on_end`](crate::Download::on_end). These timings cover the
+/// rest: an object whose retain until passes by the clock, and a
+/// delisting by another process that shares the state store. The download
+/// sets its signal when one of these checks finds the object no longer
+/// served.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WatchTimings {
     /// How often the download compares the system time with the time its

@@ -1,9 +1,11 @@
 //! Serving objects, section 11.
 
 use std::future::Future;
+use std::sync::Arc;
 
 use ws_protocol::{ContentId, MediaType, UnixTime};
 
+use super::end::EndSignal;
 use super::{CHUNK_LEN, Provider};
 use crate::hooks::hook;
 use crate::state::Served;
@@ -75,8 +77,33 @@ impl RangeRequest {
 /// that the object is live and not delisted. So once an object is no
 /// longer live, the download stops at the next chunk, section 10.4
 /// "Deleting". A chunk handed out before can still go out; a transport
-/// that wants to stop such a write at once waits for
-/// [`ended`](Self::ended) next to its writes.
+/// that must stop such a write at once registers a callback with
+/// [`on_end`](Self::on_end).
+///
+/// # The end signal
+///
+/// Each open download carries an end signal. Once set, it stays set, and
+/// it is set exactly when this provider learns that the download's bytes
+/// are no longer served:
+///
+/// - by a step of this provider that detaches the download's generation:
+///   a delisting by [`Provider::delist`], one of a page by
+///   [`Provider::apply_delist_page`], or a deletion decision of
+///   [`Provider::sweep`]. The step sets it inside its own task, right
+///   after the step is durable and before it deletes any bytes.
+/// - by a check of the download itself that finds the object no longer
+///   served: an [`ended`](Self::ended) future that sees the retain until
+///   pass by the system clock (looked at every
+///   [`WatchTimings::tick`](crate::WatchTimings::tick)), its periodic
+///   recheck of the state store (every
+///   [`WatchTimings::recheck`](crate::WatchTimings::recheck)), which is how
+///   a delisting by another process that shares the state store reaches
+///   this one, or a state store that fails; and [`next_chunk`](Self::next_chunk)
+///   when its check before a chunk refuses. Such a check sets the signal
+///   in the task that runs it, when it observes the change.
+///
+/// Setting the signal runs the callbacks of [`on_end`](Self::on_end)
+/// before the setter goes on, see there.
 pub struct Download<B, S, K, C> {
     provider: Provider<B, S, K, C>,
     content_id: ContentId,
@@ -84,9 +111,7 @@ pub struct Download<B, S, K, C> {
     start: u64,
     next: u64,
     end: u64,
-    /// Subscribed before the serving check, so that [`ended`](Self::ended)
-    /// sees every delisting or deletion decision after it.
-    events: tokio::sync::watch::Receiver<u64>,
+    signal: Arc<EndSignal>,
 }
 
 impl<B, S, K, C> Provider<B, S, K, C>
@@ -158,11 +183,24 @@ where
         resolve: impl FnOnce(u64) -> Option<ByteRange>,
     ) -> Result<Download<B, S, K, C>, ProviderError> {
         self.check_recovered()?;
-        let events = self.inner.ended.subscribe();
+        // Read before the serving check, so that the registration below
+        // learns of every detach after that check began.
+        let epoch = self.inner.downloads.epoch();
         let served = self.serving(content_id).await?.ok_or(Refusal::NotFound)?;
         let range = resolve(served.size).ok_or(Refusal::RangeNotSatisfiable)?;
+        hook!(self.inner.hooks, DownloadServed);
+        let (signal, missed) = self.inner.downloads.register(served.generation, epoch);
+        // A detach signalled between the serving check and the
+        // registration did not reach this download's signal. Every detach
+        // after the registration does, so one more check settles it.
+        if missed {
+            let still = self.serving(content_id).await?;
+            if still.map(|s| s.generation) != Some(served.generation) {
+                return Err(Refusal::NotFound.into());
+            }
+        }
         Ok(Download {
-            events,
+            signal,
             provider: self.clone(),
             content_id,
             served,
@@ -247,39 +285,70 @@ where
         self.end - self.next
     }
 
-    /// A future that ends once the provider no longer serves this
-    /// download's bytes: the object was delisted, its retain until passed
-    /// by the provider clock, or another generation is attached. It does
-    /// not end before that.
+    /// Registers `callback`, which runs once, when the end signal of this
+    /// download is set, or at once, before this returns, if it is set
+    /// already. See "The end signal" above for when it is set.
     ///
-    /// A transport waits for it next to its writes, and when it ends stops
-    /// scheduling writes and resets the stream, as section 8.3 of the HTTP
-    /// binding asks. A delisting or a deletion decision of this provider
-    /// wakes it at once. An object whose retain until passes is noticed
-    /// within [`WatchTimings::tick`](crate::WatchTimings::tick), and a
-    /// delisting by another process that shares the state store within
-    /// [`WatchTimings::recheck`](crate::WatchTimings::recheck). If the
-    /// state store fails, the future ends too: a provider that cannot tell
-    /// whether an object is live stops serving it.
+    /// The callback runs synchronously inside the call that sets the
+    /// signal: that call returns only after the callback returned. For a
+    /// step of this provider that detaches the object, that is inside the
+    /// step's task, right after the step is durable. So a transport that
+    /// stops its writes in the callback stops them in the same step in
+    /// which the provider publishes its decision, without waiting for a
+    /// task of its own to be scheduled.
+    ///
+    /// The callback must be short, and must not block, panic, or call
+    /// back into the provider or this download: no lock of the provider is
+    /// held while it runs, but the signal's own lock is, and the step that
+    /// runs it waits for it. Each registered callback runs at most once.
+    /// The signal, and with it the callback, lives as long as this
+    /// download or any future of [`ended`](Self::ended), whichever goes
+    /// last.
+    pub fn on_end(&self, callback: impl FnOnce() + Send + 'static) {
+        self.signal.on_end(Box::new(callback));
+    }
+
+    /// Whether the end signal of this download is set.
+    pub fn has_ended(&self) -> bool {
+        self.signal.is_set()
+    }
+
+    /// A future that ends once the end signal of this download is set,
+    /// after the callbacks of [`on_end`](Self::on_end) ran. It does not
+    /// end before that.
+    ///
+    /// While it is polled, it also runs the download's own checks: every
+    /// [`WatchTimings::tick`](crate::WatchTimings::tick) it compares the
+    /// system time with the time the object stops being live, and asks
+    /// the state store once that time has come; every
+    /// [`WatchTimings::recheck`](crate::WatchTimings::recheck) it asks the
+    /// state store in any case, which is how a delisting by another
+    /// process that shares the state store is noticed. A check that finds
+    /// the object no longer served, or a state store that fails, sets the
+    /// signal: a provider that cannot tell whether an object is live
+    /// stops serving it. A delisting or a deletion decision of this
+    /// provider sets the signal without it.
     ///
     /// The future owns what it needs, so it can run in a task of its own.
+    /// It keeps the download's signal registered with the provider while
+    /// it exists, also after the download itself is dropped.
     pub fn ended(&self) -> impl Future<Output = ()> + Send + 'static {
         let provider = self.provider.clone();
         let content_id = self.content_id;
         let generation = self.served.generation;
         let mut live_until = self.served.live_until;
-        let mut events = self.events.clone();
+        let signal = Arc::clone(&self.signal);
         async move {
             let timings = provider.inner.options.watch;
             let mut last_check = tokio::time::Instant::now();
             loop {
-                let woken = tokio::select! {
-                    changed = events.changed() => changed.is_ok(),
-                    () = tokio::time::sleep(timings.tick) => false,
-                };
+                tokio::select! {
+                    () = signal.wait() => return,
+                    () = tokio::time::sleep(timings.tick) => {}
+                }
                 let by_time =
                     live_until != UnixTime::NEVER && provider.inner.clock.now() >= live_until;
-                if !(woken || by_time || last_check.elapsed() >= timings.recheck) {
+                if !(by_time || last_check.elapsed() >= timings.recheck) {
                     continue;
                 }
                 last_check = tokio::time::Instant::now();
@@ -287,7 +356,10 @@ where
                     Ok(Some(served)) if served.generation == generation => {
                         live_until = served.live_until;
                     }
-                    _ => return,
+                    _ => {
+                        signal.set();
+                        return;
+                    }
                 }
             }
         }
@@ -298,7 +370,8 @@ where
     /// # Errors
     ///
     /// [`Refusal::NotFound`] once the object is no longer served: stop
-    /// sending at once. A storage error if a read fails.
+    /// sending at once. The end signal is set then. A storage error if a
+    /// read fails.
     pub async fn next_chunk(&mut self) -> Result<Option<Vec<u8>>, ProviderError> {
         if self.next >= self.end {
             return Ok(None);
@@ -313,13 +386,18 @@ where
             .await
         {
             Ok(bytes) => bytes,
-            Err(StorageError::MissingGeneration(_)) => return Err(Refusal::NotFound.into()),
+            Err(StorageError::MissingGeneration(_)) => {
+                self.next = self.end;
+                self.signal.set();
+                return Err(Refusal::NotFound.into());
+            }
             Err(error) => return Err(error.into()),
         };
         hook!(inner.hooks, ChunkRead);
         let still = self.provider.serving(self.content_id).await?;
         if still.map(|s| s.generation) != Some(self.served.generation) {
             self.next = self.end;
+            self.signal.set();
             return Err(Refusal::NotFound.into());
         }
         self.next += len as u64;

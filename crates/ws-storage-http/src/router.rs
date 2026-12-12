@@ -548,15 +548,25 @@ fn insert_etag(headers: &mut HeaderMap, etag: &str) {
 /// The body of a download. It stops at once, with an error that makes the
 /// server close the connection or reset the stream, when the object stops
 /// being live (section 8.3). With a [`ConnectionAbort`] from
-/// [`serve`](crate::serve), a task of its own also closes the connection
-/// at that moment, while a slow client keeps the body from being polled.
+/// [`serve`](crate::serve), the download's end signal also closes the
+/// connection, inside the step that sets it, while a slow client keeps
+/// the body from being polled.
 ///
-/// That task and the download's slot last until the transport took the
-/// last byte of the answer, or the connection closed: the server drops
-/// the body as soon as the last chunk is in its buffer, and those bytes
-/// are not yet handed to the transport. Once the transport took them, the
-/// download is completed, and the task closes the connection for it no
-/// more.
+/// A chunk that the body handed to the server before the signal and that
+/// still waits in the server's buffer is covered too: the server writes
+/// it to the transport only through the connection's [`TrackedIo`], under
+/// the lock that the signal's abort takes, and the download stays active
+/// until the transport took that chunk. So once the signal is set, no
+/// write of it starts. A chunk that [`Download::next_chunk`] would return
+/// after the signal never comes: its check before each chunk refuses.
+///
+/// The download's slot lasts until the transport took the last byte of
+/// the answer, or the connection closed: the server drops the body as
+/// soon as the last chunk is in its buffer, and those bytes are not yet
+/// handed to the transport. Once the transport took them, the download is
+/// completed, and its signal closes the connection no more.
+///
+/// [`TrackedIo`]: crate::TrackedIo
 fn stream_body<B, S, K, C>(
     shared: &Shared<B, S, K, C>,
     download: Download<B, S, K, C>,
@@ -585,6 +595,7 @@ where
     let (ticket, permit) = match abort {
         Some(abort) => (
             Some(abort.watch_download(
+                |callback| download.on_end(callback),
                 download.ended(),
                 shared.limits.download_write_timeout,
                 Box::new(permit),

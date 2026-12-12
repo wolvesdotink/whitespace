@@ -143,6 +143,8 @@ async fn a_delisted_object_stops_being_served(pool: PgPool) {
 }
 
 mod requests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Duration;
 
     use super::*;
@@ -304,8 +306,12 @@ mod requests {
             .unwrap()
             .content_id;
         let download = p.open(id, None).await.unwrap();
+        let called = on_end_flag(&download);
         f.clock.set(t(T0 + 21_600 + 300));
         ends(&download).await;
+        // The watch that saw the expiry set the signal, whose callback had
+        // run when the future ended.
+        assert!(called.load(Ordering::SeqCst));
         assert_eq!(code(read(&p, id, None).await), "not_found");
     }
 
@@ -319,8 +325,44 @@ mod requests {
             .unwrap()
             .content_id;
         let download = p.open(id, None).await.unwrap();
+        let called = on_end_flag(&download);
         // Another process records the delisting in the shared state store.
         PgStateStore::new(f.pool.clone()).delist(id).await.unwrap();
         ends(&download).await;
+        assert!(called.load(Ordering::SeqCst));
+    }
+
+    /// Registers a callback on `download`'s end signal, and returns the
+    /// flag it sets.
+    fn on_end_flag(
+        download: &ws_storage::Download<FsBackend, PgStateStore, HubKeys, ManualClock>,
+    ) -> Arc<AtomicBool> {
+        let called = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&called);
+        download.on_end(move || flag.store(true, Ordering::SeqCst));
+        called
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn the_check_before_a_chunk_sets_the_end_signal(pool: PgPool) {
+        let mut f = Fixture::new(pool).await;
+        let p = woken_only(&mut f).await;
+        let bytes = object(4, 1000);
+        let id = upload(&p, &f.grant(&bytes), &bytes)
+            .await
+            .unwrap()
+            .content_id;
+        let mut download = p.open(id, None).await.unwrap();
+        let called = on_end_flag(&download);
+        // Another process delists it: nothing in this one sets the signal
+        // until a check of the download sees it.
+        PgStateStore::new(f.pool.clone()).delist(id).await.unwrap();
+        assert!(!download.has_ended());
+        assert_eq!(refusal(download.next_chunk().await), Refusal::NotFound);
+        assert!(download.has_ended());
+        assert!(called.load(Ordering::SeqCst));
+        // A callback registered after the signal runs at once.
+        let late = on_end_flag(&download);
+        assert!(late.load(Ordering::SeqCst));
     }
 }

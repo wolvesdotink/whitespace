@@ -95,10 +95,10 @@ where
                     } => {
                         progress += 1;
                         report.objects_deleted += 1;
-                        // Downloads check at once whether their object
-                        // ended: before the bytes are deleted, which may
-                        // block or fail.
-                        self.objects_ended();
+                        // The open downloads of the generation learn at
+                        // once that their object ended: before the bytes
+                        // are deleted, which may block or fail.
+                        self.objects_ended(generation);
                         hook!(self.inner.hooks, Decided);
                         if self.delete_listed_noting(generation, failures).await {
                             report.generations_deleted += 1;
