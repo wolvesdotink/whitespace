@@ -231,6 +231,17 @@ pub trait ExportHeaderSigner: Send + Sync + 'static {
     /// 48, which the export carries so the device can add them to its
     /// keyring.
     fn certificates(&self) -> Vec<Vec<u8>>;
+
+    /// Checks that the key and its certificates may sign an export header
+    /// dated `at`, the hub clock reading of the export, with
+    /// [`check_export_signer`](ws_protocol::identity::check_export_signer).
+    /// The route calls it for each export before it answers.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::WrongSigner`](ws_protocol::Error::WrongSigner) if the key is
+    /// not usable at `at`.
+    fn check_usable(&self, at: ws_protocol::UnixTime) -> Result<(), ws_protocol::Error>;
 }
 
 /// What the header line of the bundle says besides the format and the

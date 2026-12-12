@@ -12,8 +12,8 @@ use zeroize::Zeroizing;
 
 use ws_core::ExportHeaderSigner;
 use ws_crypto::{SignatureAlgorithm, SigningKey, VerifyingKey};
-use ws_protocol::directory::{HubKeyRole, HubKeyState, HubKeyring};
-use ws_protocol::identity::{Audience, ExportHeader, SignedExportHeader};
+use ws_protocol::directory::{HubKeyRole, HubKeyring};
+use ws_protocol::identity::{Audience, ExportHeader, SignedExportHeader, check_export_signer};
 use ws_protocol::{KeyId, UnixTime};
 
 /// The length of a signing key seed.
@@ -25,6 +25,9 @@ pub struct HubExportSigner {
     seed: Zeroizing<[u8; SEED_LEN]>,
     key: SigningKey,
     certificate: Vec<u8>,
+    /// The hub root key with the certificate added, for the check of each
+    /// export.
+    keyring: HubKeyring,
 }
 
 /// Why a directory key and certificate do not belong together.
@@ -53,7 +56,9 @@ pub enum SignerError {
 impl HubExportSigner {
     /// The directory key of `seed`, certified by `certificate`, which the
     /// hub root key `root` signed. `root` must have the key id `audience`,
-    /// and the certificate must be active and valid at `now`.
+    /// and the certificate must be active and valid at `now`. Each export
+    /// checks again at its own time, see
+    /// [`ExportHeaderSigner::check_usable`].
     pub fn new(
         audience: &Audience,
         root: &[u8],
@@ -80,14 +85,12 @@ impl HubExportSigner {
         if *held_id != id {
             return Err(SignerError::WrongKey);
         }
-        match keyring.usable(HubKeyRole::Directory, &id, now) {
-            Ok(standing) if standing.state() == HubKeyState::Active => {}
-            _ => return Err(SignerError::NotUsable),
-        }
+        check_export_signer(&keyring, &id, now).map_err(|_| SignerError::NotUsable)?;
         Ok(Self {
             seed: Zeroizing::new(*seed),
             key,
             certificate,
+            keyring,
         })
     }
 
@@ -104,6 +107,10 @@ impl ExportHeaderSigner for HubExportSigner {
 
     fn certificates(&self) -> Vec<Vec<u8>> {
         vec![self.certificate.clone()]
+    }
+
+    fn check_usable(&self, at: UnixTime) -> Result<(), ws_protocol::Error> {
+        check_export_signer(&self.keyring, &self.key_id(), at)
     }
 }
 
@@ -123,6 +130,7 @@ impl Clone for HubExportSigner {
             seed: self.seed.clone(),
             key: SigningKey::from_random_seed(SignatureAlgorithm::MlDsa65, &self.seed),
             certificate: self.certificate.clone(),
+            keyring: self.keyring.clone(),
         }
     }
 }

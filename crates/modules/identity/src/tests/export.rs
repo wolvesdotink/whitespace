@@ -15,7 +15,7 @@ use tokio::time::Instant;
 use ws_protocol::identity::ExportOpenError;
 
 use super::common::*;
-use super::gated_hub_with;
+use super::{gated_hub, gated_hub_with};
 use crate::env::ExportLimits;
 use crate::hooks::Point;
 use crate::store::{EXPORT_SLOT_CLASS, MAX_EXPORTS};
@@ -570,4 +570,33 @@ async fn a_deletion_that_waits_too_long_for_the_clock_row_is_busy(pool: PgPool) 
     hub.delete_account(&account)
         .await
         .assert_status(StatusCode::ACCEPTED);
+}
+
+// The directory key's certificate, checked for each export.
+
+#[sqlx::test(migrations = false)]
+async fn an_export_needs_a_signer_certificate_valid_at_its_time(pool: PgPool) {
+    let (hub, _gates) = gated_hub(pool).await;
+    let account = hub.create_account().await;
+
+    // One second before the certificate ends, by the hub clock: the export
+    // is sent, and a device that reads it at that time opens it.
+    hub.clock.set(SIGNER_VALID_UNTIL - 1);
+    let (recipient, export) = spawn_export(&hub, &account);
+    let (status, _, sealed, failed) = joined(export).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!failed);
+    let lines = json_lines(
+        &hub.open_export(&recipient, &sealed)
+            .unwrap_or_else(|e| panic!("{e}")),
+    );
+    assert_eq!(lines[0]["exported_at"], SIGNER_VALID_UNTIL - 1);
+
+    // The same hub, without a restart, once the certificate ended: no
+    // export is sent, and nothing of one stays behind.
+    hub.clock.set(SIGNER_VALID_UNTIL);
+    hub.send(hub.export_request(account.id, &account.device, account.id))
+        .await
+        .assert_refused(StatusCode::SERVICE_UNAVAILABLE, "export_unavailable");
+    wait_until_released(&hub.pool).await;
 }

@@ -24,7 +24,7 @@ use ws_crypto::{
 };
 
 use crate::{
-    AccountId, Error, UnixTime,
+    AccountId, Error, KeyId, UnixTime,
     codec::{Reader, Writer, narrow},
     directory::{HubKeyRole, HubKeyring},
     envelope::{self, Codec, Signed, Structure, StructureType, Verified, private::Sealed},
@@ -634,6 +634,31 @@ fn framed(buffer: &[u8]) -> Result<Option<(&[u8], usize)>, ExportOpenError> {
         return Err(ExportOpenError::Malformed);
     }
     Ok(buffer.get(4..4 + len).map(|envelope| (envelope, 4 + len)))
+}
+
+/// Checks that the hub may sign an export header dated `at` with the
+/// directory key `id` that `keyring` knows from the certificates the
+/// export will carry: the key is usable for the directory role and active
+/// at `at`, and `at` lies within its certified time, from the earliest
+/// issued at up to but not including the latest valid until.
+///
+/// The hub calls it for each export with the hub clock reading that the
+/// header carries, before it answers. It allows none of the clock skew
+/// that [`Signed::<ExportHeader>::verify`] allows a device, so a device
+/// whose verification time is up to that skew away from the hub clock
+/// still accepts the header.
+///
+/// # Errors
+///
+/// [`Error::WrongSigner`] if the key is unknown, of another role, retired,
+/// revoked, or not certified at `at`.
+pub fn check_export_signer(keyring: &HubKeyring, id: &KeyId, at: UnixTime) -> Result<(), Error> {
+    let standing = keyring.usable(HubKeyRole::Directory, id, at)?;
+    standing.check_answered(at)?;
+    if at < standing.issued_from() || at >= standing.valid_until() {
+        return Err(Error::WrongSigner);
+    }
+    Ok(())
 }
 
 impl Signed<ExportHeader> {

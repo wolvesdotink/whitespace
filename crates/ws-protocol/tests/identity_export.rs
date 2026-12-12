@@ -432,3 +432,38 @@ fn a_substituted_export_is_refused() {
         Err(ExportOpenError::Header(Error::WrongAccount))
     );
 }
+
+#[test]
+fn the_hub_signs_only_within_the_certified_time_without_skew() {
+    use ws_protocol::KeyId;
+    use ws_protocol::identity::check_export_signer;
+    let hub = Hub::new();
+    let mut keyring = hub.keyring();
+    keyring
+        .add(&hub.certificate, now())
+        .unwrap_or_else(|err| panic!("{err}"));
+    let id = KeyId::of(hub.directory.verifying_key());
+    let at = |secs: u64| check_export_signer(&keyring, &id, UnixTime::from_secs(secs));
+    // Issued at NOW - 1000, valid until NOW + 86400.
+    assert_eq!(at(NOW - 1000), Ok(()));
+    assert_eq!(at(NOW + 86_399), Ok(()));
+    assert_eq!(at(NOW - 1001), Err(Error::WrongSigner));
+    assert_eq!(at(NOW + 86_400), Err(Error::WrongSigner));
+    // A retired key signs nothing.
+    let mut retired = hub.keyring();
+    retired
+        .add(
+            &certify(
+                &hub.root,
+                &hub.directory,
+                HubKeyRole::Directory,
+                HubKeyState::Retired(now()),
+            ),
+            now(),
+        )
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(
+        check_export_signer(&retired, &id, now()),
+        Err(Error::WrongSigner)
+    );
+}

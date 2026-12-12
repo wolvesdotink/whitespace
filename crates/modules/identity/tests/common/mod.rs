@@ -732,7 +732,11 @@ pub struct Recipient {
 pub struct TestExportSigner {
     key: SigningKey,
     certificate: Vec<u8>,
+    keyring: HubKeyring,
 }
+
+/// Until when the certificate of [`TestExportSigner`] is valid.
+pub const SIGNER_VALID_UNTIL: u64 = T0 + 30 * 86_400;
 
 impl TestExportSigner {
     pub fn new(hub_root: &SigningKey) -> Self {
@@ -742,14 +746,23 @@ impl TestExportSigner {
             HubKeyRole::Directory,
             key.verifying_key(),
             UnixTime::from_secs(T0 - 3600),
-            UnixTime::from_secs(T0 + 30 * 86_400),
+            UnixTime::from_secs(SIGNER_VALID_UNTIL),
             HubKeyState::Active,
         )
         .and_then(|c| c.sign(hub_root))
         .unwrap_or_else(|err| panic!("{err}"))
         .as_bytes()
         .to_vec();
-        Self { key, certificate }
+        let mut keyring =
+            HubKeyring::new(hub_root.verifying_key()).unwrap_or_else(|err| panic!("{err}"));
+        keyring
+            .add(&certificate, UnixTime::from_secs(T0))
+            .unwrap_or_else(|err| panic!("{err}"));
+        Self {
+            key,
+            certificate,
+            keyring,
+        }
     }
 }
 
@@ -760,5 +773,9 @@ impl ExportHeaderSigner for TestExportSigner {
 
     fn certificates(&self) -> Vec<Vec<u8>> {
         vec![self.certificate.clone()]
+    }
+
+    fn check_usable(&self, at: UnixTime) -> Result<(), ws_protocol::Error> {
+        ws_protocol::identity::check_export_signer(&self.keyring, &key_id(&self.key), at)
     }
 }

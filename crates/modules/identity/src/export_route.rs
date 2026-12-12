@@ -192,12 +192,7 @@ pub(crate) async fn export(
         .map_err(|err| Failure::protocol(err, Place::Signature, "request signature"))?;
     let request = request_id(&signature);
     let Some(signer) = state.export_signer() else {
-        return Err(Failure::refuse(
-            Code::ExportUnavailable,
-            Place::Content,
-            "The hub cannot seal exports.",
-        )
-        .into());
+        return Err(unavailable().into());
     };
 
     // Pool acquisition, the locks and the clock reading count against the
@@ -211,6 +206,13 @@ pub(crate) async fn export(
         pid,
         exported_at,
     } = prepared;
+    // The directory key and its certificate must be usable at the time the
+    // header carries, by the hub clock, however long the hub has run.
+    // Dropping the connection ends the export transaction.
+    if signer.check_usable(exported_at).is_err() {
+        drop(conn);
+        return Err(unavailable().into());
+    }
     let (ciphertext, shared_secret) = ExportSealer::encapsulate(&recipient)
         .map_err(|_| Failure::Internal("the hub could not encapsulate"))?;
     let header = ExportHeader::new(
@@ -259,6 +261,14 @@ pub(crate) async fn export(
         )
         .body(body)
         .map_err(|_| Failure::Internal("the export response could not be built").into())
+}
+
+fn unavailable() -> Failure {
+    Failure::refuse(
+        Code::ExportUnavailable,
+        Place::Content,
+        "The hub has no currently usable directory signing key and certificate.",
+    )
 }
 
 fn busy() -> Failure {
