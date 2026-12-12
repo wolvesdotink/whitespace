@@ -1,8 +1,8 @@
 //! Key derivation with BLAKE3 in its key derivation mode.
 
-use zeroize::Zeroizing;
+use zeroize::Zeroize;
 
-use crate::aead::{SYMMETRIC_KEY_LEN, SymmetricKey};
+use crate::aead::SymmetricKey;
 
 /// Derives a [`SymmetricKey`] from secret key material, for one purpose
 /// named by `context`.
@@ -18,13 +18,25 @@ use crate::aead::{SYMMETRIC_KEY_LEN, SymmetricKey};
 /// secret entropy, such as an ML-KEM shared secret. Anything else in it,
 /// such as a hash of a transcript that binds the key to a conversation,
 /// may be public. A password is not key material.
+///
+/// # Copies of the material
+///
+/// The BLAKE3 hasher buffers the material it has not yet compressed, and
+/// its finalized output is the key. This function wipes both before it
+/// returns: the hasher state and the finalized hash, once the returned
+/// key holds its own copy, which it wipes when dropped. It does not
+/// control the caller's `parts`, which the caller wipes, or copies that
+/// the compiler leaves in registers or on the stack.
 pub fn derive_key(context: &'static str, parts: &[&[u8]]) -> SymmetricKey {
     let mut hasher = blake3::Hasher::new_derive_key(context);
     for part in parts {
         hasher.update(part);
     }
-    let bytes: Zeroizing<[u8; SYMMETRIC_KEY_LEN]> = Zeroizing::new(*hasher.finalize().as_bytes());
-    SymmetricKey::from_random_bytes(&bytes)
+    let mut hash = hasher.finalize();
+    hasher.zeroize();
+    let key = SymmetricKey::from_random_bytes(hash.as_bytes());
+    hash.zeroize();
+    key
 }
 
 #[cfg(test)]
