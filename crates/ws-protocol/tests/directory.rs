@@ -1549,6 +1549,46 @@ fn a_candidate_survives_a_gap_in_its_signers_certificates() {
 }
 
 #[test]
+fn a_gap_answer_that_arrives_with_a_post_is_kept_as_pending() {
+    // Section 10.3, step 2: the answer with R arrives with a post while its
+    // signer's certificate has ended. It gives no standing to that post,
+    // and it counts once the verifier learns the renewal.
+    let early = revoked_by_new(R, NOW - 60);
+    let later_r = revoked_with(R + 100, GAP - 60);
+    let (record, post_bytes, manifest_bytes) = published("device", R + 50, "hub-media");
+    let mut state = DirectoryState::new(gap_keyring(), pins());
+    let verify = |state: &mut DirectoryState, standings: &[&[u8]]| {
+        state
+            .verify_published_post(
+                &record,
+                &post_bytes,
+                Some(&manifest_bytes),
+                standings.iter().copied(),
+                None,
+                None,
+                t(GAP),
+            )
+            .map(|_| ())
+    };
+    // With the pending answer alone, the signer has no standing.
+    assert_eq!(verify(&mut state, &[&early]), Err(Error::WrongSigner));
+    // With the later R as well, the post received before it verifies.
+    assert_eq!(verify(&mut state, &[&early, &later_r]), Ok(()));
+    assert!(state.knows_revocation(&account(), &device_id("device")));
+    // After the renewal, the kept answer's R counts without being sent
+    // again, and the same post is refused.
+    state.keyring_mut().add(&renewal(), t(GAP)).unwrap();
+    assert_eq!(verify(&mut state, &[&later_r]), Err(Error::WrongSigner));
+    assert_eq!(
+        state
+            .resolve([], t(GAP))
+            .unwrap()
+            .device_key(&device_id("device")),
+        Some((account(), KeyStatus::RevokedAt(t(R))))
+    );
+}
+
+#[test]
 fn a_pending_candidate_goes_when_its_signer_is_retired_or_revoked() {
     let proof = revoked_with(R + 200, NOW - 600);
     let early = revoked_by_new(R, NOW - 60);

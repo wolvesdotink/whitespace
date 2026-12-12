@@ -626,7 +626,10 @@ impl DirectoryState {
     /// envelope bytes. Section 10.3 of the specification.
     ///
     /// Every answer is verified here at `now`, and one that fails is left
-    /// out. An answer that carries a revocation is kept as evidence. The
+    /// out. An answer that carries a revocation is kept as evidence. One
+    /// that fails section 11.3 only because the validity of its signer's
+    /// certificates has ended is kept too, as a pending candidate, and
+    /// gives no standing to this resolution (section 10.3, step 2). The
     /// candidates for R that the state keeps count as answers while they
     /// pass section 11.3 at `now`. One whose signer's certificates have
     /// ended while it is fresh is kept and counts again after a renewal;
