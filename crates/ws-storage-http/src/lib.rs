@@ -1,0 +1,274 @@
+//! The HTTP API of a Whitespace storage provider, by
+//! `docs/protocol/storage-http.md`, over a [`ws_storage::Provider`].
+//!
+//! [`StorageHttp`] turns a provider into an axum [`Router`] with every
+//! endpoint of the binding: the provider description, uploads under a
+//! grant, leases, and object reads with ranges and conditional requests.
+//! [`StorageHttp::start`] runs what the provider does in the background:
+//! restart recovery, the delist poll loop against the hub, and the sweep.
+//!
+//! The adapter holds no protocol decisions. Every body and header it
+//! parses comes through `ws_protocol::http`, and every decision about a
+//! grant, a lease, an object or a delist page is made by `ws_storage`. The
+//! adapter maps answers to HTTP: status codes, problem bodies (section 9),
+//! headers, limits (section 10) and CORS (section 3.4).
+//!
+//! # What the adapter decides where the binding leaves room
+//!
+//! - Every `/v1` endpoint answers `503 unavailable` until restart recovery
+//!   has run (storage section 10.5). The provider description and CORS
+//!   preflights do not depend on it.
+//! - A refused upload closes its connection (`Connection: close`), so an
+//!   unread body is never read.
+//! - An upload body that ends before its `Content-Length` gives
+//!   `422 size_mismatch`, if the client still reads an answer. An upload
+//!   that receives no byte for [`Limits::upload_idle_timeout`] gives
+//!   `408 request_timeout`. An upload that runs past its grant's completion
+//!   deadline gives `403 expired`.
+//! - More uploads or downloads than [`Limits`] allows at once give
+//!   `503 unavailable` with `Retry-After`. Per-account limits come from the
+//!   provider's [`ws_storage::UploadPolicy`] and give `429 rate_limited`.
+//! - `If-Match` that matches no entity tag gives `412` with the code
+//!   `precondition_failed`, which section 9 does not list.
+//! - Only one range per request. A `Range` header the adapter cannot parse
+//!   as one byte range is ignored, as RFC 9110 allows, and the whole object
+//!   is served.
+//! - [`serve`] speaks HTTP/1.1 only.
+//! - Per-address and per-device-key rate limits (section 10, MAY) are left
+//!   to a proxy in front.
+
+mod client;
+mod config;
+mod poller;
+mod problem;
+mod range;
+mod router;
+mod serve;
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+use axum::Router;
+use bytes::Bytes;
+use tokio::sync::Semaphore;
+use tokio::task::JoinHandle;
+use ws_protocol::http::ProviderDescription;
+use ws_storage::{KeySource, Provider, StateStore, StorageBackend, SystemClock};
+
+pub use client::HttpDelistSource;
+pub use config::{Config, ConfigError, HubConfig, Limits, MAX_POLL_PAUSE, PollTimings};
+pub use poller::{DelistPoller, DelistSource, FetchError, PollOutcome, PollStep};
+pub use problem::status_of;
+pub use range::parse_range;
+pub use serve::{ConnectionAbort, serve};
+
+/// The protocol versions the adapter speaks.
+pub const PROTOCOL_VERSIONS: [u8; 1] = [1];
+
+/// What the router's handlers share.
+pub(crate) struct Shared<B, S, K, C> {
+    pub(crate) provider: Provider<B, S, K, C>,
+    pub(crate) limits: Limits,
+    pub(crate) description: Bytes,
+    pub(crate) uploads: Arc<Semaphore>,
+    pub(crate) downloads: Arc<Semaphore>,
+    pub(crate) counters: Arc<Counters>,
+}
+
+/// Counts of what the adapter did, for an operator (section 11).
+#[derive(Debug, Default)]
+pub(crate) struct Counters {
+    pub(crate) streams_reset: AtomicU64,
+}
+
+/// A provider's HTTP API and its background tasks.
+pub struct StorageHttp<B, S, K, C> {
+    shared: Arc<Shared<B, S, K, C>>,
+    config: Config,
+    source: Option<Arc<dyn DelistSource>>,
+}
+
+impl<B, S, K, C> StorageHttp<B, S, K, C>
+where
+    B: StorageBackend,
+    S: StateStore,
+    K: KeySource,
+    C: SystemClock,
+{
+    /// The API of `provider` with `config`. With a hub in `config`, the
+    /// delist poller asks it over plain HTTP through [`HttpDelistSource`].
+    /// The hub keys the poller verifies pages with are the provider's own
+    /// key source.
+    ///
+    /// # Errors
+    ///
+    /// [`ConfigError`] for a value out of range or a hub base that is not
+    /// an `http` URL.
+    pub fn new(provider: Provider<B, S, K, C>, config: Config) -> Result<Self, ConfigError> {
+        let source = match &config.hub {
+            Some(hub) => Some(Arc::new(HttpDelistSource::new(
+                &hub.base,
+                hub.timings.request_timeout,
+            )?) as Arc<dyn DelistSource>),
+            None => None,
+        };
+        Self::build(provider, config, source)
+    }
+
+    /// The API of `provider` with `config`, asking `source` for delist
+    /// pages with the timings of `config.hub`, or the default timings if
+    /// `config` has no hub.
+    ///
+    /// # Errors
+    ///
+    /// [`ConfigError`] for a value out of range.
+    pub fn with_source(
+        provider: Provider<B, S, K, C>,
+        config: Config,
+        source: Arc<dyn DelistSource>,
+    ) -> Result<Self, ConfigError> {
+        Self::build(provider, config, Some(source))
+    }
+
+    fn build(
+        provider: Provider<B, S, K, C>,
+        config: Config,
+        source: Option<Arc<dyn DelistSource>>,
+    ) -> Result<Self, ConfigError> {
+        config.check()?;
+        let limits = config.limits;
+        let description = ProviderDescription::new(
+            provider.id(),
+            PROTOCOL_VERSIONS.to_vec(),
+            limits.max_object_size,
+            limits.max_lease_batch,
+        )
+        .and_then(|description| description.to_bytes())
+        .map_err(|_| ConfigError("the provider description cannot be encoded"))?;
+        let shared = Arc::new(Shared {
+            provider,
+            limits,
+            description: Bytes::from(description),
+            uploads: Arc::new(Semaphore::new(limits.max_concurrent_uploads)),
+            downloads: Arc::new(Semaphore::new(limits.max_concurrent_downloads)),
+            counters: Arc::default(),
+        });
+        Ok(Self {
+            shared,
+            config,
+            source,
+        })
+    }
+
+    /// The router of every endpoint. Mount it at the provider's base URL,
+    /// with [`serve`] or any other server.
+    pub fn router(&self) -> Router {
+        Router::new()
+            .fallback(router::dispatch::<B, S, K, C>)
+            .with_state(Arc::clone(&self.shared))
+    }
+
+    /// The provider.
+    pub fn provider(&self) -> &Provider<B, S, K, C> {
+        &self.shared.provider
+    }
+
+    /// The configuration.
+    pub fn config(&self) -> &Config {
+        &self.config
+    }
+
+    /// How many downloads stopped because their object stopped being live.
+    pub fn streams_reset(&self) -> u64 {
+        self.shared.counters.streams_reset.load(Ordering::SeqCst)
+    }
+
+    /// A delist poller over the configured source, or `None` without one.
+    pub fn poller(&self) -> Option<DelistPoller<B, S, K, C>> {
+        let source = self.source.clone()?;
+        let timings = self
+            .config
+            .hub
+            .as_ref()
+            .map(|hub| hub.timings)
+            .unwrap_or_default();
+        Some(DelistPoller::new(
+            self.shared.provider.clone(),
+            source,
+            timings,
+        ))
+    }
+
+    /// Starts the background tasks: restart recovery, retried with backoff
+    /// until it succeeds, then the delist poller, if there is a source, and
+    /// a sweep every [`Config::sweep_interval`]. The tasks stop when the
+    /// returned handle is dropped.
+    pub fn start(&self) -> Background {
+        let provider = self.shared.provider.clone();
+        let poller = self.poller();
+        let sweep_interval = self.config.sweep_interval;
+        let task = tokio::spawn(async move {
+            let mut failures = 0u32;
+            loop {
+                match provider.recover().await {
+                    Ok(report) => {
+                        tracing::info!(?report, "restart recovery done");
+                        break;
+                    }
+                    Err(error) => {
+                        failures = failures.saturating_add(1);
+                        tracing::error!(%error, "restart recovery failed");
+                        let pause = Duration::from_secs(1)
+                            .saturating_mul(1u32.checked_shl(failures.min(9)).unwrap_or(512))
+                            .min(MAX_POLL_PAUSE);
+                        tokio::time::sleep(pause).await;
+                    }
+                }
+            }
+            let sweep = async {
+                loop {
+                    tokio::time::sleep(sweep_interval).await;
+                    match provider.sweep().await {
+                        Ok(report) => tracing::debug!(?report, "sweep done"),
+                        Err(error) => tracing::warn!(%error, "sweep failed"),
+                    }
+                }
+            };
+            match poller {
+                Some(poller) => {
+                    tokio::join!(poller.run(), sweep);
+                }
+                None => sweep.await,
+            }
+        });
+        Background { task }
+    }
+}
+
+impl<B, S, K, C> std::fmt::Debug for StorageHttp<B, S, K, C> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StorageHttp")
+            .field("config", &self.config)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The background tasks of [`StorageHttp::start`]. Dropping it stops them.
+#[derive(Debug)]
+pub struct Background {
+    task: JoinHandle<()>,
+}
+
+impl Background {
+    /// Whether the tasks stopped, which happens only on a panic.
+    pub fn is_finished(&self) -> bool {
+        self.task.is_finished()
+    }
+}
+
+impl Drop for Background {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
