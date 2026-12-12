@@ -64,9 +64,10 @@ export interface AccountRecord {
   readonly id: string;
   /**
    * The initial write sets it to zero, and each replacement that updates the
-   * record increments it. A write that would leave fewer revisions below
-   * 2^32 - 1 than the record's later transitions need (acknowledge,
-   * finalize and sign out) throws a `RangeError`.
+   * record increments it. A write must leave enough revision increments
+   * through `2^32 - 1` for the remaining transitions. Those are
+   * acknowledge, finalize and sign out, and a write that would not leave
+   * them throws a `RangeError`.
    */
   readonly revision: number;
   /**
@@ -583,6 +584,8 @@ function checkHubKey(crypto: WhitespaceCrypto, hubRootKey: Uint8Array): void {
  * The codes with which the module rejects stored bytes deterministically: a
  * stored key form that does not load (`state_corrupt`, `wrong_key_kind`),
  * and a certificate that fails the checks of identity protocol section 8.
+ * `not_yet_valid` counts only for the stored certificate, which is checked
+ * against the latest time, so `openKeys` adds it there.
  */
 const damageCodes: ReadonlySet<ErrorCode> = new Set<ErrorCode>([
   "state_corrupt",
@@ -595,23 +598,24 @@ const damageCodes: ReadonlySet<ErrorCode> = new Set<ErrorCode>([
   "wrong_structure_type",
   "wrong_signer",
   "bad_signature",
-  "not_yet_valid",
-  "expired",
   "wrong_account",
 ]);
 
 /**
- * Restores a key from the record. Only a code of `damageCodes` makes the
- * record damaged. Any other failure, such as `unexpected` from a trap in
- * the module or `wrong_hub` for a session of another hub, passes through,
- * so it never authorizes deleting the record. The hub key was checked
- * before.
+ * Restores a key from the record. Only a code of `damageCodes`, or
+ * `alsoDamage`, makes the record damaged. Any other failure, such as
+ * `unexpected` from a trap in the module or `wrong_hub` for a session of
+ * another hub, passes through, so it never authorizes deleting the record.
+ * The hub key was checked before.
  */
-function fromRecord<T>(restore: () => T): T {
+function fromRecord<T>(restore: () => T, alsoDamage?: ErrorCode): T {
   try {
     return restore();
   } catch (error: unknown) {
-    if (error instanceof CryptoError && damageCodes.has(error.code)) {
+    if (
+      error instanceof CryptoError &&
+      (damageCodes.has(error.code) || error.code === alsoDamage)
+    ) {
       throw new AccountRecordDamagedError();
     }
     throw error;
@@ -646,13 +650,16 @@ function openKeys(crypto: WhitespaceCrypto, hubRootKey: Uint8Array, parsed: Pars
       }
       const own = session;
       // The certificate check is only that it is not from the future, so
-      // the latest time leaves the signature, account and key checks.
-      const rebuilt = fromRecord(() =>
-        own.createAccountBody(
-          fromBase64(body.certificate),
-          rootKey.verifyingKey,
-          unixSeconds(maxUnixSeconds),
-        ),
+      // the latest time leaves the signature, account and key checks. A
+      // certificate from after that time is damaged.
+      const rebuilt = fromRecord(
+        () =>
+          own.createAccountBody(
+            fromBase64(body.certificate),
+            rootKey.verifyingKey,
+            unixSeconds(maxUnixSeconds),
+          ),
+        "not_yet_valid",
       );
       if (JSON.stringify(rebuilt) !== JSON.stringify(body)) throw new AccountRecordDamagedError();
     }
@@ -963,13 +970,15 @@ function encodeRecord(
   session: Session,
   body: NewAccountBody,
 ): Uint8Array {
-  const root = rootKey.exportForDeviceStorage();
-  const device = session.exportForDeviceStorage();
+  let root: Uint8Array | undefined;
+  let device: Uint8Array | undefined;
   try {
+    root = rootKey.exportForDeviceStorage();
+    device = session.exportForDeviceStorage();
     return encode(header, [root, device, new TextEncoder().encode(JSON.stringify(body))]);
   } finally {
-    root.fill(0);
-    device.fill(0);
+    root?.fill(0);
+    device?.fill(0);
   }
 }
 
@@ -1012,18 +1021,30 @@ function reencode(
   return encode(next, [parsed.root, change.device ?? parsed.device, change.json ?? parsed.json]);
 }
 
+/** Whether `error` is named `name`, also if it comes from another realm. */
+function isNamed(error: unknown, name: string): boolean {
+  return (error as { name?: unknown } | null)?.name === name;
+}
+
 /**
- * The UTF-8 JSON of an enrolment body. Invalid UTF-8 (a `TypeError` from the
- * decoder) and invalid JSON (a `SyntaxError`) make the record damaged. The
- * names are compared because the decoder of Node can throw errors of
- * another realm.
+ * The UTF-8 JSON of an enrolment body. Only invalid UTF-8 (a `TypeError`
+ * from the decoder) and invalid JSON (a `SyntaxError` from the parser) make
+ * the record damaged. Any other failure, such as a `RangeError`, passes
+ * through. The names are compared because the decoder of Node can throw
+ * errors of another realm.
  */
 function parseJson(json: Uint8Array): unknown {
+  let text: string;
   try {
-    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(json));
+    text = new TextDecoder("utf-8", { fatal: true }).decode(json);
   } catch (error: unknown) {
-    const name = (error as { name?: unknown } | null)?.name;
-    if (name === "TypeError" || name === "SyntaxError") throw new AccountRecordDamagedError();
+    if (isNamed(error, "TypeError")) throw new AccountRecordDamagedError();
+    throw error;
+  }
+  try {
+    return JSON.parse(text);
+  } catch (error: unknown) {
+    if (isNamed(error, "SyntaxError")) throw new AccountRecordDamagedError();
     throw error;
   }
 }

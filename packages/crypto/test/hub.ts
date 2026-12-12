@@ -235,16 +235,20 @@ export function startHub(overrides: Partial<HubLaunch> = {}): Promise<TestHub> {
   return new Promise<TestHub>((resolve, reject) => {
     let settled = false;
     let deadline: NodeJS.Timeout | undefined;
-    launch.armDeadline().then(
-      () => {
-        if (settled) return;
-        deadline = setTimeout(
-          () => fail(new Error(`test_hub did not start within ${launch.startupDeadline} ms`)),
-          launch.startupDeadline,
-        );
-      },
-      (error: unknown) => fail(error instanceof Error ? error : new Error(String(error))),
-    );
+    // A continuation runs the hook after the handlers below are in place,
+    // and turns a synchronous throw into a rejection, so both go to `fail`.
+    Promise.resolve()
+      .then(() => launch.armDeadline())
+      .then(
+        () => {
+          if (settled) return;
+          deadline = setTimeout(
+            () => fail(new Error(`test_hub did not start within ${launch.startupDeadline} ms`)),
+            launch.startupDeadline,
+          );
+        },
+        (error: unknown) => fail(error instanceof Error ? error : new Error(String(error))),
+      );
     function fail(error: Error): void {
       if (settled) return;
       settled = true;

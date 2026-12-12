@@ -201,6 +201,19 @@ posix("on Linux and macOS", () => {
     expect(dropped).toHaveLength(1);
   });
 
+  test("a deadline hook that throws rejects after the hub exits and its database is dropped", async () => {
+    const pidFile = join(dir, "hook-throws");
+    const script = `require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); ${exitOnStdinEnd}`;
+    const { launch, dropped } = node(script, {
+      armDeadline: () => {
+        throw new Error("the hook failed");
+      },
+    });
+    await expect(startHub(launch)).rejects.toThrow("the hook failed");
+    expect(dropped).toHaveLength(1);
+    expect(alive(Number(readFileSync(pidFile, "utf8")))).toBe(false);
+  });
+
   test("a started hub stops when its stdin closes, once, and gets the owner token", async () => {
     const ownerFile = join(dir, "owner");
     const script = `require("node:fs").writeFileSync(${JSON.stringify(ownerFile)}, process.env.WS_TEST_HUB_OWNER); ${ready} ${exitOnStdinEnd}`;

@@ -1095,6 +1095,40 @@ test("a thrown reservation releases the root key", async () => {
   }
 });
 
+test("a failed session export still wipes the exported root key", async () => {
+  const store = new MemorySecretStore();
+  let exported: Uint8Array | undefined;
+  const failure = new CryptoError("unexpected");
+  const generateRoot = crypto.generateRootKey.bind(crypto);
+  const generateSession = crypto.generateSession.bind(crypto);
+  const rootSpy = jest.spyOn(crypto, "generateRootKey").mockImplementation(() => {
+    const key = generateRoot();
+    const exportRoot = key.exportForDeviceStorage.bind(key);
+    key.exportForDeviceStorage = () => {
+      exported = exportRoot();
+      return exported;
+    };
+    return key;
+  });
+  const sessionSpy = jest.spyOn(crypto, "generateSession").mockImplementation((...args) => {
+    const session = generateSession(...args);
+    session.exportForDeviceStorage = () => {
+      throw failure;
+    };
+    return session;
+  });
+  try {
+    await expect(createAccount(crypto, options(store, fakeHub([]).fetch))).rejects.toBe(failure);
+  } finally {
+    rootSpy.mockRestore();
+    sessionSpy.mockRestore();
+  }
+  if (exported === undefined) throw new Error("the root key was not exported");
+  expect(exported.length).toBeGreaterThan(0);
+  expect(exported.every((byte) => byte === 0)).toBe(true);
+  expect(await store.get("account")).toBeNull();
+});
+
 /**
  * A stored pending record whose creation answer was lost, its store, and
  * the fake hub, which gives `later` to the next creation requests.
@@ -1160,6 +1194,12 @@ describe("damaged-record removal", () => {
     ["a session restore that fails with unexpected", "session", new CryptoError("unexpected")],
     ["a session restore that throws a RangeError", "session", new RangeError("out of memory")],
     ["a root key restore that fails with randomness", "root", new CryptoError("randomness")],
+    ["a root key restore that fails with expired", "root", new CryptoError("expired")],
+    [
+      "a session restore that fails with not_yet_valid",
+      "session",
+      new CryptoError("not_yet_valid"),
+    ],
   ] as const)("%s keeps an intact record", async (_, which, failure) => {
     const { store, bytes } = await lostRecord();
     const method = which === "root" ? "restoreRootKey" : "restoreSession";
@@ -1188,6 +1228,69 @@ describe("damaged-record removal", () => {
       spy.mockRestore();
     }
     expect(await store.get("account")).toBeNull();
+  });
+
+  /**
+   * Restores sessions whose `createAccountBody` throws `failure`, as the
+   * check of the stored certificate calls it.
+   */
+  function failingCertificateCheck(failure: Error) {
+    const restore = crypto.restoreSession.bind(crypto);
+    return jest.spyOn(crypto, "restoreSession").mockImplementation((...args) => {
+      const session = restore(...args);
+      session.createAccountBody = () => {
+        throw failure;
+      };
+      return session;
+    });
+  }
+
+  test("a stored certificate from after the latest time counts as damage", async () => {
+    const { store, bytes } = await lostRecord();
+    const spy = failingCertificateCheck(new CryptoError("not_yet_valid"));
+    try {
+      expect(await discardDamagedAccountRecord(crypto, store, f.hubRootKey, bytes)).toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await store.get("account")).toBeNull();
+  });
+
+  test("an expired code from the certificate check keeps the record", async () => {
+    const { store, bytes } = await lostRecord();
+    const failure = new CryptoError("expired");
+    const spy = failingCertificateCheck(failure);
+    try {
+      await expect(discardDamagedAccountRecord(crypto, store, f.hubRootKey, bytes)).rejects.toBe(
+        failure,
+      );
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await store.get("account")).toEqual(bytes);
+  });
+
+  test.each([
+    ["a TypeError from the parser", "parser", new TypeError("not from the decoder")],
+    ["a SyntaxError from the decoder", "decoder", new SyntaxError("not from the parser")],
+  ] as const)("%s keeps the record", async (_, where, failure) => {
+    const { store, bytes } = await lostRecord();
+    const spy =
+      where === "parser"
+        ? jest.spyOn(JSON, "parse").mockImplementationOnce(() => {
+            throw failure;
+          })
+        : jest.spyOn(TextDecoder.prototype, "decode").mockImplementationOnce(() => {
+            throw failure;
+          });
+    try {
+      await expect(discardDamagedAccountRecord(crypto, store, f.hubRootKey, bytes)).rejects.toBe(
+        failure,
+      );
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await store.get("account")).toEqual(bytes);
   });
 
   test("a failure while parsing the body that is not a damage check keeps the record", async () => {
