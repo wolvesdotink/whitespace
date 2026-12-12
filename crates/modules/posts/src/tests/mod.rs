@@ -46,8 +46,11 @@ impl Gate {
 /// whole test binary. A test with gates holds connections while an
 /// operation waits at a gate or for a lock, so too many of them at once
 /// can take all 20 and wait for each other until the pool times out.
-/// Three need at most 15.
-static GATED_TESTS: Semaphore = Semaphore::const_new(3);
+/// The test of two publications and two revocations holds all 5 of its
+/// pool at once. Two such tests need at most 10, which leaves the rest of
+/// the pool to the tests without gates and to the creation of the test
+/// databases, which takes connections from the same pool.
+static GATED_TESTS: Semaphore = Semaphore::const_new(2);
 
 /// The test hooks of a site: the points a test armed. It holds one of the
 /// places of [`GATED_TESTS`] until the test drops it.

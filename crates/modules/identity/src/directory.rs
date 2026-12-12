@@ -24,6 +24,10 @@ use crate::store::{self, KeyStanding};
 /// - [`KeyDirectory::hub_clock`] is the hub clock of section 11 of
 ///   `docs/protocol/identity.md`, the same one that dates revocations, so
 ///   a time another module records compares with R.
+/// - [`KeyDirectory::peek_hub_clock`] reads the same clock without storing
+///   it and without the clock row's lock, and
+///   [`KeyDirectory::hub_clock_at_least`] stores a reading no earlier than
+///   a peeked one.
 ///
 /// Locks are taken in the module's order: device key rows, then the clock
 /// row.
@@ -103,6 +107,26 @@ impl KeyDirectory for IdentityDirectory {
     fn hub_clock<'a>(&'a self, conn: &'a mut PgConnection) -> LookupFuture<'a, UnixTime> {
         Box::pin(async move {
             store::hub_clock(conn, &self.env)
+                .await
+                .map_err(lookup_error)
+        })
+    }
+
+    fn peek_hub_clock<'a>(&'a self, conn: &'a mut PgConnection) -> LookupFuture<'a, UnixTime> {
+        Box::pin(async move {
+            store::peek_hub_clock(conn, &self.env)
+                .await
+                .map_err(lookup_error)
+        })
+    }
+
+    fn hub_clock_at_least<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        floor: UnixTime,
+    ) -> LookupFuture<'a, UnixTime> {
+        Box::pin(async move {
+            store::hub_clock_at_least(conn, &self.env, floor)
                 .await
                 .map_err(lookup_error)
         })

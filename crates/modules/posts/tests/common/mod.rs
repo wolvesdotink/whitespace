@@ -12,11 +12,16 @@
 //! - The verifier trusts a `Whitespace-Signature: test <account>` header.
 //!   What the module must get right is that it takes the account only
 //!   from the verified caller.
-//! - The key directory keeps device keys and a hand-set hub clock that
-//!   never goes back in the test schema `test_directory`. It locks a key's row `FOR SHARE`, and
-//!   [`Site::revoke`] revokes a key as the identity module does: it locks
-//!   the row `FOR NO KEY UPDATE`, then reads the clock, and records that
-//!   reading as R.
+//! - The key directory keeps device keys, a hand-set system time and the
+//!   stored hub clock in the test schema `test_directory`. It locks a
+//!   key's row `FOR SHARE`. It reads the hub clock as the identity module
+//!   does: the later of the system time and the stored value, stored with
+//!   an `UPDATE` that locks the clock row until the commit when it moves
+//!   the value forward, so the lock conflicts of the real clock happen
+//!   here too. A peek reads the same without the `UPDATE`. [`Site::revoke`]
+//!   revokes a key as the identity module does: it locks the row
+//!   `FOR NO KEY UPDATE`, then reads the clock, and records that reading
+//!   as R.
 //! - The follow graph is one table of the same schema.
 //!
 //! The tests in `bins/ws-api` run the same routes with the real ones.
@@ -141,6 +146,7 @@ const TEST_SCHEMA: &str = "
         revoked_at bigint
     );
     CREATE TABLE IF NOT EXISTS test_directory.clock (value bigint NOT NULL);
+    CREATE TABLE IF NOT EXISTS test_directory.system_time (value bigint NOT NULL);
     CREATE TABLE IF NOT EXISTS test_directory.follows (
         follower bytea NOT NULL,
         followee bytea NOT NULL,
@@ -208,7 +214,38 @@ impl KeyDirectory for TestDirectory {
     }
 
     fn hub_clock<'a>(&'a self, conn: &'a mut PgConnection) -> LookupFuture<'a, UnixTime> {
+        self.hub_clock_at_least(conn, UnixTime::from_secs(0))
+    }
+
+    fn peek_hub_clock<'a>(&'a self, conn: &'a mut PgConnection) -> LookupFuture<'a, UnixTime> {
         Box::pin(async move {
+            let value: i64 = sqlx::query_scalar(
+                "SELECT GREATEST((SELECT value FROM test_directory.system_time), value)
+                 FROM test_directory.clock",
+            )
+            .fetch_one(&mut *conn)
+            .await
+            .map_err(lookup)?;
+            Ok(UnixTime::from_secs(value.unsigned_abs()))
+        })
+    }
+
+    fn hub_clock_at_least<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        floor: UnixTime,
+    ) -> LookupFuture<'a, UnixTime> {
+        Box::pin(async move {
+            let system: i64 = sqlx::query_scalar("SELECT value FROM test_directory.system_time")
+                .fetch_one(&mut *conn)
+                .await
+                .map_err(lookup)?;
+            let reading = system.max(i64::try_from(floor.as_secs()).unwrap_or(i64::MAX));
+            sqlx::query("UPDATE test_directory.clock SET value = $1 WHERE value < $1")
+                .bind(reading)
+                .execute(&mut *conn)
+                .await
+                .map_err(lookup)?;
             let value: i64 = sqlx::query_scalar("SELECT value FROM test_directory.clock")
                 .fetch_one(&mut *conn)
                 .await
@@ -284,15 +321,24 @@ pub fn text_block(text: &str) -> Block {
 /// The publication time in `record`, a publication record that the hub
 /// media key of [`MEDIA_SEED`] signed, after its signature verified.
 pub fn signed_time(record: &[u8]) -> u64 {
+    signed_times(record).1
+}
+
+/// The receipt time and the publication time in `record`, a publication
+/// record that the hub media key of [`MEDIA_SEED`] signed, after its
+/// signature verified.
+pub fn signed_times(record: &[u8]) -> (u64, u64) {
     let key = HubMediaKey::from_seed(&MEDIA_SEED);
     let directory =
         DirectoryAnswers::new().with_hub_media_key(key.verifying_key(), KeyStatus::Active);
-    SignedPublication::from_bytes(record)
+    let verified = SignedPublication::from_bytes(record)
         .and_then(|signed| signed.verify(&directory, UnixTime::NEVER))
-        .unwrap_or_else(|err| panic!("the record does not verify: {err}"))
-        .contents()
-        .published_at()
-        .as_secs()
+        .unwrap_or_else(|err| panic!("the record does not verify: {err}"));
+    let contents = verified.contents();
+    (
+        contents.received_at().as_secs(),
+        contents.published_at().as_secs(),
+    )
 }
 
 /// The post id of envelope bytes, as the routes write it.
@@ -460,6 +506,14 @@ impl Site {
         .execute(&pool)
         .await
         .unwrap_or_else(|err| panic!("{err}"));
+        sqlx::query(
+            "INSERT INTO test_directory.system_time (value)
+             SELECT value FROM test_directory.clock
+             WHERE NOT EXISTS (SELECT 1 FROM test_directory.system_time)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
         let mut state = AppState::new(pool.clone())
             .with_request_verifier(TestVerifier)
             .with_key_directory(TestDirectory)
@@ -501,12 +555,14 @@ impl Site {
         .unwrap_or_else(|err| panic!("{err}"));
     }
 
-    /// Moves the hub clock to `at`. Like the identity module's clock, it
-    /// never goes back, so a test that tries fails here.
+    /// Moves the system time to `at`, so the next reading of the hub clock
+    /// is `at`. It stores nothing in the hub clock: the next reading does,
+    /// as in the identity module. The tests never move the system time
+    /// back, so a test that tries fails here.
     pub async fn set_clock(&self, at: u64) {
         let before: i64 = sqlx::query_scalar(
-            "UPDATE test_directory.clock SET value = $1
-             RETURNING (SELECT value FROM test_directory.clock)",
+            "UPDATE test_directory.system_time SET value = $1
+             RETURNING (SELECT value FROM test_directory.system_time)",
         )
         .bind(i64::try_from(at).unwrap_or(0))
         .fetch_one(&self.pool)
@@ -535,18 +591,19 @@ impl Site {
             .execute(&mut *tx)
             .await
             .unwrap_or_else(|err| panic!("{err}"));
-        let r: i64 = sqlx::query_scalar("SELECT value FROM test_directory.clock")
-            .fetch_one(&mut *tx)
+        let r = TestDirectory
+            .hub_clock(&mut tx)
             .await
-            .unwrap_or_else(|err| panic!("{err}"));
+            .unwrap_or_else(|err| panic!("{err}"))
+            .as_secs();
         sqlx::query("UPDATE test_directory.devices SET revoked_at = $2 WHERE key_id = $1")
             .bind(&key_id.as_bytes()[..])
-            .bind(r)
+            .bind(i64::try_from(r).unwrap_or(0))
             .execute(&mut *tx)
             .await
             .unwrap_or_else(|err| panic!("{err}"));
         tx.commit().await.unwrap_or_else(|err| panic!("{err}"));
-        r.unsigned_abs()
+        r
     }
 
     /// Records a revocation of `key_id` at `at`, straight in the table.

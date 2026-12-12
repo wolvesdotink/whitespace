@@ -327,9 +327,10 @@ export interface paths {
          *     6. The publish rule for every text block, in block order, with the
          *        block's index in `block`, then `too_long` for all text together.
          *
-         *     The hub then records the receipt and publication time, both the hub
-         *     clock's reading, and signs the publication record with the hub media
-         *     key in the same step.
+         *     The hub then records the receipt time, read when the checks before the
+         *     publication counter passed, and the publication time, read under the
+         *     counter, both from the hub clock, and signs the publication record with
+         *     the hub media key in the same step.
          *
          *     Posts with images are refused with `media_not_supported` for now: the
          *     hub side of the storage protocol does not exist yet.

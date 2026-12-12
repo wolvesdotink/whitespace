@@ -37,15 +37,16 @@ mod points {
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
     pub(crate) enum Point {
         /// A publication of a new post id passed the checks that need no
-        /// time. It holds the lock of its post id and the shared lock on
-        /// the post's signing key, and has neither locked the counter nor
-        /// read the hub clock.
+        /// time and read its receipt time. It holds the lock of its post
+        /// id and the shared lock on the post's signing key. It has not
+        /// locked the counter, and holds no lock of the hub clock: the
+        /// receipt reading stores nothing.
         PublishChecked,
         /// A publication holds the lock of its post id and the shared lock
         /// on the post's signing key, and has read the hub clock: for a new
-        /// post after it locked the counter, for a retry or a refusal
-        /// without it. It has run no check that needs the time and has
-        /// written nothing yet.
+        /// post its publication time, after it locked the counter, for a
+        /// retry or a refusal without it. It has run no check that needs
+        /// the time and has written nothing yet.
         PublishLocked,
         /// A publication wrote its sequence number to the counter, whose
         /// row it holds. It has not inserted the post yet.

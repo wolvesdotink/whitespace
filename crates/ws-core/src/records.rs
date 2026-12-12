@@ -87,7 +87,35 @@ pub trait KeyDirectory: Any + Send + Sync + 'static {
     /// `docs/protocol/identity.md`), and stores the reading in the caller's
     /// transaction. Needs a transaction that may write. The reading is
     /// durable once the caller commits.
+    ///
+    /// A reading that moves the stored value forward locks the stored
+    /// value until the caller commits, and a reading waits for such a lock
+    /// that another transaction holds. Take no lock after it that another
+    /// transaction may hold while it reads the hub clock.
     fn hub_clock<'a>(&'a self, conn: &'a mut PgConnection) -> LookupFuture<'a, UnixTime>;
+
+    /// Reads the hub clock as [`hub_clock`](Self::hub_clock) would at this
+    /// moment, without storing the reading, and without taking or waiting
+    /// for any lock. Like a stored reading, it is never before a reading
+    /// that another transaction committed before this one was taken.
+    ///
+    /// A caller that acts on the reading stores one at least as late with
+    /// [`hub_clock_at_least`](Self::hub_clock_at_least) in the same
+    /// transaction before it commits, so the hub clock never goes back
+    /// behind a time the caller recorded.
+    fn peek_hub_clock<'a>(&'a self, conn: &'a mut PgConnection) -> LookupFuture<'a, UnixTime>;
+
+    /// Reads and stores the hub clock as [`hub_clock`](Self::hub_clock)
+    /// does, with `floor` as the earliest reading: the result is the later
+    /// of the two, and the stored value is at least the result. `floor` is
+    /// a reading of [`peek_hub_clock`](Self::peek_hub_clock) of the same
+    /// transaction. It locks and waits as [`hub_clock`](Self::hub_clock)
+    /// does.
+    fn hub_clock_at_least<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        floor: UnixTime,
+    ) -> LookupFuture<'a, UnixTime>;
 }
 
 /// The follow graph, for modules that show an account what the accounts

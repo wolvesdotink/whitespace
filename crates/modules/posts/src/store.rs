@@ -24,59 +24,135 @@
 //! 2. the shared lock on the post's signing key, through
 //!    [`KeyDirectory::lock_device_key`], which a revocation of that key
 //!    waits for;
-//! 3. the publication counter, the one row of `publication_counter`,
+//! 3. no lock: it reads the receipt time with
+//!    [`KeyDirectory::peek_hub_clock`], a plain read of the stored clock
+//!    that takes no lock, waits for none and stores nothing;
+//! 4. the publication counter, the one row of `publication_counter`,
 //!    with `SELECT ... FOR UPDATE`, held until the commit;
-//! 4. the hub clock row, which the identity module locks when it moves the
-//!    clock forward, through [`KeyDirectory::hub_clock`];
-//! 5. the row of the hub media key in `media_keys` if it inserts it, and
+//! 5. the hub clock row, through [`KeyDirectory::hub_clock_at_least`],
+//!    which locks the row until the commit when it moves the stored clock
+//!    forward, and waits for another transaction that holds it;
+//! 6. the row of the hub media key in `media_keys` if it inserts it, and
 //!    the rows of the event in the outbox, which no other transaction
 //!    holds: the counter lets one publication at a time get this far.
 //!
-//! A retry and a refused post take the first two and then the clock, and
-//! never the counter. The identity module takes a key's lock before the
-//! clock row and never takes the counter or any other lock of this
-//! module. So every transaction that takes two of these locks takes them
-//! in the order above, and no two transactions wait for each other in a
-//! cycle: the identity module waits for a publication only on a key or
-//! the clock, and a publication that holds the clock row holds the
-//! counter and the key already and waits for nothing the identity module
-//! holds. Two publications of different posts share the counter row, the
-//! clock row and the media key row, and ask for them in the same order.
+//! The other transactions that take these locks:
+//!
+//! - A retry and a refused post take the post id lock, the key's shared
+//!   lock and then the clock row with [`KeyDirectory::hub_clock`], never
+//!   the counter.
+//! - A deletion takes only the post id lock.
+//! - The identity module takes reservation rows, then device key rows,
+//!   shared or exclusive, then the clock row, and nothing after the clock
+//!   row that another transaction holds while it waits for a lock. A
+//!   revocation takes the key's row exclusively and then reads the clock
+//!   for R. The identity module never takes the counter or a post id lock.
+//!
+//! So there is one order for every lock: reservation rows and post id
+//! locks, then device key rows, then the counter, then the clock row, then
+//! the media key row and the outbox. Every transaction takes the locks it
+//! needs in that order and holds each until it commits. So a transaction
+//! waits only for a lock later in the order than every lock it holds. In
+//! a chain of waits, each lock waited for is later than the one before,
+//! so the chain never comes back to a transaction in it: no two
+//! transactions wait for each other in a cycle. Shared locks on one key do
+//! not conflict with each other.
+//!
+//! The receipt time must not come from [`KeyDirectory::hub_clock`]. That
+//! reading locks the clock row when it moves the clock forward, and a
+//! publication would hold the clock row while it waits for the counter.
+//! Another publication that holds the counter and reads its publication
+//! time waits for the clock row: a cycle. The peek in step 3 holds
+//! nothing, so the publication waits for the counter holding only its post
+//! id lock and its key's shared lock. A revocation of that key waits for
+//! the key and holds no clock row, the publication that holds the counter
+//! may take the clock row, and a transaction that holds the clock row
+//! waits for nothing a publication holds. `tests::concurrency` drives two
+//! publications and two revocations through these waits.
+//!
+//! Each request holds one pool connection at a time: one transaction, on
+//! one connection, from the post id lock to the commit. So a full pool can
+//! make a request wait for a connection, but never while it holds a lock
+//! that a request with a connection waits for.
+//!
+//! # The receipt time and the publication time
+//!
+//! The receipt time is the reading of step 3, taken once the key's lock is
+//! held and before the wait for the counter. It is when the hub received
+//! the envelope (sections 12.2 and 12.4), however long the publication
+//! then waits. The publication time is the reading of step 5, taken while
+//! the publication holds the counter. The reading of step 5 has the
+//! receipt time as its floor, so the publication time is never before the
+//! receipt time, as the record requires, also when the system time went
+//! back between the two readings. It stores the later of the two, so the
+//! hub clock never goes back behind a time a record states. The peek
+//! itself stores nothing: the publication commits the stored reading and
+//! the record in one transaction, and a publication that does not commit
+//! acted on nothing.
+//!
+//! A copy of the envelope that arrives while the first copy waits for the
+//! counter waits for the post id lock, which the first holds until it
+//! commits. It then finds the first record and returns it: a later copy
+//! never gets its own receipt time into a record. A retry returns the
+//! record stored the first time, and is checked against the receipt time
+//! stored then.
 //!
 //! # The publication sequence
 //!
 //! Every published post gets a sequence number from the counter, its
 //! `seq`. A publication holds the counter row from before it reads the
-//! clock until it commits, and the next publication takes the row only
-//! after that. So publications commit in the order of their numbers, and a
-//! snapshot that sees number n sees every number below n: no lower number
-//! becomes visible after a higher one. The counter's value in a snapshot
-//! is the highest number that snapshot sees.
+//! publication time until it commits, and the next publication takes the
+//! row only after that. So publications commit in the order of their
+//! numbers, and a snapshot that sees number n sees every number below n:
+//! no lower number becomes visible after a higher one. The counter's value
+//! in a snapshot is the highest number that snapshot sees.
 //!
-//! The clock is read under the counter, after the commit of every lower
-//! number, and the hub clock never goes back. So the publication time
-//! never decreases as the sequence number grows, and "newest first by the
-//! hub's publication time" (section 12.3) is the same order as "highest
-//! sequence number first", with the sequence number deciding among posts
-//! of one second. Every list orders by the number, see [`PAGE_SQL`].
+//! The publication time is read under the counter, after the commit of
+//! every lower number, and stored, and the hub clock never goes back. So
+//! the publication time never decreases as the sequence number grows, and
+//! "newest first by the hub's publication time" (section 12.3) is the same
+//! order as "highest sequence number first", with the sequence number
+//! deciding among posts of one second. Every list orders by the number,
+//! see [`PAGE_SQL`]. Receipt times need not follow the numbers: a post
+//! that waited for the counter longer than a later one may have the
+//! earlier receipt time and the higher number.
 //!
 //! The cost: publications commit one after another through a section that
-//! holds the counter. It reads the clock, runs the two checks that need
-//! the time, signs the record with ML-DSA-65, inserts the media key row,
-//! the event and the post, and commits. The record is signed inside,
-//! because it carries the time. Everything else comes before the counter:
-//! the post id and key locks, the signature check of the envelope, the
-//! parse and the publish rule ([`check::untimed`], [`check::publishable`]).
+//! holds the counter. It reads the publication time, runs the two checks
+//! that need the time, signs the record with ML-DSA-65, inserts the media
+//! key row, the event and the post, and commits. The record is signed
+//! inside, because it carries the publication time. Everything else comes
+//! before the counter: the post id and key locks, the signature check of
+//! the envelope, the parse, the publish rule ([`check::untimed`],
+//! [`check::publishable`]) and the receipt reading.
 //!
-//! The clock is read after the key's lock is held. So a revocation of the
-//! key is either recorded before, and the publication sees its R, which is
-//! at or before the clock reading because the clock never goes back, or
-//! it waits until the publication commits and then reads the clock itself,
-//! so its R is at or after the receipt time. If R equals the receipt time,
-//! the post counts as received at R, so the hub stops serving it (section
-//! 15), which the reads below do.
+//! # Revocation
 //!
-//! A deletion takes only the advisory lock of its post id.
+//! The receipt time is read after the key's lock is held, and the key's
+//! shared lock is held until the commit. So a revocation of the key is one
+//! of two things:
+//!
+//! - Recorded before the publication took the key's lock. The publication
+//!   sees R. The revocation stored a clock reading at or after R and
+//!   committed before the peek, and a peek is never below a committed
+//!   value, so R is at or before the receipt time, and the publication is
+//!   refused with `wrong_signer`.
+//! - Waiting for the key until the publication commits. It then reads the
+//!   clock after the publication stored its publication time, so R is at
+//!   or after the publication time, which is at or after the receipt time.
+//!
+//! A revocation cannot fall between the two readings, and an R before the
+//! receipt time of a post the hub accepted before the revocation is not
+//! possible. If R equals the receipt time, which needs both readings and R
+//! in one second, the post counts as received at R, so the hub stops
+//! serving it (section 15), which the reads below do.
+//!
+//! The checks that need the time run under the counter ([`check::timed`]):
+//! the revocation check compares R with the receipt time, and
+//! `not_yet_valid` compares the created at with the publication time, the
+//! hub's current time at the check. They run in the order of section 11,
+//! as before, so a post with two faults gets the error the protocol names
+//! first.
 //!
 //! A transaction that refuses a publication commits anyway, having written
 //! nothing of its own, so the clock reading it acted on is stored, as the
@@ -261,13 +337,14 @@ async fn earlier(conn: &mut PgConnection, post_id: &ContentId) -> Result<Option<
 ///    lock the signing key's standing.
 /// 2. For a new post id, the checks that need no time
 ///    ([`check::untimed`], [`check::publishable`]).
-/// 3. Lock the publication counter, then read the hub clock: the receipt
-///    and publication time.
-/// 4. The checks that need the time ([`check::timed`]).
-/// 5. Sign the record with `media_key`: received and published at the
-///    clock reading. Store the envelope, the record, the publication
-///    request `request` and the event, take the next sequence number, and
-///    commit.
+/// 3. Read the receipt time from the hub clock without locking it.
+/// 4. Lock the publication counter, then read and store the publication
+///    time, never before the receipt time.
+/// 5. The checks that need the time ([`check::timed`]).
+/// 6. Sign the record with `media_key`: received at the receipt time and
+///    published at the publication time. Store the envelope, the record,
+///    the publication request `request` and the event, take the next
+///    sequence number, and commit.
 ///
 /// A retry of a published or deleted post id, and a post the checks of
 /// step 2 refuse, take no counter: they read the clock after the key's
@@ -330,23 +407,29 @@ pub(crate) async fn publish(
             )),
         };
     };
+    // The receipt time: read after the key's lock is held, and before the
+    // wait for the counter, by a reading that holds no lock of the clock.
+    // See the module docs.
+    let received_at = directory.peek_hub_clock(&mut tx).await?;
     hook!(env, PublishChecked);
 
     // The serialized section: the counter row, held until the commit, and
-    // the clock read after it. See the module docs.
+    // the publication time read after it, stored, and never before the
+    // receipt time.
     let last: i64 = sqlx::query_scalar("SELECT value FROM posts.publication_counter FOR UPDATE")
         .fetch_one(&mut *tx)
         .await?;
-    let now = directory.hub_clock(&mut tx).await?;
+    let now = directory.hub_clock_at_least(&mut tx, received_at).await?;
     hook!(env, PublishLocked);
-    if let Err(failure) = check::timed(&post, standing.as_ref(), now, now) {
+    if let Err(failure) = check::timed(&post, standing.as_ref(), received_at, now) {
         tx.commit().await?;
         return Err(failure);
     }
 
-    let record = Publication::new(post_id, account, Receipts::new(now, None), now)
+    let record = Publication::new(post_id, account, Receipts::new(received_at, None), now)
         .and_then(|record| record.sign(media_key.signing_key()))
         .map_err(|_| Failure::Internal("signing a publication record failed"))?;
+    let received = text::time_to_db(received_at.as_secs())?;
     let at = text::time_to_db(now.as_secs())?;
     sqlx::query(
         "INSERT INTO posts.media_keys (key_id, verifying_key, first_used_at)
@@ -377,10 +460,11 @@ pub(crate) async fn publish(
                                   signer_key_id, record, media_key_id, request_key_id,
                                   request_signature, request_method, request_path,
                                   request_query, request_body_hash, request_body)
-         VALUES ($1, $2, $3, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)",
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)",
     )
     .bind(&post_id.to_bytes()[..])
     .bind(&account.as_bytes()[..])
+    .bind(received)
     .bind(at)
     .bind(seq)
     .bind(post.as_bytes())

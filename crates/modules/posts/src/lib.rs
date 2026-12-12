@@ -52,16 +52,18 @@
 //! # Times
 //!
 //! The receipt time and the publication time come from the hub clock of
-//! the identity module, read after the shared lock on the post's signing
-//! key and after the lock on the publication counter. A revocation of that
-//! key waits for the key's lock and reads the same clock, so its time R is
-//! never before a receipt time the hub recorded while the key was in good
-//! standing. Publications commit one after another through the counter,
-//! so their publication times never decrease along their sequence
-//! numbers. The store's module docs explain the locks and their cost. A
-//! text post is published when it is received, so both times are the
-//! same. A retry of a published post gets its first record, and no time
-//! ever changes.
+//! the identity module. The receipt time is read after the shared lock on
+//! the post's signing key and before the wait for the publication counter,
+//! without storing it or locking the clock. The publication time is read
+//! under the counter and stored, never before the receipt time. A
+//! revocation of that key waits for the key's lock and then reads the same
+//! clock, so its time R is never before the receipt time of a post the hub
+//! accepted before it. Publications commit one after another through the
+//! counter, so their publication times never decrease along their
+//! sequence numbers. The two times differ when a publication waits for the
+//! counter while the clock moves on. The store's module docs explain the
+//! locks, why they cannot deadlock, and their cost. A retry of a published
+//! post gets its first record, and no time ever changes.
 //!
 //! # The publication request
 //!

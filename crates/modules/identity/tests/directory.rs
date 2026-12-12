@@ -164,3 +164,60 @@ async fn a_lock_after_a_revocation_sees_it(pool: PgPool) {
     assert!(reading >= UnixTime::from_secs(T0 + 3));
     assert_eq!(stored_clock(&pool).await, T0 + 3);
 }
+
+/// A peek reads the clock while another transaction holds the clock row,
+/// without waiting for it, and stores nothing. A reading with the peek as
+/// its floor stores at least the peek, also after the system time went
+/// back.
+#[sqlx::test(migrations = false)]
+async fn a_peek_waits_for_no_lock_and_a_floor_keeps_the_clock_from_going_back(pool: PgPool) {
+    let hub = Hub::start(pool.clone()).await;
+    let directory = IdentityDirectory::with_clock(hub.clock.clone());
+    let before = stored_clock(&pool).await;
+
+    // A transaction moves the clock forward and holds the row.
+    hub.clock.set(before + 4);
+    let mut holder = begin(&pool).await;
+    let held = directory
+        .hub_clock(&mut holder)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(held.as_secs(), before + 4);
+
+    // A peek in another transaction answers at once: the system time,
+    // since the holder has not committed its value.
+    let mut peeker = begin(&pool).await;
+    let peek = tokio::time::timeout(WAIT_LIMIT, directory.peek_hub_clock(&mut peeker))
+        .await
+        .unwrap_or_else(|_| panic!("the peek waited for the clock row"))
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(peek.as_secs(), before + 4);
+    holder.commit().await.unwrap_or_else(|err| panic!("{err}"));
+
+    // The system time goes back. The peek stored nothing, and a reading
+    // with the peek as its floor stores the peek.
+    hub.clock.set(before + 6);
+    let later = directory
+        .peek_hub_clock(&mut peeker)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(later.as_secs(), before + 6);
+    assert_eq!(stored_clock(&pool).await, before + 4);
+    hub.clock.set(before + 1);
+    let stored = directory
+        .hub_clock_at_least(&mut peeker, later)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    peeker.commit().await.unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(stored.as_secs(), before + 6);
+    assert_eq!(stored_clock(&pool).await, before + 6);
+
+    // Without a floor, the stored value wins over the system time.
+    let mut plain = begin(&pool).await;
+    let reading = directory
+        .hub_clock_at_least(&mut plain, UnixTime::from_secs(0))
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    plain.commit().await.unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(reading.as_secs(), before + 6);
+}

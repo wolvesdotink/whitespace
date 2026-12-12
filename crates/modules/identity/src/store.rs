@@ -36,6 +36,11 @@
 //! reads a key's standing through [`lock_key_standing`] and then the hub
 //! clock, in its own transaction, takes the same two in the same order. So no two
 //! transactions of this module wait for each other in a cycle.
+//!
+//! [`peek_hub_clock`] reads the clock without the row lock, for a caller
+//! that must take a time before it waits for a lock of its own and must
+//! not hold the clock row while it waits. It stores the reading later with
+//! [`hub_clock_at_least`]. This module never peeks.
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_protocol::{AccountId, KeyId, UnixTime, identity::VerifiedRequest};
@@ -145,12 +150,44 @@ async fn begin(pool: &PgPool) -> Result<Transaction<'static, Postgres>, Failure>
 /// So a reading is never below a value that was committed before it was
 /// taken.
 pub(crate) async fn hub_clock(conn: &mut PgConnection, env: &Env) -> Result<UnixTime, Failure> {
-    let system = to_db(env.now().as_secs())?;
+    hub_clock_at_least(conn, env, UnixTime::from_secs(0)).await
+}
+
+/// Reads the hub clock as [`hub_clock`] does, with `floor` as the earliest
+/// reading, and stores the reading. `floor` comes from [`peek_hub_clock`]
+/// in the same transaction, so it is a system time this module read or a
+/// value it stored: the stored value never gets ahead of a time the system
+/// clock showed.
+pub(crate) async fn hub_clock_at_least(
+    conn: &mut PgConnection,
+    env: &Env,
+    floor: UnixTime,
+) -> Result<UnixTime, Failure> {
+    let system = to_db(env.now().max(floor).as_secs())?;
     sqlx::query("UPDATE identity.clock SET value = $1 WHERE value < $1")
         .bind(system)
         .execute(&mut *conn)
         .await?;
     let value: i64 = sqlx::query_scalar("SELECT value FROM identity.clock")
+        .fetch_one(&mut *conn)
+        .await?;
+    Ok(UnixTime::from_secs(from_db(value)?))
+}
+
+/// The hub clock as [`hub_clock`] would read it now, without storing it.
+/// A plain `SELECT` at `READ COMMITTED` reads the latest committed value,
+/// takes no row lock and waits for none, also while another transaction
+/// holds the clock row. So the reading is never below a value committed
+/// before it was taken, as for [`hub_clock`]. The caller stores a reading at
+/// least as late, with [`hub_clock_at_least`], before it commits anything
+/// that acted on this one.
+pub(crate) async fn peek_hub_clock(
+    conn: &mut PgConnection,
+    env: &Env,
+) -> Result<UnixTime, Failure> {
+    let system = to_db(env.now().as_secs())?;
+    let value: i64 = sqlx::query_scalar("SELECT GREATEST($1, value) FROM identity.clock")
+        .bind(system)
         .fetch_one(&mut *conn)
         .await?;
     Ok(UnixTime::from_secs(from_db(value)?))

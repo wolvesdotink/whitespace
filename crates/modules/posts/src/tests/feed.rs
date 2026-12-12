@@ -1,7 +1,8 @@
 //! Publications that run at the same time: their sequence numbers follow
 //! the order of the commits, and their publication times never decrease
 //! along the numbers, because each publication reads the clock while it
-//! holds the counter.
+//! holds the counter. The receipt time stays the reading taken before the
+//! wait for the counter.
 //!
 //! Each test fixes the order with a test hook (`crate::hooks`) and the
 //! clock with the stand-in directory. No test sleeps for a fixed time.
@@ -35,8 +36,8 @@ fn assert_never_decreasing(times: &[u64]) {
 
 /// The case that used to put a post below a later one: a publication that
 /// checked its post before another publication started, and commits after
-/// it. It reads the clock only once it holds the counter, so it gets the
-/// later time.
+/// it. It reads the publication time only once it holds the counter, so it
+/// gets the later time, and keeps the receipt time it read before.
 #[sqlx::test(migrations = false)]
 async fn a_publication_that_checked_first_and_commits_last_reads_the_later_time(pool: PgPool) {
     let (site, gates) = gated_site(pool).await;
@@ -55,14 +56,16 @@ async fn a_publication_that_checked_first_and_commits_last_reads_the_later_time(
     let first = join(first).await;
     first.assert_status(StatusCode::CREATED);
 
-    assert_eq!(signed_time(&second.record()), START + 5);
-    assert_eq!(signed_time(&first.record()), START + 5);
+    assert_eq!(signed_times(&second.record()), (START + 5, START + 5));
+    assert_eq!(signed_times(&first.record()), (START, START + 5));
     assert_never_decreasing(&site.signed_times_by_seq().await);
 }
 
 /// A publication that holds the counter has read the clock. Another one
-/// waits for the counter, and the clock moves on meanwhile: the second
-/// reads the later time, after the first committed the earlier one.
+/// arrives, reads its receipt time, and waits for the counter, and the
+/// clock moves on meanwhile: the second signs the receipt time it read on
+/// arrival and the later time as its publication time, after the first
+/// committed the earlier one.
 #[sqlx::test(migrations = false)]
 async fn a_publication_that_waits_for_the_counter_reads_the_clock_after_it(pool: PgPool) {
     let (site, gates) = gated_site(pool).await;
@@ -88,9 +91,18 @@ async fn a_publication_that_waits_for_the_counter_reads_the_clock_after_it(pool:
     let second = join(second).await;
     second.assert_status(StatusCode::CREATED);
 
-    assert_eq!(signed_time(&first.record()), START);
-    assert_eq!(signed_time(&second.record()), START + 9);
+    assert_eq!(signed_times(&first.record()), (START, START));
+    assert_eq!(signed_times(&second.record()), (START, START + 9));
     assert_never_decreasing(&site.signed_times_by_seq().await);
+    // The record the hub serves verifies, with its two times.
+    let read = site.read(&post_id(&b)).await;
+    let media_key = ws_posts::HubMediaKey::from_seed(&MEDIA_SEED);
+    let published = site
+        .verify_read(&read, media_key.verifying_key(), START + 9)
+        .await;
+    let record = published.publication().contents();
+    assert_eq!(record.received_at().as_secs(), START);
+    assert_eq!(record.published_at().as_secs(), START + 9);
 }
 
 /// Many publications at once, with the clock moving while they run: the

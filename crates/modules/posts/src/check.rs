@@ -6,7 +6,8 @@
 //! [`publishable`] need no time and run before the publication counter is
 //! locked: they hold the signature check and the publish rule. [`timed`]
 //! holds the two checks that need the receipt time and the hub clock, and
-//! runs inside the section the counter serializes. When the first part
+//! runs inside the section the counter serializes, with the receipt time
+//! read before the counter and the publication time read under it. When the first part
 //! refuses a post, the store runs [`verify`] with the time instead, so a
 //! post with two faults gets the error the protocol names first.
 
