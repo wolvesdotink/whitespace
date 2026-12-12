@@ -291,6 +291,19 @@ describe("useTabBarScroll", () => {
     expect(minimizer.compact()).toBe(false);
   });
 
+  it("does not count content added above the view while its screen was hidden", async () => {
+    await show();
+    await scroll(500);
+    focused = false;
+    await act(async () => props.onContentSizeChange?.(390, 3300));
+    focused = true;
+    // Back on screen, the list reports the offset it shifted to.
+    await scroll(800, { content: 3300 });
+    expect(minimizer.compact()).toBe(false);
+    await scroll(800 + shrinkAfter, { content: 3300 });
+    expect(minimizer.compact()).toBe(true);
+  });
+
   it("calls the screen's own handlers too", async () => {
     const handlers = {
       onScroll: jest.fn(),

@@ -148,9 +148,11 @@ export function rebase(compact: boolean, m: ScrollMetrics, stale = false): Step 
  * same for a size callback, whose offset is the last event's and may be out
  * of date, so the next scroll event starts the run once more. `track` only
  * notes where a list is whose tab is not on screen, so it changes nothing
- * now and its place is right when it returns.
+ * now and its place is right when it returns. `track-resize` is a size
+ * callback of such a list: it notes the place and that its offset may be out
+ * of date, so the mark is still there when the list is back on screen.
  */
-export type ReportKind = "scroll" | "rebase" | "resize" | "track";
+export type ReportKind = "scroll" | "rebase" | "resize" | "track" | "track-resize";
 
 /**
  * One list that reports to the minimizer: the tab it is in, and a value
@@ -214,12 +216,12 @@ export function createTabBarMinimizer(): TabBarMinimizer {
     },
     report: ({ tab, id }, metrics, kind = "scroll") => {
       owners.set(tab, id);
-      const live = tab === active && kind !== "track";
+      const live = tab === active && kind !== "track" && kind !== "track-resize";
       const current = live && compact;
       const result =
         kind === "scroll"
           ? step(tracks.get(tab), current, metrics)
-          : rebase(current, metrics, kind === "resize");
+          : rebase(current, metrics, kind === "resize" || kind === "track-resize");
       tracks.set(tab, result.track);
       if (live) set(result.compact);
     },

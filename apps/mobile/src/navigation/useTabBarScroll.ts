@@ -143,7 +143,9 @@ export function useTabBarScroll(options: TabBarScrollOptions = {}): TabBarScroll
         insetEnd: effective?.bottom ?? geometry.insetEnd,
         inverted: caller.current.inverted === true,
       };
-      minimizer.report({ tab: screen.name, id }, metrics, screen.isFocused() ? kind : "track");
+      // A hidden list only notes its place, and keeps the mark of a resize.
+      const hidden = kind === "resize" ? "track-resize" : "track";
+      minimizer.report({ tab: screen.name, id }, metrics, screen.isFocused() ? kind : hidden);
     };
     const read = ({ nativeEvent }: ScrollEvent) => {
       geometry.offset = nativeEvent.contentOffset.y;
