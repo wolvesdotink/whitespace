@@ -1,0 +1,353 @@
+//! Reading, deleting, the hub media keys, the outbox, the API description,
+//! and the rule that no answer holds a count.
+
+mod common;
+
+use axum::body::Body;
+use axum::http::StatusCode;
+use common::*;
+use serde_json::Value;
+use sqlx::PgPool;
+use ws_posts::{Code, HubMediaKey};
+
+#[sqlx::test(migrations = false)]
+async fn unknown_and_deleted_posts_read_the_same(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let quill = site.creator(account(1), 1).await;
+    let envelope = quill.post("Here and gone.");
+    let id = post_id(&envelope);
+    site.publish(&quill, &envelope)
+        .await
+        .assert_status(StatusCode::CREATED);
+    site.read(&id).await.assert_status(StatusCode::OK);
+    site.delete(quill.account, &id)
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+
+    let deleted = site.read(&id).await;
+    deleted.assert_refused(StatusCode::NOT_FOUND, "post_not_found");
+    let never = site.read(&post_id(b"never published")).await;
+    never.assert_refused(StatusCode::NOT_FOUND, "post_not_found");
+    assert_eq!(deleted.body, never.body);
+    assert_eq!(deleted.headers, never.headers);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_read_refuses_a_malformed_id_or_a_query(pool: PgPool) {
+    let site = Site::start(pool).await;
+    for bad in ["abc", &"AB".repeat(33), &format!("02{}", "ab".repeat(32))] {
+        site.read(bad)
+            .await
+            .assert_refused(StatusCode::BAD_REQUEST, "malformed");
+    }
+    let id = post_id(b"x");
+    site.call("GET", &format!("/posts/{id}?a=1"), None)
+        .await
+        .assert_refused(StatusCode::BAD_REQUEST, "malformed");
+    site.call("GET", &format!("/posts/{id}?%zz"), None)
+        .await
+        .assert_refused(StatusCode::BAD_REQUEST, "malformed");
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_post_whose_key_was_revoked_at_its_receipt_time_is_not_served(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let quill = site.creator(account(1), 1).await;
+    let at_r = quill.post("Received at R.");
+    site.publish(&quill, &at_r)
+        .await
+        .assert_status(StatusCode::CREATED);
+    site.set_clock(START + 1).await;
+    // A post received one second later, to tell the two apart by time.
+    let later = quill.post_at(&["Received after."], START + 1);
+    site.publish(&quill, &later)
+        .await
+        .assert_status(StatusCode::CREATED);
+
+    // R equals the receipt time of the first post and comes before the
+    // second's: neither is served.
+    site.revoke_at(quill.key_id(), START).await;
+    site.read(&post_id(&at_r))
+        .await
+        .assert_refused(StatusCode::NOT_FOUND, "post_not_found");
+    site.read(&post_id(&later))
+        .await
+        .assert_refused(StatusCode::NOT_FOUND, "post_not_found");
+    assert!(site.account_page(quill.account, "").await.post_ids().is_empty());
+
+    // R one second after the first receipt time serves the first post, and
+    // shows the revocation in its key standing.
+    site.revoke_at(quill.key_id(), START + 1).await;
+    let read = site.read(&post_id(&at_r)).await;
+    let body = read.assert_status(StatusCode::OK);
+    let device = body["keys"]
+        .as_array()
+        .and_then(|keys| keys.iter().find(|key| key["role"] == "device"))
+        .unwrap_or_else(|| panic!("no device key: {body:#}"));
+    assert_eq!(device["revoked_at"], START + 1);
+    assert_eq!(device["account"], id(quill.account));
+    let pinned = HubMediaKey::from_seed(&MEDIA_SEED);
+    Site::verify_read(&read, pinned.verifying_key(), START + 1);
+    site.read(&post_id(&later))
+        .await
+        .assert_refused(StatusCode::NOT_FOUND, "post_not_found");
+    assert_eq!(
+        site.account_page(quill.account, "").await.post_ids(),
+        [post_id(&at_r)]
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_post_is_deleted_by_its_own_account_only(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let quill = site.creator(account(1), 1).await;
+    let wren = account(2);
+    let envelope = quill.post("Mine.");
+    let id = post_id(&envelope);
+    site.publish(&quill, &envelope)
+        .await
+        .assert_status(StatusCode::CREATED);
+
+    // Another account, an unknown post and a malformed id.
+    site.delete(wren, &id)
+        .await
+        .assert_refused(StatusCode::NOT_FOUND, "post_not_found");
+    let unknown = site.delete(quill.account, &post_id(b"unknown")).await;
+    unknown.assert_refused(StatusCode::NOT_FOUND, "post_not_found");
+    site.delete(quill.account, "abc")
+        .await
+        .assert_refused(StatusCode::BAD_REQUEST, "malformed");
+    // No signature, a query, a body.
+    site.call("DELETE", &format!("/posts/{id}"), None)
+        .await
+        .assert_status(StatusCode::UNAUTHORIZED);
+    site.call("DELETE", &format!("/posts/{id}?x=1"), Some(quill.account))
+        .await
+        .assert_refused(StatusCode::BAD_REQUEST, "malformed");
+    site.send(request(
+        "DELETE",
+        &format!("/posts/{id}"),
+        Some(quill.account),
+        Body::from("{}"),
+    ))
+    .await
+    .assert_refused(StatusCode::BAD_REQUEST, "malformed");
+    site.read(&id).await.assert_status(StatusCode::OK);
+
+    // The owner deletes it, and deleting again is no error.
+    for _ in 0..2 {
+        let reply = site.delete(quill.account, &id).await;
+        reply.assert_status(StatusCode::NO_CONTENT);
+        assert_eq!(reply.header("cache-control"), Some("no-store"));
+    }
+    // Another account still learns nothing about it.
+    site.delete(wren, &id)
+        .await
+        .assert_refused(StatusCode::NOT_FOUND, "post_not_found");
+    assert_eq!(site.events("posts.post_deleted").await, 1);
+
+    // The row keeps the id and nothing of the post.
+    let kept: (bool, Option<Vec<u8>>, Option<Vec<u8>>) =
+        sqlx::query_as("SELECT deleted, envelope, record FROM posts.posts")
+            .fetch_one(&site.pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(kept, (true, None, None));
+}
+
+#[sqlx::test(migrations = false)]
+async fn publish_and_delete_go_to_the_outbox(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let quill = site.creator(account(1), 1).await;
+    let envelope = quill.post("An event.");
+    let id = post_id(&envelope);
+    site.publish(&quill, &envelope)
+        .await
+        .assert_status(StatusCode::CREATED);
+    site.publish(&quill, &envelope)
+        .await
+        .assert_status(StatusCode::OK);
+    site.publish(&quill, &quill.post("trailing "))
+        .await
+        .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+    site.delete(quill.account, &id)
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    site.delete(quill.account, &id)
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+
+    let payload = serde_json::json!({ "post_id": id, "account": id_of(&quill) });
+    assert_eq!(
+        site.all_events().await,
+        [
+            ("posts.post_published".to_owned(), payload.clone()),
+            ("posts.post_deleted".to_owned(), payload),
+        ]
+    );
+}
+
+fn id_of(creator: &Creator) -> String {
+    id(creator.account)
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_media_keys_include_every_key_that_signed_a_stored_record(pool: PgPool) {
+    let site = Site::start(pool.clone()).await;
+    let quill = site.creator(account(1), 1).await;
+    let first = HubMediaKey::from_seed(&MEDIA_SEED);
+
+    // Before any record, the current key is listed.
+    let reply = site.call("GET", "/posts/media-keys", None).await;
+    let keys = reply.assert_status(StatusCode::OK)["keys"].clone();
+    assert_eq!(keys.as_array().map(Vec::len), Some(1));
+    assert_eq!(keys[0]["key_id"], hex(first.key_id().as_bytes()));
+    assert_eq!(keys[0]["key"], b64(first.verifying_key().as_bytes()));
+    assert_eq!(keys[0]["current"], true);
+    assert!(keys[0]["revoked_at"].is_null());
+
+    let old = quill.post("Signed by the first key.");
+    site.publish(&quill, &old)
+        .await
+        .assert_status(StatusCode::CREATED);
+
+    // The operator rotates the key.
+    let second = HubMediaKey::from_seed(&[0x77; 32]);
+    let second_id = hex(second.key_id().as_bytes());
+    let rotated = Site::build(pool, |posts| posts, Some(second)).await;
+    let reply = rotated.call("GET", "/posts/media-keys", None).await;
+    let keys = reply.assert_status(StatusCode::OK)["keys"].clone();
+    let listed: Vec<(Value, Value)> = keys
+        .as_array()
+        .unwrap_or_else(|| panic!("{keys:#}"))
+        .iter()
+        .map(|key| (key["key_id"].clone(), key["current"].clone()))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            (Value::from(hex(first.key_id().as_bytes())), Value::Bool(false)),
+            (Value::from(second_id.clone()), Value::Bool(true)),
+        ]
+    );
+
+    // The old post still reads and verifies with the first key, and a new
+    // one gets a record of the second.
+    let read = rotated.read(&post_id(&old)).await;
+    Site::verify_read(&read, first.verifying_key(), START);
+    let new = quill.post("Signed by the second key.");
+    rotated
+        .publish(&quill, &new)
+        .await
+        .assert_status(StatusCode::CREATED);
+    let read = rotated.read(&post_id(&new)).await;
+    let second = HubMediaKey::from_seed(&[0x77; 32]);
+    Site::verify_read(&read, second.verifying_key(), START);
+
+    rotated
+        .call("GET", "/posts/media-keys?x=1", None)
+        .await
+        .assert_refused(StatusCode::BAD_REQUEST, "malformed");
+}
+
+/// Every member name of a JSON value, at any depth.
+fn member_names(value: &Value, out: &mut Vec<String>) {
+    match value {
+        Value::Object(map) => {
+            for (name, inner) in map {
+                out.push(name.clone());
+                member_names(inner, out);
+            }
+        }
+        Value::Array(items) => items.iter().for_each(|item| member_names(item, out)),
+        _ => {}
+    }
+}
+
+/// Whether a member name speaks of a count, by its words.
+fn counts(name: &str) -> bool {
+    name.split('_').any(|word| {
+        matches!(
+            word,
+            "count" | "counts" | "total" | "likes" | "views" | "followers" | "following"
+        )
+    })
+}
+
+#[sqlx::test(migrations = false)]
+async fn no_answer_holds_a_count(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let quill = site.creator(account(1), 1).await;
+    let reader = account(3);
+    site.follow(reader, quill.account).await;
+    let envelope = quill.post("Counted by nobody.");
+    let id = post_id(&envelope);
+    let replies = vec![
+        site.publish(&quill, &envelope).await,
+        site.publish(&quill, &envelope).await,
+        site.read(&id).await,
+        site.account_page(quill.account, "").await,
+        site.feed(reader, "").await,
+        site.call("GET", "/posts/media-keys", None).await,
+    ];
+    for reply in replies {
+        assert!(reply.status.is_success(), "{:#}", reply.body);
+        let mut names = Vec::new();
+        member_names(&reply.body, &mut names);
+        for name in names {
+            assert!(!counts(&name), "{name} in {:#}", reply.body);
+        }
+    }
+    // The API description has no such member either.
+    let description = serde_json::to_value(&site.openapi).unwrap_or_default();
+    let schemas = &description["components"]["schemas"];
+    for name in [
+        "PublishedView",
+        "PostRead",
+        "PostPage",
+        "FeedPage",
+        "MediaKeysView",
+    ] {
+        let mut names = Vec::new();
+        member_names(&schemas[name]["properties"], &mut names);
+        assert!(!names.is_empty(), "{name} has no properties");
+        assert!(!names.iter().any(|n| counts(n)), "{name}: {names:?}");
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn every_route_is_described_with_its_codes(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let description = serde_json::to_value(&site.openapi).unwrap_or_default();
+    let paths = &description["paths"];
+    for (path, methods) in [
+        ("/posts/{post_id}", &["put", "get", "delete"][..]),
+        ("/posts/by-account/{account}", &["get"]),
+        ("/posts/feed", &["get"]),
+        ("/posts/media-keys", &["get"]),
+    ] {
+        for method in methods {
+            let operation = &paths[path][method];
+            assert!(operation.is_object(), "{method} {path} is not described");
+            assert_eq!(operation["tags"][0], "posts", "{method} {path}");
+            let signed = operation["security"].is_array();
+            assert_eq!(
+                signed,
+                matches!((*method, path), ("put" | "delete", _) | (_, "/posts/feed")),
+                "{method} {path}"
+            );
+        }
+    }
+    // Every code appears in the description of some answer.
+    let text = description.to_string();
+    for code in Code::ALL {
+        assert!(
+            text.contains(&format!("`{}`", code.as_str())),
+            "{} is not described",
+            code.as_str()
+        );
+    }
+    // The rule of every list is described.
+    let feed = &description["components"]["schemas"]["Rule"];
+    assert!(feed.is_object(), "{description:#}");
+}

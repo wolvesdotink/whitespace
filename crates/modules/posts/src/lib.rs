@@ -1,0 +1,156 @@
+//! The posts module: publishing, reading and deleting text posts, a
+//! creator's posts and the following feed.
+//!
+//! A post is the signed envelope of section 5 of `docs/protocol/posts.md`.
+//! The hub publishes it by section 12.1, signs a publication record with
+//! its media key, serves both exactly as stored, and deletes the post by
+//! section 5.3. The module keeps posts, deleted post ids and the hub media
+//! keys that signed records, and nothing about who read what.
+//!
+//! The module reads key standings and the hub clock through
+//! [`ws_core::KeyDirectory`], which the identity module implements, and
+//! the follow graph through [`ws_core::FollowGraph`], which the social
+//! module implements. It reads no other module's tables and depends on no
+//! other module crate. The app puts both, and the [`HubMediaKey`], into the
+//! [`ws_core::AppState`].
+//!
+//! # Routes
+//!
+//! | Route | Signed | What it does |
+//! |---|---|---|
+//! | `PUT /posts/{post_id}` | yes | Publishes a post of the caller |
+//! | `GET /posts/{post_id}` | no | Reads a post, its record and key standings |
+//! | `DELETE /posts/{post_id}` | yes | Deletes a post of the caller |
+//! | `GET /posts/by-account/{account}` | no | A creator's posts, in pages |
+//! | `GET /posts/feed` | yes | The caller's following feed, in pages |
+//! | `GET /posts/media-keys` | no | The hub media keys |
+//!
+//! # Text only, for now
+//!
+//! The hub side of the storage protocol does not exist yet, so the hub
+//! receives no media manifest. A post that names one, which every post
+//! with an image block does, is refused with `media_not_supported` (422).
+//! This code is the module's own, not one of section 18, and goes away
+//! once the hub publishes posts with media.
+//!
+//! # Times
+//!
+//! The receipt time and the publication time come from the hub clock of
+//! the identity module, read after the shared lock on the post's signing
+//! key. A revocation of that key waits for the lock and reads the same
+//! clock, so its time R is never before a receipt time the hub recorded
+//! while the key was in good standing. The store's module docs explain the
+//! order. A text post is published when it is received, so both times are
+//! the same. A retry of a published post gets its first record, and no
+//! time ever changes.
+//!
+//! # Order
+//!
+//! Both lists use one rule, [`ordering::Rule::NewestFirst`]: newest first
+//! by publication time, then by post id. Every page names it in `rule`.
+//! The [`ordering`] module docs give the rule and what it may use. The
+//! following feed inserts nothing. Collapsing a run of posts of one
+//! account is left to the app.
+//!
+//! # Who sees what
+//!
+//! No answer holds a count: not of posts, likes, views or followers. A
+//! creator's list is public, as posts are in version 1 of the protocol,
+//! and a list can be walked to the end, so the number of an account's
+//! public posts is not secret. The feed is the caller's own. A post that
+//! was never published, one that was deleted, and one whose signing key
+//! was revoked at or before its receipt time all read as `post_not_found`.
+//!
+//! # Answers
+//!
+//! Every refusal is an RFC 9457 problem with a `code` member, see
+//! [`Code`], and a `block` member with the index of the text block at
+//! fault for a refusal of the publish rule. Every answer carries
+//! `Cache-Control: no-store`, so a deleted post stops being served at
+//! once.
+//!
+//! # Events
+//!
+//! A publication publishes `posts.post_published` and a deletion
+//! `posts.post_deleted` through the outbox, in the same transaction, see
+//! [`events`]. A retry, a second deletion, and a refused or failed request
+//! publish nothing.
+//!
+//! # Tests
+//!
+//! The tests of races live in the crate's own unit test target, in
+//! `src/tests`, with the hooks of the module `hooks`, which exist only
+//! under `cfg(test)`. The tests of the routes live in `tests/`. Both share
+//! the helpers in `tests/common`, which stand in for the request verifier,
+//! the key directory and the follow graph: this crate may not depend on
+//! the identity or the social module. The tests in `bins/ws-api` run the
+//! routes with the real ones.
+
+mod check;
+mod env;
+mod error;
+pub mod events;
+mod hooks;
+mod keys;
+pub mod ordering;
+mod routes;
+mod store;
+#[cfg(test)]
+mod tests;
+mod text;
+
+// Lets the helpers in `tests/common`, which `src/tests` shares with the
+// integration tests, name this crate as `ws_posts` in both places.
+#[cfg(test)]
+extern crate self as ws_posts;
+
+use utoipa_axum::router::OpenApiRouter;
+use ws_core::{AppState, Migration, Module};
+
+use crate::env::Env;
+
+pub use error::Code;
+pub use keys::HubMediaKey;
+pub use routes::{
+    BODY_LIMIT_BYTES, DEFAULT_PAGE_LIMIT, FeedPage, KeyRole, KeyView, MAX_PAGE_LIMIT,
+    MediaKeyView, MediaKeysView, NO_STORE, NewPost, PostPage, PostRead, PostView, PublishedView,
+};
+
+/// The posts module.
+#[derive(Default)]
+pub struct Posts {
+    env: Env,
+}
+
+impl Posts {
+    /// The module.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The same module, pausing at the points `hooks` asks for. Only in
+    /// this crate's unit tests.
+    #[cfg(test)]
+    pub(crate) fn with_hooks(mut self, hooks: std::sync::Arc<dyn hooks::Hooks>) -> Self {
+        self.env = self.env.with_hooks(hooks);
+        self
+    }
+}
+
+impl Module for Posts {
+    fn name(&self) -> &'static str {
+        "posts"
+    }
+
+    fn migrations(&self) -> Vec<Migration> {
+        vec![Migration::new(
+            1,
+            "posts and hub media keys",
+            include_str!("../migrations/0001_posts.sql"),
+        )]
+    }
+
+    fn routes(&self) -> OpenApiRouter<AppState> {
+        routes::router(self.env.clone())
+    }
+}
