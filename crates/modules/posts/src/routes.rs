@@ -605,7 +605,9 @@ async fn get_post(
     pick(unsigned_query(&query)?.pairs(), [])?;
     let served = store::read(state.pool(), directory(&state)?, &post_id)
         .await?
-        .ok_or_else(|| Failure::refuse(Code::PostNotFound, "The hub serves no post with this id."))?;
+        .ok_or_else(|| {
+            Failure::refuse(Code::PostNotFound, "The hub serves no post with this id.")
+        })?;
     let keys = key_views(&served);
     let mut posts = post_views(&served).into_iter();
     let view = posts
@@ -736,8 +738,8 @@ async fn list_account_posts(
     let [cursor, limit] = pick(query.pairs(), [b"cursor", b"limit"])?;
     let before = decode_cursor(Kind::Account, cursor)?;
     let limit = page_limit(limit)?;
-    let page = store::account_page(state.pool(), directory(&state)?, &account, before, limit)
-        .await?;
+    let page =
+        store::account_page(state.pool(), directory(&state)?, &account, before, limit).await?;
     Ok(Json(PostPage {
         posts: post_views(&page.served),
         keys: key_views(&page.served),

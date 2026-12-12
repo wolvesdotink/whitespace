@@ -44,7 +44,9 @@ pub(crate) fn verify(
         Some((record, key)) => DirectoryAnswers::new().with_device_key(
             key,
             record.account,
-            record.revoked_at.map_or(KeyStatus::Active, KeyStatus::RevokedAt),
+            record
+                .revoked_at
+                .map_or(KeyStatus::Active, KeyStatus::RevokedAt),
         ),
         None => DirectoryAnswers::new(),
     };

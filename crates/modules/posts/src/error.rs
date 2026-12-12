@@ -319,7 +319,10 @@ mod tests {
             );
         }
         for code in [PublishCode::TooLong, PublishCode::InvalidFormat] {
-            assert_eq!(Code::from_publish(code).map(Code::as_str), Some(code.code()));
+            assert_eq!(
+                Code::from_publish(code).map(Code::as_str),
+                Some(code.code())
+            );
         }
         assert_eq!(Code::from_publish(PublishCode::UnusedMedia), None);
     }

@@ -112,8 +112,8 @@ use crate::env::Env;
 pub use error::Code;
 pub use keys::HubMediaKey;
 pub use routes::{
-    BODY_LIMIT_BYTES, DEFAULT_PAGE_LIMIT, FeedPage, KeyRole, KeyView, MAX_PAGE_LIMIT,
-    MediaKeyView, MediaKeysView, NO_STORE, NewPost, PostPage, PostRead, PostView, PublishedView,
+    BODY_LIMIT_BYTES, DEFAULT_PAGE_LIMIT, FeedPage, KeyRole, KeyView, MAX_PAGE_LIMIT, MediaKeyView,
+    MediaKeysView, NO_STORE, NewPost, PostPage, PostRead, PostView, PublishedView,
 };
 
 /// The posts module.

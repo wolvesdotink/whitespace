@@ -49,7 +49,10 @@ async fn a_post_is_published_once_and_verifies_from_the_read_route(pool: PgPool)
     let reply = site.publish(&quill, &envelope).await;
     let body = reply.assert_status(StatusCode::CREATED);
     assert_eq!(body["post_id"], id);
-    assert_eq!(reply.header("location"), Some(format!("/posts/{id}").as_str()));
+    assert_eq!(
+        reply.header("location"),
+        Some(format!("/posts/{id}").as_str())
+    );
     assert_eq!(reply.header("cache-control"), Some("no-store"));
     let record = reply.record();
 
@@ -57,7 +60,10 @@ async fn a_post_is_published_once_and_verifies_from_the_read_route(pool: PgPool)
     assert_eq!(read.header("cache-control"), Some("no-store"));
     let body = read.assert_status(StatusCode::OK);
     assert_eq!(unb64(body["post"].as_str().unwrap_or_default()), envelope);
-    assert_eq!(unb64(body["publication"].as_str().unwrap_or_default()), record);
+    assert_eq!(
+        unb64(body["publication"].as_str().unwrap_or_default()),
+        record
+    );
     assert_eq!(body["keys"].as_array().map(Vec::len), Some(2), "{body:#}");
 
     // A viewer that pinned the hub media key verifies the post with only
@@ -129,12 +135,22 @@ async fn every_refusal_of_the_request_itself(pool: PgPool) {
 
     // No signature.
     let path = format!("/posts/{id}");
-    site.send(request("PUT", &path, None, Body::from(body(json!({"post": b64(&envelope)})))))
-        .await
-        .assert_status(StatusCode::UNAUTHORIZED);
+    site.send(request(
+        "PUT",
+        &path,
+        None,
+        Body::from(body(json!({"post": b64(&envelope)}))),
+    ))
+    .await
+    .assert_status(StatusCode::UNAUTHORIZED);
 
     // A path that is no post id, in several ways.
-    for bad in ["abc", &id.to_uppercase(), &format!("02{}", &id[2..]), &id[..64]] {
+    for bad in [
+        "abc",
+        &id.to_uppercase(),
+        &format!("02{}", &id[2..]),
+        &id[..64],
+    ] {
         site.put_raw(quill.account, bad, body(json!({"post": b64(&envelope)})))
             .await
             .assert_refused(StatusCode::BAD_REQUEST, "malformed");
@@ -318,9 +334,11 @@ async fn every_refusal_of_the_publish_rule_names_its_block(pool: PgPool) {
     ];
     for (bad, code) in cases {
         let bytes = post_of(&quill, vec![ok.clone(), bad]);
-        site.publish(&quill, &bytes)
-            .await
-            .assert_refused_block(StatusCode::UNPROCESSABLE_ENTITY, code, 1);
+        site.publish(&quill, &bytes).await.assert_refused_block(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            code,
+            1,
+        );
     }
 
     // too_long is about all text blocks together and names no block.
@@ -346,7 +364,9 @@ async fn every_refusal_of_the_publish_rule_names_its_block(pool: PgPool) {
             vec![text_block("Guten Morgen.")],
         )
         .unwrap_or_else(|err| panic!("{err}"))
-        .with_language(Some(LanguageTag::parse("de").unwrap_or_else(|err| panic!("{err}")))),
+        .with_language(Some(
+            LanguageTag::parse("de").unwrap_or_else(|err| panic!("{err}")),
+        )),
     );
     site.publish(&quill, &tagged)
         .await
@@ -470,16 +490,20 @@ async fn the_first_check_that_fails_decides(pool: PgPool) {
         &quill,
         vec![text_block("trailing "), text_block("cafe\u{301}")],
     );
-    site.publish(&quill, &two)
-        .await
-        .assert_refused_block(StatusCode::UNPROCESSABLE_ENTITY, "invalid_format", 0);
+    site.publish(&quill, &two).await.assert_refused_block(
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "invalid_format",
+        0,
+    );
 
     // A block that breaks the rule in a post that is too long: the block.
     let long = "a".repeat(5000);
     let both = post_of(&quill, vec![text_block(&long), text_block("cafe\u{301}")]);
-    site.publish(&quill, &both)
-        .await
-        .assert_refused_block(StatusCode::UNPROCESSABLE_ENTITY, "not_normalized", 1);
+    site.publish(&quill, &both).await.assert_refused_block(
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "not_normalized",
+        1,
+    );
 
     // A deleted post whose key was revoked since: the signer first.
     let envelope = quill.post("Deleted.");
@@ -506,7 +530,9 @@ async fn the_first_check_that_fails_decides(pool: PgPool) {
 async fn a_hub_without_a_media_key_refuses_to_sign(pool: PgPool) {
     let site = Site::build(pool, |posts| posts, None).await;
     let quill = site.creator(account(1), 1).await;
-    let reply = site.publish(&quill, &quill.post("Nobody signs this.")).await;
+    let reply = site
+        .publish(&quill, &quill.post("Nobody signs this."))
+        .await;
     assert_eq!(reply.status, StatusCode::INTERNAL_SERVER_ERROR);
     assert_eq!(site.rows().await, 0);
     let reply = site.call("GET", "/posts/media-keys", None).await;

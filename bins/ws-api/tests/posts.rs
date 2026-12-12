@@ -68,11 +68,9 @@ fn verify_read(reply: &Reply, pinned: &VerifyingKey) -> PublishedPost {
         .collect();
     let mut directory = DirectoryAnswers::new();
     for (key, view) in &keys {
-        let status = view["revoked_at"]
-            .as_u64()
-            .map_or(KeyStatus::Active, |at| {
-                KeyStatus::RevokedAt(UnixTime::from_secs(at))
-            });
+        let status = view["revoked_at"].as_u64().map_or(KeyStatus::Active, |at| {
+            KeyStatus::RevokedAt(UnixTime::from_secs(at))
+        });
         if view["role"] == "device" {
             let text = view["account"].as_str().unwrap_or_default();
             let bytes: Vec<u8> = (0..16)
@@ -160,7 +158,10 @@ async fn a_revoked_device_key_publishes_nothing_more(pool: PgPool) {
     let received_at = published.publication().contents().received_at().as_secs();
 
     let r = setup.revoke(&phone).await;
-    assert!(r >= received_at, "R {r} before the receipt time {received_at}");
+    assert!(
+        r >= received_at,
+        "R {r} before the receipt time {received_at}"
+    );
 
     // The laptop signs the request, and the post is the phone's: refused.
     let late = post(&phone, "After the revocation.");
@@ -218,7 +219,12 @@ async fn the_feed_reads_the_follow_graph_of_the_social_module(pool: PgPool) {
     // The signed query counts: a changed query breaks the signature.
     let signature = setup.sign(&reader, reader.account, "GET", "/posts/feed?limit=10", "");
     let reply = setup
-        .send(request("GET", "/posts/feed?limit=11", String::new(), Some(&signature)))
+        .send(request(
+            "GET",
+            "/posts/feed?limit=11",
+            String::new(),
+            Some(&signature),
+        ))
         .await;
     assert_eq!(reply.status, StatusCode::UNAUTHORIZED, "{:?}", reply.body);
 

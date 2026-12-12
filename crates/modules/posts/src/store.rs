@@ -228,7 +228,14 @@ pub(crate) async fn publish(
     hook!(env, PublishLocked);
 
     let received_at = earlier.as_ref().map_or(now, |e| e.received_at);
-    let outcome = decide(signed, standing.as_ref(), &account, received_at, now, earlier);
+    let outcome = decide(
+        signed,
+        standing.as_ref(),
+        &account,
+        received_at,
+        now,
+        earlier,
+    );
     let post = match outcome {
         Decision::Refuse(failure) => {
             tx.commit().await?;
@@ -570,7 +577,10 @@ async fn page(
         post_id: [0xff; 33],
     });
     let (after_time, after_id) = match bounds.after {
-        Some(after) => (text::time_to_db(after.published_at)?, after.post_id.to_vec()),
+        Some(after) => (
+            text::time_to_db(after.published_at)?,
+            after.post_id.to_vec(),
+        ),
         None => (-1, Vec::new()),
     };
     // One row more than the page, to know whether the list goes on.
@@ -612,7 +622,10 @@ async fn page(
     });
     let mut sorted = Vec::with_capacity(ordered.len());
     for attributes in ordered {
-        if let Some(index) = rows.iter().position(|row| row.post_id == attributes.post_id) {
+        if let Some(index) = rows
+            .iter()
+            .position(|row| row.post_id == attributes.post_id)
+        {
             sorted.push(rows.swap_remove(index));
         }
     }

@@ -73,7 +73,12 @@ async fn a_post_whose_key_was_revoked_at_its_receipt_time_is_not_served(pool: Pg
     site.read(&post_id(&later))
         .await
         .assert_refused(StatusCode::NOT_FOUND, "post_not_found");
-    assert!(site.account_page(quill.account, "").await.post_ids().is_empty());
+    assert!(
+        site.account_page(quill.account, "")
+            .await
+            .post_ids()
+            .is_empty()
+    );
 
     // R one second after the first receipt time serves the first post, and
     // shows the revocation in its key standing.
@@ -226,7 +231,10 @@ async fn the_media_keys_include_every_key_that_signed_a_stored_record(pool: PgPo
     assert_eq!(
         listed,
         [
-            (Value::from(hex(first.key_id().as_bytes())), Value::Bool(false)),
+            (
+                Value::from(hex(first.key_id().as_bytes())),
+                Value::Bool(false)
+            ),
             (Value::from(second_id.clone()), Value::Bool(true)),
         ]
     );

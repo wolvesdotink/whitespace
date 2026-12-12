@@ -52,7 +52,11 @@ async fn a_creators_posts_are_newest_first_with_ties_broken_by_post_id(pool: PgP
     assert_eq!(reply.body["keys"].as_array().map(Vec::len), Some(2));
 
     for limit in [1, 2, 3, 6, 50] {
-        assert_eq!(site.walk_account(quill.account, limit).await, expected, "{limit}");
+        assert_eq!(
+            site.walk_account(quill.account, limit).await,
+            expected,
+            "{limit}"
+        );
     }
     // An account without posts, and an id no account has, read the same.
     let empty = site.account_page(account(9), "").await;
@@ -105,7 +109,13 @@ async fn a_walk_never_skips_or_repeats_under_inserts_and_deletes(pool: PgPool) {
     // A fresh walk shows the new post and not the deleted ones.
     assert_eq!(
         site.walk_account(quill.account, 2).await,
-        [newer, ids[5].clone(), ids[3].clone(), ids[1].clone(), ids[0].clone()]
+        [
+            newer,
+            ids[5].clone(),
+            ids[3].clone(),
+            ids[1].clone(),
+            ids[0].clone()
+        ]
     );
 }
 
@@ -165,7 +175,10 @@ async fn a_creators_list_refuses_bad_queries(pool: PgPool) {
     for (query, code) in [
         (format!("cursor={feed_cursor}"), "invalid_cursor"),
         ("cursor=00".to_owned(), "invalid_cursor"),
-        (format!("cursor={}", account_cursor.to_uppercase()), "invalid_cursor"),
+        (
+            format!("cursor={}", account_cursor.to_uppercase()),
+            "invalid_cursor",
+        ),
         ("limit=0".to_owned(), "invalid_limit"),
         ("limit=51".to_owned(), "invalid_limit"),
         ("limit=x".to_owned(), "invalid_limit"),
@@ -268,7 +281,10 @@ async fn since_ends_the_new_posts_and_leads_on_to_the_old(pool: PgPool) {
         old.push(publish_at(&site, &quill, &format!("Old {i}."), START + i).await);
     }
     let seen = site.feed(reader, "").await;
-    assert_eq!(seen.post_ids(), [old[2].clone(), old[1].clone(), old[0].clone()]);
+    assert_eq!(
+        seen.post_ids(),
+        [old[2].clone(), old[1].clone(), old[0].clone()]
+    );
     let mark = seen.text("mark").unwrap_or_else(|| panic!("no mark"));
 
     // Nothing new yet: caught up at once, and the cursor leads to the
@@ -305,7 +321,9 @@ async fn since_ends_the_new_posts_and_leads_on_to_the_old(pool: PgPool) {
     assert_eq!(page.body["caught_up"], true);
 
     // A mark at or above the cursor is behind the walk, and is ignored.
-    let low = site.feed(reader, &format!("cursor={on}&since={new_mark}")).await;
+    let low = site
+        .feed(reader, &format!("cursor={on}&since={new_mark}"))
+        .await;
     assert_eq!(
         low.post_ids(),
         [old[2].clone(), old[1].clone(), old[0].clone()]

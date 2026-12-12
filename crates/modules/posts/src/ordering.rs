@@ -165,7 +165,12 @@ mod tests {
 
     #[test]
     fn newest_first_then_larger_post_id() {
-        let posts = vec![post(1, 1, 10), post(2, 2, 30), post(3, 1, 20), post(4, 2, 20)];
+        let posts = vec![
+            post(1, 1, 10),
+            post(2, 2, 30),
+            post(3, 1, 20),
+            post(4, 2, 20),
+        ];
         let ordered = Rule::NewestFirst.order(OrderingInput {
             posts: posts.clone(),
             follows: None,
@@ -174,7 +179,11 @@ mod tests {
         let times: Vec<u64> = ordered.iter().map(|p| p.published_at.as_secs()).collect();
         assert_eq!(times, [30, 20, 20, 10]);
         let (a, b) = (posts[2], posts[3]);
-        let larger = if a.post_id.to_bytes() > b.post_id.to_bytes() { a } else { b };
+        let larger = if a.post_id.to_bytes() > b.post_id.to_bytes() {
+            a
+        } else {
+            b
+        };
         assert_eq!(ordered[1], larger);
     }
 
@@ -204,6 +213,9 @@ mod tests {
             serde_json::to_value(Rule::NewestFirst).ok(),
             Some(serde_json::json!(Rule::NewestFirst.as_str()))
         );
-        assert_eq!(Rule::NewestFirst.sql_order(), "published_at DESC, post_id DESC");
+        assert_eq!(
+            Rule::NewestFirst.sql_order(),
+            "published_at DESC, post_id DESC"
+        );
     }
 }

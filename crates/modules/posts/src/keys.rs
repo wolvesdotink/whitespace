@@ -96,7 +96,12 @@ mod tests {
         assert_eq!(a.verifying_key().algorithm(), SignatureAlgorithm::MlDsa65);
         let debug = format!("{a:?}");
         assert!(!debug.contains(&seed), "{debug}");
-        for bad in ["0F".repeat(32), "0f".repeat(31), "0f".repeat(33), String::new()] {
+        for bad in [
+            "0F".repeat(32),
+            "0f".repeat(31),
+            "0f".repeat(33),
+            String::new(),
+        ] {
             assert!(HubMediaKey::from_seed_hex(&bad).is_none(), "{bad}");
         }
     }

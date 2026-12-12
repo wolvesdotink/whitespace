@@ -159,7 +159,12 @@ async fn a_revocation_that_waits_for_a_publication_dates_r_at_its_receipt_time(p
     site.read(&id)
         .await
         .assert_refused(StatusCode::NOT_FOUND, "post_not_found");
-    assert!(site.account_page(quill.account, "").await.post_ids().is_empty());
+    assert!(
+        site.account_page(quill.account, "")
+            .await
+            .post_ids()
+            .is_empty()
+    );
     // A retry is now refused: R is at the recorded receipt time.
     site.publish(&quill, &envelope)
         .await

@@ -301,8 +301,18 @@ fn documents_the_posts_routes() {
             true,
             &["204", "400", "401", "404", "413"][..],
         ),
-        ("/posts/by-account/{account}", "get", false, &["200", "400"][..]),
-        ("/posts/feed", "get", true, &["200", "400", "401", "413"][..]),
+        (
+            "/posts/by-account/{account}",
+            "get",
+            false,
+            &["200", "400"][..],
+        ),
+        (
+            "/posts/feed",
+            "get",
+            true,
+            &["200", "400", "401", "413"][..],
+        ),
         ("/posts/media-keys", "get", false, &["200", "400"][..]),
     ];
     let posts: usize = paths
@@ -316,11 +326,7 @@ fn documents_the_posts_routes() {
     for (path, method, signed, statuses) in expected {
         let operation = &paths[path][method];
         assert!(operation.is_object(), "{method} {path} is not documented");
-        assert_eq!(
-            operation["security"].is_array(),
-            signed,
-            "{method} {path}"
-        );
+        assert_eq!(operation["security"].is_array(), signed, "{method} {path}");
         assert_eq!(
             operation["tags"],
             serde_json::json!(["posts"]),

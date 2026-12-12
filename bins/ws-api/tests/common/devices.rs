@@ -131,7 +131,10 @@ impl Setup {
         let certificate = DeviceCertificate::new(device.account, key.verifying_key(), now())
             .and_then(|c| c.sign(&device.root))
             .unwrap_or_else(|err| panic!("{err}"));
-        let path = format!("/identity/accounts/{}/certificates", hex(device.account.as_bytes()));
+        let path = format!(
+            "/identity/accounts/{}/certificates",
+            hex(device.account.as_bytes())
+        );
         let body =
             json!({"certificate": URL_SAFE_NO_PAD.encode(certificate.as_bytes())}).to_string();
         let second = Device {
@@ -150,9 +153,11 @@ impl Setup {
             DeviceRevocation::new(device.account, KeyId::of(device.key.verifying_key()), now())
                 .sign(&device.root)
                 .unwrap_or_else(|err| panic!("{err}"));
-        let path = format!("/identity/accounts/{}/revocations", hex(device.account.as_bytes()));
-        let body =
-            json!({"revocation": URL_SAFE_NO_PAD.encode(revocation.as_bytes())}).to_string();
+        let path = format!(
+            "/identity/accounts/{}/revocations",
+            hex(device.account.as_bytes())
+        );
+        let body = json!({"revocation": URL_SAFE_NO_PAD.encode(revocation.as_bytes())}).to_string();
         let reply = self.send(request("POST", &path, body, None)).await;
         assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
         reply.json()["recorded_at"].as_u64().unwrap_or_default()

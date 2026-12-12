@@ -439,10 +439,10 @@ impl Site {
             "INSERT INTO test_directory.clock (value)
              SELECT $1 WHERE NOT EXISTS (SELECT 1 FROM test_directory.clock)",
         )
-            .bind(i64::try_from(START).unwrap_or(0))
-            .execute(&pool)
-            .await
-            .unwrap_or_else(|err| panic!("{err}"));
+        .bind(i64::try_from(START).unwrap_or(0))
+        .execute(&pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
         let mut state = AppState::new(pool.clone())
             .with_request_verifier(TestVerifier)
             .with_key_directory(TestDirectory)
@@ -677,8 +677,8 @@ impl Site {
             .iter()
             .map(|key| {
                 let bytes = unb64(key["key"].as_str().unwrap_or_default());
-                let verifying = VerifyingKey::from_bytes(&bytes)
-                    .unwrap_or_else(|err| panic!("{err}"));
+                let verifying =
+                    VerifyingKey::from_bytes(&bytes).unwrap_or_else(|err| panic!("{err}"));
                 assert_eq!(
                     key["key_id"].as_str(),
                     Some(hex(KeyId::of(&verifying).as_bytes()).as_str())
