@@ -19,14 +19,17 @@ const CUT_OFF: u64 = T0 + 600;
 /// cut-off for grants and leases.
 async fn rotated(f: &mut Hooked) -> TestProvider {
     let current = SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap();
-    let keys = HubKeys::new(current.verifying_key().clone()).with_retired(
-        f.hub.verifying_key().clone(),
-        Cutoffs {
-            grants: t(CUT_OFF),
-            leases: t(CUT_OFF),
-            delist_pages: t(CUT_OFF),
-        },
-    );
+    let keys = HubKeys::new(current.verifying_key().clone())
+        .with_retired(
+            f.hub.verifying_key().clone(),
+            t(T0),
+            Cutoffs {
+                grants: t(CUT_OFF),
+                leases: t(CUT_OFF),
+                delist_pages: t(CUT_OFF),
+            },
+        )
+        .unwrap();
     f.with_keys(keys).await
 }
 
@@ -115,14 +118,19 @@ async fn rotating(
 /// retired until `until` for grants and leases.
 fn rotated_keys(f: &Hooked, until: u64) -> HubKeys {
     let current = SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap();
-    HubKeys::new(current.verifying_key().clone()).with_retired(
-        f.hub.verifying_key().clone(),
-        Cutoffs {
-            grants: t(until),
-            leases: t(until),
-            delist_pages: t(until),
-        },
-    )
+    HubKeys::new(current.verifying_key().clone())
+        .with_retired(
+            f.hub.verifying_key().clone(),
+            // Retired 900 seconds before, so no bound of section 12 lies
+            // before `until`.
+            t(until - 900),
+            Cutoffs {
+                grants: t(until),
+                leases: t(until),
+                delist_pages: t(until),
+            },
+        )
+        .unwrap()
 }
 
 #[sqlx::test(migrations = false)]

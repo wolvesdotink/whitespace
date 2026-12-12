@@ -4,7 +4,8 @@
 //! This crate is the reference implementation of
 //! `docs/protocol/storage.md`, in the [`identity`] module of
 //! `docs/protocol/identity.md`, in the [`post`] module of
-//! `docs/protocol/posts.md`, and in the [`http`] module of the wire
+//! `docs/protocol/posts.md`, in the [`directory`] module of
+//! `docs/protocol/directory.md`, and in the [`http`] module of the wire
 //! types of `docs/protocol/storage-http.md`. It has no I/O, no networking and no async
 //! code, so the hub, the storage node and the app bindings can all use it.
 //! Where this crate and a specification disagree, the committed test
@@ -35,6 +36,13 @@
 //! The [`post`] module adds the signed post: an ordered list of typed
 //! blocks that names its media manifest, and the hub's signed
 //! publication record that a viewer needs before it shows a post.
+//!
+//! The [`directory`] module adds the signed answers of the key directory:
+//! hub key certificates from the hub root key, key standing answers for
+//! device keys, root key statements that verifiers pin, and provider
+//! entries. Its [`DirectoryState`](directory::DirectoryState) keeps what a
+//! verifier must remember across restarts and is the entry point through
+//! which a viewer verifies a post.
 //!
 //! The [`http`] module holds the bodies and headers that the HTTP binding
 //! of the storage protocol, `docs/protocol/storage-http.md`, adds around
@@ -88,8 +96,9 @@
 //! # What callers must still do
 //!
 //! - Find the right key. The key directory says which keys belong to which
-//!   account, and which keys the hub uses. This crate checks only that the
-//!   envelope was signed by the key the caller passes.
+//!   account, and which keys the hub uses. The [`directory`] module
+//!   verifies its answers. The other modules check only that an envelope
+//!   was signed by the key the caller passes.
 //! - Keep state. Grant and request replay protection, revocations, the
 //!   delist list and the retain until of each stored object need storage.
 //! - Pass a current time that never goes back. Every `now` argument is
@@ -107,10 +116,12 @@
 
 mod acknowledgement;
 mod base64;
+mod base_url;
 mod clock;
 mod codec;
 mod delist;
 mod derivation;
+pub mod directory;
 mod download;
 mod envelope;
 mod error;
@@ -125,6 +136,7 @@ mod object;
 pub mod post;
 
 pub use acknowledgement::{ACKNOWLEDGEMENT_VERSION, LeaseAcknowledgement, ObjectState};
+pub use base_url::check_base_url;
 pub use clock::TimeFloor;
 pub use delist::{DELIST_PAGE_VERSION, DelistPage, SignedDelistPage, VerifiedDelistPage};
 pub use derivation::{DERIVATION_VERSION, Derivation, SignedDerivation, VerifiedDerivation};

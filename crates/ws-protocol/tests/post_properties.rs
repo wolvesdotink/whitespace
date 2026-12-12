@@ -130,7 +130,7 @@ fn post() -> impl Strategy<Value = Post> {
 /// revoked, with receipts at `now` that name no manifest and no manifest
 /// given. Only a post without media can verify this way.
 fn check(bytes: &[u8], account: &AccountId, now: UnixTime) -> Result<VerifiedPost, Error> {
-    let directory = DirectoryAnswers::new().with_device_key(
+    let directory = DirectoryAnswers::from_hub_records().with_device_key(
         creator().verifying_key(),
         *account,
         KeyStatus::Active,
@@ -250,8 +250,8 @@ fn publication() -> impl Strategy<Value = Publication> {
 }
 
 fn open_record(bytes: &[u8]) -> Result<Publication, Error> {
-    let directory =
-        DirectoryAnswers::new().with_hub_media_key(hub_media().verifying_key(), KeyStatus::Active);
+    let directory = DirectoryAnswers::from_hub_records()
+        .with_hub_media_key(hub_media().verifying_key(), KeyStatus::Active);
     SignedPublication::from_bytes(bytes)?
         .verify(&directory, UnixTime::from_secs(u64::MAX))
         .map(|v| v.contents().clone())
@@ -305,7 +305,7 @@ proptest! {
     ) {
         let key = creator();
         let status = revoked.map_or(KeyStatus::Active, |r| KeyStatus::RevokedAt(UnixTime::from_secs(r)));
-        let directory = DirectoryAnswers::new().with_device_key(key.verifying_key(), account(), status);
+        let directory = DirectoryAnswers::from_hub_records().with_device_key(key.verifying_key(), account(), status);
         let standing = directory.device_key(&ws_protocol::KeyId::of(key.verifying_key())).unwrap();
         let counts = standing.check_received(UnixTime::from_secs(received)).is_ok();
         prop_assert_eq!(counts, revoked.is_none_or(|r| received < r));

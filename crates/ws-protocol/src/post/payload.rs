@@ -238,12 +238,16 @@ impl PublishedPost {
     ///
     /// # What the caller must have checked
     ///
-    /// Every answer in `directory` is signature-authenticated key standing
-    /// within the directory's freshness bound for that key, also when the
-    /// hub supplied the answer directly. A key without such an answer is
+    /// `directory` comes from the trusted path
+    /// [`DirectoryAnswers::from_hub_records`], and every answer in it holds
+    /// at `now`. A viewer does not call this method directly: it calls
+    /// [`DirectoryState::verify_published_post`](crate::directory::DirectoryState::verify_published_post),
+    /// which resolves the answers from signed directory answers at the
+    /// same `now` and then calls this method. A key without an answer is
     /// left out of `directory`, and the post is then refused at the step
-    /// that looks the key up. `now` comes from the caller's
-    /// [`TimeFloor`](crate::TimeFloor).
+    /// that looks the key up. For a viewer, `now` is one reading of its
+    /// directory time floor, a [`TimeFloor`](crate::TimeFloor) it never
+    /// lowers, the same reading the answers were resolved at.
     ///
     /// # Errors
     ///
@@ -680,16 +684,17 @@ impl Signed<Post> {
     /// received, or `None` for a post without media. It is compared with
     /// the post's manifest id before it is parsed, and both happen at
     /// step 11, so that the first error is the one the specification
-    /// gives. `now` comes from the caller's
-    /// [`TimeFloor`](crate::TimeFloor).
+    /// gives. For a viewer, `now` is one reading of its directory time
+    /// floor, a [`TimeFloor`](crate::TimeFloor) it never lowers, the same
+    /// reading the answers were resolved at.
     ///
     /// # What the caller must have checked
     ///
-    /// Every answer in `directory` is signature-authenticated key standing
-    /// within the directory's freshness bound for that key, also when the
-    /// hub supplied the answer directly; on the hub, the standing the hub
-    /// recorded. A key without such an answer is left out of `directory`,
-    /// and the post is then refused at the step that looks it up.
+    /// `directory` comes from the trusted path
+    /// [`DirectoryAnswers::from_hub_records`]: on the hub, the standing the
+    /// hub recorded, holding at `now`. A key without an answer is left out
+    /// of `directory`, and the post is then refused at the step that looks
+    /// it up.
     ///
     /// # Errors
     ///

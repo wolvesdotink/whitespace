@@ -4,7 +4,7 @@ Status: draft, 2026-12-12. The reference implementation is `crates/ws-protocol`.
 
 This document defines the data formats of the Whitespace storage protocol and the rules for checking them. It is written so that anyone can build a storage provider, a viewer or a hub from this text alone, under any licence, without our code.
 
-It covers what is signed, how it is encoded and how it is verified. It does not cover the HTTP API that moves these bytes between the app, the hub and storage providers: endpoints, methods, status codes and authentication of requests. That API is the HTTP binding, `docs/protocol/storage-http.md`. The key directory also gets its own document, see "Keys and the directory". Which keys act for which account, through device certificates and revocations, is defined in the identity protocol, `docs/protocol/identity.md`.
+It covers what is signed, how it is encoded and how it is verified. It does not cover the HTTP API that moves these bytes between the app, the hub and storage providers: endpoints, methods, status codes and authentication of requests. That API is the HTTP binding, `docs/protocol/storage-http.md`. The key directory is defined in its own document, `docs/protocol/directory.md`, see "Keys and the directory". Which keys act for which account, through device certificates and revocations, is defined in the identity protocol, `docs/protocol/identity.md`.
 
 ## Contents
 
@@ -94,7 +94,7 @@ The hub is trusted for:
 - making derived objects that faithfully show the original;
 - availability of posts, manifests and derivations;
 - delisting;
-- running the key directory, within the limits that the directory document will set.
+- running the key directory, within the limits of the directory protocol, `docs/protocol/directory.md`.
 
 The hub is not trusted to alter a creator's originals, the creator's list of objects or a story's expiry time: it cannot do that without the creator's device key.
 
@@ -150,7 +150,7 @@ It can:
 - sign leases that keep any object on such a provider for as long as it likes, also a story's objects after the story expired. Providers cannot check a lease against the creator's manifest.
 - withhold leases, so that providers delete objects early.
 - see everything about posts and uploads that passes through it.
-- impersonate a creator if it can add a device key to that creator's account in the directory. Section 12 lists what the directory must do to prevent this. Until the directory exists, this protection is not in place.
+- impersonate a creator if it can add a device key to that creator's account in the directory. Section 12 lists what the directory must do to prevent this. The directory protocol meets it by pinning, for verifiers that pinned the creator's root key, and not on first contact or against a split view (directory section 4).
 
 ### A network attacker
 
@@ -335,7 +335,7 @@ Each structure type has its own type code and its own ML-DSA context string. The
 | 4         | lease           | hub grant key    | ML-DSA-65     | `whitespace/storage/v1/lease`            |
 | 5         | delist page     | hub grant key    | ML-DSA-65     | `whitespace/storage/v1/delist-page`      |
 
-The identity protocol uses the same envelope for its own structures. It assigns codes 16 to 18, reserves codes up to 31, and lists them with their parameter sets and contexts in its section 7.3. The posts protocol, `docs/protocol/posts.md`, assigns codes 32 and 33, reserves codes up to 47, and lists them in its section 6.2. Codes 0, 6 to 15 and 48 to 255 are not assigned. No other protocol may use a context string that starts with `whitespace/storage/`.
+The identity protocol uses the same envelope for its own structures. It assigns codes 16 to 18, reserves codes up to 31, and lists them with their parameter sets and contexts in its section 7.3. The posts protocol, `docs/protocol/posts.md`, assigns codes 32 and 33, reserves codes up to 47, and lists them in its section 6.2. The directory protocol, `docs/protocol/directory.md`, assigns codes 48 to 51, reserves codes up to 63, and lists them in its section 5.2. Codes 0, 6 to 15 and 64 to 255 are not assigned. No other protocol may use a context string that starts with `whitespace/storage/`.
 
 ### 6.6 Shared payload elements
 
@@ -460,7 +460,7 @@ Checks after parsing:
 1. Created at more than 300 seconds after the verifier's current time: `not_yet_valid`.
 2. Expires at not the largest `u64`, and the verifier's current time at or after expires at plus 300 seconds: `expired`.
 
-The two checks cannot both fail, because expires at is after created at. A verifier that keeps a verified manifest MUST run check 2 again before each use of it, see section 11. The current time of a viewer is the time from its time floor, which never goes back (section 13).
+The two checks cannot both fail, because expires at is after created at. A verifier that keeps a verified manifest MUST run check 2 again before each use of it, see section 11. The current time of a viewer is the time from its storage time floor, which never goes back (section 13). When it checks the manifest of a post as part of verifying the post, it uses the one reading of its directory time floor that posts section 11 requires instead.
 
 A retained copy. The creator's private archive and a collaboration record keep an expired story (section 17.3). Only for these, a verifier performs every check of this section except check 2. The result is a retained manifest, not a verified one: no derivation verifies against it (section 9.2), and a viewer MUST NOT display it anywhere but in that archive or record.
 
@@ -572,6 +572,8 @@ Checks after parsing. The verifier has a manifest it has already verified:
 Check 4 runs against the current time, also when the verifier verified the manifest earlier. So a derivation never outlives its manifest. A derivation has no expiry time of its own, and the hub MUST NOT sign a derivation for a manifest whose expiry time has passed by its own clock. A retained manifest (section 8) is not a verified manifest, so no derivation verifies against it.
 
 The hub MUST NOT serve a derivation before it has done steps 1 to 4 of the publish gate of section 8 for every object entry the derivation lists: fetched, verified and scanned the object, and received from each provider listed as a location an acknowledgement that reports the object present, for a lease that lists it and keeps it at least until the manifest's expiry time, or without end. If an object is reported absent, the hub stores it at that provider again under a new grant, or signs a new derivation without that location, and runs the steps again.
+
+A derivation verifies only while the hub media key that signed it is usable: while that key's certificate validity holds and the verifier has learned no revocation of it (section 12, directory section 6.4). The hub keeps the derivations of a retired media key verifiable by renewing the key's certificate or by signing them again with a current key.
 
 Rejected alternative: an expiry time in the derivation. It would repeat the manifest's time and could disagree with it, and the hub, not the creator, would set when derived media ends.
 
@@ -766,7 +768,7 @@ Checks after parsing. The verifier is a provider that knows its own provider id:
 
 So a provider accepts a lease while `issued_at - 300 <= now < issued_at + 3900` and, for a lease with an end, `now < retain_until + 300`.
 
-The delivery window limits how long a captured lease is of use. Providers stop accepting leases signed by a retired hub grant key when their provider clock reaches 3900 seconds after rotation, as specified in section 12. The delivery window also leaves room for a later statement that ends a lease early, which needs to know that no old lease can still arrive (section 20). The hub signs a new lease for one it could not deliver in time.
+The delivery window limits how long a captured lease is of use. Providers refuse leases signed by a retired hub grant key at or after T plus 3900 seconds by their provider clock, where T is the key's retirement time (section 12). The delivery window also leaves room for a later statement that ends a lease early, which needs to know that no old lease can still arrive (section 20). The hub signs a new lease for one it could not deliver in time.
 
 The reference is for tracing, not for the provider. A provider does not check it. With the manifests, anyone who holds the leases can see which manifest each one serves, and whether a story's lease outlives the story (section 17.5).
 
@@ -854,7 +856,7 @@ Rejected alternative: a separate request in which the hub asks a provider which 
 
 A viewer that wants to display an object:
 
-1. Gets the manifest envelope of a published post from the hub, looks up the signer key id in the directory, checks that the key is a device key of the manifest's account and was not revoked at or before the hub's signed receipt time of the manifest (section 12), and verifies the manifest by section 8 at its current time. The current time is the time from its time floor (section 13), here and in every later step.
+1. Gets the manifest envelope of a published post from the hub, looks up the signer key id in the directory, checks that the key is a device key of the manifest's account and was not revoked at or before the hub's signed receipt time of the manifest (section 12), and verifies the manifest by section 8 at its current time. The current time is the time from its time floor (section 13), here and in every later step. For the manifest of a post, the viewer verifies the manifest and the signer's standing with the one reading of its directory time floor that posts section 11 requires, not with the floor of section 13.
 2. For derived objects, gets the derivation envelopes from the hub and verifies each one by section 9 with the hub media key and the verified manifest, at its current time.
 3. Takes the object only from an entry of the manifest verified in step 1 or of a derivation verified in step 2. It MUST NOT display any other object, whatever a provider, a link or a playlist offers. For HLS, section 9.3 narrows this to one derivation per playback.
 4. Skips objects with an unknown role or media type.
@@ -865,18 +867,20 @@ For a post, the posts protocol narrows step 3: a viewer shows only originals tha
 
 A viewer MUST NOT display an object that the hub has marked as delisted, see section 16. Section 7.2 of the HTTP binding says how the hub marks it.
 
-A viewer that keeps a verified manifest, its derivations or cached objects MUST run check 2 of section 8 again before each display. Once the manifest has expired, the viewer MUST stop displaying its objects and the objects of its derivations, and MUST delete its cached copies of them, except copies that another manifest it holds and that has not expired lists. Because the current time comes from the time floor, a manifest that has expired once stays expired: the viewer refuses it and its derivations at every later check, also when the hub or a network attacker sends them again after the viewer's system clock went back.
+A viewer that keeps a verified manifest, its derivations or cached objects MUST run check 2 of section 8 again before each display. Once the manifest has expired, the viewer MUST stop displaying its objects and the objects of its derivations, and MUST delete its cached copies of them, except copies that another manifest it holds and that has not expired lists. While the floor used for a check remains nondecreasing, a manifest that has expired at that check stays expired at every later check using that floor, including after a system clock rollback: the viewer refuses it and its derivations, also when the hub or a network attacker sends them again. A storage floor that the app lowers under section 13 gives no such guarantee from the lowered value on. A check that uses the other floor of section 13 can find the manifest unexpired until that floor reaches the deadline.
 
 ## 12. Keys and the directory
 
-Verifiers need to know which keys belong to whom. That is the job of a key directory, which has its own document, `docs/protocol/directory.md`, not yet written. This section states the minimum the storage protocol needs from it. The signed statements the directory passes on, device certificates and revocations, are defined in the identity protocol, `docs/protocol/identity.md`, and so is how the hub assigns account ids (its section 5). A directory that does not meet these requirements breaks the claims in section 4.
+Verifiers need to know which keys belong to whom. That is the job of the key directory, which has its own document, `docs/protocol/directory.md`. This section states the minimum the storage protocol needs from it, and the directory protocol says how it meets each point. The signed statements the directory passes on, device certificates and revocations, are defined in the identity protocol, `docs/protocol/identity.md`, and so is how the hub assigns account ids (its section 5). A directory that does not meet these requirements breaks the claims in section 4.
 
 The directory MUST answer these questions:
 
 1. Given a key id, which verifying key has it, and what is the key for: a device key of an account (and which account), the hub grant key, the hub media key, or a provider identity key (and which provider id).
 2. Since when the key is valid, and whether and since when it is revoked.
 3. Given a provider id, the provider's identity key and current addresses, which are the base URLs of section 3.1 of the HTTP binding.
-4. The current hub grant key and hub media key.
+4. The currently usable hub grant and media verification keys.
+
+The directory MUST provide the currently usable hub grant and media verification keys. During rotation, version 1 may expose more than one active key per role and does not identify which one the hub uses for new signatures.
 
 The directory MUST meet these requirements:
 
@@ -890,7 +894,7 @@ Rotation and revocation, as this protocol needs them:
 
 - A creator can add a device key at any time, and manifests signed by it verify once the directory lists it.
 - A manifest signed by a device key that was revoked at time R stays valid only if the hub recorded receiving the manifest before R. R is the time the hub recorded receiving the revocation, see section 9.4 of the identity protocol. The created at field cannot decide this, because the holder of a stolen key can set it to any time. A verifier MUST therefore take the hub's receipt time of a manifest from a statement signed by the hub or the directory, never from an unsigned answer. For the manifest of a post, the publication record of the posts protocol carries this time, signed by the hub media key (its section 12.4).
-- After a rotation of the hub grant key, providers MUST accept grants signed by the old key until the old key's last grant has expired, leases signed by it until 3900 seconds after the rotation, and delist pages signed by it until 900 seconds after the rotation, and no longer. Leases a provider accepted and delistings it recorded before stay in force. A provider cannot see when the old key's last grant expires. It takes the three cut-offs, for grants, leases and delist pages, from the directory entry of the old key, or from its operator's configuration until the directory exists. Each cut-off is a provider clock value. The provider checks the key and its cut-off when it verifies the envelope, and again in the atomic step that accepts, under that step's locks: for a grant in step 4 before the first byte, under the grant id lock (section 10.3), and for a lease in step 2 of accepting a lease, under the content id locks (section 10.4). The second check uses the clock reading that step acts on and what the provider knows of the key at that moment, so a rotation that the provider learns of while a grant or lease waits for its locks counts. A grant or lease that passed the first verification before the cut-off and reaches that step at or after it is refused with `wrong_signer`, as the first verification would refuse it at that reading. A delist page is checked against its cut-off only when the provider verifies it, and section 16.3 says why once is enough. The steps after the bytes of an upload verify do not check the grant cut-off again: the provider accepted the grant at step 4, and the completion deadline bounds the rest of the upload. After a rotation of the hub media key, derivations and publication records signed by the old key stay valid unless the key is revoked.
+- After a rotation of the hub grant key, providers MUST apply each grant's own validity window and MUST refuse grants and leases signed by the old key at or after T plus 3900 seconds and delist pages signed by it at or after T plus 900 seconds, where T is the retirement time. The hub signs nothing with the old key after T, so a grant it signed has an issued at no later than T and, by section 10.2, a validity that ends no later than T plus 3900 seconds; a lease's delivery window ends at its issued at plus 3900 seconds (section 10.4), and a delist page's age bound at its issued at plus 900 seconds (section 16.3). So the cut-offs refuse nothing the old key signed before T that was still valid by its own rule. Leases a provider accepted and delistings it recorded before stay in force. The provider takes T from the hub key certificates of the old key, by section 6.4 of the directory protocol. Each cut-off is a provider clock value, and a reading equal to a cut-off is refused. The provider checks the key and its cut-off when it verifies the envelope, and again in the atomic step that accepts, under that step's locks: for a grant in step 4 before the first byte, under the grant id lock (section 10.3), and for a lease in step 2 of accepting a lease, under the content id locks (section 10.4). The second check uses the clock reading that step acts on and what the provider knows of the key at that moment, so a rotation that the provider learns of while a grant or lease waits for its locks counts. A grant or lease that passed the first verification before the cut-off and reaches that step at or after it is refused with `wrong_signer`, as the first verification would refuse it at that reading. A delist page is checked against its cut-off only when the provider verifies it, and section 16.3 says why once is enough. The steps after the bytes of an upload verify do not check the grant cut-off again: the provider accepted the grant at step 4, and the completion deadline bounds the rest of the upload. After a rotation of the hub media key, derivations and publication records signed by the old key remain verifiable while its certificate validity holds and the verifier has learned no revocation of that key. Before the last certificate of a retired media key expires, the hub MUST renew its certificate or replace every derivation and publication record it still serves under that key with an equivalent record signed by a currently certified media key. Section 6.4 of the directory protocol says how a certificate of a retired key is renewed.
 
 ## 13. Time
 
@@ -907,11 +911,11 @@ Every time check allows a clock skew of 300 seconds:
 
 Implementations MUST compute these bounds without overflow: a sum that would exceed the largest `u64` stays at the largest value.
 
-The time floor. A viewer MUST keep a time floor: the largest current time it has used for a check of sections 8, 9.2 or 11, stored durably on the device. Its current time for every such check is the larger of its system time and the floor. It stores that value as the new floor before it acts on the result of the check. So the viewer's current time never goes back, and expiry, once observed, cannot be undone: a manifest that was expired at one check is expired at every later one, and so are its derivations. Providers follow the same rule with the provider clock, and section 10.3 says which steps act on a reading. The reference implementation has a type for it, `TimeFloor`.
+The time floor. A viewer MUST durably keep a storage time floor equal to the largest current time used for checks under sections 8, 9.2 and 11 outside post verification, subject to the clock correction below. For those checks it uses the larger of system time and that floor. A check performed as part of posts section 11 uses the directory time floor specified there. Before acting on a check's result, persist the reading in the floor used for that check. Within checks using one floor, expiry remains in force while that floor is nondecreasing. When the floors differ, the two checks can reach an expiry deadline at different times. An app that uses one floor for both kinds of check removes that difference. Providers follow the same rule with the provider clock, and section 10.3 says which steps act on a reading. The reference implementation has a type for it, `TimeFloor`.
 
 Why a floor and not a list of expired manifest ids. Expiry depends only on the manifest and the current time, so a current time that never goes back is enough. A list would have to hold the id of every story the viewer ever saw expire, forever, and would still not cover a story the viewer verified but never checked again before its clock went back. The floor is one number.
 
-What the floor costs. A viewer whose clock jumped ahead keeps the later time after the clock is fixed, and hides stories early until real time catches up with the floor. The app SHOULD warn the user when its clock differs much from the time in the hub's responses. The app MAY lower the floor to the system time when the user confirms that the system clock is now right. That gives up nothing for manifests that really expired, because their expiry is in the past of the corrected clock too.
+What the floor costs. A viewer whose clock jumped ahead keeps the later time after the clock is fixed, and hides stories early until real time catches up with the floor. The app SHOULD warn the user when its clock differs much from the time in the hub's responses. The app MAY lower the floor to the system time when the user confirms that the system clock is now right. That gives up nothing for manifests that really expired, because their expiry is in the past of the corrected clock too. This holds for the floor of this section only. The floor a verifier uses for the key directory never goes down (directory section 1), because a lower floor would let a directory answer or hub key certificate that the verifier already found expired count again. An app that keeps one floor for both does not lower it. Post verification takes its time from the directory floor alone (posts section 11), so lowering the floor of this section never changes it.
 
 What the floor does not do. It does not correct a clock that is behind. A viewer whose clock is behind shows a story longer until it has observed the expiry once (section 4, "Clocks"). A viewer that loses its stored floor, for example after a reinstall, starts again from its system time.
 
@@ -1080,7 +1084,7 @@ Rejected alternatives: no age bound, which lets a replayed empty page keep a pro
 
 A provider that has verified no fresh page for 1800 seconds by its provider clock SHOULD alert its operator, and keeps asking. Why 1800 seconds: six poll intervals ride out a restart of the hub or a short outage without false alarms, and it leaves the operator half of the hour within which the plan expects content to come down after an order.
 
-Retired keys. A provider accepts pages signed by a retired hub grant key until its provider clock reaches 900 seconds after the rotation (section 12): the longest that a page signed just before the rotation stays fresh, the age bound plus the skew. A page signed by the retired key and verified at or after the cut-off fails with `wrong_signer`. It is the rule of leases, whose cut-off is their delivery window plus the skew. The provider checks the cut-off when it verifies the page and not again for each content id. It records the delistings of a page right after it verified it, and a delisting that reaches its atomic step just after the cut-off is one that the old key could have signed seconds before it.
+Retired keys. A provider refuses pages signed by a retired hub grant key at or after T plus 900 seconds by its provider clock, where T is the key's retirement time (section 12): the longest that a page signed just before T stays fresh, the age bound plus the skew. A page signed by the retired key and verified at or after the cut-off fails with `wrong_signer`. It is the rule of leases, whose cut-off is their delivery window plus the skew. The provider checks the cut-off when it verifies the page and not again for each content id. It records the delistings of a page right after it verified it, and a delisting that reaches its atomic step just after the cut-off is one that the old key could have signed seconds before it.
 
 ## 17. Expiry
 
@@ -1109,7 +1113,7 @@ The app says this plainly the first time someone posts a story. Expiry means: ap
 
 | Party    | Checks | By which clock |
 |----------|--------|----------------|
-| viewer   | the manifest's expiry, with every verification and again before each display; each derivation against a manifest that has not expired (sections 8, 9.2, 11) | its own, with the skew, through its time floor (section 13) |
+| viewer   | the manifest's expiry, with every verification and again before each display; each derivation against a manifest that has not expired (sections 8, 9.2, 11) | its own, with the skew, through its storage time floor (section 13), or inside post verification through its directory time floor (posts section 11) |
 | hub      | refuses to publish an expired story, and one whose created at is 300 seconds or more in the past; stops listing it and serving its manifest and derivations at its expiry time; deletes the preview and renditions it held for it; signs no derivation for it after that time; sends no lease past that time, except those of section 17.3 | its own, without the skew |
 | provider | never sees manifests; accepts leases and answers whether it holds each object (sections 10.4, 10.5); for an object with a finite retain until, stops serving it when the provider clock reaches its retain until plus 300 seconds, and deletes the bytes within one hour of that point | its provider clock, with the skew |
 
@@ -1244,7 +1248,7 @@ Regenerating is only for deliberate changes to the format. A change that alters 
 These are undecided. None of them blocks version 1 of the formats.
 
 1. The HTTP API between app, hub and providers. Answered by the HTTP binding, `docs/protocol/storage-http.md`. Its own open questions are in its section 14.
-2. The key directory, section 12. Follow-up document: `docs/protocol/directory.md`. In particular: key transparency or pinning for root keys, and how the receipt time of a manifest that no post names, such as a story's, is published. For the manifest of a post, the publication record of the posts protocol carries it (its section 12.4). Section 18 of the identity protocol lists the constraints it puts on the directory.
+2. The key directory, section 12. Answered by the directory protocol, `docs/protocol/directory.md`, which pins root keys and leaves key transparency to a later version. The receipt time of a manifest that no post names, such as a story's, stays open until the stories document: until then a verifier refuses such a manifest if its signer is revoked (directory section 12). For the manifest of a post, the publication record of the posts protocol carries it (its section 12.4). The directory's own open questions are in its section 18.
 3. A signed delisting notice from the hub, so that `ws-node` can act on delisting without trusting the transport. Answered: the delist page of section 16, structure type 5, signed by the hub grant key. What stays open is relisting, question 2 of the HTTP binding's section 14.
 4. Deleting a post, removing a highlight, and turning the archive off. A manifest without an expiry time has no revocation, and a lease cannot be ended early. Ending a lease needs a hub-signed release that names the lease, which a provider acts on only if no other lease keeps the object. That changes the provider's state from one time per content id to one record per lease. The delivery window of section 10.4 already bounds how long a provider must remember a released lease to refuse a replay of it.
 5. Access control for retained stories. The archive and collaboration records do not meet the plan's access rules against former viewers, section 17.3. Encrypted retained copies, signed download authorisation or a phone-only archive close the gap.

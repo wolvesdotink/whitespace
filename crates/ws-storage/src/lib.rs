@@ -156,7 +156,7 @@ pub use backend::{FsBackend, FsClaim, FsFence};
 pub use clock::{ManualClock, OsClock, SystemClock};
 pub use error::{ProviderError, Refusal, StorageError};
 pub use ids::{GenerationId, UploadId};
-pub use keys::{Cutoffs, HubGrantKey, HubKeys, KeySource};
+pub use keys::{Cutoffs, DuplicateHubKey, HubGrantKey, HubKeys, KeySource};
 pub use policy::{AccountLimits, AccountUsage, ProviderOptions, UploadPolicy, WatchTimings};
 pub use provider::{
     ByteRange, CHUNK_LEN, DelistApplied, DelistStatus, Download, Provider, RangeRequest,

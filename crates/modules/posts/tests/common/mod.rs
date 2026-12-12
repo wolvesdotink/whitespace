@@ -329,8 +329,8 @@ pub fn signed_time(record: &[u8]) -> u64 {
 /// signature verified.
 pub fn signed_times(record: &[u8]) -> (u64, u64) {
     let key = HubMediaKey::from_seed(&MEDIA_SEED);
-    let directory =
-        DirectoryAnswers::new().with_hub_media_key(key.verifying_key(), KeyStatus::Active);
+    let directory = DirectoryAnswers::from_hub_records()
+        .with_hub_media_key(key.verifying_key(), KeyStatus::Active);
     let verified = SignedPublication::from_bytes(record)
         .and_then(|signed| signed.verify(&directory, UnixTime::NEVER))
         .unwrap_or_else(|err| panic!("the record does not verify: {err}"));
@@ -798,7 +798,7 @@ impl Site {
             ));
         }
         let mut directory =
-            DirectoryAnswers::new().with_hub_media_key(media_key, KeyStatus::Active);
+            DirectoryAnswers::from_hub_records().with_hub_media_key(media_key, KeyStatus::Active);
         for (key, account, status) in &device_keys {
             directory = directory.with_device_key(key, *account, *status);
         }

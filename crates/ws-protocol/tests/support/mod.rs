@@ -9,6 +9,26 @@ use ws_protocol::{
     ObjectEntry, ObjectRole, ProviderId, StructureType, UnixTime, UploadGrant, UploadGrantFields,
 };
 
+/// Writes a regenerated vector file: to a temporary file next to it, then
+/// renamed over it, so a test that reads the file in the same run never
+/// sees it half written.
+pub fn write_vector_file(path: &str, text: &str) {
+    let temporary = format!("{path}.tmp-{}", std::process::id());
+    std::fs::write(&temporary, text).unwrap();
+    std::fs::rename(&temporary, path).unwrap();
+}
+
+/// The vector file text a test checks. While the vectors are regenerated,
+/// another test of the same run may be replacing the file, so the test
+/// checks the text it generates itself, which is what the file will hold.
+pub fn vector_text(path: &str, generate: impl FnOnce() -> String) -> String {
+    if std::env::var_os("WS_PROTOCOL_WRITE_VECTORS").is_some() {
+        generate()
+    } else {
+        std::fs::read_to_string(path).unwrap_or_else(|e| panic!("cannot read {path}: {e}"))
+    }
+}
+
 /// A story's lifetime: 24 hours.
 pub const DAY: u64 = 86_400;
 
@@ -343,3 +363,7 @@ impl BlockSpec<'_> {
 // Posts protocol helpers.
 
 pub mod posts;
+
+// Directory protocol helpers.
+
+pub mod directory;

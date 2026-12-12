@@ -117,8 +117,16 @@ impl Manifest {
     /// manifest runs it again before each use.
     ///
     /// `now` comes from the viewer's [`TimeFloor`](crate::TimeFloor), never
-    /// straight from the system clock. Then a manifest that has expired
-    /// once stays expired, also after the system clock went back.
+    /// straight from the system clock. Outside post verification that is
+    /// the storage time floor; as part of verifying a post it is the one
+    /// reading of the directory time floor that posts section 11 requires.
+    /// Store the floor before acting on the result. Then, while that
+    /// floor remains nondecreasing, a manifest that has expired at one
+    /// check stays expired at every later check that reads the same
+    /// floor, also after the system clock went back. A storage floor that
+    /// the app lowers gives no such guarantee from the lowered value on. A
+    /// check that reads the other floor can find it unexpired until that
+    /// floor reaches the deadline (storage section 13).
     ///
     /// # Errors
     ///
@@ -266,7 +274,11 @@ impl Signed<Manifest> {
     /// `now` is the caller's current time from a [`TimeFloor`](crate::TimeFloor):
     /// the later of the system time and every time the caller used before.
     /// A viewer that passes the raw system time can verify an expired
-    /// story again after its clock went back.
+    /// story again after its clock went back. Outside post verification
+    /// that is the storage time floor; as part of verifying a post it is
+    /// the one reading of the directory time floor that posts section 11
+    /// requires. Expiry stays in force only among checks that read the
+    /// same floor, see [`Manifest::check_not_expired`].
     ///
     /// # Errors
     ///

@@ -88,24 +88,43 @@ struct Answer<'a> {
 /// answer refuses the post and never counts as a key that is not
 /// revoked.
 ///
-/// # What the caller must have checked
+/// # A trusted path, for the hub's own records
 ///
-/// Each answer the caller adds is signature-authenticated key standing
-/// within the directory's freshness bound for that key, also when the hub
-/// supplied the answer directly (section 11 of the specification). This
-/// type cannot check that: it holds no signature and no time of the
-/// answer. A caller that cannot obtain such an answer for a key refuses
-/// the post at the step that looks the key up, which it does by leaving
-/// the key out.
-#[derive(Debug, Clone, Default)]
+/// This type holds no signature and no time of an answer, so it cannot
+/// check that an answer is authenticated or fresh. Its only constructor,
+/// [`from_hub_records`](Self::from_hub_records), says so: it is for the
+/// hub, which builds the answers from the standing it recorded itself,
+/// and for tests. A viewer does not build this value. It verifies a post
+/// with [`DirectoryState::verify_published_post`](crate::directory::DirectoryState::verify_published_post),
+/// which verifies the signed directory answers and resolves the standing
+/// of each signer at the same time as the post (section 10.3 of
+/// `docs/protocol/directory.md`).
+///
+/// A caller of the trusted path adds only answers that hold at the `now`
+/// it passes to verification. A key it has no such answer for is left
+/// out, and the post is refused at the step that looks the key up.
+///
+/// There is no other way to build one:
+///
+/// ```compile_fail,E0599
+/// use ws_protocol::post::DirectoryAnswers;
+///
+/// let _ = DirectoryAnswers::default();
+/// ```
+#[derive(Debug, Clone)]
 pub struct DirectoryAnswers<'a> {
     keys: BTreeMap<KeyId, Answer<'a>>,
 }
 
 impl<'a> DirectoryAnswers<'a> {
-    /// No answers: every lookup fails with [`Error::WrongSigner`].
-    pub fn new() -> Self {
-        Self::default()
+    /// No answers yet: every lookup fails with [`Error::WrongSigner`]
+    /// until answers are added. The trusted path for answers the caller
+    /// vouches for, such as the hub's own records of key standing; see
+    /// the type's documentation.
+    pub fn from_hub_records() -> Self {
+        Self {
+            keys: BTreeMap::new(),
+        }
     }
 
     /// Adds the answer that `key` is a device key of `account`, with the

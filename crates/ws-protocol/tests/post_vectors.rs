@@ -200,21 +200,22 @@ fn add_answer(answers: &mut Vec<Answer<'static>>, answer: Answer<'static>) {
 fn with_directory<R>(answers: &[Answer<'_>], f: impl FnOnce(&DirectoryAnswers<'_>) -> R) -> R {
     let keys: Vec<_> = answers.iter().map(|a| support::key(a.key)).collect();
     let mut seen = std::collections::BTreeSet::new();
-    let directory = answers
-        .iter()
-        .zip(&keys)
-        .fold(DirectoryAnswers::new(), |d, (a, k)| {
-            assert!(seen.insert(a.key), "two answers for the key {}", a.key);
-            let status = a.revoked_at.map_or(KeyStatus::Active, |at| {
-                KeyStatus::RevokedAt(UnixTime::from_secs(at))
-            });
-            match a.account {
-                Some(account) => {
-                    d.with_device_key(k.verifying_key(), account_named(account), status)
+    let directory =
+        answers
+            .iter()
+            .zip(&keys)
+            .fold(DirectoryAnswers::from_hub_records(), |d, (a, k)| {
+                assert!(seen.insert(a.key), "two answers for the key {}", a.key);
+                let status = a.revoked_at.map_or(KeyStatus::Active, |at| {
+                    KeyStatus::RevokedAt(UnixTime::from_secs(at))
+                });
+                match a.account {
+                    Some(account) => {
+                        d.with_device_key(k.verifying_key(), account_named(account), status)
+                    }
+                    None => d.with_hub_media_key(k.verifying_key(), status),
                 }
-                None => d.with_hub_media_key(k.verifying_key(), status),
-            }
-        });
+            });
     f(&directory)
 }
 
@@ -1440,7 +1441,7 @@ fn generate() -> String {
 fn committed_vectors_match_the_generator() {
     let generated = generate();
     if std::env::var_os("WS_PROTOCOL_WRITE_VECTORS").is_some() {
-        std::fs::write(VECTOR_FILE, &generated).unwrap();
+        support::write_vector_file(VECTOR_FILE, &generated);
         return;
     }
     let committed = std::fs::read_to_string(VECTOR_FILE)
@@ -2001,7 +2002,7 @@ fn publications_json(posts: &[Case]) -> Value {
 /// the JSON alone.
 #[test]
 fn committed_vectors_pass() {
-    let text = std::fs::read_to_string(VECTOR_FILE).unwrap();
+    let text = support::vector_text(VECTOR_FILE, generate);
     let file: Value = serde_json::from_str(&text).unwrap();
 
     for (name, k) in file["keys"].as_object().unwrap() {
@@ -2128,7 +2129,7 @@ fn committed_vectors_pass() {
 fn hand_encoded_post_verifies_to_literal_fields() {
     let creator = support::key("creator");
     let envelope = hand_text_post().sign("creator");
-    let directory = DirectoryAnswers::new().with_device_key(
+    let directory = DirectoryAnswers::from_hub_records().with_device_key(
         creator.verifying_key(),
         account(),
         KeyStatus::Active,

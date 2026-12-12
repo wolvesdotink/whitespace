@@ -246,15 +246,18 @@ impl Signed<Publication> {
     /// names in `directory`, parses the record and checks its publication
     /// time. Step 1 of section 11 of the specification.
     ///
-    /// `now` comes from the caller's [`TimeFloor`](crate::TimeFloor).
+    /// For a viewer, `now` is one reading of its directory time floor, a
+    /// [`TimeFloor`](crate::TimeFloor) it never lowers, the same reading
+    /// the rest of the post's verification uses.
     ///
     /// # What the caller must have checked
     ///
-    /// The answer in `directory` for the hub media key is
-    /// signature-authenticated key standing within the directory's
-    /// freshness bound for that key, also when the hub supplied the answer
-    /// directly. Without such an answer the caller leaves the key out, and
-    /// the record fails with [`Error::WrongSigner`].
+    /// `directory` comes from the trusted path
+    /// [`DirectoryAnswers::from_hub_records`], and its answer for the hub
+    /// media key holds at `now`. A viewer verifies records through
+    /// [`DirectoryState::verify_published_post`](crate::directory::DirectoryState::verify_published_post)
+    /// instead. Without an answer the key is left out, and the record
+    /// fails with [`Error::WrongSigner`].
     ///
     /// # Errors
     ///
