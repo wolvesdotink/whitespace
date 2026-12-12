@@ -1072,10 +1072,11 @@ fn standing_as(
     revocation: Option<(u64, Revocation)>,
     signer: &str,
 ) -> Vec<u8> {
-    let certificate = DeviceCertificate::new(account, dkey(device).verifying_key(), t(CERTIFIED_AT))
-        .unwrap()
-        .sign(&dkey(root))
-        .unwrap();
+    let certificate =
+        DeviceCertificate::new(account, dkey(device).verifying_key(), t(CERTIFIED_AT))
+            .unwrap()
+            .sign(&dkey(root))
+            .unwrap();
     KeyStanding::new(
         account,
         t(answered),
@@ -1109,7 +1110,10 @@ fn foreign_revocation(answered: u64) -> Vec<u8> {
         "other-root",
         "device",
         answered,
-        Some((r, revocation_by(other_account(), "other-root", "device", r - 10))),
+        Some((
+            r,
+            revocation_by(other_account(), "other-root", "device", r - 10),
+        )),
         "hub-directory",
     )
 }
@@ -1239,7 +1243,14 @@ fn an_unrelated_post_cannot_plant_evidence_against_another_account() {
 #[test]
 fn a_device_answer_for_a_hub_key_id_is_left_out() {
     // The account's root certifies the hub media key as a device key.
-    let confused = standing_as(account(), "root", "hub-media", NOW - 60, None, "hub-directory");
+    let confused = standing_as(
+        account(),
+        "root",
+        "hub-media",
+        NOW - 60,
+        None,
+        "hub-directory",
+    );
     let mut state = state();
     let resolved = state.resolve([confused.as_slice()], t(NOW)).unwrap();
     assert_eq!(resolved.device_key(&device_id("hub-media")), None);
