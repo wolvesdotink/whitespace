@@ -2447,3 +2447,43 @@ fn time_sums_saturate_at_the_largest_u64() {
         (t(MAX), t(MAX), t(MAX))
     );
 }
+
+#[test]
+fn a_stale_answer_beside_a_passing_one_still_lets_the_post_verify() {
+    // Two answers for the same device key and account: one past its
+    // freshness deadline, one that passes.
+    let stale = standing("device", NOW - FRESH, None);
+    let fresh = standing("device", NOW - 60, None);
+    let (record, post_bytes, manifest_bytes) = published("device", NOW - 100, "hub-media");
+    for answers in [[&stale, &fresh], [&fresh, &stale]] {
+        let mut state = state();
+        let resolved = state.resolve(answers.map(Vec::as_slice), t(NOW)).unwrap();
+        assert_eq!(
+            resolved.device_key(&device_id("device")),
+            Some((account(), KeyStatus::Active))
+        );
+        state
+            .verify_published_post(
+                &record,
+                &post_bytes,
+                Some(&manifest_bytes),
+                answers.map(Vec::as_slice),
+                None,
+                None,
+                t(NOW),
+            )
+            .unwrap();
+    }
+    // The stale answer alone gives no standing: the signer is left out and
+    // the post is refused.
+    let result = state().verify_published_post(
+        &record,
+        &post_bytes,
+        Some(&manifest_bytes),
+        [stale.as_slice()],
+        None,
+        None,
+        t(NOW),
+    );
+    assert_eq!(result.map(|_| ()), Err(Error::WrongSigner));
+}
