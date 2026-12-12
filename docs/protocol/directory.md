@@ -35,9 +35,11 @@ The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY have the meanings of st
 
 Also:
 
-- For every directory verification, pin, and cached-answer use, now is the reading of the verifier's durable time floor, or its provider clock, under storage section 13. So now never goes back, also across restarts, and every check of one verification uses the same reading.
+- For every directory verification, pin and cached-answer use, now is the reading of a durable verifier or provider clock floor that MUST never decrease, including after clock correction or restart. The verifier MUST persist the reading before acting on the result and MUST use the same reading throughout one verification.
 - An answer is a signed directory statement about one subject: one hub working key, one device key, one account's root key, or one provider.
 - The answered at of an answer is the time, by the hub's clock, at which the hub states that what the answer says was true.
+
+The floor is the time floor of storage section 13 or the provider clock of storage section 10.3, with one difference: storage section 13 lets an app lower its floor after the user confirms the system clock, and the floor a verifier uses for the directory is never lowered. Lowering it would let an answer or certificate that the verifier already found expired count again. A verifier whose clock ran far ahead and was then corrected keeps failing closed until real time passes the floor: every answer and hub key certificate that ends before the floor stays refused, so it verifies no post and pins no account until then. The only other way out is to discard the whole directory state, the keyring, the pins, the revocation evidence and the floor, and start again from the hub root key the app ships with. That costs what losing the stored state costs (sections 8.4 and 10.4): the verifier pins every account again on first contact, and forgets the revocations it authenticated. An app SHOULD warn the user when its clock differs much from the answered at of fresh answers, before it stores a floor far ahead.
 
 ## 2. Overview
 
@@ -95,7 +97,7 @@ It cannot:
 - make a verifier that has pinned a root key accept another one (section 8.2);
 - claim that a device key is revoked when it is not: an answer with a revocation carries the revocation envelope, signed by the root key or by the device key, and the verifier checks it;
 - tie a revocation of one device key to another device key: `revocation_mismatch` (section 11.3);
-- make a verifier that authenticated a revocation treat the key as active again (section 10.4);
+- make a verifier that authenticated a revocation treat the key as active for that account again (section 10.4);
 - make a verifier accept an answer older than the freshness bound (section 10);
 - move content: a provider address is a location hint, and content ids keep integrity (storage section 6.5).
 
@@ -113,6 +115,8 @@ It cannot change an answer, make one up, or make a stale answer count. None of t
 ### A compromised directory key
 
 Whoever holds the directory key can sign answers as the hub can: hide revocations, report R as they choose, give unpinned verifiers false root keys and list false provider addresses. They cannot do what a malicious hub cannot do, above. The hub operator revokes the key with a certificate from the hub root key (section 6.4) and certifies a new one. A verifier stops trusting the old key when it adds that certificate, or a certificate that retires it: it refuses every answer of a retired or revoked directory key, whatever its answered at, so a key obtained after its retirement signs nothing that counts for a verifier that knows of the retirement. A verifier that never receives the revocation keeps trusting the key until the key's last certificate expires, at most 90 days after the root signed it, plus the skew. Version 1 does not bound this further: a network attacker who controls a verifier's connection can withhold the revocation for that long. Section 18 lists a signed keyring statement that would let a verifier detect it. A false root pin accepted before a verifier learns that the signing key was retired or revoked survives that key's removal.
+
+A compromised directory signer can attach an earlier R to a genuine revocation and cause a verifier to refuse receipts between that R and the true R while the forged standing still verifies. It can also sign an answer that attributes a device key of one account to a second account, whose root key certified that key without holding it. While that answer is fresh, verifiers leave the key out (section 10.3), so what it signed is refused. It cannot make such an answer, or a revocation of the key for the second account, count against the first account: evidence holds only for the account and device key it names.
 
 ### A compromised hub root key
 
@@ -135,6 +139,7 @@ A derivation or publication record that someone keeps outside the hub, in an arc
 - Root key authenticity on first contact. A verifier that has not pinned an account takes the root key the hub gives it (section 8.4).
 - Split views. Without key transparency, the hub can show different root keys and different standings to different verifiers, and no verifier can tell (section 8.5).
 - A revocation hidden by the hub, or reported with a false R. Verifiers learn of revocations only from the hub.
+- A device key that a dishonest hub or a compromised directory key attributes to a second account. Verifiers leave it out while that answer is fresh (section 10.3).
 - A hub working key revocation withheld from a verifier, up to the key's last certificate expiry (above).
 - A false root pin made with a stolen directory key before the verifier learned of the key's retirement or revocation. The pin stays after the key is removed, because version 1 has no way to tell a false pin from a true one (section 8.2).
 - A compromised hub root key.
@@ -458,30 +463,42 @@ The hub serves answers at most 43200 seconds old (section 13), so a verifier tha
 The posts protocol takes the directory's answers as one value, one answer per key (posts section 11). A verifier resolves it from its keyring, its known revocations (section 10.4) and the key standing answers it has, at the time it verifies a post, with the now of that verification:
 
 1. For each hub media key in the keyring: a revoked key is listed as revoked at its since; an active or retired key that the keyring lets it use at now (section 6.5) is listed as active; any other is left out.
-2. Each key standing answer, received now or kept from earlier, is verified by section 11.3 at now, and one that fails is left out. So a stale answer drops out, and a post signed by its key is refused with `wrong_signer`. The answers kept as revocation evidence (section 10.4) take part like any other.
-3. Of several answers for the same device key: one with a revocation wins over one without; of two with a revocation, the earlier R; of two without, the later answered at.
-4. A device key whose revocation the verifier knows is left out if the answer that won shows it active.
-5. Each remaining device key is listed with its account and, if revoked, R.
+2. Each key standing answer, received now or kept from earlier, is verified by section 11.3 at now, and one that fails is left out. So a stale answer drops out, and a post signed by its key is refused with `wrong_signer`. The candidates for R that the verifier keeps (section 10.4) take part like any other answer.
+3. Of several answers for the same device key and the same account: one with a revocation wins over one without; of two with a revocation, the earlier R; of two without, the later answered at.
+4. A verifier MUST apply known revocation evidence only to the same account and device key id authenticated by the embedded certificate and revocation, and MUST omit a device key when fresh answers attribute it to more than one account.
+5. A device key whose key id the keyring holds as a hub working key, of any role, is left out.
+6. Each remaining device key is listed with its account and, if revoked, R.
+
+By step 4, a device key is left out when the answers that passed step 2 name more than one account for it, and when the verifier knows its revocation for the account of the answer that won step 3 and that answer shows it active. Evidence for one account changes nothing for another. The honest hub never certifies one key id for two accounts, and records a certificate only from the key's holder (identity section 6). A verifier cannot check that proof of possession: the root key of any account can certify any public key, so two accounts for one key show a dishonest hub, a compromised directory key or a root key that certified a key it does not hold, and the verifier cannot tell which account is true. Step 5 keeps one key id from standing for a device and a hub role at once, because the post's lookup has one answer per key id. A post whose signer is left out fails at the signer lookup with `wrong_signer` (posts section 11, steps 4 and 11).
 
 Post verification MUST resolve signer standing from the current keyring and authenticated answers using the same now as the post verification, and MUST refuse a signer when its standing cannot be authenticated at that time.
 
-A verifier MUST keep authenticated device revocation evidence across restarts and MUST NOT treat that device key as active on the strength of a later lookup or a replay. If it lacks fresh standing that accounts for the known revocation, it MUST omit the key.
+A verifier MUST keep authenticated device revocation evidence across restarts and MUST NOT treat that device key as active for that account on the strength of a later lookup or a replay. If it lacks fresh standing that accounts for the known revocation, it MUST omit the key.
 
 Posts section 11 asks for "signature-authenticated key standing within the directory's freshness bound for that signer, including when the hub supplies the answer directly". These steps meet that duty. The reference implementation offers them as `DirectoryState::verify_published_post`, which takes the raw record, post and manifest, the signed key standing answers and one now, and as `DirectoryState::resolve` for inspecting the standing at a time. Its `DirectoryAnswers` value, which post verification takes underneath, is built from raw answers only through `DirectoryAnswers::from_hub_records`, the trusted path for the hub's own records.
 
 ### 10.4 What a verifier keeps
 
-A verifier keeps three things durably and loads them again after a restart:
+A verifier keeps four things durably and loads them again after a restart:
 
 - every hub key certificate it added to its keyring (section 6.5);
 - its root key pins (section 8.2);
-- its revocation evidence: for each device key it learned was revoked, the key standing answer that carried the revocation.
+- its clock floor (section 1);
+- its revocation evidence: for each account and device key it learned was revoked, a key standing answer whose embedded envelopes prove the revocation, and the answers it keeps as candidates for R.
 
-The evidence has two parts with different strength. The embedded device certificate is signed by the account's root key, and the embedded revocation by that root key or, for a sign-out, by the device key itself (identity section 9). Checked against the pinned root key, they prove on their own that the device key was revoked, whatever the hub's signature and the answer's age. R is different: it is the hub's statement, and it counts only while the answer that carries it passes section 11.3 at now, including the freshness bound. So a verifier uses a stored R while that answer is fresh, and after that only an R from a fresh answer. A device key with evidence but no fresh answer with a revocation is left out, by step 4 of section 10.3, so everything it signed is refused at the signer lookup until such an answer comes.
+The evidence has two parts with different strength. The embedded device certificate is signed by the account's root key, and the embedded revocation by that root key or, for a sign-out, by the device key itself (identity section 9). Checked against the pinned root key, they prove on their own that the device key was revoked for the answer's account, whatever the hub's signature and the answer's age. They prove nothing about the same key for another account: the root key of one account can certify the public device key of another account and revoke it, without holding it. R is different: it is the hub's statement. A verifier MUST retain the revocation fact independently of the hub's R, and MUST select the earliest R among retained and incoming answers that pass section 11.3 at now. A restored answer MUST pass section 11.3 before its R can replace or displace an authenticated candidate. A device key with evidence but no answer with a revocation that passes section 11.3 at now is left out, by step 4 of section 10.3, so everything it signed is refused at the signer lookup until such an answer comes.
 
-When it loads evidence after a restart, a verifier checks the embedded certificate and revocation by steps 6 to 8 of section 11.3 against its pins, and keeps the answer even if it is stale. It loads its pins before its evidence. A verifier that loses its stored state loses its evidence with it, as it loses its pins (section 8.4).
+A candidate for R is an answer with a revocation that passed section 11.3 when the verifier took it, received or restored. The verifier keeps at most four candidates for each account and device key, and drops them by these rules:
 
-The reference implementation has a type for this state, `DirectoryState`, next to the keyring and the pins. As for the keyring, the caller stores the bytes: the certificates it added, the pins, and the evidence that `DirectoryState::revocation_evidence` returns.
+- A candidate that fails section 11.3 at now. It never passes again: the floor never goes back, the keyring only learns, and pins never change.
+- Of two candidates signed by the same directory key, one whose R is no earlier and whose answered at is no later than the other's. The other passes whenever this one does and gives no later R.
+- Above four, the candidate with the latest R, and of several with that R the one answered earliest. The earliest R that passes section 11.3 then stays the same, or no candidate passes and the key is left out sooner. Dropping it never makes a later R count.
+
+An honest hub reports the first R it recorded in every answer for a key (section 7.2), so a verifier that refreshes its answers keeps one candidate per directory key.
+
+When it loads evidence after a restart, a verifier checks the embedded certificate and revocation by steps 6 to 8 of section 11.3 against its pins, and keeps the fact even if the answer is stale or its hub signature fails. It takes the answer as a candidate only if the answer passes section 11.3 at now. It loads its keyring, pins and floor before its evidence. A verifier that loses its stored state loses its evidence with it, as it loses its pins (section 8.4).
+
+The reference implementation has a type for this state, `DirectoryState`, next to the keyring and the pins. As for the keyring, the caller stores the bytes: the certificates it added, the pins, the floor that `DirectoryState::clock_floor` returns, and the evidence that `DirectoryState::revocation_evidence` returns. `DirectoryState` refuses a now earlier than one it was given with `clock_went_back`. It cannot cover the keyring and pins that the caller changes directly, which take the reading of the same floor.
 
 ## 11. Verification
 
@@ -548,8 +565,10 @@ Storage section 12 requires that a verifier take the hub's receipt time of a man
 
 Decision: the directory does not carry receipt times. A receipt time is the hub's fact about content, like a publication time, and belongs in a statement about that content, signed by the media key, as the publication record is. The stories document will define one for stories. Until then:
 
-- A fresh answer reporting no revocation supplies no R to compare with the receipt time. Such an answer proves only that the hub had recorded no revocation of the signer by the answer's answered at. A verifier that has one accepts the manifest's signer. If the hub records a revocation after that answered at, a manifest it received after R still verifies for this verifier until the answer passes the freshness bound, the same window as a replayed answer (section 4).
-- A verifier whose answer shows the signer as revoked MUST refuse such a manifest with `wrong_signer`, because it cannot tell whether the hub received it before R.
+- A fresh answer reporting no revocation supplies no R to compare with the receipt time. Such an answer proves only that the hub had recorded no revocation of the signer by the answer's answered at. A verifier with a fresh answer reporting no revocation MAY accept the manifest's signer only if it has no authenticated revocation evidence for that account and device key. If the hub records a revocation after that answered at, a manifest it received after R still verifies for this verifier until the answer passes the freshness bound, the same window as a replayed answer (section 4).
+- A verifier whose answer shows the signer as revoked MUST refuse such a manifest with `wrong_signer`, because it cannot tell whether the hub received it before R. So does a verifier that has revocation evidence for the account and device key: with step 4 of section 10.3, the signer is left out or listed as revoked.
+
+The reference implementation offers no call that verifies such a manifest. A caller looks its signer up with `ResolvedDirectory::device_key`, which follows section 10.3 and so these rules.
 
 Rejected alternative: a directory statement of receipt times. The directory key would sign facts about content, and the hub would sign one for every manifest, which is the job of the record a stories document defines.
 
@@ -609,7 +628,7 @@ An extension that changes what an answer means, such as a transparency proof a v
 
 ## 16. Error codes
 
-This document uses the codes of storage section 18 and identity section 16, and adds three. An implementation MUST agree with the vectors on whether each case is accepted, and SHOULD report the same code, which it does if it performs the checks in the order this document gives.
+This document uses the codes of storage section 18 and identity section 16, and adds four. An implementation MUST agree with the vectors on whether each case is accepted, and SHOULD report the same code, which it does if it performs the checks in the order this document gives.
 
 | Code | Meaning here |
 |---|---|
@@ -628,6 +647,7 @@ This document uses the codes of storage section 18 and identity section 16, and 
 | `revocation_mismatch` | a device revocation in an answer names another device key than the answer's certificate |
 | `root_key_changed` | a root key statement, or a pin, names another root key than the one pinned for the account |
 | `role_conflict` | a hub key certificate names a key the keyring holds for another role |
+| `clock_went_back` | a verifier's reading of now is earlier than one it used before (section 1). A local error: no party sends it to another |
 
 ## 17. Test vectors
 
@@ -645,7 +665,7 @@ The file is JSON with these members:
 - `key_standings`: each has `envelope` (hex), `now` and `expected`, with the account, device key id, signer, times, certificate and revocation content ids, and revocation kind. A case with `pad_with_zeros_to_len` is padded with zero bytes to that length first.
 - `root_key_statements`: each has `envelope`, `account` (the account the verifier asked about, by name), `pinned` (the root key pinned for that account before the case, by name, or `null`), `now` and `expected`. A case passes when pinning by section 8.2, which verifies the statement and compares its account first, gives the outcome.
 - `provider_entries`: each has `envelope`, `provider` (the name of the key whose key id is the provider id looked up), `now` and `expected`.
-- `directory_answers`: the steps of section 10.3, for a verifier that holds the keyring and the pins above and no revocation evidence. Each has `standings` (the names of cases of `key_standings`, each verified at the case's `now`, and left out if it fails), `now`, and `expected`: for each listed key, its device key answer (account and revoked at, or `null`) and whether a publication record signed by it would find a hub media key (`ok` or the error code).
+- `directory_answers`: the steps of section 10.3, for a verifier that holds the keyring and the pins above. Each has `pins` (root keys pinned in addition to `pins` above, by account and key name), `evidence` (the names of cases of `key_standings` that the verifier restores as revocation evidence by section 10.4 at the case's `now`, in order, before it resolves), `standings` (the names of cases of `key_standings`, each verified at the case's `now`, and left out if it fails), `now`, and `expected`: for each listed key, its device key answer (account and revoked at, or `null`) and whether a publication record signed by it would find a hub media key (`ok` or the error code).
 
 The signatures were made in the deterministic mode of FIPS 204, so an implementation can reproduce every envelope byte for byte from the seeds. The command that regenerates the file is in its `regenerate` member:
 
@@ -670,3 +690,5 @@ These are undecided. None of them blocks version 1 of the formats. Each lists th
 9. A cargo-fuzz target for the directory parsers, which this version covers with property tests.
 10. Records that outlive their media key. A derivation or publication record kept outside the hub stops verifying when its media key's certificates end, if the hub signed it again instead of renewing them (section 4). A statement that keeps such a record valid, or a rule that the hub always renews, is open.
 11. Revocation evidence across devices and reinstalls. A verifier keeps the device revocations it authenticated (section 10.4), but loses them with its stored state, as it loses its pins. Whether a viewer should get revocation evidence from somewhere other than the hub, such as the account's own devices, is open.
+12. A bound on R. A compromised directory key can report an earlier R than the true one with a genuine revocation, and verifiers refuse what the key signed between the two (section 4). R is the hub's statement, so version 1 cannot bound it. Key transparency, or a receipt for the revocation that the account's own device keeps, would let the account show the true R.
+13. Keys claimed by two accounts. A verifier leaves out a device key that fresh answers attribute to two accounts (section 10.3), because it cannot check which account holds the key. A compromised directory key can so make a device key unusable for up to the freshness bound after each answer it signs. Proof of possession that verifiers can check, such as a statement the device key signs for its account, would let a verifier keep the true account.
