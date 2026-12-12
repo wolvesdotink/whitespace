@@ -263,8 +263,10 @@ mod tests {
 
     #[test]
     fn the_poll_request_timeout_is_bounded() {
-        let mut timings = PollTimings::default();
-        timings.request_timeout = MAX_POLL_REQUEST_TIMEOUT;
+        let mut timings = PollTimings {
+            request_timeout: MAX_POLL_REQUEST_TIMEOUT,
+            ..PollTimings::default()
+        };
         assert!(timings.check().is_ok());
         timings.request_timeout = MAX_POLL_REQUEST_TIMEOUT + Duration::from_secs(1);
         assert!(timings.check().is_err());
