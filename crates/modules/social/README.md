@@ -105,7 +105,7 @@ The module subscribes to one event, `identity.account_deleted`, and its handler 
 
 ## Account deletion
 
-From the moment the hub accepts a deletion, every route leaves the deleted account out: lists skip it, `GET /social/following/{account}` answers `false` for it, and every request signed by it gets 410 `account_deleted`. A list page can then hold fewer accounts than `limit` and still have a `next_cursor`. Until the handler below has run, the counts of other accounts still include their follows with the deleted account.
+From the moment the hub accepts a deletion, every route leaves the deleted account out: lists skip it and `GET /social/following/{account}` answers `false` for it. Requests signed by a deleted account's former devices normally receive 401 `wrong_signer`; a request already authenticated can receive 410 `account_deleted` from a subsequent standing check. The page size and continuation cursor are determined by follows whose other account is visible in the read snapshot. Until the handler below has run, the counts of other accounts still include their follows with the deleted account.
 
 The handler `social.erase_account` removes every follow of and to the deleted account, takes each from the counts at its other end, and then removes the account's row. It works in batches of 100 accounts at the other end, each batch its own transaction, so a large graph never holds many locks for long. A batch that finds the account's row gone ends at once, so the handler is idempotent, and after a crash the next delivery goes on where the last committed batch stopped. The module keeps nothing about the deleted account.
 

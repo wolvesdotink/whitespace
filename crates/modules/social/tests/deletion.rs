@@ -173,3 +173,46 @@ async fn the_export_reads_every_page(pool: sqlx::PgPool) {
     assert_eq!(followers, expected);
     assert_eq!(records.len(), 201);
 }
+
+/// More than a page of follows of deleted accounts, newer than three live
+/// follows: the first page already holds the live follows and ends the
+/// list, and smaller pages are full until the end.
+#[sqlx::test(migrations = false)]
+async fn pages_are_chosen_from_visible_follows_only(pool: sqlx::PgPool) {
+    let site = Site::start(pool.clone()).await;
+    let viewer = account(1);
+    let live = [account(2), account(3), account(4)];
+    for other in live {
+        site.follow(viewer, other)
+            .await
+            .assert_status(StatusCode::CREATED);
+    }
+    // 130 newer follows, then their accounts are deleted. The erasure
+    // handlers have not run, so the edges are still there.
+    site.fill_following(viewer, 130).await;
+    for n in 0..130 {
+        sqlx::query("INSERT INTO test_identity.deleted (account) VALUES ($1)")
+            .bind(&many(n).as_bytes()[..])
+            .execute(&pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+    }
+
+    let newest_first: Vec<String> = live.iter().rev().map(|other| id(*other)).collect();
+    let page = site.following(viewer, "limit=50").await;
+    page.assert_status(StatusCode::OK);
+    assert_eq!(page.accounts(), newest_first);
+    assert_eq!(page.next_cursor(), None);
+
+    let first = site.following(viewer, "limit=2").await;
+    assert_eq!(first.accounts(), newest_first[..2]);
+    let cursor = first
+        .next_cursor()
+        .unwrap_or_else(|| panic!("the list goes on"));
+    let second = site
+        .following(viewer, &format!("limit=2&cursor={cursor}"))
+        .await;
+    assert_eq!(second.accounts(), newest_first[2..]);
+    assert_eq!(second.next_cursor(), None);
+    assert_eq!(site.walk(viewer, false, 1).await, newest_first);
+}

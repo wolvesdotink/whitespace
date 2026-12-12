@@ -563,13 +563,25 @@ async fn list_rows(
         .await?)
 }
 
+/// The most rows one batch of [`page`] reads.
+const MAX_PAGE_BATCH: i64 = 1024;
+
 /// One page of a list of `account`: at most `limit` accounts with a
 /// position below `before`, or from the newest if `before` is `None`,
-/// newest first. `limit` is at most 100, so the query is bounded.
+/// newest first, in one read snapshot.
 ///
 /// Refuses a deleted `account`. Leaves out the accounts that are deleted,
-/// so a page can hold fewer than `limit` accounts and still have a next
-/// page.
+/// before it chooses the page: it reads the list in batches, drops the
+/// deleted accounts of each, and goes on until it holds `limit + 1`
+/// visible accounts or the list ends. The first `limit` are the page, the
+/// extra one tells that the list goes on, and the cursor is the position
+/// of the page's last account. So the page size and the cursor depend only
+/// on visible follows, and a page is short only at the end of the list.
+///
+/// The first batch reads `limit + 1` rows and each further batch twice as
+/// many, up to [`MAX_PAGE_BATCH`]. Edges of a deleted account stay until
+/// the social erasure removes them, so a run of them costs a page that
+/// passes it more batches until then.
 pub(crate) async fn page(
     pool: &PgPool,
     standing: &dyn AccountStanding,
@@ -581,31 +593,48 @@ pub(crate) async fn page(
     // The largest position of the page. A cursor is at least 1, so the
     // position below it is at least 0. Without a cursor the page starts at
     // the largest position the database holds, and includes a follow there.
-    let upto = match before {
+    let mut upto = match before {
         Some(position) => position_to_db(position)?.saturating_sub(1),
         None => i64::MAX,
     };
-    // One row more than the page, to know whether the list goes on.
-    let fetch = i64::from(limit) + 1;
+    let take = usize::try_from(limit).unwrap_or(usize::MAX);
+    let mut batch = i64::from(limit) + 1;
     let mut tx = begin_read(pool).await?;
     refuse_deleted_caller(&mut tx, standing, account).await?;
-    let rows = list_rows(&mut tx, account, list, upto, fetch).await?;
-    let more = rows.len() > usize::try_from(limit).unwrap_or(usize::MAX);
-    let mut accounts = Vec::with_capacity(rows.len());
-    let mut last = None;
-    for (other, position) in rows
-        .into_iter()
-        .take(usize::try_from(limit).unwrap_or(usize::MAX))
-    {
-        accounts.push(text::account_from_db(&other)?);
-        last = Some(position_from_db(position)?);
+    let mut visible: Vec<(AccountId, u64)> = Vec::with_capacity(take + 1);
+    loop {
+        let rows = list_rows(&mut tx, account, list, upto, batch).await?;
+        let ended = i64::try_from(rows.len()).unwrap_or(i64::MAX) < batch;
+        let mut read = Vec::with_capacity(rows.len());
+        for (other, position) in rows {
+            read.push((text::account_from_db(&other)?, position));
+        }
+        if let Some((_, position)) = read.last() {
+            upto = position.saturating_sub(1);
+        }
+        let others: Vec<AccountId> = read.iter().map(|(other, _)| *other).collect();
+        let gone = deleted_among(&mut tx, standing, &others).await?;
+        for (other, position) in read {
+            if !gone.contains(&other) {
+                visible.push((other, position_from_db(position)?));
+            }
+        }
+        if visible.len() > take || ended {
+            break;
+        }
+        batch = (batch * 2).min(MAX_PAGE_BATCH);
     }
-    let gone = deleted_among(&mut tx, standing, &accounts).await?;
     tx.commit().await?;
-    accounts.retain(|other| !gone.contains(other));
+    let more = visible.len() > take;
+    visible.truncate(take);
+    let next = if more {
+        visible.last().map(|(_, position)| *position)
+    } else {
+        None
+    };
     Ok(Page {
-        accounts,
-        next: if more { last } else { None },
+        accounts: visible.into_iter().map(|(other, _)| other).collect(),
+        next,
     })
 }
 
