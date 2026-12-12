@@ -407,7 +407,7 @@ A replayed entry with a former address can send requests to a previous operator 
 
 An address MUST be an absolute HTTP or HTTPS base URL with a nonempty host, an optional numeric port and an optional path. It MUST NOT contain user information, a query, a fragment or a backslash, and MUST NOT end in `/`.
 
-Exactly, an address is 1 to 2048 bytes that match `address` in this grammar, in the ABNF of RFC 5234, where every literal is case-sensitive:
+Exactly, an address is 1 to 2048 bytes that match `address` in this grammar, in the ABNF of RFC 5234 with the case-sensitive string literals (`%s`) of RFC 7405, where every literal is case-sensitive:
 
 ```
 address    = scheme "://" host [ ":" port ] path
@@ -422,7 +422,7 @@ ipv4       = octet "." octet "." octet "." octet
 octet      = DIGIT / %x31-39 DIGIT / "1" 2DIGIT / "2" %x30-34 DIGIT / "25" %x30-35
 port       = %x31-39 *4DIGIT               ; value 1 to 65535
 path       = *( "/" segment )
-segment    = 1*( unreserved / sub-delims / ":" / escape ), but not "." or ".."
+segment    = 1*( unreserved / sub-delims / ":" / escape )
 unreserved = ALPHA / DIGIT / "-" / "." / "_" / "~"
 sub-delims = "!" / "$" / "&" / "'" / "(" / ")" / "*" / "+" / "," / ";" / "="
 escape     = "%" HEXUP HEXUP
@@ -435,6 +435,7 @@ And these rules, which the grammar does not express:
 - An `ipv4` is four decimal numbers from 0 to 255 without leading zeros. A host whose last label starts with a digit must be an `ipv4`.
 - An `ipv6` is an IPv6 address written exactly in the text form of RFC 5952, section 4: lower case hex digits, no leading zeros in a group, the longest run of two or more zero groups replaced by `::` (the first of several equally long runs), a single zero group written as `0`, and no embedded IPv4 part or zone. A verifier checks this by parsing the eight groups and writing them out again in that form: the result equals the address bytes.
 - A `port` is a decimal number from 1 to 65535 without a leading zero.
+- A segment MUST NOT be exactly `.` or `..`.
 - An `escape` does not encode an unreserved character, `/` (`%2F`) or `\` (`%5C`).
 
 So an address holds only bytes from `0x21` to `0x7e`, and never `?`, `#`, `@`, `\`, a space or a `/` at the end. Each address has one spelling: two addresses that differ in their bytes are different addresses. The reference implementation checks this grammar in `check_base_url`, which the HTTP binding's base URLs use as well.
