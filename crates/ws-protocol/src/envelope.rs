@@ -79,6 +79,9 @@ pub enum StructureType {
     SignOut,
     /// An account deletion, signed by an account root key. Code 21.
     AccountDeletion,
+    /// The header of a sealed account export, signed by the hub directory
+    /// key. Code 22.
+    ExportHeader,
     /// A post, signed by a creator device key. Code 32.
     Post,
     /// A publication record of a post, signed by the hub media key. Code
@@ -110,6 +113,7 @@ impl StructureType {
             Self::DeviceRevocation => 17,
             Self::SignOut => 18,
             Self::AccountDeletion => 21,
+            Self::ExportHeader => 22,
             Self::Post => 32,
             Self::Publication => 33,
             Self::HubKeyCertificate => 48,
@@ -137,6 +141,7 @@ impl StructureType {
             Self::AccountDeletion => {
                 SigningContext::new(b"whitespace/identity/v1/account-deletion")
             }
+            Self::ExportHeader => SigningContext::new(b"whitespace/identity/v1/export-header"),
             Self::Post => SigningContext::new(b"whitespace/posts/v1/post"),
             Self::Publication => SigningContext::new(b"whitespace/posts/v1/publication"),
             Self::HubKeyCertificate => {
@@ -165,6 +170,7 @@ impl StructureType {
             | Self::Lease
             | Self::DelistPage
             | Self::SignOut
+            | Self::ExportHeader
             | Self::Post
             | Self::Publication
             | Self::KeyStanding
@@ -193,7 +199,8 @@ pub(crate) trait Codec: Sized {
 
 /// A structure that travels in a signed envelope: [`Manifest`],
 /// [`UploadGrant`], [`Derivation`], [`Lease`], [`DelistPage`], one of the identity structures
-/// [`DeviceCertificate`], [`DeviceRevocation`], [`SignOut`] and [`AccountDeletion`], a
+/// [`DeviceCertificate`], [`DeviceRevocation`], [`SignOut`], [`AccountDeletion`] and
+/// [`ExportHeader`], a
 /// [`Post`], a [`Publication`], or one of the directory structures
 /// [`HubKeyCertificate`], [`KeyStanding`], [`RootKeyStatement`] and
 /// [`ProviderEntry`]. Other crates cannot implement it.
@@ -218,6 +225,7 @@ pub(crate) trait Codec: Sized {
 /// [`DeviceRevocation`]: crate::identity::DeviceRevocation
 /// [`SignOut`]: crate::identity::SignOut
 /// [`AccountDeletion`]: crate::identity::AccountDeletion
+/// [`ExportHeader`]: crate::identity::ExportHeader
 /// [`Post`]: crate::post::Post
 /// [`Publication`]: crate::post::Publication
 /// [`HubKeyCertificate`]: crate::directory::HubKeyCertificate

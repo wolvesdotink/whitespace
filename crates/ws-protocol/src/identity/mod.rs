@@ -12,6 +12,8 @@
 //!   account.
 //! - [`SignOut`]: a device key revokes itself.
 //! - [`AccountDeletion`]: the root key asks one hub to delete the account.
+//! - [`ExportHeader`]: the hub directory key states which sealed export it
+//!   sends to which device, for which request.
 //! - [`RequestSignature`]: a device key signs one API request.
 //!
 //! The first four travel in the signed envelope that the storage
@@ -107,6 +109,7 @@
 
 mod certificate;
 mod deletion;
+mod export;
 mod request;
 mod revocation;
 
@@ -116,6 +119,12 @@ pub use certificate::{
 };
 pub use deletion::{
     ACCOUNT_DELETION_VERSION, AccountDeletion, SignedAccountDeletion, VerifiedAccountDeletion,
+};
+pub use export::{
+    EXPORT_HEADER_VERSION, EXPORT_KEM_ALGORITHM, EXPORT_KEY_CONTEXT, ExpectedExport, ExportHeader,
+    ExportOpenError, ExportOpener, ExportSealer, MAX_EXPORT_CERTIFICATES, MAX_EXPORT_CHUNK_LEN,
+    SEALED_EXPORT_MAGIC, SEALED_EXPORT_VERSION, SignedExportHeader, VerifiedExportHeader,
+    open_sealed_export, request_id,
 };
 pub use request::{
     Audience, CanonicalQuery, HttpRequest, REQUEST_CONTEXT, REQUEST_MAGIC, REQUEST_VERSION,
