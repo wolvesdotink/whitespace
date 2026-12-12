@@ -270,9 +270,9 @@ The posts module in `crates/modules/posts` publishes, serves and deletes text po
 | `GET /posts/{post_id}` | no | The post and its publication record |
 | `DELETE /posts/{post_id}` | yes | Deletes a post of the caller. Idempotent. The post id is never published again |
 | `GET /posts/by-account/{account}` | no | A creator's posts, newest first, in pages |
-| `GET /posts/feed` | yes | The posts of the accounts the caller follows, newest first, in pages, with a mark to tell where the new posts end |
+| `GET /posts/feed` | yes | The posts of the accounts the caller follows, newest first, in pages, with a mark that tells, on a later walk, which posts are new |
 
-The hub checks a post in the order of section 12.1, with its own receipt time and its own record of the signing key, and signs the publication record with the hub media key in the same transaction. Both lists are newest first by publication time and post id, and nothing is inserted. No answer holds a count. The module serves no key standing: section 11 of the protocol requires signature-authenticated standing for the post's device key and the hub media key, so a viewer cannot complete it from this module's answers alone until the signed key directory exists. That is a follow-up. Posts with images are refused with `media_not_supported` until the hub side of the storage protocol exists. `crates/modules/posts/README.md` lists each decision and why.
+The hub checks a post in the order of section 12.1, with its own receipt time and its own record of the signing key, and signs the publication record with the hub media key in the same transaction. Both lists are newest first in the hub's publication order, in which the publication time never decreases, and nothing is inserted. A feed page costs one bounded index read per followed account. No answer holds a count. The module serves no key standing: section 11 of the protocol requires signature-authenticated standing for the post's device key and the hub media key, so a viewer cannot complete it from this module's answers alone until the signed key directory exists. That is a follow-up. Posts with images are refused with `media_not_supported` until the hub side of the storage protocol exists. `crates/modules/posts/README.md` lists each decision and why.
 
 ## Storage provider
 
