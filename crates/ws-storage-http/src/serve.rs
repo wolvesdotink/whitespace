@@ -19,7 +19,8 @@
 //! are not yet handed to the transport, so the download must still be
 //! stoppable then. The [`TrackedIo`] that wraps the transport tells the
 //! download when the transport took them, and refuses every byte once the
-//! connection is aborted.
+//! connection is aborted. It shares one lock with the abort, so after
+//! [`ConnectionAbort::abort`] returns, no byte reaches the transport.
 //!
 //! - [`StorageHttp::serve`](crate::StorageHttp::serve), or [`serve`] and
 //!   [`serve_connection`], do that. Use them.
@@ -104,8 +105,63 @@ struct Gate {
     /// or flush finds it full, cleared when it takes bytes again. `None`
     /// while nothing waits, such as while the body waits on storage.
     blocked_since: Option<Instant>,
-    /// What answers hold until the transport took their last byte.
-    held: Vec<Box<dyn Send>>,
+    /// The downloads whose body ended, with what each holds until the
+    /// transport took its last byte.
+    held: Vec<Held>,
+}
+
+/// A download whose body ended, and what it holds until the transport
+/// took its last byte: its slot and the sender whose drop ends its
+/// watcher.
+struct Held {
+    stage: Arc<StageCell>,
+    _tail: Box<dyn Send>,
+}
+
+/// Where a download stands on its connection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+enum Stage {
+    /// Its bytes may still go to the transport.
+    Active,
+    /// The transport took its last byte, or the connection closed.
+    Completed,
+    /// A watcher closed the connection for it.
+    Aborted,
+}
+
+/// The [`Stage`] of one download. It changes only while the connection's
+/// gate is held, which each method asks for, and only from
+/// [`Stage::Active`]: whichever of completion and abort comes first wins,
+/// and the other does nothing.
+struct StageCell(std::sync::atomic::AtomicU8);
+
+impl StageCell {
+    fn new() -> Self {
+        Self(std::sync::atomic::AtomicU8::new(Stage::Active as u8))
+    }
+
+    fn get(&self, _gate: &Gate) -> Stage {
+        // The gate orders every access, so the atomic needs no ordering
+        // of its own.
+        match self.0.load(std::sync::atomic::Ordering::Relaxed) {
+            0 => Stage::Active,
+            1 => Stage::Completed,
+            _ => Stage::Aborted,
+        }
+    }
+
+    /// Moves an active download to `to`. Returns whether it was active.
+    fn end(&self, _gate: &mut Gate, to: Stage) -> bool {
+        self.0
+            .compare_exchange(
+                Stage::Active as u8,
+                to as u8,
+                std::sync::atomic::Ordering::Relaxed,
+                std::sync::atomic::Ordering::Relaxed,
+            )
+            .is_ok()
+    }
 }
 
 impl Gate {
@@ -133,6 +189,17 @@ impl Gate {
             Poll::Ready(Ok(n)) if *n > 0 => self.moving(),
             Poll::Ready(_) => false,
         }
+    }
+
+    /// Completes every held download, the transport having taken their
+    /// last bytes or closed, and returns what they held, to be dropped
+    /// once the gate is free.
+    fn sent(&mut self) -> Vec<Held> {
+        let held = std::mem::take(&mut self.held);
+        for download in &held {
+            download.stage.end(self, Stage::Completed);
+        }
+        held
     }
 }
 
@@ -176,15 +243,69 @@ impl Link {
         self.notify.notify_one();
     }
 
-    /// Drops what answers hold, and with `close`, everything they hand
-    /// over later too.
-    fn release(&self, close: bool) {
-        let items = {
+    /// Notes that the transport is gone: every download on it completed.
+    fn close(&self) {
+        let sent = {
             let mut gate = self.lock();
-            gate.closed |= close;
-            std::mem::take(&mut gate.held)
+            gate.closed = true;
+            gate.sent()
         };
-        drop(items);
+        drop(sent);
+    }
+
+    /// Closes the connection for a download, if the download is still
+    /// active. Returns whether it was.
+    fn abort_download(&self, stage: &StageCell) -> bool {
+        let mut gate = self.lock();
+        if !stage.end(&mut gate, Stage::Aborted) {
+            return false;
+        }
+        self.abort(gate);
+        true
+    }
+
+    /// Closes the connection for a download once bytes have waited `limit`
+    /// for the transport, without the transport taking any of them
+    /// meanwhile, and then ends. Ends too once the download is no longer
+    /// active. Time in which nothing waits for the transport does not
+    /// count, such as while an answer's body waits on storage.
+    ///
+    /// A timer only says when to look. The decision reads the current
+    /// blocked interval with the gate held, the same gate under which the
+    /// transport notes its progress, so a deadline that progress made
+    /// obsolete never closes the connection.
+    async fn abort_when_stalled(&self, stage: &StageCell, limit: Duration) {
+        let mut progress = self.progress.subscribe();
+        loop {
+            // Marks the current state seen before reading it, so a change
+            // after the read wakes the wait below.
+            progress.borrow_and_update();
+            let deadline = {
+                let mut gate = self.lock();
+                if stage.get(&gate) != Stage::Active {
+                    return;
+                }
+                match gate.blocked_since {
+                    Some(since) if Instant::now() >= since + limit => {
+                        stage.end(&mut gate, Stage::Aborted);
+                        self.abort(gate);
+                        return;
+                    }
+                    since => since.map(|since| since + limit),
+                }
+            };
+            // The sender lives as long as the link, which `self` holds,
+            // so `changed` never fails.
+            match deadline {
+                None => {
+                    let _ = progress.changed().await;
+                }
+                Some(deadline) => tokio::select! {
+                    () = tokio::time::sleep_until(deadline) => {}
+                    _ = progress.changed() => {}
+                },
+            }
+        }
     }
 }
 
@@ -235,57 +356,82 @@ impl ConnectionAbort {
         self.0.abort(gate);
     }
 
-    /// Closes the connection once bytes have waited `limit` for the
-    /// transport, without the transport taking any of them meanwhile, and
-    /// then ends. Time in which nothing waits for the transport does not
-    /// count, such as while an answer's body waits on storage.
+    /// Watches a download on this connection until the transport took
+    /// its last byte or the connection closed, and returns the download's
+    /// ticket, which its body keeps.
     ///
-    /// A timer only says when to look. The decision reads the current
-    /// blocked interval with the gate held, the same gate under which the
-    /// transport notes its progress, so a deadline that progress made
-    /// obsolete never closes the connection.
-    pub(crate) async fn abort_when_stalled(&self, limit: Duration) {
-        let mut progress = self.0.progress.subscribe();
-        loop {
-            // Marks the current state seen before reading it, so a change
-            // after the read wakes the wait below.
-            progress.borrow_and_update();
-            let deadline = {
-                let gate = self.0.lock();
-                match gate.blocked_since {
-                    Some(since) if Instant::now() >= since + limit => {
-                        self.0.abort(gate);
-                        return;
+    /// While the download is active, a task of its own closes the
+    /// connection when `ended` ends, and then runs `on_ended`, or when
+    /// bytes have waited `write_timeout` for the transport. The ticket
+    /// hands `hold` to the connection when it is dropped, which the
+    /// server does once the last chunk is in its buffer, before the
+    /// transport took it; the connection drops `hold` once the transport
+    /// took every byte or closed, exactly once, and then the download is
+    /// completed. Completion and an abort are decided under the gate, so
+    /// once a download completed, nothing closes the connection for it.
+    pub(crate) fn watch_download(
+        &self,
+        ended: impl Future<Output = ()> + Send + 'static,
+        write_timeout: Duration,
+        hold: Box<dyn Send>,
+        on_ended: impl FnOnce() + Send + 'static,
+    ) -> DownloadTicket {
+        let (done, sent) = tokio::sync::oneshot::channel::<()>();
+        let stage = Arc::new(StageCell::new());
+        let link = Arc::clone(&self.0);
+        let watched = Arc::clone(&stage);
+        tokio::spawn(async move {
+            tokio::select! {
+                biased;
+                () = ended => {
+                    if link.abort_download(&watched) {
+                        on_ended();
                     }
-                    since => since.map(|since| since + limit),
                 }
-            };
-            // The sender lives as long as the link, which `self` holds,
-            // so `changed` never fails.
-            match deadline {
-                None => {
-                    let _ = progress.changed().await;
-                }
-                Some(deadline) => tokio::select! {
-                    () = tokio::time::sleep_until(deadline) => {}
-                    _ = progress.changed() => {}
-                },
+                _ = sent => {}
+                () = link.abort_when_stalled(&watched, write_timeout) => {}
             }
+        });
+        DownloadTicket {
+            link: Arc::clone(&self.0),
+            stage,
+            tail: Some(Box::new((done, hold))),
         }
     }
+}
 
-    /// Keeps `item` until the transport took every byte that was handed to
-    /// the connection before the next flush, or until the connection
-    /// closes. A download hands over its slot and its liveness watch when
-    /// its body is dropped, which the server does once the last chunk is
-    /// in its buffer, before the transport took it.
-    pub(crate) fn hold_until_sent(&self, item: Box<dyn Send>) {
-        let mut gate = self.0.lock();
+/// A download's claim on its connection, from
+/// [`ConnectionAbort::watch_download`].
+pub(crate) struct DownloadTicket {
+    link: Arc<Link>,
+    stage: Arc<StageCell>,
+    tail: Option<Box<dyn Send>>,
+}
+
+#[cfg(test)]
+impl DownloadTicket {
+    /// Closes the connection, if the download is still active. Returns
+    /// whether it was active.
+    fn abort(&self) -> bool {
+        self.link.abort_download(&self.stage)
+    }
+}
+
+impl Drop for DownloadTicket {
+    fn drop(&mut self) {
+        let Some(tail) = self.tail.take() else {
+            return;
+        };
+        let mut gate = self.link.lock();
         if gate.closed {
+            self.stage.end(&mut gate, Stage::Completed);
             drop(gate);
-            drop(item);
+            drop(tail);
         } else {
-            gate.held.push(item);
+            gate.held.push(Held {
+                stage: Arc::clone(&self.stage),
+                _tail: tail,
+            });
         }
     }
 }
@@ -343,7 +489,7 @@ fn refused() -> std::io::Error {
 
 impl<I> Drop for TrackedIo<I> {
     fn drop(&mut self) {
-        self.link.release(true);
+        self.link.close();
     }
 }
 
@@ -413,7 +559,7 @@ impl<I: AsyncWrite + Unpin> AsyncWrite for TrackedIo<I> {
         }
         let flushed = Pin::new(&mut this.io).poll_flush(cx);
         let (changed, sent) = match flushed {
-            Poll::Ready(Ok(())) => (gate.moving(), std::mem::take(&mut gate.held)),
+            Poll::Ready(Ok(())) => (gate.moving(), gate.sent()),
             Poll::Pending => (gate.blocked(), Vec::new()),
             Poll::Ready(Err(_)) => (false, Vec::new()),
         };
@@ -583,36 +729,191 @@ mod tests {
         assert_eq!(got, b"before");
     }
 
+    /// A ticket of a download whose object never ends, and the receiver
+    /// that ends when the connection drops what the download held.
+    fn ticket(abort: &ConnectionAbort) -> (DownloadTicket, tokio::sync::oneshot::Receiver<()>) {
+        let (held, released) = tokio::sync::oneshot::channel::<()>();
+        let ticket = abort.watch_download(
+            std::future::pending(),
+            Duration::from_secs(3600),
+            Box::new(held),
+            || {},
+        );
+        (ticket, released)
+    }
+
+    fn is_released(released: &mut tokio::sync::oneshot::Receiver<()>) -> bool {
+        released.try_recv() == Err(tokio::sync::oneshot::error::TryRecvError::Closed)
+    }
+
     #[tokio::test]
-    async fn what_an_answer_holds_goes_at_a_flush_or_when_the_transport_closes() {
+    async fn what_a_download_holds_goes_at_a_flush_or_when_the_transport_closes() {
         let (_peer, io) = tokio::io::duplex(1024);
         let (abort, _aborted, mut io) = ConnectionAbort::new(io);
-        let (held, mut released) = tokio::sync::oneshot::channel::<()>();
-        abort.hold_until_sent(Box::new(held));
-        assert!(released.try_recv().is_err());
+        let (download, mut released) = ticket(&abort);
+        drop(download);
+        assert!(!is_released(&mut released));
         io.flush().await.unwrap();
-        assert!(
-            released
-                .try_recv()
-                .is_err_and(|e| e == tokio::sync::oneshot::error::TryRecvError::Closed)
-        );
+        assert!(is_released(&mut released));
 
-        let (held, mut released) = tokio::sync::oneshot::channel::<()>();
-        abort.hold_until_sent(Box::new(held));
+        let (download, mut released) = ticket(&abort);
+        drop(download);
         drop(io);
-        assert!(
-            released
-                .try_recv()
-                .is_err_and(|e| e == tokio::sync::oneshot::error::TryRecvError::Closed)
-        );
+        assert!(is_released(&mut released));
         // After the transport closed, nothing is held any more.
-        let (held, mut released) = tokio::sync::oneshot::channel::<()>();
-        abort.hold_until_sent(Box::new(held));
+        let (download, mut released) = ticket(&abort);
+        drop(download);
+        assert!(is_released(&mut released));
+    }
+
+    /// Completion and abort of a download: the first wins, the other does
+    /// nothing.
+    #[tokio::test]
+    async fn a_completed_download_closes_nothing_and_an_aborted_one_stays_aborted() {
+        let (_peer, io) = tokio::io::duplex(1024);
+        let (abort, _aborted, mut io) = ConnectionAbort::new(io);
+        let (download, _released) = ticket(&abort);
+        let stage = Arc::clone(&download.stage);
+        drop(download);
+        io.flush().await.unwrap();
+        assert!(!abort.0.abort_download(&stage));
+        assert!(!abort.0.lock().aborted);
+        io.write_all(b"next").await.unwrap();
+
+        let (download, _released) = ticket(&abort);
+        assert!(download.abort());
+        assert!(!download.abort());
+        let stage = Arc::clone(&download.stage);
+        drop(download);
+        assert!(io.flush().await.is_err());
+        drop(io);
+        assert_eq!(stage.get(&abort.0.lock()), Stage::Aborted);
+    }
+
+    /// Takes what the object sends when it is dropped: its object ends the
+    /// moment the connection lets go of what the download held, that is
+    /// right after the download completed.
+    struct EndsWhenDropped(Option<tokio::sync::oneshot::Sender<()>>);
+
+    impl Drop for EndsWhenDropped {
+        fn drop(&mut self) {
+            if let Some(end) = self.0.take() {
+                let _ = end.send(());
+            }
+        }
+    }
+
+    /// Reads one answer from `client`, with its body unless it answers a
+    /// `HEAD`. Returns the status line and the body.
+    async fn read_answer<R: tokio::io::AsyncBufRead + Unpin>(
+        client: &mut R,
+        head: bool,
+    ) -> (String, Vec<u8>) {
+        use tokio::io::AsyncBufReadExt;
+        let mut status = String::new();
         assert!(
-            released
-                .try_recv()
-                .is_err_and(|e| e == tokio::sync::oneshot::error::TryRecvError::Closed)
+            client.read_line(&mut status).await.unwrap() > 0,
+            "the connection closed"
         );
+        let mut len = 0;
+        loop {
+            let mut line = String::new();
+            assert!(client.read_line(&mut line).await.unwrap() > 0);
+            if line == "\r\n" {
+                break;
+            }
+            if let Some((name, value)) = line.split_once(':')
+                && name.eq_ignore_ascii_case("content-length")
+            {
+                len = value.trim().parse().unwrap();
+            }
+        }
+        let mut body = vec![0u8; if head { 0 } else { len }];
+        client.read_exact(&mut body).await.unwrap();
+        (status.trim_end().to_owned(), body)
+    }
+
+    /// The download completes, and its object ends right after: the
+    /// watcher finds both the end of the object and the completion when it
+    /// next runs, and takes the end of the object first. The pipelined
+    /// request after the download is answered, and the connection stays
+    /// open for one more.
+    #[tokio::test]
+    async fn an_object_that_ends_right_after_its_download_completed_leaves_the_connection_open() {
+        use axum::response::IntoResponse;
+
+        let resets = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (observed, mut end_observed) = tokio::sync::mpsc::unbounded_channel::<()>();
+        let download = {
+            let resets = Arc::clone(&resets);
+            move |request: Request| async move {
+                let abort = request.extensions().get::<ConnectionAbort>().unwrap();
+                let (end, ending) = tokio::sync::oneshot::channel::<()>();
+                let ended = async move {
+                    if ending.await.is_err() {
+                        std::future::pending::<()>().await;
+                    }
+                    let _ = observed.send(());
+                };
+                let ticket = abort.watch_download(
+                    ended,
+                    Duration::from_secs(3600),
+                    Box::new(EndsWhenDropped(Some(end))),
+                    move || {
+                        resets.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    },
+                );
+                // One chunk, then the end, which drops the ticket.
+                let body = futures_util::stream::unfold(Some(ticket), |ticket| async move {
+                    ticket.map(|ticket| {
+                        drop(ticket);
+                        (
+                            Ok::<_, std::io::Error>(bytes::Bytes::from_static(b"object")),
+                            None,
+                        )
+                    })
+                });
+                (
+                    [(axum::http::header::CONTENT_LENGTH, "6")],
+                    axum::body::Body::from_stream(body),
+                )
+                    .into_response()
+            }
+        };
+        let router = Router::new()
+            .route("/download", axum::routing::get(download))
+            .route("/other", axum::routing::get(|| async { "other" }));
+        let (client, server) = tokio::io::duplex(1 << 16);
+        tokio::spawn(serve_connection(server, router, Duration::from_secs(3600)));
+        let mut client = tokio::io::BufReader::new(client);
+        client
+            .get_mut()
+            .write_all(
+                b"GET /download HTTP/1.1\r\nHost: provider\r\n\r\n\
+                  HEAD /other HTTP/1.1\r\nHost: provider\r\n\r\n",
+            )
+            .await
+            .unwrap();
+        let (status, body) = read_answer(&mut client, false).await;
+        assert_eq!(
+            (status.as_str(), body.as_slice()),
+            ("HTTP/1.1 200 OK", &b"object"[..])
+        );
+        let (status, _) = read_answer(&mut client, true).await;
+        assert_eq!(status, "HTTP/1.1 200 OK");
+        // The watcher saw the object end, and has done what it does then.
+        end_observed.recv().await.unwrap();
+        client
+            .get_mut()
+            .write_all(b"GET /other HTTP/1.1\r\nHost: provider\r\n\r\n")
+            .await
+            .unwrap();
+        let (status, body) = read_answer(&mut client, false).await;
+        assert_eq!(
+            (status.as_str(), body.as_slice()),
+            ("HTTP/1.1 200 OK", &b"other"[..])
+        );
+        assert_eq!(resets.load(std::sync::atomic::Ordering::SeqCst), 0);
     }
 
     /// What the paused transport and the aborting thread saw, in order.
@@ -776,7 +1077,8 @@ mod tests {
             let valve = Valve::default();
             let (abort, _aborted, mut io) = ConnectionAbort::new(valve.clone());
             assert!(write_once(&mut io).is_pending());
-            let mut stalled = Box::pin(abort.abort_when_stalled(LIMIT));
+            let stage = StageCell::new();
+            let mut stalled = Box::pin(abort.0.abort_when_stalled(&stage, LIMIT));
             assert!(poll_once(&mut stalled).await.is_pending());
             tokio::time::advance(LIMIT - Duration::from_millis(1)).await;
             valve.set(true);
@@ -803,7 +1105,8 @@ mod tests {
         let valve = Valve::default();
         let (abort, aborted, mut io) = ConnectionAbort::new(valve.clone());
         assert!(write_once(&mut io).is_pending());
-        let mut stalled = Box::pin(abort.abort_when_stalled(LIMIT));
+        let stage = StageCell::new();
+        let mut stalled = Box::pin(abort.0.abort_when_stalled(&stage, LIMIT));
         assert!(poll_once(&mut stalled).await.is_pending());
         tokio::time::advance(LIMIT - Duration::from_millis(1)).await;
         assert!(write_once(&mut io).is_pending());

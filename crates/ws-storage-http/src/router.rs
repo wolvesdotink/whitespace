@@ -23,7 +23,7 @@ use ws_storage::{
 use crate::Shared;
 use crate::conditional::{self, Precondition};
 use crate::problem::{code_of, problem};
-use crate::serve::ConnectionAbort;
+use crate::serve::{ConnectionAbort, DownloadTicket};
 
 /// Media types of section 1 of the binding.
 pub(crate) const OCTET_STREAM: &str = "application/octet-stream";
@@ -554,7 +554,9 @@ fn insert_etag(headers: &mut HeaderMap, etag: &str) {
 /// That task and the download's slot last until the transport took the
 /// last byte of the answer, or the connection closed: the server drops
 /// the body as soon as the last chunk is in its buffer, and those bytes
-/// are not yet handed to the transport.
+/// are not yet handed to the transport. Once the transport took them, the
+/// download is completed, and the task closes the connection for it no
+/// more.
 fn stream_body<B, S, K, C>(
     shared: &Shared<B, S, K, C>,
     download: Download<B, S, K, C>,
@@ -578,38 +580,25 @@ where
             }
         }
     };
-    // Ends once the transport took the last byte of the answer, or the
-    // connection closed. Without a connection, it ends with the body.
-    let (done, sent) = tokio::sync::oneshot::channel::<()>();
-    if let Some(abort) = abort.cloned() {
-        let ended = download.ended();
-        let note_reset = note_reset.clone();
-        let write_timeout = shared.limits.download_write_timeout;
-        tokio::spawn(async move {
-            tokio::select! {
-                biased;
-                () = ended => {
-                    note_reset();
-                    abort.abort();
-                }
-                _ = sent => {}
-                // The transport took no bytes for too long while bytes
-                // waited for it. Time the body spends on storage does not
-                // count.
-                () = abort.abort_when_stalled(write_timeout) => {}
-            }
-        });
-    }
+    // With a connection, the ticket holds the slot until the transport
+    // took the last byte. Without one, the slot goes with the body.
+    let (ticket, permit) = match abort {
+        Some(abort) => (
+            Some(abort.watch_download(
+                download.ended(),
+                shared.limits.download_write_timeout,
+                Box::new(permit),
+                note_reset.clone(),
+            )),
+            None,
+        ),
+        None => (None, Some(permit)),
+    };
     let state = Streaming {
         ended: Box::pin(download.ended()),
         download,
-        _release: Release {
-            tail: Some(Tail {
-                _done: done,
-                _permit: permit,
-            }),
-            connection: abort.cloned(),
-        },
+        _ticket: ticket,
+        _permit: permit,
     };
     let stream = futures_util::stream::unfold(Some(state), move |state| {
         let note_reset = note_reset.clone();
@@ -653,30 +642,8 @@ where
 struct Streaming<B, S, K, C> {
     download: Download<B, S, K, C>,
     ended: std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>,
-    _release: Release,
-}
-
-/// What a download holds until the transport took its last byte: its
-/// slot, and the sender whose drop ends its liveness watch.
-struct Tail {
-    _done: tokio::sync::oneshot::Sender<()>,
-    _permit: tokio::sync::OwnedSemaphorePermit,
-}
-
-/// Hands the [`Tail`] to the connection when the body is dropped, which
-/// keeps it until the transport took the bytes still in the server's
-/// buffer. Without a connection, the tail goes with the body.
-struct Release {
-    tail: Option<Tail>,
-    connection: Option<ConnectionAbort>,
-}
-
-impl Drop for Release {
-    fn drop(&mut self) {
-        if let (Some(tail), Some(connection)) = (self.tail.take(), &self.connection) {
-            connection.hold_until_sent(Box::new(tail));
-        }
-    }
+    _ticket: Option<DownloadTicket>,
+    _permit: Option<tokio::sync::OwnedSemaphorePermit>,
 }
 
 impl<B, S, K, C> Shared<B, S, K, C>
