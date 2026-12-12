@@ -416,15 +416,16 @@ impl Dispatcher {
     /// pairs whose final attempt lost its lease without a recorded result,
     /// for example because the process crashed during the handler.
     async fn expire(&self) -> Result<(), Error> {
-        let rows: Vec<(Uuid, String, i32, Option<String>)> = sqlx::query_as(EXPIRE_SQL)
+        let rows: Vec<(Uuid, String, i32)> = sqlx::query_as(EXPIRE_SQL)
             .bind(&self.topics)
             .bind(&self.names)
             .bind(self.max_attempts())
             .fetch_all(self.state.pool())
             .await?;
-        for (event_id, handler, attempt, last_error) in rows {
-            let error = last_error.unwrap_or_default();
-            error!(%event_id, %handler, attempt, %error, "delivery is dead");
+        // Not the stored error: it can be free-form text from any handler,
+        // also from earlier releases, and logs outlive an erasure.
+        for (event_id, handler, attempt) in rows {
+            error!(%event_id, %handler, attempt, "delivery is dead: the lease of its final attempt expired");
         }
         Ok(())
     }
@@ -476,7 +477,7 @@ SET status = 'dead',
 FROM ws_core.events e, unnest($1::text[], $2::text[]) AS s (topic, handler)
 WHERE e.id = d.event_id AND s.topic = e.topic AND s.handler = d.handler
     AND d.status = 'pending' AND d.next_attempt_at <= now() AND d.attempts >= $3
-RETURNING d.event_id, d.handler, d.attempts, d.last_error
+RETURNING d.event_id, d.handler, d.attempts
 ";
 
 /// Picks due pairs for known handlers that have attempts left, skips rows

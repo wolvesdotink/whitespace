@@ -1,5 +1,7 @@
 //! What the dispatcher logs when the database fails: the error's kind,
-//! SQLSTATE and constraint, never its message, which can quote values.
+//! SQLSTATE and constraint, never its message, which can quote values. And
+//! what it logs when the lease of a final attempt expires: never the error
+//! text stored with the delivery.
 //!
 //! A trigger makes the database fail with a message that holds a marker.
 //! The log lines are captured by a subscriber of this test, which stops the
@@ -159,6 +161,35 @@ async fn a_failed_result_write_logs_no_database_message(pool: PgPool) {
     let lines = logs_until(&pool, &registry, "could not record delivery result").await;
     let line = the_line(&lines, "could not record delivery result");
     assert!(line.contains("SQLSTATE P0001"), "{line}");
+    for line in &lines {
+        assert!(!line.contains(MARKER), "{line}");
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_expired_final_lease_logs_no_stored_error(pool: PgPool) {
+    let registry = registry([
+        TestModule::new("feed").subscribe(common::counting("a", &common::Calls::default()))
+    ]);
+    registry.migrate(&pool).await.unwrap();
+    let id = publish(&pool, &Ping { n: 1 }).await;
+    // The final attempt was claimed with an earlier error stored, then its
+    // process died before it recorded a result, and the lease expired.
+    sqlx::query(
+        "UPDATE ws_core.deliveries \
+         SET attempts = $2, last_error = $3, next_attempt_at = now() - interval '1 minute' \
+         WHERE event_id = $1",
+    )
+    .bind(id)
+    .bind(i32::try_from(fast_config().max_attempts).unwrap())
+    .bind(format!("an earlier release wrote {MARKER}"))
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let lines = logs_until(&pool, &registry, "delivery is dead").await;
+    let line = the_line(&lines, "delivery is dead");
+    assert!(line.contains("feed.a"), "{line}");
     for line in &lines {
         assert!(!line.contains(MARKER), "{line}");
     }
