@@ -338,7 +338,7 @@ Parsing, in this order:
 
 The batch only frames the envelopes. Parsing it does not parse them: the provider verifies each lease on its own, so that one bad lease does not hold up the others. The same envelope may appear more than once, and a provider handles each copy as a separate lease.
 
-A batch is at most 8659044 bytes: the version, the count, 16 entries of 4 + 540672 bytes and the largest extension list. Before parsing, a provider MUST reject a body exceeding 8659044 bytes with `413 too_large` and MUST enforce that cap while reading. Within that cap, a framing error uses its parser code. After successful parsing, a count above the provider's advertised maximum gives `413 too_large`. So a count of 17 is always `400 over_limit`, whatever the provider advertises, and every body has exactly one outcome.
+A batch is at most 8659044 bytes: the version, the count, 16 entries of 4 + 540672 bytes and the largest extension list. Before parsing, a provider MUST reject a body exceeding 8659044 bytes with `413 too_large` and MUST enforce that cap while reading. Within that cap, a framing error uses its parser code. After successful parsing, a count above the provider's advertised maximum gives `413 too_large`. Within the body cap, a count of 17 yields `400 over_limit` for a supported batch version, regardless of the advertised maximum. So every body has exactly one outcome.
 
 ### 6.2 What the provider does
 
@@ -639,7 +639,7 @@ Codes of this document:
 
 The hub's delist endpoint uses the same codes: `malformed` for a bad cursor or provider id, `not_found` for a provider id the hub keeps no list for or a cursor that is neither 0 nor the sequence number of an entry of that provider's list (section 7.1), `rate_limited` and `unavailable`. A provider treats each of them as a failed poll.
 
-The codes `manifest_mismatch`, `unknown_source`, `lease_mismatch` and `cursor_mismatch` are never sent over HTTP. They are the results of checks that a viewer or the hub makes on what it received. A refusal inside a lease batch answer (section 6.3) uses the codes of this section without a status.
+The codes `manifest_mismatch`, `unknown_source`, `lease_mismatch` and `cursor_mismatch` are never sent over HTTP. These codes report local verification failures at the receiver. A refusal inside a lease batch answer (section 6.3) uses the codes of this section without a status.
 
 Why 403 for `delisted` and not 451: a delisting can follow a scan as well as a legal request (storage section 16), and its reason is the hub's to give.
 
