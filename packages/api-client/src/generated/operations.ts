@@ -48,10 +48,10 @@ export const operationTable = {
     }
   },
   "/identity/accounts/{account}/export": {
-    "get": {
+    "post": {
       "signed": true,
       "success": {
-        "200": "ndjson"
+        "200": "sealed"
       }
     }
   },

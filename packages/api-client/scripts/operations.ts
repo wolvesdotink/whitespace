@@ -49,10 +49,10 @@ export function needsSignature(spec: JsonObject, operation: JsonObject, where: s
 }
 
 /**
- * How the client reads a success: JSON, JSON Lines kept as text, which is
- * how the account export streams its bundle, or no body.
+ * How the client reads a success: JSON, a sealed export whose framing the
+ * client checks (the account export), or no body.
  */
-export type SuccessBody = "json" | "ndjson" | "none";
+export type SuccessBody = "json" | "sealed" | "none";
 
 export interface OperationEntry {
   signed: boolean;
@@ -137,8 +137,8 @@ function successBodies(operation: JsonObject, where: string): Record<string, Suc
     const types = Object.keys(content);
     if (types.length === 1 && types[0] === "application/json") {
       success[status] = "json";
-    } else if (types.length === 1 && types[0] === "application/x-ndjson") {
-      success[status] = "ndjson";
+    } else if (types.length === 1 && types[0] === "application/vnd.whitespace.sealed-export") {
+      success[status] = "sealed";
     } else {
       fail(where, `response ${status} of type ${types.join(", ")}`);
     }

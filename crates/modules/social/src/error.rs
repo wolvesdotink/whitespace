@@ -99,7 +99,7 @@ impl IntoResponse for Failure {
                 .with_detail(detail)
                 .into_response(),
             Self::Database(err) => {
-                error!(error = %err, "social: database error");
+                error!(error = %ws_core::loggable_database_error(&err), "social: database error");
                 Problem::new(StatusCode::SERVICE_UNAVAILABLE)
                     .with_detail("The database did not answer.")
                     .into_response()

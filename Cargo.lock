@@ -3822,6 +3822,7 @@ dependencies = [
  "ws-profiles",
  "ws-protocol",
  "ws-social",
+ "zeroize",
 ]
 
 [[package]]

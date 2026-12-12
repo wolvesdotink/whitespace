@@ -40,16 +40,31 @@ describe("the operation table", () => {
     });
   });
 
-  test("a response of JSON Lines", () => {
+  test("a sealed export", () => {
     const table = operationTable(
       spec({
-        responses: { "200": { description: "lines", content: { "application/x-ndjson": {} } } },
+        responses: {
+          "200": {
+            description: "sealed",
+            content: { "application/vnd.whitespace.sealed-export": {} },
+          },
+        },
       }),
     );
 
     expect(table).toEqual({
-      "/things/{id}": { get: { signed: false, success: { "200": "ndjson" } } },
+      "/things/{id}": { get: { signed: false, success: { "200": "sealed" } } },
     });
+  });
+
+  test("JSON Lines are not a body the client reads", () => {
+    expect(() =>
+      operationTable(
+        spec({
+          responses: { "200": { description: "lines", content: { "application/x-ndjson": {} } } },
+        }),
+      ),
+    ).toThrow(/application\/x-ndjson/);
   });
 
   test("no security, and an empty requirement, are unsigned", () => {

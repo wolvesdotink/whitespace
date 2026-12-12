@@ -273,6 +273,13 @@ async fn a_deleted_account_leaves_only_what_the_deletion_keeps(pool: PgPool) {
         );
     }
 
+    // The unsigned status route answers no-store through the production
+    // middleware, before the deletion and after it, so no cache keeps an
+    // answer that the deletion or the cleanup changes.
+    let status = setup.send(get(&deletion_path(gone))).await;
+    assert_status(&status, StatusCode::NOT_FOUND);
+    assert_eq!(status.header("cache-control"), "no-store");
+
     let reply = setup
         .send(request(
             "POST",
@@ -286,6 +293,7 @@ async fn a_deleted_account_leaves_only_what_the_deletion_keeps(pool: PgPool) {
     // From the moment the hub accepted it, before any handler ran.
     let status = setup.send(get(&deletion_path(gone))).await;
     assert_status(&status, StatusCode::OK);
+    assert_eq!(status.header("cache-control"), "no-store");
     assert_eq!(status.json()["complete"], false);
     assert_status(
         &setup.send(get(&format!("/profiles/{HANDLE}"))).await,
@@ -306,11 +314,7 @@ async fn a_deleted_account_leaves_only_what_the_deletion_keeps(pool: PgPool) {
         &setup.call(gone, "GET", "/profiles/me").await,
         StatusCode::UNAUTHORIZED,
     );
-    let export = format!("/identity/accounts/{}/export", hex(gone.account.as_bytes()));
-    assert_status(
-        &setup.call(gone, "GET", &export).await,
-        StatusCode::UNAUTHORIZED,
-    );
+    assert_status(&setup.export(gone).await.0, StatusCode::UNAUTHORIZED);
 
     run_outbox(&pool).await;
     let status = setup.send(get(&deletion_path(gone))).await;
@@ -368,13 +372,20 @@ async fn the_export_bundles_every_module(pool: PgPool) {
     let setup = Setup::start(pool.clone()).await;
     let filled = fill(&setup).await;
     let gone = &filled.gone;
-    let path = format!("/identity/accounts/{}/export", hex(gone.account.as_bytes()));
-    let reply = setup.call(gone, "GET", &path).await;
+    let (reply, bundle) = setup.export(gone).await;
     assert_status(&reply, StatusCode::OK);
-    assert_eq!(reply.header("content-type"), "application/x-ndjson");
+    assert_eq!(
+        reply.header("content-type"),
+        "application/vnd.whitespace.sealed-export"
+    );
     assert_eq!(reply.header("cache-control"), "no-store");
-    assert_eq!(reply.body.last(), Some(&b'\n'));
-    let lines: Vec<Value> = reply.body[..reply.body.len() - 1]
+    // What crossed the connection is sealed: no line of the bundle and no
+    // identifier of the account appears in it.
+    let account_hex = hex(gone.account.as_bytes());
+    assert!(!String::from_utf8_lossy(&reply.body).contains(&account_hex));
+    let bundle = bundle.unwrap_or_default();
+    assert_eq!(bundle.last(), Some(&b'\n'));
+    let lines: Vec<Value> = bundle[..bundle.len() - 1]
         .split(|&b| b == b'\n')
         .map(|line| serde_json::from_slice(line).unwrap_or_else(|err| panic!("{err}")))
         .collect();

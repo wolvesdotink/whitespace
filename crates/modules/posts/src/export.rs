@@ -103,13 +103,7 @@ impl AccountExport for PostsExport {
 /// hold.
 fn handler_error(failure: Failure) -> HandlerError {
     match failure {
-        Failure::Database(err) => {
-            let code = err
-                .as_database_error()
-                .and_then(|db| db.code())
-                .map_or_else(|| "none".to_owned(), |code| code.into_owned());
-            format!("a database error, SQLSTATE {code}").into()
-        }
+        Failure::Database(err) => ws_core::loggable_database_error(&err).into(),
         Failure::Internal(what) => what.into(),
         Failure::Refused { .. } => "a refusal".into(),
     }

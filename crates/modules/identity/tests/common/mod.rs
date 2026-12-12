@@ -451,6 +451,7 @@ impl Hub {
         let plaintext = self
             .open_export(&recipient, &bytes)
             .unwrap_or_else(|err| panic!("{err}"));
+        ws_core::check_bundle(&plaintext).unwrap_or_else(|err| panic!("{err}"));
         json_lines(&plaintext)
     }
 

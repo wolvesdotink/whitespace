@@ -39,6 +39,12 @@ const LOCK_ATTEMPTS: usize = 3;
 /// The media type of a sealed export.
 pub(crate) const SEALED_EXPORT: &str = "application/vnd.whitespace.sealed-export";
 
+/// The body of a sealed export in the API description: bytes, not text.
+/// Only the device that holds the decapsulation key can read them.
+#[derive(ToSchema)]
+#[schema(value_type = String, format = Binary)]
+pub struct SealedExportBytes(#[allow(dead_code)] Vec<u8>);
+
 /// The body of an export request.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct NewExport {
@@ -93,7 +99,7 @@ fn malformed(detail: &'static str) -> Failure {
             description = "The sealed export, streamed. It is ciphertext: verify and decrypt \
                            it as section 10.9 of docs/protocol/identity.md says before using \
                            any of it.",
-            body = Vec<u8>,
+            body = SealedExportBytes,
             content_type = "application/vnd.whitespace.sealed-export",
         ),
         (
@@ -369,7 +375,7 @@ fn sqlstate(error: &sqlx::Error) -> String {
 /// What a log line may say about an export error.
 fn describe(error: &ExportError) -> String {
     match error {
-        ExportError::Database(err) => format!("a database error, SQLSTATE {}", sqlstate(err)),
+        ExportError::Database(err) => ws_core::loggable_database_error(err),
         ExportError::Internal(what) => (*what).to_owned(),
         ExportError::Closed => "the reader closed the export".to_owned(),
     }

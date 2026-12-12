@@ -33,6 +33,7 @@
 //! ```
 
 pub mod config;
+pub mod export_signer;
 mod health;
 pub mod middleware;
 
@@ -62,6 +63,7 @@ use ws_protocol::identity::Audience;
 use ws_social::SocialGraph;
 
 use crate::config::{Config, Limits};
+use crate::export_signer::HubExportSigner;
 
 /// How long the pool may take to close after the server stopped.
 const POOL_CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -179,21 +181,27 @@ pub fn openapi_json(
 /// The state the routes share: the pool, the identity module's verifier
 /// of signed requests for `audience`, the identity module's key directory
 /// and account standing, the social module's follow graph, the sections
-/// of the account export of the modules in `registry`, and the hub media
-/// key that signs publication records.
+/// of the account export of the modules in `registry`, the hub media key
+/// that signs publication records and, if set, the hub directory key that
+/// signs the headers of sealed exports.
 pub fn state(
     registry: &ModuleRegistry,
     pool: PgPool,
     audience: Audience,
     media_key: HubMediaKey,
+    export_signer: Option<HubExportSigner>,
 ) -> AppState {
-    AppState::new(pool)
+    let state = AppState::new(pool)
         .with_request_verifier(IdentityVerifier::new(audience))
         .with_key_directory(IdentityDirectory::new())
         .with_account_standing(IdentityDirectory::new())
         .with_follow_graph(SocialGraph::new())
         .with_account_exports(registry.account_exports())
-        .with_extension(media_key)
+        .with_extension(media_key);
+    match export_signer {
+        Some(signer) => state.with_export_signer(signer),
+        None => state,
+    }
 }
 
 /// Builds the complete HTTP application.
@@ -330,7 +338,13 @@ pub async fn run(config: Config) -> Result<(), RunError> {
 
     let app = app(
         &registry,
-        state(&registry, pool.clone(), config.audience, config.media_key),
+        state(
+            &registry,
+            pool.clone(),
+            config.audience,
+            config.media_key,
+            config.export_signer,
+        ),
         config.limits,
     )?;
     let server = axum::serve(listener, app)

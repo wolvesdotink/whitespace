@@ -28,7 +28,18 @@ if (result.ok) {
 
 There is one method per HTTP method: `get`, `put`, `post`, `delete` and `patch`. Each takes a path as the spec writes it, with its `{parameters}`, and an options object with `path`, `query`, `body` and `signal` as the operation needs them. TypeScript refuses a path, a parameter or a body the spec does not have.
 
-A call never throws and never retries. It returns `{ ok: true, status, data, headers }` for a success the spec lists, or `{ ok: false, error }`. The client does not check `data` against the schema: it trusts the hub to send what the spec says. An operation that answers JSON Lines, which today is only the account export (`GET /identity/accounts/{account}/export`), gives `data` as the text received, so the caller can save the bundle as it is or read it line by line.
+A call never throws and never retries. It returns `{ ok: true, status, data, headers }` for a success the spec lists, or `{ ok: false, error }`. The client does not check `data` against the schema: it trusts the hub to send what the spec says. The account export (`POST /identity/accounts/{account}/export`) is the one operation that answers something else: a sealed export, described in [section 10.9 of the identity protocol](../../docs/protocol/identity.md).
+
+### The sealed export
+
+The hub encrypts the bundle for the requesting device and binds it to the signed export request. The request body names a fresh ML-KEM-1024 encapsulation key; only the device that holds the matching decapsulation key can read the answer. This client does not decrypt or verify it. It checks only the outer framing as the bytes arrive, and returns `ok: true` only when the stream ended exactly after the chunk marked last. Then `data` is a `SealedExport`: `{ kind: "sealed_export", bytes, length, chunks }`.
+
+- `bytes` is ciphertext, not a readable export. Nothing in it is authenticated yet.
+- An export that stops before its last chunk fails with `ApiResponseError` reason `incomplete_export`. The hub ends the stream that way when the export fails or runs past its deadline, and a broken connection looks the same. Discard what arrived and ask for a new export.
+- Framing that is wrong fails with `malformed_export`. A body that fails while it is read fails with `ApiNetworkError`.
+- To avoid holding a large export in memory, pass `onSealedBytes`. It receives each piece once the framing so far is right, and `bytes` is then `undefined`. If the call does not return `ok: true`, discard everything the callback received. A callback that throws ends the call with `export_callback_failed`.
+
+After `ok: true`, the caller must open the export before using any of it: verify the export header with the hub root key and the certificates the export carries, check that it names this account, this request and this recipient key, then decrypt the chunks in order. `open_sealed_export` in the Rust crate `ws-protocol` does all of that, and `check_bundle` in `ws-core` then checks that the bundle inside ends with its end line and that the record count matches. `SealedExportFramer` is exported for callers that read the stream some other way.
 
 The client reads each piece of caller input once: the options, each path parameter, the query and each of its names and values, the body and the signal. So a getter that returns a new value on each read cannot make it sign one value and send another. When reading the input fails, the call returns a request error and nothing is signed or sent. The `reason` depends on where it fails:
 

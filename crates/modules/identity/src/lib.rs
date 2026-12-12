@@ -156,7 +156,7 @@ use crate::env::Env;
 pub use clock::{Clock, ManualClock, SystemClock};
 pub use directory::IdentityDirectory;
 pub use error::{Code, Place, Refusal, status};
-pub use export_route::NewExport;
+pub use export_route::{NewExport, SealedExportBytes};
 pub use routes::{
     AccountCreated, AccountKeysView, DeletionView, DeviceView, NewAccount, NewAccountDeletion,
     NewCertificate, NewRevocation, NewSignOut, Reservation, ReservationRequest, RevocationKindView,

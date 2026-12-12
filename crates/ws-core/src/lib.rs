@@ -82,11 +82,12 @@ pub use auth::{
 };
 pub use dispatch::{Backoff, Delivery, Dispatcher, DispatcherConfig, HandlerError, Subscription};
 pub use erasure::{AccountDeleted, erase_account, erasure_pending};
-pub use error::Error;
+pub use error::{Error, loggable_database_error};
 pub use event::{Event, EventEnvelope, publish};
 pub use export::{
-    AccountExport, BundleHeader, EXPORT_FORMAT, EXPORT_VERSION, ExportChunk, ExportError,
-    ExportFuture, ExportHeaderSigner, ExportSink, write_bundle,
+    AccountExport, BundleError, BundleHeader, BundleSummary, EXPORT_FORMAT, EXPORT_VERSION,
+    ExportChunk, ExportError, ExportFuture, ExportHeaderSigner, ExportSink, check_bundle,
+    write_bundle,
 };
 pub use migrate::{Migration, migrate, migrate_core_through};
 pub use module::{AppState, Module, ModuleRegistry};

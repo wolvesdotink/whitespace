@@ -298,7 +298,7 @@ impl IntoResponse for Failure {
                 problem.into_response()
             }
             Self::Database(err) => {
-                error!(error = %err, "posts: database error");
+                error!(error = %ws_core::loggable_database_error(&err), "posts: database error");
                 Problem::new(StatusCode::SERVICE_UNAVAILABLE)
                     .with_detail("The database did not answer.")
                     .into_response()

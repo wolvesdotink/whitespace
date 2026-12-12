@@ -3,6 +3,7 @@
 
 import type { ApiError } from "./errors.ts";
 import type { paths } from "./generated/openapi.ts";
+import type { SealedExport } from "./sealed.ts";
 
 export type { components, paths } from "./generated/openapi.ts";
 
@@ -44,10 +45,40 @@ type BodyOption<O> = O extends { requestBody: { content: { "application/json": i
 /** What a call takes besides the path: parameters, body and an abort signal. */
 export type RequestOptions<O> = PathOption<O> &
   QueryOption<O> &
-  BodyOption<O> & {
+  BodyOption<O> &
+  SealedOption<O> & {
     /** Aborts the call. The client never aborts or retries on its own. */
     signal?: AbortSignal;
   };
+
+type AnswersSealed<O> = true extends {
+  [S in keyof Responses<O>]: Responses<O>[S] extends {
+    content: { "application/vnd.whitespace.sealed-export": unknown };
+  }
+    ? true
+    : false;
+}[keyof Responses<O>]
+  ? true
+  : false;
+
+type SealedOption<O> =
+  AnswersSealed<O> extends true
+    ? {
+        /**
+         * Receives the bytes of a sealed export as they arrive, after the
+         * client checked their framing so far, so a large export need not
+         * be held in memory. The result's `bytes` is then `undefined`.
+         *
+         * The bytes are ciphertext. They are not a complete export until the
+         * call returns `ok: true`: if it returns a failure, the caller must
+         * discard everything this callback received. Even after `ok: true`,
+         * the caller must open the export with the device's decapsulation key
+         * before using any of it (identity protocol section 10.9). A callback
+         * that throws ends the call with a failure.
+         */
+        onSealedBytes?: (bytes: Uint8Array) => void;
+      }
+    : { onSealedBytes?: never };
 
 /** The options argument, optional when every option is. */
 export type RequestArgs<O> =
@@ -61,8 +92,8 @@ type Responses<O> = O extends { responses: infer R } ? R : never;
 
 type BodyOf<R> = R extends { content: { "application/json": infer D } }
   ? D
-  : R extends { content: { "application/x-ndjson": unknown } }
-    ? string
+  : R extends { content: { "application/vnd.whitespace.sealed-export": unknown } }
+    ? SealedExport
     : undefined;
 
 /** A success response the spec lists, one member per status. */

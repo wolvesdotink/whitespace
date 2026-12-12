@@ -196,7 +196,7 @@ impl IntoResponse for Failure {
                 response
             }
             Self::Database(err) => {
-                error!(error = %err, "profiles: database error");
+                error!(error = %ws_core::loggable_database_error(&err), "profiles: database error");
                 Problem::new(StatusCode::SERVICE_UNAVAILABLE)
                     .with_detail("The database did not answer.")
                     .into_response()

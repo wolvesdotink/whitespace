@@ -324,7 +324,7 @@
           "identity"
         ],
         "summary": "Delete an account with its root key.",
-        "description": "The hub verifies the deletion with the account's root key, as section\n9.5 of the identity protocol says: it must name this account and this\nhub, and the hub clock must lie within 300 seconds of its signing time.\nThe hub then records it at once. There is no delay and no way to cancel\nit. From that moment the hub serves nothing of the account and accepts\nno request of its keys. Each module then removes its data in the\nbackground; `complete` turns true once all of them are done.\n\nNot signed: the deletion, signed by the root key, is the authority. A\ndevice key cannot delete an account. A user who lost every device still\nholds the root key and can delete.\n\nA deletion for an account the hub has already deleted is not verified,\nbecause the hub no longer keeps the root key. The hub answers 200 with\nwhere the deletion stands, however often it is asked.",
+        "description": "The hub verifies the deletion with the account's root key, as section\n9.5 of the identity protocol says: it must name this account and this\nhub, and the hub clock must lie within 300 seconds of its signing time.\nThe hub then records it at once. There is no delay and no way to cancel\nit. From that moment the hub refuses new requests by the account and\nwithholds its data from new origin reads. Each module then removes its\ndata in the background; `complete` turns true once all of them are\ndone.\n\nNot signed: the deletion, signed by the root key, is the authority. A\ndevice key cannot delete an account. A user who lost every device still\nholds the root key and can delete.\n\nA deletion for an account the hub has already deleted is not verified,\nbecause the hub no longer keeps the root key. The hub answers 200 with\nwhere the deletion stands, however often it is asked.",
         "operationId": "delete_account",
         "parameters": [
           {
@@ -399,7 +399,7 @@
             }
           },
           "409": {
-            "description": "`account_busy`: an export of the account is running. Retry when it ended, with a newly signed deletion if this one expired.",
+            "description": "`account_busy` means the deletion could not acquire a required lock within the lock timeout; retry with a newly signed deletion if the original has expired.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -422,12 +422,12 @@
       }
     },
     "/identity/accounts/{account}/export": {
-      "get": {
+      "post": {
         "tags": [
           "identity"
         ],
-        "summary": "Export everything the hub holds about an account.",
-        "description": "Returns one bundle in JSON Lines: a header line, one line per record,\nsections in module order, and an end line with the number of records.\nA bundle without its end line is incomplete; ask again. The format is\ndescribed in the README of the identity crate.\n\nThe bundle is one snapshot of the hub's records, as of the moment the\nexport started. Changes after that moment are not in it. A deletion of\nthe account waits while an export runs, and gives `account_busy` if the\nexport takes longer than its lock timeout.\n\nSigned by any device key of the account, for this account. One export\nper account runs at a time, and the hub runs a few at once.",
+        "summary": "Export everything the hub holds about an account, sealed for the\nrequesting device.",
+        "description": "The body names a fresh ML-KEM-1024 encapsulation key, and the request\nsignature covers it. The hub encrypts the bundle for the requesting\ndevice and binds it to the signed export request. The answer is a\nsealed export as section 10.9 of the identity protocol defines it: an\nexport header signed by the hub directory key with the hub key\ncertificates of that key, then the bundle in sealed chunks. Only the\ndevice that holds the decapsulation key can read it. The device\nverifies the header against its hub keyring before it decrypts\nanything, and accepts the export only if the stream ends exactly after\nthe chunk marked last. A stream that stops before that chunk is\nincomplete: the hub ends it that way when the export fails or runs past\nits deadline.\n\nInside, the bundle is JSON Lines: a header line, one line per record,\nsections in module order, and an end line with the number of records.\nThe format is described in the README of the identity crate. It is one\nsnapshot of the hub's records, as of the moment the export started.\n\nSigned by any device key of the account, for this account. The hub runs\none export per account and at most four at once in all its processes,\nand an export may take 15 minutes from the moment the hub accepted the\nrequest. A deletion of the account waits for a running export for at\nmost its lock timeout, then gives `account_busy`.",
         "operationId": "export",
         "parameters": [
           {
@@ -440,19 +440,29 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewExport"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
-            "description": "The bundle, streamed as JSON Lines.",
+            "description": "The sealed export, streamed. It is ciphertext: verify and decrypt it as section 10.9 of docs/protocol/identity.md says before using any of it.",
             "content": {
-              "application/x-ndjson": {
+              "application/vnd.whitespace.sealed-export": {
                 "schema": {
-                  "type": "string"
+                  "$ref": "#/components/schemas/SealedExportBytes"
                 }
               }
             }
           },
           "400": {
-            "description": "`malformed`: the account id or the signature header does not parse. Also `over_limit`, `unknown_version` and `unsupported_algorithm` for the signature header.",
+            "description": "`malformed`: the account id, the body or the signature header does not parse. `unsupported_algorithm`: the recipient key is not ML-KEM-1024. Also `over_limit` and `unknown_version` for the signature header.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -502,7 +512,17 @@
             }
           },
           "429": {
-            "description": "`export_busy`: the hub runs as many exports as it allows. Retry later.",
+            "description": "`export_busy`: the hub runs as many exports as it allows, or could not lock the account in time. Retry later, with a newly signed request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`export_unavailable`: the hub has no key to sign export headers with.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2594,6 +2614,19 @@
           }
         }
       },
+      "NewExport": {
+        "type": "object",
+        "description": "The body of an export request.",
+        "required": [
+          "recipient_key"
+        ],
+        "properties": {
+          "recipient_key": {
+            "type": "string",
+            "description": "A fresh ML-KEM-1024 encapsulation key of the requesting device, in\nbase64url without padding: the tag byte `0x21` and the 1568-byte\nFIPS 203 key. The hub encrypts the export to it. Make a new key pair\nfor every export and delete the decapsulation key once the export is\nopen."
+          }
+        }
+      },
       "NewPost": {
         "type": "object",
         "description": "A post to publish.",
@@ -3003,6 +3036,11 @@
         "enum": [
           "newest_first"
         ]
+      },
+      "SealedExportBytes": {
+        "type": "string",
+        "format": "binary",
+        "description": "The body of a sealed export in the API description: bytes, not text.\nOnly the device that holds the decapsulation key can read them."
       }
     },
     "securitySchemes": {

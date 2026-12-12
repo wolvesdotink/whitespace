@@ -282,7 +282,7 @@ impl From<Failure> for Problem {
                 .with_code(refusal.code.as_str())
                 .with_detail(refusal.detail),
             Failure::Database(err) => {
-                error!(error = %err, "identity: database error");
+                error!(error = %ws_core::loggable_database_error(&err), "identity: database error");
                 Problem::new(StatusCode::SERVICE_UNAVAILABLE)
                     .with_detail("The database did not answer.")
             }

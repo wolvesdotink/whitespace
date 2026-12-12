@@ -110,9 +110,10 @@ export interface paths {
          *     9.5 of the identity protocol says: it must name this account and this
          *     hub, and the hub clock must lie within 300 seconds of its signing time.
          *     The hub then records it at once. There is no delay and no way to cancel
-         *     it. From that moment the hub serves nothing of the account and accepts
-         *     no request of its keys. Each module then removes its data in the
-         *     background; `complete` turns true once all of them are done.
+         *     it. From that moment the hub refuses new requests by the account and
+         *     withholds its data from new origin reads. Each module then removes its
+         *     data in the background; `complete` turns true once all of them are
+         *     done.
          *
          *     Not signed: the deletion, signed by the root key, is the authority. A
          *     device key cannot delete an account. A user who lost every device still
@@ -136,24 +137,36 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Export everything the hub holds about an account.
-         * @description Returns one bundle in JSON Lines: a header line, one line per record,
-         *     sections in module order, and an end line with the number of records.
-         *     A bundle without its end line is incomplete; ask again. The format is
-         *     described in the README of the identity crate.
-         *
-         *     The bundle is one snapshot of the hub's records, as of the moment the
-         *     export started. Changes after that moment are not in it. A deletion of
-         *     the account waits while an export runs, and gives `account_busy` if the
-         *     export takes longer than its lock timeout.
-         *
-         *     Signed by any device key of the account, for this account. One export
-         *     per account runs at a time, and the hub runs a few at once.
-         */
-        get: operations["export"];
+        get?: never;
         put?: never;
-        post?: never;
+        /**
+         * Export everything the hub holds about an account, sealed for the
+         *     requesting device.
+         * @description The body names a fresh ML-KEM-1024 encapsulation key, and the request
+         *     signature covers it. The hub encrypts the bundle for the requesting
+         *     device and binds it to the signed export request. The answer is a
+         *     sealed export as section 10.9 of the identity protocol defines it: an
+         *     export header signed by the hub directory key with the hub key
+         *     certificates of that key, then the bundle in sealed chunks. Only the
+         *     device that holds the decapsulation key can read it. The device
+         *     verifies the header against its hub keyring before it decrypts
+         *     anything, and accepts the export only if the stream ends exactly after
+         *     the chunk marked last. A stream that stops before that chunk is
+         *     incomplete: the hub ends it that way when the export fails or runs past
+         *     its deadline.
+         *
+         *     Inside, the bundle is JSON Lines: a header line, one line per record,
+         *     sections in module order, and an end line with the number of records.
+         *     The format is described in the README of the identity crate. It is one
+         *     snapshot of the hub's records, as of the moment the export started.
+         *
+         *     Signed by any device key of the account, for this account. The hub runs
+         *     one export per account and at most four at once in all its processes,
+         *     and an export may take 15 minutes from the moment the hub accepted the
+         *     request. A deletion of the account waits for a running export for at
+         *     most its lock timeout, then gives `account_busy`.
+         */
+        post: operations["export"];
         delete?: never;
         options?: never;
         head?: never;
@@ -906,6 +919,17 @@ export interface components {
              */
             certificate: string;
         };
+        /** @description The body of an export request. */
+        NewExport: {
+            /**
+             * @description A fresh ML-KEM-1024 encapsulation key of the requesting device, in
+             *     base64url without padding: the tag byte `0x21` and the 1568-byte
+             *     FIPS 203 key. The hub encrypts the export to it. Make a new key pair
+             *     for every export and delete the decapsulation key once the export is
+             *     open.
+             */
+            recipient_key: string;
+        };
         /** @description A post to publish. */
         NewPost: {
             /**
@@ -1210,6 +1234,12 @@ export interface components {
          * @enum {string}
          */
         Rule: "newest_first";
+        /**
+         * Format: binary
+         * @description The body of a sealed export in the API description: bytes, not text.
+         *     Only the device that holds the decapsulation key can read them.
+         */
+        SealedExportBytes: string;
     };
     responses: never;
     parameters: never;
@@ -1527,7 +1557,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `account_busy`: an export of the account is running. Retry when it ended, with a newly signed deletion if this one expired. */
+            /** @description `account_busy` means the deletion could not acquire a required lock within the lock timeout; retry with a newly signed deletion if the original has expired. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -1557,18 +1587,22 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewExport"];
+            };
+        };
         responses: {
-            /** @description The bundle, streamed as JSON Lines. */
+            /** @description The sealed export, streamed. It is ciphertext: verify and decrypt it as section 10.9 of docs/protocol/identity.md says before using any of it. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/x-ndjson": string;
+                    "application/vnd.whitespace.sealed-export": components["schemas"]["SealedExportBytes"];
                 };
             };
-            /** @description `malformed`: the account id or the signature header does not parse. Also `over_limit`, `unknown_version` and `unsupported_algorithm` for the signature header. */
+            /** @description `malformed`: the account id, the body or the signature header does not parse. `unsupported_algorithm`: the recipient key is not ML-KEM-1024. Also `over_limit` and `unknown_version` for the signature header. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -1613,8 +1647,17 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `export_busy`: the hub runs as many exports as it allows. Retry later. */
+            /** @description `export_busy`: the hub runs as many exports as it allows, or could not lock the account in time. Retry later, with a newly signed request. */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `export_unavailable`: the hub has no key to sign export headers with. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

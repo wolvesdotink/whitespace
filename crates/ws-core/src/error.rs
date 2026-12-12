@@ -114,3 +114,49 @@ pub enum Error {
     #[error("database: {0}")]
     Database(#[from] sqlx::Error),
 }
+
+/// What a log line may say about a database error: its kind, and for an
+/// error the server returned, its SQLSTATE and the constraint it names.
+///
+/// A database message can quote the values of a statement, such as an
+/// account id or a handle, and logs outlive an account deletion. So the
+/// text never includes the message, the detail or the values.
+pub fn loggable_database_error(error: &sqlx::Error) -> String {
+    match error {
+        sqlx::Error::Database(err) => {
+            let code = err
+                .code()
+                .map_or_else(|| "none".into(), |code| code.into_owned());
+            match err.constraint() {
+                Some(constraint) => {
+                    format!("database error, SQLSTATE {code}, constraint {constraint}")
+                }
+                None => format!("database error, SQLSTATE {code}"),
+            }
+        }
+        sqlx::Error::PoolTimedOut => "timed out waiting for a database connection".to_owned(),
+        sqlx::Error::PoolClosed => "the database pool is closed".to_owned(),
+        sqlx::Error::Io(err) => format!("database connection error ({:?})", err.kind()),
+        sqlx::Error::Tls(_) => "database TLS error".to_owned(),
+        sqlx::Error::Protocol(_) => "database protocol error".to_owned(),
+        sqlx::Error::RowNotFound => "no row".to_owned(),
+        sqlx::Error::ColumnDecode { index, .. } => format!("cannot decode column {index}"),
+        _ => "other database client error".to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_loggable_database_error_quotes_no_message() {
+        let error = sqlx::Error::Protocol("value 00112233 is wrong".to_owned());
+        let text = loggable_database_error(&error);
+        assert!(!text.contains("00112233"), "{text}");
+        assert_eq!(
+            loggable_database_error(&sqlx::Error::PoolTimedOut),
+            "timed out waiting for a database connection"
+        );
+    }
+}

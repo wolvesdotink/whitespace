@@ -291,9 +291,158 @@ pub async fn write_bundle(
     sink.finish().await
 }
 
+/// What [`check_bundle`] found in a complete bundle.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BundleSummary {
+    /// The header line, parsed.
+    pub header: serde_json::Value,
+    /// How many record lines the bundle holds.
+    pub records: u64,
+}
+
+/// Why a bundle is not complete.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum BundleError {
+    /// The last line has no final newline: the bundle was cut.
+    #[error("the bundle ends inside a line")]
+    PartialLine,
+    /// A line is not a JSON object with a known `type`, or the first line is
+    /// not a header of this format and version.
+    #[error("a line of the bundle is not what the format allows")]
+    Malformed,
+    /// The bundle has no end line: the export stopped early.
+    #[error("the bundle has no end line")]
+    MissingEnd,
+    /// The end line counts another number of records than the bundle holds.
+    #[error("the end line counts {counted} records, the bundle holds {held}")]
+    WrongCount {
+        /// The count of the end line.
+        counted: u64,
+        /// The record lines the bundle holds.
+        held: u64,
+    },
+    /// Lines follow the end line.
+    #[error("lines follow the end line")]
+    AfterEnd,
+}
+
+/// Checks that `bundle`, the plaintext of an opened export, is complete: a
+/// header line of this format and version, record lines, and an end line
+/// whose count matches, each line ended by a newline, and nothing after the
+/// end line. A device runs it after it opened the sealed export, before it
+/// trusts that it holds every record.
+///
+/// # Errors
+///
+/// The first [`BundleError`] found, in the order of the lines.
+pub fn check_bundle(bundle: &[u8]) -> Result<BundleSummary, BundleError> {
+    if bundle.last().is_some_and(|&b| b != b'\n') {
+        return Err(BundleError::PartialLine);
+    }
+    let mut lines = bundle
+        .strip_suffix(b"\n")
+        .map(|body| body.split(|&b| b == b'\n'))
+        .into_iter()
+        .flatten();
+    let parse = |line: &[u8]| -> Result<serde_json::Value, BundleError> {
+        let value: serde_json::Value =
+            serde_json::from_slice(line).map_err(|_| BundleError::Malformed)?;
+        if value.is_object() {
+            Ok(value)
+        } else {
+            Err(BundleError::Malformed)
+        }
+    };
+    let header = parse(lines.next().ok_or(BundleError::MissingEnd)?)?;
+    if header["type"] != "header"
+        || header["format"] != EXPORT_FORMAT
+        || header["version"] != EXPORT_VERSION
+    {
+        return Err(BundleError::Malformed);
+    }
+    let mut held = 0u64;
+    for line in lines.by_ref() {
+        let value = parse(line)?;
+        match value["type"].as_str() {
+            Some("record") => held += 1,
+            Some("end") => {
+                let counted = value["records"].as_u64().ok_or(BundleError::Malformed)?;
+                if lines.next().is_some() {
+                    return Err(BundleError::AfterEnd);
+                }
+                if counted != held {
+                    return Err(BundleError::WrongCount { counted, held });
+                }
+                return Ok(BundleSummary {
+                    header,
+                    records: held,
+                });
+            }
+            _ => return Err(BundleError::Malformed),
+        }
+    }
+    Err(BundleError::MissingEnd)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn bundle(records: u64, counted: u64) -> Vec<u8> {
+        let mut text = format!(
+            "{}\n",
+            json!({"type": "header", "format": EXPORT_FORMAT, "version": EXPORT_VERSION})
+        );
+        for i in 0..records {
+            text.push_str(&format!(
+                "{}\n",
+                json!({"type": "record", "section": "s", "kind": "k", "data": {"i": i}})
+            ));
+        }
+        text.push_str(&format!("{}\n", json!({"type": "end", "records": counted})));
+        text.into_bytes()
+    }
+
+    #[test]
+    fn a_complete_bundle_passes_even_when_large() {
+        let summary = check_bundle(&bundle(100_000, 100_000));
+        assert_eq!(summary.map(|s| s.records), Ok(100_000));
+        assert_eq!(check_bundle(&bundle(0, 0)).map(|s| s.records), Ok(0));
+    }
+
+    #[test]
+    fn an_incomplete_bundle_is_refused() {
+        let full = bundle(3, 3);
+        // Missing end: cut after the last record line.
+        let end_at = full[..full.len() - 1]
+            .iter()
+            .rposition(|&b| b == b'\n')
+            .map_or(0, |i| i + 1);
+        assert_eq!(check_bundle(&full[..end_at]), Err(BundleError::MissingEnd));
+        assert_eq!(check_bundle(b""), Err(BundleError::MissingEnd));
+        // Partial line.
+        assert_eq!(
+            check_bundle(&full[..full.len() - 3]),
+            Err(BundleError::PartialLine)
+        );
+        // Wrong count.
+        assert_eq!(
+            check_bundle(&bundle(3, 2)),
+            Err(BundleError::WrongCount {
+                counted: 2,
+                held: 3
+            })
+        );
+        // Lines after the end.
+        let mut after = full.clone();
+        after.extend_from_slice(&full);
+        assert_eq!(check_bundle(&after), Err(BundleError::AfterEnd));
+        // Not this format.
+        assert_eq!(
+            check_bundle(b"{\"type\":\"record\"}\n"),
+            Err(BundleError::Malformed)
+        );
+    }
 
     #[tokio::test]
     async fn records_are_json_lines_in_bounded_chunks_and_counted() -> Result<(), ExportError> {

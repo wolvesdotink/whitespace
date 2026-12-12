@@ -999,9 +999,10 @@ async fn sign_out(
 /// 9.5 of the identity protocol says: it must name this account and this
 /// hub, and the hub clock must lie within 300 seconds of its signing time.
 /// The hub then records it at once. There is no delay and no way to cancel
-/// it. From that moment the hub serves nothing of the account and accepts
-/// no request of its keys. Each module then removes its data in the
-/// background; `complete` turns true once all of them are done.
+/// it. From that moment the hub refuses new requests by the account and
+/// withholds its data from new origin reads. Each module then removes its
+/// data in the background; `complete` turns true once all of them are
+/// done.
 ///
 /// Not signed: the deletion, signed by the root key, is the authority. A
 /// device key cannot delete an account. A user who lost every device still
@@ -1044,8 +1045,9 @@ async fn sign_out(
         ),
         (
             status = 409,
-            description = "`account_busy`: an export of the account is running. Retry when \
-                           it ended, with a newly signed deletion if this one expired.",
+            description = "`account_busy` means the deletion could not acquire a required lock \
+                           within the lock timeout; retry with a newly signed deletion if the \
+                           original has expired.",
             body = Problem,
             content_type = "application/problem+json",
         ),

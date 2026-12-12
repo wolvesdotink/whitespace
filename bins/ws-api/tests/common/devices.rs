@@ -49,6 +49,8 @@ pub struct Setup {
     /// The state the app serves from, for tests that read the hub's own
     /// records through its interfaces.
     pub state: ws_core::AppState,
+    /// The hub root key, whose key id is the audience.
+    pub hub_root: Arc<SigningKey>,
 }
 
 impl Setup {
@@ -66,7 +68,8 @@ impl Setup {
             SigningKey::generate(SignatureAlgorithm::MlDsa87).unwrap_or_else(|e| panic!("{e}"));
         let audience = Audience::of(hub.verifying_key());
         let media_key = HubMediaKey::generate().unwrap_or_else(|err| panic!("{err}"));
-        let state = ws_api::state(&registry, pool, audience, media_key.clone());
+        let signer = export_signer(&hub, now());
+        let state = ws_api::state(&registry, pool, audience, media_key.clone(), Some(signer));
         let app =
             ws_api::app(&registry, state.clone(), limits).unwrap_or_else(|err| panic!("{err}"));
         Self {
@@ -74,6 +77,7 @@ impl Setup {
             audience,
             media_key,
             state,
+            hub_root: Arc::new(hub),
         }
     }
 
@@ -199,6 +203,50 @@ impl Setup {
     pub async fn send(&self, request: Request<Body>) -> Reply {
         send(&self.app, request).await
     }
+
+    /// Asks for `device`'s export with a fresh recipient key. Returns the
+    /// reply and, for a 200, the opened bundle, verified with a keyring
+    /// that holds only the hub root key.
+    pub async fn export(&self, device: &Device) -> (Reply, Option<Vec<u8>>) {
+        use ws_crypto::{DecapsulationKey, KemAlgorithm};
+        use ws_protocol::directory::HubKeyring;
+        use ws_protocol::identity::{ExpectedExport, open_sealed_export, request_id};
+        let key = DecapsulationKey::generate(KemAlgorithm::MlKem1024)
+            .unwrap_or_else(|err| panic!("{err}"));
+        let path = format!(
+            "/identity/accounts/{}/export",
+            hex(device.account.as_bytes())
+        );
+        let body =
+            json!({"recipient_key": URL_SAFE_NO_PAD.encode(key.encapsulation_key().as_bytes())})
+                .to_string();
+        let signature = self.sign(device, device.account, "POST", &path, &body);
+        let request_hash = request_id(
+            &RequestSignature::from_header(&signature).unwrap_or_else(|err| panic!("{err}")),
+        );
+        let reply = self
+            .send(request("POST", &path, body, Some(&signature)))
+            .await;
+        if reply.status != StatusCode::OK {
+            return (reply, None);
+        }
+        let keyring =
+            HubKeyring::new(self.hub_root.verifying_key()).unwrap_or_else(|err| panic!("{err}"));
+        let opened = open_sealed_export(
+            &reply.body,
+            &key,
+            keyring,
+            ExpectedExport {
+                account: device.account,
+                request: request_hash,
+                recipient: key.encapsulation_key(),
+            },
+            now(),
+        )
+        .unwrap_or_else(|err| panic!("{err}"));
+        ws_core::check_bundle(&opened).unwrap_or_else(|err| panic!("{err}"));
+        (reply, Some(opened))
+    }
 }
 
 pub fn request(method: &str, path: &str, body: String, signature: Option<&str>) -> Request<Body> {
@@ -212,4 +260,32 @@ pub fn request(method: &str, path: &str, body: String, signature: Option<&str>) 
     builder
         .body(Body::from(body))
         .unwrap_or_else(|err| panic!("{err}"))
+}
+
+/// A hub directory key certified by `hub_root` for a day from `now`, as
+/// the server's settings give it.
+pub fn export_signer(
+    hub_root: &SigningKey,
+    now: UnixTime,
+) -> ws_api::export_signer::HubExportSigner {
+    use ws_protocol::directory::{HubKeyCertificate, HubKeyRole, HubKeyState};
+    let seed = ws_crypto::random_bytes::<32>().unwrap_or_else(|err| panic!("{err}"));
+    let key = SigningKey::from_random_seed(SignatureAlgorithm::MlDsa65, &seed);
+    let certificate = HubKeyCertificate::new(
+        HubKeyRole::Directory,
+        key.verifying_key(),
+        now,
+        UnixTime::from_secs(now.as_secs() + 86_400),
+        HubKeyState::Active,
+    )
+    .and_then(|c| c.sign(hub_root))
+    .unwrap_or_else(|err| panic!("{err}"));
+    ws_api::export_signer::HubExportSigner::new(
+        &Audience::of(hub_root.verifying_key()),
+        hub_root.verifying_key().as_bytes(),
+        &seed,
+        certificate.as_bytes().to_vec(),
+        now,
+    )
+    .unwrap_or_else(|err| panic!("{err}"))
 }

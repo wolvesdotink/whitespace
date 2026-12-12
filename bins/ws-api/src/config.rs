@@ -6,6 +6,9 @@
 //! |---|---|---|
 //! | `WS_API_AUDIENCE` | required | The audience of signed requests: the key id of the hub root key, 64 lowercase hex digits |
 //! | `WS_HUB_MEDIA_KEY_SEED` | required | The secret seed of the hub media key, 64 lowercase hex digits. See [`Config::media_key`] |
+//! | `WS_HUB_ROOT_KEY` | unset | The hub root public key, base64url. With the next two, enables account exports. See [`Config::export_signer`] |
+//! | `WS_HUB_DIRECTORY_KEY_SEED` | unset | The secret seed of the hub directory key, 64 lowercase hex digits |
+//! | `WS_HUB_DIRECTORY_KEY_CERTIFICATE` | unset | The directory key's hub key certificate, base64url |
 //! | `WS_API_ADDR` | `127.0.0.1:8080` | Socket address to listen on |
 //! | `WS_API_BODY_LIMIT_BYTES` | 1048576 (1 MiB) | Largest request body, 1 to 1073741824. See [`Limits::body_limit`] |
 //! | `WS_API_REQUEST_TIMEOUT_SECS` | 30 | Time limit per request, 1 to 3600 |
@@ -16,7 +19,11 @@ use std::time::Duration;
 
 use ws_app::config::{CommonConfig, ConfigError, Vars};
 use ws_posts::HubMediaKey;
+use ws_protocol::UnixTime;
 use ws_protocol::identity::Audience;
+use zeroize::Zeroizing;
+
+use crate::export_signer::{HubExportSigner, SEED_LEN};
 
 /// Limits applied to every request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,6 +74,22 @@ pub struct Config {
     /// keeps every key that signed a stored record in its own table. No
     /// route serves the keys yet: the signed key directory will.
     pub media_key: HubMediaKey,
+    /// `WS_HUB_ROOT_KEY`, `WS_HUB_DIRECTORY_KEY_SEED` and
+    /// `WS_HUB_DIRECTORY_KEY_CERTIFICATE`: the hub directory key, which
+    /// signs the headers of sealed account exports (section 10.9 of
+    /// `docs/protocol/identity.md`), and its certificate. Set all three or
+    /// none. Without them, the export route answers 503
+    /// `export_unavailable`.
+    ///
+    /// The root key is the hub root public key, whose key id must be the
+    /// audience. The seed is 32 secret bytes as 64 lowercase hex digits:
+    /// whoever knows it can sign directory answers in the hub's name, so
+    /// keep it in a secret store. The certificate is a hub key certificate
+    /// envelope (section 6 of `docs/protocol/directory.md`) that the hub
+    /// root key signed for the seed's ML-DSA-65 key with the directory
+    /// role. At startup it must be active and valid. `Debug` shows only
+    /// the key id.
+    pub export_signer: Option<HubExportSigner>,
     /// `WS_API_ADDR`: the address to listen on. Port 0 picks a free port.
     pub addr: SocketAddr,
     /// `WS_API_BODY_LIMIT_BYTES` and `WS_API_REQUEST_TIMEOUT_SECS`.
@@ -92,9 +115,11 @@ impl Config {
             vars.integer(name, default.as_secs(), 1..=3600)
                 .map(Duration::from_secs)
         };
+        let audience = audience(vars)?;
         Ok(Self {
             common: CommonConfig::from_vars(vars)?,
-            audience: audience(vars)?,
+            export_signer: export_signer(vars, &audience, system_now())?,
+            audience,
             media_key: media_key(vars)?,
             addr: vars.parse("WS_API_ADDR", Self::DEFAULT_ADDR, |value| {
                 value
@@ -151,6 +176,99 @@ fn media_key(vars: &Vars<'_>) -> Result<HubMediaKey, ConfigError> {
         var: MEDIA_KEY_SEED,
         reason: "is not 64 lowercase hex digits".to_owned(),
     })
+}
+
+const ROOT_KEY: &str = "WS_HUB_ROOT_KEY";
+const DIRECTORY_KEY_SEED: &str = "WS_HUB_DIRECTORY_KEY_SEED";
+const DIRECTORY_KEY_CERTIFICATE: &str = "WS_HUB_DIRECTORY_KEY_CERTIFICATE";
+
+fn system_now() -> UnixTime {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs());
+    UnixTime::from_secs(secs)
+}
+
+/// Reads the directory key settings: all three, or none. The errors never
+/// show the seed.
+fn export_signer(
+    vars: &Vars<'_>,
+    audience: &Audience,
+    now: UnixTime,
+) -> Result<Option<HubExportSigner>, ConfigError> {
+    let root = vars.get(ROOT_KEY);
+    let seed = vars.get(DIRECTORY_KEY_SEED).map(Zeroizing::new);
+    let certificate = vars.get(DIRECTORY_KEY_CERTIFICATE);
+    let (root, seed, certificate) = match (root, seed, certificate) {
+        (None, None, None) => return Ok(None),
+        (Some(root), Some(seed), Some(certificate)) => (root, seed, certificate),
+        (root, seed, _) => {
+            let missing = if root.is_none() {
+                ROOT_KEY
+            } else if seed.is_none() {
+                DIRECTORY_KEY_SEED
+            } else {
+                DIRECTORY_KEY_CERTIFICATE
+            };
+            return Err(ConfigError {
+                var: missing,
+                reason: format!(
+                    "is not set. Set {ROOT_KEY}, {DIRECTORY_KEY_SEED} and \
+                     {DIRECTORY_KEY_CERTIFICATE} together, or none of them"
+                ),
+            });
+        }
+    };
+    let root = unb64(&root).ok_or_else(|| ConfigError {
+        var: ROOT_KEY,
+        reason: "is not base64url without padding".to_owned(),
+    })?;
+    let seed: Zeroizing<[u8; SEED_LEN]> =
+        Zeroizing::new(parse_seed(&seed).ok_or_else(|| ConfigError {
+            var: DIRECTORY_KEY_SEED,
+            reason: "is not 64 lowercase hex digits".to_owned(),
+        })?);
+    let certificate = unb64(&certificate).ok_or_else(|| ConfigError {
+        var: DIRECTORY_KEY_CERTIFICATE,
+        reason: "is not base64url without padding".to_owned(),
+    })?;
+    HubExportSigner::new(audience, &root, &seed, certificate, now)
+        .map(Some)
+        .map_err(|err| {
+            use crate::export_signer::SignerError;
+            let var = match err {
+                SignerError::WrongRoot | SignerError::BadRoot => ROOT_KEY,
+                _ => DIRECTORY_KEY_CERTIFICATE,
+            };
+            ConfigError {
+                var,
+                reason: err.to_string(),
+            }
+        })
+}
+
+fn unb64(text: &str) -> Option<Vec<u8>> {
+    use base64::Engine;
+    base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(text)
+        .ok()
+}
+
+fn parse_seed(text: &str) -> Option<[u8; SEED_LEN]> {
+    let bytes = text.as_bytes();
+    if bytes.len() != 2 * SEED_LEN {
+        return None;
+    }
+    let digit = |c: u8| match c {
+        b'0'..=b'9' => Some(c - b'0'),
+        b'a'..=b'f' => Some(c - b'a' + 10),
+        _ => None,
+    };
+    let mut seed = [0u8; SEED_LEN];
+    for (i, pair) in bytes.chunks(2).enumerate() {
+        seed[i] = (digit(pair[0])? << 4) | digit(pair[1])?;
+    }
+    Some(seed)
 }
 
 #[cfg(test)]
@@ -241,6 +359,129 @@ mod tests {
         let debug = format!("{config:?}");
         assert!(!debug.contains(SEED), "{debug}");
         assert!(!debug.contains("5eed5eed"), "{debug}");
+    }
+
+    /// A hub root key, a directory key seed and its certificate, valid
+    /// around the system time, as base64url and hex text.
+    struct DirectorySettings {
+        audience: String,
+        root: String,
+        seed: String,
+        certificate: String,
+    }
+
+    fn directory_settings(role: ws_protocol::directory::HubKeyRole) -> DirectorySettings {
+        use base64::Engine;
+        use ws_crypto::{SignatureAlgorithm, SigningKey};
+        use ws_protocol::directory::{HubKeyCertificate, HubKeyState};
+        let b64 = |bytes: &[u8]| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
+        let hex = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        let root =
+            SigningKey::generate(SignatureAlgorithm::MlDsa87).unwrap_or_else(|err| panic!("{err}"));
+        let seed = [0x5e_u8; SEED_LEN];
+        let key = SigningKey::from_random_seed(SignatureAlgorithm::MlDsa65, &seed);
+        let now = system_now().as_secs();
+        let certificate = HubKeyCertificate::new(
+            role,
+            key.verifying_key(),
+            UnixTime::from_secs(now - 60),
+            UnixTime::from_secs(now + 86_400),
+            HubKeyState::Active,
+        )
+        .and_then(|c| c.sign(&root))
+        .unwrap_or_else(|err| panic!("{err}"));
+        DirectorySettings {
+            audience: hex(Audience::of(root.verifying_key()).as_bytes()),
+            root: b64(root.verifying_key().as_bytes()),
+            seed: hex(&seed),
+            certificate: b64(certificate.as_bytes()),
+        }
+    }
+
+    #[test]
+    fn exports_are_off_without_a_directory_key() -> Result<(), ConfigError> {
+        assert!(parse(&[("DATABASE_URL", URL)])?.export_signer.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn reads_the_directory_key_and_never_shows_its_seed() -> Result<(), ConfigError> {
+        let s = directory_settings(ws_protocol::directory::HubKeyRole::Directory);
+        let config = parse(&[
+            ("DATABASE_URL", URL),
+            (AUDIENCE, &s.audience),
+            (ROOT_KEY, &s.root),
+            (DIRECTORY_KEY_SEED, &s.seed),
+            (DIRECTORY_KEY_CERTIFICATE, &s.certificate),
+        ])?;
+        assert!(config.export_signer.is_some());
+        let debug = format!("{config:?}");
+        assert!(!debug.contains(&s.seed), "{debug}");
+        assert!(!debug.contains("5e5e5e5e"), "{debug}");
+        Ok(())
+    }
+
+    #[test]
+    fn refuses_a_directory_key_that_does_not_fit() {
+        use ws_protocol::directory::HubKeyRole;
+        let good = directory_settings(HubKeyRole::Directory);
+        let media = directory_settings(HubKeyRole::Media);
+        let other = directory_settings(HubKeyRole::Directory);
+        let message = |pairs: &[(&str, &str)]| {
+            let mut all = vec![("DATABASE_URL", URL), (AUDIENCE, good.audience.as_str())];
+            all.extend_from_slice(pairs);
+            parse(&all)
+                .err()
+                .map(|err| err.to_string())
+                .unwrap_or_default()
+        };
+        // Only some of the three.
+        assert_eq!(
+            message(&[(ROOT_KEY, &good.root), (DIRECTORY_KEY_SEED, &good.seed)]),
+            "WS_HUB_DIRECTORY_KEY_CERTIFICATE: is not set. Set WS_HUB_ROOT_KEY, \
+             WS_HUB_DIRECTORY_KEY_SEED and WS_HUB_DIRECTORY_KEY_CERTIFICATE together, or none \
+             of them"
+        );
+        let all = |root: &str, seed: &str, certificate: &str| {
+            message(&[
+                (ROOT_KEY, root),
+                (DIRECTORY_KEY_SEED, seed),
+                (DIRECTORY_KEY_CERTIFICATE, certificate),
+            ])
+        };
+        // A root key that is not the audience's.
+        assert_eq!(
+            all(&other.root, &good.seed, &good.certificate),
+            "WS_HUB_ROOT_KEY: the hub root key's key id is not the audience"
+        );
+        // A certificate by another root.
+        assert!(
+            all(&good.root, &good.seed, &other.certificate)
+                .starts_with("WS_HUB_DIRECTORY_KEY_CERTIFICATE: the certificate does not verify"),
+        );
+        // A certificate for the media role.
+        let media_message = message(&[
+            (AUDIENCE, &media.audience),
+            (ROOT_KEY, &media.root),
+            (DIRECTORY_KEY_SEED, &media.seed),
+            (DIRECTORY_KEY_CERTIFICATE, &media.certificate),
+        ]);
+        assert_eq!(
+            media_message,
+            "WS_HUB_DIRECTORY_KEY_CERTIFICATE: the certificate is not for a directory key"
+        );
+        // A seed of another key.
+        let wrong_seed = "ab".repeat(SEED_LEN);
+        assert_eq!(
+            all(&good.root, &wrong_seed, &good.certificate),
+            "WS_HUB_DIRECTORY_KEY_CERTIFICATE: the certificate names another key than the seed's"
+        );
+        // A malformed seed, never shown.
+        let bad = all(&good.root, "seed", &good.certificate);
+        assert_eq!(
+            bad,
+            "WS_HUB_DIRECTORY_KEY_SEED: is not 64 lowercase hex digits"
+        );
     }
 
     #[test]
