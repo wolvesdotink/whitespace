@@ -32,7 +32,9 @@
 //! download of that object is active; see [`ConnectionAbort`].
 //!
 //! - [`StorageHttp::serve`](crate::StorageHttp::serve), or [`serve`] and
-//!   [`serve_connection`], do that. Use them.
+//!   [`serve_connection`], do that. Use them. A host that serves its own
+//!   routes on the same connections serves each with
+//!   [`serve_connection_until`], which adds a graceful shutdown.
 //! - A host that mounts [`StorageHttp::router`](crate::StorageHttp::router)
 //!   in a server of its own, such as `axum::serve`, must do the same: call
 //!   [`ConnectionAbort::new`] with each connection's transport, serve the
@@ -687,6 +689,25 @@ pub async fn serve_connection<I>(io: I, router: Router, header_read_timeout: Dur
 where
     I: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
+    serve_connection_until(io, router, header_read_timeout, std::future::pending()).await;
+}
+
+/// Like [`serve_connection`], and once `shutdown` ends, shuts the
+/// connection down gracefully: the request in progress, if any, gets its
+/// answer, and the connection takes no further request. An abort still
+/// drops the connection at once, also during the graceful shutdown.
+///
+/// A host that serves other routes next to the router, such as the hub,
+/// serves every connection with this, so that the router's requests get
+/// their [`ConnectionAbort`] and the host keeps its graceful shutdown.
+pub async fn serve_connection_until<I>(
+    io: I,
+    router: Router,
+    header_read_timeout: Duration,
+    shutdown: impl Future<Output = ()> + Send,
+) where
+    I: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
     let (handle, aborted, io) = ConnectionAbort::new(io);
     let service = tower::service_fn(move |mut request: Request<hyper::body::Incoming>| {
         request.extensions_mut().insert(handle.clone());
@@ -698,14 +719,25 @@ where
         .max_buf_size(MAX_CONNECTION_BUFFER)
         .max_header_size(MAX_CONNECTION_BUFFER)
         .serve_connection(TokioIo::new(io), TowerToHyperService::new(service));
-    tokio::select! {
-        // An abort that fired wins over another poll of the connection.
-        // Dropping the connection closes the transport.
-        biased;
-        () = aborted.wait() => {}
-        result = connection => {
-            if let Err(error) = result {
-                tracing::debug!(%error, "connection ended with an error");
+    let mut connection = std::pin::pin!(connection);
+    let mut shutdown = std::pin::pin!(shutdown);
+    let mut aborted = std::pin::pin!(aborted.wait());
+    let mut shutting_down = false;
+    loop {
+        tokio::select! {
+            // An abort that fired wins over another poll of the connection.
+            // Dropping the connection closes the transport.
+            biased;
+            () = &mut aborted => return,
+            result = connection.as_mut() => {
+                if let Err(error) = result {
+                    tracing::debug!(%error, "connection ended with an error");
+                }
+                return;
+            }
+            () = &mut shutdown, if !shutting_down => {
+                shutting_down = true;
+                connection.as_mut().graceful_shutdown();
             }
         }
     }
@@ -742,6 +774,56 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     use super::*;
+
+    /// A graceful shutdown lets the request in progress answer, then
+    /// closes the connection instead of reading another request.
+    #[tokio::test]
+    async fn a_graceful_shutdown_answers_the_request_in_progress_then_closes() {
+        let entered = Arc::new(Notify::new());
+        let answer = Arc::new(Notify::new());
+        let router = {
+            let (entered, answer) = (Arc::clone(&entered), Arc::clone(&answer));
+            Router::new().route(
+                "/slow",
+                axum::routing::get(move || {
+                    let (entered, answer) = (Arc::clone(&entered), Arc::clone(&answer));
+                    async move {
+                        entered.notify_one();
+                        answer.notified().await;
+                        "done"
+                    }
+                }),
+            )
+        };
+        let (mut peer, io) = tokio::io::duplex(64 * 1024);
+        let stop = Arc::new(Notify::new());
+        let server = tokio::spawn({
+            let stop = Arc::clone(&stop);
+            async move {
+                serve_connection_until(io, router, Duration::from_secs(30), async move {
+                    stop.notified().await;
+                })
+                .await;
+            }
+        });
+        peer.write_all(b"GET /slow HTTP/1.1\r\nhost: x\r\n\r\n")
+            .await
+            .unwrap();
+        entered.notified().await;
+        stop.notify_one();
+        answer.notify_one();
+        let mut got = Vec::new();
+        // Without the shutdown the connection would wait for the next
+        // request and never end.
+        tokio::time::timeout(Duration::from_secs(30), peer.read_to_end(&mut got))
+            .await
+            .expect("the connection did not close")
+            .unwrap();
+        let text = String::from_utf8_lossy(&got);
+        assert!(text.starts_with("HTTP/1.1 200 OK"), "{text}");
+        assert!(text.ends_with("done"), "{text}");
+        server.await.unwrap();
+    }
 
     #[tokio::test]
     async fn an_abort_refuses_every_byte_after_it() {
