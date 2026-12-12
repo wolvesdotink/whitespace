@@ -333,7 +333,10 @@ fn a_restarted_verifier_keeps_a_revocation_it_authenticated() {
     );
     assert!(state.knows_revocation(&account(), &device_id("device")));
     let evidence: Vec<Vec<u8>> = state.revocation_evidence().collect();
-    assert_eq!(evidence, vec![revoked.clone()]);
+    assert_eq!(
+        evidence,
+        vec![evidence_record(PROOF | CANDIDATE, None, &revoked)]
+    );
 
     // Restart: the keyring and the pins come back, and so does the
     // evidence.
@@ -1369,8 +1372,15 @@ fn revocation_candidates_stay_bounded() {
     let mut state = DirectoryState::new(base_keyring(), pins());
     state.verify_standing(&first, t(NOW)).unwrap();
     state.verify_standing(&second, t(NOW)).unwrap();
+    // The first answer stays as the proof only: the second covers it.
     let evidence: Vec<Vec<u8>> = state.revocation_evidence().collect();
-    assert_eq!(evidence, vec![first, second]);
+    assert_eq!(
+        evidence,
+        vec![
+            evidence_record(PROOF, None, &first),
+            evidence_record(CANDIDATE, None, &second)
+        ]
+    );
 }
 
 #[test]
@@ -1621,32 +1631,82 @@ fn a_pending_candidate_goes_when_its_signer_is_retired_or_revoked() {
         // which is the answer with the smaller envelope bytes.
         let evidence: Vec<Vec<u8>> = state.revocation_evidence().collect();
         let expected = if early < proof {
-            vec![early.clone(), proof.clone()]
+            vec![
+                evidence_record(PROOF, None, &early),
+                evidence_record(CANDIDATE, None, &proof),
+            ]
         } else {
-            vec![proof.clone()]
+            vec![evidence_record(PROOF | CANDIDATE, None, &proof)]
         };
         assert_eq!(evidence, expected);
     }
 }
 
+/// The role flag of a stored evidence record for the proof.
+const PROOF: u8 = 0x01;
+/// The role flag of a stored evidence record for a candidate for R.
+const CANDIDATE: u8 = 0x02;
+
+/// A stored evidence record: the tag, the flags, the bound `(min_r,
+/// until)` if any, then `answer`.
+fn evidence_record(roles: u8, bound: Option<(u64, u64)>, answer: &[u8]) -> Vec<u8> {
+    let mut out = b"wsev".to_vec();
+    match bound {
+        None => out.push(roles),
+        Some((min_r, until)) => {
+            out.push(roles | 0x04);
+            out.extend_from_slice(&min_r.to_be_bytes());
+            out.extend_from_slice(&until.to_be_bytes());
+        }
+    }
+    out.extend_from_slice(answer);
+    out
+}
+
+/// The answer envelope of a stored evidence record.
+fn answer_of(record: &[u8]) -> Vec<u8> {
+    let rest = record.strip_prefix(&b"wsev"[..]).unwrap();
+    let skip = if rest[0] & 0x04 == 0 { 1 } else { 17 };
+    rest[skip..].to_vec()
+}
+
 #[test]
-fn a_bound_record_cut_short_is_malformed() {
+fn a_malformed_evidence_record_is_refused() {
+    let answer = revoked_with(R, NOW - 60);
+    let bound = [(R).to_be_bytes(), (NOW + 1000).to_be_bytes()].concat();
+    let cases: Vec<Vec<u8>> = vec![
+        // Cut short in its flags and in its bound.
+        b"wsev".to_vec(),
+        b"wsev\x07\0\0\0".to_vec(),
+        // No role, an unknown flag, and a bound without the proof role.
+        evidence_record(0, None, &answer),
+        evidence_record(PROOF | 0x08, None, &answer),
+        [&b"wsev\x06"[..], &bound, &answer].concat(),
+        // The bound record of the format before roles.
+        [&b"wsrb"[..], &bound, &answer].concat(),
+    ];
+    for bytes in cases {
+        let mut state = state();
+        assert_eq!(
+            state.restore_revocation(&bytes, t(NOW)),
+            Err(Error::Malformed)
+        );
+        assert!(!state.knows_revocation(&account(), &device_id("device")));
+    }
+    // A bare answer is the proof and a candidate.
     let mut state = state();
+    state.restore_revocation(&answer, t(NOW)).unwrap();
+    let stored: Vec<Vec<u8>> = state.revocation_evidence().collect();
     assert_eq!(
-        state.restore_revocation(b"wsrb\0\0\0", t(NOW)),
-        Err(Error::Malformed)
+        stored,
+        vec![evidence_record(PROOF | CANDIDATE, None, &answer)]
     );
 }
 
-/// A stored bound record: the bound of dropped candidates, then `proof`.
+/// A stored proof record that is also a candidate, with the bound of
+/// dropped candidates.
 fn bound_record(min_r: u64, until: u64, proof: &[u8]) -> Vec<u8> {
-    [
-        &b"wsrb"[..],
-        &min_r.to_be_bytes(),
-        &until.to_be_bytes(),
-        proof,
-    ]
-    .concat()
+    evidence_record(PROOF | CANDIDATE, Some((min_r, until)), proof)
 }
 
 #[test]
@@ -1726,7 +1786,10 @@ fn a_bound_record_from_the_network_is_not_a_bound() {
         .unwrap();
     // The state stored no bound.
     let stored: Vec<Vec<u8>> = state.revocation_evidence().collect();
-    assert_eq!(stored, vec![proof]);
+    assert_eq!(
+        stored,
+        vec![evidence_record(PROOF | CANDIDATE, None, &proof)]
+    );
 }
 
 #[test]
@@ -1897,13 +1960,7 @@ fn the_cap_breaks_a_five_way_tie_by_signer_key_id() {
             state.verify_standing(&answers[i], t(NOW + 100)).unwrap();
         }
         // The cap dropped the answer from the greatest key id.
-        let mut stored: Vec<Vec<u8>> = state
-            .revocation_evidence()
-            .map(|e| match e.strip_prefix(&b"wsrb"[..]) {
-                Some(rest) => rest[16..].to_vec(),
-                None => e,
-            })
-            .collect();
+        let mut stored: Vec<Vec<u8>> = state.revocation_evidence().map(|e| answer_of(&e)).collect();
         stored.sort();
         let mut expected = vec![
             answers[0].clone(),
@@ -2043,4 +2100,121 @@ fn restoring_evidence_in_any_order_gives_the_same_state() {
     // keeps the sixth answer's R from counting.
     assert_eq!(held, None);
     assert_eq!(after, revoked_at(R + 60));
+}
+
+/// The base keyring with the five tie keys, where the tie key with the
+/// smallest key id has a long certificate and the other four have
+/// certificates that end at [`TIE_UNTIL`]. Returns the keyring and the
+/// tie key names, smallest key id first.
+fn smallest_lasts_keyring() -> (HubKeyring, Vec<String>) {
+    let mut names: Vec<String> = (1..=5).map(|i| format!("hub-directory-tie-{i}")).collect();
+    names.sort_by_key(|name| device_id(name));
+    let mut keyring = base_keyring();
+    for (i, name) in names.iter().enumerate() {
+        let until = if i == 0 { CERT_UNTIL } else { TIE_UNTIL };
+        let certificate = HubKeyCertificate::new(
+            HubKeyRole::Directory,
+            dkey(name).verifying_key(),
+            t(CERT_ISSUED),
+            t(until),
+            HubKeyState::Active,
+        )
+        .unwrap()
+        .sign(&dkey("hub-root"))
+        .unwrap();
+        keyring.add(certificate.as_bytes(), t(NOW)).unwrap();
+    }
+    (keyring, names)
+}
+
+#[test]
+fn a_restart_never_makes_the_proof_the_cap_dropped_a_candidate() {
+    let (keyring, names) = smallest_lasts_keyring();
+    let answer = |signer: &str, r: u64, answered: u64| {
+        standing_as(
+            account(),
+            "root",
+            "device",
+            answered,
+            Some((r, device_revocation("device"))),
+            signer,
+        )
+    };
+    // The greatest R goes to the signer with the smallest key id, whose
+    // certificate lasts. The four kept answers come from the others; the
+    // first of them expires before the dropped one.
+    let dropped = answer(&names[0], R + 50, NOW);
+    let kept = [
+        answer(&names[1], R, R),
+        answer(&names[2], R + 10, NOW),
+        answer(&names[3], R + 20, NOW),
+        answer(&names[4], R + 30, NOW),
+    ];
+    let first_expires = R + FRESH;
+    let dropped_expires = NOW + FRESH;
+
+    let mut never_stopped = DirectoryState::new(keyring.clone(), pins());
+    never_stopped.verify_standing(&dropped, t(NOW)).unwrap();
+    for k in &kept {
+        never_stopped.verify_standing(k, t(NOW)).unwrap();
+    }
+    // The cap dropped the answer with the greatest R, and its envelope is
+    // the smallest, so it is the proof, stored as the proof only.
+    let stored: Vec<Vec<u8>> = never_stopped.revocation_evidence().collect();
+    assert_eq!(stored.len(), 5);
+    assert!(stored.contains(&evidence_record(
+        PROOF,
+        Some((R + 50, dropped_expires)),
+        &dropped
+    )));
+    let resolved = |state: &mut DirectoryState, now: u64| {
+        state
+            .resolve([], t(now))
+            .unwrap()
+            .device_key(&device_id("device"))
+    };
+    assert_eq!(
+        resolved(&mut never_stopped, TIE_LATER - 1),
+        Some((account(), KeyStatus::RevokedAt(t(R))))
+    );
+
+    // Snapshots after the kept signers' certificates end, and after the
+    // first kept answer expires too, restored at the same time and later.
+    let later = [
+        TIE_LATER,
+        first_expires,
+        dropped_expires - 1,
+        dropped_expires,
+    ];
+    for (snapshot_at, restore_at) in [
+        (TIE_LATER, TIE_LATER),
+        (TIE_LATER, first_expires),
+        (first_expires, first_expires),
+    ] {
+        let mut original = never_stopped.clone();
+        assert_eq!(resolved(&mut original, snapshot_at), None);
+        let records: Vec<Vec<u8>> = original.revocation_evidence().collect();
+        for order in [false, true] {
+            let mut list = records.clone();
+            if order {
+                list.reverse();
+            }
+            let mut restarted =
+                DirectoryState::new(keyring.clone(), pins()).with_clock_floor(t(snapshot_at));
+            for record in &list {
+                restarted.restore_revocation(record, t(restore_at)).unwrap();
+            }
+            let mut same = original.clone();
+            for &now in later.iter().filter(|&&now| now >= restore_at) {
+                assert_eq!(
+                    resolved(&mut restarted, now),
+                    resolved(&mut same, now),
+                    "snapshot at {snapshot_at}, restored at {restore_at}, resolved at {now}"
+                );
+                // Nothing counts but the dropped answer, which the bound
+                // holds back.
+                assert_eq!(resolved(&mut same, now), None);
+            }
+        }
+    }
 }

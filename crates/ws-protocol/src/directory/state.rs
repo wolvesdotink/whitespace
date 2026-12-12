@@ -65,9 +65,14 @@
 //!   it accounts for have expired and are in place 4, and its minimum
 //!   must not lower that of a bound still in force. This holds for a
 //!   bound the state wrote and the caller kept intact: nothing signs it,
-//!   so the state trusts it as stored and reads it only on this path. A stored answer that counts or is pending at `now` is then
-//!   learned as above. A stored answer that is gone was in place 4
-//!   already.
+//!   so the state trusts it as stored and reads it only on this path. A
+//!   stored answer is taken as a candidate only if its record says it was
+//!   one, and then learned as above if it counts or is pending at `now`.
+//!   A stored answer that is gone was in place 4 already. The proof alone
+//!   can be an answer the cap dropped, which is in place 3 by the stored
+//!   bound: restoring it as a candidate would keep it in place 1 too,
+//!   which the invariant allows, but a restarted state would then use an
+//!   R that the state that never stopped holds back.
 //! - Pruning at use: only a gone candidate is removed, which is place 4.
 //!   Gone is for good: the floor never goes back and an answer stops
 //!   passing when the floor reaches its freshness deadline; a key the
@@ -166,12 +171,97 @@ pub struct DirectoryState {
     floor: UnixTime,
 }
 
-/// The first bytes of a stored evidence record that carries the bound of
-/// dropped candidates: an envelope starts with `wssp` instead. Only
-/// [`DirectoryState::restore_revocation`] reads it, from local state the
-/// caller trusts; every path that takes answers from the network parses
-/// an envelope and refuses this prefix.
-const BOUND_RECORD_TAG: [u8; 4] = *b"wsrb";
+/// The first bytes of a stored evidence record: an envelope starts with
+/// `wssp` instead. Only [`DirectoryState::restore_revocation`] reads it,
+/// from local state the caller trusts; every path that takes answers from
+/// the network parses an envelope and refuses this prefix.
+const EVIDENCE_RECORD_TAG: [u8; 4] = *b"wsev";
+
+/// The first bytes of the bound record of the format before roles, which
+/// only tests wrote. [`DirectoryState::restore_revocation`] refuses it.
+const OLD_BOUND_RECORD_TAG: [u8; 4] = *b"wsrb";
+
+/// Role flag of an evidence record: its answer is the proof of the fact.
+const ROLE_PROOF: u8 = 0x01;
+/// Role flag of an evidence record: its answer is a candidate for R.
+const ROLE_CANDIDATE: u8 = 0x02;
+/// Flag of an evidence record: the bound of dropped candidates follows.
+const HAS_BOUND: u8 = 0x04;
+
+/// A stored evidence record, split into its parts.
+struct EvidenceRecord<'a> {
+    /// Whether the answer was stored as a candidate for R.
+    candidate: bool,
+    /// The bound of dropped candidates the record carries, if any.
+    dropped: Option<Dropped>,
+    /// The answer envelope.
+    answer: &'a [u8],
+}
+
+impl<'a> EvidenceRecord<'a> {
+    /// Splits a stored record. Bytes without the tag are an answer
+    /// envelope, read as the proof and a candidate without a bound.
+    fn parse(bytes: &'a [u8]) -> Result<Self, Error> {
+        if bytes.starts_with(&OLD_BOUND_RECORD_TAG) {
+            return Err(Error::Malformed);
+        }
+        let Some(rest) = bytes.strip_prefix(&EVIDENCE_RECORD_TAG[..]) else {
+            return Ok(Self {
+                candidate: true,
+                dropped: None,
+                answer: bytes,
+            });
+        };
+        let Some((&flags, rest)) = rest.split_first() else {
+            return Err(Error::Malformed);
+        };
+        let known = ROLE_PROOF | ROLE_CANDIDATE | HAS_BOUND;
+        if flags & !known != 0
+            || flags & (ROLE_PROOF | ROLE_CANDIDATE) == 0
+            || (flags & HAS_BOUND != 0 && flags & ROLE_PROOF == 0)
+        {
+            return Err(Error::Malformed);
+        }
+        let (dropped, answer) = if flags & HAS_BOUND == 0 {
+            (None, rest)
+        } else {
+            let (Some(min_r), Some(until)) = (rest.get(..8), rest.get(8..16)) else {
+                return Err(Error::Malformed);
+            };
+            let secs = |b: &[u8]| {
+                let mut a = [0; 8];
+                a.copy_from_slice(b);
+                UnixTime::from_secs(u64::from_be_bytes(a))
+            };
+            let dropped = Dropped {
+                min_r: secs(min_r),
+                until: secs(until),
+            };
+            (Some(dropped), &rest[16..])
+        };
+        Ok(Self {
+            candidate: flags & ROLE_CANDIDATE != 0,
+            dropped,
+            answer,
+        })
+    }
+
+    /// The stored form of `answer` with the role flags `roles` and the
+    /// bound `dropped`, which only a proof record carries.
+    fn encode(roles: u8, dropped: Option<Dropped>, answer: &[u8]) -> Vec<u8> {
+        let mut out = EVIDENCE_RECORD_TAG.to_vec();
+        match dropped {
+            None => out.push(roles),
+            Some(d) => {
+                out.push(roles | HAS_BOUND);
+                out.extend_from_slice(&d.min_r.as_secs().to_be_bytes());
+                out.extend_from_slice(&d.until.as_secs().to_be_bytes());
+            }
+        }
+        out.extend_from_slice(answer);
+        out
+    }
+}
 
 /// What a verifier knows of the revocation of one device key for one
 /// account.
@@ -376,42 +466,24 @@ impl Revoked {
         }
     }
 
-    /// The stored form of the proof: the envelope itself, or, while a
-    /// bound is kept, the bound record that carries it.
-    fn proof_record(&self) -> Vec<u8> {
+    /// The stored records: the proof, with its roles and the bound, then
+    /// every candidate that is not the proof.
+    fn records(&self) -> impl Iterator<Item = Vec<u8>> + '_ {
         let proof = self.proof.as_bytes();
-        match self.dropped {
-            None => proof.to_vec(),
-            Some(d) => [
-                &BOUND_RECORD_TAG[..],
-                &d.min_r.as_secs().to_be_bytes(),
-                &d.until.as_secs().to_be_bytes(),
-                proof,
-            ]
-            .concat(),
-        }
+        let is_candidate = self.candidates.iter().any(|c| c.as_bytes() == proof);
+        let roles = if is_candidate {
+            ROLE_PROOF | ROLE_CANDIDATE
+        } else {
+            ROLE_PROOF
+        };
+        core::iter::once(EvidenceRecord::encode(roles, self.dropped, proof)).chain(
+            self.candidates
+                .iter()
+                .map(VerifiedKeyStanding::as_bytes)
+                .filter(move |bytes| *bytes != proof)
+                .map(|bytes| EvidenceRecord::encode(ROLE_CANDIDATE, None, bytes)),
+        )
     }
-}
-
-/// Splits a stored evidence record into the bound it carries, if any, and
-/// the answer envelope.
-fn split_record(bytes: &[u8]) -> Result<(Option<Dropped>, &[u8]), Error> {
-    let Some(rest) = bytes.strip_prefix(&BOUND_RECORD_TAG[..]) else {
-        return Ok((None, bytes));
-    };
-    let (Some(min_r), Some(until)) = (rest.get(..8), rest.get(8..16)) else {
-        return Err(Error::Malformed);
-    };
-    let secs = |b: &[u8]| {
-        let mut a = [0; 8];
-        a.copy_from_slice(b);
-        UnixTime::from_secs(u64::from_be_bytes(a))
-    };
-    let dropped = Dropped {
-        min_r: secs(min_r),
-        until: secs(until),
-    };
-    Ok((Some(dropped), &rest[16..]))
 }
 
 impl DirectoryState {
@@ -545,93 +617,112 @@ impl DirectoryState {
     }
 
     /// The revocation evidence to store durably, as records: for each
-    /// account and device key the state knows as revoked, the answer it
-    /// keeps as proof of the revocation, which is the one with the
-    /// smallest envelope bytes, and the answers it keeps as candidates for
-    /// R, each as envelope bytes.
+    /// account and device key the state knows as revoked, one record for
+    /// the answer it keeps as proof of the revocation, which is the one
+    /// with the smallest envelope bytes, and one record for each other
+    /// answer it keeps as a candidate for R.
     ///
-    /// While the state keeps a bound for candidates it dropped above
-    /// [`MAX_REVOCATION_CANDIDATES`], the proof comes as a bound record
-    /// instead: the four bytes `wsrb`, the minimum R and the maximum
-    /// freshness deadline of the dropped candidates as big-endian `u64`
-    /// seconds, then the proof's envelope bytes. It is local storage, not
-    /// a protocol structure. Store every record as it comes, where nothing
-    /// but the verifier can change it: no signature covers the bound, and
-    /// a changed bound can let a later R count or leave the key out.
+    /// A record is local storage, not a protocol structure:
+    ///
+    /// | Bytes | Field |
+    /// |-------|-------|
+    /// | 4     | the tag `wsev` |
+    /// | 1     | flags: `0x01` the answer is the proof, `0x02` it is a candidate for R, `0x04` the bound follows |
+    /// | 8     | only with `0x04`: the minimum R of the dropped candidates, big-endian `u64` seconds |
+    /// | 8     | only with `0x04`: their maximum freshness deadline, big-endian `u64` seconds |
+    /// | rest  | the answer's envelope bytes |
+    ///
+    /// The proof record has `0x01`, with `0x02` if the proof is also a
+    /// candidate, and `0x04` while the state keeps a bound for candidates
+    /// it dropped above [`MAX_REVOCATION_CANDIDATES`]. Every other record
+    /// has `0x02` alone. The proof can be an answer that the cap dropped:
+    /// its record then says it is not a candidate, and a restored state
+    /// does not take it as one.
+    ///
+    /// Store every record as it comes, where nothing but the verifier can
+    /// change it: no signature covers the flags or the bound. A changed
+    /// bound can let a later R count or leave the key out, and a changed
+    /// flag can make an answer the cap dropped count again.
     pub fn revocation_evidence(&self) -> impl Iterator<Item = Vec<u8>> + '_ {
-        self.revocations.values().flat_map(|revoked| {
-            let proof = revoked.proof.as_bytes();
-            core::iter::once(revoked.proof_record()).chain(
-                revoked
-                    .candidates
-                    .iter()
-                    .map(VerifiedKeyStanding::as_bytes)
-                    .filter(move |bytes| *bytes != proof)
-                    .map(<[u8]>::to_vec),
-            )
-        })
+        self.revocations.values().flat_map(Revoked::records)
     }
 
     /// Restores stored revocation evidence after a restart: a record that
-    /// [`revocation_evidence`](Self::revocation_evidence) gave earlier, a
-    /// key standing answer with a revocation or a bound record that
-    /// carries one. The records may come back in any order: restored at
-    /// one `now`, every order gives the same proof, candidates and bound.
+    /// [`revocation_evidence`](Self::revocation_evidence) gave earlier, or
+    /// a key standing answer with a revocation. The records of one
+    /// snapshot may come back in any order: restored at one `now`, every
+    /// order gives the same proof, candidates and bound. Records of
+    /// different snapshots, or restored at different times, carry no such
+    /// guarantee beyond the invariant of the module documentation.
     ///
     /// The fact of the revocation rests on the certificate signed by the
     /// account's root key and on the revocation signed by that root key or
     /// by the device key, which are checked against the pinned root key
     /// at `now`. It holds for the answer's account and the certificate's
-    /// device key only. The answer becomes a candidate for R only if it
-    /// passes section 11.3 at `now`, or fails only because the validity of
-    /// its signer's certificates has ended, so an answer with a bad hub
-    /// signature or a stale one proves the revocation but never moves R.
-    /// A candidate of the second kind is pending: it counts only once it
-    /// passes section 11.3, after the keyring learns a renewal. The bound
-    /// of a bound record is merged into what the state keeps for the key
-    /// before the answer is taken, so an R that a dropped candidate
-    /// accounted for before the restart stays accounted for. A bound whose
-    /// deadline is at or before `now` is discarded first, and so is the
-    /// one held, if its deadline has passed. Restore the
-    /// keyring, the pins and the clock floor before evidence.
+    /// device key only. Every record establishes the fact, and its answer
+    /// is offered as the proof. The answer becomes a candidate for R only
+    /// if it was stored as one, and then only if it passes section 11.3 at
+    /// `now`, or fails only because the validity of its signer's
+    /// certificates has ended, so an answer with a bad hub signature or a
+    /// stale one proves the revocation but never moves R. A candidate of
+    /// the second kind is pending: it counts only once it passes section
+    /// 11.3, after the keyring learns a renewal. The bound of a proof
+    /// record is merged into what the state keeps for the key before the
+    /// answer is taken, so an R that a dropped candidate accounted for
+    /// before the restart stays accounted for. A bound whose deadline is
+    /// at or before `now` is discarded first, and so is the one held, if
+    /// its deadline has passed. Restore the keyring, the pins and the
+    /// clock floor before evidence.
+    ///
+    /// A key standing answer without the record tag is read as the proof
+    /// and a candidate, without a bound. The bound record of the format
+    /// before roles, which starts with `wsrb` and was written only by
+    /// tests, is refused with [`Error::Malformed`]: it cannot say whether
+    /// its answer was a candidate.
     ///
     /// Pass only records read from local state the caller trusts to be
     /// intact and current, never a directory response or other untrusted
     /// input (section 10.4). The embedded envelopes authenticate the fact
-    /// of the revocation, but nothing authenticates the bound of a bound
-    /// record: the state trusts it as stored. A record that replaced the
-    /// stored bound could relax it, so that a later R counts while a
-    /// dropped candidate still passes section 11.3, or tighten it, so that
-    /// the key is left out until a deadline of the writer's choice.
+    /// of the revocation, but nothing authenticates the flags or the
+    /// bound of a record: the state trusts them as stored. A record that
+    /// replaced the stored bound could relax it, so that a later R counts
+    /// while a dropped candidate still passes section 11.3, or tighten it,
+    /// so that the key is left out until a deadline of the writer's
+    /// choice.
     /// Answers from the network go to [`verify_standing`](Self::verify_standing),
     /// [`resolve`](Self::resolve) or
     /// [`verify_published_post`](Self::verify_published_post), which parse
-    /// an envelope and never read a bound.
+    /// an envelope and never read a role or a bound.
     ///
     /// # Errors
     ///
     /// [`Error::ClockWentBack`] if `now` is earlier than the clock floor,
-    /// [`Error::Malformed`] for a bound record cut short, the envelope
-    /// parse errors, [`Error::WrongStructureType`] and the
+    /// [`Error::Malformed`] for a record with unknown flags, without a
+    /// role, with a bound but not the proof role, cut short in its bound,
+    /// or in the format before roles, then the envelope parse errors, [`Error::WrongStructureType`] and the
     /// payload errors, [`Error::Malformed`] for an answer without a
     /// revocation, and the errors of steps 6 to 8 of section 11.3.
     pub fn restore_revocation(&mut self, bytes: &[u8], now: UnixTime) -> Result<(), Error> {
         self.advance(now)?;
-        let (dropped, bytes) = split_record(bytes)?;
-        let answer = SignedKeyStanding::from_bytes(bytes)?;
+        let record = EvidenceRecord::parse(bytes)?;
+        let answer = SignedKeyStanding::from_bytes(record.answer)?;
         let standing = envelope::read_unverified(&answer)?;
         if standing.revocation().is_none() {
             return Err(Error::Malformed);
         }
         let (certificate, _) = check_embedded(&standing, &self.pins, now)?;
         let key = (standing.account(), certificate.contents().device_key_id());
-        let (_, candidate) = standing_of(&answer, &self.keyring, &self.pins, now);
+        let candidate = if record.candidate {
+            standing_of(&answer, &self.keyring, &self.pins, now).1
+        } else {
+            None
+        };
         let revoked = self
             .revocations
             .entry(key)
             .or_insert_with(|| Revoked::new(answer.clone()));
         revoked.offer_proof(&answer);
-        if let Some(dropped) = dropped {
+        if let Some(dropped) = record.dropped {
             revoked.record_dropped(dropped, now);
         }
         match candidate {
