@@ -174,12 +174,14 @@
 //!
 //! A page of a creator's posts or of the feed reads each account on its
 //! own, through a lateral join over the followed accounts, and merges the
-//! rows by sequence number: see [`PAGE_SQL`]. Per page it makes one
-//! bounded index read per followed account: at most a batch of rows
-//! through `posts_by_account_seq`, below the cursor. The cost depends on
-//! the number of followed accounts and the page size, never on how far
-//! down the cursor is, how long the histories are, or the `since` of the
-//! request, which never reaches the store. The transaction of a page turns
+//! rows by sequence number: see [`PAGE_SQL`]. Each batch of a page makes
+//! one bounded index read per followed account: at most the batch's rows
+//! through `posts_by_account_seq`, below the cursor. The cost of a batch
+//! depends on the number of followed accounts and the batch size, never
+//! on how far down the cursor is, how long the histories are, or the
+//! `since` of the request, which never reaches the store. A page with no
+//! withheld rows in its way takes one batch. [`page`] says what withheld
+//! rows add. The transaction of a page turns
 //! bitmap scans off ([`PAGE_PLANNER`]), and the uniqueness of sequence
 //! numbers uses a hash index, so each account's read has one plan.
 //! `tests::plan` holds the query to this bound under custom and generic
@@ -708,9 +710,10 @@ pub(crate) async fn read(
 /// The query of a page of a creator's posts or of the feed. For each
 /// account `$1` names, it reads at most `$3` rows through the index
 /// `posts_by_account_seq`, highest sequence number first, below the number
-/// `$2`. Then it merges them and keeps the first `$3`. So a page reads at
-/// most `$3` rows per account with one bounded index read each, however
-/// long the accounts' histories are and however far down the place is.
+/// `$2`. Then it merges them and keeps the first `$3`. So one batch of a
+/// page reads at most `$3` rows per account with one bounded index read
+/// each, however long the accounts' histories are and however far down the
+/// place is.
 ///
 /// Both `ORDER BY` clauses are the rule's, see `Rule::sql_order`, and a
 /// unit test holds them together. Without a cursor the page starts below
@@ -741,20 +744,29 @@ const MAX_BATCH: i64 = 1024;
 /// graph for a list built from it.
 ///
 /// The page, its end and the post after it depend on servable rows only,
-/// so a withheld row and a deleted row give the same page. The page scans the
-/// rows below the cursor in batches, in the order of the rule, drops the
-/// withheld ones by the key directory, and goes on until it holds
+/// so a withheld row and a deleted row give the same page. The page scans
+/// the rows below the cursor in batches, in the order of the rule, drops
+/// the withheld ones by the key directory, and goes on until it holds
 /// `limit + 1` servable rows or the rows end. The first `limit` are the
 /// page. The extra one tells that the list goes on and what comes next,
 /// and the cursor names the last post of the page, which the hub serves.
 ///
 /// The first batch reads `limit + 1` rows, and each further batch twice as
-/// many as the one before, up to [`MAX_BATCH`]. A page whose rows are all
-/// servable costs one query. Withheld rows are rare: a post is withheld
-/// only when its key's revocation is recorded at or before its receipt
-/// time, which needs a revocation in the very second the post came in.
-/// Each one costs a page one row read more, and every [`MAX_BATCH`] such
-/// rows in a row one query and one key directory lookup more.
+/// many as the one before, up to [`MAX_BATCH`]. Each batch is one query,
+/// with one bounded index read per account, and one key directory lookup.
+/// A page whose rows are all servable takes one batch. A withheld row can
+/// make it take another, which reads every account again: with `limit` 20
+/// and the first row withheld, the page reads a batch of 21 and one of 42.
+/// Nothing but the rows bounds the number of batches, so a run of withheld
+/// rows makes the work of a page that passes it grow with the run.
+///
+/// A post is withheld only when its key's revocation is recorded in the
+/// second of its receipt time, since R is never before it (see the module
+/// docs). A revocation is signed by the account's root key, or by the
+/// device key itself as a sign-out. So only a holder of the account's keys
+/// can make a run, and only of that account's posts: it publishes posts and
+/// revokes the key that signed them within one second, once per key. The
+/// pages of the account's list and of its followers' feeds pay for it.
 async fn page(
     conn: &mut PgConnection,
     directory: &dyn KeyDirectory,

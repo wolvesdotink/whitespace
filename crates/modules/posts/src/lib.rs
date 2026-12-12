@@ -112,11 +112,15 @@
 //! a mark. A creator's list shows nothing about its account that the list
 //! does not show anyway.
 //!
-//! A page makes one bounded index read per followed account, at most a
-//! batch of rows, and merges them, so its cost grows with the number of
-//! followed accounts and the page size, and not with their histories or
-//! the cursor's depth. The store's module docs give the query, and the
-//! README gives measured numbers.
+//! A page reads in batches. Each batch makes one bounded index read per
+//! followed account, at most the batch's rows, and merges them, so the
+//! cost of a batch grows with the number of followed accounts and the
+//! batch size, and not with their histories or the cursor's depth. A page
+//! with no withheld rows in its way takes one batch. Withheld rows can add
+//! batches, and nothing but the rows bounds how many: a run of withheld
+//! posts, which only a holder of that account's keys can make, costs the
+//! pages that pass it work that grows with the run. The store's module docs give the
+//! query and the batches, and the README gives measured numbers.
 //!
 //! # Who sees what
 //!
