@@ -137,18 +137,31 @@ impl HubKeys {
     /// Adds a key retired at `retired_at`, which verifies each structure
     /// while the provider clock is before that structure's cut-off.
     ///
+    /// A key is in the set once: as the current key or as one retired
+    /// key. A second entry for a key would let it count past a cut-off,
+    /// as the current key or by the later of two cut-offs.
+    ///
     /// No cut-off counts later than the bound of section 12: a cut-off in
     /// `cutoffs` that lies after it is replaced by the bound, 3900 seconds
     /// after `retired_at` for grants and leases and 900 seconds after it
     /// for delist pages. So no configuration makes the provider accept
     /// what section 12 says it must refuse. An earlier cut-off stays.
-    #[must_use]
+    ///
+    /// # Errors
+    ///
+    /// [`DuplicateHubKey`] if `key` is the current key or a retired key
+    /// already in the set.
     pub fn with_retired(
         mut self,
         key: VerifyingKey,
         retired_at: UnixTime,
         cutoffs: Cutoffs,
-    ) -> Self {
+    ) -> Result<Self, DuplicateHubKey> {
+        let id = KeyId::of(&key);
+        let known = std::iter::once(&self.current).chain(self.retired.iter().map(|r| &r.key));
+        if known.into_iter().any(|other| KeyId::of(other) == id) {
+            return Err(DuplicateHubKey(id));
+        }
         let bound = Cutoffs::after_rotation(retired_at, UnixTime::NEVER);
         let cutoffs = Cutoffs {
             grants: cutoffs.grants.min(bound.grants),
@@ -156,9 +169,15 @@ impl HubKeys {
             delist_pages: cutoffs.delist_pages.min(bound.delist_pages),
         };
         self.retired.push(RetiredKey { key, cutoffs });
-        self
+        Ok(self)
     }
 }
+
+/// A hub grant key that was given to [`HubKeys`] twice: as the current key
+/// and as a retired one, or as two retired keys.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("a hub grant key is in the key set twice")]
+pub struct DuplicateHubKey(pub KeyId);
 
 impl KeySource for HubKeys {
     fn hub_grant_key(
@@ -217,15 +236,17 @@ mod tests {
         let current = SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap();
         let old = SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap();
         let old_id = KeyId::of(old.verifying_key());
-        let keys = HubKeys::new(current.verifying_key().clone()).with_retired(
-            old.verifying_key().clone(),
-            t(0),
-            Cutoffs {
-                grants: t(100),
-                leases: t(300),
-                delist_pages: t(200),
-            },
-        );
+        let keys = HubKeys::new(current.verifying_key().clone())
+            .with_retired(
+                old.verifying_key().clone(),
+                t(0),
+                Cutoffs {
+                    grants: t(100),
+                    leases: t(300),
+                    delist_pages: t(200),
+                },
+            )
+            .unwrap();
         let signs = |structure, now| {
             let key = keys.hub_grant_key(&old_id, structure, t(now));
             KeyId::of(&key.key) == old_id
@@ -245,20 +266,65 @@ mod tests {
     }
 
     #[test]
+    fn a_key_is_in_the_set_once() {
+        let current = SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap();
+        let old = SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap();
+        let cutoffs = |until| Cutoffs {
+            grants: t(until),
+            leases: t(until),
+            delist_pages: t(until),
+        };
+        // The current key as a retired one: it would count as the current
+        // key, without a cut-off, from its cut-off on.
+        let set = HubKeys::new(current.verifying_key().clone());
+        assert_eq!(
+            set.with_retired(current.verifying_key().clone(), t(0), cutoffs(100))
+                .unwrap_err(),
+            DuplicateHubKey(KeyId::of(current.verifying_key()))
+        );
+        // A retired key twice: the later cut-off would override the
+        // earlier one.
+        let set = HubKeys::new(current.verifying_key().clone())
+            .with_retired(old.verifying_key().clone(), t(0), cutoffs(100))
+            .unwrap();
+        assert_eq!(
+            set.clone()
+                .with_retired(old.verifying_key().clone(), t(0), cutoffs(200))
+                .unwrap_err(),
+            DuplicateHubKey(KeyId::of(old.verifying_key()))
+        );
+        // The set that refused the second entry still ends the key at its
+        // first cut-off, for every structure.
+        let old_id = KeyId::of(old.verifying_key());
+        for structure in [
+            StructureType::UploadGrant,
+            StructureType::Lease,
+            StructureType::DelistPage,
+        ] {
+            let before = set.hub_grant_key(&old_id, structure, t(99));
+            assert_eq!(KeyId::of(&before.key), old_id, "{structure:?}");
+            let at = set.hub_grant_key(&old_id, structure, t(100));
+            assert_ne!(KeyId::of(&at.key), old_id, "{structure:?}");
+        }
+    }
+
+    #[test]
     fn a_configured_cut_off_never_counts_after_the_bound_of_section_12() {
         let current = SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap();
         let old = SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap();
         let old_id = KeyId::of(old.verifying_key());
         let retired_at = 10_000;
-        let keys = HubKeys::new(current.verifying_key().clone()).with_retired(
-            old.verifying_key().clone(),
-            t(retired_at),
-            Cutoffs {
-                grants: UnixTime::NEVER,
-                leases: UnixTime::NEVER,
-                delist_pages: UnixTime::NEVER,
-            },
-        );
+        let keys = HubKeys::new(current.verifying_key().clone())
+            .with_retired(
+                old.verifying_key().clone(),
+                t(retired_at),
+                Cutoffs {
+                    grants: UnixTime::NEVER,
+                    leases: UnixTime::NEVER,
+                    delist_pages: UnixTime::NEVER,
+                },
+            )
+            .unwrap();
         for (structure, bound) in [
             (StructureType::UploadGrant, retired_at + 3900),
             (StructureType::Lease, retired_at + 3900),

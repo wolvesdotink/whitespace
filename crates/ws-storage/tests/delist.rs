@@ -112,15 +112,17 @@ async fn a_retired_key_signs_pages_until_its_cut_off_for_pages(pool: PgPool) {
     let mut f = Fixture::new(pool).await;
     let current = SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap();
     // Grants and leases would still pass; only the page cut-off counts.
-    let keys = HubKeys::new(current.verifying_key().clone()).with_retired(
-        f.hub.verifying_key().clone(),
-        t(T0),
-        Cutoffs {
-            grants: t(T0 + 3900),
-            leases: t(T0 + 3900),
-            delist_pages: t(T0 + 900),
-        },
-    );
+    let keys = HubKeys::new(current.verifying_key().clone())
+        .with_retired(
+            f.hub.verifying_key().clone(),
+            t(T0),
+            Cutoffs {
+                grants: t(T0 + 3900),
+                leases: t(T0 + 3900),
+                delist_pages: t(T0 + 900),
+            },
+        )
+        .unwrap();
     let p = f.with_keys(keys).await;
     let a = ContentId::of(b"a");
     let b = ContentId::of(b"b");

@@ -20,7 +20,9 @@ use crate::UnixTime;
 /// part of verifying a post, the manifest checks included, takes one
 /// reading of it (posts section 11).
 ///
-/// Expiry stays in force among the checks that read one floor. With two
+/// Expiry stays in force among the checks that read one floor, while
+/// that floor remains nondecreasing: a storage floor that the app lowers
+/// can find a manifest unexpired again. With two
 /// floors, a manifest can be expired by one and not yet by the other: a
 /// post check can report it expired while a later standalone manifest
 /// check accepts it, until the storage floor reaches the deadline too. A

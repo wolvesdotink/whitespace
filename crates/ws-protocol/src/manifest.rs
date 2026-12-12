@@ -120,9 +120,11 @@ impl Manifest {
     /// straight from the system clock. Outside post verification that is
     /// the storage time floor; as part of verifying a post it is the one
     /// reading of the directory time floor that posts section 11 requires.
-    /// Store the floor before acting on the result. Then a manifest that
-    /// has expired at one check stays expired at every later check that
-    /// reads the same floor, also after the system clock went back. A
+    /// Store the floor before acting on the result. Then, while that
+    /// floor remains nondecreasing, a manifest that has expired at one
+    /// check stays expired at every later check that reads the same
+    /// floor, also after the system clock went back. A storage floor that
+    /// the app lowers gives no such guarantee from the lowered value on. A
     /// check that reads the other floor can find it unexpired until that
     /// floor reaches the deadline (storage section 13).
     ///

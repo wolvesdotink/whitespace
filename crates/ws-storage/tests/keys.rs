@@ -23,15 +23,17 @@ const DELIST_PAGES_UNTIL: u64 = T0 + 300;
 /// key, which signs every grant and lease of the fixture, is retired.
 async fn rotated(f: &mut Fixture) -> TestProvider {
     let current = SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap();
-    let keys = HubKeys::new(current.verifying_key().clone()).with_retired(
-        f.hub.verifying_key().clone(),
-        t(T0),
-        Cutoffs {
-            grants: t(GRANTS_UNTIL),
-            leases: t(LEASES_UNTIL),
-            delist_pages: t(DELIST_PAGES_UNTIL),
-        },
-    );
+    let keys = HubKeys::new(current.verifying_key().clone())
+        .with_retired(
+            f.hub.verifying_key().clone(),
+            t(T0),
+            Cutoffs {
+                grants: t(GRANTS_UNTIL),
+                leases: t(LEASES_UNTIL),
+                delist_pages: t(DELIST_PAGES_UNTIL),
+            },
+        )
+        .unwrap();
     f.with_keys(keys).await
 }
 
@@ -90,15 +92,17 @@ async fn a_retired_key_signs_leases_until_its_cut_off(pool: PgPool) {
 /// key, retired at `T0`.
 async fn rotated_without_cut_offs(f: &mut Fixture) -> TestProvider {
     let current = SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap();
-    let keys = HubKeys::new(current.verifying_key().clone()).with_retired(
-        f.hub.verifying_key().clone(),
-        t(T0),
-        Cutoffs {
-            grants: UnixTime::NEVER,
-            leases: UnixTime::NEVER,
-            delist_pages: UnixTime::NEVER,
-        },
-    );
+    let keys = HubKeys::new(current.verifying_key().clone())
+        .with_retired(
+            f.hub.verifying_key().clone(),
+            t(T0),
+            Cutoffs {
+                grants: UnixTime::NEVER,
+                leases: UnixTime::NEVER,
+                delist_pages: UnixTime::NEVER,
+            },
+        )
+        .unwrap();
     f.with_keys(keys).await
 }
 
