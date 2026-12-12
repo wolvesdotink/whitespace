@@ -50,6 +50,9 @@ mod points {
         /// An account deletion was recorded and is about to commit. It
         /// holds the locks on the account and its device keys.
         DeletionRecorded,
+        /// An export request was accepted and its deadline started. The
+        /// export holds no connection yet.
+        ExportAccepted,
         /// An export holds a slot and its snapshot, and is about to lock
         /// the account.
         ExportSnapshot,

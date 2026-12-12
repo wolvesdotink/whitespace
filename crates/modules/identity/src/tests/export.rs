@@ -71,6 +71,30 @@ async fn wait_until_released(pool: &PgPool) {
     lock_waiters(pool, 0).await;
 }
 
+/// Reads a response body until it ends or fails: the bytes that arrived
+/// and whether it failed.
+async fn read_body(response: axum::response::Response) -> (Vec<u8>, bool) {
+    use futures_util::StreamExt;
+    let mut stream = response.into_body().into_data_stream();
+    let mut bytes = Vec::new();
+    while let Some(next) = stream.next().await {
+        match next {
+            Ok(chunk) => bytes.extend_from_slice(&chunk),
+            Err(_) => return (bytes, true),
+        }
+    }
+    (bytes, false)
+}
+
+/// Limits under which the export's statements wait for a lock longer
+/// than any wait of a test, so only a cancel or the deadline ends them.
+fn patient_locks() -> ExportLimits {
+    ExportLimits {
+        lock_timeout: WAIT_LIMIT * 2,
+        ..ExportLimits::default()
+    }
+}
+
 fn small_chunks() -> ExportLimits {
     ExportLimits {
         chunk_len: 64,
@@ -262,12 +286,18 @@ async fn a_deletion_during_an_export_is_refused_and_changes_nothing(pool: PgPool
 
 // A reader that goes away, and the deadline.
 
-#[sqlx::test(migrations = false)]
-async fn a_reader_that_leaves_during_a_query_frees_the_export_at_once(pool: PgPool) {
-    let (hub, gates) = gated_hub_with(pool, |identity| identity).await;
-    let account = hub.create_account().await;
+/// Starts the export of `account` without reading its body, lets it take
+/// its locks, then makes its first read of device keys wait for a table
+/// lock that the returned connection, outside the hub's pool, holds in an
+/// open transaction. Returns the response once that read waits. End the
+/// transaction with [`end_block`].
+async fn export_blocked_in_a_query(
+    hub: &Hub,
+    gates: &super::Gates,
+    account: &Account,
+) -> ((Recipient, axum::response::Response), PgConnection) {
     let locked = gates.arm(Point::ExportLocked);
-    let (request, _) = hub.begin_export(account.id, &account.device, account.id);
+    let (request, recipient) = hub.begin_export(account.id, &account.device, account.id);
     let response = tokio::spawn({
         let router = hub.router.clone();
         async move {
@@ -279,28 +309,117 @@ async fn a_reader_that_leaves_during_a_query_frees_the_export_at_once(pool: PgPo
         }
     });
     locked.reached().await;
-    // With the export's snapshot and locks taken, its first read of device
-    // keys will wait for this lock.
     let mut blocker = connection(&hub.pool).await;
-    let mut tx = blocker.begin().await.unwrap_or_else(|err| panic!("{err}"));
-    sqlx::query("LOCK TABLE identity.device_keys IN ACCESS EXCLUSIVE MODE")
-        .execute(&mut *tx)
-        .await
-        .unwrap_or_else(|err| panic!("{err}"));
+    for statement in [
+        "BEGIN",
+        "LOCK TABLE identity.device_keys IN ACCESS EXCLUSIVE MODE",
+    ] {
+        sqlx::query(statement)
+            .execute(&mut blocker)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+    }
     locked.release();
     let response = joined(response).await;
     assert_eq!(response.status(), StatusCode::OK);
     hub.wait_for_lock_waiters(1).await;
+    ((recipient, response), blocker)
+}
+
+/// Ends the transaction of [`export_blocked_in_a_query`] and its
+/// connection.
+async fn end_block(mut blocker: PgConnection) {
+    sqlx::query("ROLLBACK")
+        .execute(&mut blocker)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    blocker.close().await.unwrap_or_else(|err| panic!("{err}"));
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_reader_that_leaves_during_a_query_frees_the_export_at_once(pool: PgPool) {
+    // One connection in the hub's pool, which the export holds: the cancel
+    // must not need another one.
+    let single = single_connection_pool(&pool).await;
+    let (hub, gates) = gated_hub_with(single.clone(), |identity| {
+        identity.with_export_limits(patient_locks())
+    })
+    .await;
+    let account = hub.create_account().await;
+    let ((_, response), blocker) = export_blocked_in_a_query(&hub, &gates, &account).await;
     // The reader goes away while the export's query waits. The export
     // cancels the query and releases its slot and locks before the table
-    // lock ends.
+    // lock ends, long before the deadline.
     drop(response);
     wait_until_released(&hub.pool).await;
-    tx.rollback().await.unwrap_or_else(|err| panic!("{err}"));
-    blocker.close().await.unwrap_or_else(|err| panic!("{err}"));
-    hub.delete_account(&account)
+    end_block(blocker).await;
+    // The pool's one connection is free again.
+    tokio::time::timeout(WAIT_LIMIT, hub.delete_account(&account))
         .await
+        .unwrap_or_else(|_| panic!("the export kept the pool's connection"))
         .assert_status(StatusCode::ACCEPTED);
+    single.close().await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_server_ends_an_export_blocked_past_its_deadline(pool: PgPool) {
+    // One connection in the hub's pool, and the export's query waits for a
+    // lock that is held beyond the deadline. The reader stays. The server
+    // ends the query and the transaction at the deadline by itself.
+    let single = single_connection_pool(&pool).await;
+    let (hub, gates) = gated_hub_with(single.clone(), |identity| {
+        identity.with_export_limits(ExportLimits {
+            deadline: Duration::from_secs(3),
+            ..patient_locks()
+        })
+    })
+    .await;
+    let account = hub.create_account().await;
+    let ((recipient, response), blocker) = export_blocked_in_a_query(&hub, &gates, &account).await;
+    let (sealed, failed) = read_body(response).await;
+    assert!(failed, "the body ends with an error");
+    assert!(matches!(
+        hub.open_export(&recipient, &sealed),
+        Err(ExportOpenError::Incomplete)
+    ));
+    // The table lock is still held, so only the server's timeouts can have
+    // ended the export's backend and freed its slot and locks.
+    wait_until_released(&hub.pool).await;
+    end_block(blocker).await;
+    tokio::time::timeout(WAIT_LIMIT, hub.delete_account(&account))
+        .await
+        .unwrap_or_else(|_| panic!("the export kept the pool's connection"))
+        .assert_status(StatusCode::ACCEPTED);
+    single.close().await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn waiting_for_a_pool_connection_counts_against_the_deadline(pool: PgPool) {
+    // The pool waits far longer than the deadline for a connection. The
+    // export gives up at its deadline.
+    let single = single_connection_pool(&pool).await;
+    let (hub, gates) = gated_hub_with(single.clone(), |identity| {
+        identity.with_export_limits(ExportLimits {
+            deadline: Duration::from_secs(1),
+            ..ExportLimits::default()
+        })
+    })
+    .await;
+    let account = hub.create_account().await;
+    let accepted = gates.arm(Point::ExportAccepted);
+    let (_, export) = spawn_export(&hub, &account);
+    accepted.reached().await;
+    // The request was accepted. Now the pool's only connection is taken.
+    let held = single.acquire().await.unwrap_or_else(|err| panic!("{err}"));
+    accepted.release();
+    let (status, _, body, _) = tokio::time::timeout(WAIT_LIMIT, joined(export))
+        .await
+        .unwrap_or_else(|_| panic!("the export waited for the pool past its deadline"));
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    let problem: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+    assert_eq!(problem["code"], "export_busy");
+    drop(held);
+    single.close().await;
 }
 
 #[sqlx::test(migrations = false)]

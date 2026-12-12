@@ -25,6 +25,9 @@ pub(crate) struct ExportLimits {
     pub(crate) chunk_len: usize,
     /// How many sealed chunks wait for the reader at most.
     pub(crate) channel_chunks: usize,
+    /// How long a statement of the export waits for a lock: five seconds.
+    /// Only a deletion holds the account's row for long.
+    pub(crate) lock_timeout: Duration,
 }
 
 impl Default for ExportLimits {
@@ -33,6 +36,7 @@ impl Default for ExportLimits {
             deadline: Duration::from_secs(15 * 60),
             chunk_len: 32 * 1024,
             channel_chunks: 8,
+            lock_timeout: Duration::from_secs(5),
         }
     }
 }

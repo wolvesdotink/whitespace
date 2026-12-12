@@ -1316,9 +1316,8 @@ pub(crate) const MAX_EXPORTS: i32 = 4;
 /// the slots bound the exports of the whole hub.
 pub(crate) const EXPORT_SLOT_CLASS: i32 = 0x6964_6578;
 
-/// How long an export waits for the account's row lock, which only a
-/// deletion holds for long: five seconds.
-const EXPORT_LOCK_TIMEOUT: &str = "SET LOCAL lock_timeout = '5s'";
+/// The SQLSTATE of `query_canceled`, which a statement timeout raises.
+const QUERY_CANCELED: &str = "57014";
 
 /// The result of [`lock_for_export`].
 pub(crate) enum ExportLock {
@@ -1330,8 +1329,8 @@ pub(crate) enum ExportLock {
     Missing,
     /// Another export of the account holds the account's export lock.
     InProgress,
-    /// Every slot is taken, or the account's row stayed locked for longer
-    /// than the lock timeout.
+    /// Every slot is taken, the account's row stayed locked for longer
+    /// than the lock timeout, or the export's deadline came first.
     Busy,
     /// A row the export locks changed after its snapshot: Postgres refused
     /// the lock with a serialization failure. The caller ends the
@@ -1351,24 +1350,52 @@ pub(crate) enum ExportLock {
 /// export lock. Unless the result is [`ExportLock::Held`], the transaction
 /// is still open, possibly failed, and the caller rolls it back before it
 /// reads anything else.
+///
+/// The server enforces `deadline` on the transaction by itself: its
+/// `statement_timeout`, `idle_in_transaction_session_timeout` and
+/// `transaction_timeout` are the time left until `deadline`, set before
+/// the transaction takes any lock. So the backend ends a statement that
+/// waits or runs past the deadline, and ends the session of a transaction
+/// that lasts past it, also when the hub process no longer reads the
+/// connection. Its slot and locks end with it.
 pub(crate) async fn lock_for_export(
     conn: &mut PgConnection,
     account: &AccountId,
     env: &Env,
+    deadline: tokio::time::Instant,
 ) -> Result<ExportLock, Failure> {
-    // Only the test hooks read it.
-    let _ = env;
+    let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+    if left.is_zero() {
+        return Ok(ExportLock::Busy);
+    }
+    // At least one millisecond: zero would mean no timeout.
+    let millis = |d: std::time::Duration| d.as_millis().clamp(1, i32::MAX as u128).to_string();
+    let left = millis(left);
     sqlx::query("BEGIN ISOLATION LEVEL REPEATABLE READ")
         .execute(&mut *conn)
         .await?;
-    sqlx::query(EXPORT_LOCK_TIMEOUT).execute(&mut *conn).await?;
+    sqlx::query(
+        "SELECT set_config('lock_timeout', $1, true),
+                set_config('statement_timeout', $2, true),
+                set_config('idle_in_transaction_session_timeout', $2, true),
+                set_config('transaction_timeout', $2, true)",
+    )
+    .bind(millis(env.export.lock_timeout))
+    .bind(&left)
+    .execute(&mut *conn)
+    .await?;
     let mut slot = None;
     for n in 0..MAX_EXPORTS {
-        let held: bool = sqlx::query_scalar("SELECT pg_try_advisory_xact_lock($1, $2)")
+        let held = sqlx::query_scalar::<_, bool>("SELECT pg_try_advisory_xact_lock($1, $2)")
             .bind(EXPORT_SLOT_CLASS)
             .bind(n)
             .fetch_one(&mut *conn)
-            .await?;
+            .await;
+        let held = match held {
+            Ok(held) => held,
+            Err(err) if sqlstate_is(&err, QUERY_CANCELED) => return Ok(ExportLock::Busy),
+            Err(err) => return Err(err.into()),
+        };
         if held {
             slot = Some(n);
             break;
@@ -1389,7 +1416,9 @@ pub(crate) async fn lock_for_export(
         Ok(Some(_)) => {}
         Ok(None) => return Ok(ExportLock::Missing),
         Err(err) if sqlstate_is(&err, SERIALIZATION_FAILURE) => return Ok(ExportLock::Conflict),
-        Err(err) if sqlstate_is(&err, LOCK_NOT_AVAILABLE) => return Ok(ExportLock::Busy),
+        Err(err) if sqlstate_is(&err, LOCK_NOT_AVAILABLE) || sqlstate_is(&err, QUERY_CANCELED) => {
+            return Ok(ExportLock::Busy);
+        }
         Err(err) => return Err(err.into()),
     }
     let own = sqlx::query_scalar::<_, i32>(

@@ -1,6 +1,7 @@
 //! The route that serves the sealed account export.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::Extension;
 use axum::body::{Body, Bytes};
@@ -9,7 +10,8 @@ use axum::http::{StatusCode, header};
 use axum::response::Response;
 use serde::{Deserialize, Serialize};
 use sqlx::pool::PoolConnection;
-use sqlx::{PgPool, Postgres};
+use sqlx::postgres::PgConnectOptions;
+use sqlx::{Connection, PgConnection, Postgres};
 use tokio::time::Instant;
 use tracing::{debug, warn};
 use utoipa::ToSchema;
@@ -18,10 +20,10 @@ use ws_core::{
     SignedRequest,
 };
 use ws_crypto::EncapsulationKey;
-use ws_protocol::AccountId;
 use ws_protocol::identity::{
     EXPORT_KEM_ALGORITHM, ExportHeader, ExportSealer, RequestSignature, request_id,
 };
+use ws_protocol::{AccountId, UnixTime};
 
 use crate::directory::IdentityDirectory;
 use crate::env::Env;
@@ -163,6 +165,7 @@ pub(crate) async fn export(
 ) -> Result<Response, Problem> {
     // The deadline covers the whole export from here on.
     let deadline = Instant::now() + shared.env.export.deadline;
+    hook!(shared.env, ExportAccepted);
     let account = account_id(&account)?;
     if signed.caller().account() != account {
         return Err(Failure::refuse(
@@ -197,24 +200,17 @@ pub(crate) async fn export(
         .into());
     };
 
-    let mut conn = state.pool().acquire().await.map_err(Failure::from)?;
-    // An export's connection never goes back to the pool: closing it ends
-    // the session, its transaction and its locks, whatever state the
-    // export stopped in.
-    conn.close_on_drop();
-    let locked = tokio::time::timeout_at(deadline, lock(&mut conn, &account, &shared.env)).await;
-    match locked {
-        Ok(Ok(())) => {}
-        Ok(Err(failure)) => return Err(failure.into()),
-        Err(_) => return Err(busy().into()),
-    }
-    let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
-        .fetch_one(&mut *conn)
-        .await
-        .map_err(Failure::from)?;
-    let exported_at = store::peek_hub_clock(&mut conn, &shared.env).await?;
-    hook!(shared.env, ExportLocked);
-
+    // Pool acquisition, the locks and the clock reading count against the
+    // deadline. A timeout drops the connection, which closes it.
+    let prepared =
+        tokio::time::timeout_at(deadline, prepare(&state, &account, &shared.env, deadline))
+            .await
+            .unwrap_or_else(|_| Err(busy()))?;
+    let Prepared {
+        conn,
+        pid,
+        exported_at,
+    } = prepared;
     let (ciphertext, shared_secret) = ExportSealer::encapsulate(&recipient)
         .map_err(|_| Failure::Internal("the hub could not encapsulate"))?;
     let header = ExportHeader::new(
@@ -242,7 +238,7 @@ pub(crate) async fn export(
     let writer = Writer {
         conn,
         pid,
-        pool: state.pool().clone(),
+        connect: state.pool().connect_options(),
         env: shared.env.clone(),
         account,
         header: bundle_header,
@@ -269,9 +265,47 @@ fn busy() -> Failure {
     Failure::refuse(
         Code::ExportBusy,
         Place::Content,
-        "The hub runs as many exports as it allows, or could not lock the account in time. \
-         Retry later.",
+        "The hub runs as many exports as it allows, could not lock the account in time, or \
+         could not prepare the export before its deadline. Retry later.",
     )
+}
+
+/// What [`prepare`] hands to the writer.
+struct Prepared {
+    /// The connection that holds the export transaction. It never goes
+    /// back to the pool.
+    conn: PoolConnection<Postgres>,
+    /// The backend process of `conn`, for a cancel request.
+    pid: i32,
+    /// The time of the export, by the hub clock.
+    exported_at: UnixTime,
+}
+
+/// Takes one connection of the pool, the export's locks on it, and the
+/// time of the export. The export uses no other connection of the pool.
+async fn prepare(
+    state: &AppState,
+    account: &AccountId,
+    env: &Env,
+    deadline: Instant,
+) -> Result<Prepared, Failure> {
+    let mut conn = state.pool().acquire().await.map_err(Failure::from)?;
+    // An export's connection never goes back to the pool: closing it ends
+    // the session, its transaction and its locks, whatever state the
+    // export stopped in.
+    conn.close_on_drop();
+    lock(&mut conn, account, env, deadline).await?;
+    let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *conn)
+        .await
+        .map_err(Failure::from)?;
+    let exported_at = store::peek_hub_clock(&mut conn, env).await?;
+    hook!(env, ExportLocked);
+    Ok(Prepared {
+        conn,
+        pid,
+        exported_at,
+    })
 }
 
 /// Takes the export's locks on `conn`, which then holds the open export
@@ -282,9 +316,10 @@ async fn lock(
     conn: &mut PoolConnection<Postgres>,
     account: &AccountId,
     env: &Env,
+    deadline: Instant,
 ) -> Result<(), Failure> {
     for _ in 0..LOCK_ATTEMPTS {
-        let outcome = store::lock_for_export(conn, account, env).await;
+        let outcome = store::lock_for_export(conn, account, env, deadline).await;
         if matches!(outcome, Ok(ExportLock::Held)) {
             return Ok(());
         }
@@ -363,15 +398,6 @@ fn sealed_stream(
     )
 }
 
-/// The SQLSTATE of a database error, or `none`. A log line never carries
-/// the error's message, which can quote values such as an account id.
-fn sqlstate(error: &sqlx::Error) -> String {
-    error
-        .as_database_error()
-        .and_then(|e| e.code())
-        .map_or_else(|| "none".to_owned(), |code| code.into_owned())
-}
-
 /// What a log line may say about an export error.
 fn describe(error: &ExportError) -> String {
     match error {
@@ -381,12 +407,58 @@ fn describe(error: &ExportError) -> String {
     }
 }
 
+/// How long the cancel request of a writer whose reader left may take to
+/// connect, and then to run.
+const CANCEL_LIMIT: Duration = Duration::from_secs(2);
+
+/// Asks the server to cancel the statement that backend `pid` runs, on a
+/// connection of its own opened with `connect`, never one of the pool. The
+/// export must not wait for the pool it holds a connection of. Returns
+/// whether the server sent the cancel signal.
+async fn cancel_statement(connect: &PgConnectOptions, pid: i32) -> bool {
+    let mut conn = match tokio::time::timeout(CANCEL_LIMIT, PgConnection::connect_with(connect))
+        .await
+    {
+        Ok(Ok(conn)) => conn,
+        Ok(Err(err)) => {
+            debug!(error = %ws_core::loggable_database_error(&err), "no connection to cancel an export");
+            return false;
+        }
+        Err(_) => {
+            debug!("connecting to cancel an export timed out");
+            return false;
+        }
+    };
+    let sent = tokio::time::timeout(
+        CANCEL_LIMIT,
+        sqlx::query_scalar::<_, bool>("SELECT pg_cancel_backend($1)")
+            .bind(pid)
+            .fetch_one(&mut conn),
+    )
+    .await;
+    let sent = match sent {
+        Ok(Ok(sent)) => sent,
+        Ok(Err(err)) => {
+            debug!(error = %ws_core::loggable_database_error(&err), "cancelling an export failed");
+            false
+        }
+        Err(_) => {
+            debug!("cancelling an export timed out");
+            false
+        }
+    };
+    // Closing does not wait for the server: the cancel is sent or not.
+    drop(conn);
+    sent
+}
+
 /// The task that writes the bundle into the channel, on the connection
 /// that holds the export transaction.
 struct Writer {
     conn: PoolConnection<Postgres>,
     pid: i32,
-    pool: PgPool,
+    /// How to reach the database outside the pool, for a cancel request.
+    connect: Arc<PgConnectOptions>,
     /// Only the test hooks read it.
     #[cfg_attr(not(test), allow(dead_code))]
     env: Env,
@@ -432,29 +504,48 @@ impl Writer {
                 () = closed => Ending::ReaderGone,
             }
         };
+        let Self {
+            mut conn,
+            pid,
+            connect,
+            sink,
+            ..
+        } = self;
+        // The response ends as soon as the channel closes: without the
+        // last chunk, unless the bundle was complete.
+        drop(sink);
         match ending {
             Ending::Complete => {
-                // Read-only: nothing to keep. Ending it releases the locks.
-                if store::end_export(&mut self.conn).await.is_err() {
+                // Read-only: nothing to keep. Ending it releases the locks
+                // before the connection closes.
+                if store::end_export(&mut conn).await.is_err() {
                     debug!("ending an export transaction failed");
                 }
-                return;
             }
-            Ending::Failed(err) => warn!(error = %describe(&err), "an export failed"),
-            Ending::PastDeadline => warn!("an export ran past its deadline"),
-            Ending::ReaderGone => debug!("the reader closed an export"),
+            Ending::Failed(err) => {
+                // The statement returned, so nothing runs on the backend.
+                warn!(error = %describe(&err), "an export failed");
+            }
+            Ending::PastDeadline => {
+                // The server ends the statement and the transaction at the
+                // deadline by itself, see `store::lock_for_export`.
+                warn!("an export ran past its deadline");
+            }
+            Ending::ReaderGone => {
+                debug!("the reader closed an export");
+                // The writer may have stopped in the middle of a statement,
+                // which can be waiting for a lock and would not notice the
+                // closed connection. Cancel it from outside the pool. If the
+                // cancel fails, closing the connection below still ends the
+                // session once the statement returns, at the latest when the
+                // server-side timeouts end it at the deadline.
+                if !cancel_statement(&connect, pid).await {
+                    warn!("an export's statement could not be cancelled");
+                }
+            }
         }
-        // The writer may have stopped in the middle of a query, which can
-        // be waiting for a lock. Cancel it from another connection, then
-        // close this one, which ends the transaction and frees its slot
-        // and locks at once.
-        if let Err(err) = sqlx::query("SELECT pg_cancel_backend($1)")
-            .bind(self.pid)
-            .execute(&self.pool)
-            .await
-        {
-            debug!(sqlstate = %sqlstate(&err), "cancelling an export's query failed");
-        }
-        drop(self.conn);
+        // Closing the connection ends the session, its transaction, its
+        // slot and its locks.
+        drop(conn);
     }
 }
