@@ -18,10 +18,10 @@ use sqlx::PgPool;
 use tower::ServiceExt;
 use ws_core::{AppState, ModuleRegistry};
 use ws_crypto::{SignatureAlgorithm, SigningKey};
-use ws_identity::{Identity, IdentityVerifier, ManualClock};
+use ws_identity::{Identity, IdentityDirectory, IdentityVerifier, ManualClock};
 use ws_protocol::identity::{
-    Audience, DeviceCertificate, DeviceRevocation, HttpRequest, RequestNonce, RequestSignature,
-    SignOut,
+    AccountDeletion, Audience, DeviceCertificate, DeviceRevocation, HttpRequest, RequestNonce,
+    RequestSignature, SignOut,
 };
 use ws_protocol::{AccountId, KeyId, StructureType, UnixTime};
 
@@ -78,6 +78,14 @@ pub fn revocation(root: &SigningKey, account: AccountId, revoked: KeyId, at: u64
 pub fn sign_out(device: &SigningKey, account: AccountId, at: u64) -> Vec<u8> {
     SignOut::new(account, UnixTime::from_secs(at))
         .sign(device)
+        .unwrap_or_else(|err| panic!("{err}"))
+        .as_bytes()
+        .to_vec()
+}
+
+pub fn deletion(root: &SigningKey, account: AccountId, audience: &Audience, at: u64) -> Vec<u8> {
+    AccountDeletion::new(account, *audience, UnixTime::from_secs(at))
+        .sign(root)
         .unwrap_or_else(|err| panic!("{err}"))
         .as_bytes()
         .to_vec()
@@ -190,7 +198,10 @@ impl Hub {
             .migrate(&pool)
             .await
             .unwrap_or_else(|err| panic!("{err}"));
-        let state = AppState::new(pool.clone()).with_request_verifier(verifier);
+        let state = AppState::new(pool.clone())
+            .with_request_verifier(verifier)
+            .with_account_standing(IdentityDirectory::with_clock(clock.clone()))
+            .with_account_exports(registry.account_exports());
         let (router, _) = registry.router().split_for_parts();
         Self {
             router: router.with_state(state),
@@ -227,6 +238,63 @@ impl Hub {
             headers: parts.headers,
             body,
         }
+    }
+
+    /// Sends `request` and returns the status, the headers and the body as
+    /// bytes, for bodies that are not one JSON value.
+    pub async fn send_raw(&self, request: Request<Body>) -> (StatusCode, HeaderMap, Vec<u8>) {
+        let response = self
+            .router
+            .clone()
+            .oneshot(request)
+            .await
+            .unwrap_or_else(|err| match err {});
+        let (parts, body) = response.into_parts();
+        let bytes = to_bytes(body, usize::MAX)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        (parts.status, parts.headers, bytes.to_vec())
+    }
+
+    /// Sends the deletion `envelope` for `account`.
+    pub async fn delete(&self, account: AccountId, envelope: &[u8]) -> Reply {
+        self.post(
+            &format!("/identity/accounts/{}/deletion", hex(account.as_bytes())),
+            json!({"deletion": b64(envelope)}),
+        )
+        .await
+    }
+
+    /// Deletes `account` with a deletion signed now by its root key.
+    pub async fn delete_account(&self, account: &Account) -> Reply {
+        let envelope = deletion(&account.root, account.id, &self.audience, self.now());
+        self.delete(account.id, &envelope).await
+    }
+
+    /// The signed export request of `account`'s data, signed by `device` of
+    /// `signer` at the current time.
+    pub fn export_request(
+        &self,
+        account: AccountId,
+        device: &SigningKey,
+        signer: AccountId,
+    ) -> Request<Body> {
+        let path = format!("/identity/accounts/{}/export", hex(account.as_bytes()));
+        let header = sign(
+            device,
+            signer,
+            &self.audience,
+            "GET",
+            &path,
+            "",
+            b"",
+            self.now(),
+            None,
+        );
+        Request::get(&path)
+            .header("whitespace-signature", header)
+            .body(Body::empty())
+            .unwrap_or_else(|err| panic!("{err}"))
     }
 
     pub async fn post(&self, path: &str, body: Value) -> Reply {
@@ -478,6 +546,15 @@ pub async fn stored_clock(pool: &PgPool) -> u64 {
         .await
         .unwrap_or_else(|err| panic!("{err}"));
     u64::try_from(value).unwrap_or_else(|err| panic!("{err}"))
+}
+
+/// The lines of a JSON Lines body, each parsed.
+pub fn json_lines(bytes: &[u8]) -> Vec<Value> {
+    assert_eq!(bytes.last(), Some(&b'\n'), "a bundle ends with a newline");
+    bytes[..bytes.len() - 1]
+        .split(|&b| b == b'\n')
+        .map(|line| serde_json::from_slice(line).unwrap_or_else(|err| panic!("{err}")))
+        .collect()
 }
 
 pub fn post_request(path: &str, body: &str) -> Request<Body> {

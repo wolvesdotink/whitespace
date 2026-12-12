@@ -29,8 +29,12 @@ use crate::store::{self, KeyStanding};
 ///   [`KeyDirectory::hub_clock_at_least`] stores a reading no earlier than
 ///   a peeked one.
 ///
-/// Locks are taken in the module's order: device key rows, then the clock
-/// row.
+/// It also implements [`ws_core::AccountStanding`]: its shared lock on an
+/// account row conflicts with the deletion of the account, which locks the
+/// row first.
+///
+/// Locks are taken in the module's order: account rows, then device key
+/// rows, then the clock row.
 pub struct IdentityDirectory {
     env: Env,
 }
@@ -127,6 +131,32 @@ impl KeyDirectory for IdentityDirectory {
     ) -> LookupFuture<'a, UnixTime> {
         Box::pin(async move {
             store::hub_clock_at_least(conn, &self.env, floor)
+                .await
+                .map_err(lookup_error)
+        })
+    }
+}
+
+impl ws_core::AccountStanding for IdentityDirectory {
+    fn lock_standing<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        accounts: &'a [ws_protocol::AccountId],
+    ) -> LookupFuture<'a, Vec<ws_core::Standing>> {
+        Box::pin(async move {
+            store::lock_standing(conn, accounts)
+                .await
+                .map_err(lookup_error)
+        })
+    }
+
+    fn deleted<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        accounts: &'a [ws_protocol::AccountId],
+    ) -> LookupFuture<'a, Vec<ws_protocol::AccountId>> {
+        Box::pin(async move {
+            store::deleted_among(conn, accounts)
                 .await
                 .map_err(lookup_error)
         })

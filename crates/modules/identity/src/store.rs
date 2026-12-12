@@ -31,11 +31,51 @@
 //! clock after it holds them, because a reading taken before a wait is
 //! stale once the wait ends. It then decides, with that reading, whether to
 //! create, change or delete rows. Locks are taken in one order:
-//! reservation rows, then device key rows, then the clock row, which
-//! [`hub_clock`] locks when it moves the clock forward. Another module that
-//! reads a key's standing through [`lock_key_standing`] and then the hub
-//! clock, in its own transaction, takes the same two in the same order. So no two
-//! transactions of this module wait for each other in a cycle.
+//! reservation rows, then account rows, then device key rows, then the
+//! clock row, which [`hub_clock`] locks when it moves the clock forward.
+//! Another module that reads a key's standing through [`lock_key_standing`]
+//! and then the hub clock, in its own transaction, takes the same two in
+//! the same order. So no two transactions of this module wait for each
+//! other in a cycle.
+//!
+//! # Account deletion
+//!
+//! [`delete_account`] takes, in this order: the account row `FOR UPDATE`,
+//! every device key row of the account `FOR UPDATE` in key id order, and
+//! the clock row. Who else takes these locks, and in which order:
+//!
+//! | Transaction | Account row | Device key rows | Clock row |
+//! |---|---|---|---|
+//! | [`create_account`] | inserts it | inserts one | last |
+//! | [`add_device`] | `FOR SHARE` first | inserts one, or one `FOR NO KEY UPDATE` | last |
+//! | [`accept_request`], [`record_revocation`] | | one `FOR NO KEY UPDATE` | last |
+//! | [`lock_key_standing`], for another module | | one `FOR SHARE` | the caller's, last |
+//! | [`lock_standing`], for another module | `FOR SHARE`, in id order, before any lock of the caller | | the caller's, last |
+//! | [`lock_for_export`] | `FOR SHARE` | | |
+//!
+//! Every transaction takes these locks in the order of the columns, so no
+//! two wait for each other in a cycle. Another module takes its own locks
+//! after [`lock_standing`] and before the clock, and never waits for an
+//! account or device key row while it holds one of its own that the
+//! deletion needs: the deletion needs none.
+//!
+//! Why nothing lands after a deletion:
+//!
+//! - A signed request is accepted under the lock of its key. Once the
+//!   deletion holds that lock, the acceptance step finds no row and refuses
+//!   with `wrong_signer`. One accepted before goes on to the handler of its
+//!   module, which takes [`lock_standing`] before it writes and finds the
+//!   account deleted.
+//! - An enrolment takes the account lock first and finds the account gone.
+//!   A certificate for a retired key id is refused with `revoked`, because
+//!   [`insert_device`] reads `retired_keys` after its insert.
+//! - A post is published under [`lock_key_standing`] of its key, so it
+//!   commits before the deletion takes the key's lock, or finds no key.
+//! - What committed before the deletion, the deletion event's handlers see
+//!   and remove, because they start after the deletion committed.
+//!
+//! The deletion sets `lock_timeout`, so a lock held for long, by an export
+//! in particular, gives `account_busy` instead of a wait without end.
 //!
 //! [`peek_hub_clock`] reads the clock without the row lock, for a caller
 //! that must take a time before it waits for a lock of its own and must
@@ -317,6 +357,14 @@ async fn insert_device(
     .await?
     .rows_affected();
     if inserted == 1 {
+        // A key of a deleted account has no row any more, so the insert
+        // succeeds. Its key id is retired, and the deletion that retired it
+        // committed before this statement started, or the insert waited
+        // for it as for any conflicting row. So this second statement sees
+        // the retirement.
+        if is_retired(conn, &device.key_id).await? {
+            return Ok(Err(Conflict::Revoked));
+        }
         return Ok(Ok(()));
     }
     // Lock first, read the standing after, in two statements. A statement
@@ -325,12 +373,21 @@ async fn insert_device(
     // only, not of joined rows or other tables. So a join with the
     // revocations here could miss a revocation that the lock holder
     // committed while this statement waited.
-    let owner: Vec<u8> = sqlx::query_scalar(
+    let owner: Option<Vec<u8>> = sqlx::query_scalar(
         "SELECT account FROM identity.device_keys WHERE key_id = $1 FOR NO KEY UPDATE",
     )
     .bind(&device.key_id.as_bytes()[..])
-    .fetch_one(&mut *conn)
+    .fetch_optional(&mut *conn)
     .await?;
+    let Some(owner) = owner else {
+        // The row went while this statement waited for it: its account was
+        // deleted, or the request that staged it was refused.
+        return Ok(Err(if is_retired(conn, &device.key_id).await? {
+            Conflict::Revoked
+        } else {
+            Conflict::OtherAccount
+        }));
+    };
     let revoked = is_revoked(conn, &device.key_id).await?;
     Ok(Err(if revoked {
         Conflict::Revoked
@@ -348,6 +405,17 @@ async fn insert_device(
 async fn is_revoked(conn: &mut PgConnection, key: &KeyId) -> Result<bool, Failure> {
     Ok(
         sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM identity.revocations WHERE key_id = $1)")
+            .bind(&key.as_bytes()[..])
+            .fetch_one(&mut *conn)
+            .await?,
+    )
+}
+
+/// Whether `key` was a device key of a deleted account. Read in a
+/// statement of its own, as [`is_revoked`] is.
+async fn is_retired(conn: &mut PgConnection, key: &KeyId) -> Result<bool, Failure> {
+    Ok(
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM identity.retired_keys WHERE key_id = $1)")
             .bind(&key.as_bytes()[..])
             .fetch_one(&mut *conn)
             .await?,
@@ -392,6 +460,15 @@ async fn unstage_device(conn: &mut PgConnection, key: &KeyId) -> Result<(), Fail
         .execute(&mut *conn)
         .await?;
     Ok(())
+}
+
+/// The refusal for an account the hub deleted.
+pub(crate) fn account_deleted() -> Failure {
+    Failure::refuse(
+        Code::AccountDeleted,
+        Place::Content,
+        "The hub deleted this account.",
+    )
 }
 
 fn expired() -> Failure {
@@ -585,6 +662,19 @@ pub(crate) async fn add_device(
 ) -> Result<(Device, bool), Failure> {
     hook!(env, RequestVerified);
     let mut tx = begin(pool).await?;
+    // The account first, as every writer does: a deletion either committed
+    // before, or waits until this transaction ends.
+    match lock_standing(&mut tx, std::slice::from_ref(account)).await?[..] {
+        [ws_core::Standing::Active] => {}
+        [ws_core::Standing::Deleted] => return Err(account_deleted()),
+        _ => {
+            return Err(Failure::refuse(
+                Code::UnknownAccount,
+                Place::Content,
+                "No account has this id.",
+            ));
+        }
+    }
     let created = match insert_device(&mut tx, account, device).await? {
         Ok(()) => true,
         Err(Conflict::SameAccount) => false,
@@ -907,4 +997,371 @@ pub(crate) async fn account_keys(
             .map(device_from_row)
             .collect::<Result<_, _>>()?,
     }))
+}
+
+// Account deletion, section 9.5 of the identity protocol.
+
+/// How long the deletion waits for a lock that another transaction holds
+/// on the account or its keys before it gives up with `account_busy`: five
+/// seconds. An
+/// export holds the account for its whole run, every other lock holder for
+/// one short transaction.
+const DELETION_LOCK_TIMEOUT: &str = "SET LOCAL lock_timeout = '5s'";
+
+/// The SQLSTATE of `lock_not_available`, which a lock timeout raises.
+const LOCK_NOT_AVAILABLE: &str = "55P03";
+
+/// The SQLSTATE of `serialization_failure`.
+const SERIALIZATION_FAILURE: &str = "40001";
+
+fn sqlstate_is(error: &sqlx::Error, code: &str) -> bool {
+    error
+        .as_database_error()
+        .and_then(|e| e.code())
+        .is_some_and(|c| c == code)
+}
+
+fn busy() -> Failure {
+    Failure::refuse(
+        Code::AccountBusy,
+        Place::Content,
+        "Another operation, such as an export, holds the account. Retry later.",
+    )
+}
+
+/// A database error, or `account_busy` if it is a lock timeout or a
+/// serialization failure.
+fn busy_or_database(error: sqlx::Error) -> Failure {
+    if sqlstate_is(&error, LOCK_NOT_AVAILABLE) || sqlstate_is(&error, SERIALIZATION_FAILURE) {
+        busy()
+    } else {
+        Failure::Database(error)
+    }
+}
+
+/// When the hub deleted `account`, by the hub clock, or `None` if it did
+/// not.
+pub(crate) async fn deleted_at(
+    conn: &mut PgConnection,
+    account: &AccountId,
+) -> Result<Option<u64>, Failure> {
+    let at: Option<i64> =
+        sqlx::query_scalar("SELECT deleted_at FROM identity.deleted_accounts WHERE account = $1")
+            .bind(&account.as_bytes()[..])
+            .fetch_optional(&mut *conn)
+            .await?;
+    at.map(from_db).transpose()
+}
+
+/// The result of [`delete_account`].
+pub(crate) enum Deletion {
+    /// This call recorded the deletion at the given hub clock reading.
+    Recorded(u64),
+    /// The hub deleted the account before, at the given reading.
+    Before(u64),
+    /// The hub has no account with this id.
+    Unknown,
+}
+
+/// Deletes `account` if `deletion` verifies with its root key, for
+/// `audience`, and is not expired by the hub clock.
+///
+/// In one transaction at `READ COMMITTED`: lock the account row, then
+/// every device key row of the account in key id order, then read the hub
+/// clock. Then record the deletion, retire the key ids, delete the
+/// account's replay records, revocations, device keys and account row, and
+/// call [`ws_core::erase_account`], which publishes the deletion event.
+///
+/// The account lock conflicts with [`lock_standing`], which every other
+/// module takes before it writes about an account, and with
+/// [`add_device`]. The key locks conflict with the acceptance step of a
+/// request, with the recording of a revocation and with
+/// [`lock_key_standing`]. Each of those either committed before this
+/// transaction got its lock, or waits for it and then finds the account
+/// and its keys gone. A lock that another transaction holds for longer
+/// than [`DELETION_LOCK_TIMEOUT`] gives `account_busy`, and nothing is
+/// recorded.
+pub(crate) async fn delete_account(
+    pool: &PgPool,
+    account: &AccountId,
+    deletion: &ws_protocol::identity::SignedAccountDeletion,
+    audience: &ws_protocol::identity::Audience,
+    env: &Env,
+) -> Result<Deletion, Failure> {
+    let mut tx = begin(pool).await?;
+    sqlx::query(DELETION_LOCK_TIMEOUT).execute(&mut *tx).await?;
+    let root_key: Option<Vec<u8>> =
+        sqlx::query_scalar("SELECT root_key FROM identity.accounts WHERE account = $1 FOR UPDATE")
+            .bind(&account.as_bytes()[..])
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(busy_or_database)?;
+    let Some(root_key) = root_key else {
+        // A statement of its own, after the wait: a deletion that held the
+        // row has committed by now.
+        return Ok(match deleted_at(&mut tx, account).await? {
+            Some(at) => Deletion::Before(at),
+            None => Deletion::Unknown,
+        });
+    };
+    let root_key = ws_crypto::VerifyingKey::from_bytes(&root_key)
+        .map_err(|_| Failure::Internal("a stored root key does not parse"))?;
+    let verified = deletion
+        .verify(&root_key, account, audience, env.now())
+        .map_err(|err| Failure::protocol(err, Place::Content, "account deletion"))?;
+
+    let keys: Vec<Vec<u8>> = sqlx::query_scalar(
+        "SELECT key_id FROM identity.device_keys WHERE account = $1 ORDER BY key_id FOR UPDATE",
+    )
+    .bind(&account.as_bytes()[..])
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(busy_or_database)?;
+    hook!(env, DeletionLocked);
+    let clock = hub_clock(&mut tx, env).await?;
+    if verified.contents().check_not_expired(clock).is_err() {
+        // The reading this refusal acted on is stored, as for requests.
+        tx.commit().await?;
+        return Err(Failure::refuse(
+            Code::Expired,
+            Place::Content,
+            "The account deletion is older than the allowed clock skew.",
+        ));
+    }
+
+    let at = to_db(clock.as_secs())?;
+    let bytes = &account.as_bytes()[..];
+    sqlx::query("INSERT INTO identity.deleted_accounts (account, deleted_at) VALUES ($1, $2)")
+        .bind(bytes)
+        .bind(at)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "INSERT INTO identity.retired_keys (key_id) SELECT unnest($1::bytea[])
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(&keys)
+    .execute(&mut *tx)
+    .await?;
+    for statement in [
+        "DELETE FROM identity.replay_records WHERE key_id = ANY($1)",
+        "DELETE FROM identity.revocations WHERE key_id = ANY($1)",
+    ] {
+        sqlx::query(statement).bind(&keys).execute(&mut *tx).await?;
+    }
+    // Device keys before the account: their foreign key to the account is
+    // checked at once, the account's to its creation key at commit.
+    for statement in [
+        "DELETE FROM identity.device_keys WHERE account = $1",
+        "DELETE FROM identity.accounts WHERE account = $1",
+        "UPDATE identity.account_ids SET issued_at = NULL WHERE account = $1",
+    ] {
+        sqlx::query(statement).bind(bytes).execute(&mut *tx).await?;
+    }
+    ws_core::erase_account(&mut tx, account)
+        .await
+        .map_err(|err| match err {
+            ws_core::Error::Database(e) => Failure::Database(e),
+            _ => Failure::Internal("the outbox refused the deletion event"),
+        })?;
+    hook!(env, DeletionRecorded);
+    tx.commit().await?;
+    Ok(Deletion::Recorded(clock.as_secs()))
+}
+
+/// The standing of each account of `accounts`, in the same order, with
+/// each active account locked against its deletion until the caller's
+/// transaction ends.
+///
+/// `FOR SHARE` on the account rows, in account id order, conflicts with
+/// the `FOR UPDATE` that [`delete_account`] takes first, and not with
+/// another `FOR SHARE`. Whether a missing account was deleted is read in a
+/// second statement, after any wait, as the module docs explain.
+pub(crate) async fn lock_standing(
+    conn: &mut PgConnection,
+    accounts: &[AccountId],
+) -> Result<Vec<ws_core::Standing>, Failure> {
+    let mut ids: Vec<Vec<u8>> = accounts.iter().map(|a| a.as_bytes().to_vec()).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    let active: Vec<Vec<u8>> = sqlx::query_scalar(
+        "SELECT account FROM identity.accounts WHERE account = ANY($1) ORDER BY account FOR SHARE",
+    )
+    .bind(&ids)
+    .fetch_all(&mut *conn)
+    .await?;
+    let deleted: Vec<Vec<u8>> =
+        sqlx::query_scalar("SELECT account FROM identity.deleted_accounts WHERE account = ANY($1)")
+            .bind(&ids)
+            .fetch_all(&mut *conn)
+            .await?;
+    Ok(accounts
+        .iter()
+        .map(|a| {
+            let bytes = &a.as_bytes()[..];
+            if active.iter().any(|x| x == bytes) {
+                ws_core::Standing::Active
+            } else if deleted.iter().any(|x| x == bytes) {
+                ws_core::Standing::Deleted
+            } else {
+                ws_core::Standing::Unknown
+            }
+        })
+        .collect())
+}
+
+/// The accounts of `accounts` that the hub deleted, without locking.
+pub(crate) async fn deleted_among(
+    conn: &mut PgConnection,
+    accounts: &[AccountId],
+) -> Result<Vec<AccountId>, Failure> {
+    let ids: Vec<Vec<u8>> = accounts.iter().map(|a| a.as_bytes().to_vec()).collect();
+    let rows: Vec<Vec<u8>> =
+        sqlx::query_scalar("SELECT account FROM identity.deleted_accounts WHERE account = ANY($1)")
+            .bind(&ids)
+            .fetch_all(&mut *conn)
+            .await?;
+    rows.iter().map(|b| account_id(b)).collect()
+}
+
+// The account export.
+
+/// How many rows one export query reads at most.
+pub(crate) const EXPORT_PAGE: i64 = 100;
+
+/// The advisory lock class of exports, ASCII "idex". The key is the hash
+/// of the account id, so two accounts share a lock only if their hashes
+/// collide, and then one export waits for the other's turn.
+const EXPORT_LOCK_CLASS: i32 = 0x6964_6578;
+
+/// The result of [`lock_for_export`].
+pub(crate) enum ExportLock {
+    /// The account is locked, and this export holds the account's export
+    /// lock. The transaction is read-only from now on.
+    Held,
+    /// The account does not exist, or no longer.
+    Gone,
+    /// Another export of the account holds the export lock.
+    InProgress,
+}
+
+/// Begins the export transaction for `account`: `REPEATABLE READ`, so
+/// every section reads one snapshot, then the account's standing lock, so
+/// a deletion waits until the export ends, then the account's export
+/// lock, then read-only.
+pub(crate) async fn lock_for_export(
+    conn: &mut PgConnection,
+    account: &AccountId,
+) -> Result<ExportLock, Failure> {
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        .execute(&mut *conn)
+        .await?;
+    let found: Option<i32> =
+        sqlx::query_scalar("SELECT 1 FROM identity.accounts WHERE account = $1 FOR SHARE")
+            .bind(&account.as_bytes()[..])
+            .fetch_optional(&mut *conn)
+            .await
+            .map_err(busy_or_database)?;
+    if found.is_none() {
+        return Ok(ExportLock::Gone);
+    }
+    let held: bool =
+        sqlx::query_scalar("SELECT pg_try_advisory_xact_lock($1, hashtext(encode($2, 'hex')))")
+            .bind(EXPORT_LOCK_CLASS)
+            .bind(&account.as_bytes()[..])
+            .fetch_one(&mut *conn)
+            .await?;
+    if !held {
+        return Ok(ExportLock::InProgress);
+    }
+    sqlx::query("SET TRANSACTION READ ONLY")
+        .execute(&mut *conn)
+        .await?;
+    Ok(ExportLock::Held)
+}
+
+/// What the identity section of an export starts with.
+pub(crate) struct ExportedAccount {
+    pub(crate) root_key: Vec<u8>,
+    pub(crate) recorded_at: u64,
+    pub(crate) issued_at: Option<u64>,
+}
+
+/// The account row and when its id was handed out.
+pub(crate) async fn exported_account(
+    conn: &mut PgConnection,
+    account: &AccountId,
+) -> Result<Option<ExportedAccount>, Failure> {
+    let row: Option<(Vec<u8>, i64, Option<i64>)> = sqlx::query_as(
+        "SELECT a.root_key, a.recorded_at, i.issued_at
+         FROM identity.accounts a JOIN identity.account_ids i ON i.account = a.account
+         WHERE a.account = $1",
+    )
+    .bind(&account.as_bytes()[..])
+    .fetch_optional(&mut *conn)
+    .await?;
+    row.map(|(root_key, recorded_at, issued_at)| {
+        Ok(ExportedAccount {
+            root_key,
+            recorded_at: from_db(recorded_at)?,
+            issued_at: issued_at.map(from_db).transpose()?,
+        })
+    })
+    .transpose()
+}
+
+/// One page of the account's devices with their revocations, after the key
+/// id `after`, in key id order.
+pub(crate) async fn device_page(
+    conn: &mut PgConnection,
+    account: &AccountId,
+    after: Option<&KeyId>,
+) -> Result<Vec<Device>, Failure> {
+    let after = after.map(|k| k.as_bytes().to_vec()).unwrap_or_default();
+    let rows: Vec<DeviceRow> = sqlx::query_as(select_devices!(
+        "WHERE d.account = $1 AND d.key_id > $2 ORDER BY d.key_id LIMIT $3"
+    ))
+    .bind(&account.as_bytes()[..])
+    .bind(&after)
+    .bind(EXPORT_PAGE)
+    .fetch_all(&mut *conn)
+    .await?;
+    rows.into_iter().map(device_from_row).collect()
+}
+
+/// A replay record: key id, nonce and expiry.
+pub(crate) type ReplayRecord = (KeyId, [u8; 16], u64);
+
+/// One page of the replay records of the account's keys, after the key id
+/// and nonce `after`, in that order.
+pub(crate) async fn replay_page(
+    conn: &mut PgConnection,
+    account: &AccountId,
+    after: Option<&(KeyId, [u8; 16])>,
+) -> Result<Vec<ReplayRecord>, Failure> {
+    let (key, nonce) = after
+        .map(|(k, n)| (k.as_bytes().to_vec(), n.to_vec()))
+        .unwrap_or_default();
+    let rows: Vec<(Vec<u8>, Vec<u8>, i64)> = sqlx::query_as(
+        "SELECT r.key_id, r.nonce, r.expires_at
+         FROM identity.replay_records r JOIN identity.device_keys d ON d.key_id = r.key_id
+         WHERE d.account = $1 AND (r.key_id, r.nonce) > ($2, $3)
+         ORDER BY r.key_id, r.nonce LIMIT $4",
+    )
+    .bind(&account.as_bytes()[..])
+    .bind(&key)
+    .bind(&nonce)
+    .bind(EXPORT_PAGE)
+    .fetch_all(&mut *conn)
+    .await?;
+    rows.into_iter()
+        .map(|(id, nonce, expires_at)| {
+            Ok((
+                key_id(&id)?,
+                <[u8; 16]>::try_from(nonce.as_slice())
+                    .map_err(|_| Failure::Internal("a nonce of the wrong length"))?,
+                from_db(expires_at)?,
+            ))
+        })
+        .collect()
 }

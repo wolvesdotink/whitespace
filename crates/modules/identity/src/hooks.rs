@@ -44,6 +44,15 @@ mod points {
         /// A revocation or sign-out was recorded and is about to commit. It
         /// holds the lock on the key.
         RevocationRecorded,
+        /// An account deletion holds the locks on the account and on its
+        /// device keys, and is about to read the hub clock.
+        DeletionLocked,
+        /// An account deletion was recorded and is about to commit. It
+        /// holds the locks on the account and its device keys.
+        DeletionRecorded,
+        /// An export holds the account's standing lock and its own lock,
+        /// and is about to stream the bundle.
+        ExportLocked,
     }
 
     /// Receives the points the code reaches.
