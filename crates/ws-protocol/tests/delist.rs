@@ -271,6 +271,10 @@ fn checks_after_parsing_in_order() {
     // Another cursor: refused before the time.
     assert_eq!(verify(bytes, 8, fresh_until), Err(Error::CursorMismatch));
     assert_eq!(verify(bytes, 0, NOW), Err(Error::CursorMismatch));
+    assert_eq!(
+        verify(bytes, 8, NOW - MAX_CLOCK_SKEW_SECS - 1),
+        Err(Error::CursorMismatch)
+    );
     // Too far in the future, and too old.
     assert_eq!(
         verify(bytes, 7, NOW - MAX_CLOCK_SKEW_SECS - 1),

@@ -862,6 +862,16 @@ fn page_cases() -> Vec<PageCase> {
         PageCase {
             now: NOW - MAX_CLOCK_SKEW_SECS - 1,
             ..page(
+                "page-cursor-mismatch-before-time",
+                "the valid page, as the answer to a request after cursor 8, verified 301 seconds before its issued at: the cursor is checked first",
+                valid.clone(),
+                8,
+                Some(Error::CursorMismatch),
+            )
+        },
+        PageCase {
+            now: NOW - MAX_CLOCK_SKEW_SECS - 1,
+            ..page(
                 "page-not-yet-valid",
                 "the valid page, verified 301 seconds before its issued at",
                 valid.clone(),
