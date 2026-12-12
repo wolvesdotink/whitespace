@@ -87,9 +87,9 @@ struct Keys {
 
 fn keys() -> Keys {
     let dir = TempDir::new();
-    let root_secret = dir.join("root.secret");
-    let root_public = dir.join("root.public");
-    ok(&["generate", s(&root_secret), s(&root_public)]);
+    ok(&["generate", s(&dir.join("root"))]);
+    let root_secret = dir.join("root").join("root.secret");
+    let root_public = dir.join("root").join("root.public");
     let root = VerifyingKey::from_bytes(&std::fs::read(&root_public).unwrap()).unwrap();
     let seed = dir.join("working.seed");
     let working = write_seed(&seed, 0x07).verifying_key().clone();
@@ -120,9 +120,10 @@ fn read_certificate(k: &Keys, name: &str) -> SignedHubKeyCertificate {
 #[test]
 fn generate_writes_a_root_key_pair() {
     let dir = TempDir::new();
-    let secret = dir.join("root.secret");
-    let public = dir.join("root.public");
-    let out = ok(&["generate", s(&secret), s(&public)]);
+    let out_dir = dir.join("root");
+    let secret = out_dir.join("root.secret");
+    let public = out_dir.join("root.public");
+    let out = ok(&["generate", s(&out_dir)]);
 
     let text = std::fs::read_to_string(&secret).unwrap();
     assert_eq!(text.len(), 65);
@@ -139,32 +140,50 @@ fn generate_writes_a_root_key_pair() {
     assert!(out.contains(&hex(id.as_bytes())), "{out}");
     // The secret is printed nowhere.
     assert!(!out.contains(text.trim_end()));
+    // The directory holds the two files and nothing else, and the command
+    // left nothing next to it.
+    assert_eq!(entries(&dir), ["root"]);
+    let mut inside: Vec<String> = std::fs::read_dir(&out_dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    inside.sort();
+    assert_eq!(inside, ["root.public", "root.secret"]);
 
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let mode = std::fs::metadata(&secret).unwrap().permissions().mode();
-        assert_eq!(mode & 0o777, 0o600);
+        let mode = |path: &std::path::Path| {
+            std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+        };
+        assert_eq!(mode(&out_dir), 0o700);
+        assert_eq!(mode(&secret), 0o600);
     }
 }
 
 #[test]
-fn generate_never_overwrites_a_file() {
+fn generate_never_overwrites_a_path() {
     let dir = TempDir::new();
-    let secret = dir.join("root.secret");
-    let public = dir.join("root.public");
-    // Either file existing stops the command before it writes anything.
-    std::fs::write(&public, b"keep").unwrap();
-    let err = refused(&["generate", s(&secret), s(&public)], 1);
+    let out_dir = dir.join("root");
+    // A file, an empty directory and a full directory in its place: each
+    // stops the command, stays as it was, and nothing else is left.
+    std::fs::write(&out_dir, b"keep").unwrap();
+    let err = refused(&["generate", s(&out_dir)], 1);
     assert!(err.contains("exists already"), "{err}");
-    assert!(!secret.exists());
-    assert_eq!(std::fs::read(&public).unwrap(), b"keep");
+    assert_eq!(std::fs::read(&out_dir).unwrap(), b"keep");
+    assert_eq!(entries(&dir), ["root"]);
 
-    std::fs::remove_file(&public).unwrap();
-    std::fs::write(&secret, b"keep").unwrap();
-    refused(&["generate", s(&secret), s(&public)], 1);
-    assert_eq!(std::fs::read(&secret).unwrap(), b"keep");
-    assert!(!public.exists());
+    std::fs::remove_file(&out_dir).unwrap();
+    std::fs::create_dir(&out_dir).unwrap();
+    let err = refused(&["generate", s(&out_dir)], 1);
+    assert!(err.contains("exists already"), "{err}");
+    assert_eq!(entries(&dir), ["root"]);
+    assert!(std::fs::read_dir(&out_dir).unwrap().next().is_none());
+
+    std::fs::write(out_dir.join("root.secret"), b"keep").unwrap();
+    refused(&["generate", s(&out_dir)], 1);
+    assert_eq!(std::fs::read(out_dir.join("root.secret")).unwrap(), b"keep");
+    assert_eq!(entries(&dir), ["root"]);
 }
 
 /// The names in `dir`, so a test sees every file a command left behind.
@@ -178,30 +197,15 @@ fn entries(dir: &TempDir) -> Vec<String> {
 }
 
 #[test]
-fn generate_leaves_nothing_when_an_output_cannot_be_created() {
+fn generate_leaves_nothing_when_its_output_cannot_be_created() {
     let dir = TempDir::new();
-    let secret = dir.join("root.secret");
-    // One name for both outputs.
-    let err = refused(&["generate", s(&secret), s(&secret)], 1);
-    assert!(err.contains("Name two different files"), "{err}");
+    // An output in a directory that does not exist.
+    let out_dir = dir.join("missing").join("root");
+    refused(&["generate", s(&out_dir)], 1);
     assert!(entries(&dir).is_empty(), "{:?}", entries(&dir));
-    // The same file under two spellings: the second link fails, and the
-    // first output is removed again.
-    std::fs::create_dir(dir.join("sub")).unwrap();
-    let spelled = dir.join("sub").join("..").join("root.secret");
-    let err = refused(&["generate", s(&secret), s(&spelled)], 1);
-    assert!(err.contains("exists already"), "{err}");
-    assert_eq!(entries(&dir), ["sub"]);
-    std::fs::remove_dir(dir.join("sub")).unwrap();
-    // A public output in a directory that does not exist.
-    let public = dir.join("missing").join("root.public");
-    refused(&["generate", s(&secret), s(&public)], 1);
+    // An output that names no file.
+    refused(&["generate", s(&dir.join("sub").join(".."))], 1);
     assert!(entries(&dir).is_empty(), "{:?}", entries(&dir));
-    // A public output that is a directory.
-    let taken = dir.join("taken");
-    std::fs::create_dir(&taken).unwrap();
-    refused(&["generate", s(&secret), s(&taken)], 1);
-    assert_eq!(entries(&dir), ["taken"]);
 }
 
 #[test]
@@ -607,7 +611,7 @@ fn bad_command_lines_exit_with_2() {
         assert!(!k.dir.join("c").exists());
     }
     refused(&[], 2);
-    refused(&["generate", "only-one"], 2);
+    refused(&["generate", "one", "two"], 2);
     refused(&["sign"], 2);
 }
 

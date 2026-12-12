@@ -165,11 +165,11 @@ The hub needs its keys first. For local development, make them once with `ws-roo
 
 ```sh
 mkdir -p .hub/certificates
-cargo run -q -p ws-rootkey -- generate .hub/root.secret .hub/root.public
+cargo run -q -p ws-rootkey -- generate .hub/root
 for role in media directory; do
   openssl rand -hex 32 > .hub/$role.seed
   cargo run -q -p ws-rootkey -- public-key .hub/$role.seed .hub/$role.public
-  cargo run -q -p ws-rootkey -- certify .hub/root.secret .hub/$role.public \
+  cargo run -q -p ws-rootkey -- certify .hub/root/root.secret .hub/$role.public \
     .hub/certificates/$role.cert --role $role --valid-until $(( $(date +%s) + 30 * 86400 ))
 done
 ```
@@ -177,7 +177,7 @@ done
 Then start each process in its own terminal:
 
 ```sh
-export WS_HUB_ROOT_KEY_FILE=.hub/root.public
+export WS_HUB_ROOT_KEY_FILE=.hub/root/root.public
 export WS_HUB_KEY_CERTIFICATES=.hub/certificates
 export WS_HUB_MEDIA_KEY_SEED=$(cat .hub/media.seed)
 export WS_HUB_DIRECTORY_KEY_SEED=$(cat .hub/directory.seed)
@@ -318,12 +318,12 @@ All serving processes for one hub must use the same directory key and provider s
 
 The hub root key never goes on a server. The operator keeps it on an offline machine and uses `ws-rootkey` there:
 
-- `ws-rootkey generate <root-secret-out> <root-public-out>` makes the root key. The secret file (64 hex digits of seed) is created readable by its owner only. The public file goes to every hub server, as `WS_HUB_ROOT_KEY_FILE`, and to every verifier.
+- `ws-rootkey generate <root-key-dir-out>` makes the root key in a new directory readable by its owner only, with the files `root.secret` and `root.public`. The secret file holds 64 hex digits of seed and is readable by its owner only. The command publishes the directory with one rename that never replaces a path, so both files appear together or not at all. The public file goes to every hub server, as `WS_HUB_ROOT_KEY_FILE`, and to every verifier.
 - `ws-rootkey public-key <seed-file> <public-out>` gives the public key of a working key from its seed file, so only the public key travels to the offline machine.
 - `ws-rootkey certify <root-secret> <working-public> <certificate-out> --role grant|media|directory --valid-until <unix-seconds> [--issued-at <unix-seconds>] [--retired <since> | --revoked <since>]` signs a hub key certificate exactly as section 6 of the directory protocol defines it. Issued at defaults to the machine's clock. Valid until may be at most 90 days after it.
 - `ws-rootkey show <certificate> <root-public>` verifies a certificate and prints it.
 
-The tool never uses a network or a database and never overwrites a file. It refuses a working key made from the root seed, and `ws-api` refuses to start with a working seed whose ML-DSA-87 key is the hub root key. Copy the certificates to the hub's certificate directory and restart the hub: it reads them at start. The hub stores every certificate it accepted and loads the stored ones at each start too, so leaving a file out of a later deployment never undoes a retirement or a revocation. Add a pre-issued certificate to the startup certificate set only when its issued-at time is no more than 300 seconds ahead of the hub clock. Section 6.3 asks for a renewal at least every 30 days, so that each working key always has 60 more days. For routine directory rotation, switch to the successor before retiring the old key and wait at least 87,000 seconds after the switch before issuing the retirement certificate. The hub refuses to start with a retired directory key, whatever its since. To retire a media or grant key, certify it again with `--retired` and the time it stops signing. To revoke a key, use `--revoked`: verifiers stop trusting it at once.
+The tool never uses a network or a database, never replaces an existing path, and never removes a path it did not create. It refuses a working key made from the root seed, and `ws-api` refuses to start with a working seed whose ML-DSA-87 key is the hub root key. Copy the certificates to the hub's certificate directory and restart the hub: it reads them at start. The hub stores every certificate it accepted and loads the stored ones at each start too, so leaving a file out of a later deployment never undoes a retirement or a revocation. Add a pre-issued certificate to the startup certificate set only when its issued-at time is no more than 300 seconds ahead of the hub clock. Section 6.3 asks for a renewal at least every 30 days, so that each working key always has 60 more days. For routine directory rotation, switch to the successor before retiring the old key and wait at least 87,000 seconds after the switch before issuing the retirement certificate. The hub refuses to start with a retired directory key, whatever its since. To retire a media or grant key, certify it again with `--retired` and the time it stops signing. To revoke a key, use `--revoked`: verifiers stop trusting it at once.
 
 ## Storage provider
 

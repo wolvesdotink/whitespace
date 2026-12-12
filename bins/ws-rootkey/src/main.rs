@@ -4,14 +4,20 @@
 //! It generates the hub root key, derives the public key of a hub working
 //! key from its seed, signs hub key certificates and shows them. It never
 //! uses the network or a database, so it runs on a machine that has
-//! neither. It writes a secret only to the file the operator names, and
-//! never overwrites a file: each output is written and synced in a hidden
-//! file next to its destination and then linked under its name, which
-//! fails if a file of that name exists. A command that fails removes the
-//! outputs it created.
+//! neither. It writes a secret only to the place the operator names, and
+//! never replaces an existing path.
+//!
+//! Each command stages its output in a hidden sibling directory that it
+//! creates with owner-only permissions. `public-key` and `certify` publish
+//! their one file with a hard link, which fails if the destination exists.
+//! `generate` publishes its whole staging directory under the destination
+//! name with a rename that fails if the destination exists, so the secret
+//! and the public key appear together or not at all. On error a command
+//! removes what it wrote inside its staging directory and then that
+//! directory if it is empty. It never removes a destination path.
 //!
 //! ```text
-//! ws-rootkey generate <root-secret-out> <root-public-out>
+//! ws-rootkey generate <root-key-dir-out>
 //! ws-rootkey public-key <working-seed-file> <working-public-out>
 //! ws-rootkey certify <root-secret> <working-public> <certificate-out>
 //!     --role grant|media|directory --valid-until <unix-seconds>
@@ -21,6 +27,8 @@
 //!
 //! Formats:
 //!
+//! - `generate` creates a new directory readable by its owner only, with
+//!   two files: `root.secret` and `root.public`.
 //! - A secret is a seed of 32 bytes, written as 64 lowercase hex digits
 //!   and a line break, the format of the hub's `WS_HUB_*_KEY_SEED`
 //!   settings. The root secret file is created readable by its owner only.
@@ -29,6 +37,10 @@
 //!   working key (section 5.3).
 //! - A certificate is the hub key certificate envelope, structure type 48,
 //!   exactly as signed (section 6.2).
+//!
+//! Inputs must be regular files, or symbolic links to them. They are opened
+//! without blocking, so a FIFO in their place does not stall a command,
+//! and the opened descriptor is checked before anything is read.
 //!
 //! Every command prints what it did on standard output and exits with 0,
 //! or prints the reason on standard error and exits with 1, or 2 for a
@@ -50,7 +62,7 @@ use ws_protocol::{KeyId, UnixTime};
 use zeroize::Zeroizing;
 
 const USAGE: &str = "usage:
-  ws-rootkey generate <root-secret-out> <root-public-out>
+  ws-rootkey generate <root-key-dir-out>
   ws-rootkey public-key <working-seed-file> <working-public-out>
   ws-rootkey certify <root-secret> <working-public> <certificate-out>
       --role grant|media|directory --valid-until <unix-seconds>
@@ -86,7 +98,7 @@ fn main() -> ExitCode {
 fn run(args: &[String]) -> Result<String, Failure> {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     match words.as_slice() {
-        ["generate", secret, public] => generate(Path::new(secret), Path::new(public)),
+        ["generate", out] => generate(Path::new(out)),
         ["public-key", seed, public] => public_key(Path::new(seed), Path::new(public)),
         ["certify", secret, working, out, flags @ ..] => {
             let flags = Flags::parse(flags)?;
@@ -111,7 +123,12 @@ fn refused(path: &Path, what: impl std::fmt::Display) -> Failure {
     Failure::Refused(format!("{}: {what}", path.display()))
 }
 
-const EXISTS: &str = "exists already. ws-rootkey never overwrites a file";
+const EXISTS: &str = "exists already. ws-rootkey never replaces an existing path";
+
+/// The name of the secret file in a directory `generate` writes.
+const ROOT_SECRET_NAME: &str = "root.secret";
+/// The name of the public key file in a directory `generate` writes.
+const ROOT_PUBLIC_NAME: &str = "root.public";
 
 /// The directory an output goes to: its parent, or the current directory
 /// for a bare file name.
@@ -122,91 +139,140 @@ fn parent(path: &Path) -> &Path {
     }
 }
 
-/// A complete output in a hidden file next to its destination, written and
-/// synced, not yet published. Dropping it removes the hidden file.
-struct Staged {
-    temp: PathBuf,
-    dest: PathBuf,
+/// A hidden directory next to a destination, which this command created
+/// with owner-only permissions and writes its outputs into before it
+/// publishes them. Dropping it removes the files this command wrote in it,
+/// then the directory if it is empty, unless it was published as a whole.
+/// It removes nothing outside it.
+struct Staging {
+    dir: PathBuf,
+    written: Vec<PathBuf>,
+    published: bool,
 }
 
-impl Drop for Staged {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.temp);
-    }
-}
-
-/// Writes `bytes` to a new hidden file next to `dest`. A secret file is
-/// readable and writable by its owner only from the moment it exists.
-fn stage(dest: &Path, bytes: &[u8], secret: bool) -> Result<Staged, Failure> {
-    let name = dest
-        .file_name()
-        .ok_or_else(|| refused(dest, "names no file"))?;
-    let tag: [u8; 8] = ws_crypto::random_bytes()
-        .map_err(|err| Failure::Refused(format!("the random source failed: {err}")))?;
-    let temp = parent(dest).join(format!(
-        ".{}.ws-rootkey-{}",
-        name.to_string_lossy(),
-        hex(&tag)
-    ));
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    if secret {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    #[cfg(not(unix))]
-    let _ = secret;
-    let mut file = options.open(&temp).map_err(|err| refused(dest, err))?;
-    let staged = Staged {
-        temp,
-        dest: dest.to_path_buf(),
-    };
-    file.write_all(bytes)
-        .and_then(|()| file.sync_all())
-        .map_err(|err| refused(dest, err))?;
-    Ok(staged)
-}
-
-/// An output this command published. Dropping it removes the file again,
-/// unless the command finished.
-struct Published<'a> {
-    path: &'a Path,
-    keep: bool,
-}
-
-impl Drop for Published<'_> {
-    fn drop(&mut self) {
-        if !self.keep {
-            let _ = std::fs::remove_file(self.path);
+impl Staging {
+    /// Creates the staging directory for `dest`. It fails if a path of its
+    /// name exists, so the directory is this command's own.
+    fn new(dest: &Path) -> Result<Self, Failure> {
+        let name = dest
+            .file_name()
+            .ok_or_else(|| refused(dest, "names no file"))?;
+        let tag: [u8; 8] = ws_crypto::random_bytes()
+            .map_err(|err| Failure::Refused(format!("the random source failed: {err}")))?;
+        let dir = parent(dest).join(format!(
+            ".{}.ws-rootkey-{}",
+            name.to_string_lossy(),
+            hex(&tag)
+        ));
+        let mut builder = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
         }
+        builder.create(&dir).map_err(|err| refused(dest, err))?;
+        Ok(Self {
+            dir,
+            written: Vec::new(),
+            published: false,
+        })
+    }
+
+    /// Writes `bytes` to the new file `name` in the staging directory and
+    /// syncs it. A secret file is readable and writable by its owner only
+    /// from the moment it exists.
+    fn write(&mut self, name: &str, bytes: &[u8], secret: bool) -> Result<PathBuf, Failure> {
+        let path = self.dir.join(name);
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        if secret {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        #[cfg(not(unix))]
+        let _ = secret;
+        let mut file = options.open(&path).map_err(|err| refused(&path, err))?;
+        self.written.push(path.clone());
+        file.write_all(bytes)
+            .and_then(|()| file.sync_all())
+            .map_err(|err| refused(&path, err))?;
+        Ok(path)
+    }
+
+    /// Publishes the staged file `staged` under `dest` with a hard link,
+    /// which fails if `dest` exists, also when another process created it
+    /// after the command started. Then it makes the new entry durable.
+    fn link(&self, staged: &Path, dest: &Path) -> Result<(), Failure> {
+        std::fs::hard_link(staged, dest).map_err(|err| exists_or(dest, err))?;
+        sync_directory(parent(dest)).map_err(|err| {
+            refused(
+                dest,
+                format!("was published, but its directory could not be synced: {err}"),
+            )
+        })
+    }
+
+    /// Publishes the whole staging directory under `dest` with a rename
+    /// that fails if `dest` exists, also an empty directory another
+    /// process created. Then it makes the new entry durable.
+    fn publish_directory(mut self, dest: &Path) -> Result<(), Failure> {
+        sync_directory(&self.dir).map_err(|err| refused(dest, err))?;
+        rename_no_replace(&self.dir, dest).map_err(|err| exists_or(dest, err))?;
+        self.published = true;
+        sync_directory(parent(dest)).map_err(|err| {
+            refused(
+                dest,
+                format!("was published, but its directory could not be synced: {err}"),
+            )
+        })
     }
 }
 
-/// Publishes every staged output under its destination, in order, without
-/// replacing a file: a hard link fails if the destination exists, also one
-/// another process created after the command started. If one fails, the
-/// outputs published before it are removed again.
-fn publish(staged: &[Staged]) -> Result<(), Failure> {
-    let mut published = Vec::with_capacity(staged.len());
-    for output in staged {
-        std::fs::hard_link(&output.temp, &output.dest).map_err(|err| {
-            if err.kind() == std::io::ErrorKind::AlreadyExists {
-                refused(&output.dest, EXISTS)
-            } else {
-                refused(&output.dest, err)
-            }
-        })?;
-        published.push(Published {
-            path: &output.dest,
-            keep: false,
-        });
-        sync_directory(parent(&output.dest)).map_err(|err| refused(&output.dest, err))?;
+impl Drop for Staging {
+    fn drop(&mut self) {
+        if self.published {
+            return;
+        }
+        for path in &self.written {
+            let _ = std::fs::remove_file(path);
+        }
+        // Removes only an empty directory.
+        let _ = std::fs::remove_dir(&self.dir);
     }
-    for output in &mut published {
-        output.keep = true;
+}
+
+/// The refusal for a publication that failed with `err`.
+fn exists_or(dest: &Path, err: std::io::Error) -> Failure {
+    if err.kind() == std::io::ErrorKind::AlreadyExists {
+        refused(dest, EXISTS)
+    } else {
+        refused(dest, err)
     }
+}
+
+/// Renames `from` to `to` unless a path named `to` exists.
+#[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
+fn rename_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
+    use rustix::fs::{CWD, RenameFlags, renameat_with};
+    renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE)?;
     Ok(())
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos")))]
+fn rename_no_replace(_from: &Path, _to: &Path) -> std::io::Result<()> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "generate needs a rename that never replaces a path, which this system lacks",
+    ))
+}
+
+/// Writes `bytes` to a staging directory and publishes it as the file
+/// `dest`. See the module docs.
+fn publish_file(dest: &Path, bytes: &[u8]) -> Result<(), Failure> {
+    let mut staging = Staging::new(dest)?;
+    let staged = staging.write("output", bytes, false)?;
+    staging.link(&staged, dest)
 }
 
 /// Makes a new directory entry durable.
@@ -222,18 +288,46 @@ fn sync_directory(_dir: &Path) -> std::io::Result<()> {
 
 /// Opens `path` for reading if it is a regular file, after following
 /// symbolic links. Anything else, such as a FIFO that would block, is
-/// refused before it is opened.
+/// refused.
+///
+/// It checks the path's metadata first, so it opens no device or FIFO
+/// that is there from the start. A path replaced after that check is
+/// opened without blocking, see [`open_validated`], and the opened
+/// descriptor decides.
 fn open_regular(path: &Path) -> Result<File, Failure> {
     let metadata = std::fs::metadata(path).map_err(|err| refused(path, err))?;
     if !metadata.is_file() {
         return Err(refused(path, "is not a regular file"));
     }
-    let file = File::open(path).map_err(|err| refused(path, err))?;
+    open_validated(path)
+}
+
+/// Opens `path` for reading without blocking and returns it only if the
+/// opened descriptor is a regular file. On Unix the open uses `O_NONBLOCK`,
+/// so a FIFO without a writer does not block it, and `O_NOCTTY`.
+fn open_validated(path: &Path) -> Result<File, Failure> {
+    let file = open_nonblocking(path).map_err(|err| refused(path, err))?;
     let opened = file.metadata().map_err(|err| refused(path, err))?;
     if !opened.is_file() {
         return Err(refused(path, "is not a regular file"));
     }
     Ok(file)
+}
+
+#[cfg(unix)]
+fn open_nonblocking(path: &Path) -> std::io::Result<File> {
+    use rustix::fs::{Mode, OFlags};
+    let fd = rustix::fs::open(
+        path,
+        OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?;
+    Ok(File::from(fd))
+}
+
+#[cfg(not(unix))]
+fn open_nonblocking(path: &Path) -> std::io::Result<File> {
+    File::open(path)
 }
 
 /// Reads `path`, a regular file of at most `max` bytes, without reading
@@ -322,36 +416,28 @@ fn read_public(path: &Path, algorithm: SignatureAlgorithm) -> Result<VerifyingKe
         })
 }
 
-fn generate(secret: &Path, public: &Path) -> Result<String, Failure> {
-    // Create both outputs without replacing existing files, and remove outputs created by this command if generation fails.
-    if secret == public {
-        return Err(refused(
-            public,
-            "is also the secret output. Name two different files",
-        ));
-    }
+fn generate(out: &Path) -> Result<String, Failure> {
     let seed = Zeroizing::new(
         ws_crypto::random_bytes::<SIGNING_SEED_LEN>()
             .map_err(|err| Failure::Refused(format!("the random source failed: {err}")))?,
     );
     let key = SigningKey::from_random_seed(HUB_ROOT_KEY_ALGORITHM, &seed);
-    let staged = [
-        stage(secret, &seed_line(&seed)[..], true)?,
-        stage(public, key.verifying_key().as_bytes(), false)?,
-    ];
-    publish(&staged)?;
+    let mut staging = Staging::new(out)?;
+    staging.write(ROOT_SECRET_NAME, &seed_line(&seed)[..], true)?;
+    staging.write(ROOT_PUBLIC_NAME, key.verifying_key().as_bytes(), false)?;
+    staging.publish_directory(out)?;
     Ok(format!(
         "hub root key {}\nsecret: {}\npublic: {}\n",
         hex(KeyId::of(key.verifying_key()).as_bytes()),
-        secret.display(),
-        public.display()
+        out.join(ROOT_SECRET_NAME).display(),
+        out.join(ROOT_PUBLIC_NAME).display()
     ))
 }
 
 fn public_key(seed: &Path, public: &Path) -> Result<String, Failure> {
     let seed = read_seed(seed)?;
     let key = SigningKey::from_random_seed(HUB_WORKING_KEY_ALGORITHM, &seed);
-    publish(&[stage(public, key.verifying_key().as_bytes(), false)?])?;
+    publish_file(public, key.verifying_key().as_bytes())?;
     Ok(format!(
         "working key {}\npublic: {}\n",
         hex(KeyId::of(key.verifying_key()).as_bytes()),
@@ -500,7 +586,7 @@ fn certify(secret: &Path, working: &Path, out: &Path, flags: &Flags) -> Result<S
     let signed = certificate
         .sign(&root)
         .map_err(|err| Failure::Refused(format!("signing failed: {err}")))?;
-    publish(&[stage(out, signed.as_bytes(), false)?])?;
+    publish_file(out, signed.as_bytes())?;
     Ok(format!(
         "{}signed by hub root key {}\ncertificate: {}\n",
         describe(&certificate),
@@ -568,13 +654,16 @@ mod tests {
     fn a_file_created_after_staging_is_never_replaced() {
         let dir = Dir::new();
         let dest = dir.0.join("out.cert");
-        let staged = stage(&dest, b"ours", false).unwrap_or_else(|f| panic!("{}", message(f)));
+        let mut staging = Staging::new(&dest).unwrap_or_else(|f| panic!("{}", message(f)));
+        let staged = staging
+            .write("output", b"ours", false)
+            .unwrap_or_else(|f| panic!("{}", message(f)));
         // Another process creates the destination between the check and
         // the publication.
         std::fs::write(&dest, b"theirs").unwrap_or_else(|e| panic!("{e}"));
-        let err = publish(std::slice::from_ref(&staged)).err().map(message);
+        let err = staging.link(&staged, &dest).err().map(message);
         assert!(err.unwrap_or_default().contains(EXISTS));
-        drop(staged);
+        drop(staging);
         assert_eq!(
             std::fs::read(&dest).unwrap_or_else(|e| panic!("{e}")),
             b"theirs"
@@ -582,34 +671,110 @@ mod tests {
         assert_eq!(dir.entries(), ["out.cert"]);
     }
 
+    /// `generate` writes both files, then another process takes the
+    /// destination name before the publication: with a file, a directory
+    /// holding a file, or an empty directory. The publication fails, the
+    /// other process's entry is kept as it was, and nothing of this
+    /// command is left. The rename never replaces, so no rollback ever
+    /// touches the destination.
     #[test]
-    fn a_failed_second_output_removes_the_first() {
-        let dir = Dir::new();
-        let first = dir.0.join("root.secret");
-        let second = dir.0.join("root.public");
-        let staged = [
-            stage(&first, b"secret", true).unwrap_or_else(|f| panic!("{}", message(f))),
-            stage(&second, b"public", false).unwrap_or_else(|f| panic!("{}", message(f))),
-        ];
-        std::fs::write(&second, b"theirs").unwrap_or_else(|e| panic!("{e}"));
-        assert!(publish(&staged).is_err());
-        drop(staged);
-        assert!(!first.exists());
-        assert_eq!(dir.entries(), ["root.public"]);
+    fn a_destination_taken_during_generation_is_never_replaced_or_removed() {
+        for taken in ["file", "full directory", "empty directory"] {
+            let dir = Dir::new();
+            let dest = dir.0.join("root");
+            let mut staging = Staging::new(&dest).unwrap_or_else(|f| panic!("{}", message(f)));
+            staging
+                .write(ROOT_SECRET_NAME, b"secret", true)
+                .unwrap_or_else(|f| panic!("{}", message(f)));
+            staging
+                .write(ROOT_PUBLIC_NAME, b"public", false)
+                .unwrap_or_else(|f| panic!("{}", message(f)));
+            match taken {
+                "file" => std::fs::write(&dest, b"theirs"),
+                "full directory" => std::fs::create_dir(&dest)
+                    .and_then(|()| std::fs::write(dest.join("theirs"), b"theirs")),
+                _ => std::fs::create_dir(&dest),
+            }
+            .unwrap_or_else(|e| panic!("{e}"));
+            let err = staging.publish_directory(&dest).err().map(message);
+            assert!(
+                err.as_deref().unwrap_or_default().contains(EXISTS),
+                "{taken}: {err:?}"
+            );
+            assert_eq!(dir.entries(), ["root"], "{taken}");
+            match taken {
+                "file" => assert_eq!(
+                    std::fs::read(&dest).unwrap_or_else(|e| panic!("{e}")),
+                    b"theirs"
+                ),
+                "full directory" => assert_eq!(
+                    std::fs::read(dest.join("theirs")).unwrap_or_else(|e| panic!("{e}")),
+                    b"theirs"
+                ),
+                _ => assert!(
+                    std::fs::read_dir(&dest)
+                        .unwrap_or_else(|e| panic!("{e}"))
+                        .next()
+                        .is_none()
+                ),
+            }
+        }
     }
 
     #[cfg(unix)]
     #[test]
-    fn a_staged_secret_is_private_from_its_creation() {
+    fn staging_is_private_and_a_staged_secret_too() {
         use std::os::unix::fs::PermissionsExt;
         let dir = Dir::new();
-        let dest = dir.0.join("root.secret");
-        let staged = stage(&dest, b"secret", true).unwrap_or_else(|f| panic!("{}", message(f)));
-        let mode = std::fs::metadata(&staged.temp)
-            .unwrap_or_else(|e| panic!("{e}"))
-            .permissions()
-            .mode();
-        assert_eq!(mode & 0o777, 0o600);
+        let dest = dir.0.join("root");
+        let mut staging = Staging::new(&dest).unwrap_or_else(|f| panic!("{}", message(f)));
+        let mode = |path: &Path| {
+            std::fs::metadata(path)
+                .unwrap_or_else(|e| panic!("{e}"))
+                .permissions()
+                .mode()
+                & 0o777
+        };
+        assert_eq!(mode(&staging.dir), 0o700);
+        let secret = staging
+            .write(ROOT_SECRET_NAME, b"secret", true)
+            .unwrap_or_else(|f| panic!("{}", message(f)));
+        assert_eq!(mode(&secret), 0o600);
+        staging
+            .publish_directory(&dest)
+            .unwrap_or_else(|f| panic!("{}", message(f)));
+        assert_eq!(mode(&dest), 0o700);
+        assert_eq!(mode(&dest.join(ROOT_SECRET_NAME)), 0o600);
+        assert_eq!(dir.entries(), ["root"]);
+    }
+
+    /// A path that passed the metadata check and was then replaced with a
+    /// FIFO: the open returns at once, without a writer on the FIFO, and
+    /// the descriptor is refused. The open runs on a thread of its own, so
+    /// a blocking open fails the test instead of hanging it.
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_behind_a_checked_path_is_opened_without_blocking_and_refused() {
+        let dir = Dir::new();
+        let fifo = dir.0.join("replaced.seed");
+        let made = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(made.success());
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let path = fifo.clone();
+        std::thread::spawn(move || {
+            let _ = sender.send(open_validated(&path).err().map(message));
+        });
+        let err = receiver
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .unwrap_or_else(|_| panic!("opening a FIFO blocked"));
+        assert!(
+            err.as_deref()
+                .is_some_and(|e| e.contains("is not a regular file")),
+            "{err:?}"
+        );
     }
 
     #[test]
