@@ -250,9 +250,8 @@ export function startHub(overrides: Partial<HubLaunch> = {}): Promise<TestHub> {
   return new Promise<TestHub>((resolve, reject) => {
     let settled = false;
     let deadline: NodeJS.Timeout | undefined;
-    // A continuation runs the hook after the handlers below are in place,
-    // and turns a synchronous throw into a rejection, so both go to `fail`,
-    // whatever the hook threw.
+    // Run the hook after registering the startup handlers. Routes
+    // synchronous throws and promise rejections through the same handler.
     Promise.resolve()
       .then(() => launch.armDeadline(started.child.pid))
       .then(
