@@ -113,6 +113,40 @@ async fn a_lookup_never_signs_more_than_its_budget(pool: PgPool) {
     assert_eq!(site.get(&list_path(&ink)).await.list("answers").len(), 7);
 }
 
+/// Signatures that a later check discards count against the budget. The
+/// clock jumps by the refresh age while a list signs its only chunk, so
+/// both answers are stale at the final reading and neither is stored. The
+/// budget of 2 is spent, so the next pass answers `busy` without signing
+/// again: 2 signatures, 0 stored answers.
+#[sqlx::test(migrations = false)]
+async fn a_discarded_signature_counts_against_the_budget(pool: PgPool) {
+    let limits = Limits {
+        sign_chunk: 2,
+        max_signed: 2,
+        ..Limits::default()
+    };
+    let (site, gates) = gated_site_with_limits(pool, limits).await;
+    let quill = site.account(1).await;
+    devices(&site, &quill, 0xc0, 2).await;
+
+    let signing = gates.arm(Point::StandingsSigning);
+    let list = {
+        let site = site.clone();
+        let path = list_path(&quill);
+        tokio::spawn(async move { site.get(&path).await })
+    };
+    signing.reached().await;
+    let clock = site.clock().await;
+    site.set_clock(clock + crate::fresh::REFRESH_AGE_SECS).await;
+    signing.release();
+
+    let list = list.await.unwrap_or_else(|err| panic!("{err}"));
+    list.assert_refused(StatusCode::SERVICE_UNAVAILABLE, "busy");
+    assert_eq!(gates.count(Point::StandingSigned), 2);
+    assert_eq!(gates.count(Point::StandingsStored), 1);
+    assert_eq!(site.stored_standings().await, 0);
+}
+
 /// Route requests hold every route signing permit and every place, and a
 /// post read that needs a new answer still signs at once with a permit of
 /// its own. A third route request gets `busy` before it reads anything.

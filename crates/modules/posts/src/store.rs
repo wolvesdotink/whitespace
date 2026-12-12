@@ -28,7 +28,12 @@
 //!    to commit;
 //! 2. the shared lock on the post's signing key, through
 //!    [`KeyDirectory::lock_device_key`], which a revocation of that key
-//!    waits for;
+//!    waits for. Then, without a lock, whether a hub key certificate the
+//!    hub retained names that key, through
+//!    [`HubDirectory::certified_hub_keys`]: a start stores certificates
+//!    only while it holds the configuration row exclusively, so this
+//!    reading cannot miss one that a start commits before the
+//!    publication does;
 //! 3. no lock: it reads the receipt time with
 //!    [`KeyDirectory::peek_hub_clock`], a plain read of the stored clock
 //!    that takes no lock, waits for none and stores nothing;
@@ -425,6 +430,10 @@ pub(crate) async fn publish(
     let standing = directory
         .lock_device_key(&mut tx, &signed.signer_key_id())
         .await?;
+    // A device key that a retained hub key certificate also names is left
+    // out by a verifier (section 10.3 of docs/protocol/directory.md, step
+    // 5), so the hub treats it as a key it has no record of.
+    let standing = signer_standing(&mut tx, hub, &signed.signer_key_id(), standing).await?;
     let checked = match &earlier {
         None => check::untimed(signed, standing.as_ref(), &account)
             .and_then(|post| check::publishable(&post).map(|()| post))
@@ -444,6 +453,16 @@ pub(crate) async fn publish(
             now,
             earlier,
         );
+        // A stored record is returned only while a verifier can use its
+        // media signer, checked under the configuration row this
+        // transaction holds, by the rule of the read path.
+        let decision = match decision {
+            Decision::Existing(record) => match existing_signer_usable(hub, &record, now) {
+                Ok(()) => Decision::Existing(record),
+                Err(failure) => Decision::Refuse(failure),
+            },
+            other => other,
+        };
         tx.commit().await?;
         return match decision {
             Decision::Refuse(failure) => Err(failure),
@@ -539,6 +558,39 @@ pub(crate) async fn publish(
     hook!(env, PublishRecorded);
     tx.commit().await?;
     Ok(Outcome::Published(record.as_bytes().to_vec()))
+}
+
+/// The identity module's record `standing` of the device key `signer`,
+/// or `None` if a hub key certificate the hub retained names that key id:
+/// a verifier leaves such a device key out (section 10.3 of
+/// `docs/protocol/directory.md`, step 5), so the post fails with
+/// `wrong_signer` as for a key the hub has no record of.
+async fn signer_standing(
+    conn: &mut PgConnection,
+    hub: &dyn HubDirectory,
+    signer: &KeyId,
+    standing: Option<DeviceKeyRecord>,
+) -> Result<Option<DeviceKeyRecord>, Failure> {
+    let hub_keys = hub
+        .certified_hub_keys(conn, std::slice::from_ref(signer))
+        .await?;
+    Ok(standing.filter(|_| hub_keys.is_empty()))
+}
+
+/// Checks that a verifier can use the media key that signed the stored
+/// publication record `record` at `now`, by the rule the read path uses
+/// ([`HubDirectory::check_hub_keys`]). Otherwise 503 `hub_key_unusable`:
+/// the hub does not sign stored records again yet.
+fn existing_signer_usable(
+    hub: &dyn HubDirectory,
+    record: &[u8],
+    now: UnixTime,
+) -> Result<(), Failure> {
+    let signer = SignedPublication::from_bytes(record)
+        .map_err(|_| Failure::Internal("a stored publication record does not parse"))?
+        .signer_key_id();
+    hub.check_hub_keys(&[signer], now)?;
+    Ok(())
 }
 
 /// What a publication without a new record answers: a refusal, or the
@@ -699,20 +751,24 @@ pub(crate) fn may_serve(
 
 /// The rows of `rows` the hub may serve, in their order: the key that
 /// signed each acts for its account and has no revocation recorded at or
-/// before its receipt time (section 15).
+/// before its receipt time (section 15), and no hub key certificate the
+/// hub retained names it (section 10.3 of `docs/protocol/directory.md`,
+/// step 5).
 async fn servable(
     conn: &mut PgConnection,
     directory: &dyn KeyDirectory,
+    hub: &dyn HubDirectory,
     rows: Vec<Row>,
 ) -> Result<Vec<Row>, Failure> {
     let mut signers: Vec<KeyId> = rows.iter().map(|row| row.signer_key_id).collect();
     signers.sort_unstable();
     signers.dedup();
     let standings = directory.device_keys(conn, &signers).await?;
+    let hub_keys = hub.certified_hub_keys(conn, &signers).await?;
     let standing = |id: &KeyId| {
         standings
             .iter()
-            .find(|(key, _)| key == id)
+            .find(|(key, _)| key == id && !hub_keys.contains(id))
             .map(|(_, record)| record)
     };
     Ok(rows
@@ -749,6 +805,7 @@ fn served(rows: Vec<Row>) -> Result<Served, Failure> {
 pub(crate) async fn read(
     pool: &PgPool,
     directory: &dyn KeyDirectory,
+    hub: &dyn HubDirectory,
     post_id: &ContentId,
 ) -> Result<Option<Served>, Failure> {
     let mut tx = begin_read(pool).await?;
@@ -762,7 +819,7 @@ pub(crate) async fn read(
     let Some(found) = found else {
         return Ok(None);
     };
-    let rows = servable(&mut tx, directory, vec![row(found)?]).await?;
+    let rows = servable(&mut tx, directory, hub, vec![row(found)?]).await?;
     tx.commit().await?;
     if rows.is_empty() {
         return Ok(None);
@@ -833,6 +890,7 @@ const MAX_BATCH: i64 = 1024;
 async fn page(
     conn: &mut PgConnection,
     directory: &dyn KeyDirectory,
+    hub: &dyn HubDirectory,
     accounts: &[AccountId],
     follows: Option<Vec<AccountId>>,
     before: Option<u64>,
@@ -855,7 +913,7 @@ async fn page(
         if let Some(last) = selected.last() {
             below = last.seq;
         }
-        rows.extend(servable(conn, directory, selected).await?);
+        rows.extend(servable(conn, directory, hub, selected).await?);
         if rows.len() > take || ended {
             break;
         }
@@ -904,12 +962,13 @@ async fn page(
 pub(crate) async fn account_page(
     pool: &PgPool,
     directory: &dyn KeyDirectory,
+    hub: &dyn HubDirectory,
     account: &AccountId,
     before: Option<u64>,
     limit: u32,
 ) -> Result<Page, Failure> {
     let mut tx = begin_page(pool).await?;
-    let page = page(&mut tx, directory, &[*account], None, before, limit).await?;
+    let page = page(&mut tx, directory, hub, &[*account], None, before, limit).await?;
     tx.commit().await?;
     Ok(page)
 }
@@ -924,6 +983,7 @@ pub(crate) async fn account_page(
 pub(crate) async fn feed_page(
     pool: &PgPool,
     directory: &dyn KeyDirectory,
+    hub: &dyn HubDirectory,
     graph: &dyn FollowGraph,
     reader: &AccountId,
     before: Option<u64>,
@@ -938,6 +998,7 @@ pub(crate) async fn feed_page(
     let page = page(
         &mut tx,
         directory,
+        hub,
         &follows,
         Some(follows.clone()),
         before,

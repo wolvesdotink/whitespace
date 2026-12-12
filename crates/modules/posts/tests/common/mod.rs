@@ -332,6 +332,18 @@ impl HubDirectory for TestHubDirectory {
     fn check_configuration<'a>(&'a self, _conn: &'a mut PgConnection) -> LookupFuture<'a, ()> {
         Box::pin(async { Ok(()) })
     }
+
+    fn check_hub_keys(&self, _hub_keys: &[KeyId], _now: UnixTime) -> Result<(), LookupError> {
+        Ok(())
+    }
+
+    fn certified_hub_keys<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _ids: &'a [KeyId],
+    ) -> LookupFuture<'a, Vec<KeyId>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
 }
 
 /// The stand-in follow graph.

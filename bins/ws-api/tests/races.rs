@@ -76,6 +76,22 @@ impl HubDirectory for InterjectingHub {
     fn check_configuration<'a>(&'a self, conn: &'a mut PgConnection) -> LookupFuture<'a, ()> {
         self.inner.check_configuration(conn)
     }
+
+    fn check_hub_keys(
+        &self,
+        hub_keys: &[KeyId],
+        now: ws_protocol::UnixTime,
+    ) -> Result<(), ws_core::LookupError> {
+        self.inner.check_hub_keys(hub_keys, now)
+    }
+
+    fn certified_hub_keys<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        ids: &'a [KeyId],
+    ) -> LookupFuture<'a, Vec<KeyId>> {
+        self.inner.certified_hub_keys(conn, ids)
+    }
 }
 
 /// The identity module's records, which run the interjection after the

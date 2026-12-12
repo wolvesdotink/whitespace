@@ -54,22 +54,48 @@ CREATE TABLE provider_entries (
 -- stores its own at start, holding this row exclusively. Every directory
 -- transaction and every publication takes it shared and refuses unless it
 -- names the process's own, so a process with another configuration stops
--- serving and publishing once a newer one started (src/store.rs). One row.
+-- serving and publishing once a newer one started (src/store.rs). A start
+-- that stores a revocation of a working key of the active configuration
+-- sets a fingerprint no process has, so every process refuses until a
+-- start activates again. One row.
 CREATE TABLE configuration (
     singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
     fingerprint bytea NOT NULL CHECK (octet_length(fingerprint) = 32),
     activated_at bigint NOT NULL CHECK (activated_at >= 0)
 );
 
--- Every hub key certificate the hub accepted at a start, as the root
--- signed it, in the order the hub first accepted it. Startup loads the
--- certificates already committed to the database when it reads them, then
--- adds the configured files. Omitting a file from a sequential restart
--- preserves its stored certificate. Unlike the answers, these rows are not
--- a cache: never delete them.
+-- The working keys of the configuration activated last, by role code of
+-- section 6.2 of docs/protocol/directory.md. A start that activates
+-- replaces them.
+CREATE TABLE working_keys (
+    role smallint PRIMARY KEY CHECK (role >= 0 AND role <= 255),
+    key_id bytea NOT NULL CHECK (octet_length(key_id) = 32)
+);
+
+-- The working keys that an activation replaced with another key of the
+-- same role. A start that configures one of them for that role refuses,
+-- so a restarted older deployment never signs with a key its successor
+-- replaced. Never delete these rows.
+CREATE TABLE superseded_keys (
+    role smallint NOT NULL CHECK (role >= 0 AND role <= 255),
+    key_id bytea NOT NULL CHECK (octet_length(key_id) = 32),
+    superseded_at bigint NOT NULL CHECK (superseded_at >= 0),
+    PRIMARY KEY (role, key_id)
+);
+
+-- Every hub key certificate that verified under the hub root key at a
+-- start, as the root signed it, with the key id it names, in the order the
+-- hub first stored it. A start stores them also when it then refuses its
+-- working keys. Startup loads the certificates already committed to the
+-- database when it reads them, then adds the configured files. Omitting a
+-- file from a sequential restart preserves its stored certificate. Unlike
+-- the answers, these rows are not a cache: never delete them.
 CREATE TABLE hub_key_certificates (
     seq bigint GENERATED ALWAYS AS IDENTITY UNIQUE,
     certificate_hash bytea PRIMARY KEY CHECK (octet_length(certificate_hash) = 32),
+    key_id bytea NOT NULL CHECK (octet_length(key_id) = 32),
     certificate bytea NOT NULL,
     stored_at bigint NOT NULL CHECK (stored_at >= 0)
 );
+
+CREATE INDEX hub_key_certificates_by_key_id ON hub_key_certificates (key_id);

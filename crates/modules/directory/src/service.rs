@@ -16,7 +16,7 @@ use ws_protocol::{KeyId, ProviderId, UnixTime};
 
 use crate::env::Env;
 use crate::error::Failure;
-use crate::keys::{CertificateFile, HubKeys, KeyError, Unusable};
+use crate::keys::{CertificateFile, HubKeys, KeyError, Unusable, VerifiedCertificates};
 use crate::settings::{DirectoryKey, ProviderSetting};
 use crate::store::{self, Context, Keys, Limits};
 use crate::text;
@@ -134,6 +134,24 @@ fn fingerprint(
     *ContentHash::of(&bytes).as_bytes()
 }
 
+/// The first working key of `working` that an earlier activation replaced
+/// with another key of the same role, as the error a start refuses with.
+async fn superseded(
+    conn: &mut PgConnection,
+    working: &[(HubKeyRole, &VerifyingKey)],
+) -> Result<Option<KeyError>, sqlx::Error> {
+    for (role, key) in working {
+        let key_id = KeyId::of(key);
+        if store::is_superseded(conn, i16::from(role.code()), &key_id).await? {
+            return Ok(Some(KeyError::Superseded {
+                role: *role,
+                key_id,
+            }));
+        }
+    }
+    Ok(None)
+}
+
 /// Which signing permits a lookup uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Class {
@@ -144,8 +162,8 @@ pub(crate) enum Class {
 }
 
 impl SignedDirectory {
-    /// Checks the hub's keys and activates this process's configuration,
-    /// in one transaction:
+    /// Stores the hub key certificates that verify, checks the hub's keys
+    /// and activates this process's configuration, in one transaction:
     ///
     /// 1. It takes the configuration row exclusively, so it waits for every
     ///    transaction that serves or signs under the configuration row, and
@@ -153,15 +171,27 @@ impl SignedDirectory {
     /// 2. Startup loads the certificates already committed to the database
     ///    when it reads them, then adds the configured files. Omitting a
     ///    file from a sequential restart preserves its stored certificate.
-    /// 3. It peeks at the hub clock through `clock` and checks the keys at
-    ///    that reading with [`HubKeys::load`]. If they do not hold up, it
-    ///    stores that reading and commits, then fails.
-    /// 4. It takes and stores a final reading, at least the peeked one,
+    /// 3. It peeks at the hub clock through `clock` and verifies every
+    ///    certificate under the hub root key at that reading
+    ///    ([`VerifiedCertificates::verify`]). If one fails, it stores the
+    ///    reading and commits, then fails: it stores no certificate.
+    /// 4. It stores every certificate the database does not hold yet. If
+    ///    the stored set now revokes a working key of the active
+    ///    configuration, it marks that configuration unusable, so every
+    ///    process refuses until a start activates again. Both stay when the
+    ///    start refuses after this step.
+    /// 5. It refuses a working key that an earlier activation replaced
+    ///    with another key of the same role, then checks the working keys
+    ///    at the peeked reading with [`HubKeys::with_working`]. If either
+    ///    refuses, it stores the reading and commits, then fails.
+    /// 6. It takes and stores a final reading, at least the peeked one,
     ///    and checks again that the hub may sign with each working key at
     ///    it. If not, it commits the reading and fails.
-    /// 5. It stores the configuration's fingerprint, every certificate the
-    ///    database does not hold yet, and deletes the stored entries of
-    ///    providers it does not answer for. Then it commits.
+    /// 7. It stores the configuration's fingerprint and working keys,
+    ///    records each working key of the configuration before it that
+    ///    this one replaces with another key of the same role as
+    ///    superseded, and deletes the stored entries of providers it does
+    ///    not answer for. Then it commits.
     ///
     /// So a clock reading that decided a start, either way, is stored, and
     /// a later start reads the hub clock at least there. Returns the
@@ -211,9 +241,30 @@ impl SignedDirectory {
             }
         }
         let peeked = clock.peek_hub_clock(&mut tx).await?;
+        let verified = match VerifiedCertificates::verify(&root_key, &certificates, peeked) {
+            Ok(verified) => verified,
+            Err(err) => {
+                clock.hub_clock_at_least(&mut tx, peeked).await?;
+                tx.commit().await?;
+                return Err(err.into());
+            }
+        };
+        store::store_certificates(&mut tx, verified.certificates(), peeked).await?;
+        let active = store::active_working_keys(&mut tx).await?;
+        let revoked = active.iter().any(|(_, id)| {
+            <[u8; 32]>::try_from(id.as_slice())
+                .is_ok_and(|id| verified.revokes(&KeyId::from_bytes(id)))
+        });
+        if revoked {
+            store::mark_unusable(&mut tx).await?;
+        }
         let refs: Vec<(HubKeyRole, &VerifyingKey)> =
             working.iter().map(|(role, key)| (*role, key)).collect();
-        let keys = match HubKeys::load(&root_key, &certificates, &refs, peeked) {
+        let checked = match superseded(&mut tx, &refs).await? {
+            Some(err) => Err(err),
+            None => HubKeys::with_working(verified, &refs, peeked),
+        };
+        let keys = match checked {
             Ok(keys) => keys,
             Err(err) => {
                 clock.hub_clock_at_least(&mut tx, peeked).await?;
@@ -235,9 +286,13 @@ impl SignedDirectory {
                 return Err(err.into());
             }
         };
-        let held: Vec<&[u8]> = directory.keys.certificates().collect();
+        let roles: Vec<(i16, KeyId)> = directory
+            .keys
+            .working_keys()
+            .map(|(role, id)| (i16::from(role.code()), id))
+            .collect();
         let answered: Vec<ProviderId> = directory.providers.keys().copied().collect();
-        store::write_activation(&mut tx, &directory.fingerprint, &held, &answered, now).await?;
+        store::write_activation(&mut tx, &directory.fingerprint, &roles, &answered, now).await?;
         tx.commit().await?;
         Ok((directory, now))
     }
@@ -443,6 +498,22 @@ impl HubDirectory for SignedDirectory {
     fn check_configuration<'a>(&'a self, conn: &'a mut PgConnection) -> LookupFuture<'a, ()> {
         Box::pin(async move {
             store::check_fingerprint(conn, &self.fingerprint)
+                .await
+                .map_err(LookupError::from)
+        })
+    }
+
+    fn check_hub_keys(&self, hub_keys: &[KeyId], now: UnixTime) -> Result<(), LookupError> {
+        SignedDirectory::check_hub_keys(self, hub_keys, now)
+    }
+
+    fn certified_hub_keys<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        ids: &'a [KeyId],
+    ) -> LookupFuture<'a, Vec<KeyId>> {
+        Box::pin(async move {
+            store::certified_hub_keys(conn, ids)
                 .await
                 .map_err(LookupError::from)
         })

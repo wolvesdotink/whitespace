@@ -4,6 +4,11 @@
 //! restart with other certificate files. And two deployments that
 //! overlap, in both orders.
 //!
+//! A working key that a later start replaced, and a start that refuses
+//! after it stored a revocation of a key in use. A stored publication
+//! record whose media key is revoked, and a device key that is also a
+//! certified hub key.
+//!
 //! Each hub runs on a test clock, set by the test, with its start, the
 //! identity module, its verifier and its key directory all reading it.
 
@@ -659,10 +664,12 @@ async fn a_start_reads_the_certificates_a_start_before_it_committed(pool: PgPool
     wait_for_a_lock_waiter(&pool).await;
     let revocation = media_revocation(start - 60, start + 86_400, start);
     sqlx::query(
-        "INSERT INTO directory.hub_key_certificates (certificate_hash, certificate, stored_at)
-         VALUES ($1, $2, 0)",
+        "INSERT INTO directory.hub_key_certificates
+             (certificate_hash, key_id, certificate, stored_at)
+         VALUES ($1, $2, $3, 0)",
     )
     .bind(&ws_crypto::ContentHash::of(&revocation).as_bytes()[..])
+    .bind(&ws_protocol::KeyId::of(hub::working(&MEDIA_SEED).verifying_key()).as_bytes()[..])
     .bind(&revocation)
     .execute(&mut *other)
     .await
@@ -676,4 +683,504 @@ async fn a_start_reads_the_certificates_a_start_before_it_committed(pool: PgPool
             .is_some_and(|e| e.contains("media key") && e.contains("revokes")),
         "{refused:?}"
     );
+}
+
+/// The seed of the directory key of the deployment after a rotation.
+const NEW_DIRECTORY_SEED: [u8; 32] = [0x0c; 32];
+
+async fn posts_count(pool: &PgPool) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM posts.posts")
+        .fetch_one(pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"))
+}
+
+#[track_caller]
+fn assert_keys_error(result: &Result<Setup, ws_api::RunError>) -> &ws_directory::KeyError {
+    match result {
+        Err(ws_api::RunError::Keys(err)) => err,
+        Err(other) => panic!("{other}"),
+        Ok(_) => panic!("the start was accepted"),
+    }
+}
+
+/// What B, the deployment that serves, must still do while A's router is
+/// live: list certificates, answer for `quill`'s key, publish and serve.
+async fn assert_serves(setup: &Setup, quill: &Device, text: &str) {
+    let reply = setup.send(get("/directory/hub-keys")).await;
+    assert_eq!(reply.status, StatusCode::OK, "{text}: {:?}", reply.body);
+    let key_path = format!(
+        "/directory/key-standings/{}",
+        hex(ws_protocol::KeyId::of(quill.key.verifying_key()).as_bytes())
+    );
+    let reply = setup.send(get(&key_path)).await;
+    assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.body);
+    let envelope = post(setup, quill, text);
+    let reply = publish(setup, quill, &envelope).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
+    let path = format!("/posts/{}", ContentId::of(&envelope).to_text());
+    let reply = setup.send(get(&path)).await;
+    assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.body);
+}
+
+/// What A, a fenced deployment whose router stays live, refuses.
+async fn assert_fenced(setup: &Setup, quill: &Device) {
+    assert_refused(
+        &setup.send(get("/directory/hub-keys")).await,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "hub_key_unusable",
+    );
+    let envelope = post(setup, quill, "Through a fenced deployment.");
+    assert_refused(
+        &publish(setup, quill, &envelope).await,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "hub_key_unusable",
+    );
+}
+
+/// The seeds of the media and directory keys of deployment B of a
+/// rotation of `role`: the successor for that role, A's key for the other.
+fn successor_seeds(role: HubKeyRole) -> ([u8; 32], [u8; 32]) {
+    match role {
+        HubKeyRole::Media => (NEW_MEDIA_SEED, DIRECTORY_SEED),
+        _ => (MEDIA_SEED, NEW_DIRECTORY_SEED),
+    }
+}
+
+/// The certificate files of deployment B of a rotation of `role`: the
+/// successor certified as active next to A's other key. No certificate
+/// retires A's key. Restarts of B share these bytes.
+fn successor_files(role: HubKeyRole, from: u64, until: u64) -> Vec<CertificateFile> {
+    let (media_seed, directory_seed) = successor_seeds(role);
+    vec![
+        file("media.cert", &media_seed, HubKeyRole::Media, from, until),
+        file(
+            "directory.cert",
+            &directory_seed,
+            HubKeyRole::Directory,
+            from,
+            until,
+        ),
+    ]
+}
+
+/// The settings of deployment B of a rotation of `role`, with `files`.
+fn successor(role: HubKeyRole, files: &[CertificateFile]) -> ws_api::HubKeySettings {
+    let (media_seed, directory_seed) = successor_seeds(role);
+    let mut settings = hub::settings(files.to_vec());
+    settings.media_key = HubMediaKey::from_seed(&media_seed);
+    settings.directory_key = ws_directory::DirectoryKey::from_seed(&directory_seed);
+    settings
+}
+
+/// A starts with its keys, B activates a successor for `role` with both
+/// certificates active and no retirement, then A restarts with its old
+/// settings. The stale start refuses, names the role and the key, stores
+/// its clock reading and leaves B active: B keeps serving and publishing
+/// while A's router stays live. Identical restarts of B serve side by
+/// side, also after the refused start.
+async fn a_replaced_key_never_comes_back(pool: PgPool, role: HubKeyRole) {
+    let start = ahead();
+    let clock = Arc::new(ManualClock::new(start));
+    let a_files = settings(start - 60, start + 86_400, start + 86_400).certificates;
+    let a_settings = || hub::settings(a_files.clone());
+    let a = Setup::start_manual(pool.clone(), clock.clone(), a_settings())
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let quill = a.device().await;
+    assert_serves(&a, &quill, "Through A.").await;
+
+    let b_files = successor_files(role, start - 60, start + 86_400);
+    let b = Setup::start_manual(pool.clone(), clock.clone(), successor(role, &b_files))
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_fenced(&a, &quill).await;
+    assert_serves(&b, &quill, "Through B.").await;
+
+    clock.set(start + 10);
+    let stale = Setup::start_manual(pool.clone(), clock.clone(), a_settings()).await;
+    let replaced = match role {
+        HubKeyRole::Media => hub::working(&MEDIA_SEED),
+        _ => hub::working(&DIRECTORY_SEED),
+    };
+    let err = assert_keys_error(&stale);
+    assert_eq!(
+        *err,
+        ws_directory::KeyError::Superseded {
+            role,
+            key_id: ws_protocol::KeyId::of(replaced.verifying_key()),
+        }
+    );
+    let message = err.to_string();
+    assert!(
+        message.contains(&hex(
+            ws_protocol::KeyId::of(replaced.verifying_key()).as_bytes()
+        )) && message.contains("a later start activated another"),
+        "{message}"
+    );
+    assert_eq!(stored_clock(&pool).await, start + 10);
+    assert_fenced(&a, &quill).await;
+    assert_serves(&b, &quill, "Through B, after the stale start.").await;
+
+    let b_again = Setup::start_manual(pool.clone(), clock.clone(), successor(role, &b_files))
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_serves(&b, &quill, "Through B, next to its restart.").await;
+    assert_serves(&b_again, &quill, "Through the restart of B.").await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_replaced_directory_key_never_comes_back(pool: PgPool) {
+    a_replaced_key_never_comes_back(pool, HubKeyRole::Directory).await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_replaced_media_key_never_comes_back(pool: PgPool) {
+    a_replaced_key_never_comes_back(pool, HubKeyRole::Media).await;
+}
+
+/// A runs. A replacement start carries a revocation of A's media key and
+/// configures a new media key without a certificate, so it refuses. The
+/// revocation is stored anyway, and A stops publishing and serving at
+/// once, while its router stays live. A restart of A's settings that
+/// leaves the revocation's file out refuses: the stored revocation
+/// applies.
+#[sqlx::test(migrations = false)]
+async fn a_refused_start_keeps_the_revocation_it_carried(pool: PgPool) {
+    let start = ahead();
+    let clock = Arc::new(ManualClock::new(start));
+    let a_files = settings(start - 60, start + 86_400, start + 86_400).certificates;
+    let a_settings = || hub::settings(a_files.clone());
+    let a = Setup::start_manual(pool.clone(), clock.clone(), a_settings())
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let quill = a.device().await;
+    let early = post(&a, &quill, "Before the revocation.");
+    assert_eq!(
+        publish(&a, &quill, &early).await.status,
+        StatusCode::CREATED
+    );
+    let early_path = format!("/posts/{}", ContentId::of(&early).to_text());
+    assert_eq!(a.send(get(&early_path)).await.status, StatusCode::OK);
+
+    let revocation = media_revocation(start - 60, start + 86_400, start);
+    let mut replacement = hub::settings(vec![
+        file(
+            "directory.cert",
+            &DIRECTORY_SEED,
+            HubKeyRole::Directory,
+            start - 60,
+            start + 86_400,
+        ),
+        CertificateFile {
+            name: "old-media-revoked.cert".to_owned(),
+            bytes: revocation.clone(),
+        },
+    ]);
+    replacement.media_key = HubMediaKey::from_seed(&NEW_MEDIA_SEED);
+    let refused = Setup::start_manual(pool.clone(), clock.clone(), replacement).await;
+    assert!(
+        matches!(
+            assert_keys_error(&refused),
+            ws_directory::KeyError::Uncertified {
+                role: HubKeyRole::Media,
+                ..
+            }
+        ),
+        "{:?}",
+        refused.err()
+    );
+
+    // A, still running, stops at once.
+    assert_fenced(&a, &quill).await;
+    assert_refused(
+        &a.send(get(&early_path)).await,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "hub_key_unusable",
+    );
+    assert_eq!(posts_count(&pool).await, 1);
+
+    // A again, without the revocation's file: the stored one applies.
+    let restarted = Setup::start_manual(pool.clone(), clock.clone(), a_settings()).await;
+    assert!(
+        matches!(
+            assert_keys_error(&restarted),
+            ws_directory::KeyError::Unusable {
+                role: HubKeyRole::Media,
+                why: ws_directory::Unusable::Revoked { .. },
+                ..
+            }
+        ),
+        "{:?}",
+        restarted.err()
+    );
+    assert_fenced(&a, &quill).await;
+}
+
+/// A refused start that carries only a renewal of A's media key stores the
+/// renewal and leaves A serving: the active configuration is untouched.
+#[sqlx::test(migrations = false)]
+async fn a_refused_start_with_a_renewal_leaves_the_running_process_serving(pool: PgPool) {
+    let start = ahead();
+    let clock = Arc::new(ManualClock::new(start));
+    let a_files = settings(start - 60, start + 86_400, start + 86_400).certificates;
+    let a = Setup::start_manual(pool.clone(), clock.clone(), hub::settings(a_files.clone()))
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let quill = a.device().await;
+
+    let renewal = hub::certificate(
+        &MEDIA_SEED,
+        HubKeyRole::Media,
+        start,
+        start + 2 * 86_400,
+        HubKeyState::Active,
+    );
+    let mut replacement = hub::settings(a_files);
+    replacement.certificates.push(CertificateFile {
+        name: "media-renewed.cert".to_owned(),
+        bytes: renewal.clone(),
+    });
+    // A grant key without a certificate refuses the start.
+    replacement.grant_key = Some(hub::working(&hub::GRANT_SEED).verifying_key().clone());
+    let refused = Setup::start_manual(pool.clone(), clock.clone(), replacement).await;
+    assert!(
+        matches!(
+            assert_keys_error(&refused),
+            ws_directory::KeyError::Uncertified {
+                role: HubKeyRole::Grant,
+                ..
+            }
+        ),
+        "{:?}",
+        refused.err()
+    );
+    let stored: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM directory.hub_key_certificates WHERE certificate = $1",
+    )
+    .bind(&renewal)
+    .fetch_one(&pool)
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(stored, 1);
+    assert_serves(&a, &quill, "A still serves.").await;
+}
+
+/// A post published under media key A: a retry returns its record while A
+/// is usable. Then B revokes A and activates. A fresh signed retry through
+/// B gets 503 and the stored record stays as it was.
+#[sqlx::test(migrations = false)]
+async fn a_retry_never_returns_a_record_of_a_revoked_media_key(pool: PgPool) {
+    let start = ahead();
+    let clock = Arc::new(ManualClock::new(start));
+    let a = Setup::start_manual(
+        pool.clone(),
+        clock.clone(),
+        settings(start - 60, start + 86_400, start + 86_400),
+    )
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
+    let quill = a.device().await;
+    let envelope = post(&a, &quill, "Published under media key A.");
+    let first = publish(&a, &quill, &envelope).await;
+    assert_eq!(first.status, StatusCode::CREATED, "{:?}", first.body);
+    let record = first.json()["publication"].clone();
+    let retry = publish(&a, &quill, &envelope).await;
+    assert_eq!(retry.status, StatusCode::OK, "{:?}", retry.body);
+    assert_eq!(retry.json()["publication"], record);
+
+    let stored = |pool: PgPool| async move {
+        let record: Vec<u8> = sqlx::query_scalar("SELECT record FROM posts.posts")
+            .fetch_one(&pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        record
+    };
+    let before = stored(pool.clone()).await;
+    let revocation = media_revocation(start - 60, start + 86_400, start);
+    let files = rotated_files(start - 60, start + 86_400, &revocation);
+    let b = Setup::start_manual(pool.clone(), clock.clone(), rotated(&files))
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    clock.set(start + 1);
+    assert_refused(
+        &publish(&b, &quill, &envelope).await,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "hub_key_unusable",
+    );
+    assert_eq!(stored(pool.clone()).await, before);
+    assert_eq!(posts_count(&pool).await, 1);
+}
+
+/// A hub key certificate for the verifying key of `device`, for `role`,
+/// signed by the test root.
+fn certificate_for_device(device: &Device, role: HubKeyRole, from: u64, until: u64) -> Vec<u8> {
+    ws_protocol::directory::HubKeyCertificate::new(
+        role,
+        device.key.verifying_key(),
+        ws_protocol::UnixTime::from_secs(from),
+        ws_protocol::UnixTime::from_secs(until),
+        HubKeyState::Active,
+    )
+    .and_then(|c| c.sign(&hub::root()))
+    .unwrap_or_else(|err| panic!("{err}"))
+    .as_bytes()
+    .to_vec()
+}
+
+/// Quill publishes. Then a start stores a certificate that names quill's
+/// device key as a grant key, outside the working keys. A verifier leaves
+/// that device key out of a post's answers, so the hub withholds the post
+/// it published before, from the read and the account's list, and
+/// refuses a new post the key signs with `wrong_signer`.
+#[sqlx::test(migrations = false)]
+async fn a_device_key_that_is_also_a_hub_key_signs_no_post_the_hub_serves(pool: PgPool) {
+    let start = ahead();
+    let clock = Arc::new(ManualClock::new(start));
+    let a = Setup::start_manual(
+        pool.clone(),
+        clock.clone(),
+        settings(start - 60, start + 86_400, start + 86_400),
+    )
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
+    let quill = a.device().await;
+    let ink = a.device().await;
+    let early = post(&a, &quill, "Before the hub certificate.");
+    assert_eq!(
+        publish(&a, &quill, &early).await.status,
+        StatusCode::CREATED
+    );
+    let other = post(&a, &ink, "By another account.");
+    assert_eq!(publish(&a, &ink, &other).await.status, StatusCode::CREATED);
+    let early_path = format!("/posts/{}", ContentId::of(&early).to_text());
+    assert_eq!(a.send(get(&early_path)).await.status, StatusCode::OK);
+
+    let mut second = settings(start - 60, start + 86_400, start + 86_400);
+    second.certificates.push(CertificateFile {
+        name: "grant.cert".to_owned(),
+        bytes: certificate_for_device(&quill, HubKeyRole::Grant, start - 60, start + 86_400),
+    });
+    let b = Setup::start_manual(pool.clone(), clock.clone(), second)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+
+    assert_refused(
+        &b.send(get(&early_path)).await,
+        StatusCode::NOT_FOUND,
+        "post_not_found",
+    );
+    let list = b
+        .send(get(&format!(
+            "/posts/by-account/{}",
+            hex(quill.account.as_bytes())
+        )))
+        .await;
+    assert_eq!(list.status, StatusCode::OK, "{:?}", list.body);
+    assert_eq!(list.json()["posts"].as_array().map(Vec::len), Some(0));
+    let late = post(&b, &quill, "After the hub certificate.");
+    assert_refused(
+        &publish(&b, &quill, &late).await,
+        StatusCode::FORBIDDEN,
+        "wrong_signer",
+    );
+    // A retry of the post published before is refused the same way.
+    assert_refused(
+        &publish(&b, &quill, &early).await,
+        StatusCode::FORBIDDEN,
+        "wrong_signer",
+    );
+    // Another account's post is untouched.
+    let other_path = format!("/posts/{}", ContentId::of(&other).to_text());
+    assert_eq!(b.send(get(&other_path)).await.status, StatusCode::OK);
+    assert_eq!(posts_count(&pool).await, 2);
+}
+
+/// The hub clock of the identity module, which moves the system time to
+/// `after` once a start peeked at it: so the peek and the final reading
+/// of one start fall on two sides of a certificate boundary.
+struct PeekThenJump {
+    inner: ws_identity::IdentityDirectory,
+    clock: Arc<ManualClock>,
+    after: u64,
+}
+
+impl ws_core::KeyDirectory for PeekThenJump {
+    fn lock_device_key<'a>(
+        &'a self,
+        conn: &'a mut sqlx::PgConnection,
+        key_id: &'a ws_protocol::KeyId,
+    ) -> ws_core::LookupFuture<'a, Option<ws_core::DeviceKeyRecord>> {
+        self.inner.lock_device_key(conn, key_id)
+    }
+
+    fn device_keys<'a>(
+        &'a self,
+        conn: &'a mut sqlx::PgConnection,
+        key_ids: &'a [ws_protocol::KeyId],
+    ) -> ws_core::LookupFuture<'a, Vec<(ws_protocol::KeyId, ws_core::DeviceKeyRecord)>> {
+        self.inner.device_keys(conn, key_ids)
+    }
+
+    fn hub_clock<'a>(
+        &'a self,
+        conn: &'a mut sqlx::PgConnection,
+    ) -> ws_core::LookupFuture<'a, ws_protocol::UnixTime> {
+        self.inner.hub_clock(conn)
+    }
+
+    fn peek_hub_clock<'a>(
+        &'a self,
+        conn: &'a mut sqlx::PgConnection,
+    ) -> ws_core::LookupFuture<'a, ws_protocol::UnixTime> {
+        Box::pin(async move {
+            let peeked = self.inner.peek_hub_clock(conn).await?;
+            self.clock.set(self.after);
+            Ok(peeked)
+        })
+    }
+
+    fn hub_clock_at_least<'a>(
+        &'a self,
+        conn: &'a mut sqlx::PgConnection,
+        floor: ws_protocol::UnixTime,
+    ) -> ws_core::LookupFuture<'a, ws_protocol::UnixTime> {
+        self.inner.hub_clock_at_least(conn, floor)
+    }
+}
+
+/// The peek of a start is the media key's last second, which the checks
+/// accept. The final reading is its valid until, which refuses: the start
+/// refuses, stores the final reading and activates nothing.
+#[sqlx::test(migrations = false)]
+async fn a_start_whose_final_reading_crosses_valid_until_refuses(pool: PgPool) {
+    let start = ahead();
+    let until = start + 100;
+    let clock = Arc::new(ManualClock::new(until - 1));
+    stored_clock_at(&pool, &clock, until - 1).await;
+    let jumping = PeekThenJump {
+        inner: ws_identity::IdentityDirectory::with_clock(clock.clone()),
+        clock: clock.clone(),
+        after: until,
+    };
+    let refused =
+        ws_api::load_hub_keys(&pool, &jumping, settings(start, until, start + 86_400)).await;
+    assert!(
+        matches!(
+            refused,
+            Err(ws_api::RunError::Keys(ws_directory::KeyError::Unusable {
+                role: HubKeyRole::Media,
+                why: ws_directory::Unusable::Expired { .. },
+                ..
+            }))
+        ),
+        "{:?}",
+        refused.err()
+    );
+    assert_eq!(stored_clock(&pool).await, until);
+    let active: Vec<u8> = sqlx::query_scalar("SELECT fingerprint FROM directory.configuration")
+        .fetch_one(&pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(active, [0u8; 32]);
 }

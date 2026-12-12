@@ -432,9 +432,9 @@ export interface paths {
          *     media key that signed the record and of the directory key.
          *     A viewer can verify the post from this response after it authenticates and pins the account's root key.
          *     The directory answers are read after the post: a revocation recorded in
-         *     between shows in them. A post id the hub never published, one that was deleted, and one whose
-         *     signing key was revoked at or before its receipt time all get the same
-         *     404.
+         *     between shows in them. A post id the hub never published, one that was deleted, one whose
+         *     signing key was revoked at or before its receipt time, and one whose
+         *     signing key a hub key certificate also names all get the same 404.
          */
         get: operations["get_post"];
         /**
@@ -2070,7 +2070,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `hub_key_unusable`: the directory cannot serve with its current configuration or key, or a publication record needs a media key that the hub cannot supply for verification. `busy`: the directory reached its work limit or post eligibility changed during all three read attempts. Retry after the number of seconds in `Retry-After`. A database failure can also return 503. */
+            /** @description `hub_key_unusable`: the directory cannot serve with its current configuration or key. A post read returns 503 `hub_key_unusable` if a publication record's media key is missing, revoked or outside its certificate window. The hub stops serving with that key at the latest certificate's `valid_until`. Verifiers allow a further 300 seconds of clock skew. `busy`: the directory reached its work limit or post eligibility changed during all three read attempts. Retry after the number of seconds in `Retry-After`. A database failure can also return 503. */
             503: {
                 headers: {
                     /** @description Seconds to wait before asking again. Sent with `busy` only. */
@@ -2144,7 +2144,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `hub_key_unusable`: the directory cannot serve with its current configuration or key, or a publication record needs a media key that the hub cannot supply for verification. `busy`: the directory reached its work limit or post eligibility changed during all three read attempts. Retry after the number of seconds in `Retry-After`. A database failure can also return 503. */
+            /** @description `hub_key_unusable`: the directory cannot serve with its current configuration or key. A post read returns 503 `hub_key_unusable` if a publication record's media key is missing, revoked or outside its certificate window. The hub stops serving with that key at the latest certificate's `valid_until`. Verifiers allow a further 300 seconds of clock skew. `busy`: the directory reached its work limit or post eligibility changed during all three read attempts. Retry after the number of seconds in `Retry-After`. A database failure can also return 503. */
             503: {
                 headers: {
                     /** @description Seconds to wait before asking again. Sent with `busy` only. */
@@ -2205,7 +2205,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `hub_key_unusable`: the directory cannot serve with its current configuration or key, or a publication record needs a media key that the hub cannot supply for verification. `busy`: the directory reached its work limit or post eligibility changed during all three read attempts. Retry after the number of seconds in `Retry-After`. A database failure can also return 503. */
+            /** @description `hub_key_unusable`: the directory cannot serve with its current configuration or key. A post read returns 503 `hub_key_unusable` if a publication record's media key is missing, revoked or outside its certificate window. The hub stops serving with that key at the latest certificate's `valid_until`. Verifiers allow a further 300 seconds of clock skew. `busy`: the directory reached its work limit or post eligibility changed during all three read attempts. Retry after the number of seconds in `Retry-After`. A database failure can also return 503. */
             503: {
                 headers: {
                     /** @description Seconds to wait before asking again. Sent with `busy` only. */
@@ -2273,7 +2273,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `wrong_signer`: the hub has no record of the post's signing key, the key is not a device key of the request's account, or its revocation is recorded at or before the receipt time. `bad_signature`: the post's signature does not verify. `wrong_account`: the post names another account than the request. */
+            /** @description `wrong_signer`: the hub has no record of the post's signing key, the key is not a device key of the request's account, its revocation is recorded at or before the receipt time, or a hub key certificate the hub retained names the key. `bad_signature`: the post's signature does not verify. `wrong_account`: the post names another account than the request. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -2309,7 +2309,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `hub_key_unusable`: the hub media key cannot sign at the publication time. The hub stores the clock reading and creates no publication. It also answers `hub_key_unusable` without storing anything when another process activated a different hub key configuration. A database failure can also return 503. */
+            /** @description `hub_key_unusable`: the hub media key cannot sign at the publication time. The hub stores the clock reading and creates no publication. A retry of a post published before gets it if the stored record's media signer is revoked or no longer usable, until a verifiable record is available. A configuration mismatch returns 503 `hub_key_unusable` before the publication transaction changes any post or publication record. Signed-request acceptance has already recorded the request's nonce, so a retry needs a fresh signed request. A database failure can also return 503. */
             503: {
                 headers: {
                     [name: string]: unknown;

@@ -313,4 +313,35 @@ pub trait HubDirectory: Any + Send + Sync + 'static {
     /// [`LookupError::HubKeyUnusable`] when another configuration is
     /// active, or none was activated.
     fn check_configuration<'a>(&'a self, conn: &'a mut PgConnection) -> LookupFuture<'a, ()>;
+
+    /// Checks that a verifier uses each hub key of `hub_keys` at `now`
+    /// with the certificates this process serves: one names it, none
+    /// revokes it, and `now` is within its certificates' time. The same
+    /// rule decides whether [`answers`](Self::answers) serves the
+    /// certificates of a hub key. A caller that holds the configuration
+    /// row through [`check_configuration`](Self::check_configuration)
+    /// checks against the active configuration.
+    ///
+    /// # Errors
+    ///
+    /// [`LookupError::HubKeyUnusable`] for the first key that fails, with
+    /// the reason.
+    fn check_hub_keys(&self, hub_keys: &[KeyId], now: UnixTime) -> Result<(), LookupError>;
+
+    /// The key ids of `ids` that a hub key certificate the hub retained
+    /// names, for any role and in any state, in ascending order, read in
+    /// the caller's transaction on `conn`. A verifier leaves a device key
+    /// whose key id its keyring holds as a hub working key out of a post's
+    /// directory answers (section 10.3 of `docs/protocol/directory.md`,
+    /// step 5), so the hub neither publishes nor serves a post such a key
+    /// signed. Takes no lock.
+    ///
+    /// # Errors
+    ///
+    /// [`LookupError::Database`] if the read fails.
+    fn certified_hub_keys<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        ids: &'a [KeyId],
+    ) -> LookupFuture<'a, Vec<KeyId>>;
 }

@@ -252,8 +252,9 @@ pub struct HubKeySettings {
 /// Checks the hub's keys and activates this process's hub key
 /// configuration, see [`SignedDirectory::start`]: in one transaction it
 /// reads the certificates already committed to the database, adds the
-/// configured files, checks the keys at a reading of the hub clock from
-/// `clock` and stores every reading it acts on, also when it refuses.
+/// configured files, stores every certificate that verifies, checks the
+/// keys at a reading of the hub clock from `clock` and stores every
+/// reading it acts on, also when it refuses.
 /// Returns the media key with its signing window and the signing
 /// directory.
 ///

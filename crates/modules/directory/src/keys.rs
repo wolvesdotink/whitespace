@@ -8,12 +8,14 @@
 //!   if configured, the grant key;
 //! - every hub key certificate the root signed, as envelope files.
 //!
-//! [`HubKeys::load`] checks them once, at the start of the process, with
-//! the hub clock: every certificate verifies under the root key, no key is
-//! certified for two roles, and each working key the hub holds has a
-//! certificate for its role under which the hub may sign at that time.
-//! Anything else is an error that names the key or the file and says why,
-//! and the process does not start.
+//! The start checks them once, with the hub clock, in two steps.
+//! [`VerifiedCertificates::verify`] checks that every certificate verifies
+//! under the root key and that no key is certified for two roles: the
+//! start stores what passes, also if the next step refuses.
+//! [`HubKeys::with_working`] checks that each working key the hub holds has
+//! a certificate for its role under which the hub may sign at that time.
+//! [`HubKeys::load`] runs both. Anything else is an error that names the
+//! key or the file and says why, and the process does not start.
 //!
 //! # When the hub may sign
 //!
@@ -118,6 +120,14 @@ pub enum KeyError {
         key_id: KeyId,
         /// The role the certificates name.
         certified: HubKeyRole,
+    },
+    /// A later start replaced this working key of its role with another
+    /// key, so the hub never signs with it again.
+    Superseded {
+        /// The role.
+        role: HubKeyRole,
+        /// Its key id.
+        key_id: KeyId,
     },
     /// The hub may not sign with the key at the time of the check.
     Unusable {
@@ -242,6 +252,15 @@ impl fmt::Display for KeyError {
                 role_name(*role),
                 hex(key_id.as_bytes()),
                 role_name(*certified)
+            ),
+            Self::Superseded { role, key_id } => write!(
+                f,
+                "the {} key (key id {}) was replaced: a later start activated another {} key, \
+                 and the hub never signs again with a working key that a later start replaced. \
+                 To go back after a mistaken cutover, certify and configure a new working key",
+                role_name(*role),
+                hex(key_id.as_bytes()),
+                role_name(*role)
             ),
             Self::Unusable { role, key_id, why } => write!(
                 f,
@@ -460,39 +479,30 @@ struct Working {
     valid_until: UnixTime,
 }
 
-/// The hub root key, every certificate it signed for the hub, and when the
-/// hub may sign with each of its working keys. Build it with
-/// [`HubKeys::load`].
+/// Hub key certificates that verified under the hub root key, merged into
+/// a keyring as a verifier merges them (sections 11.1 and 6.5), each once,
+/// in the order the hub read them. What a start stores, also when it then
+/// refuses its working keys. Build it with [`VerifiedCertificates::verify`].
 #[derive(Debug, Clone)]
-pub struct HubKeys {
+pub struct VerifiedCertificates {
     root: VerifyingKey,
     keyring: HubKeyring,
     certificates: Vec<(KeyId, Vec<u8>)>,
-    working: BTreeMap<KeyId, Working>,
 }
 
-impl HubKeys {
-    /// Checks the hub's keys at `now`, a reading of the hub clock:
-    ///
-    /// 1. Every certificate in `files`, in their order, verifies under
-    ///    `root` and joins a keyring as a verifier's does (sections 11.1
-    ///    and 6.5). A certificate that fails, or names a key the keyring
-    ///    holds for another role, refuses the whole set.
-    /// 2. No verifying key is configured for two roles in `working`.
-    /// 3. Each key of `working` has certificates for its role, and the
-    ///    hub may sign with it at `now`.
-    ///
-    /// Certificates for other keys, such as a retired media key or a
-    /// successor that is not in use yet, are kept and served. Certificates
-    /// with the same bytes are served once.
+impl VerifiedCertificates {
+    /// Verifies every certificate in `files`, in their order, under `root`
+    /// at `now`, and merges it into a keyring. A certificate that fails, or
+    /// names a key the keyring holds for another role, refuses the whole
+    /// set. Certificates with the same bytes are kept once.
     ///
     /// # Errors
     ///
-    /// The first [`KeyError`] in that order.
-    pub fn load(
+    /// [`KeyError::RootKey`] for a root key that is not ML-DSA-87, or
+    /// [`KeyError::Certificate`] for the first certificate that fails.
+    pub fn verify(
         root: &VerifyingKey,
         files: &[CertificateFile],
-        working: &[(HubKeyRole, &VerifyingKey)],
         now: UnixTime,
     ) -> Result<Self, KeyError> {
         let mut keyring = HubKeyring::new(root).map_err(|_| KeyError::RootKey {
@@ -517,7 +527,92 @@ impl HubKeys {
                 certificates.push((key_id, file.bytes.clone()));
             }
         }
+        Ok(Self {
+            root: root.clone(),
+            keyring,
+            certificates,
+        })
+    }
 
+    /// The keyring the certificates build.
+    pub fn keyring(&self) -> &HubKeyring {
+        &self.keyring
+    }
+
+    /// Every certificate with the key id it names, in the order the hub
+    /// read them, each once.
+    pub fn certificates(&self) -> impl Iterator<Item = (&KeyId, &[u8])> {
+        self.certificates
+            .iter()
+            .map(|(id, bytes)| (id, bytes.as_slice()))
+    }
+
+    /// Whether a certificate revokes the hub key `key_id`.
+    pub fn revokes(&self, key_id: &KeyId) -> bool {
+        self.keyring
+            .standing(key_id)
+            .is_some_and(|standing| matches!(standing.state(), HubKeyState::Revoked(_)))
+    }
+}
+
+/// The hub root key, every certificate it signed for the hub, and when the
+/// hub may sign with each of its working keys. Build it with
+/// [`HubKeys::load`], or with [`HubKeys::with_working`] from certificates
+/// verified before.
+#[derive(Debug, Clone)]
+pub struct HubKeys {
+    root: VerifyingKey,
+    keyring: HubKeyring,
+    certificates: Vec<(KeyId, Vec<u8>)>,
+    working: BTreeMap<KeyId, Working>,
+}
+
+impl HubKeys {
+    /// Checks the hub's keys at `now`, a reading of the hub clock:
+    ///
+    /// 1. Every certificate in `files`, in their order, verifies under
+    ///    `root` and joins a keyring as a verifier's does
+    ///    ([`VerifiedCertificates::verify`]).
+    /// 2. The working keys hold up ([`HubKeys::with_working`]).
+    ///
+    /// # Errors
+    ///
+    /// The first [`KeyError`] in that order.
+    pub fn load(
+        root: &VerifyingKey,
+        files: &[CertificateFile],
+        working: &[(HubKeyRole, &VerifyingKey)],
+        now: UnixTime,
+    ) -> Result<Self, KeyError> {
+        Self::with_working(
+            VerifiedCertificates::verify(root, files, now)?,
+            working,
+            now,
+        )
+    }
+
+    /// Checks the working keys against `certificates` at `now`:
+    ///
+    /// 1. No verifying key is configured for two roles in `working`.
+    /// 2. Each key of `working` has certificates for its role, and the
+    ///    hub may sign with it at `now`.
+    ///
+    /// Certificates for other keys, such as a retired media key or a
+    /// successor that is not in use yet, are kept and served.
+    ///
+    /// # Errors
+    ///
+    /// The first [`KeyError`] in that order.
+    pub fn with_working(
+        certificates: VerifiedCertificates,
+        working: &[(HubKeyRole, &VerifyingKey)],
+        now: UnixTime,
+    ) -> Result<Self, KeyError> {
+        let VerifiedCertificates {
+            root,
+            keyring,
+            certificates,
+        } = certificates;
         let mut held: BTreeMap<KeyId, Working> = BTreeMap::new();
         for (role, key) in working {
             let key_id = KeyId::of(key);
@@ -570,7 +665,7 @@ impl HubKeys {
             );
         }
         let keys = Self {
-            root: root.clone(),
+            root,
             keyring,
             certificates,
             working: held,

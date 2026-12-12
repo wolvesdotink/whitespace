@@ -45,6 +45,9 @@ mod points {
         /// signing locks of the keys whose answers it signs again, and has
         /// read the hub clock it signs with. It has signed nothing yet.
         StandingsSigning,
+        /// A key standing lookup made one signature. Reached once for each
+        /// answer it signs, also one a later check discards.
+        StandingSigned,
         /// A key standing lookup stored the answers it signed and is about
         /// to commit. It holds every lock it took.
         StandingsStored,

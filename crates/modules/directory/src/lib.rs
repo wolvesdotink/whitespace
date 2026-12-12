@@ -101,7 +101,7 @@ use ws_core::{AppState, Migration, Module};
 pub use error::Code;
 pub use keys::{
     CertificateFile, HubKeys, KeyError, RENEWAL_MARGIN_SECS, SigningWindow, Unusable,
-    read_certificates, read_root_key,
+    VerifiedCertificates, read_certificates, read_root_key,
 };
 pub use routes::{
     HUB_KEYS_MAX_AGE_SECS, HubKeysView, KeyStandingView, KeyStandingsView, NO_STORE, ProviderView,
