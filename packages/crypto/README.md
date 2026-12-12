@@ -19,10 +19,11 @@ const options = { baseUrl: "https://hub.example", hubRootKey, store };
 // A creation that ended without a known outcome comes first.
 const created = (await resumeAccount(crypto, options)) ?? (await createAccount(crypto, options));
 if (!created.ok) {
-  // "reservation" or outcome "not_sent": nothing was kept, start again.
-  // Outcome "unknown": the record keeps the keys, and created.error says
-  // what the hub answered. Call resumeAccount later, or ask the person and
-  // call discardPendingAccount(store, created.record).
+  // Step "reservation": nothing was kept, start again.
+  // Outcome "not_sent" or "unknown": the record keeps the keys, and
+  // created.error says what went wrong or what the hub answered. Call
+  // resumeAccount later, or ask the person and call
+  // discardPendingAccount(store, created.record).
   throw new Error(created.step);
 }
 
@@ -40,15 +41,15 @@ await created.client.put("/profiles/me", {
 
 ### Creating an account safely
 
-The hub can create the account even when its answer never arrives: a timeout, a dropped connection or an unreadable body can all come after the commit. The keys of that account exist only on this device. So the account helpers keep them in one account record, under the name `account`, from before the creation request is sent. Once the request may have left the device, only the application's own call to `discardPendingAccount` removes them.
+The hub can create the account even when its answer never arrives: a timeout, a dropped connection or an unreadable body can all come after the commit. The keys of that account exist only on this device. So the account helpers keep them in one account record, under the name `account`, from before the creation request is sent. Once the record exists, only the application's own call to `discardPendingAccount` removes it.
 
 1. `createAccount` reserves an account, then makes the device key, the certificate and the enrolment body.
 2. It creates the account record in the `pending` state with the root key, the session and the body. It writes with `replace("account", null, record)`, so it never overwrites another record: if one exists, it fails with `StoreOccupiedError` and sends nothing. If saving the pending record rejects, the creation request has yet to be sent. A store that wrote the record before reporting failure can leave it available for `resumeAccount`.
 3. It sends the creation request. Success means an answer with status 200 or 201 whose body names this account, its root key id and its device key id. The record moves to `acknowledged` and the result is `ok: true`. `createAccount` and `resumeAccount` report the hub's HTTP acknowledgement, which provides no cryptographic proof that the hub committed the account. So the record keeps the enrolment body, `resumeAccount` can still send it, and the app calls `finalizeAccount` once it decides the account is established. A later branch can make that decision from a hub-signed directory answer that lists the account's keys.
-4. If the client could not build or sign the request, it never left the device: the outcome is `not_sent`, and the record is deleted.
+4. If the client could not build or sign the request, this call sent none: the outcome is `not_sent`. The record stays, because a `resumeAccount` that read the record in the meantime may have sent its own copy. If none did, no account exists for the record, and the app can resume or discard it.
 5. Anything else is the outcome `unknown` and leaves the record as it is: no answer, an unusable answer, an answer that does not match (an `AcknowledgementError`), a server error, a redirect, and every refusal. A refusal describes only the copy of the request that received it, and HTTP answers are unsigned (identity protocol section 18). The result carries the error, so the app can tell the person that the hub refused and offer to discard the record.
 
-`resumeAccount` sends the stored body of a `pending` or `acknowledged` record again under a new signature and finishes the same way, except that nothing it sees deletes the record, a failure to sign included, because an earlier copy was sent. The hub accepts the same certificate again once the account exists and answers 200 (identity protocol section 10.8), so a lost or replaced answer is recoverable. `discardPendingAccount(store, record)` deletes the record that `record` names, if it has not been finalized. If the hub created the account and the record holds the only copies of its keys, access to that account is lost.
+`resumeAccount` sends the stored body of a `pending` or `acknowledged` record again under a new signature and finishes the same way, except that a failure to build or sign is the outcome `unknown`, because an earlier copy was sent. Neither helper deletes the record. The hub accepts the same certificate again once the account exists and answers 200 (identity protocol section 10.8), so a lost or replaced answer is recoverable. `discardPendingAccount(store, record)` deletes the record that `record` names, if it has not been finalized. If the hub created the account and the record holds the only copies of its keys, access to that account is lost.
 
 Every write of the record goes through `replace` with the value the call read, and every update raises the record's `revision`:
 
@@ -208,7 +209,7 @@ The `wasm-bindgen` crate in `Cargo.toml` is pinned to exactly the same version, 
 
 - The viewer tests use `test/fixtures/viewer.json`, a post and the directory answers a viewer needs, signed deterministically from test seeds. `crates/ws-ffi/tests/viewer.rs` builds it and fails if the committed copy differs. Regenerate it with `WS_FFI_WRITE_FIXTURES=1 cargo test -p ws-ffi --test viewer`.
 - The signer tests run the signer through `createApiClient` with a fake transport. They check that the method, path, raw query and body it signed are the bytes the transport sent (a percent-encoded query, an empty body and a JSON body), and read the fields of the header.
-- The account tests run the account helpers against a fake transport and `MemorySecretStore`: matching and mismatched acknowledgements, finalizing, lost answers and refusals that keep the record, a request that was never sent, discarding by record version, concurrent creates, resumes, finalizes and discards ordered with promises, a store that rejects at each write and deletion (before and after it wrote), and damaged records.
+- The account tests run the account helpers against a fake transport and `MemorySecretStore`: matching and mismatched acknowledgements, finalizing, lost answers and refusals that keep the record, a request that was never sent (also while a resume of the same record waits for the hub), discarding by record version, concurrent creates, resumes, finalizes and discards ordered with promises, a store that rejects at each write and deletion (before and after it wrote), and damaged records.
 - The key tests check that no secret shows in JSON, strings, Node's inspection (with and without the classes' own) or errors, in hex, base64, JSON number arrays or Buffer form, with a positive control for each form. They also check that a failed argument conversion copies no secret into WebAssembly memory.
 - A test imports the package in a plain Node process without Jest or Babel.
 

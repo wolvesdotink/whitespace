@@ -121,11 +121,15 @@ export type CreateAccountResult =
       readonly ok: false;
       readonly step: "account";
       /**
-       * The client could not build or sign the first creation request, so
-       * it never left the device. The record is deleted and the keys are
-       * dropped.
+       * `createAccount` could not build or sign the creation request, so
+       * this call sent none. The record stays with the keys. A
+       * `resumeAccount` that read the record in the meantime may have sent
+       * its own copy. If none did, no account exists for this record: the
+       * app can call `resumeAccount` to try again, or
+       * `discardPendingAccount`.
        */
       readonly outcome: "not_sent";
+      readonly record: AccountRecord;
       readonly error: ApiError;
     }
   | {
@@ -188,14 +192,14 @@ export class AccountRecordDamagedError extends Error {
  * body, using `replace` so that it never overwrites another record. The
  * request can reach the hub and create the account even when no answer
  * comes back, and those keys are then the only way into it. So once the
- * request may have left the device, only `discardPendingAccount` removes
- * them:
+ * record exists, only `discardPendingAccount` removes it:
  *
  * - An acknowledgement that names this account and both keys moves the
  *   record to `acknowledged` and returns `ok: true`. The record keeps the
  *   enrolment body until the app calls `finalizeAccount`.
- * - A request the client could not build or sign was never sent: the
- *   outcome is `not_sent`, and the record is deleted.
+ * - If the client could not build or sign the request, this call sent
+ *   none: the outcome is `not_sent`. The record stays, because a
+ *   `resumeAccount` running at the same time may have sent it.
  * - Anything else, a refusal included, is outcome `unknown` and leaves the
  *   record as it is. A refusal describes only the copy of the request that
  *   received it, and the answer is unsigned.
@@ -262,8 +266,9 @@ export async function createAccount(
  * again, signed anew, and finishes as `createAccount` does. The hub accepts
  * the same certificate again once the account exists (identity protocol
  * section 10.8), so this recovers an account whose creation answer was
- * lost. No answer deletes the record here, a failure to build or sign the
- * request included, because an earlier copy may have created the account.
+ * lost. Nothing deletes the record here either. A failure to build or sign
+ * the request is outcome `unknown`, because an earlier copy may have
+ * created the account.
  *
  * Returns `null` if the store holds no account record or a `finalized` one.
  * Fails with `wrong_hub` if the record was made for another hub, and with
@@ -456,14 +461,14 @@ async function submit(
 
   if (!created.ok) {
     const { error } = created;
-    if (firstAttempt && (error.kind === "request" || error.kind === "signature")) {
-      // The client builds and signs before it calls `fetch`, so this
-      // request never left the device, and no earlier copy exists. A
-      // `false` means the record is gone or is another one already.
-      await store.replace("account", held.bytes, null);
-      return { ok: false, step: "account", outcome: "not_sent", error };
-    }
     await requireSameRecord(store, held.info);
+    if (firstAttempt && (error.kind === "request" || error.kind === "signature")) {
+      // The client builds and signs before it calls `fetch`, so this call
+      // sent nothing. The record stays: a resume that read it since the
+      // claim may have sent its own copy, and deleting here would drop the
+      // only keys of an account that copy created.
+      return { ok: false, step: "account", outcome: "not_sent", record: held.info, error };
+    }
     return { ok: false, step: "account", outcome: "unknown", record: held.info, error };
   }
 

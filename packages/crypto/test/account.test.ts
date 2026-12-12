@@ -300,16 +300,91 @@ describe("after the request may have left the device", () => {
   });
 });
 
-test("a first request that cannot be signed was not sent, and the record goes", async () => {
-  const store = new MemorySecretStore();
-  const hub = fakeHub([]);
-  const result = await createAccount(crypto, {
-    ...options(store, hub.fetch),
-    baseUrl: "http://hub.example",
+function notSent(result: CreateAccountResult | null) {
+  if (result === null || result.ok || result.step !== "account" || result.outcome !== "not_sent") {
+    throw new Error(`expected outcome not_sent, got ${JSON.stringify(result)}`);
+  }
+  return result;
+}
+
+describe("a first request that cannot be signed", () => {
+  test("was not sent, and the record stays for the app to resume or discard", async () => {
+    const store = new MemorySecretStore();
+    const hub = fakeHub(["ack"]);
+    // An `http:` URL refuses to sign.
+    const result = notSent(
+      await createAccount(crypto, { ...options(store, hub.fetch), baseUrl: "http://hub.example" }),
+    );
+    expect(result.error.kind).toBe("signature");
+    expect(hub.attempts).toHaveLength(0);
+    expect(await readAccountRecord(store)).toEqual(result.record);
+    expect(result.record.state).toBe("pending");
+
+    // The same keys still create the account.
+    const resumed = acknowledged(await resumeAccount(crypto, options(store, hub.fetch)));
+    expect(resumed.record.account).toBe(result.record.account);
+    expect(hub.attempts).toHaveLength(1);
   });
-  expect(result).toMatchObject({ ok: false, step: "account", outcome: "not_sent" });
-  expect(hub.attempts).toHaveLength(0);
-  expect(await readAccountRecord(store)).toBeNull();
+
+  test("can be discarded by the app", async () => {
+    const store = new MemorySecretStore();
+    const hub = fakeHub([]);
+    const result = notSent(
+      await createAccount(crypto, { ...options(store, hub.fetch), baseUrl: "http://hub.example" }),
+    );
+    expect(await discardPendingAccount(store, result.record)).toBe(true);
+    expect(await readAccountRecord(store)).toBeNull();
+  });
+
+  test("keeps the record that a resume has sent in the meantime", async () => {
+    // The create claims the record and then waits inside the store. A
+    // resume reads the record and sends it. Only then does the create go
+    // on and fail to sign. The hub creates the account from the resume's
+    // copy, so the record must still hold the keys.
+    const inner = new MemorySecretStore();
+    const claimed = gate();
+    const release = gate();
+    const store: SecretStore = {
+      get: (name) => inner.get(name),
+      set: (name, value) => inner.set(name, value),
+      delete: (name) => inner.delete(name),
+      replace: async (name, expected, next) => {
+        const done = await inner.replace(name, expected, next);
+        if (expected === null && next !== null) {
+          claimed.open();
+          await release.promise;
+        }
+        return done;
+      },
+    };
+    const sent = gate();
+    const answered = gate();
+    const hub = fakeHub([
+      async (_, ack) => {
+        sent.open();
+        await answered.promise;
+        return ack();
+      },
+    ]);
+
+    const creating = createAccount(crypto, {
+      ...options(store, hub.fetch),
+      baseUrl: "http://hub.example",
+    });
+    await claimed.promise;
+    const resuming = resumeAccount(crypto, options(inner, hub.fetch));
+    await sent.promise;
+
+    release.open();
+    const created = notSent(await creating);
+    expect(await state(inner)).toBe("pending");
+
+    answered.open();
+    const resumed = acknowledged(await resuming);
+    expect(resumed.record.id).toBe(created.record.id);
+    expect(resumed.record.state).toBe("acknowledged");
+    expect(hub.attempts).toHaveLength(1);
+  });
 });
 
 describe("discarding", () => {
@@ -478,12 +553,13 @@ describe("a store that rejects", () => {
     },
   );
 
-  test("the deletion after a request that was not sent: the record stays", async () => {
-    const { store, inner } = failingStore((c) => c.expected && !c.next, false);
+  test("a request that was not sent asks the store for no deletion", async () => {
+    const { store, inner, failures } = failingStore((c) => c.expected && !c.next, false);
     const hub = fakeHub(["ack"]);
-    await expect(
-      createAccount(crypto, { ...options(store, hub.fetch), baseUrl: "http://hub.example" }),
-    ).rejects.toThrow("storage failed");
+    notSent(
+      await createAccount(crypto, { ...options(store, hub.fetch), baseUrl: "http://hub.example" }),
+    );
+    expect(failures()).toBe(0);
     expect(await state(inner)).toBe("pending");
     acknowledged(await resumeAccount(crypto, options(inner, hub.fetch)));
   });
