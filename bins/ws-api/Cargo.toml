@@ -24,6 +24,7 @@ utoipa-axum.workspace = true
 uuid.workspace = true
 ws-app.workspace = true
 ws-core.workspace = true
+ws-crypto.workspace = true
 ws-identity.workspace = true
 ws-media.workspace = true
 ws-posts.workspace = true
@@ -39,7 +40,6 @@ futures-util.workspace = true
 sqlx = { workspace = true, features = ["macros", "migrate"] }
 tokio = { workspace = true, features = ["io-util"] }
 tower = { workspace = true, features = ["util"] }
-ws-crypto = { path = "../../crates/ws-crypto" }
 ws-profiles.workspace = true
 
 [lints]

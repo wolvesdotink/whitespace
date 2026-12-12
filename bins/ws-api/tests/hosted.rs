@@ -175,7 +175,7 @@ async fn a_retired_grant_key_counts_until_its_cutoff(pool: PgPool) {
     let dir = TempDir::new();
     let old = signer(&OLD_SEED);
     let retired = RetiredGrantKey {
-        key: GrantKey::from_seed(&OLD_SEED),
+        key: GrantKey::from_seed(&OLD_SEED).verifying_key().clone(),
         rotated_at: UnixTime::from_secs(ROTATED_AT),
     };
     let clock = ManualClock::new(UnixTime::from_secs(ROTATED_AT));
@@ -494,10 +494,151 @@ async fn one_storage_database_admits_one_hosted_process_and_its_directory(pool: 
 
     let refused = start_error(&pool, &config(&dir_b, None), &clock).await;
     assert!(
-        refused.ends_with("the provider state belongs to another backend directory"),
+        refused.contains("the provider state belongs to another backend directory"),
         "{refused}"
     );
     let again = start(&pool, &config(&dir_a, None), &clock).await;
     assert_eq!(download_status(&again.router, id).await, StatusCode::OK);
     again.shut_down(Duration::from_secs(5)).await;
+}
+
+/// A lost claim stops new provider state steps, and the API shuts down so
+/// a replacement can acquire the backend root. The test stands in for a
+/// takeover by marking the claim lost, so it waits for no connection
+/// check.
+#[sqlx::test(migrations = false)]
+async fn a_lost_claim_shuts_the_server_down(pool: PgPool) {
+    let dir = TempDir::new();
+    let clock = ManualClock::new(UnixTime::from_secs(ROTATED_AT));
+    let hosted = start(&pool, &config(&dir, None), &clock).await;
+    let app = ws_api::mount_storage(Router::new(), hosted.router.clone());
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let addr = listener.local_addr().unwrap_or_else(|err| panic!("{err}"));
+    let token = CancellationToken::new();
+    let lost: ws_api::ClaimLost = Box::pin(hosted.claim_lost());
+    let server = {
+        let token = token.clone();
+        tokio::spawn(async move {
+            let limits = ws_storage_http::Limits::default();
+            ws_api::serve_until(
+                listener,
+                app,
+                &limits,
+                token,
+                Duration::from_secs(5),
+                Some(lost),
+            )
+            .await
+        })
+    };
+    // It serves before the loss.
+    let mut stream = TcpStream::connect(addr)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let path = format!(
+        "/hosted-storage/v1/objects/{}",
+        ContentId::of(b"nothing").to_text()
+    );
+    stream
+        .write_all(
+            format!("GET {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n").as_bytes(),
+        )
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert!(read_all(&mut stream).await.starts_with("HTTP/1.1 404"));
+
+    hosted.mark_claim_lost();
+    let end = tokio::time::timeout(WAIT_LIMIT, server)
+        .await
+        .unwrap_or_else(|_| panic!("the server did not stop"))
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(end, ws_api::ServeEnd::ClaimLost);
+    assert!(token.is_cancelled());
+    // No new connection, and no new provider state step.
+    assert!(TcpStream::connect(addr).await.is_err());
+    let refused = hosted
+        .media
+        .storage()
+        .deliver_lease(lease(
+            &signer(&NEW_SEED),
+            vec![ContentId::of(b"x")],
+            ROTATED_AT,
+        ))
+        .await;
+    assert!(refused.is_err(), "{refused:?}");
+    assert!(!hosted.holds_claim());
+
+    // Once it has shut down, a replacement takes the state and directory.
+    hosted.shut_down(Duration::from_secs(5)).await;
+    let again = start(&pool, &config(&dir, None), &clock).await;
+    again.shut_down(Duration::from_secs(5)).await;
+}
+
+/// Turns bound storage back into storage from before the owner row: no
+/// owner row and no instance file.
+async fn unbind(pool: &PgPool, dir: &TempDir) {
+    sqlx::query("DELETE FROM storage.provider_owner")
+        .execute(pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    std::fs::remove_file(dir.0.join("instance")).unwrap_or_else(|err| panic!("{err}"));
+}
+
+/// Startup automatically binds an empty database to an empty backend, and
+/// existing unbound storage requires validated adoption before recovery.
+/// Adoption checks the directory's files against the state and binds them
+/// only if they match; a mismatch binds nothing.
+#[sqlx::test(migrations = false)]
+async fn existing_unbound_storage_starts_only_after_adoption(pool: PgPool) {
+    let dir = TempDir::new();
+    let clock = ManualClock::new(UnixTime::from_secs(ROTATED_AT));
+    let first = start(&pool, &config(&dir, None), &clock).await;
+    let bytes = b"stored before the owner row".to_vec();
+    let (status, _) = upload(
+        &first.router,
+        &grant(&signer(&NEW_SEED), &bytes, ROTATED_AT),
+        &bytes,
+    )
+    .await;
+    assert!(status.is_success(), "{status}");
+    first.shut_down(Duration::from_secs(5)).await;
+    unbind(&pool, &dir).await;
+
+    let refused = start_error(&pool, &config(&dir, None), &clock).await;
+    assert!(
+        refused.contains("existing unbound storage requires validated adoption"),
+        "{refused}"
+    );
+    hosted::adopt(&config(&dir, None), provider_pool(&pool).await)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let adopted = start(&pool, &config(&dir, None), &clock).await;
+    let id = ContentId::of(&bytes);
+    assert_eq!(download_status(&adopted.router, id).await, StatusCode::OK);
+    adopted.shut_down(Duration::from_secs(5)).await;
+
+    // The same storage with the object's file gone: adoption refuses, and
+    // the start is still refused.
+    unbind(&pool, &dir).await;
+    for entry in std::fs::read_dir(dir.0.join("objects")).unwrap_or_else(|err| panic!("{err}")) {
+        std::fs::remove_file(entry.unwrap_or_else(|err| panic!("{err}")).path())
+            .unwrap_or_else(|err| panic!("{err}"));
+    }
+    let refused = hosted::adopt(&config(&dir, None), provider_pool(&pool).await)
+        .await
+        .err()
+        .map(|err| err.to_string())
+        .unwrap_or_default();
+    assert!(
+        refused.contains("adoption refused: 1 attached generations"),
+        "{refused}"
+    );
+    assert!(!dir.0.join("instance").exists());
+    let refused = start_error(&pool, &config(&dir, None), &clock).await;
+    assert!(
+        refused.contains("existing unbound storage requires validated adoption"),
+        "{refused}"
+    );
 }

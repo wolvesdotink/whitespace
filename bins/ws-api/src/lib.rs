@@ -26,9 +26,20 @@
 //! hub's own storage provider in this process before it serves: see
 //! [`hosted`] for the order and why the sweep runs here. It mounts the
 //! provider's router under `/hosted-storage` with [`mount_storage`],
-//! outside the API's middleware, puts the media module's [`HostedMedia`]
-//! into the state, and renews the media module's leases every ten
-//! minutes. Without the settings the hub runs with hosted storage off.
+//! outside the API's middleware and puts the media module's
+//! [`HostedMedia`] into the state. Without the settings the hub runs with
+//! hosted storage off.
+//!
+//! The background task runs every ten minutes in both configurations: it
+//! renews the media module's leases when hosted storage is on, and it
+//! periodically removes grants that have expired by the hub clock plus the
+//! allowed skew, including while hosted storage is disabled.
+//!
+//! A lost claim stops new provider state steps, and the API shuts down so
+//! a replacement can acquire the backend root. [`serve_until`] watches the
+//! claim: once it is lost, the server stops accepting connections, drains
+//! the ones it has, and [`run`] returns [`RunError::ClaimLost`], so the
+//! process exits with a failure.
 //!
 //! Every connection is admitted by the provider's
 //! [`ws_storage_http::ConnectionAdmission`], so the connection limit and
@@ -55,7 +66,10 @@ mod health;
 pub mod hosted;
 pub mod middleware;
 
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use axum::Router;
@@ -68,7 +82,7 @@ use tokio_util::task::TaskTracker;
 use tower::ServiceBuilder;
 use tower_http::limit::RequestBodyLimitLayer;
 use tower_http::trace::{DefaultOnResponse, TraceLayer};
-use tracing::{Level, info, warn};
+use tracing::{Level, error, info, warn};
 use utoipa::openapi::OpenApi as OpenApiDocument;
 use utoipa::openapi::security::{ApiKey, ApiKeyValue, SecurityScheme};
 use utoipa::{Modify, OpenApi};
@@ -373,6 +387,79 @@ pub enum RunError {
     /// Hosted storage did not start.
     #[error("{0}")]
     Hosted(#[from] hosted::HostedError),
+    /// The process lost its claim on the hosted provider state while it
+    /// served, and shut down so a replacement can take the state.
+    #[error("lost the claim on the hosted storage state")]
+    ClaimLost,
+}
+
+/// How [`serve_until`] ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServeEnd {
+    /// The shutdown token was cancelled, such as by a signal.
+    Shutdown,
+    /// The claim on the hosted provider state was lost.
+    ClaimLost,
+}
+
+/// A future that completes once the claim on the hosted provider state is
+/// lost, see [`hosted::Hosted::claim_lost`].
+pub type ClaimLost = Pin<Box<dyn Future<Output = ()> + Send>>;
+
+/// Serves `app` on `listener`, as [`serve`] does, until `shutdown` is
+/// cancelled or `claim_lost` completes, then waits at most
+/// `shutdown_timeout` for the connections in progress.
+///
+/// A lost claim cancels `shutdown`: the server stops accepting at once and
+/// drains, and the provider's state store already refuses every new step.
+pub async fn serve_until(
+    listener: TcpListener,
+    app: Router,
+    limits: &ws_storage_http::Limits,
+    shutdown: CancellationToken,
+    shutdown_timeout: Duration,
+    claim_lost: Option<ClaimLost>,
+) -> ServeEnd {
+    let lost = Arc::new(AtomicBool::new(false));
+    let watcher = claim_lost.map(|claim_lost| {
+        let (shutdown, lost) = (shutdown.clone(), Arc::clone(&lost));
+        tokio::spawn(async move {
+            tokio::select! {
+                () = claim_lost => {
+                    error!("lost the claim on the hosted storage state; shutting down");
+                    lost.store(true, Ordering::SeqCst);
+                    shutdown.cancel();
+                }
+                () = shutdown.cancelled() => {}
+            }
+        })
+    });
+    let server = serve(
+        listener,
+        app,
+        ws_storage_http::ConnectionAdmission::new(limits),
+        limits.header_read_timeout,
+        shutdown.clone(),
+    );
+    let deadline = async {
+        shutdown.cancelled().await;
+        tokio::time::sleep(shutdown_timeout).await;
+    };
+    tokio::select! {
+        () = server => {}
+        () = deadline => warn!(
+            timeout_secs = shutdown_timeout.as_secs(),
+            "The graceful shutdown deadline elapsed with requests still in flight.",
+        ),
+    }
+    if let Some(watcher) = watcher {
+        watcher.abort();
+    }
+    if lost.load(Ordering::SeqCst) {
+        ServeEnd::ClaimLost
+    } else {
+        ServeEnd::Shutdown
+    }
 }
 
 /// Runs the API server until SIGTERM or Ctrl-C.
@@ -384,6 +471,9 @@ pub enum RunError {
 /// A shutdown signal during startup stops the startup work at once, even
 /// while migrating waits for another process's migration lock. The server
 /// then closes the pool and returns `Ok`, as it does after serving.
+///
+/// A lost claim on the hosted provider state while serving shuts the
+/// server down the same way, and `run` returns [`RunError::ClaimLost`].
 ///
 /// On a shutdown signal while serving, the server stops accepting
 /// connections and waits up to `config.shutdown_timeout` for in-flight
@@ -463,41 +553,38 @@ pub async fn run(config: Config) -> Result<(), RunError> {
         }
         None => ws_storage_http::Limits::default(),
     };
-    let renewal = hosted.as_ref().map(|_| tokio::spawn(renew_leases(state)));
+    // In both configurations: with hosted storage off it still removes
+    // expired grants.
+    let renewal = tokio::spawn(renew_leases(state));
 
-    let server = serve(
+    let claim_lost = hosted
+        .as_ref()
+        .map(|hosted| Box::pin(hosted.claim_lost()) as ClaimLost);
+    let end = serve_until(
         listener,
         router,
-        ws_storage_http::ConnectionAdmission::new(&connection_limits),
-        connection_limits.header_read_timeout,
+        &connection_limits,
         shutdown.clone(),
-    );
-    let deadline = async {
-        shutdown.cancelled().await;
-        tokio::time::sleep(config.shutdown_timeout).await;
-    };
-    tokio::select! {
-        () = server => {}
-        () = deadline => warn!(
-            timeout_secs = config.shutdown_timeout.as_secs(),
-            "The graceful shutdown deadline elapsed with requests still in flight.",
-        ),
-    }
+        config.shutdown_timeout,
+        claim_lost,
+    )
+    .await;
 
-    if let Some(renewal) = renewal {
-        renewal.abort();
-    }
+    renewal.abort();
     if let Some(hosted) = hosted {
         hosted.shut_down(POOL_CLOSE_TIMEOUT).await;
     }
     close_pool(&pool).await;
     info!("stopped");
-    Ok(())
+    match end {
+        ServeEnd::Shutdown => Ok(()),
+        ServeEnd::ClaimLost => Err(RunError::ClaimLost),
+    }
 }
 
 /// Renews the media module's leases every
-/// [`ws_media::RENEW_INTERVAL_SECS`], the first time at once. Runs until
-/// aborted. A renewal that the abort cuts off rolls back; at worst the
+/// [`ws_media::RENEW_INTERVAL_SECS`], the first time at once, and removes
+/// expired grants, also while hosted storage is off. Runs until aborted. A renewal that the abort cuts off rolls back; at worst the
 /// provider accepted its lease, which keeps the objects no longer than
 /// the lease the hub would have recorded.
 async fn renew_leases(state: AppState) {

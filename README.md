@@ -211,7 +211,7 @@ The provider runs in the API process, with its restart recovery before the API l
 | `WS_STORAGE_PROVIDER_ID` | none | Provider id, 64 lowercase hex digits. Grants and leases name it, so keep it stable |
 | `WS_STORAGE_BASE_URL` | none | Public base URL of the provider. Must be an HTTP or HTTPS base URL ending in `/hosted-storage`, without credentials, a query, a fragment or a trailing slash. The hub hands it to apps with each grant |
 | `WS_HUB_GRANT_KEY_SEED` | none | Secret seed of the hub grant key, which signs grants and leases, 64 lowercase hex digits. Must differ from `WS_HUB_MEDIA_KEY_SEED`. Keep it in a secret store |
-| `WS_HUB_RETIRED_GRANT_KEY_SEED` | none | After a rotation of the hub grant key: the secret seed of the key before it, 64 lowercase hex digits. Must differ from both seeds above. Set it with `WS_HUB_GRANT_KEY_ROTATED_AT`, or neither. The provider accepts what the old key signed until the cut-offs of section 12 of the storage protocol. Remove both once they passed |
+| `WS_HUB_RETIRED_GRANT_KEY` | none | After a rotation of the hub grant key: the ML-DSA-65 verification key of the key before it, as `ws-api --print-grant-key` printed it from the old seed (base64url without padding). Public, not a secret. Must differ from the current key. Set it with `WS_HUB_GRANT_KEY_ROTATED_AT`, or neither. The provider accepts what the old key signed until the cut-offs of section 12 of the storage protocol. Remove both once they passed. It replaces `WS_HUB_RETIRED_GRANT_KEY_SEED`, which stops the start if set |
 | `WS_HUB_GRANT_KEY_ROTATED_AT` | none | When the retired grant key stopped signing, in seconds since the Unix epoch, not in the future |
 | `WS_STORAGE_MAX_ACCOUNT_BYTES` | `10737418240` (10 GiB) | Most bytes one account may store, uploads in progress included |
 | `WS_STORAGE_MAX_UPLOADS` | `8` | Most uploads one account may run at once, 1 to 1024 |
@@ -219,6 +219,16 @@ The provider runs in the API process, with its restart recovery before the API l
 | `WS_MEDIA_LEASE_DAYS` | `7` | Lease term of a manifest without an expiry time, 2 to 365. Deletion stops renewal for this manifest. If no other lease or upload hold keeps the bytes, a healthy, running provider stops serving them when retention ends plus clock skew and must remove them within one hour of that point. See the media module's README |
 
 An invalid value stops the process at startup with a message that names the variable. Messages and logs never show the database URL.
+
+Startup automatically binds an empty database to an empty backend, and existing unbound storage requires validated adoption before recovery. Storage from before the binding (a storage database without an owner row, or a directory without an instance id, that holds anything) does not start on its own. Run `ws-api --adopt-storage` once with the same settings: it checks the directory's files against the database, every attached object has its file and every file is attached, listed for deletion or named by an upload record, and binds them only if they match. A mismatch binds nothing and says how many files are missing or unnamed. Then start `ws-api` as usual.
+
+An interrupted first start, for example a crash between recording the binding in the database and writing the instance id into the directory, resumes at the next start: the database records the binding intent, and the next start checks the directory again before it finishes the binding. A directory or database that does not match fails the start.
+
+A lost claim stops new provider state steps, and the API shuts down so a replacement can acquire the backend root. The process stops accepting connections, lets the ones in progress finish within `WS_API_SHUTDOWN_TIMEOUT_SECS`, and exits with a failure, so a supervisor restarts it.
+
+Rotating the hub grant key. Before the rotation, run `ws-api --print-grant-key` with the old seed in `WS_HUB_GRANT_KEY_SEED`: it prints the old key's ML-DSA-65 verification key and exits without starting the server. Start the hub with the new signing seed, the retired key's ML-DSA-65 verification key and the time the retired key stopped signing. That is `WS_HUB_GRANT_KEY_SEED`, `WS_HUB_RETIRED_GRANT_KEY` and `WS_HUB_GRANT_KEY_ROTATED_AT`. The old seed is no longer needed, and the hub refuses to start if `WS_HUB_RETIRED_GRANT_KEY_SEED` from earlier versions is still set.
+
+The background task runs every ten minutes in both configurations. It renews media leases when hosted storage is on. The background task periodically removes grants that have expired by the hub clock plus the allowed skew, including while hosted storage is disabled.
 
 ## Identity
 

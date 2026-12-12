@@ -33,8 +33,8 @@ use ws_app::config::CommonConfig;
 use ws_media::{HostedMedia, ProviderStorage};
 use ws_protocol::UnixTime;
 use ws_storage::{
-    Cutoffs, FsBackend, HubKeys, OsClock, PgStateStore, Provider, ProviderOptions, StateClaim,
-    SystemClock, UploadPolicy,
+    ClaimMode, Cutoffs, FsBackend, HubKeys, OsClock, PgStateStore, Provider, ProviderOptions,
+    StateClaim, SystemClock, UploadPolicy,
 };
 use ws_storage_http::{Background, StorageHttp};
 
@@ -70,6 +70,21 @@ impl Hosted {
     /// Once it lost it, every request to the provider fails.
     pub fn holds_claim(&self) -> bool {
         self.claim.holds()
+    }
+
+    /// Completes once this process lost its claim on the provider state.
+    /// A lost claim stops new provider state steps, and the API shuts down
+    /// so a replacement can acquire the backend root. The future does not
+    /// borrow `self`.
+    pub fn claim_lost(&self) -> impl std::future::Future<Output = ()> + Send + 'static {
+        self.claim.lost()
+    }
+
+    /// Marks the claim lost now, as a failed claim connection does. Tests
+    /// use it to stand in for a takeover without waiting for the claim's
+    /// connection check.
+    pub fn mark_claim_lost(&self) {
+        self.claim.mark_lost();
     }
 
     /// Stops the sweep, releases the claim on the provider state and
@@ -118,6 +133,11 @@ pub enum HostedError {
 /// The claim binds the state to the provider id and to the backend
 /// directory's instance id. Startup fails if another process holds the
 /// state, or if the state and the directory were not kept together.
+/// Startup automatically binds an empty database to an empty backend, and existing unbound storage requires validated adoption before recovery.
+/// [`adopt`] is that adoption, which `ws-api --adopt-storage` runs. A
+/// binding that an earlier start began and did not finish resumes here:
+/// the owner row records the binding intent, and the start checks it
+/// against the directory before it finishes the binding.
 ///
 /// # Errors
 ///
@@ -153,7 +173,7 @@ pub fn hub_keys(config: &HostedConfig) -> Result<HubKeys, HostedError> {
         None => Ok(keys),
         Some(retired) => keys
             .with_retired(
-                retired.key.verifying_key().clone(),
+                retired.key.clone(),
                 retired.rotated_at,
                 Cutoffs::after_rotation(retired.rotated_at, UnixTime::NEVER),
             )
@@ -179,13 +199,10 @@ pub async fn start_with_clock<C: SystemClock>(
         .map_err(|err| storage(&err))?;
     // One process per state and directory: the claim refuses a second
     // process and a directory that is not the state's, before recovery
-    // could touch what another process holds.
-    let instance = backend.instance_id().await.map_err(|err| storage(&err))?;
-    let creator = backend.clone();
+    // could touch what another process holds. It binds only empty storage
+    // on its own; anything else needs `adopt` first.
     let (state, claim) = state
-        .claim(config.provider_id, instance, || async move {
-            creator.create_instance_id().await
-        })
+        .claim(config.provider_id, &backend, ClaimMode::Bind)
         .await
         .map_err(|err| storage(&err))?;
     let options = ProviderOptions {
@@ -230,4 +247,36 @@ pub async fn start_with_clock<C: SystemClock>(
         background,
         claim,
     })
+}
+
+/// Adopts existing unbound storage: provider state and a backend directory
+/// that an older version wrote before the state recorded its owner. It
+/// migrates the provider's schema, opens the directory, checks the
+/// directory's generation files against the state's attachments, and binds
+/// them only if they match: every attached generation has its file, and
+/// every published file is attached, listed for deletion or named by an
+/// upload record. Then it releases the claim, so the next start recovers
+/// the adopted storage as usual. Storage that is already bound to this
+/// provider and directory is left as it is. `ws-api --adopt-storage` runs
+/// it.
+///
+/// # Errors
+///
+/// A [`HostedError`] if a step fails, if another process holds the state,
+/// if the state is bound to another provider or directory, or if the
+/// check finds a mismatch. A mismatch binds nothing and names the files.
+pub async fn adopt(config: &HostedConfig, pool: PgPool) -> Result<(), HostedError> {
+    let storage = |err: &dyn std::fmt::Display| HostedError::Storage(err.to_string());
+    let state = PgStateStore::new(pool.clone());
+    state.migrate().await.map_err(|err| storage(&err))?;
+    let backend = FsBackend::open(&config.dir)
+        .await
+        .map_err(|err| storage(&err))?;
+    let (_, claim) = state
+        .claim(config.provider_id, &backend, ClaimMode::Adopt)
+        .await
+        .map_err(|err| storage(&err))?;
+    claim.release().await;
+    info!("hosted storage adopted");
+    Ok(())
 }

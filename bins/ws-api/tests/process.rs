@@ -308,3 +308,86 @@ fn rejects_unknown_arguments() {
         .unwrap_or_else(|err| panic!("cannot run ws-api: {err}"));
     assert_eq!(output.status.code(), Some(2), "{output:?}");
 }
+
+/// With hosted storage off, the background task still runs: the first run
+/// at startup removes a grant that expired by the hub clock plus the
+/// allowed skew, and keeps one that has not.
+#[sqlx::test(migrations = false)]
+async fn with_hosted_storage_off_expired_grants_are_removed(pool: PgPool) {
+    ws_app::registry()
+        .unwrap_or_else(|err| panic!("{err}"))
+        .migrate(&pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
+    let now = i64::try_from(now).unwrap_or(i64::MAX);
+    for (seed, expires_at) in [(1u8, 1_000_i64), (2, now + 3600)] {
+        sqlx::query(
+            "INSERT INTO media.grants (grant_id, account, device_key_id, provider_id, content_id,
+                                       size, media_type, issued_at, expires_at)
+             VALUES ($1, $2, $3, $4, $5, 1, 1, 1, $6)",
+        )
+        .bind(vec![seed; 16])
+        .bind(vec![1u8; 16])
+        .bind(vec![2u8; 32])
+        .bind(vec![3u8; 32])
+        .bind(vec![4u8; 33])
+        .bind(expires_at)
+        .execute(&pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    }
+
+    let mut server = Server::start(&database_url(&pool));
+    server.wait_for_log("hosted storage is off");
+    let renewed = server.wait_for_log("media leases renewed");
+    assert!(
+        renewed["fields"]["report"]
+            .as_str()
+            .is_some_and(|report| report.contains("grants_reclaimed: 1")),
+        "{renewed}"
+    );
+    let left: Vec<Vec<u8>> = sqlx::query_scalar("SELECT grant_id FROM media.grants")
+        .fetch_all(&pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(left, vec![vec![2u8; 16]]);
+
+    server.terminate();
+    let status = server.wait_for_exit();
+    assert!(status.success(), "ws-api exited with {status}");
+}
+
+/// `ws-api --print-grant-key` prints the verification key of the grant
+/// key seed, in the form `WS_HUB_RETIRED_GRANT_KEY` takes, and starts no
+/// server: it needs no database or any other setting.
+#[test]
+fn print_grant_key_prints_the_verification_key_of_the_seed() {
+    const SEED: &str = "4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b";
+    let output = Command::new(env!("CARGO_BIN_EXE_ws-api"))
+        .arg("--print-grant-key")
+        .env_clear()
+        .env("WS_HUB_GRANT_KEY_SEED", SEED)
+        .output()
+        .unwrap_or_else(|err| panic!("cannot run ws-api: {err}"));
+    assert!(output.status.success(), "{output:?}");
+    let printed = String::from_utf8(output.stdout).unwrap_or_else(|err| panic!("{err}"));
+    let expected = ws_media::GrantKey::from_seed_hex(SEED)
+        .unwrap_or_else(|| panic!("seed"))
+        .verifying_key_text();
+    assert_eq!(printed.trim_end(), expected);
+    assert!(ws_media::parse_grant_verifying_key(printed.trim_end()).is_some());
+
+    let output = Command::new(env!("CARGO_BIN_EXE_ws-api"))
+        .arg("--print-grant-key")
+        .env_clear()
+        .output()
+        .unwrap_or_else(|err| panic!("cannot run ws-api: {err}"));
+    assert!(!output.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr).trim_end(),
+        "ws-api: WS_HUB_GRANT_KEY_SEED: is not set"
+    );
+}
