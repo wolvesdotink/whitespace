@@ -55,6 +55,58 @@ use ws_protocol::{AccountId, ContentId, KeyId, StructureType, UnixTime};
 /// Upper bound for any wait. Tests that pass never wait this long.
 pub const WAIT_LIMIT: Duration = Duration::from_secs(30);
 
+/// How many tests of one test binary hold a site at once.
+///
+/// `sqlx::test` gives all tests of one process their connections from one
+/// pool of at most 20, and each test at most 5 of them. A test that parks a
+/// transaction at a hook while another connection waits for its lock holds
+/// several connections at once. Without a bound, enough such tests could
+/// hold all 20 while each waits for one more, and the waits would time out.
+/// Three sites at a time hold at most 15, so the harness and the tests
+/// without a site always find one. The observer that counts lock waiters
+/// uses a connection of its own outside the pool, see [`lock_waiters`].
+pub const DATABASE_SLOTS: usize = 3;
+
+static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(DATABASE_SLOTS);
+
+/// One of the [`DATABASE_SLOTS`], held for as long as any clone of the site
+/// that took it lives.
+pub async fn database_slot() -> Arc<tokio::sync::SemaphorePermit<'static>> {
+    Arc::new(SLOTS.acquire().await.unwrap_or_else(|err| panic!("{err}")))
+}
+
+/// Waits until `n` backends in the database of `pool` wait for a lock.
+///
+/// It polls on a connection of its own, opened outside `pool`, so a test
+/// whose pool connections all wait for locks can still observe them.
+pub async fn lock_waiters(pool: &PgPool, n: i64) {
+    use sqlx::Connection;
+    let mut conn = sqlx::PgConnection::connect_with(&pool.connect_options())
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let deadline = Instant::now() + WAIT_LIMIT;
+    loop {
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(DISTINCT l.pid) FROM pg_locks l
+             JOIN pg_stat_activity a ON a.pid = l.pid
+             WHERE a.datname = current_database() AND NOT l.granted",
+        )
+        .fetch_one(&mut conn)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+        if waiting >= n {
+            assert_eq!(waiting, n, "more backends wait than expected");
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "only {waiting} of {n} backends ever waited for a lock"
+        );
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    conn.close().await.unwrap_or_else(|err| panic!("{err}"));
+}
+
 /// The hub clock when a site starts.
 pub const START: u64 = 1_800_000_000;
 
@@ -466,6 +518,10 @@ pub struct Site {
     /// it: the paths start with `/posts`.
     pub openapi: OpenApi,
     pub registry: Arc<ModuleRegistry>,
+    /// This test's database slot, see [`DATABASE_SLOTS`]. A site made by
+    /// [`Site::build`] alone has none: a test that builds a second site on
+    /// the same pool already holds one.
+    pub slot: Option<Arc<tokio::sync::SemaphorePermit<'static>>>,
 }
 
 impl Site {
@@ -476,7 +532,11 @@ impl Site {
     /// A site whose module `configure` may change first, for example to
     /// add test hooks.
     pub async fn start_with(pool: PgPool, configure: impl FnOnce(Posts) -> Posts) -> Self {
-        Self::build(pool, configure, Some(HubMediaKey::from_seed(&MEDIA_SEED))).await
+        let slot = database_slot().await;
+        let mut site =
+            Self::build(pool, configure, Some(HubMediaKey::from_seed(&MEDIA_SEED))).await;
+        site.slot = Some(slot);
+        site
     }
 
     /// A site whose state has `media_key` as the hub media key. On a pool
@@ -532,6 +592,7 @@ impl Site {
             pool,
             openapi,
             registry: Arc::new(registry),
+            slot: None,
         }
     }
 
@@ -929,26 +990,7 @@ impl Site {
 
     /// Waits until `n` backends in this test's database wait for a lock.
     pub async fn wait_for_lock_waiters(&self, n: i64) {
-        let deadline = Instant::now() + WAIT_LIMIT;
-        loop {
-            let waiting: i64 = sqlx::query_scalar(
-                "SELECT count(DISTINCT l.pid) FROM pg_locks l
-                 JOIN pg_stat_activity a ON a.pid = l.pid
-                 WHERE a.datname = current_database() AND NOT l.granted",
-            )
-            .fetch_one(&self.pool)
-            .await
-            .unwrap_or_else(|err| panic!("{err}"));
-            if waiting >= n {
-                assert_eq!(waiting, n, "more backends wait than expected");
-                return;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "only {waiting} of {n} backends ever waited for a lock"
-            );
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        lock_waiters(&self.pool, n).await;
     }
 }
 
