@@ -12,6 +12,7 @@ publish.workspace = true
 axum = { workspace = true, features = ["tokio"] }
 bytes = "1.12.2"
 futures-util.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
 http-body-util = "0.1.5"
 # The delist poller's HTTP client and the connection loop of `serve`.

@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use axum::body::Body;
 use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use ws_core::Problem;
@@ -62,20 +63,26 @@ fn refusal_code(refusal: Refusal) -> &'static str {
     }
 }
 
-/// An error answer with the problem details of section 9 for `code`, or
-/// for `HEAD` the same status and headers without a body.
+/// An error answer with the problem details of section 9 for `code`.
+///
+/// `GET` and `HEAD` get the same status and the same headers, with the
+/// `Content-Length` of the problem body (section 8.1). Only the `HEAD`
+/// answer leaves the body out.
 pub fn problem(method: &Method, code: &str, retry_after: Duration) -> Response {
     let status = status_of(code);
-    let mut response = if method == Method::HEAD {
-        let mut response = status.into_response();
-        response.headers_mut().insert(
-            header::CONTENT_TYPE,
-            HeaderValue::from_static(ws_core::PROBLEM_JSON),
-        );
-        response
+    let bytes = serde_json::to_vec(&Problem::new(status).with_code(code)).unwrap_or_default();
+    let len = bytes.len();
+    let body = if method == Method::HEAD {
+        Body::empty()
     } else {
-        Problem::new(status).with_code(code).into_response()
+        Body::from(bytes)
     };
+    let mut response = Response::builder()
+        .status(status)
+        .header(header::CONTENT_TYPE, ws_core::PROBLEM_JSON)
+        .header(header::CONTENT_LENGTH, len)
+        .body(body)
+        .unwrap_or_else(|_| status.into_response());
     if matches!(
         status,
         StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE
