@@ -200,17 +200,19 @@ fn standing_outcome(keyring: &HubKeyring, envelope: &[u8], now: u64) -> Result<V
 
 fn root_outcome(
     keyring: &HubKeyring,
+    account: &str,
     pinned: Option<&str>,
     envelope: &[u8],
     now: u64,
 ) -> Result<Value, Error> {
-    let v = SignedRootKeyStatement::from_bytes(envelope)?.verify(keyring, t(now))?;
+    let account = account_named(account);
     let mut pins = RootKeyPins::new();
     if let Some(name) = pinned {
-        pins.insert(account_named("account"), dkey(name).verifying_key())
-            .unwrap();
+        pins.insert(account, dkey(name).verifying_key()).unwrap();
     }
-    pins.pin(&v, t(now))?;
+    let signed = SignedRootKeyStatement::from_bytes(envelope)?;
+    let v = pins.pin(&account, &signed, keyring, t(now))?;
+    assert_eq!(pins.root_key(&account), Some(v.contents().root_key()));
     let c = v.contents();
     Ok(json!({
         "id": v.content_id().to_text(),
@@ -824,6 +826,43 @@ fn root_cases() -> Vec<Case> {
             "stale",
             "At the answered at plus the freshness bound plus the skew.",
             r(root.clone()),
+            Some(Expired),
+        )
+        .input("pinned", null.clone())
+        .at(ANSWERED + FRESH),
+        case(
+            "other-account",
+            "A valid statement for another account, given in reply to a lookup for the account. It pins nothing.",
+            r(root_payload(
+                OTHER_ACCOUNT,
+                &dkey_bytes("other-root"),
+                CERTIFIED_AT,
+                ANSWERED,
+            )),
+            Some(WrongAccount),
+        )
+        .input("pinned", null.clone()),
+        case(
+            "other-account-and-changed",
+            "A statement for another account, with another root key than the one pinned for the account looked up. The account is compared before the pin.",
+            r(root_payload(
+                OTHER_ACCOUNT,
+                &dkey_bytes("other-root"),
+                CERTIFIED_AT,
+                ANSWERED,
+            )),
+            Some(WrongAccount),
+        )
+        .input("pinned", json!("root")),
+        case(
+            "stale-and-other-account",
+            "A stale statement for another account. Verification comes before the account.",
+            r(root_payload(
+                OTHER_ACCOUNT,
+                &dkey_bytes("other-root"),
+                CERTIFIED_AT,
+                ANSWERED,
+            )),
             Some(Expired),
         )
         .input("pinned", null.clone())
@@ -1445,12 +1484,14 @@ fn generate() -> String {
     let mut root_json = Vec::new();
     for c in root_cases() {
         let pinned = c.inputs["pinned"].as_str();
-        let result = root_outcome(&keyring, pinned, &c.bytes(), c.now);
+        let account = c.inputs["account"].as_str().unwrap_or("account");
+        let result = root_outcome(&keyring, account, pinned, &c.bytes(), c.now);
         check(c.name, &result, c.intended);
         root_json.push(json!({
             "name": c.name,
             "description": c.description,
             "envelope": hex(&c.envelope),
+            "account": account,
             "pinned": c.inputs["pinned"],
             "now": c.now,
             "expected": expected_json(&result),
@@ -1636,6 +1677,7 @@ fn committed_vectors_pass() {
     for c in file["root_key_statements"].as_array().unwrap() {
         let result = root_outcome(
             &keyring,
+            c["account"].as_str().unwrap(),
             c["pinned"].as_str(),
             &case_bytes(c),
             c["now"].as_u64().unwrap(),

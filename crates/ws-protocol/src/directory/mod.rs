@@ -62,9 +62,8 @@
 //! let mut keyring = HubKeyring::new(hub_root.verifying_key())?;
 //! keyring.add(certificate.as_bytes(), now)?;
 //! let mut pins = RootKeyPins::new();
-//! let statement = SignedRootKeyStatement::from_bytes(root_statement.as_bytes())?
-//!     .verify(&keyring, now)?;
-//! pins.pin(&statement, now)?;
+//! let statement = SignedRootKeyStatement::from_bytes(root_statement.as_bytes())?;
+//! pins.pin(&account, &statement, &keyring, now)?;
 //! let standing = SignedKeyStanding::from_bytes(standing.as_bytes())?
 //!     .verify(&keyring, &pins, now)?;
 //!

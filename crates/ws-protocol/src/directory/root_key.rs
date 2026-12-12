@@ -245,22 +245,37 @@ impl RootKeyPins {
         }
     }
 
-    /// Pins the root key of a verified statement, or checks it against
-    /// the pin. Section 8.2 of the specification.
+    /// Pins the root key that `statement` names for `account`, or checks
+    /// it against the pin. Section 8.2 of the specification.
+    ///
+    /// `account` is the account the verifier asked about. The statement
+    /// is verified again here against `keyring` at `now`, so a statement
+    /// that was verified and kept before its signer was retired or
+    /// revoked pins nothing afterwards. Only a statement for `account`
+    /// changes a pin: a valid statement for another account, given in
+    /// reply to a lookup for `account`, is refused.
     ///
     /// # Errors
     ///
-    /// [`Error::Expired`] if `now` is past the statement's freshness bound,
-    /// then [`Error::RootKeyChanged`] if another root key is pinned for
-    /// its account.
+    /// In this order: the envelope and payload errors and the errors of
+    /// [`SignedRootKeyStatement::verify`] at `now`, then
+    /// [`Error::WrongAccount`] if the statement is for another account
+    /// than `account`, then [`Error::RootKeyChanged`] if another root key
+    /// is pinned for `account`. On an error no pin changes.
     pub fn pin(
         &mut self,
-        statement: &VerifiedRootKeyStatement,
+        account: &AccountId,
+        statement: &SignedRootKeyStatement,
+        keyring: &HubKeyring,
         now: UnixTime,
-    ) -> Result<(), Error> {
-        let s = statement.contents();
-        check_fresh(s.answered_at, now)?;
-        self.insert(s.account, &s.root_key)
+    ) -> Result<VerifiedRootKeyStatement, Error> {
+        let verified = statement.verify(keyring, now)?;
+        let s = verified.contents();
+        if s.account != *account {
+            return Err(Error::WrongAccount);
+        }
+        self.insert(s.account, &s.root_key)?;
+        Ok(verified)
     }
 
     /// The pinned root key of `account`.

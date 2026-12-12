@@ -556,29 +556,31 @@ fn a_retired_directory_key_signs_nothing_that_counts() {
     );
 }
 
+fn root_statement(account: AccountId, root: &str, answered: u64) -> SignedRootKeyStatement {
+    let signed = RootKeyStatement::new(
+        account,
+        dkey(root).verifying_key(),
+        t(CERTIFIED_AT),
+        t(answered),
+    )
+    .unwrap()
+    .sign(&dkey("hub-directory"))
+    .unwrap();
+    SignedRootKeyStatement::from_bytes(signed.as_bytes()).unwrap()
+}
+
 #[test]
 fn root_key_pin_on_first_use_then_refuse_a_change() {
     let keyring = base_keyring();
-    let statement = |root: &str| {
-        let signed = RootKeyStatement::new(
-            account(),
-            dkey(root).verifying_key(),
-            t(CERTIFIED_AT),
-            t(NOW - 60),
-        )
-        .unwrap()
-        .sign(&dkey("hub-directory"))
-        .unwrap();
-        SignedRootKeyStatement::from_bytes(signed.as_bytes())
-            .unwrap()
-            .verify(&keyring, t(NOW))
-            .unwrap()
-    };
+    let statement = |root: &str| root_statement(account(), root, NOW - 60);
     let mut pins = RootKeyPins::new();
-    pins.pin(&statement("root"), t(NOW)).unwrap();
-    pins.pin(&statement("root"), t(NOW)).unwrap();
+    pins.pin(&account(), &statement("root"), &keyring, t(NOW))
+        .unwrap();
+    pins.pin(&account(), &statement("root"), &keyring, t(NOW))
+        .unwrap();
     assert_eq!(
-        pins.pin(&statement("other-root"), t(NOW)),
+        pins.pin(&account(), &statement("other-root"), &keyring, t(NOW))
+            .map(|_| ()),
         Err(Error::RootKeyChanged)
     );
     assert_eq!(
@@ -588,10 +590,64 @@ fn root_key_pin_on_first_use_then_refuse_a_change() {
     // A stale statement pins nothing.
     let mut fresh_pins = RootKeyPins::new();
     assert_eq!(
-        fresh_pins.pin(&statement("root"), t(NOW - 60 + FRESH)),
+        fresh_pins
+            .pin(
+                &account(),
+                &statement("root"),
+                &keyring,
+                t(NOW - 60 + FRESH)
+            )
+            .map(|_| ()),
         Err(Error::Expired)
     );
     assert_eq!(fresh_pins.root_key(&account()), None);
+}
+
+#[test]
+fn a_statement_for_another_account_pins_nothing() {
+    let keyring = base_keyring();
+    let other = AccountId::from_bytes(OTHER_ACCOUNT);
+    let statement = root_statement(other, "other-root", NOW - 60);
+    let mut pins = RootKeyPins::new();
+    assert_eq!(
+        pins.pin(&account(), &statement, &keyring, t(NOW))
+            .map(|_| ()),
+        Err(Error::WrongAccount)
+    );
+    assert_eq!(pins.root_key(&account()), None);
+    assert_eq!(pins.root_key(&other), None);
+    // Asked for the other account, the same statement pins it.
+    pins.pin(&other, &statement, &keyring, t(NOW)).unwrap();
+    assert_eq!(
+        pins.root_key(&other),
+        Some(dkey("other-root").verifying_key())
+    );
+}
+
+#[test]
+fn a_statement_verified_before_its_signer_was_revoked_pins_nothing() {
+    let mut keyring = base_keyring();
+    let statement = root_statement(account(), "root", NOW - 60);
+    // The verifier checked the statement and kept it.
+    assert!(statement.verify(&keyring, t(NOW)).is_ok());
+    // Then it learns that the directory key was revoked.
+    keyring
+        .add(
+            &hub_cert(
+                HubKeyRole::Directory,
+                "hub-directory",
+                HubKeyState::Revoked(t(NOW - 30)),
+            ),
+            t(NOW),
+        )
+        .unwrap();
+    let mut pins = RootKeyPins::new();
+    assert_eq!(
+        pins.pin(&account(), &statement, &keyring, t(NOW))
+            .map(|_| ()),
+        Err(Error::WrongSigner)
+    );
+    assert_eq!(pins.root_key(&account()), None);
 }
 
 #[test]

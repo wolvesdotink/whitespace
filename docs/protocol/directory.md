@@ -330,12 +330,13 @@ Parsing, in this order: version other than 1 gives `unknown_version`; fewer than
 
 ### 8.2 Pinning
 
-A verifier keeps a pin for each account it cares about: the account id and the root key. A verifier pins on first use:
+A verifier keeps a pin for each account it cares about: the account id and the root key. A verifier pins on first use. It asks the hub for the root key statement of an account, and at pinning time verifies the statement again and compares its account with the one it asked about, as the end of section 11.4 says. Then:
 
-1. It verifies a root key statement for the account (section 11.4), which includes the freshness check.
-2. If it holds no pin for the account, it pins the statement's root key.
-3. If it holds a pin with the same root key, nothing changes.
-4. If it holds a pin with another root key: `root_key_changed`. The pin stays as it was.
+1. If it holds no pin for the account, it pins the statement's root key.
+2. If it holds a pin with the same root key, nothing changes.
+3. If it holds a pin with another root key: `root_key_changed`. The pin stays as it was.
+
+Verifying again at pinning time matters for a statement the verifier kept: one that verified before the verifier learned that its signer was retired or revoked pins nothing afterwards. Comparing the account matters for a statement the hub or a network attacker gives in reply to a lookup for another account: a valid statement for account B never becomes a pin for account A.
 
 A verifier MUST NOT replace a pin because of a root key statement. Version 1 has no root rotation, so a changed root key is either a hub that lies or a hub that was compromised, or an account holder who lost the root key and made a new account. The app shows the conflict to the user, and does not verify anything of the account with the new key.
 
@@ -508,7 +509,7 @@ The verifier MUST, in this order:
 4. Answered at more than 300 seconds after now: `not_yet_valid`.
 5. Now at or after answered at plus 86400 plus 300 seconds: `expired`.
 
-To pin, it then follows section 8.2, which checks the freshness again at the time of pinning and can give `root_key_changed`.
+At pinning time the verifier MUST verify the statement again against its current keyring and current time, refuse a statement for another account with `wrong_account`, and only then apply section 8.2.
 
 ### 11.5 Verifying a provider entry
 
@@ -601,7 +602,7 @@ This document uses the codes of storage section 18 and identity section 16, and 
 | `bad_signature` | a signature does not verify |
 | `not_yet_valid` | an issued at or answered at more than the skew in the future; a device certificate issued, or a revocation signed, more than the skew after the hub's receipt time in the answer |
 | `expired` | an answer at or past the freshness bound |
-| `wrong_account` | a certificate or revocation names another account than the answer |
+| `wrong_account` | a certificate or revocation names another account than the answer; a root key statement for another account than the one the verifier asked about |
 | `wrong_provider` | a provider entry for another provider than the one looked up |
 | `revocation_mismatch` | a device revocation in an answer names another device key than the answer's certificate |
 | `root_key_changed` | a root key statement, or a pin, names another root key than the one pinned for the account |
@@ -621,7 +622,7 @@ The file is JSON with these members:
 - `pins`: the root key pinned for each account, by name, for the key standing cases.
 - `hub_key_lookups`: using a hub key (section 11.2). Each has `role`, `key` (by name) and `now`, and `expected` with the merged state, since, earliest issued at (`issued_from`), latest valid until and grant cut-offs.
 - `key_standings`: each has `envelope` (hex), `now` and `expected`, with the account, device key id, signer, times, certificate and revocation content ids, and revocation kind. A case with `pad_with_zeros_to_len` is padded with zero bytes to that length first.
-- `root_key_statements`: each has `envelope`, `pinned` (the root key pinned for `account` before the case, by name, or `null`), `now` and `expected`. A case passes when verifying and then pinning give the outcome.
+- `root_key_statements`: each has `envelope`, `account` (the account the verifier asked about, by name), `pinned` (the root key pinned for that account before the case, by name, or `null`), `now` and `expected`. A case passes when pinning by section 8.2, which verifies the statement and compares its account first, gives the outcome.
 - `provider_entries`: each has `envelope`, `provider` (the name of the key whose key id is the provider id looked up), `now` and `expected`.
 - `directory_answers`: the steps of section 10.3. Each has `standings` (the names of cases of `key_standings`, each verified at its own `now`), `now`, and `expected`: for each listed key, its device key answer (account and revoked at, or `null`) and whether a publication record signed by it would find a hub media key (`ok` or the error code).
 
