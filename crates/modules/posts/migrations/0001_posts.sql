@@ -5,7 +5,7 @@
 
 -- Every hub media key that signed a publication record of this module,
 -- with its encoded verifying key. Rows are never deleted, so a key that
--- signed a stored record stays listed after the hub moves to a new key.
+-- signed a stored record stays recorded after the hub moves to a new key.
 CREATE TABLE media_keys (
     key_id bytea PRIMARY KEY CHECK (octet_length(key_id) = 32),
     verifying_key bytea NOT NULL,

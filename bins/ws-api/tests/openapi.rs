@@ -313,7 +313,6 @@ fn documents_the_posts_routes() {
             true,
             &["200", "400", "401", "413"][..],
         ),
-        ("/posts/media-keys", "get", false, &["200", "400"][..]),
     ];
     let posts: usize = paths
         .as_object()

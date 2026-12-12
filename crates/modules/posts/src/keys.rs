@@ -51,7 +51,7 @@ impl HubMediaKey {
         Ok(Self::from_seed(&seed))
     }
 
-    /// The verifying key, which viewers pin.
+    /// The verifying key.
     pub fn verifying_key(&self) -> &VerifyingKey {
         self.key.verifying_key()
     }

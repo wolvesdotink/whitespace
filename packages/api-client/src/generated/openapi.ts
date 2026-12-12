@@ -267,28 +267,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/posts/media-keys": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * The hub media keys.
-         * @description The keys that sign publication records, for the app to pin: the
-         *     current key, and every earlier key that signed a record the hub still
-         *     stores. A record of a key not in this list does not verify.
-         */
-        get: operations["list_media_keys"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/posts/{post_id}": {
         parameters: {
             query?: never;
@@ -298,12 +276,13 @@ export interface paths {
         };
         /**
          * Read a post.
-         * @description The exact post envelope, its publication record and the key standings
-         *     a viewer needs to verify both by section 11 of docs/protocol/posts.md:
-         *     the device key that signed the post and the hub media key that signed
-         *     the record. A post id the hub never published, one that was deleted,
-         *     and one whose signing key was revoked at or before its receipt time all
-         *     get the same 404.
+         * @description The exact post envelope and its publication record. The answer holds no
+         *     key standing: a viewer takes the standing of the post's device key and
+         *     of the hub media key from signature-authenticated answers, as section 11
+         *     of docs/protocol/posts.md requires, which the key directory will give.
+         *     A post id the hub never published, one that was deleted, and one whose
+         *     signing key was revoked at or before its receipt time all get the same
+         *     404.
          */
         get: operations["get_post"];
         /**
@@ -723,11 +702,6 @@ export interface components {
              */
             caught_up: boolean;
             /**
-             * @description The standing of every key that signed a post or record of this
-             *     page, each once.
-             */
-            keys: components["schemas"]["KeyView"][];
-            /**
              * @description The place of the first post of this page, or null for an empty
              *     page. The app keeps the mark of the newest post it showed, on the
              *     phone, and passes it as `since` next time. The hub stores nothing
@@ -772,60 +746,6 @@ export interface components {
              *     only this account can take the handle.
              */
             held_until: number;
-        };
-        /**
-         * @description What kind of key a key standing is about.
-         * @enum {string}
-         */
-        KeyRole: "device" | "hub_media";
-        /**
-         * @description The standing of one key, as the hub records it: the answer a viewer
-         *     needs at the signer lookups of section 11 of docs/protocol/posts.md.
-         *     The hub supplies these answers until the key directory document exists.
-         *     They are not signed: a viewer pins the hub media keys it trusts, and
-         *     takes a device key's standing from the hub.
-         */
-        KeyView: {
-            /**
-             * @description For a device key, the account it acts for, 32 lowercase hex digits.
-             *     Null for a hub media key.
-             */
-            account?: string | null;
-            /** @description The encoded verifying key, in base64url without padding. */
-            key: string;
-            /** @description The key id, 64 lowercase hex digits. */
-            key_id: string;
-            /**
-             * Format: int64
-             * @description When the hub recorded the key's revocation, in seconds since the
-             *     Unix epoch, or null if it recorded none.
-             */
-            revoked_at?: number | null;
-            /** @description What the key is. */
-            role: components["schemas"]["KeyRole"];
-        };
-        /** @description A hub media key and its standing. */
-        MediaKeyView: {
-            /** @description Whether the hub signs new records with this key. */
-            current: boolean;
-            /** @description The encoded verifying key, in base64url without padding. */
-            key: string;
-            /** @description The key id, 64 lowercase hex digits. */
-            key_id: string;
-            /**
-             * Format: int64
-             * @description When the hub recorded the key's revocation, or null if it recorded
-             *     none. A viewer refuses every record of a revoked key.
-             */
-            revoked_at?: number | null;
-        };
-        /** @description The hub media keys. */
-        MediaKeysView: {
-            /**
-             * @description The current key and every earlier key that signed a record the hub
-             *     still stores, oldest first.
-             */
-            keys: components["schemas"]["MediaKeyView"][];
         };
         /**
          * @description A reserved account id and the first device certificate for it.
@@ -924,11 +844,6 @@ export interface components {
         /** @description One page of a creator's posts. */
         PostPage: {
             /**
-             * @description The standing of every key that signed a post or record of this
-             *     page, each once.
-             */
-            keys: components["schemas"]["KeyView"][];
-            /**
              * @description The cursor of the next page, or null on the last page. Treat it as
              *     opaque.
              */
@@ -937,20 +852,6 @@ export interface components {
             posts: components["schemas"]["PostView"][];
             /** @description How the list is sorted. */
             rule: components["schemas"]["Rule"];
-        };
-        /** @description One post with the key standings a viewer needs to verify it. */
-        PostRead: {
-            /**
-             * @description The standing of the device key that signed the post and of the hub
-             *     media key that signed the record.
-             */
-            keys: components["schemas"]["KeyView"][];
-            /** @description The post envelope, in base64url without padding. */
-            post: string;
-            /** @description The post id, 66 lowercase hex digits. */
-            post_id: string;
-            /** @description The publication record, in base64url without padding. */
-            publication: string;
         };
         /**
          * @description One post as a viewer verifies it: the envelope and the record, exactly
@@ -1701,35 +1602,6 @@ export interface operations {
             };
         };
     };
-    list_media_keys: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The hub media keys, oldest first. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MediaKeysView"];
-                };
-            };
-            /** @description `malformed`: the request has a query. */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
     get_post: {
         parameters: {
             query?: never;
@@ -1742,13 +1614,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The post, its record and the key standings. */
+            /** @description The post and its record. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PostRead"];
+                    "application/json": components["schemas"]["PostView"];
                 };
             };
             /** @description `malformed`: the post id is not 66 lowercase hex digits with a known hash algorithm, or the request has a query. */

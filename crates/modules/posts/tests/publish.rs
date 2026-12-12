@@ -64,24 +64,28 @@ async fn a_post_is_published_once_and_verifies_from_the_read_route(pool: PgPool)
         unb64(body["publication"].as_str().unwrap_or_default()),
         record
     );
-    assert_eq!(body["keys"].as_array().map(Vec::len), Some(2), "{body:#}");
+    // The answer carries no key standing.
+    assert!(body.get("keys").is_none(), "{body:#}");
 
-    // A viewer that pinned the hub media key verifies the post with only
-    // what the read route returned.
-    let pinned = HubMediaKey::from_seed(&MEDIA_SEED);
-    let published = Site::verify_read(&read, pinned.verifying_key(), START);
+    // The post and the record from the read route verify, with directory
+    // answers taken from the hub's own records and the configured hub media
+    // key, in place of the signed key directory that does not exist yet.
+    let configured = HubMediaKey::from_seed(&MEDIA_SEED);
+    let published = site
+        .verify_read(&read, configured.verifying_key(), START)
+        .await;
     assert_eq!(published.post().as_bytes(), envelope.as_slice());
     let publication = published.publication().contents();
     assert_eq!(publication.account(), quill.account);
     assert_eq!(publication.received_at(), UnixTime::from_secs(START));
     assert_eq!(publication.published_at(), UnixTime::from_secs(START));
 
-    // A viewer that pinned another key refuses the record.
+    // Directory answers that list another hub media key refuse the record.
     let other = HubMediaKey::from_seed(&[0x01; 32]);
-    let result = std::panic::catch_unwind(|| {
-        Site::verify_read(&read, other.verifying_key(), START);
-    });
-    assert!(result.is_err(), "a record of an unpinned key verified");
+    let result = site
+        .try_verify_read(&read, other.verifying_key(), START)
+        .await;
+    assert!(result.is_err(), "a record of an unlisted key verified");
 
     assert_eq!(site.events("posts.post_published").await, 1);
 }
@@ -535,8 +539,6 @@ async fn a_hub_without_a_media_key_refuses_to_sign(pool: PgPool) {
         .await;
     assert_eq!(reply.status, StatusCode::INTERNAL_SERVER_ERROR);
     assert_eq!(site.rows().await, 0);
-    let reply = site.call("GET", "/posts/media-keys", None).await;
-    assert_eq!(reply.status, StatusCode::INTERNAL_SERVER_ERROR);
 }
 
 #[sqlx::test(migrations = false)]

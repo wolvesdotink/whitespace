@@ -1,5 +1,5 @@
-//! Reading, deleting, the hub media keys, the outbox, the API description,
-//! and the rule that no answer holds a count.
+//! Reading, deleting, rotating the hub media key, the outbox, the API
+//! description, and the rule that no answer holds a count.
 
 mod common;
 
@@ -80,19 +80,16 @@ async fn a_post_whose_key_was_revoked_at_its_receipt_time_is_not_served(pool: Pg
             .is_empty()
     );
 
-    // R one second after the first receipt time serves the first post, and
-    // shows the revocation in its key standing.
+    // R one second after the first receipt time serves the first post. The
+    // answer holds no key standing, and the post verifies with the hub's
+    // own record of R.
     site.revoke_at(quill.key_id(), START + 1).await;
     let read = site.read(&post_id(&at_r)).await;
     let body = read.assert_status(StatusCode::OK);
-    let device = body["keys"]
-        .as_array()
-        .and_then(|keys| keys.iter().find(|key| key["role"] == "device"))
-        .unwrap_or_else(|| panic!("no device key: {body:#}"));
-    assert_eq!(device["revoked_at"], START + 1);
-    assert_eq!(device["account"], id(quill.account));
-    let pinned = HubMediaKey::from_seed(&MEDIA_SEED);
-    Site::verify_read(&read, pinned.verifying_key(), START + 1);
+    assert!(body.get("keys").is_none(), "{body:#}");
+    let configured = HubMediaKey::from_seed(&MEDIA_SEED);
+    site.verify_read(&read, configured.verifying_key(), START + 1)
+        .await;
     site.read(&post_id(&later))
         .await
         .assert_refused(StatusCode::NOT_FOUND, "post_not_found");
@@ -197,20 +194,10 @@ fn id_of(creator: &Creator) -> String {
 }
 
 #[sqlx::test(migrations = false)]
-async fn the_media_keys_include_every_key_that_signed_a_stored_record(pool: PgPool) {
+async fn a_rotated_media_key_signs_new_records_and_old_ones_still_verify(pool: PgPool) {
     let site = Site::start(pool.clone()).await;
     let quill = site.creator(account(1), 1).await;
     let first = HubMediaKey::from_seed(&MEDIA_SEED);
-
-    // Before any record, the current key is listed.
-    let reply = site.call("GET", "/posts/media-keys", None).await;
-    let keys = reply.assert_status(StatusCode::OK)["keys"].clone();
-    assert_eq!(keys.as_array().map(Vec::len), Some(1));
-    assert_eq!(keys[0]["key_id"], hex(first.key_id().as_bytes()));
-    assert_eq!(keys[0]["key"], b64(first.verifying_key().as_bytes()));
-    assert_eq!(keys[0]["current"], true);
-    assert!(keys[0]["revoked_at"].is_null());
-
     let old = quill.post("Signed by the first key.");
     site.publish(&quill, &old)
         .await
@@ -218,42 +205,35 @@ async fn the_media_keys_include_every_key_that_signed_a_stored_record(pool: PgPo
 
     // The operator rotates the key.
     let second = HubMediaKey::from_seed(&[0x77; 32]);
-    let second_id = hex(second.key_id().as_bytes());
-    let rotated = Site::build(pool, |posts| posts, Some(second)).await;
-    let reply = rotated.call("GET", "/posts/media-keys", None).await;
-    let keys = reply.assert_status(StatusCode::OK)["keys"].clone();
-    let listed: Vec<(Value, Value)> = keys
-        .as_array()
-        .unwrap_or_else(|| panic!("{keys:#}"))
-        .iter()
-        .map(|key| (key["key_id"].clone(), key["current"].clone()))
-        .collect();
-    assert_eq!(
-        listed,
-        [
-            (
-                Value::from(hex(first.key_id().as_bytes())),
-                Value::Bool(false)
-            ),
-            (Value::from(second_id.clone()), Value::Bool(true)),
-        ]
-    );
+    let rotated = Site::build(pool, |posts| posts, Some(second.clone())).await;
 
     // The old post still reads and verifies with the first key, and a new
     // one gets a record of the second.
     let read = rotated.read(&post_id(&old)).await;
-    Site::verify_read(&read, first.verifying_key(), START);
+    rotated
+        .verify_read(&read, first.verifying_key(), START)
+        .await;
     let new = quill.post("Signed by the second key.");
     rotated
         .publish(&quill, &new)
         .await
         .assert_status(StatusCode::CREATED);
     let read = rotated.read(&post_id(&new)).await;
-    let second = HubMediaKey::from_seed(&[0x77; 32]);
-    Site::verify_read(&read, second.verifying_key(), START);
-
     rotated
-        .call("GET", "/posts/media-keys?x=1", None)
+        .verify_read(&read, second.verifying_key(), START)
+        .await;
+
+    // The module keeps both keys in its own table, and serves neither.
+    let stored: Vec<Vec<u8>> =
+        sqlx::query_scalar("SELECT key_id FROM posts.media_keys ORDER BY first_used_at, key_id")
+            .fetch_all(&rotated.pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(stored.len(), 2);
+    assert!(stored.contains(&first.key_id().as_bytes().to_vec()));
+    assert!(stored.contains(&second.key_id().as_bytes().to_vec()));
+    rotated
+        .call("GET", "/posts/media-keys", None)
         .await
         .assert_refused(StatusCode::BAD_REQUEST, "malformed");
 }
@@ -296,7 +276,6 @@ async fn no_answer_holds_a_count(pool: PgPool) {
         site.read(&id).await,
         site.account_page(quill.account, "").await,
         site.feed(reader, "").await,
-        site.call("GET", "/posts/media-keys", None).await,
     ];
     for reply in replies {
         assert!(reply.status.is_success(), "{:#}", reply.body);
@@ -309,13 +288,7 @@ async fn no_answer_holds_a_count(pool: PgPool) {
     // The API description has no such member either.
     let description = serde_json::to_value(&site.openapi).unwrap_or_default();
     let schemas = &description["components"]["schemas"];
-    for name in [
-        "PublishedView",
-        "PostRead",
-        "PostPage",
-        "FeedPage",
-        "MediaKeysView",
-    ] {
+    for name in ["PublishedView", "PostView", "PostPage", "FeedPage"] {
         let mut names = Vec::new();
         member_names(&schemas[name]["properties"], &mut names);
         assert!(!names.is_empty(), "{name} has no properties");
@@ -332,7 +305,6 @@ async fn every_route_is_described_with_its_codes(pool: PgPool) {
         ("/posts/{post_id}", &["put", "get", "delete"][..]),
         ("/posts/by-account/{account}", &["get"]),
         ("/posts/feed", &["get"]),
-        ("/posts/media-keys", &["get"]),
     ] {
         for method in methods {
             let operation = &paths[path][method];
@@ -345,6 +317,24 @@ async fn every_route_is_described_with_its_codes(pool: PgPool) {
                 "{method} {path}"
             );
         }
+    }
+    // The module serves no key standing.
+    assert!(paths["/posts/media-keys"].is_null(), "{paths:#}");
+    let schemas = &description["components"]["schemas"];
+    for name in [
+        "KeyView",
+        "KeyRole",
+        "MediaKeyView",
+        "MediaKeysView",
+        "PostRead",
+    ] {
+        assert!(schemas[name].is_null(), "{name} is described");
+    }
+    for name in ["PostView", "PostPage", "FeedPage"] {
+        assert!(
+            schemas[name]["properties"]["keys"].is_null(),
+            "{name} has keys"
+        );
     }
     // Every code appears in the description of some answer.
     let text = description.to_string();

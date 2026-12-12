@@ -11,20 +11,17 @@ Every answer carries `Cache-Control: no-store`, so a deleted post stops being se
 | Route | Signed | Does | Answers |
 |---|---|---|---|
 | `PUT /posts/{post_id}` | yes | Publishes a post of the caller | 201 published, 200 published before, 400, 401, 403, 409, 413, 422 |
-| `GET /posts/{post_id}` | no | The post, its record and the key standings to verify them | 200, 400, 404 |
+| `GET /posts/{post_id}` | no | The post and its record | 200, 400, 404 |
 | `DELETE /posts/{post_id}` | yes | Deletes a post of the caller | 204, 400, 401, 404, 413 |
 | `GET /posts/by-account/{account}` | no | A creator's posts, newest first, in pages | 200, 400 |
 | `GET /posts/feed` | yes | The caller's following feed, newest first, in pages | 200, 400, 401, 413 |
-| `GET /posts/media-keys` | no | The hub media keys | 200, 400 |
 
-Bodies. Envelopes and keys are base64url without padding, post ids 66 lowercase hex digits, account ids 32 and key ids 64:
+Bodies. Envelopes are base64url without padding, post ids 66 lowercase hex digits, account ids 32 and key ids 64:
 
 - `PUT /posts/{post_id}` takes `{"post": "<envelope>"}` and answers `{"post_id": "…", "publication": "<record>"}`. A 201 also has `Location: /posts/{post_id}`.
-- `GET /posts/{post_id}`: `{"post_id", "post", "publication", "keys": [KeyView]}`.
-- `KeyView`: `{"key_id", "role": "device"|"hub_media", "account": "…"|null, "key", "revoked_at": seconds|null}`. `keys` holds the device key that signed the post and the hub media key that signed the record.
-- A creator's posts: `{"posts": [{"post_id", "post", "publication"}], "keys": [KeyView], "next_cursor": "…"|null, "rule": "newest_first"}`.
+- `GET /posts/{post_id}`: `{"post_id", "post", "publication"}`.
+- A creator's posts: `{"posts": [{"post_id", "post", "publication"}], "next_cursor": "…"|null, "rule": "newest_first"}`.
 - The feed: the same, plus `"mark": "…"|null` and `"caught_up": true|false`.
-- `GET /posts/media-keys`: `{"keys": [{"key_id", "key", "current": true|false, "revoked_at": null}]}`.
 
 Pages take `cursor` and `limit` (1 to 50, 20 by default). The feed also takes `since`.
 
@@ -74,9 +71,15 @@ Both lists use one rule, `newest_first`: newest first by publication time, then 
 
 The feed holds the posts of the accounts the caller follows, and nothing else. The caller's own posts are not in it. To know where the new posts end, the app keeps the `mark` of the first post it showed and passes it back as `since`. The page that reaches the mark has `caught_up: true`, and its `next_cursor` leads on to the posts at and below the mark. The hub stores nothing about what anyone has seen.
 
+## Key standing
+
+The module serves no key standing: not the account and revocation time of the device key that signed a post, and not the hub media keys. Sections 11 and 15 of the protocol require a viewer to use signature-authenticated key standing, also when the hub supplies it, and an unsigned answer would make that depend on TLS. So a viewer cannot complete section 11 from this module's answers alone until the signed key directory exists. That directory, and the hub key that signs its answers, get their own protocol document and module change later.
+
+The hub itself still decides by key standing what it serves: a post whose signing key was revoked at or before its receipt time reads as `post_not_found` and is left out of every list.
+
 ## Hub media key
 
-`ws-api` reads the seed of the hub media key from `WS_HUB_MEDIA_KEY_SEED`, 64 lowercase hex digits, and refuses to start without it. The seed is a secret: keep it in a secret store, never in a file in the repository. To rotate the key, start the hub with a new seed. `GET /posts/media-keys` lists the current key and every earlier key that signed a stored record, so old records keep verifying. The answers there are not signed: the app pins the hub media keys it trusts.
+`ws-api` reads the seed of the hub media key from `WS_HUB_MEDIA_KEY_SEED`, 64 lowercase hex digits, and refuses to start without it. The seed is a secret: keep it in a secret store, never in a file in the repository. To rotate the key, start the hub with a new seed. The module keeps the current key and every earlier key that signed a stored record in its table `media_keys`, for later signing and serving decisions. No route reads it yet.
 
 ## Decisions
 
@@ -86,14 +89,14 @@ These are the choices of the first version. The project owner may change any of 
 |---|---|---|
 | Reading other modules' records | Interfaces in ws-core (`KeyDirectory`, `FollowGraph`) that identity and social implement, wired in by `ws-api` | Events: a revocation must be seen inside the publishing transaction, under a lock |
 | Media | Refused with `media_not_supported` (422), the module's own code | Designing a media interface now: the storage side does not exist yet |
-| Read shape | The envelope, the record and the key standings in one answer | Separate routes for standings: a viewer would need two requests per post |
-| Key standings | Served by the hub, unsigned, until the key directory document exists | Signing them now: there is no hub root key yet |
+| Read shape | The envelope and the record, nothing else | |
+| Key standings | Not served until signed directory answers exist | Serving them unsigned: a viewer that trusted them would depend on TLS, which sections 11 and 15 rule out |
 | Deleted or unknown post | The same 404 `post_not_found` | Telling them apart: it would show that a deleted post existed |
 | Deleting another account's post | 404, like an unknown post | 403: it would confirm the post exists |
 | Second deletion | 204, no event | 404: a retry of a deletion must not fail |
 | What a deletion keeps | The post id, the account and the times. The envelope and the record are cleared | Removing the row: the id must stay refused for ever |
 | Status of a retry | 200 with the first record | 201 again: the client could not tell it changed nothing |
-| Unsigned reads | One post, a creator's posts and the media keys | Signed reads: posts are public in version 1 |
+| Unsigned reads | One post and a creator's posts | Signed reads: posts are public in version 1 |
 | Own posts in the feed | Left out | Mixing them in: the feed is about others |
 | Collapsing runs of one account | Left to the app | Doing it on the hub: it would be a second rule |
 | Page size | 20 by default, 50 at most | |
@@ -111,8 +114,8 @@ A retry, a second deletion, and a refused or failed request publish nothing.
 
 ## Tests
 
-- `tests/publish.rs`: every refusal code of a publication, the order of checks when two things are wrong, retries, and a post that verifies with `PublishedPost::verify_bytes` from what the read route returns.
-- `tests/routes.rs`: reading, deleting, the media keys and their rotation, the outbox, the API description, and that no answer holds a count.
+- `tests/publish.rs`: every refusal code of a publication, the order of checks when two things are wrong, retries, and a post that verifies with `PublishedPost::verify_bytes`. The post and the record come from the read route, and the directory answers from the hub's own records and the configured hub media key, as a stand-in for the signed key directory.
+- `tests/routes.rs`: reading, deleting, rotating the hub media key, the outbox, the API description, and that no answer holds a count or key standing.
 - `tests/lists.rs`: the order, cursors under inserts and deletes, ties in one second, the feed under follows and unfollows, and `since`.
 - `src/tests/concurrency.rs`: two copies of one publication, publication against deletion both ways, and publication against revocation both ways, with R at exactly the receipt time.
 - `bins/ws-api/tests/posts.rs`: the routes with real signatures, the real key directory and follow graph.
@@ -123,5 +126,5 @@ The tests here use stand-ins for the verifier, the key directory and the follow 
 
 - Image and video posts, which need the hub side of the storage protocol.
 - Revoking a hub media key, and signing new records for the posts of a revoked one (section 12.5).
-- A signed key directory document, which will replace the unsigned key standings.
+- Signed key directory answers, and the hub key that signs them. Until they exist, a viewer cannot complete section 11 from this module's answers alone.
 - Rate limiting, which belongs in a shared layer of `ws-api`.

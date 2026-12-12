@@ -706,45 +706,13 @@
         ]
       }
     },
-    "/posts/media-keys": {
-      "get": {
-        "tags": [
-          "posts"
-        ],
-        "summary": "The hub media keys.",
-        "description": "The keys that sign publication records, for the app to pin: the\ncurrent key, and every earlier key that signed a record the hub still\nstores. A record of a key not in this list does not verify.",
-        "operationId": "list_media_keys",
-        "responses": {
-          "200": {
-            "description": "The hub media keys, oldest first.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/MediaKeysView"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "`malformed`: the request has a query.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/posts/{post_id}": {
       "get": {
         "tags": [
           "posts"
         ],
         "summary": "Read a post.",
-        "description": "The exact post envelope, its publication record and the key standings\na viewer needs to verify both by section 11 of docs/protocol/posts.md:\nthe device key that signed the post and the hub media key that signed\nthe record. A post id the hub never published, one that was deleted,\nand one whose signing key was revoked at or before its receipt time all\nget the same 404.",
+        "description": "The exact post envelope and its publication record. The answer holds no\nkey standing: a viewer takes the standing of the post's device key and\nof the hub media key from signature-authenticated answers, as section 11\nof docs/protocol/posts.md requires, which the key directory will give.\nA post id the hub never published, one that was deleted, and one whose\nsigning key was revoked at or before its receipt time all get the same\n404.",
         "operationId": "get_post",
         "parameters": [
           {
@@ -759,11 +727,11 @@
         ],
         "responses": {
           "200": {
-            "description": "The post, its record and the key standings.",
+            "description": "The post and its record.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PostRead"
+                  "$ref": "#/components/schemas/PostView"
                 }
               }
             }
@@ -2055,7 +2023,6 @@
         "description": "One page of the following feed.",
         "required": [
           "posts",
-          "keys",
           "caught_up",
           "rule"
         ],
@@ -2063,13 +2030,6 @@
           "caught_up": {
             "type": "boolean",
             "description": "True when no newer post than `since` is left below this page, or,\nwithout `since`, when the feed ends here. With `since`, the\n`next_cursor` of the page that catches up leads on to the posts at\nand below the mark, which the app showed before."
-          },
-          "keys": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/KeyView"
-            },
-            "description": "The standing of every key that signed a post or record of this\npage, each once."
           },
           "mark": {
             "type": [
@@ -2148,101 +2108,6 @@
             "format": "int64",
             "description": "When the hold ends, in seconds since the Unix epoch. Until then\nonly this account can take the handle.",
             "minimum": 0
-          }
-        }
-      },
-      "KeyRole": {
-        "type": "string",
-        "description": "What kind of key a key standing is about.",
-        "enum": [
-          "device",
-          "hub_media"
-        ]
-      },
-      "KeyView": {
-        "type": "object",
-        "description": "The standing of one key, as the hub records it: the answer a viewer\nneeds at the signer lookups of section 11 of docs/protocol/posts.md.\nThe hub supplies these answers until the key directory document exists.\nThey are not signed: a viewer pins the hub media keys it trusts, and\ntakes a device key's standing from the hub.",
-        "required": [
-          "key_id",
-          "role",
-          "key"
-        ],
-        "properties": {
-          "account": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "For a device key, the account it acts for, 32 lowercase hex digits.\nNull for a hub media key."
-          },
-          "key": {
-            "type": "string",
-            "description": "The encoded verifying key, in base64url without padding."
-          },
-          "key_id": {
-            "type": "string",
-            "description": "The key id, 64 lowercase hex digits."
-          },
-          "revoked_at": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64",
-            "description": "When the hub recorded the key's revocation, in seconds since the\nUnix epoch, or null if it recorded none.",
-            "minimum": 0
-          },
-          "role": {
-            "$ref": "#/components/schemas/KeyRole",
-            "description": "What the key is."
-          }
-        }
-      },
-      "MediaKeyView": {
-        "type": "object",
-        "description": "A hub media key and its standing.",
-        "required": [
-          "key_id",
-          "key",
-          "current"
-        ],
-        "properties": {
-          "current": {
-            "type": "boolean",
-            "description": "Whether the hub signs new records with this key."
-          },
-          "key": {
-            "type": "string",
-            "description": "The encoded verifying key, in base64url without padding."
-          },
-          "key_id": {
-            "type": "string",
-            "description": "The key id, 64 lowercase hex digits."
-          },
-          "revoked_at": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64",
-            "description": "When the hub recorded the key's revocation, or null if it recorded\nnone. A viewer refuses every record of a revoked key.",
-            "minimum": 0
-          }
-        }
-      },
-      "MediaKeysView": {
-        "type": "object",
-        "description": "The hub media keys.",
-        "required": [
-          "keys"
-        ],
-        "properties": {
-          "keys": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/MediaKeyView"
-            },
-            "description": "The current key and every earlier key that signed a record the hub\nstill stores, oldest first."
           }
         }
       },
@@ -2383,17 +2248,9 @@
         "description": "One page of a creator's posts.",
         "required": [
           "posts",
-          "keys",
           "rule"
         ],
         "properties": {
-          "keys": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/KeyView"
-            },
-            "description": "The standing of every key that signed a post or record of this\npage, each once."
-          },
           "next_cursor": {
             "type": [
               "string",
@@ -2411,37 +2268,6 @@
           "rule": {
             "$ref": "#/components/schemas/Rule",
             "description": "How the list is sorted."
-          }
-        }
-      },
-      "PostRead": {
-        "type": "object",
-        "description": "One post with the key standings a viewer needs to verify it.",
-        "required": [
-          "post_id",
-          "post",
-          "publication",
-          "keys"
-        ],
-        "properties": {
-          "keys": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/KeyView"
-            },
-            "description": "The standing of the device key that signed the post and of the hub\nmedia key that signed the record."
-          },
-          "post": {
-            "type": "string",
-            "description": "The post envelope, in base64url without padding."
-          },
-          "post_id": {
-            "type": "string",
-            "description": "The post id, 66 lowercase hex digits."
-          },
-          "publication": {
-            "type": "string",
-            "description": "The publication record, in base64url without padding."
           }
         }
       },

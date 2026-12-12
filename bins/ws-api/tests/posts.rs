@@ -13,8 +13,10 @@ use common::{Reply, get};
 use serde_json::json;
 use sqlx::PgPool;
 use ws_crypto::VerifyingKey;
-use ws_protocol::post::{Block, DirectoryAnswers, KeyStatus, Post, PublishedPost, TextBlock};
-use ws_protocol::{AccountId, ContentId, UnixTime};
+use ws_protocol::post::{
+    Block, DirectoryAnswers, KeyStatus, Post, PublishedPost, SignedPost, TextBlock,
+};
+use ws_protocol::{AccountId, ContentId};
 
 /// A text post of `device`'s account, signed by `device`, as envelope bytes.
 fn post(device: &Device, text: &str) -> Vec<u8> {
@@ -51,44 +53,60 @@ fn assert_refused(reply: &Reply, status: StatusCode, code: &str) {
     assert_eq!(problem["code"], code, "{problem}");
 }
 
-/// Verifies what `GET /posts/{post_id}` returned with nothing else but
-/// the pinned hub media key, as a viewer does.
-fn verify_read(reply: &Reply, pinned: &VerifyingKey) -> PublishedPost {
+/// Verifies what `GET /posts/{post_id}` returned by
+/// `PublishedPost::verify_bytes`. The post and the record come from the
+/// read route. The module serves no key standing, so the directory answers
+/// come from the hub's own records: the device key's standing through the
+/// identity module's `KeyDirectory`, and the hub media key the app was
+/// configured with. This stands in for the signed key directory that does
+/// not exist yet.
+async fn verify_read(setup: &Setup, reply: &Reply) -> PublishedPost {
     assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.body);
     let body = reply.json();
-    let keys: Vec<(VerifyingKey, serde_json::Value)> = body["keys"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|view| {
-            let key = VerifyingKey::from_bytes(&unb64(&view["key"]))
-                .unwrap_or_else(|err| panic!("{err}"));
-            (key, view.clone())
+    assert!(body.get("keys").is_none(), "{body}");
+    let post = unb64(&body["post"]);
+    let record = unb64(&body["publication"]);
+    let signer = SignedPost::from_bytes(&post)
+        .unwrap_or_else(|err| panic!("{err}"))
+        .signer_key_id();
+    let directory = setup
+        .state
+        .key_directory()
+        .unwrap_or_else(|| panic!("no key directory"));
+    let mut conn = setup
+        .state
+        .pool()
+        .acquire()
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let standings = directory
+        .device_keys(&mut conn, &[signer])
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let device_keys: Vec<(VerifyingKey, AccountId, KeyStatus)> = standings
+        .iter()
+        .map(|(_, record)| {
+            (
+                VerifyingKey::from_bytes(&record.key).unwrap_or_else(|err| panic!("{err}")),
+                record.account,
+                record
+                    .revoked_at
+                    .map_or(KeyStatus::Active, KeyStatus::RevokedAt),
+            )
         })
         .collect();
-    let mut directory = DirectoryAnswers::new();
-    for (key, view) in &keys {
-        let status = view["revoked_at"].as_u64().map_or(KeyStatus::Active, |at| {
-            KeyStatus::RevokedAt(UnixTime::from_secs(at))
-        });
-        if view["role"] == "device" {
-            let text = view["account"].as_str().unwrap_or_default();
-            let bytes: Vec<u8> = (0..16)
-                .map(|i| u8::from_str_radix(&text[2 * i..2 * i + 2], 16).unwrap_or_default())
-                .collect();
-            let account = AccountId::from_bytes(bytes.try_into().unwrap_or([0; 16]));
-            directory = directory.with_device_key(key, account, status);
-        } else if key == pinned {
-            directory = directory.with_hub_media_key(key, status);
-        }
+    let mut answers = DirectoryAnswers::new()
+        .with_hub_media_key(setup.media_key.verifying_key(), KeyStatus::Active);
+    for (key, account, status) in &device_keys {
+        answers = answers.with_device_key(key, *account, *status);
     }
     let requested = ContentId::from_text(body["post_id"].as_str().unwrap_or_default())
         .unwrap_or_else(|err| panic!("{err}"));
     PublishedPost::verify_bytes(
-        &unb64(&body["publication"]),
-        &unb64(&body["post"]),
+        &record,
+        &post,
         None,
-        &directory,
+        &answers,
         Some(&requested),
         None,
         now(),
@@ -114,18 +132,10 @@ async fn a_signed_post_is_published_read_verified_and_deleted(pool: PgPool) {
 
     let read = setup.send(get(&format!("/posts/{id}"))).await;
     assert_eq!(read.header("cache-control"), "no-store");
-    let published = verify_read(&read, setup.media_key.verifying_key());
+    let published = verify_read(&setup, &read).await;
     assert_eq!(published.post().as_bytes(), envelope.as_slice());
     assert_eq!(published.publication().contents().account(), quill.account);
     assert_eq!(published.publication().as_bytes(), record.as_slice());
-
-    // The media keys route lists the key that signed the record.
-    let keys = setup.send(get("/posts/media-keys")).await.json();
-    assert_eq!(
-        keys["keys"][0]["key"],
-        b64(setup.media_key.verifying_key().as_bytes())
-    );
-    assert_eq!(keys["keys"][0]["current"], true);
 
     let reply = setup.call(&quill, "DELETE", &format!("/posts/{id}")).await;
     assert_eq!(reply.status, StatusCode::NO_CONTENT, "{:?}", reply.body);
@@ -150,11 +160,12 @@ async fn a_revoked_device_key_publishes_nothing_more(pool: PgPool) {
     let reply = publish(&setup, &phone, &early).await;
     assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
     let published = verify_read(
+        &setup,
         &setup
             .send(get(&format!("/posts/{}", ContentId::of(&early).to_text())))
             .await,
-        setup.media_key.verifying_key(),
-    );
+    )
+    .await;
     let received_at = published.publication().contents().received_at().as_secs();
 
     let r = setup.revoke(&phone).await;
@@ -177,7 +188,7 @@ async fn a_revoked_device_key_publishes_nothing_more(pool: PgPool) {
         .send(get(&format!("/posts/{}", ContentId::of(&early).to_text())))
         .await;
     if r > received_at {
-        let published = verify_read(&read, setup.media_key.verifying_key());
+        let published = verify_read(&setup, &read).await;
         assert_eq!(published.post().as_bytes(), early.as_slice());
     } else {
         assert_refused(&read, StatusCode::NOT_FOUND, "post_not_found");

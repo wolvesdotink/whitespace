@@ -1,9 +1,15 @@
 //! The HTTP routes of the posts module, mounted under `/posts`.
 //!
 //! Publishing, deleting and the following feed are signed, and act or read
-//! for the account that signed. Reading one post, a creator's posts and
-//! the hub media keys is not signed: posts are public in version 1 of the
-//! protocol, and an unsigned read carries no account or device.
+//! for the account that signed. Reading one post and a creator's posts is
+//! not signed: posts are public in version 1 of the protocol, and an
+//! unsigned read carries no account or device.
+//!
+//! No answer carries key standing: neither the device key that signed a
+//! post nor the hub media key that signed its record. A viewer must take
+//! both from signature-authenticated answers (sections 11 and 15 of
+//! docs/protocol/posts.md), which the key directory will give. Until it
+//! exists, a viewer cannot complete section 11 from these answers alone.
 
 use axum::extract::rejection::PathRejection;
 use axum::extract::{DefaultBodyLimit, Path, RawQuery, State};
@@ -55,7 +61,6 @@ pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
         .routes(routes!(put_post, get_post, delete_post))
         .routes(routes!(list_account_posts))
         .routes(routes!(get_feed))
-        .routes(routes!(list_media_keys))
         .layer(DefaultBodyLimit::max(BODY_LIMIT_BYTES))
         .layer(map_response(no_store))
         .layer(Extension(Shared { env }))
@@ -103,59 +108,11 @@ pub struct PostView {
     pub publication: String,
 }
 
-/// What kind of key a key standing is about.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum KeyRole {
-    /// A device key of an account, which signs posts.
-    Device,
-    /// A hub media key, which signs publication records.
-    HubMedia,
-}
-
-/// The standing of one key, as the hub records it: the answer a viewer
-/// needs at the signer lookups of section 11 of docs/protocol/posts.md.
-/// The hub supplies these answers until the key directory document exists.
-/// They are not signed: a viewer pins the hub media keys it trusts, and
-/// takes a device key's standing from the hub.
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct KeyView {
-    /// The key id, 64 lowercase hex digits.
-    pub key_id: String,
-    /// What the key is.
-    pub role: KeyRole,
-    /// For a device key, the account it acts for, 32 lowercase hex digits.
-    /// Null for a hub media key.
-    pub account: Option<String>,
-    /// The encoded verifying key, in base64url without padding.
-    pub key: String,
-    /// When the hub recorded the key's revocation, in seconds since the
-    /// Unix epoch, or null if it recorded none.
-    pub revoked_at: Option<u64>,
-}
-
-/// One post with the key standings a viewer needs to verify it.
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct PostRead {
-    /// The post id, 66 lowercase hex digits.
-    pub post_id: String,
-    /// The post envelope, in base64url without padding.
-    pub post: String,
-    /// The publication record, in base64url without padding.
-    pub publication: String,
-    /// The standing of the device key that signed the post and of the hub
-    /// media key that signed the record.
-    pub keys: Vec<KeyView>,
-}
-
 /// One page of a creator's posts.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct PostPage {
     /// The posts of this page, in the order of `rule`.
     pub posts: Vec<PostView>,
-    /// The standing of every key that signed a post or record of this
-    /// page, each once.
-    pub keys: Vec<KeyView>,
     /// The cursor of the next page, or null on the last page. Treat it as
     /// opaque.
     pub next_cursor: Option<String>,
@@ -168,9 +125,6 @@ pub struct PostPage {
 pub struct FeedPage {
     /// The posts of this page, in the order of `rule`.
     pub posts: Vec<PostView>,
-    /// The standing of every key that signed a post or record of this
-    /// page, each once.
-    pub keys: Vec<KeyView>,
     /// The cursor of the next page, older posts, or null at the end of the
     /// feed. Treat it as opaque.
     pub next_cursor: Option<String>,
@@ -186,28 +140,6 @@ pub struct FeedPage {
     pub caught_up: bool,
     /// How the feed is sorted.
     pub rule: Rule,
-}
-
-/// A hub media key and its standing.
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct MediaKeyView {
-    /// The key id, 64 lowercase hex digits.
-    pub key_id: String,
-    /// The encoded verifying key, in base64url without padding.
-    pub key: String,
-    /// Whether the hub signs new records with this key.
-    pub current: bool,
-    /// When the hub recorded the key's revocation, or null if it recorded
-    /// none. A viewer refuses every record of a revoked key.
-    pub revoked_at: Option<u64>,
-}
-
-/// The hub media keys.
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct MediaKeysView {
-    /// The current key and every earlier key that signed a record the hub
-    /// still stores, oldest first.
-    pub keys: Vec<MediaKeyView>,
 }
 
 // Parsing.
@@ -384,24 +316,6 @@ fn post_views(served: &Served) -> Vec<PostView> {
         .collect()
 }
 
-fn key_views(served: &Served) -> Vec<KeyView> {
-    let devices = served.devices.iter().map(|(key_id, record)| KeyView {
-        key_id: text::hex(key_id.as_bytes()),
-        role: KeyRole::Device,
-        account: Some(text::hex(record.account.as_bytes())),
-        key: text::base64(&record.key),
-        revoked_at: record.revoked_at.map(|at| at.as_secs()),
-    });
-    let media = served.media.iter().map(|key| KeyView {
-        key_id: text::hex(key.key_id.as_bytes()),
-        role: KeyRole::HubMedia,
-        account: None,
-        key: text::base64(&key.verifying_key),
-        revoked_at: None,
-    });
-    devices.chain(media).collect()
-}
-
 fn directory(state: &AppState) -> Result<&dyn KeyDirectory, Failure> {
     state
         .key_directory()
@@ -568,19 +482,20 @@ async fn put_post(
 
 /// Read a post.
 ///
-/// The exact post envelope, its publication record and the key standings
-/// a viewer needs to verify both by section 11 of docs/protocol/posts.md:
-/// the device key that signed the post and the hub media key that signed
-/// the record. A post id the hub never published, one that was deleted,
-/// and one whose signing key was revoked at or before its receipt time all
-/// get the same 404.
+/// The exact post envelope and its publication record. The answer holds no
+/// key standing: a viewer takes the standing of the post's device key and
+/// of the hub media key from signature-authenticated answers, as section 11
+/// of docs/protocol/posts.md requires, which the key directory will give.
+/// A post id the hub never published, one that was deleted, and one whose
+/// signing key was revoked at or before its receipt time all get the same
+/// 404.
 #[utoipa::path(
     get,
     path = "/{post_id}",
     tag = "posts",
     params(("post_id" = String, Path, description = "The post id, 66 lowercase hex digits.")),
     responses(
-        (status = 200, description = "The post, its record and the key standings.", body = PostRead),
+        (status = 200, description = "The post and its record.", body = PostView),
         (
             status = 400,
             description = "`malformed`: the post id is not 66 lowercase hex digits with a known \
@@ -600,7 +515,7 @@ async fn get_post(
     State(state): State<AppState>,
     post_id: PathParam,
     query: RawQuery,
-) -> Result<Json<PostRead>, Failure> {
+) -> Result<Json<PostView>, Failure> {
     let post_id = path_post_id(post_id)?;
     pick(unsigned_query(&query)?.pairs(), [])?;
     let served = store::read(state.pool(), directory(&state)?, &post_id)
@@ -608,17 +523,11 @@ async fn get_post(
         .ok_or_else(|| {
             Failure::refuse(Code::PostNotFound, "The hub serves no post with this id.")
         })?;
-    let keys = key_views(&served);
-    let mut posts = post_views(&served).into_iter();
-    let view = posts
+    let view = post_views(&served)
+        .into_iter()
         .next()
         .ok_or(Failure::Internal("a read served no post"))?;
-    Ok(Json(PostRead {
-        post_id: view.post_id,
-        post: view.post,
-        publication: view.publication,
-        keys,
-    }))
+    Ok(Json(view))
 }
 
 /// Refuses a body on a signed route that takes none.
@@ -742,7 +651,6 @@ async fn list_account_posts(
         store::account_page(state.pool(), directory(&state)?, &account, before, limit).await?;
     Ok(Json(PostPage {
         posts: post_views(&page.served),
-        keys: key_views(&page.served),
         next_cursor: page.next.map(|next| encode_cursor(Kind::Account, next)),
         rule: Rule::NewestFirst,
     }))
@@ -836,58 +744,10 @@ async fn get_feed(
             .first()
             .map(|post| encode_cursor(Kind::Mark, post.position)),
         posts: post_views(&page.served),
-        keys: key_views(&page.served),
         next_cursor,
         caught_up,
         rule: Rule::NewestFirst,
     }))
-}
-
-/// The hub media keys.
-///
-/// The keys that sign publication records, for the app to pin: the
-/// current key, and every earlier key that signed a record the hub still
-/// stores. A record of a key not in this list does not verify.
-#[utoipa::path(
-    get,
-    path = "/media-keys",
-    tag = "posts",
-    responses(
-        (status = 200, description = "The hub media keys, oldest first.", body = MediaKeysView),
-        (
-            status = 400,
-            description = "`malformed`: the request has a query.",
-            body = Problem,
-            content_type = "application/problem+json",
-        ),
-    ),
-)]
-async fn list_media_keys(
-    State(state): State<AppState>,
-    query: RawQuery,
-) -> Result<Json<MediaKeysView>, Failure> {
-    pick(unsigned_query(&query)?.pairs(), [])?;
-    let current = media_key(&state)?;
-    let current_id = current.key_id();
-    let mut keys: Vec<MediaKeyView> = store::media_keys(state.pool())
-        .await?
-        .into_iter()
-        .map(|key| MediaKeyView {
-            key_id: text::hex(key.key_id.as_bytes()),
-            key: text::base64(&key.verifying_key),
-            current: key.key_id == current_id,
-            revoked_at: None,
-        })
-        .collect();
-    if !keys.iter().any(|key| key.current) {
-        keys.push(MediaKeyView {
-            key_id: text::hex(current_id.as_bytes()),
-            key: text::base64(current.verifying_key().as_bytes()),
-            current: true,
-            revoked_at: None,
-        });
-    }
-    Ok(Json(MediaKeysView { keys }))
 }
 
 #[cfg(test)]

@@ -193,7 +193,7 @@ Both processes read their settings from environment variables:
 | `WS_LOG_FORMAT` | `text` | both | `text`, or `json` for one JSON object per line |
 | `RUST_LOG` | `info` | both | Log filter, for example `info,ws_api=debug` |
 | `WS_API_AUDIENCE` | required | ws-api | Key id of the hub root key, 64 lowercase hex digits. A signed request must name it as its audience (section 10.2 of [the identity protocol](docs/protocol/identity.md)) |
-| `WS_HUB_MEDIA_KEY_SEED` | required | ws-api | Secret seed of the hub media key, the ML-DSA-65 key that signs publication records (section 12.5 of [the post protocol](docs/protocol/posts.md)), 64 lowercase hex digits. Never shown in messages or logs. To rotate the key, start with a new seed: earlier keys stay listed at `GET /posts/media-keys` while a record they signed is stored |
+| `WS_HUB_MEDIA_KEY_SEED` | required | ws-api | Secret seed of the hub media key, the ML-DSA-65 key that signs publication records (section 12.5 of [the post protocol](docs/protocol/posts.md)), 64 lowercase hex digits. Never shown in messages or logs. To rotate the key, start with a new seed. The posts module keeps every key that signed a stored record, and no route serves the keys yet: the signed key directory will |
 | `WS_API_ADDR` | `127.0.0.1:8080` | ws-api | Address to listen on. Use `0.0.0.0:8080` in a container |
 | `WS_API_BODY_LIMIT_BYTES` | `1048576` | ws-api | Largest request body. A larger `Content-Length` gets 413 at once. Without `Content-Length`, reading past the limit fails: handlers that buffer the body answer 413, and a handler that streams the body itself gets the error and chooses the response. A handler that never reads its body is not stopped, because the limit only bounds what the server buffers |
 | `WS_API_REQUEST_TIMEOUT_SECS` | `30` | ws-api | Time limit per request. Slower ones get 503 |
@@ -267,13 +267,12 @@ The posts module in `crates/modules/posts` publishes, serves and deletes text po
 | Route | Signed | Does |
 |---|---|---|
 | `PUT /posts/{post_id}` | yes | Publishes a post of the caller and answers with the publication record. A retry gets the first record |
-| `GET /posts/{post_id}` | no | The post, its record and the key standings a viewer needs to verify them |
+| `GET /posts/{post_id}` | no | The post and its publication record |
 | `DELETE /posts/{post_id}` | yes | Deletes a post of the caller. Idempotent. The post id is never published again |
 | `GET /posts/by-account/{account}` | no | A creator's posts, newest first, in pages |
 | `GET /posts/feed` | yes | The posts of the accounts the caller follows, newest first, in pages, with a mark to tell where the new posts end |
-| `GET /posts/media-keys` | no | The hub media keys that sign publication records |
 
-The hub checks a post in the order of section 12.1, with its own receipt time and its own record of the signing key, and signs the publication record with the hub media key in the same transaction. Both lists are newest first by publication time and post id, and nothing is inserted. No answer holds a count. Posts with images are refused with `media_not_supported` until the hub side of the storage protocol exists. `crates/modules/posts/README.md` lists each decision and why.
+The hub checks a post in the order of section 12.1, with its own receipt time and its own record of the signing key, and signs the publication record with the hub media key in the same transaction. Both lists are newest first by publication time and post id, and nothing is inserted. No answer holds a count. The module serves no key standing: section 11 of the protocol requires signature-authenticated standing for the post's device key and the hub media key, so a viewer cannot complete it from this module's answers alone until the signed key directory exists. That is a follow-up. Posts with images are refused with `media_not_supported` until the hub side of the storage protocol exists. `crates/modules/posts/README.md` lists each decision and why.
 
 ## Storage provider
 

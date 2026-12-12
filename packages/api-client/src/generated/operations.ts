@@ -82,14 +82,6 @@ export const operationTable = {
       }
     }
   },
-  "/posts/media-keys": {
-    "get": {
-      "signed": false,
-      "success": {
-        "200": "json"
-      }
-    }
-  },
   "/posts/{post_id}": {
     "get": {
       "signed": false,

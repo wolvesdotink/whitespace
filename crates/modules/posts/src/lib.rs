@@ -19,11 +19,27 @@
 //! | Route | Signed | What it does |
 //! |---|---|---|
 //! | `PUT /posts/{post_id}` | yes | Publishes a post of the caller |
-//! | `GET /posts/{post_id}` | no | Reads a post, its record and key standings |
+//! | `GET /posts/{post_id}` | no | Reads a post and its record |
 //! | `DELETE /posts/{post_id}` | yes | Deletes a post of the caller |
 //! | `GET /posts/by-account/{account}` | no | A creator's posts, in pages |
 //! | `GET /posts/feed` | yes | The caller's following feed, in pages |
-//! | `GET /posts/media-keys` | no | The hub media keys |
+//!
+//! # No key standing, for now
+//!
+//! The module serves no key standing: not the account and revocation time
+//! of the device key that signed a post, and not the hub media keys that
+//! sign records. Sections 11 and 15 of the protocol require a viewer to
+//! use signature-authenticated key standing even when the hub supplies it,
+//! and an unsigned answer would make that depend on TLS. So a viewer
+//! cannot complete section 11 from this module's answers alone. Signed
+//! directory answers, and the hub key that signs them, get their own
+//! protocol document and module change later.
+//!
+//! The hub itself still decides by key standing what it serves: a post
+//! whose signing key was revoked at or before its receipt time is not
+//! served. The module keeps every hub media key that signed a record in
+//! its own table, for later signing and serving decisions. Nothing public
+//! reads it yet.
 //!
 //! # Text only, for now
 //!
@@ -112,8 +128,8 @@ use crate::env::Env;
 pub use error::Code;
 pub use keys::HubMediaKey;
 pub use routes::{
-    BODY_LIMIT_BYTES, DEFAULT_PAGE_LIMIT, FeedPage, KeyRole, KeyView, MAX_PAGE_LIMIT, MediaKeyView,
-    MediaKeysView, NO_STORE, NewPost, PostPage, PostRead, PostView, PublishedView,
+    BODY_LIMIT_BYTES, DEFAULT_PAGE_LIMIT, FeedPage, MAX_PAGE_LIMIT, NO_STORE, NewPost, PostPage,
+    PostView, PublishedView,
 };
 
 /// The posts module.

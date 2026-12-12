@@ -63,9 +63,9 @@ pub struct Config {
     /// can sign records in the hub's name, so keep it in a secret store and
     /// never in a file in the repository. `Debug` shows only the key id.
     ///
-    /// To rotate the key, start the hub with a new seed. Earlier keys stay
-    /// listed at `GET /posts/media-keys` while a record they signed is
-    /// stored, so their records still verify.
+    /// To rotate the key, start the hub with a new seed. The posts module
+    /// keeps every key that signed a stored record in its own table. No
+    /// route serves the keys yet: the signed key directory will.
     pub media_key: HubMediaKey,
     /// `WS_API_ADDR`: the address to listen on. Port 0 picks a free port.
     pub addr: SocketAddr,

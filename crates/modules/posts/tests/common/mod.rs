@@ -40,7 +40,9 @@ use ws_core::{
 };
 use ws_crypto::{SignatureAlgorithm, SigningKey, VerifyingKey};
 use ws_posts::{HubMediaKey, Posts};
-use ws_protocol::post::{Block, DirectoryAnswers, KeyStatus, Post, PublishedPost, TextBlock};
+use ws_protocol::post::{
+    Block, DirectoryAnswers, KeyStatus, Post, PublishedPost, SignedPost, TextBlock,
+};
 use ws_protocol::{AccountId, ContentId, KeyId, StructureType, UnixTime};
 
 /// Upper bound for any wait. Tests that pass never wait this long.
@@ -664,52 +666,61 @@ impl Site {
         }
     }
 
-    /// Verifies a post by `PublishedPost::verify_bytes`, with nothing but
-    /// what `GET /posts/{post_id}` returned and a pinned hub media key.
-    #[track_caller]
-    pub fn verify_read(reply: &Reply, pinned: &VerifyingKey, now: u64) -> PublishedPost {
+    /// Verifies a post by `PublishedPost::verify_bytes`. The post and the
+    /// record come from what `GET /posts/{post_id}` returned. The module
+    /// serves no key standing, so the directory answers come from the
+    /// hub's own records instead: the device key's standing through the
+    /// stand-in [`KeyDirectory`], and `media_key`, the hub media key the
+    /// site was configured with. This stands in for the signed key
+    /// directory that does not exist yet.
+    pub async fn verify_read(
+        &self,
+        reply: &Reply,
+        media_key: &VerifyingKey,
+        now: u64,
+    ) -> PublishedPost {
+        self.try_verify_read(reply, media_key, now)
+            .await
+            .unwrap_or_else(|err| panic!("the read post does not verify: {err}"))
+    }
+
+    /// As [`Site::verify_read`], returning the protocol error.
+    pub async fn try_verify_read(
+        &self,
+        reply: &Reply,
+        media_key: &VerifyingKey,
+        now: u64,
+    ) -> Result<PublishedPost, ws_protocol::Error> {
         let body = reply.assert_status(StatusCode::OK);
+        assert!(body.get("keys").is_none(), "{body:#}");
         let post = unb64(body["post"].as_str().unwrap_or_default());
         let record = unb64(body["publication"].as_str().unwrap_or_default());
-        let keys: Vec<(VerifyingKey, Value)> = body["keys"]
-            .as_array()
-            .unwrap_or_else(|| panic!("no keys: {body:#}"))
-            .iter()
-            .map(|key| {
-                let bytes = unb64(key["key"].as_str().unwrap_or_default());
-                let verifying =
-                    VerifyingKey::from_bytes(&bytes).unwrap_or_else(|err| panic!("{err}"));
-                assert_eq!(
-                    key["key_id"].as_str(),
-                    Some(hex(KeyId::of(&verifying).as_bytes()).as_str())
-                );
-                (verifying, key.clone())
-            })
-            .collect();
-        let mut directory = DirectoryAnswers::new();
-        for (key, view) in &keys {
-            let status = match view["revoked_at"].as_u64() {
-                Some(at) => KeyStatus::RevokedAt(UnixTime::from_secs(at)),
-                None => KeyStatus::Active,
-            };
-            match view["role"].as_str() {
-                Some("device") => {
-                    let account = view["account"].as_str().unwrap_or_default();
-                    let mut bytes = [0u8; 16];
-                    for (i, byte) in bytes.iter_mut().enumerate() {
-                        *byte = u8::from_str_radix(&account[2 * i..2 * i + 2], 16).unwrap_or(0);
-                    }
-                    directory =
-                        directory.with_device_key(key, AccountId::from_bytes(bytes), status);
-                }
-                Some("hub_media") => {
-                    // The viewer trusts only the key it pinned.
-                    if key == pinned {
-                        directory = directory.with_hub_media_key(key, status);
-                    }
-                }
-                other => panic!("unknown role {other:?}"),
-            }
+        let signer = SignedPost::from_bytes(&post)
+            .unwrap_or_else(|err| panic!("{err}"))
+            .signer_key_id();
+        let mut conn = self
+            .pool
+            .acquire()
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        let standings = TestDirectory
+            .device_keys(&mut conn, &[signer])
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        let mut device_keys = Vec::new();
+        for (_, record) in &standings {
+            device_keys.push((
+                VerifyingKey::from_bytes(&record.key).unwrap_or_else(|err| panic!("{err}")),
+                record.account,
+                record
+                    .revoked_at
+                    .map_or(KeyStatus::Active, KeyStatus::RevokedAt),
+            ));
+        }
+        let mut directory =
+            DirectoryAnswers::new().with_hub_media_key(media_key, KeyStatus::Active);
+        for (key, account, status) in &device_keys {
+            directory = directory.with_device_key(key, *account, *status);
         }
         let requested = ContentId::from_text(body["post_id"].as_str().unwrap_or_default())
             .unwrap_or_else(|err| panic!("{err}"));
@@ -722,7 +733,6 @@ impl Site {
             None,
             UnixTime::from_secs(now),
         )
-        .unwrap_or_else(|err| panic!("the read post does not verify: {err}"))
     }
 
     /// The number of events of `topic` in the outbox.

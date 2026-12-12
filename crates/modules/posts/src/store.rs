@@ -97,7 +97,7 @@ pub(crate) struct Position {
     pub(crate) post_id: [u8; 33],
 }
 
-/// A post the store may serve, with what a viewer needs to verify it.
+/// A post the store may serve: its envelope and record, exactly as stored.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ServedPost {
     pub(crate) post_id: ContentId,
@@ -106,21 +106,10 @@ pub(crate) struct ServedPost {
     pub(crate) position: Position,
 }
 
-/// A hub media key as the module recorded it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct MediaKey {
-    pub(crate) key_id: KeyId,
-    pub(crate) verifying_key: Vec<u8>,
-}
-
-/// Posts to serve and the key standings a viewer needs for them: the
-/// device keys that signed them and the hub media keys that signed their
-/// records, each once.
+/// Posts to serve.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Served {
     pub(crate) posts: Vec<ServedPost>,
-    pub(crate) devices: Vec<(KeyId, DeviceKeyRecord)>,
-    pub(crate) media: Vec<MediaKey>,
 }
 
 /// One page of a list.
@@ -391,7 +380,6 @@ struct Row {
     envelope: Vec<u8>,
     signer_key_id: KeyId,
     record: Vec<u8>,
-    media_key_id: KeyId,
 }
 
 type DbRow = (
@@ -402,20 +390,19 @@ type DbRow = (
     Option<Vec<u8>>,
     Option<Vec<u8>>,
     Option<Vec<u8>>,
-    Option<Vec<u8>>,
 );
 
 /// The columns of a [`DbRow`], as a literal for `concat!`.
 macro_rules! select_posts {
     () => {
         "SELECT post_id, account, received_at, published_at, envelope,
-                signer_key_id, record, media_key_id
+                signer_key_id, record
          FROM posts.posts"
     };
 }
 
 fn row(db: DbRow) -> Result<Row, Failure> {
-    let (post_id, account, received_at, published_at, envelope, signer, record, media) = db;
+    let (post_id, account, received_at, published_at, envelope, signer, record) = db;
     let missing = || Failure::Internal("a published post without its envelope or record");
     let published_at = text::time_from_db(published_at)?;
     let post_bytes: [u8; 33] = post_id
@@ -433,7 +420,6 @@ fn row(db: DbRow) -> Result<Row, Failure> {
         envelope: envelope.ok_or_else(missing)?,
         signer_key_id: text::key_id_from_db(&signer.ok_or_else(missing)?)?,
         record: record.ok_or_else(missing)?,
-        media_key_id: text::key_id_from_db(&media.ok_or_else(missing)?)?,
     })
 }
 
@@ -451,7 +437,7 @@ pub(crate) fn may_serve(
     })
 }
 
-/// The rows of `rows` the hub may serve, with the key standings for them.
+/// The rows of `rows` the hub may serve, in their order.
 async fn serve(
     conn: &mut PgConnection,
     directory: &dyn KeyDirectory,
@@ -467,34 +453,10 @@ async fn serve(
             .find(|(key, _)| key == id)
             .map(|(_, record)| record)
     };
-    let rows: Vec<Row> = rows
-        .into_iter()
-        .filter(|row| may_serve(standing(&row.signer_key_id), &row.account, row.received_at))
-        .collect();
-
-    let mut devices: Vec<(KeyId, DeviceKeyRecord)> = Vec::new();
-    let mut media_ids: Vec<Vec<u8>> = Vec::new();
-    for row in &rows {
-        if !devices.iter().any(|(id, _)| *id == row.signer_key_id)
-            && let Some(record) = standing(&row.signer_key_id)
-        {
-            devices.push((row.signer_key_id, record.clone()));
-        }
-        let media = row.media_key_id.as_bytes().to_vec();
-        if !media_ids.contains(&media) {
-            media_ids.push(media);
-        }
-    }
-    let media: Vec<(Vec<u8>, Vec<u8>)> = sqlx::query_as(
-        "SELECT key_id, verifying_key FROM posts.media_keys WHERE key_id = ANY($1)
-         ORDER BY first_used_at, key_id",
-    )
-    .bind(&media_ids)
-    .fetch_all(&mut *conn)
-    .await?;
     Ok(Served {
         posts: rows
             .into_iter()
+            .filter(|row| may_serve(standing(&row.signer_key_id), &row.account, row.received_at))
             .map(|row| ServedPost {
                 post_id: row.post_id,
                 envelope: row.envelope,
@@ -502,20 +464,10 @@ async fn serve(
                 position: row.position,
             })
             .collect(),
-        devices,
-        media: media
-            .into_iter()
-            .map(|(key_id, verifying_key)| {
-                Ok(MediaKey {
-                    key_id: text::key_id_from_db(&key_id)?,
-                    verifying_key,
-                })
-            })
-            .collect::<Result<_, Failure>>()?,
     })
 }
 
-/// The post `post_id` with the key standings a viewer needs, or `None` if
+/// The post `post_id`, or `None` if
 /// the hub may not serve it: never published, deleted, or signed by a key
 /// revoked at or before its receipt time. The three are not told apart.
 pub(crate) async fn read(
@@ -674,23 +626,6 @@ pub(crate) async fn feed_page(
     .await?;
     tx.commit().await?;
     Ok(page)
-}
-
-/// Every hub media key that signed a stored record, oldest first.
-pub(crate) async fn media_keys(pool: &PgPool) -> Result<Vec<MediaKey>, Failure> {
-    let rows: Vec<(Vec<u8>, Vec<u8>)> = sqlx::query_as(
-        "SELECT key_id, verifying_key FROM posts.media_keys ORDER BY first_used_at, key_id",
-    )
-    .fetch_all(pool)
-    .await?;
-    rows.into_iter()
-        .map(|(key_id, verifying_key)| {
-            Ok(MediaKey {
-                key_id: text::key_id_from_db(&key_id)?,
-                verifying_key,
-            })
-        })
-        .collect()
 }
 
 #[cfg(test)]

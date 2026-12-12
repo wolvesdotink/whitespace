@@ -46,6 +46,9 @@ pub struct Setup {
     pub audience: Audience,
     /// The hub media key of this app, generated for the test.
     pub media_key: HubMediaKey,
+    /// The state the app serves from, for tests that read the hub's own
+    /// records through its interfaces.
+    pub state: ws_core::AppState,
 }
 
 impl Setup {
@@ -64,11 +67,13 @@ impl Setup {
         let audience = Audience::of(hub.verifying_key());
         let media_key = HubMediaKey::generate().unwrap_or_else(|err| panic!("{err}"));
         let state = ws_api::state(pool, audience, media_key.clone());
-        let app = ws_api::app(&registry, state, limits).unwrap_or_else(|err| panic!("{err}"));
+        let app =
+            ws_api::app(&registry, state.clone(), limits).unwrap_or_else(|err| panic!("{err}"));
         Self {
             app,
             audience,
             media_key,
+            state,
         }
     }
 

@@ -48,8 +48,8 @@ async fn a_creators_posts_are_newest_first_with_ties_broken_by_post_id(pool: PgP
     assert_eq!(reply.body["rule"], "newest_first");
     assert!(reply.body["next_cursor"].is_null());
     assert_eq!(reply.header("cache-control"), Some("no-store"));
-    // Each signer's key is listed once, and the media key once.
-    assert_eq!(reply.body["keys"].as_array().map(Vec::len), Some(2));
+    // A page carries no key standing.
+    assert!(reply.body.get("keys").is_none());
 
     for limit in [1, 2, 3, 6, 50] {
         assert_eq!(
