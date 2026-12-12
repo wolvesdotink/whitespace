@@ -38,12 +38,25 @@ pub enum Refusal {
     /// object.
     #[error("range not satisfiable")]
     RangeNotSatisfiable,
+    /// The provider does not store for the account the grant names
+    /// (section 10 of the HTTP binding). Checked before the grant id is
+    /// reserved, so the grant stays as it was.
+    #[error("account not served")]
+    AccountNotServed,
+    /// The upload would pass a limit of its account: too many uploads at
+    /// once, or too many bytes stored (section 10 of the HTTP binding).
+    /// Checked in the step that reserves the grant id, which then reserves
+    /// nothing.
+    #[error("rate limited")]
+    RateLimited,
 }
 
 impl Refusal {
     /// The error code of section 18 of the specification: for
     /// [`Refusal::Protocol`] a code of its first table, for the others a
-    /// provider refusal code of its second. Section 9 of
+    /// provider refusal code of its second, or for
+    /// [`Refusal::AccountNotServed`] and [`Refusal::RateLimited`] a code of
+    /// section 9 of the HTTP binding. Section 9 of
     /// `docs/protocol/storage-http.md` maps each code to a status code.
     pub const fn code(self) -> &'static str {
         match self {
@@ -53,6 +66,8 @@ impl Refusal {
             Self::Delisted => "delisted",
             Self::NotFound => "not_found",
             Self::RangeNotSatisfiable => "range_not_satisfiable",
+            Self::AccountNotServed => "account_not_served",
+            Self::RateLimited => "rate_limited",
         }
     }
 }

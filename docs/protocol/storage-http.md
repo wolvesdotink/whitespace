@@ -22,7 +22,7 @@ What this document does not cover: the hub's API for the app. Asking for a grant
 10. Abuse limits
 11. What a provider operator sees
 12. Test vectors
-13. What the reference provider still needs
+13. The reference provider
 14. Open questions
 
 ## 1. Conventions
@@ -136,7 +136,7 @@ Browser clients MUST use Fetch credentials mode `omit` for provider requests. Fo
 
 Each preflight answer also carries `Access-Control-Allow-Origin: *` and `Access-Control-Allow-Methods` naming the methods of the path. It MAY carry `Access-Control-Max-Age: 600`. That does not conflict with the `Cache-Control: no-store` of the object endpoint (section 8.5): a browser keeps preflight results in its CORS preflight cache, which is separate from the HTTP cache, and `Cache-Control` governs only the HTTP cache.
 
-Answers. A provider MUST send `Access-Control-Allow-Origin: *` on every answer of the upload, object and description endpoints, error answers included, so that the app can read the status and the problem body. On every answer of the object endpoint it also sends `Access-Control-Expose-Headers: Content-Range, Accept-Ranges, ETag, Retry-After`, and on every answer of the upload endpoint `Access-Control-Expose-Headers: Retry-After`. `Content-Length` and `Content-Type` are readable without it.
+Answers. A provider MUST send `Access-Control-Allow-Origin: *` on every answer of the upload, object and description endpoints, error answers included, so that the app can read the status and the problem body. This holds for every request the server dispatches to one of these endpoints. An answer to malformed HTTP that the server rejects before dispatch need not carry these headers (section 9); a browser does not send such requests, and sees a network error if it gets such an answer. On every answer of the object endpoint it also sends `Access-Control-Expose-Headers: Content-Range, Accept-Ranges, ETag, Retry-After`, and on every answer of the upload endpoint `Access-Control-Expose-Headers: Retry-After`. `Content-Length` and `Content-Type` are readable without it.
 
 Uploads from a browser. A browser client sends the object as a body of fixed size, such as a `Blob`, and lets the user agent write the framing headers: the user agent sets `Content-Length` from the body, and a browser cannot send `Expect`. So a provider MUST NOT require `Expect: 100-continue` of any client, and a browser client does not set `Content-Length` itself: the header the user agent writes meets section 5.2.
 
@@ -546,7 +546,11 @@ A provider that serves an object answers 200 for the whole object or 206 for a r
 
 `X-Content-Type-Options` and `Content-Security-Policy` keep a browser from running an object as a page. The last three let a web app fetch it and read the headers it needs (section 3.4). The stored media type is a hint for other software (storage section 10.3). Storage section 7.1 keeps every media type code away from types such as `text/html`.
 
-If the object stops being live while the provider sends it, because it expired or was delisted, the provider stops sending at once (storage section 10.4) and ends the answer early: it closes the connection in HTTP/1.1 and resets the stream in HTTP/2 and HTTP/3. The HTTP adapter MUST stop scheduling writes and reset an active stream when it observes that the object is no longer live. Bytes already handed to the transport can still arrive. The client receives fewer bytes than the size and gets `size_mismatch` by storage section 5.3.
+If the provider observes that an object became non-live during an active download, because it expired or was delisted, it ends the answer early under the transport admission rule below. It closes the connection in HTTP/1.1 and resets the stream in HTTP/2 and HTTP/3. A transport call is a write, a flush or a shutdown, the calls that can hand bytes to the transport, and the adapter admits a call when it decides that the call may start. The HTTP adapter MUST stop admitting transport calls for an active answer when it observes that the object is no longer live, including calls for bytes already buffered by the adapter. A call admitted before that observation may run to completion. Bytes already handed to the transport may still arrive. If fewer bytes arrive than the answer declares, the client rejects the transfer. Under storage section 5.3, a completed body with the wrong size gives `size_mismatch`.
+
+When the adapter observes the change depends on where it comes from. For a delisting or deletion decision recorded by the provider instance that sends the answer, that instance sets the download's end signal in the task that records the decision, after the decision is durable. Before deleting the generation's bytes, any provider instance sets the end signals for that generation in its own registry.
+
+For expiry or a delisting recorded by another process, the sending process observes the change when a fresh check finds that the object is no longer served. The reference provider compares system time with the last known expiry on each watch tick, one second by default. On each tick, the watcher attempts a state read if the last known expiry has passed or the configured recheck interval has elapsed since its last read attempt, measured from watcher startup until the first attempt. The recheck interval defaults to 30 seconds. Scheduling and state-store latency can delay observation beyond these intervals.
 
 A provider MUST NOT redirect a download. A client MUST NOT follow a redirect from a provider, and treats it as a failure of that location. A redirect would hand the viewer's address to a party that no location names (section 11).
 
@@ -587,7 +591,7 @@ The same holds for the hub when it fetches an object for the publish gate (stora
 
 ## 9. Errors
 
-Error responses carry a problem details body except on `HEAD`, which sends no body. The body is problem details of RFC 9457, media type `application/problem+json`, with these members:
+Error responses carry a problem details body, except on `HEAD`, which sends no body, and except for the answers to requests rejected before dispatch, below. The body is problem details of RFC 9457, media type `application/problem+json`, with these members:
 
 - `type`: `about:blank`.
 - `title`: the reason phrase of the status.
@@ -596,6 +600,8 @@ Error responses carry a problem details body except on `HEAD`, which sends no bo
 - `detail`: optional, text for a human.
 
 A client decides by the status and the `code` only. It reads at most 4 KiB of an error body, and treats an error body it cannot parse, or a `code` it does not know, as a failure of the status alone. Error answers are not signed: a network attacker can change any of them (section 4.1).
+
+Requests rejected before dispatch. A server can reject malformed HTTP before it dispatches the request to an endpoint: framing it does not accept, such as conflicting `Content-Length` values, a request line or header section it cannot parse, or a header section over its size limit. Such an answer MAY have any 4xx status the HTTP implementation gives, such as 400, 414 or 431, MAY have no body, and need not carry the CORS headers of section 3.4. The server closes the connection after it. A client handles such an answer by its status alone. A server MAY also close a connection without any answer when the client does not send a complete header section in time (section 5.6), or when it is too loaded to answer at all (section 10).
 
 Codes of storage section 18, as a provider sends them:
 
@@ -631,6 +637,7 @@ Codes of this document:
 | `method_not_allowed` | 405 | a method the path does not take; the answer carries `Allow` |
 | `request_timeout` | 408 | an upload that sent no byte for too long (section 5.6) |
 | `length_required` | 411 | an upload without `Content-Length` |
+| `precondition_failed` | 412 | on the object endpoint, an `If-Match` header that names no entity tag of the object (RFC 9110 section 13.1.1) |
 | `too_large` | 413 | an upload above the provider's max object size, a lease batch body above 8659044 bytes, or a valid lease batch with more leases than the provider's max lease batch (section 6.1) |
 | `unsupported_media_type` | 415 | a body with another `Content-Type` than the endpoint takes, if the provider checks it |
 | `rate_limited` | 429 | a request over one of the provider's limits (section 10); the answer carries `Retry-After` |
@@ -709,19 +716,36 @@ WS_PROTOCOL_WRITE_VECTORS=1 cargo test -p ws-protocol --test http_vectors
 
 The vectors cover the bodies, not the behaviour of a provider. The conformance suite of the plan tests a running provider over HTTP.
 
-## 13. What the reference provider still needs
+## 13. The reference provider
 
-This section is informative. The provider in this repository implements storage sections 10.3 to 17 without HTTP. Before it can serve this API it needs:
+This section is informative. It says what the provider in this repository does today, and what is still open.
 
-1. A durable place for the delist cursor (section 7.1), and the time of the last fresh page, for the alert of storage section 16.3. Without them, a provider starts at cursor 0 after each restart, which is correct but fetches the whole list again, and cannot tell how long it has gone without a fresh page.
-2. Verification of delist pages before it records a delisting (storage section 16.2). Today the provider records any content id it is handed, and leaves the check to its caller.
-3. A third cut-off per retired hub grant key, for delist pages, 900 seconds after the rotation (storage section 12). Today the key source knows a cut-off for grants and one for leases, and any other structure gets the cut-off for grants.
-4. A check of the grant's account before the reservation, for `account_not_served` (section 10). Today the account is readable only from an upload that has already reserved the grant id, so a refusal costs a reservation and its release.
-5. Per-account accounting of stored bytes, for quotas, and a count of concurrent uploads per account that holds across processes (section 10).
-6. Opening an object for an open-ended or suffix range without knowing its size first (section 8.2). Today the HTTP adapter would need to open the object without a range to obtain its size, resolve the requested range, and open it again with explicit bounds.
-7. Cancelling an active stream (section 8.3). The provider checks that the object is live before it hands out each chunk, but a chunk it handed out can still go out after the object stopped being live. The HTTP adapter MUST stop scheduling writes and reset an active stream when it observes that the object is no longer live. Bytes already handed to the transport can still arrive.
+`crates/ws-storage` implements storage sections 10.3 to 17 without HTTP. `crates/ws-storage-http` serves this binding over it: an axum router with every endpoint, a connection loop, and the delist poller of section 7.1.
 
-It needs nothing new for uploads, leases or the error mapping of section 9: a protocol refusal maps to its code, a failure of storage to `provider_failure`, and a request before restart recovery to `unavailable`.
+What the provider does that this binding relies on:
+
+1. It keeps the delist cursor and the time of the last fresh page durably (section 7.1), and reports when the alert of storage section 16.3 is due.
+2. It verifies each delist page by storage section 16.2 before it records a delisting. The page's own deletion of bytes starts only after every entry of the page is recorded and next is stored, so a deletion of its own that blocks or fails holds up no entry; the sweep retries a failed deletion. A sweep that runs at the same time can already delete a generation the page listed while later entries are still being recorded. That is safe, because the object stopped being served before its generation was listed.
+3. It keeps a third cut-off per retired hub grant key for delist pages (storage section 12).
+4. It checks the grant's account before the reservation, so `account_not_served` costs no reservation (section 10).
+5. It counts stored and pending bytes and concurrent uploads per account, in the state store, so the limits hold across processes (section 10). Objects and records from before this accounting count for no account.
+6. It opens an object for an open-ended or suffix range without knowing the size first (section 8.2).
+7. A provider instance sets the end signals of its registered downloads after its own delisting or deletion decision becomes durable. Before deleting a generation's bytes, it also sets any end signals for that generation in its own registry. A download observes expiry or a delisting by another process when a fresh check finds that the object is no longer served, as described in section 8.3. Setting a signal runs the transport callback before the setter proceeds.
+
+What the adapter adds:
+
+- The order of checks of sections 5.3 and 6.1, the answers of section 9, CORS (section 3.4), conditional requests and ranges (section 8.2), and `HEAD` answers with the headers of the `GET` (section 8.1).
+- Ending an active download when its object stops being live, also while its client reads nothing: the download's end signal first records a request to end the download, which the adapter reads under the lock that every write to the transport holds each time it admits a write, flush or shutdown. It then takes that lock and marks the connection aborted, before the provider's step goes on, and the connection loop drops the connection. So once the request is recorded, the adapter admits no write, flush or shutdown of the connection; a call it admitted before runs to completion first. The download stays stoppable until the transport has taken its last byte, also after the HTTP server dropped the body with the last chunk still in its own buffer. A host that runs the router in a server of its own must do the same, as the crate documentation says.
+- Limits on connections, uploads, downloads and lease batches at once, a total deadline for a lease body, and a write-idle deadline for downloads that counts only while bytes wait for the transport, so a slow storage read never ends a download whose client keeps reading (section 10). Each overload answers `unavailable` with `Retry-After` where an answer is still possible.
+- A deadline for each delist poll, whatever the source of pages, and the alert of storage section 16.3 also while a poll is outstanding.
+- Answers before dispatch, as section 9 allows: HTTP that the connection loop cannot parse gets the empty `400`, `414` or `431` of the HTTP server, without CORS headers, and the connection closes. A client that does not send its header section within the header read timeout loses its connection without an answer. A connection over the connection limit gets `503 unavailable` with a problem body, `Retry-After` and `Access-Control-Allow-Origin: *`, unless 64 such refusals already wait for their clients; it is then closed without an answer.
+
+What is still open:
+
+- Mounting the router in the hub's hosted storage, and the `ws-node` binary.
+- HTTP/2, which section 1 recommends. The connection loop speaks HTTP/1.1 only.
+- TLS termination. A host puts a proxy in front; no security property depends on it.
+- Limits per client address and per device key (section 10). A proxy in front can apply the per-address ones.
 
 ## 14. Open questions
 

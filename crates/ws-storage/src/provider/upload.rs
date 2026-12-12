@@ -115,13 +115,18 @@ where
     ///    key, and the checks of section 10.2, at the provider clock.
     /// 2. If the transport states the length in advance, `declared_len`,
     ///    checks that it equals the grant's size.
-    /// 3. Checks that the content id is not on the delist list.
-    /// 4. Reserves the grant id. Under the grant id lock it refuses a
-    ///    grant id that has a record, then reads the provider clock and
+    /// 3. Checks that the provider stores for the grant's account, by its
+    ///    [`UploadPolicy`](crate::UploadPolicy), so that a refusal costs no
+    ///    reservation.
+    /// 4. Checks that the content id is not on the delist list.
+    /// 5. Reserves the grant id. Under the grant id lock it refuses a
+    ///    grant id that has a record, then, if the account has limits,
+    ///    takes the account lock and refuses an upload that would pass
+    ///    one, then reads the provider clock and
     ///    checks, at that reading, that the key source still lets the key
     ///    that signed the grant sign grants (section 12), and the
     ///    completion deadline.
-    /// 5. Creates the staged generation under the grant id lock, if the
+    /// 6. Creates the staged generation under the grant id lock, if the
     ///    reserved record still holds this upload.
     ///
     /// Before all that it releases the reservations of dropped uploads,
@@ -137,7 +142,9 @@ where
     ///   signed the grant may no longer sign grants at the provider clock
     ///   read when reserving, and `expired` if the grant expired by that
     ///   reading.
-    /// - [`Refusal::Delisted`] and [`Refusal::GrantInUse`].
+    /// - [`Refusal::AccountNotServed`], [`Refusal::Delisted`],
+    ///   [`Refusal::GrantInUse`] and [`Refusal::RateLimited`], in the order
+    ///   of the steps.
     /// - [`Refusal::ReservationLost`] if record removal took the record
     ///   before the staged generation was created.
     /// - [`ProviderError::Storage`] if the state store or backend fails.
@@ -190,6 +197,10 @@ where
         if declared_len.is_some_and(|len| len != grant.size) {
             return Err(ws_protocol::Error::SizeMismatch.into());
         }
+        let policy = &self.inner.options.uploads;
+        if !policy.serves(&grant.account) {
+            return Err(Refusal::AccountNotServed.into());
+        }
         if self.inner.state.is_delisted(grant.object).await? {
             return Err(Refusal::Delisted.into());
         }
@@ -208,6 +219,9 @@ where
             upload_id: held.upload_id,
             generation: held.generation,
             grant_expires_at: grant.expires_at,
+            account: grant.account,
+            size: grant.size,
+            limits: policy.limits(),
         };
         let eligible =
             |now: UnixTime| self.signer_eligible(&signer, StructureType::UploadGrant, now);
@@ -236,6 +250,7 @@ where
             ReserveOutcome::Expired => Some(ws_protocol::Error::Expired.into()),
             ReserveOutcome::KeyRetired => Some(ws_protocol::Error::WrongSigner.into()),
             ReserveOutcome::InUse => Some(Refusal::GrantInUse.into()),
+            ReserveOutcome::Limited => Some(Refusal::RateLimited.into()),
         };
         if let Some(refusal) = refusal {
             // Nothing was reserved for this upload.
@@ -328,6 +343,7 @@ where
             size: grant.size,
             media_type: grant.media_type,
             grant_expires_at: grant.expires_at,
+            account: Some(grant.account),
         };
 
         // Step 1.
@@ -365,9 +381,18 @@ where
 
         // Step 2.
         let outcome = state.make_servable(&staged, &self.inner.clock).await?;
+        // An object that was no longer live and that the step deleted
+        // first: this task sets the end signals of its open downloads in
+        // this provider instance.
+        if let ServableOutcome::Attached {
+            ended: Some(generation),
+        } = outcome
+        {
+            self.objects_ended(generation);
+        }
         hook!(self.inner.hooks, Servable);
         let result = match outcome {
-            ServableOutcome::Attached | ServableOutcome::AttachedBefore => Ok(true),
+            ServableOutcome::Attached { .. } | ServableOutcome::AttachedBefore => Ok(true),
             ServableOutcome::AlreadyAttached => Ok(false),
             ServableOutcome::DeadlinePassed | ServableOutcome::Discarded => {
                 Err(Refusal::Protocol(ws_protocol::Error::Expired))
@@ -378,7 +403,7 @@ where
         // generation is on the list, or was deleted by whoever listed it.
         if !matches!(
             outcome,
-            ServableOutcome::Attached | ServableOutcome::AttachedBefore
+            ServableOutcome::Attached { .. } | ServableOutcome::AttachedBefore
         ) {
             self.try_delete_listed(generation).await;
         }

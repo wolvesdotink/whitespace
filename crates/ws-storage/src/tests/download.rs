@@ -68,3 +68,84 @@ async fn a_download_never_combines_a_stale_stored_clock_with_a_clock_set_back(po
     assert_eq!(f.stored_clock().await, end);
     assert_eq!(code(f.read(id).await), "not_found");
 }
+
+/// A delisting of this process lands after a chunk's check found the
+/// object served and before the download looked at its end signal again:
+/// the download returns the end error and no data.
+#[sqlx::test(migrations = false)]
+async fn a_delisting_after_the_check_before_a_chunk_stops_the_chunk(pool: PgPool) {
+    let f = Hooked::new(pool).await;
+    let id = f.put(&object(5, 100)).await;
+    let mut download = f.provider.open(id, None).await.unwrap();
+    let checked = Pause::install(&f.hooks, HookPoint::ChunkChecked, 1);
+    let reading = tokio::spawn(async move {
+        let chunk = download.next_chunk().await;
+        (chunk, download)
+    });
+    checked.reached(1).await;
+    f.provider.delist(id).await.unwrap();
+    checked.release(1);
+    let (chunk, download) = reading.await.unwrap();
+    assert!(
+        matches!(
+            chunk,
+            Err(crate::ProviderError::Refused(crate::Refusal::NotFound))
+        ),
+        "{chunk:?}"
+    );
+    assert!(download.has_ended());
+}
+
+/// A check before a chunk that fails sets the end signal before the
+/// download returns the error, so the transport's callback has run.
+#[sqlx::test(migrations = false)]
+async fn a_failed_check_before_a_chunk_sets_the_end_signal(pool: PgPool) {
+    let f = Hooked::new(pool).await;
+    let id = f.put(&object(6, 100)).await;
+    let mut download = f.provider.open(id, None).await.unwrap();
+    let called = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&called);
+    download.on_end(move || flag.store(true, Ordering::SeqCst));
+    super::crash_at(&f.hooks, HookPoint::ClockSampled);
+    let chunk = download.next_chunk().await;
+    assert!(
+        matches!(chunk, Err(crate::ProviderError::Storage(_))),
+        "{chunk:?}"
+    );
+    assert!(called.load(Ordering::SeqCst));
+    assert!(download.has_ended());
+    // Nothing more comes from it.
+    f.hooks.clear(HookPoint::ClockSampled);
+    assert!(matches!(
+        download.next_chunk().await,
+        Err(crate::ProviderError::Refused(crate::Refusal::NotFound))
+    ));
+}
+
+/// A download whose end signal is set reads no more bytes: the next
+/// chunk ends before the read, also while the bytes are still there.
+#[sqlx::test(migrations = false)]
+async fn a_download_whose_signal_is_set_reads_nothing_more(pool: PgPool) {
+    let f = Hooked::new(pool).await;
+    let id = f.put(&object(7, 100)).await;
+    let mut download = f.provider.open(id, None).await.unwrap();
+    let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = Arc::clone(&reads);
+    f.hooks.set(HookPoint::ChunkRead, move || {
+        counted.fetch_add(1, Ordering::SeqCst);
+        async { HookAction::Continue }
+    });
+    // The deletion of the bytes waits, so they are still there.
+    let deleting = Pause::install(&f.hooks, HookPoint::Deleting, 1);
+    let provider = f.provider.clone();
+    let delisting = tokio::spawn(async move { provider.delist(id).await });
+    deleting.reached(1).await;
+    assert!(download.has_ended());
+    assert!(matches!(
+        download.next_chunk().await,
+        Err(crate::ProviderError::Refused(crate::Refusal::NotFound))
+    ));
+    assert_eq!(reads.load(Ordering::SeqCst), 0);
+    deleting.release(1);
+    join(delisting).await.unwrap();
+}

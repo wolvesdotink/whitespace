@@ -16,11 +16,14 @@
 //!   only: it needs directory-relative file operations and hard links to
 //!   be safe against links planted in its directories.
 //! - [`StateStore`]: grant records, retain untils, attached generations,
-//!   the list of generations to delete, the delist list and the provider
-//!   clock. Each method is one atomic step of the specification.
+//!   the list of generations to delete, the delist list, the delist
+//!   cursor and the provider clock. Each method is one atomic step of the specification.
 //!   [`PgStateStore`] keeps them in Postgres.
 //! - [`KeySource`]: the hub grant key, standing in for the key directory
 //!   of section 12. [`HubKeys`] takes it from configuration.
+//! - [`ProviderOptions`]: which accounts the provider stores for and their
+//!   limits ([`UploadPolicy`]), and how a download watches whether its
+//!   object is still live ([`WatchTimings`]).
 //! - [`SystemClock`]: the system time, injected so tests control it.
 //!   [`OsClock`] reads the operating system clock.
 //!
@@ -117,7 +120,18 @@
 //!   See [`Provider::recover`].
 //! - Run [`Provider::sweep`] every few minutes. It also releases the
 //!   reservations of uploads that were dropped on a thread without a
-//!   Tokio runtime, see [`Upload`].
+//!   Tokio runtime, see [`Upload`], and deletes the bytes of every
+//!   generation whose deletion failed before, such as one a delisting
+//!   detached. A step that stops serving an object sets the end signal
+//!   of the object's open downloads in its own provider instance, after
+//!   the step is durable and before it deletes any bytes, so a deletion
+//!   that blocks or fails never keeps an object served.
+//! - Keep each callback of [`Download::on_end`] short: it must not block,
+//!   panic or call back into the provider or the download. It runs inside
+//!   the task of the step that detached the object, after that step is
+//!   durable and before the step deletes any bytes, so a callback that
+//!   blocks holds up that deletion and the rest of a delist page, and one
+//!   that panics stops the task as a crash would (invariant 1 above).
 //! - Call the provider inside a Tokio runtime. Every operation runs its
 //!   steps in a task of its own, so that a dropped request never stops a
 //!   step half way. See "Cancellation and cleanup" above.
@@ -131,6 +145,7 @@ mod error;
 mod hooks;
 mod ids;
 mod keys;
+mod policy;
 mod provider;
 pub mod rules;
 mod state;
@@ -141,9 +156,11 @@ pub use backend::{FsBackend, FsClaim, FsFence};
 pub use clock::{ManualClock, OsClock, SystemClock};
 pub use error::{ProviderError, Refusal, StorageError};
 pub use ids::{GenerationId, UploadId};
-pub use keys::{HubGrantKey, HubKeys, KeySource};
+pub use keys::{Cutoffs, HubGrantKey, HubKeys, KeySource};
+pub use policy::{AccountLimits, AccountUsage, ProviderOptions, UploadPolicy, WatchTimings};
 pub use provider::{
-    ByteRange, CHUNK_LEN, Download, Provider, RecoveryReport, SweepReport, Upload, UploadReceipt,
+    ByteRange, CHUNK_LEN, DelistApplied, DelistStatus, Download, Provider, RangeRequest,
+    RecoveryReport, SweepReport, Upload, UploadReceipt,
 };
 #[cfg(all(test, unix))]
 mod tests;
@@ -155,7 +172,7 @@ mod tests;
 extern crate self as ws_storage;
 
 pub use state::{
-    CompleteOutcome, Decision, Fencer, HeldFence, LeaseOutcome, MIGRATIONS, PgStateStore,
-    RemovalOutcome, Reservation, ReserveOutcome, SCHEMA, ServableOutcome, Served, StagedObject,
-    StateStore, TryFencer,
+    CompleteOutcome, Decision, DelistFeed, Fencer, HeldFence, LeaseOutcome, MIGRATIONS,
+    PgStateStore, RemovalOutcome, Reservation, ReserveOutcome, SCHEMA, ServableOutcome, Served,
+    StagedObject, StateStore, TryFencer,
 };

@@ -141,3 +141,228 @@ async fn a_delisted_object_stops_being_served(pool: PgPool) {
     // Its bytes are deleted, whatever its leases.
     assert!(f.files().objects.is_empty());
 }
+
+mod requests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Duration;
+
+    use super::*;
+    use ws_storage::{
+        FsBackend, HubKeys, ManualClock, PgStateStore, Provider, ProviderOptions, RangeRequest,
+        StateStore, WatchTimings,
+    };
+
+    #[sqlx::test(migrations = false)]
+    async fn open_ended_and_suffix_ranges_open_once(pool: PgPool) {
+        let f = Fixture::new(pool).await;
+        let bytes = object(5, 1000);
+        let id = f.put(&bytes).await;
+        let p = &f.provider;
+        let read_request = |request| async move {
+            let mut download = p.open_range(id, Some(request)).await?;
+            let range = download.range();
+            let mut out = Vec::new();
+            while let Some(chunk) = download.next_chunk().await? {
+                out.extend_from_slice(&chunk);
+            }
+            Ok::<_, ws_storage::ProviderError>((range, out))
+        };
+        let (range, out) = read_request(RangeRequest::From(990)).await.unwrap();
+        assert_eq!((range.start, range.end), (990, 1000));
+        assert_eq!(out, bytes[990..]);
+        let (range, out) = read_request(RangeRequest::Suffix(10)).await.unwrap();
+        assert_eq!((range.start, range.end), (990, 1000));
+        assert_eq!(out, bytes[990..]);
+        // A suffix longer than the object is the whole object.
+        let (_, out) = read_request(RangeRequest::Suffix(5000)).await.unwrap();
+        assert_eq!(out, bytes);
+        // A last byte past the end is shortened to the end.
+        let (range, out) = read_request(RangeRequest::Bounded {
+            first: 500,
+            last: 5000,
+        })
+        .await
+        .unwrap();
+        assert_eq!((range.start, range.end), (500, 1000));
+        assert_eq!(out, bytes[500..]);
+        let (_, out) = read_request(RangeRequest::Bounded { first: 0, last: 0 })
+            .await
+            .unwrap();
+        assert_eq!(out, bytes[..1]);
+        for request in [
+            RangeRequest::From(1000),
+            RangeRequest::Suffix(0),
+            RangeRequest::Bounded {
+                first: 1000,
+                last: 2000,
+            },
+            RangeRequest::Bounded { first: 5, last: 4 },
+        ] {
+            assert_eq!(
+                refusal(p.open_range(id, Some(request)).await),
+                Refusal::RangeNotSatisfiable,
+                "{request:?}"
+            );
+        }
+        // An object the provider does not serve is not found, whatever
+        // the range.
+        let absent = ContentId::of(b"absent");
+        assert_eq!(
+            code(p.open_range(absent, Some(RangeRequest::From(5000))).await),
+            "not_found"
+        );
+        let mut whole = p.open_range(id, None).await.unwrap();
+        assert!(!whole.is_partial());
+        assert_eq!(whole.remaining(), 1000);
+        // Narrowed after the open, as a transport does after it checked
+        // request preconditions.
+        assert_eq!(
+            refusal(whole.narrow(RangeRequest::From(1000))),
+            Refusal::RangeNotSatisfiable
+        );
+        assert_eq!(whole.remaining(), 1000);
+        whole.narrow(RangeRequest::Suffix(3)).unwrap();
+        assert!(whole.is_partial());
+        assert_eq!(whole.next_chunk().await.unwrap().unwrap(), bytes[997..]);
+        assert_eq!(
+            refusal(whole.narrow(RangeRequest::From(0))),
+            Refusal::RangeNotSatisfiable
+        );
+    }
+
+    /// Restarts the fixture with a provider whose downloads look again
+    /// often.
+    async fn quick_watch(f: &mut Fixture) -> TestProvider {
+        restart_with(
+            f,
+            WatchTimings {
+                tick: Duration::from_millis(5),
+                recheck: Duration::from_millis(20),
+            },
+        )
+        .await
+    }
+
+    /// Restarts the fixture with a provider whose downloads never look on
+    /// their own while a test runs: only a wake-up of the provider ends
+    /// them.
+    async fn woken_only(f: &mut Fixture) -> TestProvider {
+        restart_with(
+            f,
+            WatchTimings {
+                tick: Duration::from_secs(3600),
+                recheck: Duration::from_secs(3600),
+            },
+        )
+        .await
+    }
+
+    async fn restart_with(f: &mut Fixture, watch: WatchTimings) -> TestProvider {
+        f.close_provider().await;
+        let p = Provider::with_options(
+            f.provider_id,
+            f.backend.clone(),
+            PgStateStore::new(f.pool.clone()),
+            HubKeys::new(f.hub.verifying_key().clone()),
+            f.clock.clone(),
+            ProviderOptions {
+                watch,
+                ..ProviderOptions::default()
+            },
+        )
+        .unwrap();
+        p.recover().await.unwrap();
+        p
+    }
+
+    async fn ends(download: &ws_storage::Download<FsBackend, PgStateStore, HubKeys, ManualClock>) {
+        tokio::time::timeout(WAIT_LIMIT, download.ended())
+            .await
+            .expect("the download did not notice that its object ended");
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn a_delisting_ends_an_open_download_at_once(pool: PgPool) {
+        let mut f = Fixture::new(pool).await;
+        let id = f.put(&object(1, 1000)).await;
+        // The download never looks on its own while the test runs; the
+        // delisting wakes it.
+        let p = woken_only(&mut f).await;
+        let download = p.open(id, None).await.unwrap();
+        p.apply_delist_page(0, &f.page(0, &[id], false))
+            .await
+            .unwrap();
+        ends(&download).await;
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn an_object_that_expires_ends_its_download(pool: PgPool) {
+        let mut f = Fixture::new(pool).await;
+        let p = quick_watch(&mut f).await;
+        let bytes = object(2, 1000);
+        let id = upload(&p, &f.grant(&bytes), &bytes)
+            .await
+            .unwrap()
+            .content_id;
+        let download = p.open(id, None).await.unwrap();
+        let called = on_end_flag(&download);
+        f.clock.set(t(T0 + 21_600 + 300));
+        ends(&download).await;
+        // The watch that saw the expiry set the signal, whose callback had
+        // run when the future ended.
+        assert!(called.load(Ordering::SeqCst));
+        assert_eq!(code(read(&p, id, None).await), "not_found");
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn a_delisting_by_another_process_ends_a_download(pool: PgPool) {
+        let mut f = Fixture::new(pool).await;
+        let p = quick_watch(&mut f).await;
+        let bytes = object(3, 1000);
+        let id = upload(&p, &f.grant(&bytes), &bytes)
+            .await
+            .unwrap()
+            .content_id;
+        let download = p.open(id, None).await.unwrap();
+        let called = on_end_flag(&download);
+        // Another process records the delisting in the shared state store.
+        PgStateStore::new(f.pool.clone()).delist(id).await.unwrap();
+        ends(&download).await;
+        assert!(called.load(Ordering::SeqCst));
+    }
+
+    /// Registers a callback on `download`'s end signal, and returns the
+    /// flag it sets.
+    fn on_end_flag(
+        download: &ws_storage::Download<FsBackend, PgStateStore, HubKeys, ManualClock>,
+    ) -> Arc<AtomicBool> {
+        let called = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&called);
+        download.on_end(move || flag.store(true, Ordering::SeqCst));
+        called
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn the_check_before_a_chunk_sets_the_end_signal(pool: PgPool) {
+        let mut f = Fixture::new(pool).await;
+        let p = woken_only(&mut f).await;
+        let bytes = object(4, 1000);
+        let id = upload(&p, &f.grant(&bytes), &bytes)
+            .await
+            .unwrap()
+            .content_id;
+        let mut download = p.open(id, None).await.unwrap();
+        let called = on_end_flag(&download);
+        // Another process delists it: nothing in this one sets the signal
+        // until a check of the download sees it.
+        PgStateStore::new(f.pool.clone()).delist(id).await.unwrap();
+        assert!(!download.has_ended());
+        assert_eq!(refusal(download.next_chunk().await), Refusal::NotFound);
+        assert!(download.has_ended());
+        assert!(called.load(Ordering::SeqCst));
+        // A callback registered after the signal runs at once.
+        let late = on_end_flag(&download);
+        assert!(late.load(Ordering::SeqCst));
+    }
+}
