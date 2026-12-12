@@ -252,11 +252,9 @@ where
             .as_ref()
             .map(|hub| hub.timings)
             .unwrap_or_default();
-        Some(DelistPoller::new(
-            self.shared.provider.clone(),
-            source,
-            timings,
-        ))
+        // The timings were checked when the API was built, so the poller
+        // takes them.
+        DelistPoller::new(self.shared.provider.clone(), source, timings).ok()
     }
 
     /// Starts the background tasks: restart recovery, retried with backoff

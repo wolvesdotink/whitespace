@@ -1,6 +1,7 @@
 //! The delist poll loop of section 7.1 of the binding: the provider as a
 //! client of the hub's delist endpoint.
 
+use std::convert::Infallible;
 use std::future::Future;
 use std::pin::Pin;
 use std::time::Duration;
@@ -13,7 +14,7 @@ use ws_storage::{
     StorageBackend, SystemClock,
 };
 
-use crate::config::{MAX_POLL_PAUSE, PollTimings};
+use crate::config::{ConfigError, MAX_POLL_PAUSE, PollTimings};
 
 /// Why a request to the hub's delist endpoint gave no page.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,6 +47,57 @@ fn until_stale(status: &DelistStatus) -> Duration {
         .as_secs()
         .saturating_add(DELIST_ALERT_SECS);
     Duration::from_secs(due.saturating_sub(status.clock.as_secs()))
+}
+
+/// Runs `fetch` for at most `timeout`, and meanwhile watches the time of
+/// the alert: after `first_check`, and then each time the status it reads
+/// says, it reads the status with `read_status` and hands it to `note`,
+/// which says whether the alert is due.
+///
+/// The deadline and the watch run side by side: a status read that takes
+/// long, such as a database that holds a connection, leaves the deadline
+/// running, and the fetch ends at it whatever the read does.
+async fn fetch_watching<R, RFut>(
+    fetch: impl Future<Output = Result<Vec<u8>, FetchError>>,
+    timeout: Duration,
+    first_check: Duration,
+    read_status: R,
+    note: impl Fn(&DelistStatus) -> bool,
+) -> Result<Vec<u8>, FetchError>
+where
+    R: Fn() -> RFut,
+    RFut: Future<Output = Result<DelistStatus, ProviderError>>,
+{
+    let fetch = tokio::time::timeout(timeout, fetch);
+    tokio::select! {
+        biased;
+        fetched = fetch => {
+            fetched.unwrap_or_else(|_| Err(FetchError::Transport("timed out".to_owned())))
+        }
+        never = watch_staleness(first_check, read_status, note) => match never {},
+    }
+}
+
+/// Checks whether the alert is due, first after `first_check`, until it
+/// is dropped.
+async fn watch_staleness<R, RFut>(
+    first_check: Duration,
+    read_status: R,
+    note: impl Fn(&DelistStatus) -> bool,
+) -> Infallible
+where
+    R: Fn() -> RFut,
+    RFut: Future<Output = Result<DelistStatus, ProviderError>>,
+{
+    let mut wait = first_check;
+    loop {
+        tokio::time::sleep(wait).await;
+        wait = match read_status().await {
+            Ok(status) if note(&status) => MAX_POLL_PAUSE,
+            Ok(status) => until_stale(&status).max(STALE_RECHECK),
+            Err(_) => STALE_RECHECK,
+        };
+    }
 }
 
 /// Where the poller gets delist pages: the hub's endpoint
@@ -127,19 +179,27 @@ where
     C: SystemClock,
 {
     /// A poller of `provider` that asks `source` with `timings`.
+    ///
+    /// # Errors
+    ///
+    /// [`ConfigError`] for timings out of the range that
+    /// [`PollTimings`] documents, such as a request timeout above
+    /// [`MAX_POLL_REQUEST_TIMEOUT`](crate::MAX_POLL_REQUEST_TIMEOUT) or a
+    /// pause above [`MAX_POLL_PAUSE`].
     pub fn new(
         provider: Provider<B, S, K, C>,
         source: std::sync::Arc<dyn DelistSource>,
         timings: PollTimings,
-    ) -> Self {
-        Self {
+    ) -> Result<Self, ConfigError> {
+        timings.check()?;
+        Ok(Self {
             provider,
             source,
             timings,
             failures: 0,
             retried_expired: false,
             stale: watch::Sender::new(false),
-        }
+        })
     }
 
     /// Whether the provider has verified no fresh page for 1800 seconds and
@@ -236,28 +296,14 @@ where
     /// most the request timeout. Meanwhile it checks at the time of the
     /// alert, by the provider clock, whether the alert is due.
     async fn fetch(&self, status: DelistStatus) -> Result<Vec<u8>, FetchError> {
-        let fetch = tokio::time::timeout(
-            self.timings.request_timeout,
+        fetch_watching(
             self.source.fetch(self.provider.id(), status.cursor),
-        );
-        let mut fetch = std::pin::pin!(fetch);
-        let mut wait = until_stale(&status);
-        loop {
-            tokio::select! {
-                biased;
-                fetched = &mut fetch => {
-                    return fetched
-                        .unwrap_or_else(|_| Err(FetchError::Transport("timed out".to_owned())));
-                }
-                () = tokio::time::sleep(wait) => {
-                    wait = match self.provider.delist_status().await {
-                        Ok(status) if self.note_staleness(&status) => MAX_POLL_PAUSE,
-                        Ok(status) => until_stale(&status).max(STALE_RECHECK),
-                        Err(_) => STALE_RECHECK,
-                    };
-                }
-            }
-        }
+            self.timings.request_timeout,
+            until_stale(&status),
+            || self.provider.delist_status(),
+            |status| self.note_staleness(status),
+        )
+        .await
     }
 
     /// Records whether the alert is due by `status`, and logs it if it is.
@@ -295,5 +341,57 @@ where
                 tokio::time::sleep(step.wait).await;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use ws_protocol::UnixTime;
+
+    use super::*;
+
+    /// A status read that tells the test it started and never ends, as a
+    /// database read held past the request timeout.
+    #[tokio::test]
+    async fn a_held_status_read_leaves_the_fetch_deadline_running() {
+        let reads = AtomicUsize::new(0);
+        let (started, mut read_started) = tokio::sync::mpsc::unbounded_channel();
+        let read_status = || {
+            reads.fetch_add(1, Ordering::SeqCst);
+            let _ = started.send(());
+            std::future::pending::<Result<DelistStatus, ProviderError>>()
+        };
+        // A fetch that never answers, and the alert due at once, so the
+        // watch reads the status before the deadline.
+        let fetched = tokio::time::timeout(
+            Duration::from_secs(30),
+            fetch_watching(
+                std::future::pending(),
+                Duration::from_millis(100),
+                Duration::ZERO,
+                read_status,
+                |_| false,
+            ),
+        )
+        .await
+        .expect("the fetch outlived its deadline while a status read was held");
+        assert_eq!(fetched, Err(FetchError::Transport("timed out".to_owned())));
+        // The status read had started and was still held when the
+        // deadline ended the fetch.
+        assert!(read_started.try_recv().is_ok());
+        assert_eq!(reads.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn until_stale_counts_from_fresh_since() {
+        let status = DelistStatus {
+            cursor: 0,
+            fresh_since: UnixTime::from_secs(1000),
+            clock: UnixTime::from_secs(1000 + DELIST_ALERT_SECS - 5),
+            stale: false,
+        };
+        assert_eq!(until_stale(&status), Duration::from_secs(5));
     }
 }

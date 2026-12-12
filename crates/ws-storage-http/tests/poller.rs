@@ -45,6 +45,7 @@ fn poller(
         source(hub, TIMINGS.request_timeout),
         TIMINGS,
     )
+    .unwrap()
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -244,7 +245,8 @@ async fn outages_back_off_and_follow_retry_after_up_to_300_seconds(pool: PgPool)
         f.provider.clone(),
         source(&hub, TIMINGS.request_timeout),
         TIMINGS,
-    );
+    )
+    .unwrap();
     let mut last = Duration::ZERO;
     for _ in 0..12 {
         last = capped.poll_once().await.wait;
@@ -264,7 +266,7 @@ async fn a_hub_that_is_down_or_hangs_is_a_failed_poll(pool: PgPool) {
     let down = Arc::new(
         HttpDelistSource::new(&format!("http://{closed}"), Duration::from_secs(5)).unwrap(),
     );
-    let mut poller = DelistPoller::new(f.provider.clone(), down, TIMINGS);
+    let mut poller = DelistPoller::new(f.provider.clone(), down, TIMINGS).unwrap();
     let step = poller.poll_once().await;
     assert!(matches!(
         step.outcome,
@@ -278,7 +280,8 @@ async fn a_hub_that_is_down_or_hangs_is_a_failed_poll(pool: PgPool) {
         f.provider.clone(),
         source(&hub, Duration::from_millis(100)),
         TIMINGS,
-    );
+    )
+    .unwrap();
     let step = poller.poll_once().await;
     assert!(matches!(
         step.outcome,
@@ -441,7 +444,8 @@ async fn delist_page_vectors(pool: PgPool) {
             provider.clone(),
             source(&hub, TIMINGS.request_timeout),
             TIMINGS,
-        );
+        )
+        .unwrap();
         let step = poller.poll_once().await;
         let expected = &case["expected"];
         match expected["result"].as_str().unwrap() {
@@ -561,7 +565,7 @@ async fn a_source_that_never_answers_fails_at_the_deadline(pool: PgPool) {
         request_timeout: Duration::from_millis(100),
         ..TIMINGS
     };
-    let mut poller = DelistPoller::new(f.provider.clone(), Arc::new(Silent), timings);
+    let mut poller = DelistPoller::new(f.provider.clone(), Arc::new(Silent), timings).unwrap();
     let step = tokio::time::timeout(WAIT_LIMIT, poller.poll_once())
         .await
         .expect("the poll outlived its deadline");
@@ -580,7 +584,7 @@ async fn the_alert_comes_while_a_fetch_is_outstanding(pool: PgPool) {
         request_timeout: ws_storage_http::MAX_POLL_REQUEST_TIMEOUT,
         ..TIMINGS
     };
-    let mut poller = DelistPoller::new(f.provider.clone(), Arc::new(Silent), timings);
+    let mut poller = DelistPoller::new(f.provider.clone(), Arc::new(Silent), timings).unwrap();
     let mut stale = poller.stale();
     // The feed counts the alert from its first reading.
     assert_eq!(
@@ -599,4 +603,29 @@ async fn the_alert_comes_while_a_fetch_is_outstanding(pool: PgPool) {
         .unwrap();
     assert!(!polling.is_finished());
     polling.abort();
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_poller_refuses_timings_out_of_range(pool: PgPool) {
+    let f = fixture(pool).await;
+    for timings in [
+        PollTimings {
+            request_timeout: ws_storage_http::MAX_POLL_REQUEST_TIMEOUT + Duration::from_secs(1),
+            ..TIMINGS
+        },
+        PollTimings {
+            request_timeout: Duration::ZERO,
+            ..TIMINGS
+        },
+        PollTimings {
+            interval: ws_storage_http::MAX_POLL_PAUSE + Duration::from_secs(1),
+            ..TIMINGS
+        },
+    ] {
+        assert!(
+            DelistPoller::new(f.provider.clone(), Arc::new(Silent), timings).is_err(),
+            "{timings:?}"
+        );
+    }
+    assert!(DelistPoller::new(f.provider.clone(), Arc::new(Silent), TIMINGS).is_ok());
 }

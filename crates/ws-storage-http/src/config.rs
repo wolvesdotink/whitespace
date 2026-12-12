@@ -221,7 +221,7 @@ impl Default for PollTimings {
 }
 
 impl PollTimings {
-    fn check(&self) -> Result<(), ConfigError> {
+    pub(crate) fn check(&self) -> Result<(), ConfigError> {
         if self.interval.is_zero() || self.interval > MAX_POLL_PAUSE {
             return Err(ConfigError(
                 "the poll interval is not above 0 and at most 300 seconds",
