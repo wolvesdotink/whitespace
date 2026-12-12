@@ -44,6 +44,9 @@ pub struct Device {
 pub struct Setup {
     pub app: axum::Router,
     pub audience: Audience,
+    /// The hub root key whose key id is the audience. A real hub keeps it
+    /// offline; tests use it to certify hub keys they make themselves.
+    pub hub_root: Arc<SigningKey>,
     /// The hub media key of this app, generated for the test.
     pub media_key: HubMediaKey,
     /// The state the app serves from, for tests that read the hub's own
@@ -72,6 +75,7 @@ impl Setup {
         Self {
             app,
             audience,
+            hub_root: Arc::new(hub),
             media_key,
             state,
         }

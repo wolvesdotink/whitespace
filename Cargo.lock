@@ -3817,6 +3817,7 @@ dependencies = [
  "ws-app",
  "ws-core",
  "ws-crypto",
+ "ws-ffi",
  "ws-identity",
  "ws-posts",
  "ws-profiles",

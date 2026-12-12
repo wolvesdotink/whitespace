@@ -36,6 +36,8 @@ sqlx = { workspace = true, features = ["macros", "migrate"] }
 tokio = { workspace = true, features = ["io-util"] }
 tower = { workspace = true, features = ["util"] }
 ws-crypto = { path = "../../crates/ws-crypto" }
+# The client core, tested against the real routes in tests/client_core.rs.
+ws-ffi.workspace = true
 ws-profiles.workspace = true
 
 [lints]

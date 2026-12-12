@@ -78,6 +78,7 @@ wasm-bindgen = "=0.2.130"
 ws-app = { path = "crates/ws-app" }
 ws-core = { path = "crates/ws-core" }
 ws-crypto = { path = "crates/ws-crypto" }
+ws-ffi = { path = "crates/ws-ffi" }
 ws-identity = { path = "crates/modules/identity" }
 ws-profiles = { path = "crates/modules/profiles" }
 ws-social = { path = "crates/modules/social" }
