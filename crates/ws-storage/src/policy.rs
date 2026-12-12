@@ -131,13 +131,22 @@ impl UploadPolicy {
 /// delisting by another process that shares the state store. The download
 /// sets its signal when one of these checks finds the object no longer
 /// served.
+///
+/// Neither is a bound on when the download observes a change. A read of
+/// the state store can wait for a database connection or a row lock, and
+/// the task that runs the checks waits to be scheduled, so both can delay
+/// observation beyond these intervals.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WatchTimings {
-    /// How often the download compares the system time with the time its
-    /// object stops being live, which costs nothing, and asks the state
-    /// store once that time has come.
+    /// How often the download compares the system time with the last
+    /// known time its object stops being live, which costs nothing. On the
+    /// first tick at or after that time, it attempts a read of the state
+    /// store. 1 second by default.
     pub tick: Duration,
-    /// How often the download asks the state store in any case.
+    /// How long after its last read attempt the download attempts another
+    /// read in any case. It reads on the first tick at or after that, so a
+    /// tick longer than this delays the read to that tick. 30 seconds by
+    /// default.
     pub recheck: Duration,
 }
 

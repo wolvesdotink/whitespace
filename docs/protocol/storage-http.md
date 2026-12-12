@@ -548,13 +548,9 @@ A provider that serves an object answers 200 for the whole object or 206 for a r
 
 If the object stops being live while the provider sends it, because it expired or was delisted, the provider stops sending at once (storage section 10.4) and ends the answer early: it closes the connection in HTTP/1.1 and resets the stream in HTTP/2 and HTTP/3. The HTTP adapter MUST stop scheduling writes and reset an active stream when it observes that the object is no longer live. Observing it and stopping the writes are one step: from the moment the adapter observes it, no write of the answer to the transport starts, also for bytes the adapter took from storage before. Bytes whose write to the transport had already started, and bytes handed to the transport before, can still arrive. The client receives fewer bytes than the size and gets `size_mismatch` by storage section 5.3.
 
-When the adapter observes the change depends on where it comes from:
+When the adapter observes the change depends on where it comes from. For a delisting or a deletion decision recorded by the provider process that sends the answer, it observes the change in the step that records it, as soon as it is durable and before any bytes are deleted.
 
-- A delisting or a deletion decision recorded by the provider process that sends the answer: in the step that records it, as soon as it is durable and before any bytes are deleted.
-- An expiry: when the provider's clock passes the time the object stops being live, within the interval at which the provider compares the two.
-- A delisting recorded by another process that shares the provider's stored state: when the sending process next reads the object's state, so the interval of those reads bounds the delay.
-
-In the reference provider (section 13), the clock comparison runs every `WatchTimings::tick`, 1 second by default, and the read of the stored state every `WatchTimings::recheck`, 30 seconds by default; the host sets both in the provider's options.
+For expiry or a delisting recorded by another process, the sending process observes the change when a fresh check finds that the object is no longer served. The reference provider compares system time with the last known expiry on each watch tick, one second by default. It attempts a state read on the first tick at or after that expiry or the configured recheck interval, whichever comes first. The recheck interval defaults to 30 seconds. Scheduling and state-store latency can delay observation beyond these intervals.
 
 A provider MUST NOT redirect a download. A client MUST NOT follow a redirect from a provider, and treats it as a failure of that location. A redirect would hand the viewer's address to a party that no location names (section 11).
 
@@ -734,7 +730,7 @@ What the provider does that this binding relies on:
 4. It checks the grant's account before the reservation, so `account_not_served` costs no reservation (section 10).
 5. It counts stored and pending bytes and concurrent uploads per account, in the state store, so the limits hold across processes (section 10). Objects and records from before this accounting count for no account.
 6. It opens an object for an open-ended or suffix range without knowing the size first (section 8.2).
-7. It tells a download when its object stops being live, by setting the download's end signal: for a delisting or a deletion decision of its own, in the step that records it, before it deletes any bytes, and again in every deletion of the generation's bytes before it starts, so a concurrent cleanup never deletes the bytes of a download that was not yet signalled; for an expiry or a delisting by another process, when the download's own check observes it (section 8.3). Setting the signal runs the transport's callback before the step goes on.
+7. It tells a download when its object stops being live, by setting the download's end signal: for a delisting or a deletion decision of its own, in the step that records it, before it deletes any bytes, and again in every deletion of the generation's bytes before it starts, so a concurrent cleanup never deletes the bytes of a download that was not yet signalled; for an expiry or a delisting by another process, when a fresh check of the download finds the object no longer served, on the schedule of section 8.3, which scheduling and state-store latency can delay. Setting the signal runs the transport's callback before the step goes on.
 
 What the adapter adds:
 

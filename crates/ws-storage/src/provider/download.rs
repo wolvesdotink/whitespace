@@ -96,16 +96,18 @@ impl RangeRequest {
 ///   generation's bytes also sets it, before it starts, since a cleanup
 ///   can find the generation on the list before the step's task got
 ///   that far.
-/// - by a check of the download itself that finds the object no longer
-///   served: an [`ended`](Self::ended) future that sees the retain until
-///   pass by the system clock (looked at every
-///   [`WatchTimings::tick`](crate::WatchTimings::tick)), its periodic
-///   recheck of the state store (every
-///   [`WatchTimings::recheck`](crate::WatchTimings::recheck)), which is how
-///   a delisting by another process that shares the state store reaches
-///   this one, or a state store that fails; and [`next_chunk`](Self::next_chunk)
-///   when its check before a chunk refuses or fails. Such a check sets the signal
-///   in the task that runs it, when it observes the change.
+/// - by a fresh check of the download itself that finds the object no
+///   longer served, or that fails. An [`ended`](Self::ended) future
+///   compares the system time with the last known retain until on each
+///   [`WatchTimings::tick`](crate::WatchTimings::tick), and attempts a
+///   read of the state store on the first tick at or after that time or
+///   [`WatchTimings::recheck`](crate::WatchTimings::recheck) after its
+///   last read attempt, whichever comes first. That read is how a
+///   delisting by another process that shares the state store reaches
+///   this one. [`next_chunk`](Self::next_chunk) checks before each chunk.
+///   Such a check sets the signal in the task that runs it, when it
+///   observes the change. Scheduling and state store latency can delay
+///   that beyond these intervals.
 ///
 /// Setting the signal runs the callbacks of [`on_end`](Self::on_end)
 /// before the setter goes on, see there.
@@ -322,17 +324,20 @@ where
     /// after the callbacks of [`on_end`](Self::on_end) ran. It does not
     /// end before that.
     ///
-    /// While it is polled, it also runs the download's own checks: every
+    /// While it is polled, it also runs the download's own checks. On each
     /// [`WatchTimings::tick`](crate::WatchTimings::tick) it compares the
-    /// system time with the time the object stops being live, and asks
-    /// the state store once that time has come; every
-    /// [`WatchTimings::recheck`](crate::WatchTimings::recheck) it asks the
-    /// state store in any case, which is how a delisting by another
-    /// process that shares the state store is noticed. A check that finds
-    /// the object no longer served, or a state store that fails, sets the
-    /// signal: a provider that cannot tell whether an object is live
-    /// stops serving it. A delisting or a deletion decision of this
-    /// provider sets the signal without it.
+    /// system time with the last known time the object stops being live.
+    /// It attempts a read of the state store on the first tick at or after
+    /// that time, or [`WatchTimings::recheck`](crate::WatchTimings::recheck)
+    /// after its last read attempt, whichever comes first; that read is
+    /// how a delisting by another process that shares the state store is
+    /// noticed. A read waits for the state store, which can wait for a
+    /// database connection or a row lock, so these intervals do not bound
+    /// when a change is observed. A check that finds the object no longer
+    /// served, or a state store that fails, sets the signal: a provider
+    /// that cannot tell whether an object is live stops serving it. A
+    /// delisting or a deletion decision of this provider sets the signal
+    /// without it.
     ///
     /// The future owns what it needs, so it can run in a task of its own.
     /// It keeps the download's signal registered with the provider while
