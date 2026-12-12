@@ -26,7 +26,8 @@ pub(crate) enum Precondition {
 
 /// Evaluates `If-Match` and then `If-None-Match` against `etag`, the
 /// quoted content id. Every field line of one field counts, as one list
-/// (RFC 9110 section 5.3).
+/// (RFC 9110 section 5.3). The field lines are read as bytes, so a line
+/// that holds obs-text, which an opaque tag may, still counts.
 pub(crate) fn evaluate(headers: &HeaderMap, etag: &str) -> Precondition {
     if headers.contains_key(header::IF_MATCH)
         && !listed(headers, header::IF_MATCH, etag, Comparison::Strong)
@@ -60,10 +61,8 @@ pub(crate) fn requested_range(headers: &HeaderMap, etag: &str) -> Option<RangeRe
     let request = parse_range(range.as_bytes())?;
     let mut conditions = headers.get_all(header::IF_RANGE).iter();
     if let Some(condition) = conditions.next() {
-        let holds = conditions.next().is_none()
-            && condition
-                .to_str()
-                .is_ok_and(|value| value.trim_matches([' ', '\t']) == etag);
+        let holds =
+            conditions.next().is_none() && trim_ows(condition.as_bytes()) == etag.as_bytes();
         if !holds {
             return None;
         }
@@ -79,68 +78,85 @@ enum Comparison {
 }
 
 /// Whether the field `name`, all its field lines read as one list, is `*`
-/// or names `etag`.
+/// or names `etag`. `*` counts only as the whole combined field value: one
+/// field line that holds nothing else (RFC 9110 sections 13.1.1 and
+/// 13.1.2). Two lines combine with a comma, so they are never `*`.
 fn listed(headers: &HeaderMap, name: header::HeaderName, etag: &str, how: Comparison) -> bool {
-    headers.get_all(name).iter().any(|value| {
-        value
-            .to_str()
-            .is_ok_and(|value| members(value).any(|member| member.matches(etag, how)))
-    })
+    let mut lines = headers.get_all(&name).iter();
+    if let (Some(only), None) = (lines.next(), lines.next())
+        && trim_ows(only.as_bytes()) == b"*"
+    {
+        return true;
+    }
+    headers
+        .get_all(name)
+        .iter()
+        .any(|line| members(line.as_bytes()).any(|member| member.matches(etag.as_bytes(), how)))
+}
+
+/// `value` without the spaces and tabs around it.
+fn trim_ows(value: &[u8]) -> &[u8] {
+    let is_ows = |byte: &u8| *byte == b' ' || *byte == b'\t';
+    let start = value.iter().position(|b| !is_ows(b)).unwrap_or(value.len());
+    let end = value
+        .iter()
+        .rposition(|b| !is_ows(b))
+        .map_or(start, |end| end + 1);
+    &value[start..end]
 }
 
 /// One member of an entity-tag list.
 #[derive(Debug, PartialEq, Eq)]
 enum Member<'a> {
-    Any,
-    Tag { weak: bool, quoted: &'a str },
+    /// An entity tag; `quoted` holds its quotes.
+    Tag { weak: bool, quoted: &'a [u8] },
+    /// Anything else, `*` included. It matches nothing.
     Other,
 }
 
 impl Member<'_> {
-    fn matches(&self, etag: &str, how: Comparison) -> bool {
+    fn matches(&self, etag: &[u8], how: Comparison) -> bool {
         match self {
-            Self::Any => true,
             Self::Tag { weak, quoted } => (!weak || how == Comparison::Weak) && *quoted == etag,
             Self::Other => false,
         }
     }
 }
 
-/// The members of one field line of `If-Match` or `If-None-Match`: `*`,
-/// or entity tags separated by commas. A tag runs from its opening quote
-/// to the next quote, so a comma inside a tag does not split it. A member
-/// that is neither is [`Member::Other`] and matches nothing.
-fn members(value: &str) -> impl Iterator<Item = Member<'_>> {
+/// The members of one field line of `If-Match` or `If-None-Match`: entity
+/// tags separated by commas, with empty members skipped. A tag runs from
+/// its opening quote to the next quote, whatever bytes lie between, so a
+/// comma or obs-text inside a tag neither splits it nor hides the tags
+/// after it. Only `W/` in uppercase makes a tag weak. A member that is not
+/// a tag is [`Member::Other`].
+fn members(value: &[u8]) -> impl Iterator<Item = Member<'_>> {
     let mut rest = value;
     std::iter::from_fn(move || {
-        rest = rest.trim_start_matches([' ', '\t', ',']);
+        let skip = rest
+            .iter()
+            .position(|b| !matches!(b, b' ' | b'\t' | b','))
+            .unwrap_or(rest.len());
+        rest = &rest[skip..];
         if rest.is_empty() {
             return None;
         }
-        let (weak, body) = match rest.strip_prefix("W/") {
+        let (weak, body) = match rest.strip_prefix(b"W/") {
             Some(body) => (true, body),
             None => (false, rest),
         };
-        if let Some(inner) = body.strip_prefix('"')
-            && let Some(end) = inner.find('"')
+        if let Some(inner) = body.strip_prefix(b"\"")
+            && let Some(end) = inner.iter().position(|b| *b == b'"')
         {
             let quoted = &body[..end + 2];
             rest = &body[end + 2..];
             // Only a separator may follow a tag.
-            let next = rest.trim_start_matches([' ', '\t']);
-            if next.is_empty() || next.starts_with(',') {
+            let next = trim_ows(rest);
+            if next.is_empty() || next.starts_with(b",") {
                 return Some(Member::Tag { weak, quoted });
             }
         }
-        if let Some(after) = rest.strip_prefix('*') {
-            let next = after.trim_start_matches([' ', '\t']);
-            if next.is_empty() || next.starts_with(',') {
-                rest = after;
-                return Some(Member::Any);
-            }
-        }
         // Skip to the next comma.
-        let end = rest.find(',').unwrap_or(rest.len());
+        let end = rest.iter().position(|b| *b == b',').unwrap_or(rest.len());
         rest = &rest[end..];
         Some(Member::Other)
     })
@@ -155,37 +171,49 @@ mod tests {
     const ETAG: &str = "\"01ab\"";
 
     fn headers(lines: &[(header::HeaderName, &'static str)]) -> HeaderMap {
+        let raw: Vec<_> = lines
+            .iter()
+            .map(|(name, value)| (name.clone(), value.as_bytes()))
+            .collect();
+        raw_headers(&raw)
+    }
+
+    fn raw_headers(lines: &[(header::HeaderName, &[u8])]) -> HeaderMap {
         let mut headers = HeaderMap::new();
         for (name, value) in lines {
-            headers.append(name.clone(), HeaderValue::from_static(value));
+            headers.append(name.clone(), HeaderValue::from_bytes(value).unwrap());
         }
         headers
     }
 
+    fn tag(weak: bool, quoted: &[u8]) -> Member<'_> {
+        Member::Tag { weak, quoted }
+    }
+
     #[test]
     fn list_members() {
-        let all: Vec<_> = members(" \"x\" ,W/\"01ab\", *, junk, \"a,b\"").collect();
+        let all: Vec<_> = members(b" \"x\" ,W/\"01ab\", *, junk, \"a,b\", w/\"01ab\"").collect();
         assert_eq!(
             all,
             [
-                Member::Tag {
-                    weak: false,
-                    quoted: "\"x\""
-                },
-                Member::Tag {
-                    weak: true,
-                    quoted: "\"01ab\""
-                },
-                Member::Any,
+                tag(false, b"\"x\""),
+                tag(true, b"\"01ab\""),
+                // `*` is no member of a list.
                 Member::Other,
-                Member::Tag {
-                    weak: false,
-                    quoted: "\"a,b\""
-                },
+                Member::Other,
+                tag(false, b"\"a,b\""),
+                // Only `W/` in uppercase is weak.
+                Member::Other,
             ]
         );
-        assert_eq!(members("\"x\"y").collect::<Vec<_>>(), [Member::Other]);
-        assert_eq!(members(",, ,").count(), 0);
+        assert_eq!(members(b"\"x\"y").collect::<Vec<_>>(), [Member::Other]);
+        assert_eq!(members(b",, ,").count(), 0);
+        // Obs-text inside a tag is part of the tag, and the tags after it
+        // still count.
+        assert_eq!(
+            members(b"\"\xff\", \"01ab\"").collect::<Vec<_>>(),
+            [tag(false, b"\"\xff\""), tag(false, b"\"01ab\"")]
+        );
     }
 
     #[test]
@@ -194,17 +222,30 @@ mod tests {
         for (lines, expected) in [
             (vec![], Precondition::Pass),
             (vec![(IF_MATCH, "*")], Precondition::Pass),
+            (vec![(IF_MATCH, " * ")], Precondition::Pass),
             (vec![(IF_MATCH, "\"x\", \"01ab\"")], Precondition::Pass),
+            (vec![(IF_MATCH, ", ,\"x\",, \"01ab\",")], Precondition::Pass),
+            (vec![(IF_MATCH, "\"a,b\", \"01ab\"")], Precondition::Pass),
             (
                 vec![(IF_MATCH, "\"x\""), (IF_MATCH, ETAG)],
                 Precondition::Pass,
             ),
             (vec![(IF_MATCH, "W/\"01ab\"")], Precondition::Failed),
             (vec![(IF_MATCH, "\"x\"")], Precondition::Failed),
+            // `*` is the whole field value or nothing.
+            (vec![(IF_MATCH, "*, \"x\"")], Precondition::Failed),
+            (
+                vec![(IF_MATCH, "*"), (IF_MATCH, "\"x\"")],
+                Precondition::Failed,
+            ),
+            (vec![(IF_MATCH, "*, \"01ab\"")], Precondition::Pass),
             (
                 vec![(IF_NONE_MATCH, "W/\"01ab\"")],
                 Precondition::NotModified,
             ),
+            (vec![(IF_NONE_MATCH, "w/\"01ab\"")], Precondition::Pass),
+            (vec![(IF_NONE_MATCH, "*")], Precondition::NotModified),
+            (vec![(IF_NONE_MATCH, "\"x\", *")], Precondition::Pass),
             (
                 vec![(IF_NONE_MATCH, "\"x\""), (IF_NONE_MATCH, ETAG)],
                 Precondition::NotModified,
@@ -218,6 +259,24 @@ mod tests {
         ] {
             assert_eq!(evaluate(&headers(&lines), ETAG), expected, "{lines:?}");
         }
+    }
+
+    #[test]
+    fn obs_text_in_a_tag_hides_no_other_tag() {
+        use header::{IF_MATCH, IF_NONE_MATCH};
+        let line: &[u8] = b"\"\xff\", \"01ab\"";
+        assert_eq!(
+            evaluate(&raw_headers(&[(IF_NONE_MATCH, line)]), ETAG),
+            Precondition::NotModified
+        );
+        assert_eq!(
+            evaluate(&raw_headers(&[(IF_MATCH, line)]), ETAG),
+            Precondition::Pass
+        );
+        assert_eq!(
+            evaluate(&raw_headers(&[(IF_MATCH, b"\"\xff\"")]), ETAG),
+            Precondition::Failed
+        );
     }
 
     #[test]
