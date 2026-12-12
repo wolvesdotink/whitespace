@@ -23,12 +23,13 @@
 //! creation in progress, also one whose hub was killed. Creation makes a
 //! staging database whose name includes the owner token, adds the token as
 //! a comment, and then renames it to the final name. If the name is taken,
-//! the rename fails and leaves that database alone. A drop removes the staging database, and removes the
-//! database only if its comment is the token; a database of that name with
-//! another comment stays, and the drop fails.
+//! the rename fails and leaves that database alone. A drop removes the
+//! staging database, and removes the database only if its comment is the
+//! token; a database of that name with another comment stays, and the drop
+//! fails.
 //!
-//! A hub that is killed cannot drop its database, so a launcher that names
-//! the database and the token drops it afterwards with `--drop`. Set
+//! If the hub is killed, the launcher can use `--drop` with the same
+//! database name and owner token to attempt cleanup. Set
 //! `WS_TEST_HUB_DATABASE` and `WS_TEST_HUB_OWNER` explicitly on startup to
 //! use the same name and token in a later `--drop` command:
 //!
@@ -325,7 +326,11 @@ mod tests {
 
     use super::*;
 
+    /// The limit of one wait or cleanup attempt.
     const WAIT_LIMIT: Duration = Duration::from_secs(30);
+    /// The limit of the whole body of the creation and drop test, which
+    /// has three waits of `WAIT_LIMIT` and a few short statements.
+    const TEST_LIMIT: Duration = Duration::from_secs(120);
 
     fn base() -> String {
         std::env::var("DATABASE_URL").expect("the test hub tests need DATABASE_URL")
@@ -386,10 +391,9 @@ mod tests {
         )
     }
 
-    /// Drops the claim's databases whatever their comment, under its lock,
-    /// and the test's own template if it has one, when the test ends, also
-    /// when it fails. The work is bounded by `WAIT_LIMIT`, so a failed test
-    /// reports instead of waiting for a lock forever.
+    /// Attempts to drop both claim databases under the claim's advisory
+    /// lock and to drop the test's private template. Each cleanup attempt
+    /// has a time limit.
     struct Cleanup {
         claim: Claim,
         template: Option<String>,
@@ -404,53 +408,66 @@ mod tests {
         }
     }
 
-    async fn clean(claim: &Claim, template: Option<&str>) -> Result<(), Error> {
+    /// Drops the claim's databases whatever their comment, under its lock.
+    async fn clean_claim(claim: &Claim) -> Result<(), Error> {
         let mut admin = connect().await?;
-        let claimed = async {
-            lock(&mut admin, claim).await?;
-            for name in [claim.staging(), claim.name.clone()] {
-                execute(
-                    &mut admin,
-                    format!("DROP DATABASE IF EXISTS {name} WITH (FORCE)"),
-                )
-                .await?;
-            }
-            unlock(&mut admin, claim).await
+        lock(&mut admin, claim).await?;
+        for name in [claim.staging(), claim.name.clone()] {
+            execute(
+                &mut admin,
+                format!("DROP DATABASE IF EXISTS {name} WITH (FORCE)"),
+            )
+            .await?;
         }
-        .await;
-        let template = match template {
-            Some(template) => {
-                execute(
-                    &mut admin,
-                    format!("DROP DATABASE IF EXISTS {template} WITH (FORCE)"),
-                )
-                .await
-            }
-            None => Ok(()),
-        };
-        claimed.and(template)
+        unlock(&mut admin, claim).await
+    }
+
+    /// Drops the test's own template, on a connection of its own.
+    async fn clean_template(template: &str) -> Result<(), Error> {
+        let mut admin = connect().await?;
+        execute(
+            &mut admin,
+            format!("DROP DATABASE IF EXISTS {template} WITH (FORCE)"),
+        )
+        .await
+    }
+
+    /// `work` with `WAIT_LIMIT` as its time limit.
+    async fn bounded(work: impl Future<Output = Result<(), Error>>) -> Result<(), Error> {
+        match tokio::time::timeout(WAIT_LIMIT, work).await {
+            Ok(done) => done,
+            Err(_) => Err("it did not finish in time".into()),
+        }
     }
 
     impl Drop for Cleanup {
         fn drop(&mut self) {
             let claim = self.claim.clone();
             let template = self.template.clone();
-            let cleaned = std::thread::spawn(move || -> Result<(), Error> {
-                let runtime = tokio::runtime::Runtime::new()?;
+            // The two attempts are separate, so a claim cleanup that fails
+            // or runs out of time does not keep the template from its own.
+            let failures = std::thread::spawn(move || -> Vec<String> {
+                let runtime = match tokio::runtime::Runtime::new() {
+                    Ok(runtime) => runtime,
+                    Err(err) => return vec![format!("no runtime for the cleanup: {err}")],
+                };
                 runtime.block_on(async {
-                    match tokio::time::timeout(WAIT_LIMIT, clean(&claim, template.as_deref())).await
-                    {
-                        Ok(cleaned) => cleaned,
-                        Err(_) => Err("the cleanup did not finish in time".into()),
+                    let mut failures = Vec::new();
+                    if let Err(err) = bounded(clean_claim(&claim)).await {
+                        failures.push(format!("the databases of {}: {err}", claim.name));
                     }
+                    if let Some(template) = &template
+                        && let Err(err) = bounded(clean_template(template)).await
+                    {
+                        failures.push(format!("the template {template}: {err}"));
+                    }
+                    failures
                 })
             })
-            .join();
-            if !matches!(cleaned, Ok(Ok(()))) && !std::thread::panicking() {
-                panic!(
-                    "could not drop the test databases of {} ({cleaned:?})",
-                    self.claim.name
-                );
+            .join()
+            .unwrap_or_else(|_| vec!["the cleanup thread panicked".to_owned()]);
+            if !failures.is_empty() && !std::thread::panicking() {
+                panic!("could not drop {}", failures.join("; "));
             }
         }
     }
@@ -475,7 +492,15 @@ mod tests {
             template: Some(template.clone()),
         };
         let mut tasks = Vec::new();
-        let outcome = drop_during_creation(&claim, &template, &mut tasks).await;
+        // The limit covers every statement of the body, also one whose
+        // answer never comes. The tasks stay outside it, so the test stops
+        // them whether the body returned or ran out of time. Dropping the
+        // body closes its connections, the lock holder's included.
+        let body = drop_during_creation(&claim, &template, &mut tasks);
+        let outcome = match tokio::time::timeout(TEST_LIMIT, body).await {
+            Ok(outcome) => outcome,
+            Err(_) => Err("the test body did not finish in time".into()),
+        };
         stop_tasks(tasks).await;
         outcome.unwrap();
     }

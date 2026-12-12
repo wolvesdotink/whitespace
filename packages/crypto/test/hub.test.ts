@@ -202,16 +202,42 @@ posix("on Linux and macOS", () => {
   });
 
   test("a deadline hook that throws rejects after the hub exits and its database is dropped", async () => {
-    const pidFile = join(dir, "hook-throws");
-    const script = `require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); ${exitOnStdinEnd}`;
-    const { launch, dropped } = node(script, {
-      armDeadline: () => {
+    // The launcher hands the hook the hub's process id, so the case does
+    // not depend on how far the hub's script got before it was stopped.
+    let hub: number | undefined;
+    const { launch, dropped } = node(exitOnStdinEnd, {
+      armDeadline: (pid) => {
+        hub = pid;
         throw new Error("the hook failed");
       },
     });
-    await expect(startHub(launch)).rejects.toThrow("the hook failed");
-    expect(dropped).toHaveLength(1);
-    expect(alive(Number(readFileSync(pidFile, "utf8")))).toBe(false);
+    const outcome = await startHub(launch).then(
+      () => undefined,
+      (error: unknown) => ({ error, dropsBefore: dropped.length }),
+    );
+    expect(outcome?.error).toEqual(new Error("the hook failed"));
+    expect(outcome?.dropsBefore).toBe(1);
+    expect(hub).toEqual(expect.any(Number));
+    expect(alive(hub as number)).toBe(false);
+  });
+
+  test("a deadline hook that fails with a value no string can show still stops the hub", async () => {
+    let hub: number | undefined;
+    const { launch, dropped } = node(exitOnStdinEnd, {
+      armDeadline: (pid) => {
+        hub = pid;
+        // An object without a prototype has no `toString`.
+        return Promise.reject(Object.create(null));
+      },
+    });
+    const outcome = await startHub(launch).then(
+      () => undefined,
+      (error: unknown) => ({ error, dropsBefore: dropped.length }),
+    );
+    expect(outcome?.error).toEqual(new Error("the deadline hook of the test hub failed"));
+    expect(outcome?.dropsBefore).toBe(1);
+    expect(hub).toEqual(expect.any(Number));
+    expect(alive(hub as number)).toBe(false);
   });
 
   test("a started hub stops when its stdin closes, once, and gets the owner token", async () => {

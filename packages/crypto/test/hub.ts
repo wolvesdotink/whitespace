@@ -34,9 +34,10 @@ export interface HubLaunch {
   /**
    * Resolves when the startup deadline starts counting. By default it
    * counts from the call. A test passes a handshake from its stand-in hub,
-   * so a short deadline cannot expire before that hub runs.
+   * so a short deadline cannot expire before that hub runs. The hook gets
+   * the hub's process id, or `undefined` if the hub could not be spawned.
    */
-  readonly armDeadline: () => Promise<void>;
+  readonly armDeadline: (pid: number | undefined) => Promise<void>;
   /** How long the hub may take to exit once its stdin closes. */
   readonly stopGrace: number;
 }
@@ -94,6 +95,20 @@ function start(command: string, args: readonly string[], env: NodeJS.ProcessEnv)
     });
   });
   return { child, exited, spawned };
+}
+
+/**
+ * `value` as an error. A value that is no `Error` and cannot be converted
+ * to a string, such as an object without a prototype, gets `fallback` as
+ * its message.
+ */
+function asError(value: unknown, fallback: string): Error {
+  if (value instanceof Error) return value;
+  try {
+    return new Error(String(value));
+  } catch {
+    return new Error(fallback);
+  }
 }
 
 /** Sends SIGKILL to the process group led by `pid`. A group that is gone is fine. */
@@ -221,7 +236,7 @@ export function startHub(overrides: Partial<HubLaunch> = {}): Promise<TestHub> {
         try {
           await launch.dropDatabase(database, owner);
         } catch (error: unknown) {
-          const reason = error instanceof Error ? error.message : String(error);
+          const reason = asError(error, "the drop failed").message;
           throw new Error(`could not drop the test database ${database}: ${reason}`);
         }
       } finally {
@@ -236,9 +251,10 @@ export function startHub(overrides: Partial<HubLaunch> = {}): Promise<TestHub> {
     let settled = false;
     let deadline: NodeJS.Timeout | undefined;
     // A continuation runs the hook after the handlers below are in place,
-    // and turns a synchronous throw into a rejection, so both go to `fail`.
+    // and turns a synchronous throw into a rejection, so both go to `fail`,
+    // whatever the hook threw.
     Promise.resolve()
-      .then(() => launch.armDeadline())
+      .then(() => launch.armDeadline(started.child.pid))
       .then(
         () => {
           if (settled) return;
@@ -247,7 +263,7 @@ export function startHub(overrides: Partial<HubLaunch> = {}): Promise<TestHub> {
             launch.startupDeadline,
           );
         },
-        (error: unknown) => fail(error instanceof Error ? error : new Error(String(error))),
+        (error: unknown) => fail(asError(error, "the deadline hook of the test hub failed")),
       );
     function fail(error: Error): void {
       if (settled) return;
@@ -256,7 +272,9 @@ export function startHub(overrides: Partial<HubLaunch> = {}): Promise<TestHub> {
       stop().then(
         () => reject(error),
         (stopError: unknown) =>
-          reject(new Error(`${error.message}; then ${(stopError as Error).message}`)),
+          reject(
+            new Error(`${error.message}; then ${asError(stopError, "the stop failed").message}`),
+          ),
       );
     }
     started.child.once("error", (error) => {
