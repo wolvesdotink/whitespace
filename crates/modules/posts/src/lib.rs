@@ -53,12 +53,15 @@
 //!
 //! The receipt time and the publication time come from the hub clock of
 //! the identity module, read after the shared lock on the post's signing
-//! key. A revocation of that key waits for the lock and reads the same
-//! clock, so its time R is never before a receipt time the hub recorded
-//! while the key was in good standing. The store's module docs explain the
-//! order. A text post is published when it is received, so both times are
-//! the same. A retry of a published post gets its first record, and no
-//! time ever changes.
+//! key and after the lock on the publication counter. A revocation of that
+//! key waits for the key's lock and reads the same clock, so its time R is
+//! never before a receipt time the hub recorded while the key was in good
+//! standing. Publications commit one after another through the counter,
+//! so their publication times never decrease along their sequence
+//! numbers. The store's module docs explain the locks and their cost. A
+//! text post is published when it is received, so both times are the
+//! same. A retry of a published post gets its first record, and no time
+//! ever changes.
 //!
 //! # The publication request
 //!
@@ -73,27 +76,41 @@
 //! # Order
 //!
 //! Both lists use one rule, [`ordering::Rule::NewestFirst`]: newest first
-//! by publication time, then by post id. Every page names it in `rule`.
-//! The [`ordering`] module docs give the rule and what it may use. The
-//! following feed inserts nothing. Collapsing a run of posts of one
-//! account is left to the app.
+//! by publication time, and within a second the post the hub published
+//! later first. That is the order of the hub's publication sequence
+//! numbers, highest first, and every page is read in it. Every page names
+//! the rule in `rule`. The [`ordering`] module docs give the rule and what
+//! it may use. The following feed inserts nothing. Collapsing a run of
+//! posts of one account is left to the app.
+//!
+//! A cursor is the sequence number of the last post a page served. So a
+//! post published during a walk lands above the walk's place and is not
+//! on it, and a walk never skips or repeats a post.
 //!
 //! # New posts in the feed
 //!
-//! Every published post gets a hub-wide sequence number, and numbers
-//! become visible in commit order (see the store's module docs). The
-//! feed's `mark` is the highest number of the snapshot that served a first
-//! page. `since=<mark>` walks exactly the posts of followed accounts with
-//! a higher number, newest first by the display order, and its last page
-//! leads on to the walk of the older posts, those up to the mark. Which
-//! posts are new never depends on the display order, and the display
-//! order never uses the number. The mark shows a signed-in caller the
-//! hub-wide number of publications: a known property, see the README.
+//! The feed's `mark` is the highest sequence number of the snapshot that
+//! served a page read without a cursor. The app passes the mark it kept as
+//! `since` on every page of a walk. A post is new if its number is above
+//! the mark, and the new posts of a walk come first, because the order is
+//! the order of the numbers. The answer says how many posts of the page
+//! are new (`new_posts`) and whether a new post follows (`caught_up`).
+//! `since` changes no post of a page. Each page shows the accounts the
+//! caller follows when it is read, so a newly followed account's posts
+//! above the walk's place are not on that walk, and they are not new
+//! against a mark taken after them: every new post is shown as new while
+//! the follows stay the same. The README gives the rule in full.
 //!
-//! A feed page reads at most one batch of rows per followed account
-//! through an index, and merges them, so its cost grows with the number of
-//! followed accounts and not with their histories. The store's
-//! module docs give the queries, and the README gives measured numbers.
+//! Cursors and marks show sequence numbers, and so the number of
+//! publications on the whole hub between two posts, or between a post and
+//! a mark. A creator's list shows nothing about its account that the list
+//! does not show anyway.
+//!
+//! A page makes one bounded index read per followed account, at most a
+//! batch of rows, and merges them, so its cost grows with the number of
+//! followed accounts and the page size, and not with their histories or
+//! the cursor's depth. The store's module docs give the query, and the
+//! README gives measured numbers.
 //!
 //! # Who sees what
 //!

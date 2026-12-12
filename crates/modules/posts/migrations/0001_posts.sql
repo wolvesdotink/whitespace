@@ -13,9 +13,10 @@ CREATE TABLE media_keys (
 );
 
 -- The publication counter: one row whose value is the sequence number of
--- the latest publication. A publication increments it as the last lock it
--- takes and holds the row until it commits, so publications commit in the
--- order of their numbers. src/store.rs explains why.
+-- the latest publication. A publication locks it before it reads the hub
+-- clock and holds the row until it commits, so publications commit in the
+-- order of their numbers and their publication times never decrease along
+-- them. src/store.rs explains why.
 CREATE TABLE publication_counter (
     one boolean PRIMARY KEY DEFAULT true CHECK (one),
     value bigint NOT NULL CHECK (value >= 0)
@@ -34,10 +35,11 @@ CREATE TABLE posts (
     account bytea NOT NULL CHECK (octet_length(account) = 16),
     received_at bigint NOT NULL CHECK (received_at >= 0),
     published_at bigint NOT NULL CHECK (published_at >= received_at),
-    -- The publication's number from publication_counter. A deleted post
-    -- keeps it. The feed tells new posts from old ones by it, and nothing
-    -- orders by it.
-    seq bigint NOT NULL UNIQUE CHECK (seq > 0),
+    -- The publication's number from publication_counter, the hub's
+    -- publication order. A deleted post keeps it. Every list orders by it,
+    -- highest first, and the feed tells new posts from old ones by it. The
+    -- largest bigint stays unused, so a first page can read below it.
+    seq bigint NOT NULL CHECK (seq > 0 AND seq < 9223372036854775807),
     deleted boolean NOT NULL DEFAULT false,
     -- The post envelope exactly as received, and the key id it names.
     envelope bytea,
@@ -62,6 +64,11 @@ CREATE TABLE posts (
     request_query text NOT NULL,
     request_body_hash bytea NOT NULL CHECK (octet_length(request_body_hash) = 32),
     request_body bytea,
+    -- Every number belongs to one post. The check uses a hash index,
+    -- which serves equality only, so a page cannot read a range of
+    -- numbers across all accounts: its one way to read posts is
+    -- posts_by_account_seq, one bounded read per account (src/store.rs).
+    CONSTRAINT posts_seq_unique EXCLUDE USING hash (seq WITH =),
     CHECK (deleted = (envelope IS NULL)),
     CHECK (
         (envelope IS NULL) = (signer_key_id IS NULL)
@@ -71,11 +78,6 @@ CREATE TABLE posts (
     )
 );
 
--- A creator's posts and the following feed, newest first by publication
--- time, ties broken by post id.
-CREATE INDEX posts_by_account ON posts (account, published_at DESC, post_id DESC)
-    WHERE NOT deleted;
-
--- The feed's walk of new posts: each followed account's posts above a
--- publication sequence number.
-CREATE INDEX posts_by_account_seq ON posts (account, seq) WHERE NOT deleted;
+-- A creator's posts and the following feed: each account's posts, highest
+-- sequence number first.
+CREATE INDEX posts_by_account_seq ON posts (account, seq DESC) WHERE NOT deleted;

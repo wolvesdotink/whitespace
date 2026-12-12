@@ -10,10 +10,18 @@
 //!    each post's publication record (section 12.3 of
 //!    `docs/protocol/posts.md`). Not by the creator's `created at`, which
 //!    the creator could move.
-//! 2. Posts with the same publication time, which has whole seconds, by
-//!    post id, larger first. The post id is the content id of the
-//!    envelope, so nobody chooses where a post lands among posts of the
-//!    same second, and the order is total.
+//! 2. Posts with the same publication time, which has whole seconds, in
+//!    the order the hub published them, the later first.
+//!
+//! Both come from one number: the hub's publication sequence number, which
+//! the hub hands out one after another and in the order of the commits.
+//! A publication reads the hub clock while it holds the counter that hands
+//! out the numbers, and the hub clock never goes back, so the publication
+//! time never decreases as the number grows (see `crate::store`). Sorting
+//! by the number, highest first, is therefore the same as sorting by
+//! publication time and then by publication order within a second. The
+//! order is total, and nobody but the hub chooses where a post lands: the
+//! creator controls neither the number nor the time.
 //!
 //! Nothing else decides the order and nothing is inserted: no
 //! recommendation, no paid placement, and nothing about the
@@ -37,6 +45,7 @@
 //!     post_id: ContentId::of(b"post"),
 //!     account: AccountId::from_bytes([1; 16]),
 //!     published_at: UnixTime::from_secs(1),
+//!     seq: 1,
 //!     likes: 3,
 //! };
 //! ```
@@ -69,8 +78,9 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use ws_protocol::{AccountId, ContentId, UnixTime};
 
-/// The public attributes of one post that ordering may use. Each comes from
-/// the post's publication record, which anyone can verify.
+/// The public attributes of one post that ordering may use: what its
+/// publication record states, which anyone can verify, and the hub's
+/// publication order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PostAttributes {
     /// The post id.
@@ -79,6 +89,10 @@ pub struct PostAttributes {
     pub account: AccountId,
     /// When the hub published the post.
     pub published_at: UnixTime,
+    /// The hub's publication sequence number: the post's place in the
+    /// order in which the hub published posts. Lists show it to callers
+    /// as their cursors.
+    pub seq: u64,
 }
 
 /// Everything an ordering function may look at.
@@ -101,9 +115,10 @@ pub struct OrderingInput {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Rule {
-    /// Newest first by the hub's publication time, and by post id, larger
-    /// first, among posts of the same second. Nothing else counts and
-    /// nothing is inserted.
+    /// Newest first by the hub's publication time, and among posts of the
+    /// same second the one the hub published later first: highest
+    /// publication sequence number first. Nothing else counts and nothing
+    /// is inserted.
     NewestFirst,
 }
 
@@ -115,23 +130,20 @@ impl Rule {
         }
     }
 
-    /// The `ORDER BY` of the rule over the columns `published_at` and
-    /// `post_id`. The store's page query spells it out, as `sqlx` takes
-    /// only literal SQL, and a unit test checks that the two agree.
+    /// The `ORDER BY` of the rule over the column `seq`. The store's page
+    /// query spells it out, as `sqlx` takes only literal SQL, and a unit
+    /// test checks that the two agree.
     #[cfg(test)]
     pub(crate) const fn sql_order(self) -> &'static str {
         match self {
-            Self::NewestFirst => "published_at DESC, post_id DESC",
+            Self::NewestFirst => "seq DESC",
         }
     }
 
     /// Whether `a` comes before `b` in a list by this rule.
     pub fn compare(self, a: &PostAttributes, b: &PostAttributes) -> Ordering {
         match self {
-            Self::NewestFirst => b
-                .published_at
-                .cmp(&a.published_at)
-                .then_with(|| b.post_id.to_bytes().cmp(&a.post_id.to_bytes())),
+            Self::NewestFirst => b.seq.cmp(&a.seq),
         }
     }
 
@@ -155,42 +167,59 @@ impl Rule {
 mod tests {
     use super::*;
 
-    fn post(seed: u8, account: u8, at: u64) -> PostAttributes {
+    /// A post with sequence number `seq`, published at `at`.
+    fn post(seq: u64, account: u8, at: u64) -> PostAttributes {
         PostAttributes {
-            post_id: ContentId::of(&[seed]),
+            post_id: ContentId::of(&seq.to_be_bytes()),
             account: AccountId::from_bytes([account; 16]),
             published_at: UnixTime::from_secs(at),
+            seq,
         }
     }
 
     #[test]
-    fn newest_first_then_larger_post_id() {
+    fn newest_first_then_published_later_first() {
+        // Times never decrease along the numbers, as the hub hands them out.
         let posts = vec![
             post(1, 1, 10),
-            post(2, 2, 30),
-            post(3, 1, 20),
-            post(4, 2, 20),
+            post(4, 2, 30),
+            post(2, 1, 20),
+            post(3, 2, 20),
         ];
         let ordered = Rule::NewestFirst.order(OrderingInput {
-            posts: posts.clone(),
+            posts,
             follows: None,
             seed: [0; 32],
         });
-        let times: Vec<u64> = ordered.iter().map(|p| p.published_at.as_secs()).collect();
-        assert_eq!(times, [30, 20, 20, 10]);
-        let (a, b) = (posts[2], posts[3]);
-        let larger = if a.post_id.to_bytes() > b.post_id.to_bytes() {
-            a
-        } else {
-            b
-        };
-        assert_eq!(ordered[1], larger);
+        let order: Vec<(u64, u64)> = ordered
+            .iter()
+            .map(|p| (p.seq, p.published_at.as_secs()))
+            .collect();
+        assert_eq!(order, [(4, 30), (3, 20), (2, 20), (1, 10)]);
+    }
+
+    #[test]
+    fn the_post_id_does_not_decide() {
+        // Two posts of one second: the later publication comes first,
+        // whichever post id is larger.
+        let mut a = post(1, 1, 10);
+        let mut b = post(2, 1, 10);
+        for (small, large) in [([0x00; 32], [0xff; 32]), ([0xff; 32], [0x00; 32])] {
+            a.post_id = ContentId::of(&small);
+            b.post_id = ContentId::of(&large);
+            let ordered = Rule::NewestFirst.order(OrderingInput {
+                posts: vec![a, b],
+                follows: None,
+                seed: [0; 32],
+            });
+            assert_eq!(ordered, [b, a]);
+        }
     }
 
     #[test]
     fn a_list_from_the_follow_graph_keeps_followed_accounts_only() {
         let ordered = Rule::NewestFirst.order(OrderingInput {
-            posts: vec![post(1, 1, 10), post(2, 2, 30), post(3, 3, 20)],
+            posts: vec![post(1, 1, 10), post(3, 2, 30), post(2, 3, 20)],
             follows: Some(vec![
                 AccountId::from_bytes([1; 16]),
                 AccountId::from_bytes([3; 16]),
@@ -213,9 +242,6 @@ mod tests {
             serde_json::to_value(Rule::NewestFirst).ok(),
             Some(serde_json::json!(Rule::NewestFirst.as_str()))
         );
-        assert_eq!(
-            Rule::NewestFirst.sql_order(),
-            "published_at DESC, post_id DESC"
-        );
+        assert_eq!(Rule::NewestFirst.sql_order(), "seq DESC");
     }
 }

@@ -226,7 +226,9 @@ async fn the_feed_reads_the_follow_graph_of_the_social_module(pool: PgPool) {
         .collect();
     assert_eq!(ids, [ContentId::of(&quills).to_text()]);
     assert_eq!(body["rule"], "newest_first");
-    assert_eq!(body["caught_up"], true);
+    // Without since, the page says nothing about new posts.
+    assert!(body["caught_up"].is_null());
+    assert!(body["mark"].is_string());
 
     // The signed query counts: a changed query breaks the signature.
     let signature = setup.sign(&reader, reader.account, "GET", "/posts/feed?limit=10", "");

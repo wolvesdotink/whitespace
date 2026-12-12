@@ -133,6 +133,65 @@ async fn publication_times_never_decrease_under_concurrent_publishes(pool: PgPoo
     assert_never_decreasing(&times);
 }
 
+/// The feed's order agrees with the publication times the records state:
+/// they never increase down the feed, also for posts that were published
+/// at the same time and in the same second.
+#[sqlx::test(migrations = false)]
+async fn the_feed_order_agrees_with_the_signed_publication_times(pool: PgPool) {
+    let (site, gates) = gated_site(pool).await;
+    let reader = account(30);
+    let mut creators = Vec::new();
+    for seed in 1..=4 {
+        let creator = site.creator(account(seed), seed).await;
+        site.follow(reader, creator.account).await;
+        creators.push(creator);
+    }
+    for round in 0..3u64 {
+        // One publication checked and waiting before the counter, one
+        // holding the counter, and a third queued behind it, while the
+        // clock moves on.
+        let checked = gates.arm(Point::PublishChecked);
+        let a = &creators[0];
+        let first = spawn_publish(&site, a, &a.post_at(&[&format!("A{round}.")], START));
+        checked.reached().await;
+        let locked = gates.arm(Point::PublishLocked);
+        let b = &creators[1];
+        let second = spawn_publish(&site, b, &b.post_at(&[&format!("B{round}.")], START));
+        locked.reached().await;
+        let c = &creators[2];
+        let third = spawn_publish(&site, c, &c.post_at(&[&format!("C{round}.")], START));
+        site.wait_for_lock_waiters(1).await;
+        site.set_clock(START + 2 * round + 1).await;
+        checked.release();
+        locked.release();
+        for task in [first, second, third] {
+            join(task).await.assert_status(StatusCode::CREATED);
+        }
+        let d = &creators[3];
+        site.publish(d, &d.post_at(&[&format!("D{round}.")], START))
+            .await
+            .assert_status(StatusCode::CREATED);
+    }
+    for limit in ["1", "5", "50"] {
+        let mut times = Vec::new();
+        let mut query = format!("limit={limit}");
+        loop {
+            let page = site.feed(reader, &query).await;
+            for post in page.body["posts"].as_array().into_iter().flatten() {
+                let record = unb64(post["publication"].as_str().unwrap_or_default());
+                times.push(signed_time(&record));
+            }
+            match page.text("next_cursor") {
+                Some(cursor) => query = format!("limit={limit}&cursor={cursor}"),
+                None => break,
+            }
+        }
+        assert_eq!(times.len(), 12, "{limit}");
+        times.reverse();
+        assert_never_decreasing(&times);
+    }
+}
+
 #[sqlx::test(migrations = false)]
 async fn no_lower_number_becomes_visible_after_a_higher_one(pool: PgPool) {
     let (site, gates) = gated_site(pool).await;
@@ -179,9 +238,6 @@ async fn no_lower_number_becomes_visible_after_a_higher_one(pool: PgPool) {
     join(first).await.assert_status(StatusCode::CREATED);
     join(second).await.assert_status(StatusCode::CREATED);
 
-    let mut after = site.feed(reader, "").await.post_ids();
-    after.sort_unstable();
-    let mut expected = vec![post_id(&a), post_id(&b)];
-    expected.sort_unstable();
-    assert_eq!(after, expected);
+    let after = site.feed(reader, "").await;
+    assert_eq!(after.post_ids(), [post_id(&b), post_id(&a)]);
 }

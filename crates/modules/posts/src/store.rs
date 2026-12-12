@@ -92,18 +92,21 @@
 //! [`page`]. So an answer is the same with or without a withheld row, and
 //! a cursor never names a post the hub did not serve.
 //!
-//! # The work of a feed page
+//! # The work of a page
 //!
-//! A page of the feed reads each followed account on its own, through a
-//! lateral join over the followed accounts, and merges the rows: see
-//! [`PAGE_SQL`] and [`NEW_PAGE_SQL`]. A batch reads at most `batch` rows
-//! per account in display order, or, in the walk of new posts, the
-//! account's posts above the mark. Either way it costs one index descent
-//! per followed account, even for an account without posts, and never
-//! reads an account's older history. `tests::plan` holds both queries to
-//! these bounds, under custom and generic plans. The social module lets
-//! an account follow up to 5000 accounts, which is the most descents one
-//! batch makes.
+//! A page of a creator's posts or of the feed reads each account on its
+//! own, through a lateral join over the followed accounts, and merges the
+//! rows by sequence number: see [`PAGE_SQL`]. Per page it makes one
+//! bounded index read per followed account: at most a batch of rows
+//! through `posts_by_account_seq`, below the cursor. The cost depends on
+//! the number of followed accounts and the page size, never on how far
+//! down the cursor is, how long the histories are, or the `since` of the
+//! request, which never reaches the store. The transaction of a page turns
+//! bitmap scans off ([`PAGE_PLANNER`]), and the uniqueness of sequence
+//! numbers uses a hash index, so each account's read has one plan.
+//! `tests::plan` holds the query to this bound under custom and generic
+//! plans. The social module lets an account follow up to 5000 accounts,
+//! which is the most index reads one batch makes.
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{
@@ -140,21 +143,14 @@ pub(crate) enum Outcome {
     Existing(Vec<u8>),
 }
 
-/// A place in a list: the publication time and the post id of a post.
-/// A page holds the posts below it in the order of the rule.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct Position {
-    pub(crate) published_at: u64,
-    pub(crate) post_id: [u8; 33],
-}
-
-/// A post the store may serve: its envelope and record, exactly as stored.
+/// A post the store may serve: its envelope and record, exactly as stored,
+/// and its sequence number, its place in every list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ServedPost {
     pub(crate) post_id: ContentId,
     pub(crate) envelope: Vec<u8>,
     pub(crate) record: Vec<u8>,
-    pub(crate) position: Position,
+    pub(crate) seq: u64,
 }
 
 /// Posts to serve.
@@ -167,9 +163,18 @@ pub(crate) struct Served {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Page {
     pub(crate) served: Served,
-    /// The position of the last post of the page, if the list goes on
-    /// after it with a post the hub serves.
-    pub(crate) next: Option<Position>,
+    /// The sequence number of the first post after the page that the hub
+    /// serves, if the list goes on.
+    pub(crate) following: Option<u64>,
+}
+
+impl Page {
+    /// The place the next page starts below: the sequence number of the
+    /// last post of this page, if the list goes on after it.
+    pub(crate) fn next(&self) -> Option<u64> {
+        self.following?;
+        self.served.posts.last().map(|post| post.seq)
+    }
 }
 
 /// Begins a writing transaction at `READ COMMITTED`, see the module docs.
@@ -187,6 +192,23 @@ async fn begin_read(pool: &PgPool) -> Result<Transaction<'static, Postgres>, Fai
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
         .execute(&mut *tx)
         .await?;
+    Ok(tx)
+}
+
+/// The planner setting of every list page, for its transaction only. A
+/// bitmap scan reads every row of an account below the place and sorts
+/// them, so its cost grows with the account's history below the cursor,
+/// and Postgres picks it when it expects few rows, as for an account whose
+/// history it underestimates. Without it the only plan for each account's
+/// read is the ordered scan of `posts_by_account_seq` that stops after the
+/// batch. `tests::plan` runs the page query with the same setting.
+pub(crate) const PAGE_PLANNER: &str = "SET LOCAL enable_bitmapscan = off";
+
+/// Begins the reading transaction of a list page: one snapshot, and
+/// [`PAGE_PLANNER`].
+async fn begin_page(pool: &PgPool) -> Result<Transaction<'static, Postgres>, Failure> {
+    let mut tx = begin_read(pool).await?;
+    sqlx::query(PAGE_PLANNER).execute(&mut *tx).await?;
     Ok(tx)
 }
 
@@ -303,7 +325,7 @@ pub(crate) async fn publish(
         return match decision {
             Decision::Refuse(failure) => Err(failure),
             Decision::Existing(record) => Ok(Outcome::Existing(record)),
-            Decision::Publish(_) => Err(Failure::Internal(
+            Decision::Publish => Err(Failure::Internal(
                 "a post the checks without the time refused passed them with it",
             )),
         };
@@ -384,7 +406,7 @@ pub(crate) async fn publish(
 enum Decision {
     Refuse(Failure),
     Existing(Vec<u8>),
-    Publish(ws_protocol::post::VerifiedPost),
+    Publish,
 }
 
 fn decide(
@@ -412,7 +434,7 @@ fn decide(
             Decision::Refuse(Failure::Internal("a published post without a record"))
         }
         None => match check::publishable(&post) {
-            Ok(()) => Decision::Publish(post),
+            Ok(()) => Decision::Publish,
             Err(failure) => Decision::Refuse(failure),
         },
     }
@@ -479,7 +501,8 @@ struct Row {
     post_id: ContentId,
     account: AccountId,
     received_at: UnixTime,
-    position: Position,
+    published_at: UnixTime,
+    seq: u64,
     envelope: Vec<u8>,
     signer_key_id: KeyId,
     record: Vec<u8>,
@@ -490,6 +513,7 @@ type DbRow = (
     Vec<u8>,
     i64,
     i64,
+    i64,
     Option<Vec<u8>>,
     Option<Vec<u8>>,
     Option<Vec<u8>>,
@@ -498,28 +522,21 @@ type DbRow = (
 /// The columns of a [`DbRow`], as a literal for `concat!`.
 macro_rules! select_posts {
     () => {
-        "SELECT post_id, account, received_at, published_at, envelope,
+        "SELECT post_id, account, received_at, published_at, seq, envelope,
                 signer_key_id, record
          FROM posts.posts"
     };
 }
 
 fn row(db: DbRow) -> Result<Row, Failure> {
-    let (post_id, account, received_at, published_at, envelope, signer, record) = db;
+    let (post_id, account, received_at, published_at, seq, envelope, signer, record) = db;
     let missing = || Failure::Internal("a published post without its envelope or record");
-    let published_at = text::time_from_db(published_at)?;
-    let post_bytes: [u8; 33] = post_id
-        .as_slice()
-        .try_into()
-        .map_err(|_| Failure::Internal("a post id of the wrong length in the database"))?;
     Ok(Row {
         post_id: text::post_id_from_db(&post_id)?,
         account: text::account_from_db(&account)?,
         received_at: UnixTime::from_secs(text::time_from_db(received_at)?),
-        position: Position {
-            published_at,
-            post_id: post_bytes,
-        },
+        published_at: UnixTime::from_secs(text::time_from_db(published_at)?),
+        seq: text::seq_from_db(seq)?,
         envelope: envelope.ok_or_else(missing)?,
         signer_key_id: text::key_id_from_db(&signer.ok_or_else(missing)?)?,
         record: record.ok_or_else(missing)?,
@@ -572,7 +589,7 @@ fn served(rows: Vec<Row>) -> Served {
                 post_id: row.post_id,
                 envelope: row.envelope,
                 record: row.record,
-                position: row.position,
+                seq: row.seq,
             })
             .collect(),
     }
@@ -602,116 +619,48 @@ pub(crate) async fn read(
     Ok((!rows.is_empty()).then(|| served(rows)))
 }
 
-/// The bounds of a page: the posts strictly below `before` in the order
-/// of the rule, or from the top without it, whose sequence number is
-/// above `seq_above` and at or below `seq_at_most`. Sequence numbers start
-/// at 1, so a `seq_above` of 0 leaves nothing out at the bottom.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct Bounds {
-    pub(crate) before: Option<Position>,
-    pub(crate) seq_above: u64,
-    pub(crate) seq_at_most: u64,
-}
-
-impl Bounds {
-    /// Every post, from the top.
-    pub(crate) const fn all() -> Self {
-        Self {
-            before: None,
-            seq_above: 0,
-            seq_at_most: i64::MAX.unsigned_abs(),
-        }
-    }
-}
-
-/// The columns of a page query, from the lateral rows `p`.
-macro_rules! select_page {
-    () => {
-        "SELECT p.post_id, p.account, p.received_at, p.published_at, p.envelope,
-                p.signer_key_id, p.record
-         FROM unnest($1::bytea[]) AS f(account)
-         CROSS JOIN LATERAL ("
-    };
-}
-
-/// The end of a page query: the rows of all accounts together, in the
-/// order of the rule, at most `$limit`.
-macro_rules! merge_page {
-    ($limit:literal) => {
-        concat!(
-            "
-         ) p
-         ORDER BY p.published_at DESC, p.post_id DESC
-         LIMIT ",
-            $limit
-        )
-    };
-}
-
-/// The query of a page of a creator's posts, or of a walk of the feed
-/// without a lower sequence bound. For each account `$1` names, it reads
-/// at most `$5` rows through the index `posts_by_account`, in the order of
-/// the rule, from the place `($2, $3)` down, skipping posts above the
-/// walk's upper bound `$4`. Then it merges them and keeps the first `$5`.
-/// So a page reads at most `$5` rows per account, however long the
-/// accounts' histories are, plus the posts published since the walk
-/// began, which it skips.
-///
-/// The query has no lower sequence bound, not even a bound of 0 that
-/// holds for every post: with one, a generic plan, made once for all
-/// parameter values, takes the range of sequence numbers for a narrow one
-/// and reads every post of the accounts through `posts_by_account_seq`.
-/// `tests::plan` holds both plans to the rows they read.
+/// The query of a page of a creator's posts or of the feed. For each
+/// account `$1` names, it reads at most `$3` rows through the index
+/// `posts_by_account_seq`, highest sequence number first, below the number
+/// `$2`. Then it merges them and keeps the first `$3`. So a page reads at
+/// most `$3` rows per account with one bounded index read each, however
+/// long the accounts' histories are and however far down the place is.
 ///
 /// Both `ORDER BY` clauses are the rule's, see `Rule::sql_order`, and a
 /// unit test holds them together. Without a cursor the page starts below
-/// a place above every post: no post id is all ones, because its first
-/// byte names a hash algorithm.
-pub(crate) const PAGE_SQL: &str = concat!(
-    select_page!(),
-    "
-         SELECT q.* FROM posts.posts q
-         WHERE q.account = f.account AND NOT q.deleted
-           AND (q.published_at, q.post_id) < ($2, $3)
-           AND q.seq <= $4
-         ORDER BY q.published_at DESC, q.post_id DESC
-         LIMIT $5",
-    merge_page!("$5")
-);
+/// the largest `bigint`, which no sequence number reaches.
+pub(crate) const PAGE_SQL: &str =
+    "SELECT p.post_id, p.account, p.received_at, p.published_at, p.seq,
+                p.envelope, p.signer_key_id, p.record
+         FROM unnest($1::bytea[]) AS f(account)
+         CROSS JOIN LATERAL (
+             SELECT q.* FROM posts.posts q
+             WHERE q.account = f.account AND NOT q.deleted AND q.seq < $2
+             ORDER BY q.seq DESC
+             LIMIT $3
+         ) p
+         ORDER BY p.seq DESC
+         LIMIT $3";
 
-/// The query of a page of a walk of new posts, with the lower sequence
-/// bound `$4`. For each account, it finds the posts above `$4` through the
-/// index `posts_by_account_seq`, keeps the first `$6` in the order of the
-/// rule below the place `($2, $3)`, and merges as [`PAGE_SQL`] does. The
-/// display order index would read an account's whole history to find that
-/// it has no new post, so this query reads each account's new posts
-/// instead, and sorts them, which are few when the mark is recent.
-pub(crate) const NEW_PAGE_SQL: &str = concat!(
-    select_page!(),
-    "
-         SELECT q.* FROM posts.posts q
-         WHERE q.account = f.account AND NOT q.deleted
-           AND q.seq > $4 AND q.seq <= $5
-           AND (q.published_at, q.post_id) < ($2, $3)
-         ORDER BY q.published_at DESC, q.post_id DESC
-         LIMIT $6",
-    merge_page!("$6")
-);
+/// The place above every post: the largest `bigint`, which the table's
+/// check keeps every sequence number below.
+const TOP: u64 = i64::MAX.unsigned_abs();
 
 /// The most rows one batch of a page reads. See [`page`].
 const MAX_BATCH: i64 = 1024;
 
-/// One page of at most `limit` posts of `accounts` within `bounds`, in
-/// the order of the rule, with only posts the hub may serve. `follows` is
-/// the reader's follow graph for a list built from it.
+/// One page of at most `limit` posts of `accounts` below the sequence
+/// number `before`, or from the top without it, in the order of the rule,
+/// with only posts the hub may serve. `follows` is the reader's follow
+/// graph for a list built from it.
 ///
-/// The page, its end and its cursor depend on servable rows only, so a
-/// withheld row changes nothing in the answer. The page scans the rows
-/// below the cursor in batches, in the order of the rule, drops the
+/// The page, its end and the post after it depend on servable rows only,
+/// so a withheld row changes nothing in the answer. The page scans the
+/// rows below the cursor in batches, in the order of the rule, drops the
 /// withheld ones by the key directory, and goes on until it holds
 /// `limit + 1` servable rows or the rows end. The first `limit` are the
-/// page. The extra one only tells that the list goes on, and the cursor
-/// names the last post of the page, which the hub serves.
+/// page. The extra one tells that the list goes on and what comes next,
+/// and the cursor names the last post of the page, which the hub serves.
 ///
 /// The first batch reads `limit + 1` rows, and each further batch twice as
 /// many as the one before, up to [`MAX_BATCH`]. A page whose rows are all
@@ -725,41 +674,25 @@ async fn page(
     directory: &dyn KeyDirectory,
     accounts: &[AccountId],
     follows: Option<Vec<AccountId>>,
-    bounds: Bounds,
+    before: Option<u64>,
     limit: u32,
 ) -> Result<Page, Failure> {
     let ids: Vec<Vec<u8>> = accounts.iter().map(|a| a.as_bytes().to_vec()).collect();
-    let mut below = bounds.before.unwrap_or(Position {
-        published_at: i64::MAX.unsigned_abs(),
-        post_id: [0xff; 33],
-    });
-    let seq_above = text::seq_to_db(bounds.seq_above)?;
-    let seq_at_most = text::seq_to_db(bounds.seq_at_most)?;
+    let mut below = before.unwrap_or(TOP);
     let take = usize::try_from(limit).unwrap_or(usize::MAX);
     let mut batch = i64::from(limit) + 1;
     let mut rows: Vec<Row> = Vec::with_capacity(take + 1);
     loop {
-        let query = if bounds.seq_above == 0 {
-            sqlx::query_as(PAGE_SQL)
-                .bind(&ids)
-                .bind(text::time_to_db(below.published_at)?)
-                .bind(&below.post_id[..])
-        } else {
-            sqlx::query_as(NEW_PAGE_SQL)
-                .bind(&ids)
-                .bind(text::time_to_db(below.published_at)?)
-                .bind(&below.post_id[..])
-                .bind(seq_above)
-        };
-        let selected: Vec<DbRow> = query
-            .bind(seq_at_most)
+        let selected: Vec<DbRow> = sqlx::query_as(PAGE_SQL)
+            .bind(&ids)
+            .bind(text::seq_to_db(below)?)
             .bind(batch)
             .fetch_all(&mut *conn)
             .await?;
         let ended = i64::try_from(selected.len()).unwrap_or(i64::MAX) < batch;
         let selected: Vec<Row> = selected.into_iter().map(row).collect::<Result<_, _>>()?;
         if let Some(last) = selected.last() {
-            below = last.position;
+            below = last.seq;
         }
         rows.extend(servable(conn, directory, selected).await?);
         if rows.len() > take || ended {
@@ -767,13 +700,8 @@ async fn page(
         }
         batch = (batch * 2).min(MAX_BATCH);
     }
-    let more = rows.len() > take;
+    let following = rows.get(take).map(|row| row.seq);
     rows.truncate(take);
-    let next = if more {
-        rows.last().map(|row| row.position)
-    } else {
-        None
-    };
 
     // The rule's function decides the order of what was selected.
     let ordered = RULE.order(OrderingInput {
@@ -782,7 +710,8 @@ async fn page(
             .map(|row| PostAttributes {
                 post_id: row.post_id,
                 account: row.account,
-                published_at: UnixTime::from_secs(row.position.published_at),
+                published_at: row.published_at,
+                seq: row.seq,
             })
             .collect(),
         follows,
@@ -799,80 +728,54 @@ async fn page(
     }
     Ok(Page {
         served: served(sorted),
-        next,
+        following,
     })
 }
 
-/// One page of the posts of `account`, newest first.
+/// One page of the posts of `account`, newest first, below the sequence
+/// number `before`.
 pub(crate) async fn account_page(
     pool: &PgPool,
     directory: &dyn KeyDirectory,
     account: &AccountId,
-    before: Option<Position>,
+    before: Option<u64>,
     limit: u32,
 ) -> Result<Page, Failure> {
-    let mut tx = begin_read(pool).await?;
-    let bounds = Bounds {
-        before,
-        ..Bounds::all()
-    };
-    let page = page(&mut tx, directory, &[*account], None, bounds, limit).await?;
+    let mut tx = begin_page(pool).await?;
+    let page = page(&mut tx, directory, &[*account], None, before, limit).await?;
     tx.commit().await?;
     Ok(page)
 }
 
-/// The highest sequence number the snapshot of `conn` sees.
-async fn snapshot_mark(conn: &mut PgConnection) -> Result<u64, Failure> {
-    let value: i64 = sqlx::query_scalar("SELECT value FROM posts.publication_counter")
-        .fetch_one(&mut *conn)
-        .await?;
-    text::seq_from_db(value)
-}
-
-/// The place and the sequence bounds of a feed page, as a walk gives
-/// them. `seq_at_most` is `None` on the first page of a walk.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct FeedBounds {
-    pub(crate) before: Option<Position>,
-    pub(crate) seq_above: u64,
-    pub(crate) seq_at_most: Option<u64>,
-}
-
 /// One page of the following feed of `reader`: the posts of the accounts
-/// it follows, newest first, within `bounds`. Without `seq_at_most`, the
-/// page is the first of a walk, and its upper bound is the highest
-/// sequence number of the snapshot, so that the walk shows no post
-/// published after it began. Returns the page and the upper bound.
+/// it follows when the page is read, newest first, below the sequence
+/// number `before`. Returns the page and the highest sequence number its
+/// snapshot sees, the mark of a page read without a cursor.
 pub(crate) async fn feed_page(
     pool: &PgPool,
     directory: &dyn KeyDirectory,
     graph: &dyn FollowGraph,
     reader: &AccountId,
-    bounds: FeedBounds,
+    before: Option<u64>,
     limit: u32,
 ) -> Result<(Page, u64), Failure> {
-    let mut tx = begin_read(pool).await?;
+    let mut tx = begin_page(pool).await?;
     let follows = graph.following(&mut tx, reader).await?;
-    let seq_at_most = match bounds.seq_at_most {
-        Some(at_most) => at_most,
-        None => snapshot_mark(&mut tx).await?,
-    };
-    let bounds = Bounds {
-        before: bounds.before,
-        seq_above: bounds.seq_above,
-        seq_at_most,
-    };
+    let mark: i64 = sqlx::query_scalar("SELECT value FROM posts.publication_counter")
+        .fetch_one(&mut *tx)
+        .await?;
+    let mark = text::seq_from_db(mark)?;
     let page = page(
         &mut tx,
         directory,
         &follows,
         Some(follows.clone()),
-        bounds,
+        before,
         limit,
     )
     .await?;
     tx.commit().await?;
-    Ok((page, seq_at_most))
+    Ok((page, mark))
 }
 
 #[cfg(test)]
@@ -889,10 +792,8 @@ mod unit {
                 .collect();
             format!("ORDER BY {}\n", terms.join(", "))
         };
-        for sql in [PAGE_SQL, NEW_PAGE_SQL] {
-            assert!(sql.contains(&order("q")), "{sql}");
-            assert!(sql.contains(&order("p")), "{sql}");
-        }
+        assert!(PAGE_SQL.contains(&order("q")), "{PAGE_SQL}");
+        assert!(PAGE_SQL.contains(&order("p")), "{PAGE_SQL}");
     }
 
     #[test]

@@ -1,9 +1,15 @@
-//! The work of a feed page: how many rows of `posts.posts` the page
-//! queries read, on a hub with many accounts and long histories. Each test
-//! fills the table by SQL, so it runs in a moment, and reads the numbers
-//! from `EXPLAIN (ANALYZE, BUFFERS)`, under a custom and a generic plan:
-//! the module's statements are prepared and cached, so Postgres may plan
-//! them once for all parameter values.
+//! The work of a feed page: how many rows of `posts.posts` the page query
+//! reads, on a hub with many accounts and long histories. Each test fills
+//! the table by SQL, so it runs in a moment, and reads the numbers from
+//! `EXPLAIN (ANALYZE, BUFFERS)`, under a custom and a generic plan: the
+//! module's statements are prepared and cached, so Postgres may plan them
+//! once for all parameter values.
+//!
+//! A page runs [`PAGE_SQL`] with the followed accounts, a place and a
+//! batch size, and nothing else. `since` never reaches the store: it only
+//! decides what the answer says about the posts of a page. So a refresh
+//! with `since=1` runs exactly the query of a first page, and the first
+//! page case below covers it.
 
 use serde_json::Value;
 // Every statement built here is made of the module's constant queries and
@@ -12,7 +18,7 @@ use sqlx::postgres::PgRow;
 use sqlx::{AssertSqlSafe, PgConnection, PgPool, Row};
 
 use super::common::{START, Site};
-use crate::store::{NEW_PAGE_SQL, PAGE_SQL};
+use crate::store::{PAGE_PLANNER, PAGE_SQL};
 
 /// The hub's table, filled with `posts` posts of the first `active`
 /// accounts, one account after the other in turn, numbered and timed in
@@ -51,48 +57,45 @@ fn account_element(a: u32) -> String {
     format!("\"\\\\x{hex}\"")
 }
 
-/// The arguments of one batch: the first `followed` accounts, a first
-/// page, the walk's bounds and the batch size. A `seq_above` of 0 is a
-/// batch of `PAGE_SQL`, which has no lower bound.
+/// The arguments of one batch: the first `followed` accounts, the place
+/// `below` and the batch size.
 struct Batch {
     followed: u32,
-    seq_above: u64,
-    seq_at_most: u64,
+    below: u64,
     rows: u32,
 }
 
 impl Batch {
     fn arguments(&self) -> String {
         let accounts: Vec<String> = (0..self.followed).map(account_element).collect();
-        let lower = if self.seq_above == 0 {
-            String::new()
-        } else {
-            format!("{}, ", self.seq_above)
-        };
         format!(
-            "'{{{}}}', {}, '\\x{}', {lower}{}, {}",
+            "'{{{}}}', {}, {}",
             accounts.join(","),
-            i64::MAX,
-            "ff".repeat(33),
-            self.seq_at_most,
-            self.rows,
+            self.below,
+            self.rows
         )
+    }
+
+    /// The most rows the batch may read: one batch per followed account.
+    fn bound(&self) -> f64 {
+        f64::from(self.followed) * f64::from(self.rows)
     }
 }
 
+/// A first page, without a cursor.
+const TOP: u64 = i64::MAX.unsigned_abs();
+
 /// The rows of `EXPLAIN (ANALYZE, BUFFERS)` of `sql` run with `batch`,
-/// in `format`, with the plan cache mode `mode`.
+/// in `format`, with the plan cache mode `mode`, in a transaction with
+/// the planner setting of a page.
 async fn explain(pool: &PgPool, sql: &str, batch: &Batch, mode: &str, format: &str) -> Vec<PgRow> {
     let mut conn = pool.acquire().await.unwrap_or_else(|err| panic!("{err}"));
     let conn: &mut PgConnection = &mut conn;
-    let types = if batch.seq_above == 0 {
-        "bytea[], bigint, bytea, bigint, bigint"
-    } else {
-        "bytea[], bigint, bytea, bigint, bigint, bigint"
-    };
     sqlx::raw_sql(AssertSqlSafe(format!(
-        "SET plan_cache_mode = {mode};
-         PREPARE page ({types}) AS {sql}"
+        "BEGIN;
+         SET LOCAL plan_cache_mode = {mode};
+         {PAGE_PLANNER};
+         PREPARE page (bytea[], bigint, bigint) AS {sql}"
     )))
     .execute(&mut *conn)
     .await
@@ -106,7 +109,7 @@ async fn explain(pool: &PgPool, sql: &str, batch: &Batch, mode: &str, format: &s
         .fetch_all(&mut *conn)
         .await
         .unwrap_or_else(|err| panic!("{err}"));
-    sqlx::raw_sql("DEALLOCATE page; RESET plan_cache_mode;")
+    sqlx::raw_sql("DEALLOCATE page; COMMIT;")
         .execute(&mut *conn)
         .await
         .unwrap_or_else(|err| panic!("{err}"));
@@ -174,64 +177,60 @@ async fn reads(pool: &PgPool, sql: &str, batch: &Batch, mode: &str) -> Reads {
 
 const MODES: [&str; 2] = ["force_custom_plan", "force_generic_plan"];
 
-#[sqlx::test(migrations = false)]
-async fn a_feed_page_reads_at_most_a_batch_per_followed_account(pool: PgPool) {
-    Site::start(pool.clone()).await;
-    // 400 accounts with 100 posts each, and 200 more without posts.
-    let (active, history) = (400, 100);
-    fill(&pool, active, u64::from(active) * history).await;
-    let batch = Batch {
-        followed: 600,
-        seq_above: 0,
-        seq_at_most: u64::from(active) * history,
-        rows: 21,
-    };
+/// Checks that `batch` reads through `posts_by_account_seq` only, and at
+/// most one batch per followed account, under both plans.
+async fn assert_bounded(pool: &PgPool, name: &str, batch: &Batch) {
     for mode in MODES {
-        let reads = reads(&pool, PAGE_SQL, &batch, mode).await;
-        assert!(reads.other_scans.is_empty(), "{mode}: {reads:?}");
-        assert!(
-            reads
-                .indexes
-                .iter()
-                .all(|index| index == "posts_by_account"),
-            "{mode}: {reads:?}"
-        );
-        // At most one batch for each account with posts, out of 40000.
-        let bound = f64::from(active) * f64::from(batch.rows);
-        assert!(reads.rows <= bound, "{mode}: read {} > {bound}", reads.rows);
-    }
-}
-
-#[sqlx::test(migrations = false)]
-async fn a_walk_of_new_posts_reads_the_new_posts_only(pool: PgPool) {
-    Site::start(pool.clone()).await;
-    let (active, history) = (400, 100);
-    let total = u64::from(active) * history;
-    fill(&pool, active, total).await;
-    // 30 posts are new, of 30 accounts.
-    let new = 30;
-    let batch = Batch {
-        followed: 600,
-        seq_above: total - new,
-        seq_at_most: total,
-        rows: 21,
-    };
-    for mode in MODES {
-        let reads = reads(&pool, NEW_PAGE_SQL, &batch, mode).await;
-        assert!(reads.other_scans.is_empty(), "{mode}: {reads:?}");
+        let reads = reads(pool, PAGE_SQL, batch, mode).await;
+        assert!(reads.other_scans.is_empty(), "{name}, {mode}: {reads:?}");
         assert!(
             reads
                 .indexes
                 .iter()
                 .all(|index| index == "posts_by_account_seq"),
-            "{mode}: {reads:?}"
+            "{name}, {mode}: {reads:?}"
         );
+        let bound = batch.bound();
         assert!(
-            reads.rows <= new as f64,
-            "{mode}: read {} > {new}",
+            reads.rows <= bound,
+            "{name}, {mode}: read {} > {bound}",
             reads.rows
         );
     }
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_feed_page_reads_at_most_a_batch_per_followed_account(pool: PgPool) {
+    Site::start(pool.clone()).await;
+    // 400 accounts with 100 posts each, and 200 more without posts.
+    let (active, history) = (400, 100);
+    let total = u64::from(active) * history;
+    fill(&pool, active, total).await;
+    let cases = [
+        // A first page, which is also every refresh, `since=1` included.
+        ("first page", TOP),
+        // A continuation near the top, and one deep in history, where
+        // each account has 10 posts left.
+        ("continuation", total - 50),
+        ("deep continuation", u64::from(active) * 10),
+        // Below every post.
+        ("bottom", 1),
+    ];
+    for (name, below) in cases {
+        let batch = Batch {
+            followed: 600,
+            below,
+            rows: 21,
+        };
+        assert_bounded(&pool, name, &batch).await;
+    }
+    // The largest batch a page asks for, after many withheld rows.
+    let batch = Batch {
+        followed: 600,
+        below: TOP,
+        rows: 1024,
+    };
+    assert_bounded(&pool, "largest batch", &batch).await;
 }
 
 /// The plans for 5000 followed accounts, the most the social module lets
@@ -244,21 +243,19 @@ async fn five_thousand_followed_accounts(pool: PgPool) {
     let (active, history) = (5000, 100);
     let total = u64::from(active) * history;
     fill(&pool, active, total).await;
-    let older = Batch {
-        followed: 5000,
-        seq_above: 0,
-        seq_at_most: total,
-        rows: 21,
-    };
-    let new = Batch {
-        followed: 5000,
-        seq_above: total - 30,
-        seq_at_most: total,
-        rows: 21,
-    };
-    for mode in MODES {
-        for (name, sql, batch) in [("page", PAGE_SQL, &older), ("new", NEW_PAGE_SQL, &new)] {
-            let text = text_plan(&pool, sql, batch, mode).await;
+    let cases = [
+        ("first page, and a refresh with since=1", TOP),
+        ("deep continuation, 50 posts left per account", total / 2),
+    ];
+    for (name, below) in cases {
+        let batch = Batch {
+            followed: 5000,
+            below,
+            rows: 21,
+        };
+        assert_bounded(&pool, name, &batch).await;
+        for mode in MODES {
+            let text = text_plan(&pool, PAGE_SQL, &batch, mode).await;
             println!("--- {name}, {mode}\n{text}\n");
         }
     }
