@@ -19,10 +19,6 @@ use ws_protocol::identity::{
 };
 use ws_protocol::{AccountId, KeyId, StructureType};
 
-use std::sync::Arc;
-
-use tokio::sync::Semaphore;
-
 use crate::env::Env;
 use crate::error::{Code, Failure, Place};
 use crate::store::{
@@ -35,8 +31,6 @@ use crate::verifier::{IdentityVerifier, parse_signature};
 #[derive(Clone)]
 pub(crate) struct Shared {
     pub(crate) env: Env,
-    /// One permit per export the hub runs at once.
-    pub(crate) exports: Arc<Semaphore>,
 }
 
 /// The routes, with the clock the handlers read.
@@ -50,10 +44,7 @@ pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
         .routes(routes!(sign_out))
         .routes(routes!(delete_account, deletion_status))
         .routes(routes!(crate::export_route::export))
-        .layer(Extension(Shared {
-            env,
-            exports: Arc::new(Semaphore::new(crate::export_route::MAX_EXPORTS)),
-        }))
+        .layer(Extension(Shared { env }))
 }
 
 // Request and response bodies.

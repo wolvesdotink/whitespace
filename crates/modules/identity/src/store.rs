@@ -1001,13 +1001,6 @@ pub(crate) async fn account_keys(
 
 // Account deletion, section 9.5 of the identity protocol.
 
-/// How long the deletion waits for a lock that another transaction holds
-/// on the account or its keys before it gives up with `account_busy`: five
-/// seconds. An
-/// export holds the account for its whole run, every other lock holder for
-/// one short transaction.
-const DELETION_LOCK_TIMEOUT: &str = "SET LOCAL lock_timeout = '5s'";
-
 /// The SQLSTATE of `lock_not_available`, which a lock timeout raises.
 const LOCK_NOT_AVAILABLE: &str = "55P03";
 
@@ -1025,7 +1018,8 @@ fn busy() -> Failure {
     Failure::refuse(
         Code::AccountBusy,
         Place::Content,
-        "Another operation, such as an export, holds the account. Retry later.",
+        "The deletion could not acquire a required lock within the lock timeout. Retry with \
+         a newly signed deletion if this one has expired.",
     )
 }
 
@@ -1066,21 +1060,30 @@ pub(crate) enum Deletion {
 /// Deletes `account` if `deletion` verifies with its root key, for
 /// `audience`, and is not expired by the hub clock.
 ///
-/// In one transaction at `READ COMMITTED`: lock the account row, then
-/// every device key row of the account in key id order, then read the hub
-/// clock. Then record the deletion, retire the key ids, delete the
+/// First, without any lock: read the account's root key and a hub clock
+/// reading with plain reads, and verify the deletion with them. A deletion
+/// that does not verify never waits for a lock and never holds one, so it
+/// cannot queue behind an export or ahead of a valid deletion. A deletion
+/// whose signature verifies but whose time is past the window stores the
+/// hub clock reading it was refused with, so the refusal holds after the
+/// system clock is set back.
+///
+/// Then, in one transaction at `READ COMMITTED`: lock the account row and
+/// check that it still holds the root key the deletion verified with, then
+/// lock every device key row of the account in key id order, then read the
+/// hub clock. Then record the deletion, retire the key ids, delete the
 /// account's replay records, revocations, device keys and account row, and
 /// call [`ws_core::erase_account`], which publishes the deletion event.
 ///
 /// The account lock conflicts with [`lock_standing`], which every other
-/// module takes before it writes about an account, and with
-/// [`add_device`]. The key locks conflict with the acceptance step of a
-/// request, with the recording of a revocation and with
+/// module takes before it writes about an account, with [`add_device`] and
+/// with [`lock_for_export`]. The key locks conflict with the acceptance
+/// step of a request, with the recording of a revocation and with
 /// [`lock_key_standing`]. Each of those either committed before this
 /// transaction got its lock, or waits for it and then finds the account
-/// and its keys gone. A lock that another transaction holds for longer
-/// than [`DELETION_LOCK_TIMEOUT`] gives `account_busy`, and nothing is
-/// recorded.
+/// and its keys gone. A lock of the transaction, the clock row's included,
+/// that another transaction holds for longer than the lock timeout gives
+/// `account_busy`, and nothing is recorded.
 pub(crate) async fn delete_account(
     pool: &PgPool,
     account: &AccountId,
@@ -1088,49 +1091,87 @@ pub(crate) async fn delete_account(
     audience: &ws_protocol::identity::Audience,
     env: &Env,
 ) -> Result<Deletion, Failure> {
-    let mut tx = begin(pool).await?;
-    sqlx::query(DELETION_LOCK_TIMEOUT).execute(&mut *tx).await?;
-    let root_key: Option<Vec<u8>> =
-        sqlx::query_scalar("SELECT root_key FROM identity.accounts WHERE account = $1 FOR UPDATE")
-            .bind(&account.as_bytes()[..])
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(busy_or_database)?;
-    let Some(root_key) = root_key else {
-        // A statement of its own, after the wait: a deletion that held the
-        // row has committed by now.
-        return Ok(match deleted_at(&mut tx, account).await? {
+    delete_locked(pool, account, deletion, audience, env)
+        .await
+        .map_err(|failure| match failure {
+            Failure::Database(error) => busy_or_database(error),
+            other => other,
+        })
+}
+
+async fn delete_locked(
+    pool: &PgPool,
+    account: &AccountId,
+    deletion: &ws_protocol::identity::SignedAccountDeletion,
+    audience: &ws_protocol::identity::Audience,
+    env: &Env,
+) -> Result<Deletion, Failure> {
+    let bytes = &account.as_bytes()[..];
+    // Plain reads, no lock: each sees what committed before it started.
+    let mut conn = pool.acquire().await?;
+    let Some(stored_root) = root_key(pool, account).await? else {
+        return Ok(match deleted_at(&mut conn, account).await? {
             Some(at) => Deletion::Before(at),
             None => Deletion::Unknown,
         });
     };
-    let root_key = ws_crypto::VerifyingKey::from_bytes(&root_key)
+    let peeked = peek_hub_clock(&mut conn, env).await?;
+    drop(conn);
+    let root = ws_crypto::VerifyingKey::from_bytes(&stored_root)
         .map_err(|_| Failure::Internal("a stored root key does not parse"))?;
-    let verified = deletion
-        .verify(&root_key, account, audience, env.now())
-        .map_err(|err| Failure::protocol(err, Place::Content, "account deletion"))?;
+    let verified = match deletion.verify(&root, account, audience, peeked) {
+        Ok(verified) => verified,
+        Err(ws_protocol::Error::Expired) => {
+            // The signature verified. Store the reading the refusal acted
+            // on, as for requests, so a clock set back cannot let the same
+            // deletion pass later.
+            let mut tx = begin(pool).await?;
+            set_deletion_lock_timeout(&mut tx, env).await?;
+            hub_clock_at_least(&mut tx, env, peeked).await?;
+            tx.commit().await?;
+            return Err(deletion_expired());
+        }
+        Err(err) => return Err(Failure::protocol(err, Place::Content, "account deletion")),
+    };
 
+    let mut tx = begin(pool).await?;
+    set_deletion_lock_timeout(&mut tx, env).await?;
+    let locked_root: Option<Vec<u8>> =
+        sqlx::query_scalar("SELECT root_key FROM identity.accounts WHERE account = $1 FOR UPDATE")
+            .bind(bytes)
+            .fetch_optional(&mut *tx)
+            .await?;
+    match locked_root {
+        Some(locked) if locked == stored_root => {}
+        Some(_) => {
+            return Err(Failure::Internal(
+                "the root key of an account changed during its deletion",
+            ));
+        }
+        None => {
+            // A statement of its own, after the wait: a deletion that held
+            // the row has committed by now.
+            return Ok(match deleted_at(&mut tx, account).await? {
+                Some(at) => Deletion::Before(at),
+                None => Deletion::Unknown,
+            });
+        }
+    }
     let keys: Vec<Vec<u8>> = sqlx::query_scalar(
         "SELECT key_id FROM identity.device_keys WHERE account = $1 ORDER BY key_id FOR UPDATE",
     )
-    .bind(&account.as_bytes()[..])
+    .bind(bytes)
     .fetch_all(&mut *tx)
-    .await
-    .map_err(busy_or_database)?;
+    .await?;
     hook!(env, DeletionLocked);
-    let clock = hub_clock(&mut tx, env).await?;
+    let clock = hub_clock_at_least(&mut tx, env, peeked).await?;
     if verified.contents().check_not_expired(clock).is_err() {
         // The reading this refusal acted on is stored, as for requests.
         tx.commit().await?;
-        return Err(Failure::refuse(
-            Code::Expired,
-            Place::Content,
-            "The account deletion is older than the allowed clock skew.",
-        ));
+        return Err(deletion_expired());
     }
 
     let at = to_db(clock.as_secs())?;
-    let bytes = &account.as_bytes()[..];
     sqlx::query("INSERT INTO identity.deleted_accounts (account, deleted_at) VALUES ($1, $2)")
         .bind(bytes)
         .bind(at)
@@ -1167,6 +1208,23 @@ pub(crate) async fn delete_account(
     hook!(env, DeletionRecorded);
     tx.commit().await?;
     Ok(Deletion::Recorded(clock.as_secs()))
+}
+
+/// Sets the deletion's lock timeout for the rest of the transaction.
+async fn set_deletion_lock_timeout(conn: &mut PgConnection, env: &Env) -> Result<(), Failure> {
+    sqlx::query("SELECT set_config('lock_timeout', $1, true)")
+        .bind(env.deletion_lock_timeout())
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
+}
+
+fn deletion_expired() -> Failure {
+    Failure::refuse(
+        Code::Expired,
+        Place::Content,
+        "The account deletion is older than the allowed clock skew.",
+    )
 }
 
 /// The standing of each account of `accounts`, in the same order, with
@@ -1229,55 +1287,116 @@ pub(crate) async fn deleted_among(
 /// How many rows one export query reads at most.
 pub(crate) const EXPORT_PAGE: i64 = 100;
 
-/// The advisory lock class of exports, ASCII "idex". The key is the hash
-/// of the account id, so two accounts share a lock only if their hashes
-/// collide, and then one export waits for the other's turn.
-const EXPORT_LOCK_CLASS: i32 = 0x6964_6578;
+/// How many exports the hub runs at once, across all its processes: one
+/// per slot.
+pub(crate) const MAX_EXPORTS: i32 = 4;
+
+/// The advisory lock class of the export slots, ASCII "idex". Slot `n` is
+/// the transaction-level advisory lock `(EXPORT_SLOT_CLASS, n)` for `n` in
+/// `0..MAX_EXPORTS`. Every process of the hub uses the same database, so
+/// the slots bound the exports of the whole hub.
+pub(crate) const EXPORT_SLOT_CLASS: i32 = 0x6964_6578;
+
+/// How long an export waits for the account's row lock, which only a
+/// deletion holds for long: five seconds.
+const EXPORT_LOCK_TIMEOUT: &str = "SET LOCAL lock_timeout = '5s'";
 
 /// The result of [`lock_for_export`].
 pub(crate) enum ExportLock {
-    /// The account is locked, and this export holds the account's export
-    /// lock. The transaction is read-only from now on.
+    /// The export holds a slot, the account's standing lock and the
+    /// account's export lock. The transaction is read-only from now on.
     Held,
-    /// The account does not exist, or no longer.
-    Gone,
-    /// Another export of the account holds the export lock.
+    /// No account row is visible: the account does not exist, or no
+    /// longer. The caller ends the transaction and asks why.
+    Missing,
+    /// Another export of the account holds the account's export lock.
     InProgress,
+    /// Every slot is taken, or the account's row stayed locked for longer
+    /// than the lock timeout.
+    Busy,
+    /// A row the export locks changed after its snapshot: Postgres refused
+    /// the lock with a serialization failure. The caller ends the
+    /// transaction and looks again on a new snapshot.
+    Conflict,
 }
 
-/// Begins the export transaction for `account`: `REPEATABLE READ`, so
-/// every section reads one snapshot, then the account's standing lock, so
-/// a deletion waits until the export ends, then the account's export
-/// lock, then read-only.
+/// Begins the export transaction for `account` on `conn`, which holds no
+/// transaction: `REPEATABLE READ`, so every section reads one snapshot;
+/// then one free export slot; then the account's standing lock, `FOR
+/// SHARE` on its `accounts` row, so a deletion waits until the export
+/// ends; then the account's export lock, `FOR NO KEY UPDATE NOWAIT` on its
+/// `account_ids` row, which only another export of the same account holds
+/// at the same time; then read-only.
+///
+/// The row locks name the account itself, so two accounts never share an
+/// export lock. Unless the result is [`ExportLock::Held`], the transaction
+/// is still open, possibly failed, and the caller rolls it back before it
+/// reads anything else.
 pub(crate) async fn lock_for_export(
     conn: &mut PgConnection,
     account: &AccountId,
+    env: &Env,
 ) -> Result<ExportLock, Failure> {
-    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+    // Only the test hooks read it.
+    let _ = env;
+    sqlx::query("BEGIN ISOLATION LEVEL REPEATABLE READ")
         .execute(&mut *conn)
         .await?;
-    let found: Option<i32> =
-        sqlx::query_scalar("SELECT 1 FROM identity.accounts WHERE account = $1 FOR SHARE")
-            .bind(&account.as_bytes()[..])
-            .fetch_optional(&mut *conn)
-            .await
-            .map_err(busy_or_database)?;
-    if found.is_none() {
-        return Ok(ExportLock::Gone);
-    }
-    let held: bool =
-        sqlx::query_scalar("SELECT pg_try_advisory_xact_lock($1, hashtext(encode($2, 'hex')))")
-            .bind(EXPORT_LOCK_CLASS)
-            .bind(&account.as_bytes()[..])
+    sqlx::query(EXPORT_LOCK_TIMEOUT).execute(&mut *conn).await?;
+    let mut slot = None;
+    for n in 0..MAX_EXPORTS {
+        let held: bool = sqlx::query_scalar("SELECT pg_try_advisory_xact_lock($1, $2)")
+            .bind(EXPORT_SLOT_CLASS)
+            .bind(n)
             .fetch_one(&mut *conn)
             .await?;
-    if !held {
-        return Ok(ExportLock::InProgress);
+        if held {
+            slot = Some(n);
+            break;
+        }
+    }
+    if slot.is_none() {
+        return Ok(ExportLock::Busy);
+    }
+    hook!(env, ExportSnapshot);
+    let bytes = &account.as_bytes()[..];
+    let found = sqlx::query_scalar::<_, i32>(
+        "SELECT 1 FROM identity.accounts WHERE account = $1 FOR SHARE",
+    )
+    .bind(bytes)
+    .fetch_optional(&mut *conn)
+    .await;
+    match found {
+        Ok(Some(_)) => {}
+        Ok(None) => return Ok(ExportLock::Missing),
+        Err(err) if sqlstate_is(&err, SERIALIZATION_FAILURE) => return Ok(ExportLock::Conflict),
+        Err(err) if sqlstate_is(&err, LOCK_NOT_AVAILABLE) => return Ok(ExportLock::Busy),
+        Err(err) => return Err(err.into()),
+    }
+    let own = sqlx::query_scalar::<_, i32>(
+        "SELECT 1 FROM identity.account_ids WHERE account = $1 FOR NO KEY UPDATE NOWAIT",
+    )
+    .bind(bytes)
+    .fetch_optional(&mut *conn)
+    .await;
+    match own {
+        Ok(Some(_)) => {}
+        Ok(None) => return Err(Failure::Internal("an account without its account id row")),
+        Err(err) if sqlstate_is(&err, SERIALIZATION_FAILURE) => return Ok(ExportLock::Conflict),
+        Err(err) if sqlstate_is(&err, LOCK_NOT_AVAILABLE) => return Ok(ExportLock::InProgress),
+        Err(err) => return Err(err.into()),
     }
     sqlx::query("SET TRANSACTION READ ONLY")
         .execute(&mut *conn)
         .await?;
     Ok(ExportLock::Held)
+}
+
+/// Ends the transaction that [`lock_for_export`] began, whatever state it
+/// is in. Nothing of an export is ever kept.
+pub(crate) async fn end_export(conn: &mut PgConnection) -> Result<(), Failure> {
+    sqlx::query("ROLLBACK").execute(&mut *conn).await?;
+    Ok(())
 }
 
 /// What the identity section of an export starts with.

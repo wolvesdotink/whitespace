@@ -85,8 +85,8 @@ pub use erasure::{AccountDeleted, erase_account, erasure_pending};
 pub use error::Error;
 pub use event::{Event, EventEnvelope, publish};
 pub use export::{
-    AccountExport, EXPORT_FORMAT, EXPORT_VERSION, ExportError, ExportFuture, ExportHeader,
-    ExportSink, write_bundle,
+    AccountExport, BundleHeader, EXPORT_FORMAT, EXPORT_VERSION, ExportChunk, ExportError,
+    ExportFuture, ExportHeaderSigner, ExportSink, write_bundle,
 };
 pub use migrate::{Migration, migrate, migrate_core_through};
 pub use module::{AppState, Module, ModuleRegistry};

@@ -19,7 +19,7 @@
 //! | `GET /identity/accounts/{account}/keys` | any device key that acts for any account | The app signs every request to the hub. |
 //! | `POST /identity/accounts/{account}/deletion` | nobody, the deletion in the body is signed by the root key | A stolen device must not end the account, and a user who lost every device can still delete it. |
 //! | `GET /identity/accounts/{account}/deletion` | nobody | It says only whether and when the account was deleted. |
-//! | `GET /identity/accounts/{account}/export` | a device key of this account | Only the account exports its own data. |
+//! | `POST /identity/accounts/{account}/export` | a device key of this account | Only the account exports its own data, sealed for the device that asks. |
 //!
 //! An account is created in two steps, because the hub assigns account ids
 //! (section 5.1) and the first device certificate is signed over the id:
@@ -156,6 +156,7 @@ use crate::env::Env;
 pub use clock::{Clock, ManualClock, SystemClock};
 pub use directory::IdentityDirectory;
 pub use error::{Code, Place, Refusal, status};
+pub use export_route::NewExport;
 pub use routes::{
     AccountCreated, AccountKeysView, DeletionView, DeviceView, NewAccount, NewAccountDeletion,
     NewCertificate, NewRevocation, NewSignOut, Reservation, ReservationRequest, RevocationKindView,
@@ -188,6 +189,23 @@ impl Identity {
     #[cfg(test)]
     pub(crate) fn with_hooks(mut self, hooks: Arc<dyn hooks::Hooks>) -> Self {
         self.env = self.env.with_hooks(hooks);
+        self
+    }
+
+    /// The same module, with an account deletion waiting at most `timeout`
+    /// for a lock. Only in this crate's unit tests, which need no real
+    /// five-second wait.
+    #[cfg(test)]
+    pub(crate) fn with_deletion_lock_timeout(mut self, timeout: std::time::Duration) -> Self {
+        self.env = self.env.with_deletion_lock_timeout(timeout);
+        self
+    }
+
+    /// The same module, with other export limits. Only in this crate's
+    /// unit tests.
+    #[cfg(test)]
+    pub(crate) fn with_export_limits(mut self, limits: env::ExportLimits) -> Self {
+        self.env.export = limits;
         self
     }
 }

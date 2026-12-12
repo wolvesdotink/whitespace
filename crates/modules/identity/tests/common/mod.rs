@@ -16,12 +16,14 @@ use axum::http::{HeaderMap, Request, StatusCode};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
-use ws_core::{AppState, ModuleRegistry};
-use ws_crypto::{SignatureAlgorithm, SigningKey};
+use ws_core::{AppState, ExportHeaderSigner, ModuleRegistry};
+use ws_crypto::{DecapsulationKey, KemAlgorithm, SignatureAlgorithm, SigningKey};
 use ws_identity::{Identity, IdentityDirectory, IdentityVerifier, ManualClock};
+use ws_protocol::directory::{HubKeyCertificate, HubKeyRole, HubKeyState, HubKeyring};
 use ws_protocol::identity::{
-    AccountDeletion, Audience, DeviceCertificate, DeviceRevocation, HttpRequest, RequestNonce,
-    RequestSignature, SignOut,
+    AccountDeletion, Audience, DeviceCertificate, DeviceRevocation, ExpectedExport, ExportHeader,
+    ExportOpenError, HttpRequest, RequestNonce, RequestSignature, SignOut, SignedExportHeader,
+    open_sealed_export, request_id,
 };
 use ws_protocol::{AccountId, KeyId, StructureType, UnixTime};
 
@@ -223,6 +225,8 @@ pub struct Hub {
     pub pool: PgPool,
     pub clock: Arc<ManualClock>,
     pub audience: Audience,
+    /// The hub root key, whose key id is the audience.
+    pub hub_root: Arc<SigningKey>,
     /// This test's database slot, see [`DATABASE_SLOTS`].
     pub slot: Arc<tokio::sync::SemaphorePermit<'static>>,
 }
@@ -240,7 +244,8 @@ impl Hub {
     ) -> Self {
         let slot = database_slot().await;
         let clock = Arc::new(ManualClock::new(T0));
-        let audience = Audience::of(root_key().verifying_key());
+        let hub_root = Arc::new(root_key());
+        let audience = Audience::of(hub_root.verifying_key());
         let (identity, verifier) = configure(
             Identity::with_clock(clock.clone()),
             IdentityVerifier::with_clock(audience, clock.clone()),
@@ -256,13 +261,15 @@ impl Hub {
         let state = AppState::new(pool.clone())
             .with_request_verifier(verifier)
             .with_account_standing(IdentityDirectory::with_clock(clock.clone()))
-            .with_account_exports(registry.account_exports());
+            .with_account_exports(registry.account_exports())
+            .with_export_signer(TestExportSigner::new(&hub_root));
         let (router, _) = registry.router().split_for_parts();
         Self {
             router: router.with_state(state),
             pool,
             clock,
             audience,
+            hub_root,
             slot,
         }
     }
@@ -328,29 +335,123 @@ impl Hub {
     }
 
     /// The signed export request of `account`'s data, signed by `device` of
-    /// `signer` at the current time.
+    /// `signer` at the current time, with a fresh recipient key.
     pub fn export_request(
         &self,
         account: AccountId,
         device: &SigningKey,
         signer: AccountId,
     ) -> Request<Body> {
+        self.begin_export(account, device, signer).0
+    }
+
+    /// As [`export_request`](Self::export_request), with what the device
+    /// keeps to open the answer.
+    pub fn begin_export(
+        &self,
+        account: AccountId,
+        device: &SigningKey,
+        signer: AccountId,
+    ) -> (Request<Body>, Recipient) {
+        let key = DecapsulationKey::generate(KemAlgorithm::MlKem1024)
+            .unwrap_or_else(|err| panic!("{err}"));
         let path = format!("/identity/accounts/{}/export", hex(account.as_bytes()));
+        let body = json!({"recipient_key": b64(key.encapsulation_key().as_bytes())}).to_string();
         let header = sign(
             device,
             signer,
             &self.audience,
-            "GET",
+            "POST",
             &path,
             "",
-            b"",
+            body.as_bytes(),
             self.now(),
             None,
         );
-        Request::get(&path)
+        let request = request_id(
+            &RequestSignature::from_header(&header).unwrap_or_else(|err| panic!("{err}")),
+        );
+        let recipient = Recipient {
+            key,
+            account,
+            request,
+        };
+        let request = Request::post(&path)
+            .header("content-type", "application/json")
             .header("whitespace-signature", header)
-            .body(Body::empty())
-            .unwrap_or_else(|err| panic!("{err}"))
+            .body(Body::from(body))
+            .unwrap_or_else(|err| panic!("{err}"));
+        (request, recipient)
+    }
+
+    /// Verifies and decrypts a sealed export as the device does, with a
+    /// keyring that holds only the hub root key.
+    pub fn open_export(
+        &self,
+        recipient: &Recipient,
+        bytes: &[u8],
+    ) -> Result<Vec<u8>, ExportOpenError> {
+        let keyring =
+            HubKeyring::new(self.hub_root.verifying_key()).unwrap_or_else(|err| panic!("{err}"));
+        open_sealed_export(
+            bytes,
+            &recipient.key,
+            keyring,
+            ExpectedExport {
+                account: recipient.account,
+                request: recipient.request,
+                recipient: recipient.key.encapsulation_key(),
+            },
+            UnixTime::from_secs(self.now()),
+        )
+    }
+
+    /// Sends `request` and reads the body until it ends or fails. Returns
+    /// the status, the headers, every byte that arrived and whether the
+    /// body ended with an error.
+    pub async fn send_stream(
+        &self,
+        request: Request<Body>,
+    ) -> (StatusCode, HeaderMap, Vec<u8>, bool) {
+        use futures_util::StreamExt;
+        let response = self
+            .router
+            .clone()
+            .oneshot(request)
+            .await
+            .unwrap_or_else(|err| match err {});
+        let (parts, body) = response.into_parts();
+        let mut stream = body.into_data_stream();
+        let mut bytes = Vec::new();
+        let mut failed = false;
+        while let Some(piece) = stream.next().await {
+            match piece {
+                Ok(piece) => bytes.extend_from_slice(&piece),
+                Err(_) => {
+                    failed = true;
+                    break;
+                }
+            }
+        }
+        (parts.status, parts.headers, bytes, failed)
+    }
+
+    /// Exports `account` as its device does, and returns the lines of the
+    /// opened bundle.
+    pub async fn export_lines(&self, account: &Account) -> Vec<Value> {
+        let (request, recipient) = self.begin_export(account.id, &account.device, account.id);
+        let (status, _, bytes, failed) = self.send_stream(request).await;
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "{}",
+            String::from_utf8_lossy(&bytes)
+        );
+        assert!(!failed);
+        let plaintext = self
+            .open_export(&recipient, &bytes)
+            .unwrap_or_else(|err| panic!("{err}"));
+        json_lines(&plaintext)
     }
 
     pub async fn post(&self, path: &str, body: Value) -> Reply {
@@ -599,4 +700,48 @@ pub fn post_request(path: &str, body: &str) -> Request<Body> {
         .header("content-type", "application/json")
         .body(Body::from(body.to_owned()))
         .unwrap_or_else(|err| panic!("{err}"))
+}
+
+/// What a device keeps while it waits for its export: the decapsulation
+/// key, and the account and request id the answer must name.
+pub struct Recipient {
+    pub key: DecapsulationKey,
+    pub account: AccountId,
+    pub request: ws_crypto::ContentHash,
+}
+
+/// The hub's signer of export headers in these tests: a directory key
+/// certified by the test hub's root key.
+pub struct TestExportSigner {
+    key: SigningKey,
+    certificate: Vec<u8>,
+}
+
+impl TestExportSigner {
+    pub fn new(hub_root: &SigningKey) -> Self {
+        let key =
+            SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap_or_else(|err| panic!("{err}"));
+        let certificate = HubKeyCertificate::new(
+            HubKeyRole::Directory,
+            key.verifying_key(),
+            UnixTime::from_secs(T0 - 3600),
+            UnixTime::from_secs(T0 + 30 * 86_400),
+            HubKeyState::Active,
+        )
+        .and_then(|c| c.sign(hub_root))
+        .unwrap_or_else(|err| panic!("{err}"))
+        .as_bytes()
+        .to_vec();
+        Self { key, certificate }
+    }
+}
+
+impl ExportHeaderSigner for TestExportSigner {
+    fn sign(&self, header: &ExportHeader) -> Result<SignedExportHeader, ws_protocol::Error> {
+        header.sign(&self.key)
+    }
+
+    fn certificates(&self) -> Vec<Vec<u8>> {
+        vec![self.certificate.clone()]
+    }
 }

@@ -10,7 +10,7 @@ use utoipa_axum::router::OpenApiRouter;
 
 use crate::auth::RequestVerifier;
 use crate::dispatch::Subscription;
-use crate::export::AccountExport;
+use crate::export::{AccountExport, ExportHeaderSigner};
 use crate::migrate::{self, Migration};
 use crate::name::{validate_handler_name, validate_module_name, validate_topic};
 use crate::records::{AccountStanding, FollowGraph, KeyDirectory};
@@ -33,6 +33,7 @@ pub struct AppState {
     follow_graph: Option<Arc<dyn FollowGraph>>,
     account_standing: Option<Arc<dyn AccountStanding>>,
     account_exports: Arc<[Arc<dyn AccountExport>]>,
+    export_signer: Option<Arc<dyn ExportHeaderSigner>>,
     extensions: Arc<HashMap<TypeId, Arc<dyn Any + Send + Sync>>>,
 }
 
@@ -47,6 +48,7 @@ impl AppState {
             follow_graph: None,
             account_standing: None,
             account_exports: Arc::new([]),
+            export_signer: None,
             extensions: Arc::default(),
         }
     }
@@ -79,6 +81,13 @@ impl AppState {
     /// [`ModuleRegistry::account_exports`].
     pub fn with_account_exports(mut self, exports: Vec<Arc<dyn AccountExport>>) -> Self {
         self.account_exports = exports.into();
+        self
+    }
+
+    /// Sets the signer of the headers of sealed exports. Without one, the
+    /// export route refuses every export.
+    pub fn with_export_signer(mut self, signer: impl ExportHeaderSigner) -> Self {
+        self.export_signer = Some(Arc::new(signer));
         self
     }
 
@@ -118,6 +127,11 @@ impl AppState {
     /// The sections of the account export, in bundle order.
     pub fn account_exports(&self) -> &[Arc<dyn AccountExport>] {
         &self.account_exports
+    }
+
+    /// The signer of the headers of sealed exports, if one is set.
+    pub fn export_signer(&self) -> Option<&dyn ExportHeaderSigner> {
+        self.export_signer.as_deref()
     }
 
     /// The extension of type `T`, if one is set.

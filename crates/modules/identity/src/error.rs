@@ -54,18 +54,22 @@ pub enum Code {
     AccountDeleted,
     /// `not_deleted`: the hub has not deleted the account.
     NotDeleted,
-    /// `account_busy`: another operation on the account, such as an
-    /// export, holds it. Retry later.
+    /// `account_busy`: the deletion could not acquire a required lock
+    /// within the lock timeout, for example while an export of the account
+    /// runs. Retry later.
     AccountBusy,
     /// `export_in_progress`: an export of the account is running.
     ExportInProgress,
     /// `export_busy`: the hub runs as many exports as it allows at once.
     ExportBusy,
+    /// `export_unavailable`: the hub has no key to sign export headers
+    /// with, so it cannot seal an export.
+    ExportUnavailable,
 }
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 24] = [
         Self::Malformed,
         Self::OverLimit,
         Self::UnknownVersion,
@@ -89,6 +93,7 @@ impl Code {
         Self::AccountBusy,
         Self::ExportInProgress,
         Self::ExportBusy,
+        Self::ExportUnavailable,
     ];
 
     /// The code as it appears in the `code` member of a problem.
@@ -117,6 +122,7 @@ impl Code {
             Self::AccountBusy => "account_busy",
             Self::ExportInProgress => "export_in_progress",
             Self::ExportBusy => "export_busy",
+            Self::ExportUnavailable => "export_unavailable",
         }
     }
 
@@ -202,6 +208,7 @@ pub const fn status(code: Code, place: Place) -> StatusCode {
         (Code::UnknownAccount | Code::NotDeleted, _) => StatusCode::NOT_FOUND,
         (Code::AccountDeleted, _) => StatusCode::GONE,
         (Code::ExportBusy, _) => StatusCode::TOO_MANY_REQUESTS,
+        (Code::ExportUnavailable, _) => StatusCode::SERVICE_UNAVAILABLE,
         // An account deletion names a hub, a request does not: a request
         // for another hub fails with `bad_signature`. Request-only codes
         // never occur in content. Should one appear, it is still a client
@@ -318,10 +325,15 @@ mod tests {
     }
 
     #[test]
-    fn every_status_is_a_client_error() {
+    fn every_status_but_export_unavailable_is_a_client_error() {
         for code in Code::ALL {
             for place in [Place::Signature, Place::Content] {
-                assert!(status(code, place).is_client_error(), "{code:?} {place:?}");
+                let status = status(code, place);
+                if code == Code::ExportUnavailable {
+                    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+                } else {
+                    assert!(status.is_client_error(), "{code:?} {place:?}");
+                }
             }
         }
     }

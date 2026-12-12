@@ -7,6 +7,7 @@ mod common;
 
 mod concurrency;
 mod deletion;
+mod export;
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -80,10 +81,19 @@ impl Hooks for Gates {
 /// A hub whose module and verifier stop at the points armed in the
 /// returned gates.
 pub(crate) async fn gated_hub(pool: PgPool) -> (Hub, Arc<Gates>) {
+    gated_hub_with(pool, |identity| identity).await
+}
+
+/// As [`gated_hub`], with a module that `configure` may change first, for
+/// example to set other limits.
+pub(crate) async fn gated_hub_with(
+    pool: PgPool,
+    configure: impl FnOnce(crate::Identity) -> crate::Identity,
+) -> (Hub, Arc<Gates>) {
     let gates = Arc::new(Gates::default());
     let hub = Hub::start_with(pool, |identity, verifier| {
         (
-            identity.with_hooks(gates.clone()),
+            configure(identity).with_hooks(gates.clone()),
             verifier.with_hooks(gates.clone()),
         )
     })

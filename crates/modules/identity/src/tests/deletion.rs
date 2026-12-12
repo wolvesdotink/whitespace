@@ -223,10 +223,10 @@ async fn a_deletion_waits_for_a_running_export(pool: PgPool) {
     let (hub, gates) = gated_hub(pool).await;
     let account = hub.create_account().await;
     let locked = gates.arm(Point::ExportLocked);
+    let (request, recipient) = hub.begin_export(account.id, &account.device, account.id);
     let export = tokio::spawn({
         let hub = hub.clone();
-        let request = hub.export_request(account.id, &account.device, account.id);
-        async move { hub.send_raw(request).await }
+        async move { hub.send_stream(request).await }
     });
     locked.reached().await;
 
@@ -239,8 +239,12 @@ async fn a_deletion_waits_for_a_running_export(pool: PgPool) {
     hub.wait_for_lock_waiters(1).await;
     locked.release();
 
-    let (status, _, body) = joined(export).await;
+    let (status, _, sealed, failed) = joined(export).await;
     assert_eq!(status, StatusCode::OK);
+    assert!(!failed);
+    let body = hub
+        .open_export(&recipient, &sealed)
+        .unwrap_or_else(|err| panic!("{err}"));
     let lines = json_lines(&body);
     assert_eq!(lines[0]["type"], "header");
     assert_eq!(lines[1]["kind"], "account");

@@ -355,17 +355,38 @@ async fn the_export_holds_every_key_record_of_the_account(pool: PgPool) {
     }
     let other = hub.create_account().await;
 
-    let (status, headers, body) = hub
-        .send_raw(hub.export_request(account.id, &account.device, account.id))
-        .await;
+    let (request, recipient) = hub.begin_export(account.id, &account.device, account.id);
+    let (status, headers, sealed, failed) = hub.send_stream(request).await;
     assert_eq!(status, StatusCode::OK);
+    assert!(!failed);
     assert_eq!(
         headers.get("content-type").map(|v| v.as_bytes()),
-        Some(&b"application/x-ndjson"[..])
+        Some(&b"application/vnd.whitespace.sealed-export"[..])
     );
     assert_eq!(
         headers.get("cache-control").map(|v| v.as_bytes()),
         Some(&b"no-store"[..])
+    );
+    // What a network observer sees holds nothing of the bundle.
+    let wire = String::from_utf8_lossy(&sealed);
+    for needle in [
+        account.hex(),
+        b64(account.root.verifying_key().as_bytes())[..40].to_owned(),
+        "whitespace-account-export".to_owned(),
+        "replay_record".to_owned(),
+    ] {
+        assert!(!wire.contains(&needle), "{needle}");
+    }
+    let body = hub
+        .open_export(&recipient, &sealed)
+        .unwrap_or_else(|err| panic!("{err}"));
+    // A changed byte anywhere in the chunks fails authentication.
+    let mut changed = sealed.clone();
+    let at = changed.len() - 20;
+    changed[at] ^= 1;
+    assert_eq!(
+        hub.open_export(&recipient, &changed),
+        Err(ws_protocol::identity::ExportOpenError::Tampered)
     );
     let lines = json_lines(&body);
     let header = &lines[0];

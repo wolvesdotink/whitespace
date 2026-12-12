@@ -441,14 +441,14 @@ impl Site {
             .execute(&mut *tx)
             .await
             .unwrap_or_else(|err| panic!("{err}"));
-        let header = ws_core::ExportHeader {
+        let header = ws_core::BundleHeader {
             account: hex(account.as_bytes()),
             hub: String::new(),
             exported_at: self.now(),
         };
         // Large enough for every test bundle, so the writer never waits
         // for this reader.
-        let (mut sink, mut lines) = ws_core::ExportSink::channel(4096);
+        let (mut sink, mut chunks) = ws_core::ExportSink::channel(16_384, 65_536);
         ws_core::write_bundle(
             &mut tx,
             &TestStanding,
@@ -462,8 +462,12 @@ impl Site {
         drop(sink);
         tx.commit().await.unwrap_or_else(|err| panic!("{err}"));
         let mut records = Vec::new();
-        while let Some(line) = lines.recv().await {
-            let value: Value = serde_json::from_slice(&line).unwrap_or_else(|err| panic!("{err}"));
+        let mut bundle = Vec::new();
+        while let Some(chunk) = chunks.recv().await {
+            bundle.extend_from_slice(&chunk.bytes);
+        }
+        for line in bundle.split(|&b| b == b'\n').filter(|l| !l.is_empty()) {
+            let value: Value = serde_json::from_slice(line).unwrap_or_else(|err| panic!("{err}"));
             if value["type"] == "record" {
                 assert_eq!(value["section"], "profiles");
                 records.push(json!({"kind": value["kind"], "data": value["data"]}));
