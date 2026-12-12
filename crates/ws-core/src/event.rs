@@ -112,8 +112,8 @@ pub async fn publish<E: Event>(
     accounts.dedup();
     sqlx::query(
         "WITH event AS ( \
-             INSERT INTO ws_core.events (id, topic, payload, occurred_at) \
-             VALUES ($1, $2, $3, $4) \
+             INSERT INTO ws_core.events (id, topic, payload, occurred_at, accounts_recorded) \
+             VALUES ($1, $2, $3, $4, true) \
              RETURNING id, topic \
          ), named AS ( \
              INSERT INTO ws_core.event_accounts (event_id, account) \

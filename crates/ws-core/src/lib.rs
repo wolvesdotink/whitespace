@@ -88,7 +88,7 @@ pub use export::{
     AccountExport, EXPORT_FORMAT, EXPORT_VERSION, ExportError, ExportFuture, ExportHeader,
     ExportSink, write_bundle,
 };
-pub use migrate::{Migration, migrate};
+pub use migrate::{Migration, migrate, migrate_core_through};
 pub use module::{AppState, Module, ModuleRegistry};
 pub use name::{validate_handler_name, validate_module_name, validate_topic};
 pub use problem::{PROBLEM_JSON, Problem};

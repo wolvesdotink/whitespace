@@ -28,6 +28,18 @@
 //!   before a deletion could be handled after the deletion handler ran and
 //!   bring data back.
 //!
+//! # Events stored before account erasure existed
+//!
+//! The dispatcher finds the events of an account only through
+//! `ws_core.event_accounts`, which [`publish`] fills. Events stored by an
+//! earlier release have no rows there. The migration of each module that
+//! owns such a topic records the accounts from the payload, both ends of a
+//! follow event included, and leaves the deliveries as they were. Every
+//! event row also carries `accounts_recorded`, which has no default, so a
+//! process of an earlier release that still runs during a rollout cannot
+//! store an event without its accounts: its insert fails and its
+//! transaction rolls back with the change the event belonged to.
+//!
 //! # Why nothing names the account after an erasure finishes
 //!
 //! Every write that publishes an event naming an account takes the

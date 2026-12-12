@@ -366,8 +366,8 @@ async fn a_payload_that_does_not_decode_counts_as_failed(pool: PgPool) {
     registry.migrate(&pool).await.unwrap();
     let id = Uuid::now_v7();
     sqlx::query(
-        "INSERT INTO ws_core.events (id, topic, payload, occurred_at) \
-         VALUES ($1, 'test.ping', '{\"n\": \"text\"}', now())",
+        "INSERT INTO ws_core.events (id, topic, payload, occurred_at, accounts_recorded) \
+         VALUES ($1, 'test.ping', '{\"n\": \"text\"}', now(), true)",
     )
     .bind(id)
     .execute(&pool)

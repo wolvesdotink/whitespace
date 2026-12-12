@@ -173,11 +173,18 @@ impl Module for Social {
     }
 
     fn migrations(&self) -> Vec<Migration> {
-        vec![Migration::new(
-            1,
-            "follows and counts",
-            include_str!("../migrations/0001_follows.sql"),
-        )]
+        vec![
+            Migration::new(
+                1,
+                "follows and counts",
+                include_str!("../migrations/0001_follows.sql"),
+            ),
+            Migration::new(
+                2,
+                "deletion: accounts of earlier events, inbound follow index",
+                include_str!("../migrations/0002_deletion.sql"),
+            ),
+        ]
     }
 
     fn routes(&self) -> OpenApiRouter<AppState> {
