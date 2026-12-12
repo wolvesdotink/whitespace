@@ -528,6 +528,35 @@ fn shuffle<T>(items: &mut [T], mut seed: u64) {
     }
 }
 
+/// Checks one resolution of the device key against the model at `now`:
+/// the state uses exactly the model's R or leaves the key out, and a key
+/// with a known revocation is never active.
+fn check_standing(
+    got: Option<(AccountId, KeyStatus)>,
+    model: &Model,
+    now: u64,
+) -> Result<(), TestCaseError> {
+    let (known, earliest) = model.allowed(now);
+    match got {
+        None => {}
+        Some((_, KeyStatus::Active)) => {
+            prop_assert!(!known, "a revoked key active at {now}");
+        }
+        Some((_, KeyStatus::RevokedAt(r))) => {
+            prop_assert!(known, "an R at {now} without a known revocation");
+            prop_assert_eq!(
+                Some(r.as_secs()),
+                earliest,
+                "at {}: the state used R {}, the model allows {:?}",
+                now,
+                r.as_secs(),
+                earliest
+            );
+        }
+    }
+    Ok(())
+}
+
 /// Checks every state against the model at `now`, and the states against
 /// each other.
 fn check(
@@ -536,27 +565,11 @@ fn check(
     now: u64,
     stats: &Stats,
 ) -> Result<(), TestCaseError> {
-    let (known, earliest) = model.allowed(now);
+    let (_, earliest) = model.allowed(now);
     let mut results = Vec::new();
     for state in states.iter_mut() {
         let got = state.resolve([], t(now)).unwrap().device_key(&device_id());
-        match got {
-            None => {}
-            Some((_, KeyStatus::Active)) => {
-                prop_assert!(!known, "a revoked key active at {now}");
-            }
-            Some((_, KeyStatus::RevokedAt(r))) => {
-                prop_assert!(known, "an R at {now} without a known revocation");
-                prop_assert_eq!(
-                    Some(r.as_secs()),
-                    earliest,
-                    "at {}: the state used R {}, the model allows {:?}",
-                    now,
-                    r.as_secs(),
-                    earliest
-                );
-            }
-        }
+        check_standing(got, model, now)?;
         results.push(got);
     }
     for other in &results[1..] {
@@ -617,24 +630,22 @@ fn run_sequence(ops: &[Op], stats: &Stats) -> Result<(), TestCaseError> {
                         }
                     }
                     Via::Resolve => {
-                        let (known, _) = model.allowed(now);
+                        // The model took the answer already, so what the
+                        // resolution returns with the answer coming in is
+                        // held to the model as every later one is.
                         for state in states.iter_mut() {
                             let got = state
                                 .resolve([a.bytes()], t(now))
                                 .unwrap()
                                 .device_key(&device_id());
-                            if known {
-                                prop_assert!(
-                                    !matches!(got, Some((_, KeyStatus::Active))),
-                                    "an incoming answer made a revoked key active at {now}"
-                                );
-                            }
+                            check_standing(got, &model, now)?;
                         }
                     }
                     Via::Post(index) => {
                         let receipts = receipts();
                         let received = receipts[index.index(receipts.len())];
                         let (record, post_bytes) = post(received);
+                        let (known, earliest) = model.allowed(now);
                         for state in states.iter_mut() {
                             let expected = state
                                 .clone()
@@ -655,6 +666,20 @@ fn run_sequence(ops: &[Op], stats: &Stats) -> Result<(), TestCaseError> {
                                 None,
                                 t(now),
                             );
+                            // By the model alone: once a revocation is
+                            // known, a post verifies only if a passing
+                            // answer gives an R and the hub received the
+                            // post before the earliest such R.
+                            if known && got.is_ok() {
+                                prop_assert!(
+                                    earliest.is_some_and(|r| received < r),
+                                    "a post received at {} verified at {}, the model allows R {:?}",
+                                    received,
+                                    now,
+                                    earliest
+                                );
+                            }
+                            // And the two entry points agree.
                             prop_assert_eq!(
                                 got.is_ok(),
                                 should_verify,
@@ -745,12 +770,15 @@ fn run_sequence(ops: &[Op], stats: &Stats) -> Result<(), TestCaseError> {
                         .restore_revocation(record, t(restore_at))
                         .map_err(|e| TestCaseError::fail(format!("restore: {e:?}")))?;
                 }
-                // The state that never stopped runs on next to the restored
-                // one and takes the same later operations. Nothing happens
-                // between the snapshot and a later restore, so the two must
-                // agree then too.
-                let previous = states.swap_remove(0);
-                states = vec![restored, previous];
+                // The state that never stopped, the last of `states`, runs
+                // on next to the restored one through every later restart
+                // and takes the same later operations. Nothing happens
+                // between a snapshot and a later restore, so the two must
+                // agree then too. The snapshot comes from the first state,
+                // which is the restored one after the first restart, so a
+                // chain of restarts is held to the state that never stopped.
+                let original = states.pop().unwrap();
+                states = vec![restored, original];
                 if restore_at == now {
                     stats.restarts_same_time.fetch_add(1, Ordering::Relaxed);
                 } else {

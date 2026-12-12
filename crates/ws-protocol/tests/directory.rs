@@ -2012,8 +2012,10 @@ fn permutations<T: Clone>(items: &[T]) -> Vec<Vec<T>> {
 }
 
 /// The records of one snapshot, restored at one `now`, give the same state
-/// in any order. Records of different snapshots, or restored at different
-/// times, have no such guarantee.
+/// in any order, and it resolves as the state the snapshot came from.
+/// Records of different snapshots, or restored at different times, have no
+/// such guarantee. The second half adds two records by hand and pins what
+/// the reference implementation does with that mixed evidence.
 #[test]
 fn restoring_one_snapshot_at_one_time_gives_the_same_state_in_any_order() {
     // The five cap answers: the state keeps four and a bound for the fifth.
@@ -2027,6 +2029,41 @@ fn restoring_one_snapshot_at_one_time_gives_the_same_state_in_any_order() {
     }
     let mut records: Vec<Vec<u8>> = state.revocation_evidence().collect();
     assert_eq!(records.len(), 4);
+
+    let sixth = revoked_with(R + 60, NOW + 300 + FRESH - 60);
+    let outcome = |state: &DirectoryState| {
+        let mut evidence: Vec<Vec<u8>> = state.revocation_evidence().collect();
+        evidence.sort();
+        let at = |at: u64| {
+            state
+                .clone()
+                .resolve([sixth.as_slice()], t(at))
+                .unwrap()
+                .device_key(&device_id("device"))
+        };
+        (
+            evidence,
+            at(now),
+            at(NOW + 300 + FRESH),
+            at(NOW + 400 + FRESH),
+        )
+    };
+    let restored_in = |order: &[Vec<u8>]| {
+        let mut restarted = DirectoryState::new(base_keyring(), pins()).with_clock_floor(t(now));
+        for record in order {
+            restarted.restore_revocation(record, t(now)).unwrap();
+        }
+        outcome(&restarted)
+    };
+
+    // The snapshot as the state emitted it, in every one of its 24 orders:
+    // each gives the evidence and the resolutions of the state it came
+    // from.
+    let never_stopped = outcome(&state);
+    for order in permutations(&records) {
+        assert_eq!(restored_in(&order), never_stopped);
+    }
+
     // A twin of the second answer: the same signer, R and answered at,
     // with a sign-out instead of a device revocation.
     records.push(standing(
@@ -2051,24 +2088,6 @@ fn restoring_one_snapshot_at_one_time_gives_the_same_state_in_any_order() {
     .unwrap();
     records.push(bound_record(R - 20, now, stale.as_bytes()));
 
-    let sixth = revoked_with(R + 60, NOW + 300 + FRESH - 60);
-    let outcome = |state: &DirectoryState| {
-        let mut evidence: Vec<Vec<u8>> = state.revocation_evidence().collect();
-        evidence.sort();
-        let at = |at: u64| {
-            state
-                .clone()
-                .resolve([sixth.as_slice()], t(at))
-                .unwrap()
-                .device_key(&device_id("device"))
-        };
-        (
-            evidence,
-            at(now),
-            at(NOW + 300 + FRESH),
-            at(NOW + 400 + FRESH),
-        )
-    };
     // Every rotation of the records and of their reverse, and every 120th
     // of all 720 orders: restoring is slow enough in a debug build that
     // all of them would take minutes.
@@ -2086,11 +2105,7 @@ fn restoring_one_snapshot_at_one_time_gives_the_same_state_in_any_order() {
     orders.extend(permutations(&records).into_iter().step_by(120));
     let mut first = None;
     for order in orders {
-        let mut restarted = DirectoryState::new(base_keyring(), pins()).with_clock_floor(t(now));
-        for record in &order {
-            restarted.restore_revocation(record, t(now)).unwrap();
-        }
-        let got = outcome(&restarted);
+        let got = restored_in(&order);
         match &first {
             None => first = Some(got),
             Some(expected) => assert_eq!(&got, expected),
