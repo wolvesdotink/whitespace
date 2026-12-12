@@ -1,0 +1,623 @@
+//! The HTTP routes of the media module, mounted under `/media`.
+//!
+//! Asking for a grant, registering a manifest and deleting one are signed
+//! and act for the account that signed. Reading a manifest is not signed:
+//! a manifest is public once a post names it, and an unsigned read carries
+//! no account or device.
+
+use axum::extract::rejection::PathRejection;
+use axum::extract::{DefaultBodyLimit, Path, RawQuery, State};
+use axum::http::{HeaderValue, StatusCode, header};
+use axum::middleware::map_response;
+use axum::response::{IntoResponse, Response};
+use axum::{Extension, Json};
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
+use ws_core::{AppState, KeyDirectory, Problem, SignedRequest};
+use ws_protocol::identity::CanonicalQuery;
+use ws_protocol::limits::MAX_ENVELOPE_LEN;
+use ws_protocol::{ContentId, SignedManifest};
+
+use crate::env::Env;
+use crate::error::{Code, Failure};
+use crate::hosted::HostedMedia;
+use crate::store::{self, GrantRequest, Outcome, Receipt};
+use crate::text;
+
+/// The largest body the module reads: the JSON of a registration with the
+/// largest envelope the protocol allows, in base64url, and room for the
+/// member name. A grant request is far smaller, and the other routes take
+/// no body.
+pub const BODY_LIMIT_BYTES: usize = MAX_ENVELOPE_LEN.div_ceil(3) * 4 + 64;
+
+/// `Cache-Control` of every answer of the module. A deleted manifest must
+/// stop being served at once, so no cache may keep one.
+pub const NO_STORE: &str = "no-store";
+
+/// What every handler needs besides the app state.
+#[derive(Clone)]
+struct Shared {
+    env: Env,
+}
+
+/// The routes.
+pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
+    OpenApiRouter::default()
+        .routes(routes!(post_grant))
+        .routes(routes!(put_manifest, get_manifest, delete_manifest))
+        .layer(DefaultBodyLimit::max(BODY_LIMIT_BYTES))
+        .layer(map_response(no_store))
+        .layer(Extension(Shared { env }))
+}
+
+async fn no_store(mut response: Response) -> Response {
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static(NO_STORE));
+    response
+}
+
+// Bodies.
+
+/// What an upload grant is for.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GrantBody {
+    /// The content id of the bytes to upload, 66 lowercase hex digits.
+    pub content_id: String,
+    /// The exact size of the bytes, from 1 to the largest size the role
+    /// allows (section 14 of docs/protocol/storage.md).
+    #[schema(minimum = 1)]
+    pub size: u64,
+    /// The media type code of section 7.1, one the hub knows.
+    #[schema(minimum = 1, maximum = 65535)]
+    pub media_type: u16,
+    /// The role code of section 7.2 the object will have in its manifest.
+    /// It decides the largest size.
+    #[schema(minimum = 1, maximum = 255)]
+    pub role: u8,
+}
+
+/// An upload grant and where to use it.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct GrantView {
+    /// The grant envelope the hub grant key signed, structure type 3, in
+    /// base64url without padding.
+    pub grant: String,
+    /// The grant id, 32 lowercase hex digits.
+    pub grant_id: String,
+    /// The provider id of the hosted provider, the only provider that
+    /// accepts the grant, 64 lowercase hex digits.
+    pub provider_id: String,
+    /// The hosted provider's base URL (section 3 of
+    /// docs/protocol/storage-http.md). The app uploads to it.
+    pub base_url: String,
+    /// When the grant stops being valid, by the hub clock, in seconds since
+    /// the Unix epoch.
+    pub expires_at: u64,
+}
+
+/// A manifest to register.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NewManifest {
+    /// The manifest envelope the creator's device key signed, structure
+    /// type 1 of docs/protocol/storage.md, in base64url without padding.
+    pub manifest: String,
+}
+
+/// What the hub recorded when it accepted a manifest.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ReceiptView {
+    /// The manifest id, 66 lowercase hex digits.
+    pub manifest_id: String,
+    /// When the hub received the manifest, by the hub clock, in seconds
+    /// since the Unix epoch. A retry gets the first receipt time.
+    pub received_at: u64,
+    /// The story's expiry time by the creator's clock, or null for a
+    /// manifest that does not expire.
+    pub expires_at: Option<u64>,
+}
+
+/// A provider that serves an object.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct LocationView {
+    /// The provider id, 64 lowercase hex digits.
+    pub provider_id: String,
+    /// The provider's base URL.
+    pub base_url: String,
+}
+
+/// One object of a manifest, from the manifest the hub verified.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ObjectView {
+    /// The content id, 66 lowercase hex digits.
+    pub content_id: String,
+    /// The size in bytes.
+    pub size: u64,
+    /// The media type code.
+    pub media_type: u16,
+    /// The role code.
+    pub role: u8,
+    /// Where to fetch the object. A viewer verifies the bytes against the
+    /// content id and size, wherever they come from.
+    pub locations: Vec<LocationView>,
+}
+
+/// A manifest the hub serves, with its receipt.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ManifestView {
+    /// The manifest id, 66 lowercase hex digits.
+    pub manifest_id: String,
+    /// The account the manifest names, 32 lowercase hex digits.
+    pub account: String,
+    /// The manifest envelope exactly as the hub accepted it, in base64url
+    /// without padding.
+    pub manifest: String,
+    /// When the hub received the manifest, by the hub clock.
+    pub received_at: u64,
+    /// The story's expiry time by the creator's clock, or null.
+    pub expires_at: Option<u64>,
+    /// The objects, in the manifest's order.
+    pub objects: Vec<ObjectView>,
+}
+
+// Parsing.
+
+fn malformed(detail: &'static str) -> Failure {
+    Failure::refuse(Code::Malformed, detail)
+}
+
+/// A path parameter as axum extracted it or failed to. A handler takes it
+/// as a `Result`, so that a parameter axum cannot extract gets the module's
+/// own `malformed`, and on a signed route only after the signature check.
+type PathParam = Result<Path<String>, PathRejection>;
+
+fn path_manifest_id(path: PathParam) -> Result<ContentId, Failure> {
+    let refused = || malformed("A manifest id is 66 lowercase hex digits.");
+    let Ok(Path(text)) = path else {
+        return Err(refused());
+    };
+    text::parse_content_id(&text).ok_or_else(refused)
+}
+
+fn no_query(pairs: &[(Vec<u8>, Vec<u8>)]) -> Result<(), Failure> {
+    if pairs.is_empty() {
+        Ok(())
+    } else {
+        Err(malformed("This route takes no query."))
+    }
+}
+
+fn no_body(body: &[u8]) -> Result<(), Failure> {
+    if body.is_empty() {
+        Ok(())
+    } else {
+        Err(malformed("This route takes no body."))
+    }
+}
+
+fn directory(state: &AppState) -> Result<&dyn KeyDirectory, Failure> {
+    state
+        .key_directory()
+        .ok_or(Failure::Internal("the app has no key directory"))
+}
+
+fn hosted(state: &AppState) -> Result<&HostedMedia, Failure> {
+    state.extension::<HostedMedia>().ok_or_else(|| {
+        Failure::refuse(
+            Code::HostedStorageOff,
+            "This hub runs without hosted storage.",
+        )
+    })
+}
+
+fn receipt_view(manifest_id: &ContentId, receipt: &Receipt) -> ReceiptView {
+    ReceiptView {
+        manifest_id: manifest_id.to_text(),
+        received_at: receipt.received_at.as_secs(),
+        expires_at: receipt.expires_at.map(|at| at.as_secs()),
+    }
+}
+
+// Handlers.
+
+/// Ask for an upload grant.
+///
+/// The hub checks the request against section 7 of
+/// docs/protocol/storage.md and against the account's limits at the hosted
+/// provider, then signs an upload grant (section 10.2) with the hub grant
+/// key for the device key that signed the request. The grant is valid
+/// from the hub clock's reading for the time an upload of the size takes
+/// at 1 Mbit/s plus a minute, at least 15 minutes and at most an hour.
+///
+/// The limits are checked against the usage the provider reports now. The
+/// provider checks them again when the upload starts and refuses one that
+/// would pass a limit.
+#[utoipa::path(
+    post,
+    path = "/grants",
+    tag = "media",
+    request_body(content = GrantBody, description = "What the grant is for."),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "The grant.", body = GrantView),
+        (
+            status = 400,
+            description = "`malformed`: the body does not parse, or names media type 0, role 0 \
+                           or size 0, or the request has a query. `unknown_media_type`: a media \
+                           type section 7.1 does not list. `over_limit`: a size above what the \
+                           role allows. Or the signature header does not parse.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 401,
+            description = "The request is not signed, or the signature was refused.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 409,
+            description = "`storage_full`: the object would take the account above the bytes it \
+                           may store at the hosted provider.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 413,
+            description = "The body is larger than any body this module reads.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 429,
+            description = "`rate_limited`: the account has as many uploads running as it may \
+                           have at once. With `Retry-After`.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 503,
+            description = "`hosted_storage_off`: the hub runs without hosted storage. \
+                           `unavailable`: the hosted provider is not ready, with `Retry-After`.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+    ),
+)]
+async fn post_grant(
+    State(state): State<AppState>,
+    signed: SignedRequest,
+) -> Result<Json<GrantView>, Failure> {
+    no_query(signed.query_pairs())?;
+    let body: GrantBody = serde_json::from_slice(signed.body()).map_err(|_| {
+        malformed("The body is not a JSON object with content_id, size, media_type and role.")
+    })?;
+    let object = text::parse_content_id(&body.content_id)
+        .ok_or_else(|| malformed("content_id is 66 lowercase hex digits."))?;
+    let hosted = hosted(&state)?;
+    let issued = store::grant(
+        state.pool(),
+        directory(&state)?,
+        hosted,
+        &signed.caller(),
+        GrantRequest {
+            object,
+            size: body.size,
+            media_type: body.media_type,
+            role: body.role,
+        },
+    )
+    .await?;
+    Ok(Json(GrantView {
+        grant: text::base64(&issued.envelope),
+        grant_id: text::hex(issued.id.as_bytes()),
+        provider_id: text::hex(hosted.provider_id().as_bytes()),
+        base_url: hosted.base_url().to_owned(),
+        expires_at: issued.expires_at.as_secs(),
+    }))
+}
+
+/// Register a media manifest.
+///
+/// The body carries the manifest envelope the creator's device key signed.
+/// The request must be signed by a device key of the manifest's account
+/// and binds the manifest id in its path. The hub runs, in this order, and
+/// the first check that fails decides the answer:
+///
+/// 1. The path, the query (none) and the body.
+/// 2. The manifest id in the path against the content id of the envelope:
+///    `manifest_id_mismatch`.
+/// 3. The envelope layout.
+/// 4. The verification of section 8 of docs/protocol/storage.md with the
+///    hub's record of the signing key and the hub clock: `wrong_signer`,
+///    the envelope and payload errors, `wrong_signer` for a key of another
+///    account, `wrong_account`, `not_yet_valid`, `expired`, which includes
+///    the age of a story.
+/// 5. A manifest id the hub accepted before: 200 with the first receipt,
+///    or `manifest_deleted` for one that was deleted.
+/// 6. Every entry lists no location or only the hosted provider:
+///    `unsupported_location`.
+/// 7. The publish gate: the hub fetches each object from the hosted
+///    provider and verifies it (`objects_missing`, `size_mismatch`,
+///    `hash_mismatch`), then sends the provider a lease for all of them and
+///    checks its acknowledgement (`objects_missing`). The objects at fault
+///    are listed in `objects`.
+/// 8. The hub reads its clock for the receipt time and checks step 4 again
+///    at it.
+///
+/// The hub does not scan objects yet, which section 8 requires before it
+/// publishes a manifest. See the module README.
+#[utoipa::path(
+    put,
+    path = "/manifests/{manifest_id}",
+    tag = "media",
+    params(("manifest_id" = String, Path, description = "The manifest id, 66 lowercase hex digits: the content id of the envelope in the body.")),
+    request_body(content = NewManifest, description = "The signed manifest envelope."),
+    security(("whitespace_signature" = [])),
+    responses(
+        (
+            status = 201,
+            description = "The hub accepted the manifest now.",
+            body = ReceiptView,
+            headers(("Location" = String, description = "The path of the manifest.")),
+        ),
+        (status = 200, description = "The hub had accepted the manifest before. The answer has the first receipt.", body = ReceiptView),
+        (
+            status = 400,
+            description = "`malformed`: the path, the query or the body does not parse, or the \
+                           manifest breaks the format. `manifest_id_mismatch`: the path names \
+                           another manifest id than the envelope's. `over_limit`, \
+                           `unknown_version`, `unknown_critical_extension`, \
+                           `unsupported_algorithm`, `wrong_structure_type`: the envelope or \
+                           manifest. Or the signature header does not parse.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 401,
+            description = "The request is not signed, or the signature was refused.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 403,
+            description = "`wrong_signer`: the hub has no record of the manifest's signing key, \
+                           the key acts for another account than the manifest names, or its \
+                           revocation is recorded at or before the receipt time. \
+                           `bad_signature`: the signature does not verify. `wrong_account`: the \
+                           manifest names another account than the request.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 409,
+            description = "`objects_missing`: the hosted provider does not hold the objects in \
+                           `objects`; upload them again under new grants. `manifest_deleted`: \
+                           the manifest id was deleted and is never accepted again.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 413,
+            description = "The body is larger than the largest envelope in base64url.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 422,
+            description = "`not_yet_valid`: created at is more than 300 seconds after the hub \
+                           clock. `expired`: a story whose expiry time has passed, or whose \
+                           created at lies 300 seconds or more before the hub clock. \
+                           `unsupported_location`: the entries in `objects` list another \
+                           provider. `size_mismatch`, `hash_mismatch`: the hosted provider \
+                           serves other bytes for the objects in `objects`.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 503,
+            description = "`hosted_storage_off`: the hub runs without hosted storage. \
+                           `unavailable`: the hosted provider is not ready, with `Retry-After`.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+    ),
+)]
+async fn put_manifest(
+    State(state): State<AppState>,
+    Extension(shared): Extension<Shared>,
+    manifest_id: PathParam,
+    signed: SignedRequest,
+) -> Result<Response, Failure> {
+    let manifest_id = path_manifest_id(manifest_id)?;
+    no_query(signed.query_pairs())?;
+    let body: NewManifest = serde_json::from_slice(signed.body())
+        .map_err(|_| malformed("The body is not a JSON object with only a manifest member."))?;
+    let envelope = text::parse_base64(&body.manifest)
+        .ok_or_else(|| malformed("manifest is not base64url without padding."))?;
+    if ContentId::of(&envelope) != manifest_id {
+        return Err(Failure::refuse(
+            Code::ManifestIdMismatch,
+            "The manifest id in the path is not the content id of the envelope.",
+        ));
+    }
+    let manifest = SignedManifest::from_bytes(&envelope).map_err(Failure::protocol)?;
+    let outcome = store::register(
+        state.pool(),
+        directory(&state)?,
+        hosted(&state)?,
+        &signed.caller(),
+        &manifest,
+        &shared.env,
+    )
+    .await?;
+    Ok(match outcome {
+        Outcome::Registered(receipt) => {
+            let location =
+                HeaderValue::from_str(&format!("/media/manifests/{}", manifest_id.to_text()))
+                    .map_err(|_| Failure::Internal("a manifest id is not a header value"))?;
+            (
+                StatusCode::CREATED,
+                [(header::LOCATION, location)],
+                Json(receipt_view(&manifest_id, &receipt)),
+            )
+                .into_response()
+        }
+        Outcome::Existing(receipt) => {
+            (StatusCode::OK, Json(receipt_view(&manifest_id, &receipt))).into_response()
+        }
+    })
+}
+
+/// Read a media manifest.
+///
+/// The exact manifest envelope, when the hub received it, and where its
+/// objects are. The hub serves a manifest while it is not deleted, the
+/// signing key's revocation, if any, is recorded after the receipt time,
+/// and, for a story, the hub clock is before its expiry time. A manifest id
+/// the hub never accepted and one it no longer serves get the same 404.
+///
+/// The answer holds no key standing. A viewer verifies the manifest by
+/// section 8 of docs/protocol/storage.md with the key standing from
+/// signature-authenticated answers of the key directory.
+#[utoipa::path(
+    get,
+    path = "/manifests/{manifest_id}",
+    tag = "media",
+    params(("manifest_id" = String, Path, description = "The manifest id, 66 lowercase hex digits.")),
+    responses(
+        (status = 200, description = "The manifest, its receipt and its objects.", body = ManifestView),
+        (
+            status = 400,
+            description = "`malformed`: the manifest id is not 66 lowercase hex digits with a \
+                           known hash algorithm, or the request has a query.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 404,
+            description = "`manifest_not_found`: the hub serves no manifest with this id.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+    ),
+)]
+async fn get_manifest(
+    State(state): State<AppState>,
+    manifest_id: PathParam,
+    query: RawQuery,
+) -> Result<Json<ManifestView>, Failure> {
+    let manifest_id = path_manifest_id(manifest_id)?;
+    let query = CanonicalQuery::parse(query.0.as_deref().unwrap_or_default())
+        .map_err(|_| malformed("The query does not parse."))?;
+    no_query(query.pairs())?;
+    let served = store::read(state.pool(), directory(&state)?, &manifest_id)
+        .await?
+        .ok_or_else(|| {
+            Failure::refuse(
+                Code::ManifestNotFound,
+                "The hub serves no manifest with this id.",
+            )
+        })?;
+    // Every object is at the hosted provider, the one the lease named. Its
+    // base URL is known while hosted storage is on.
+    let hosted = state.extension::<HostedMedia>();
+    let objects = served
+        .objects
+        .iter()
+        .map(|object| ObjectView {
+            content_id: object.content_id.to_text(),
+            size: object.size,
+            media_type: object.media_type,
+            role: object.role,
+            locations: hosted
+                .filter(|hosted| hosted.provider_id() == object.provider_id)
+                .map(|hosted| LocationView {
+                    provider_id: text::hex(object.provider_id.as_bytes()),
+                    base_url: hosted.base_url().to_owned(),
+                })
+                .into_iter()
+                .collect(),
+        })
+        .collect();
+    Ok(Json(ManifestView {
+        manifest_id: manifest_id.to_text(),
+        account: text::hex(served.account.as_bytes()),
+        manifest: text::base64(&served.envelope),
+        received_at: served.received_at.as_secs(),
+        expires_at: served.expires_at.map(|at| at.as_secs()),
+        objects,
+    }))
+}
+
+/// Delete a media manifest.
+///
+/// The caller deletes one of its own manifests. The request is signed by a
+/// device key of the account and binds the manifest id in its path.
+/// Idempotent: 204 also when the manifest was deleted before. The hub
+/// stops serving the manifest at once, never accepts its id again, and
+/// stops renewing its lease. Its objects leave hosted storage once the
+/// leases of every manifest that names them have ended (section 10.4 of
+/// docs/protocol/storage.md): at most one lease term after the last
+/// renewal, plus the provider's skew, upload hold and deletion delay. An
+/// object that another live manifest names stays. A manifest id the hub
+/// never accepted and a manifest of another account get the same 404.
+#[utoipa::path(
+    delete,
+    path = "/manifests/{manifest_id}",
+    tag = "media",
+    params(("manifest_id" = String, Path, description = "The manifest id, 66 lowercase hex digits.")),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 204, description = "The manifest is deleted."),
+        (
+            status = 400,
+            description = "`malformed`: the manifest id is not 66 lowercase hex digits with a \
+                           known hash algorithm, or the request has a query or a body. Or the \
+                           signature header does not parse.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 401,
+            description = "The request is not signed, or the signature was refused.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 404,
+            description = "`manifest_not_found`: no manifest of the caller has this id.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 413,
+            description = "The body is larger than any body this module reads.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+    ),
+)]
+async fn delete_manifest(
+    State(state): State<AppState>,
+    Extension(shared): Extension<Shared>,
+    manifest_id: PathParam,
+    signed: SignedRequest,
+) -> Result<StatusCode, Failure> {
+    let manifest_id = path_manifest_id(manifest_id)?;
+    no_query(signed.query_pairs())?;
+    no_body(signed.body())?;
+    store::delete(
+        state.pool(),
+        directory(&state)?,
+        &signed.caller().account(),
+        &manifest_id,
+        &shared.env,
+    )
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}

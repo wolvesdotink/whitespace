@@ -74,8 +74,11 @@ ws-app = { path = "crates/ws-app" }
 ws-core = { path = "crates/ws-core" }
 ws-crypto = { path = "crates/ws-crypto" }
 ws-identity = { path = "crates/modules/identity" }
+ws-media = { path = "crates/modules/media" }
 ws-profiles = { path = "crates/modules/profiles" }
 ws-social = { path = "crates/modules/social" }
 ws-posts = { path = "crates/modules/posts" }
 ws-protocol = { path = "crates/ws-protocol" }
+ws-storage = { path = "crates/ws-storage" }
+ws-storage-http = { path = "crates/ws-storage-http" }
 zeroize = "1.9.2"

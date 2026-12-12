@@ -3899,6 +3899,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "ws-media"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tokio",
+ "tower",
+ "tracing",
+ "utoipa",
+ "utoipa-axum",
+ "ws-core",
+ "ws-crypto",
+ "ws-protocol",
+ "ws-storage",
+ "zeroize",
+]
+
+[[package]]
 name = "ws-mls"
 version = "0.1.0"
 dependencies = [
