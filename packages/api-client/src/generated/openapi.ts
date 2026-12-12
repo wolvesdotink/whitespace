@@ -160,11 +160,14 @@ export interface paths {
          *     decapsulation key. The request signature covers that key. The answer is
          *     a sealed export as section 10.9 of the identity protocol defines it: an
          *     export header signed by the hub directory key with the hub key
-         *     certificates of that key, then the bundle in sealed chunks. Only the
-         *     device that holds the decapsulation key can read it. The device
-         *     verifies the header against its hub keyring before it decrypts
-         *     anything, and accepts the export only if the stream ends exactly after
-         *     the chunk marked last.
+         *     certificates of that key, then the bundle in sealed chunks. The hub has
+         *     access to the plaintext it exports. The requesting device decrypts the
+         *     sealed records with its decapsulation key. It verifies each supplied
+         *     certificate individually against its trusted hub root and the header
+         *     against its hub keyring before it decrypts anything, and accepts the
+         *     export only if the stream ends exactly after the chunk marked last.
+         *     Section 10.9 authenticates the signed export header and the encrypted
+         *     chunk sequence, not the HTTP response metadata.
          *
          *     Inside, the bundle is JSON Lines: a header line, one line per record,
          *     sections in module order, and an end line with the number of records.
@@ -176,7 +179,11 @@ export interface paths {
          *     account. The 15-minute deadline covers export preparation and bundle
          *     generation, including waits for room in the output channel. Bytes
          *     already queued can reach the device later. If generation stops before
-         *     the final chunk is queued, the response is incomplete. A deletion of
+         *     the final chunk is queued, the response is incomplete. The database
+         *     server also enforces the deadline, approximately, and ends the export's
+         *     session about one second after the reader goes away. A shorter
+         *     statement, idle or transaction timeout set for the database role or the
+         *     database stays in force and can end an export earlier. A deletion of
          *     the account waits for a running export. If the export still holds the
          *     account lock after five seconds of waiting for that lock, the hub
          *     returns 409 `account_busy` and records no deletion.
@@ -1252,7 +1259,8 @@ export interface components {
         /**
          * Format: binary
          * @description The body of a sealed export in the API description: bytes, not text.
-         *     Only the device that holds the decapsulation key can read them.
+         *     The requesting device decrypts the sealed records with its
+         *     decapsulation key.
          */
         SealedExportBytes: string;
     };

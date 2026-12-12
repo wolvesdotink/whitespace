@@ -88,9 +88,11 @@
 //! - What committed before the deletion, the deletion event's handlers see
 //!   and remove, because they start after the deletion committed.
 //!
-//! The deletion sets `lock_timeout` (5 seconds by default), so a lock held
-//! for long, by an export in particular, gives `account_busy` instead of a
-//! wait without end. A serialization failure maps to `account_busy` too.
+//! The deletion sets `lock_timeout` (5 seconds by default, or a shorter
+//! value the session inherits), so a lock held for long, by an export in
+//! particular, gives `account_busy` instead of a wait without end. A
+//! serialization failure and a statement, idle or transaction timeout the
+//! session inherits map to `account_busy` too.
 //!
 //! [`peek_hub_clock`] reads the clock without the row lock, for a caller
 //! that must take a time before it waits for a lock of its own and must
