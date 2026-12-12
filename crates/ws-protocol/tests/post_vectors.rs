@@ -1441,7 +1441,7 @@ fn generate() -> String {
 fn committed_vectors_match_the_generator() {
     let generated = generate();
     if std::env::var_os("WS_PROTOCOL_WRITE_VECTORS").is_some() {
-        std::fs::write(VECTOR_FILE, &generated).unwrap();
+        support::write_vector_file(VECTOR_FILE, &generated);
         return;
     }
     let committed = std::fs::read_to_string(VECTOR_FILE)
@@ -2002,7 +2002,7 @@ fn publications_json(posts: &[Case]) -> Value {
 /// the JSON alone.
 #[test]
 fn committed_vectors_pass() {
-    let text = std::fs::read_to_string(VECTOR_FILE).unwrap();
+    let text = support::vector_text(VECTOR_FILE, generate);
     let file: Value = serde_json::from_str(&text).unwrap();
 
     for (name, k) in file["keys"].as_object().unwrap() {
