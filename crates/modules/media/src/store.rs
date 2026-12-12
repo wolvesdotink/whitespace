@@ -213,14 +213,14 @@
 //! downtime, and unsuccessful deliveries can delay the next successful
 //! presence check.
 //!
-//! The stored retain until is the greatest retention the provider has
-//! acknowledged for the manifest. `lost` means the latest recorded
-//! acknowledgement reported the object absent. When the latest
-//! acknowledgement reports it present, the hub uses the greatest
-//! acknowledged retention deadline recorded for the manifest. The object
-//! is `unconfirmed` and has no location once the hub clock reaches that
-//! deadline. A read that withholds a location because that deadline
-//! passed stores the hub clock reading it acted on first.
+//! The stored retain until is the greatest lease deadline whose
+//! acknowledgement the hub successfully stored for the manifest. `lost`
+//! means the latest recorded acknowledgement reported the object absent.
+//! When the latest acknowledgement reports it present, the hub uses the
+//! greatest acknowledged retention deadline recorded for the manifest.
+//! The object is `unconfirmed` and has no location once the hub clock
+//! reaches that deadline. A read that withholds a location because that
+//! deadline passed stores the hub clock reading it acted on first.
 //!
 //! A renewal whose acknowledgement reports objects absent records the new
 //! lease, which the provider applied to every listed content id, marks
@@ -1637,11 +1637,12 @@ async fn renew_one(
             return Ok(Renewal::Failed);
         }
     };
-    // The provider applied the lease to every listed content id, present
-    // or not, so the stored retain until is the new one either way. An
-    // incomplete renewal tries again after a backoff instead of half a
-    // term later, and its lost objects lose their location until a
-    // renewal finds them present again.
+    // The provider applied the lease to every listed content id. On
+    // commit, the hub keeps the greater of the stored deadline and the
+    // newly acknowledged deadline, including when some objects were
+    // reported absent. An incomplete renewal tries again after a backoff
+    // instead of half a term later, and its lost objects lose their
+    // location until a renewal finds them present again.
     let effective = retain_until.max(new_until);
     let (next, failures) = if absent.is_empty() {
         // A complete renewal schedules its next attempt from the effective acknowledged retain-until.

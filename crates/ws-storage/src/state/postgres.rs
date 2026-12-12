@@ -427,11 +427,12 @@ impl PgStateStore {
                 }
             }
             None => {
-                // Shared mode. The shared lock orders this step against
-                // the transaction of a first claim, which takes the same
-                // lock exclusively before it writes the owner row: a step
-                // either ends before that row exists, or starts after it
-                // committed and finds it here.
+                // In shared mode, a first claim takes this lock
+                // exclusively before writing the owner row. A Read
+                // Committed transaction checks for the row in a fresh
+                // snapshot after acquiring the lock. A Repeatable Read
+                // usage transaction can retain the snapshot it took
+                // before waiting for the lock.
                 sqlx::query("SELECT pg_advisory_xact_lock_shared($1, $2)")
                     .bind(CLAIM_LOCK_SPACE)
                     .bind(SHARED_MODE_KEY)
