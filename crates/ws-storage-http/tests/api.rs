@@ -119,8 +119,11 @@ async fn ranges(pool: PgPool) {
         ("bytes=0-9", 206, Some("bytes 0-9/1000"), 0..10),
         ("bytes=990-", 206, Some("bytes 990-999/1000"), 990..1000),
         ("bytes=-5", 206, Some("bytes 995-999/1000"), 995..1000),
-        ("bytes=-5000", 200, None, 0..1000),
-        ("bytes=0-", 200, None, 0..1000),
+        // A range that covers the whole object is still a range that is
+        // honoured. The binding names no answer for it, and section 8.3
+        // answers "206 for a range", as RFC 9110 section 14.2 recommends.
+        ("bytes=-5000", 206, Some("bytes 0-999/1000"), 0..1000),
+        ("bytes=0-", 206, Some("bytes 0-999/1000"), 0..1000),
         (
             "bytes=500-99999",
             206,

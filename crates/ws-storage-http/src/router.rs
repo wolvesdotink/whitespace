@@ -21,8 +21,8 @@ use ws_storage::{
 };
 
 use crate::Shared;
+use crate::conditional::{self, Precondition};
 use crate::problem::{code_of, problem};
-use crate::range::parse_range;
 use crate::serve::ConnectionAbort;
 
 /// Media types of section 1 of the binding.
@@ -425,32 +425,6 @@ where
         .into_response()
 }
 
-/// How a precondition header compares an entity tag, RFC 9110 section
-/// 8.8.3.2.
-#[derive(Clone, Copy)]
-enum Comparison {
-    Strong,
-    Weak,
-}
-
-/// Whether an `If-Match` or `If-None-Match` value names `etag`, the quoted
-/// content id, or is `*`.
-fn etag_listed(value: &HeaderValue, etag: &str, comparison: Comparison) -> bool {
-    let Ok(value) = value.to_str() else {
-        return false;
-    };
-    if value.trim() == "*" {
-        return true;
-    }
-    value.split(',').any(|tag| {
-        let tag = tag.trim();
-        match tag.strip_prefix("W/") {
-            Some(weak) => matches!(comparison, Comparison::Weak) && weak == etag,
-            None => tag == etag,
-        }
-    })
-}
-
 /// A download, section 8 of the binding.
 async fn object<B, S, K, C>(shared: &Shared<B, S, K, C>, request: Request, id: &str) -> Response
 where
@@ -480,34 +454,34 @@ where
     let etag = format!("\"{}\"", content_id.to_text());
     let headers = request.headers();
     // Then the preconditions of RFC 9110 section 13.2.2, in its order.
-    if let Some(value) = headers.get(header::IF_MATCH)
-        && !etag_listed(value, &etag, Comparison::Strong)
-    {
-        return shared.problem(&method, "precondition_failed");
-    }
-    if let Some(value) = headers.get(header::IF_NONE_MATCH)
-        && etag_listed(value, &etag, Comparison::Weak)
-    {
-        let mut response = StatusCode::NOT_MODIFIED.into_response();
-        insert_etag(response.headers_mut(), &etag);
-        return response;
-    }
-    // Then the range, on GET only.
-    let size = download.object_size();
-    if method == Method::GET
-        && let Some(request) = headers
-            .get(header::RANGE)
-            .and_then(|v| parse_range(v.as_bytes()))
-        && download.narrow(request).is_err()
-    {
-        let mut response = shared.problem(&method, "range_not_satisfiable");
-        if let Ok(value) = HeaderValue::from_str(&format!("bytes */{size}")) {
-            response.headers_mut().insert(header::CONTENT_RANGE, value);
+    match conditional::evaluate(headers, &etag) {
+        Precondition::Pass => {}
+        Precondition::Failed => return shared.problem(&method, "precondition_failed"),
+        Precondition::NotModified => {
+            let mut response = StatusCode::NOT_MODIFIED.into_response();
+            insert_etag(response.headers_mut(), &etag);
+            return response;
         }
-        return response;
+    }
+    // Then `If-Range` and the range, on GET only. A range that is honoured
+    // gets 206, also one that covers the whole object (RFC 9110 section
+    // 14.2); the binding names no other answer for it.
+    let size = download.object_size();
+    let mut honoured = false;
+    if method == Method::GET
+        && let Some(request) = conditional::requested_range(headers, &etag)
+    {
+        if download.narrow(request).is_err() {
+            let mut response = shared.problem(&method, "range_not_satisfiable");
+            if let Ok(value) = HeaderValue::from_str(&format!("bytes */{size}")) {
+                response.headers_mut().insert(header::CONTENT_RANGE, value);
+            }
+            return response;
+        }
+        honoured = true;
     }
     let range = download.range();
-    let status = if download.is_partial() {
+    let status = if honoured {
         StatusCode::PARTIAL_CONTENT
     } else {
         StatusCode::OK
@@ -715,20 +689,5 @@ mod tests {
         ] {
             assert_eq!(Route::of(path), Route::NotFound, "{path}");
         }
-    }
-
-    #[test]
-    fn entity_tags() {
-        let etag = "\"01ab\"";
-        let value = |v: &'static str| HeaderValue::from_static(v);
-        assert!(etag_listed(&value("*"), etag, Comparison::Strong));
-        assert!(etag_listed(
-            &value("\"x\", \"01ab\""),
-            etag,
-            Comparison::Strong
-        ));
-        assert!(!etag_listed(&value("W/\"01ab\""), etag, Comparison::Strong));
-        assert!(etag_listed(&value("W/\"01ab\""), etag, Comparison::Weak));
-        assert!(!etag_listed(&value("\"01ac\""), etag, Comparison::Weak));
     }
 }

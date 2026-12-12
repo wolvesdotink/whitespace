@@ -29,15 +29,24 @@
 //!   `503 unavailable` with `Retry-After`. Per-account limits come from the
 //!   provider's [`ws_storage::UploadPolicy`] and give `429 rate_limited`.
 //! - `If-Match` that matches no entity tag gives `412` with the code
-//!   `precondition_failed` (section 9).
+//!   `precondition_failed` (section 9). Every field line of `If-Match` and
+//!   of `If-None-Match` counts, as one list (RFC 9110 section 5.3).
 //! - Only one range per request. A `Range` header the adapter cannot parse
-//!   as one byte range is ignored, as RFC 9110 allows, and the whole object
-//!   is served.
+//!   as one byte range, or more than one `Range` field line, is ignored,
+//!   as section 8.2 says for more than one range, and the whole object is
+//!   served. A range that is honoured gets `206`, also one that covers the
+//!   whole object, such as `bytes=0-`.
+//! - `If-Range` is evaluated after the other preconditions and before the
+//!   range (RFC 9110 section 13.2.2). It holds only if it is one field
+//!   line with the object's strong entity tag. Objects have no
+//!   modification date, so an `If-Range` with a date never holds, and the
+//!   whole object is served.
 //! - [`serve`] speaks HTTP/1.1 only.
 //! - Per-address and per-device-key rate limits (section 10, MAY) are left
 //!   to a proxy in front.
 
 mod client;
+mod conditional;
 mod config;
 mod poller;
 mod problem;

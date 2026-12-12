@@ -75,3 +75,96 @@ async fn head_errors_carry_the_headers_of_the_get(pool: PgPool) {
     assert_eq!((get.status, code_of(&body).as_str()), (503, "unavailable"));
     assert_eq!(get.header("retry-after"), Some("5"));
 }
+
+/// Sends a GET of `path` with `extra` header lines and reads the answer.
+async fn get_over(server: &Server, path: &str, extra: &str) -> (Head, Vec<u8>) {
+    let mut conn = server.connect().await;
+    conn.send(&get_head(path, extra)).await;
+    conn.answer().await
+}
+
+#[sqlx::test(migrations = false)]
+async fn if_range_that_does_not_hold_sends_the_whole_object(pool: PgPool) {
+    let f = fixture(pool).await;
+    let bytes = object(2, 1000);
+    let id = f.put(&bytes).await;
+    let server = Server::start(api(&f, limits()).router(), WAIT_LIMIT).await;
+    let path = object_path(id);
+    let etag = format!("\"{}\"", id.to_text());
+    // RFC 9110 section 13.1.5: only the strong entity tag of the object
+    // holds. Objects have no modification date, so a date never does.
+    for (if_range, partial) in [
+        (etag.clone(), true),
+        ("\"other\"".to_owned(), false),
+        (format!("W/{etag}"), false),
+        ("Sat, 01 Jan 2050 00:00:00 GMT".to_owned(), false),
+    ] {
+        let (head, body) = get_over(
+            &server,
+            &path,
+            &format!("Range: bytes=0-1\r\nIf-Range: {if_range}\r\n"),
+        )
+        .await;
+        if partial {
+            assert_eq!(head.status, 206, "{if_range}");
+            assert_eq!(head.header("content-range"), Some("bytes 0-1/1000"));
+            assert_eq!(body, bytes[..2]);
+        } else {
+            assert_eq!(head.status, 200, "{if_range}");
+            assert_eq!(head.header("content-range"), None, "{if_range}");
+            assert_eq!(body, bytes, "{if_range}");
+        }
+    }
+    // A range that covers the whole object is honoured as a range.
+    let (head, body) = get_over(&server, &path, "Range: bytes=0-\r\n").await;
+    assert_eq!(head.status, 206);
+    assert_eq!(head.header("content-range"), Some("bytes 0-999/1000"));
+    assert_eq!(body, bytes);
+}
+
+#[sqlx::test(migrations = false)]
+async fn repeated_field_lines_count_as_one_list(pool: PgPool) {
+    let f = fixture(pool).await;
+    let bytes = object(3, 1000);
+    let id = f.put(&bytes).await;
+    let server = Server::start(api(&f, limits()).router(), WAIT_LIMIT).await;
+    let path = object_path(id);
+    let etag = format!("\"{}\"", id.to_text());
+
+    // The tag in the second If-None-Match line matches.
+    let (head, _) = get_over(
+        &server,
+        &path,
+        &format!("If-None-Match: \"other\"\r\nIf-None-Match: {etag}\r\n"),
+    )
+    .await;
+    assert_eq!(head.status, 304);
+    // The tag in the second If-Match line matches.
+    let (head, body) = get_over(
+        &server,
+        &path,
+        &format!("If-Match: \"other\"\r\nIf-Match: {etag}\r\n"),
+    )
+    .await;
+    assert_eq!(head.status, 200);
+    assert_eq!(body, bytes);
+    // Neither line matches.
+    let (head, body) = get_over(
+        &server,
+        &path,
+        "If-Match: \"other\"\r\nIf-Match: \"more\"\r\n",
+    )
+    .await;
+    assert_eq!(
+        (head.status, code_of(&body).as_str()),
+        (412, "precondition_failed")
+    );
+    // Two Range lines are two ranges: the whole object (section 8.2).
+    let (head, body) = get_over(&server, &path, "Range: bytes=0-1\r\nRange: bytes=5-6\r\n").await;
+    assert_eq!(head.status, 200);
+    assert_eq!(head.header("content-range"), None);
+    assert_eq!(body, bytes);
+    // Also when both name the same range.
+    let (head, _) = get_over(&server, &path, "Range: bytes=0-1\r\nRange: bytes=0-1\r\n").await;
+    assert_eq!(head.status, 200);
+}
