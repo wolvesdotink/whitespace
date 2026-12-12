@@ -224,3 +224,37 @@ async fn a_delisting_signals_only_the_downloads_of_its_object(pool: PgPool) {
     assert!(download_a.has_ended());
     assert!(!download_b.has_ended());
 }
+
+/// An upload whose step 2 finds the old object of its content id no
+/// longer live deletes it first, and sets the end signal of the old
+/// object's open downloads in that step.
+#[sqlx::test(migrations = false)]
+async fn an_upload_that_ends_an_expired_object_signals_its_downloads(pool: PgPool) {
+    let f = Hooked::with_options(pool, woken_only()).await;
+    let bytes = object(1, 100);
+    let id = f.put(&bytes).await;
+    let download = f.provider.open(id, None).await.unwrap();
+    let called = on_end_flag(&download);
+    let held = f.retain_until(id).await.unwrap();
+    f.clock.set(crate::rules::live_until(t(held)));
+    assert!(!called.load(Ordering::SeqCst));
+    assert_eq!(f.put(&bytes).await, id);
+    assert!(called.load(Ordering::SeqCst));
+}
+
+/// A lease that finds a listed object no longer live deletes it first,
+/// and sets the end signal of its open downloads in that step.
+#[sqlx::test(migrations = false)]
+async fn a_lease_that_ends_an_expired_object_signals_its_downloads(pool: PgPool) {
+    let f = Hooked::with_options(pool, woken_only()).await;
+    let id = f.put(&object(1, 100)).await;
+    let download = f.provider.open(id, None).await.unwrap();
+    let called = on_end_flag(&download);
+    let held = f.retain_until(id).await.unwrap();
+    let ended = crate::rules::live_until(t(held));
+    f.clock.set(ended);
+    assert!(!called.load(Ordering::SeqCst));
+    let lease = f.lease(&[id], t(ended.as_secs() + 100_000));
+    f.provider.accept_lease(&lease).await.unwrap();
+    assert!(called.load(Ordering::SeqCst));
+}

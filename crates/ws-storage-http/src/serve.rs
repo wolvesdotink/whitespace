@@ -325,9 +325,10 @@ impl Link {
 /// on this connection ended, no transport write starts. "Signalled" means
 /// that the download's end signal was set (see [`ws_storage::Download`]):
 ///
-/// - for a local delisting, a delisting of a delist page and a deletion
-///   decision of the sweep, inside the provider's step, right after the
-///   step is durable;
+/// - for a local delisting, a delisting of a delist page, a deletion
+///   decision of the sweep, and the deletion of an expired object by an
+///   upload or a lease of this process, inside the provider's step, right
+///   after the step is durable;
 /// - for an expiry, when the download's watch sees its retain until pass
 ///   by the system clock, within one watch tick;
 /// - for a delisting by another process that shares the state store,

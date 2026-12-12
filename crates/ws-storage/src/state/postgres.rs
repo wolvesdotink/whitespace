@@ -487,18 +487,22 @@ async fn read_clock(
 /// lists it for deletion, and returns a row without a retain until, so
 /// that the raise starts a new one. An object that ended is never brought
 /// back by a lease or an upload, whether or not a sweep decided it yet.
+/// Deletes the object of `content_id` as the deletion decision does, if
+/// it is no longer live at `clock`. Returns the row as it is then, and the
+/// generation it detached, if any.
 async fn end_if_not_live(
     tx: &mut Transaction<'static, Postgres>,
     content_id: ContentId,
     row: ObjectRow,
     clock: UnixTime,
-) -> Result<ObjectRow, StorageError> {
+) -> Result<(ObjectRow, Option<GenerationId>), StorageError> {
     let Some(retain_until) = row.retain_until else {
-        return Ok(row);
+        return Ok((row, None));
     };
     if rules::is_live(retain_until, clock) {
-        return Ok(row);
+        return Ok((row, None));
     }
+    let detached = row.attached.map(|attached| attached.generation);
     if let Some(attached) = row.attached {
         list_for_deletion(tx, attached.generation).await?;
         sqlx::query(
@@ -509,10 +513,13 @@ async fn end_if_not_live(
         .execute(&mut **tx)
         .await?;
     }
-    Ok(ObjectRow {
-        retain_until: None,
-        attached: None,
-    })
+    Ok((
+        ObjectRow {
+            retain_until: None,
+            attached: None,
+        },
+        detached,
+    ))
 }
 
 async fn delete_object_row(
@@ -865,8 +872,8 @@ impl StateStore for PgStateStore {
         // an earlier run of this step, at a clock before the deadline, so
         // its upload hold still runs. Any other object that ended is
         // deleted first and never brought back.
-        let row = if ours {
-            row
+        let (row, ended) = if ours {
+            (row, None)
         } else {
             end_if_not_live(&mut tx, staged.content_id, row, clock).await?
         };
@@ -888,7 +895,7 @@ impl StateStore for PgStateStore {
                 .bind(staged.account.map(|a| a.as_bytes().to_vec()))
                 .execute(&mut *tx)
                 .await?;
-                ServableOutcome::Attached
+                ServableOutcome::Attached { ended }
             }
             Some(attached) => {
                 sqlx::query("UPDATE storage.objects SET retain_until = $2 WHERE content_id = $1")
@@ -1022,13 +1029,15 @@ impl StateStore for PgStateStore {
         .fetch_all(&mut *tx)
         .await?;
         let mut states = Vec::with_capacity(objects.len());
+        let mut ended = Vec::new();
         for (i, row) in rows.iter().enumerate() {
             let Some((row, _)) = *row else {
                 return Err(StorageError::Corrupt("content id lock not taken"));
             };
             // The state is decided after the raise. An object that ended
             // before this step is deleted here and reported absent.
-            let row = end_if_not_live(&mut tx, objects[i], row, clock).await?;
+            let (row, detached) = end_if_not_live(&mut tx, objects[i], row, clock).await?;
+            ended.extend(detached);
             let raised = rules::raise(row.retain_until, retain_until);
             sqlx::query("UPDATE storage.objects SET retain_until = $2 WHERE content_id = $1")
                 .bind(&keys[i])
@@ -1043,7 +1052,7 @@ impl StateStore for PgStateStore {
             });
         }
         tx.commit().await?;
-        Ok(LeaseOutcome::Accepted(states))
+        Ok(LeaseOutcome::Accepted { states, ended })
     }
 
     async fn serving(

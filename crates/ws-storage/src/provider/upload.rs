@@ -381,9 +381,17 @@ where
 
         // Step 2.
         let outcome = state.make_servable(&staged, &self.inner.clock).await?;
+        // An object that was no longer live and that the step deleted
+        // first: its open downloads learn it at once.
+        if let ServableOutcome::Attached {
+            ended: Some(generation),
+        } = outcome
+        {
+            self.objects_ended(generation);
+        }
         hook!(self.inner.hooks, Servable);
         let result = match outcome {
-            ServableOutcome::Attached | ServableOutcome::AttachedBefore => Ok(true),
+            ServableOutcome::Attached { .. } | ServableOutcome::AttachedBefore => Ok(true),
             ServableOutcome::AlreadyAttached => Ok(false),
             ServableOutcome::DeadlinePassed | ServableOutcome::Discarded => {
                 Err(Refusal::Protocol(ws_protocol::Error::Expired))
@@ -394,7 +402,7 @@ where
         // generation is on the list, or was deleted by whoever listed it.
         if !matches!(
             outcome,
-            ServableOutcome::Attached | ServableOutcome::AttachedBefore
+            ServableOutcome::Attached { .. } | ServableOutcome::AttachedBefore
         ) {
             self.try_delete_listed(generation).await;
         }

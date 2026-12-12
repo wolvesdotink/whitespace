@@ -140,7 +140,12 @@ pub enum CompleteOutcome {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ServableOutcome {
     /// The staged generation is now attached and the upload hold started.
-    Attached,
+    Attached {
+        /// The generation of an object that was no longer live and that
+        /// this step deleted first, as the deletion decision does, if it
+        /// had one attached. It is on the list of generations to delete.
+        ended: Option<GenerationId>,
+    },
     /// Another generation was attached already. The staged one is on the
     /// list of generations to delete, and the upload hold started.
     AlreadyAttached,
@@ -165,9 +170,15 @@ pub enum ServableOutcome {
 /// The result of [`StateStore::accept_lease`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LeaseOutcome {
-    /// Every retain until was raised. The states are in the order of the
-    /// content ids passed in.
-    Accepted(Vec<ObjectState>),
+    /// Every retain until was raised.
+    Accepted {
+        /// The states, in the order of the content ids passed in.
+        states: Vec<ObjectState>,
+        /// The generations of objects that were no longer live and that
+        /// this step deleted first, as the deletion decision does. They
+        /// are on the list of generations to delete.
+        ended: Vec<GenerationId>,
+    },
     /// Check 3 or 4 of section 10.4 failed at the provider clock read
     /// under the locks. Nothing changed.
     Expired,

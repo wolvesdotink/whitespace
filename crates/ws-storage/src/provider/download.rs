@@ -88,9 +88,11 @@ impl RangeRequest {
 ///
 /// - by a step of this provider that detaches the download's generation:
 ///   a delisting by [`Provider::delist`], one of a page by
-///   [`Provider::apply_delist_page`], or a deletion decision of
-///   [`Provider::sweep`]. The step sets it inside its own task, right
-///   after the step is durable and before it deletes any bytes.
+///   [`Provider::apply_delist_page`], a deletion decision of
+///   [`Provider::sweep`], or the deletion of an object no longer live
+///   that step 2 of an upload or the acceptance of a lease makes first.
+///   The step sets it inside its own task, right after the step is
+///   durable and before it deletes any bytes.
 /// - by a check of the download itself that finds the object no longer
 ///   served: an [`ended`](Self::ended) future that sees the retain until
 ///   pass by the system clock (looked at every

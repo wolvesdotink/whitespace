@@ -226,9 +226,15 @@ where
         } else {
             state.discard_generation(staged).await?
         };
+        if let ServableOutcome::Attached {
+            ended: Some(generation),
+        } = outcome
+        {
+            self.objects_ended(generation);
+        }
         if matches!(
             outcome,
-            ServableOutcome::Attached | ServableOutcome::AttachedBefore
+            ServableOutcome::Attached { .. } | ServableOutcome::AttachedBefore
         ) {
             Ok(Handled::Attached)
         } else {
