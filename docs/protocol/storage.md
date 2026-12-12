@@ -172,7 +172,7 @@ It can:
 - forge or change a lease acknowledgement, which is not signed (section 10.5). A false present makes the hub publish a post whose bytes a provider does not hold. That is a loss of availability, which the attacker can cause anyway by blocking the fetches. A false absent makes the app upload again.
 - withhold or delay delist pages, so that a provider applies delistings late and serves delisted objects meanwhile. A replayed page is an earlier answer to the provider's own request, so it delays and nothing more, the same as blocking the request. A provider that verifies no fresh page for 1800 seconds alerts its operator (section 16.3).
 - forge error answers to a provider's requests for delist pages, which are not signed. The provider treats each as a failed poll, retries the same cursor and never moves its cursor back because of one (HTTP binding, section 7.1), so a forged error delays like blocking does.
-- read the delist pages, which are signed but not encrypted, and learn which delisted content ids a provider held. Anyone who knows the provider id can fetch them anyway (HTTP binding, section 7.4).
+- read the delist pages, which are signed but not encrypted, and learn the delisted content ids associated with a provider, including ids that were granted but never published. Anyone who knows the provider id can fetch the pages anyway (HTTP binding, section 7.4).
 
 ### Clocks
 
@@ -195,6 +195,7 @@ The time bounds above hold by the clock of the party that checks. They match rea
 - Faithful derivation. Viewers trust the hub for derived objects.
 - Creator authenticity against a hub that controls the directory without the safeguards of section 12.
 - Timely delisting at a provider whose requests to the hub are blocked or delayed. The provider notices, but it cannot get the delistings any other way (section 16.3).
+- Secrecy of delisted content ids. Anyone who knows a provider id can read its delist list. The feed exposes the content ids and delisting status of objects associated with the provider, including objects for which the hub issued a grant but never published a manifest. Anyone who learns an id can try to fetch the object from a provider that still serves it (HTTP binding, section 7.4).
 
 ## 5. Content addressing
 

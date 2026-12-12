@@ -179,6 +179,7 @@ Anyone can send any request to a provider. A provider is protected as follows:
 - The authenticity of the provider description. See section 3.2.
 - Viewer privacy from the provider and the network. See section 11.
 - Unpublished media from the network, without TLS.
+- The secrecy of delisted content ids, including ids that were granted but never published. See section 7.4.
 
 ## 5. Upload
 
@@ -488,11 +489,11 @@ Rejected alternative: the hub pushes pages to providers. A signed page would be 
 
 ### 7.4 Who may read a provider's list
 
-The request is not authenticated. The provider identity key signs nothing in version 1, so a provider cannot prove that it is the provider it names. Anyone who knows a provider id can read its list.
+The request is not authenticated. Anyone who knows a provider id can read its list.
 
-What that reveals: the content ids that the hub delisted among the objects of that provider. Anyone who saw the posts knew those content ids already. What is new is the fact of the delisting. A provider that follows this document no longer serves those objects. One that ignores delisting serves them anyway, to anyone who knows the content ids.
+The feed exposes the content ids and delisting status of objects associated with the provider, including objects for which the hub issued a grant but never published a manifest. Anyone who learns an id can try to fetch the object from a provider that still serves it. A provider that follows this document no longer serves those objects. One that ignores delisting serves them anyway.
 
-Section 14 lists provider authentication as an open question.
+Decision: version 1 does not authenticate the poll. A provider could sign it with its provider identity key, as a signed request of identity section 10 whose audience is the hub. That does not fit in a few paragraphs here. A signed request names an account and is verified against a device key that a certificate of that account covers (identity section 10.6), and a provider has neither. A provider's request would need its own key lookup by provider id, its own rule for the account field and its own replay records, and it would give the provider identity key, which signs nothing in version 1 (storage section 3), its first signature. That changes the identity protocol, and this document adds no signed structure. It would also not remove the disclosure above: each provider can still read its own list, including ids that were granted to it and never published. Section 14 lists provider authentication as an open question.
 
 ## 8. Download
 
@@ -722,6 +723,6 @@ These are undecided. None of them blocks version 1 of this binding.
 
 1. Large uploads on slow links. An upload must finish within its grant's validity, at most 3900 seconds after it was issued (section 5.1). At 1 Mbit/s that is about 465 MiB, far below the 4 GiB limit for originals. Raising it needs a longer grant lifetime or resumable uploads, and resumable uploads need the storage protocol to say how a reservation survives a connection. Storage section 20, question 14, covers the lifetime.
 2. Relisting. Version 1 cannot undo a delisting at a provider, and a delisted content id can never be stored there again (section 7.1). A relisting would need its own entry in the list and a change to storage section 16.
-3. Provider authentication. The provider identity key signs nothing, so the description is unauthenticated and anyone can read any provider's delist list (sections 3.2 and 7.4). A signed description, and requests signed by the provider identity key with the hub as audience, would close both. Storage section 20, question 7, asks for the same key to sign receipts.
+3. Provider authentication. The provider identity key signs nothing, so the description is unauthenticated and anyone can read any provider's delist list (sections 3.2 and 7.4). A signed description, and polls signed by the provider identity key with the hub as audience, would close both, and the hub SHOULD then require signed polls. A signed poll needs a form of the signed request of identity section 10 for a signer that has no account and no certificate. A provider could still read its own list. Storage section 20, question 7, asks for the same key to sign receipts.
 4. How the hub pushes delistings to viewers that hold cached objects, instead of waiting for the next fetch (section 7.2).
 5. The limits in sections 5.6, 6.1 and 7.1, the 60-second idle timeout, the five-minute delist poll, and the age bound and alert time of delist pages in storage section 16.3 need checking against real use before version 1 is frozen.
