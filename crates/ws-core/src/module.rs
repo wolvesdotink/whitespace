@@ -10,9 +10,10 @@ use utoipa_axum::router::OpenApiRouter;
 
 use crate::auth::RequestVerifier;
 use crate::dispatch::Subscription;
+use crate::export::AccountExport;
 use crate::migrate::{self, Migration};
 use crate::name::{validate_handler_name, validate_module_name, validate_topic};
-use crate::records::{FollowGraph, KeyDirectory};
+use crate::records::{AccountStanding, FollowGraph, KeyDirectory};
 use crate::{Error, dispatch};
 
 /// Shared state for route handlers and event handlers.
@@ -30,6 +31,8 @@ pub struct AppState {
     verifier: Option<Arc<dyn RequestVerifier>>,
     key_directory: Option<Arc<dyn KeyDirectory>>,
     follow_graph: Option<Arc<dyn FollowGraph>>,
+    account_standing: Option<Arc<dyn AccountStanding>>,
+    account_exports: Arc<[Arc<dyn AccountExport>]>,
     extensions: Arc<HashMap<TypeId, Arc<dyn Any + Send + Sync>>>,
 }
 
@@ -42,6 +45,8 @@ impl AppState {
             verifier: None,
             key_directory: None,
             follow_graph: None,
+            account_standing: None,
+            account_exports: Arc::new([]),
             extensions: Arc::default(),
         }
     }
@@ -61,6 +66,19 @@ impl AppState {
     /// Sets the follow graph.
     pub fn with_follow_graph(mut self, graph: impl FollowGraph) -> Self {
         self.follow_graph = Some(Arc::new(graph));
+        self
+    }
+
+    /// Sets the source of account standings.
+    pub fn with_account_standing(mut self, standing: impl AccountStanding) -> Self {
+        self.account_standing = Some(Arc::new(standing));
+        self
+    }
+
+    /// Sets the sections of the account export, in bundle order. Usually
+    /// [`ModuleRegistry::account_exports`].
+    pub fn with_account_exports(mut self, exports: Vec<Arc<dyn AccountExport>>) -> Self {
+        self.account_exports = exports.into();
         self
     }
 
@@ -92,6 +110,16 @@ impl AppState {
         self.follow_graph.as_deref()
     }
 
+    /// The source of account standings, if one is set.
+    pub fn account_standing(&self) -> Option<&dyn AccountStanding> {
+        self.account_standing.as_deref()
+    }
+
+    /// The sections of the account export, in bundle order.
+    pub fn account_exports(&self) -> &[Arc<dyn AccountExport>] {
+        &self.account_exports
+    }
+
     /// The extension of type `T`, if one is set.
     pub fn extension<T: Any + Send + Sync>(&self) -> Option<&T> {
         self.extensions
@@ -107,6 +135,8 @@ impl fmt::Debug for AppState {
             .field("request_verifier", &self.verifier.is_some())
             .field("key_directory", &self.key_directory.is_some())
             .field("follow_graph", &self.follow_graph.is_some())
+            .field("account_standing", &self.account_standing.is_some())
+            .field("account_exports", &self.account_exports.len())
             .field("extensions", &self.extensions.len())
             .finish()
     }
@@ -151,8 +181,20 @@ pub trait Module: Send + Sync + 'static {
     }
 
     /// The events the module handles. Defaults to none.
+    ///
+    /// A module that keeps data about accounts subscribes to
+    /// [`AccountDeleted`](crate::AccountDeleted) and removes that data
+    /// there (see [`erase_account`](crate::erase_account)).
     fn subscriptions(&self) -> Vec<Subscription> {
         Vec::new()
+    }
+
+    /// The module's section of the account export. Defaults to none.
+    ///
+    /// A module that keeps data about accounts returns one, so that the
+    /// export holds everything the hub keeps about an account.
+    fn account_export(&self) -> Option<Arc<dyn AccountExport>> {
+        None
     }
 }
 
@@ -175,6 +217,7 @@ struct RegisteredModule {
     name: &'static str,
     migrations: Vec<Migration>,
     routes: OpenApiRouter<AppState>,
+    account_export: Option<Arc<dyn AccountExport>>,
 }
 
 /// Collects the modules of an app and checks them before anything runs.
@@ -224,6 +267,7 @@ impl ModuleRegistry {
             name,
             migrations,
             routes: module.routes(),
+            account_export: module.account_export(),
         });
         self.subscriptions
             .extend(
@@ -256,6 +300,15 @@ impl ModuleRegistry {
         self.subscriptions
             .iter()
             .map(|s| (s.module, &s.subscription))
+    }
+
+    /// Every module's section of the account export, in registration
+    /// order.
+    pub fn account_exports(&self) -> Vec<Arc<dyn AccountExport>> {
+        self.modules
+            .iter()
+            .filter_map(|m| m.account_export.clone())
+            .collect()
     }
 
     pub(crate) fn module_subscriptions(&self) -> &[ModuleSubscription] {
@@ -308,6 +361,9 @@ mod tests {
     struct Ping;
     impl Event for Ping {
         const TOPIC: &'static str = "test.ping";
+        fn accounts(&self) -> Vec<ws_protocol::AccountId> {
+            Vec::new()
+        }
     }
 
     struct Fake {

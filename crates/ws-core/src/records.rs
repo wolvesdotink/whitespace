@@ -11,6 +11,8 @@
 //! - [`KeyDirectory`]: what the identity module records about device keys,
 //!   and the hub clock.
 //! - [`FollowGraph`]: whom an account follows, from the social module.
+//! - [`AccountStanding`]: whether an account exists or was deleted, from
+//!   the identity module.
 
 use std::any::Any;
 use std::future::Future;
@@ -30,8 +32,8 @@ pub enum LookupError {
     Internal(&'static str),
 }
 
-/// A future returned by the methods of [`KeyDirectory`] and
-/// [`FollowGraph`].
+/// A future returned by the methods of [`KeyDirectory`],
+/// [`FollowGraph`] and [`AccountStanding`].
 pub type LookupFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, LookupError>> + Send + 'a>>;
 
 /// What the hub recorded about one device key: the account it acts for,
@@ -129,5 +131,54 @@ pub trait FollowGraph: Any + Send + Sync + 'static {
         &'a self,
         conn: &'a mut PgConnection,
         account: &'a AccountId,
+    ) -> LookupFuture<'a, Vec<AccountId>>;
+}
+
+/// Where an account stands on this hub.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Standing {
+    /// The hub created the account and has not deleted it.
+    Active,
+    /// The hub accepted the account's deletion. Nothing may be written or
+    /// served for it any more, also while modules still remove its data.
+    Deleted,
+    /// The hub has no account with this id: it never created one, or only
+    /// reserved the id.
+    Unknown,
+}
+
+/// Whether accounts exist or were deleted, for modules that write or serve
+/// data about an account.
+///
+/// The identity module implements it. Every method runs on the caller's
+/// connection, inside the caller's transaction.
+///
+/// A write that touches an account calls
+/// [`lock_standing`](Self::lock_standing) first, before it takes any lock
+/// of its own, and writes nothing for a deleted account. A route that
+/// serves an account's data asks [`deleted`](Self::deleted) and serves
+/// nothing for a deleted account.
+pub trait AccountStanding: Any + Send + Sync + 'static {
+    /// The standing of each account in `accounts`, in the same order.
+    ///
+    /// Locks each active account against its deletion until the caller's
+    /// transaction ends, and waits for a deletion that is in progress.
+    /// Locks of several callers do not wait for each other. Run it in a
+    /// transaction at `READ COMMITTED`, before any lock of the caller's own
+    /// schema: a deletion then either committed before, and the caller
+    /// sees [`Standing::Deleted`], or starts after the caller commits, and
+    /// the deletion handlers see what the caller wrote.
+    fn lock_standing<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        accounts: &'a [AccountId],
+    ) -> LookupFuture<'a, Vec<Standing>>;
+
+    /// The accounts in `accounts` that the hub deleted, in no particular
+    /// order, without locking anything.
+    fn deleted<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        accounts: &'a [AccountId],
     ) -> LookupFuture<'a, Vec<AccountId>>;
 }

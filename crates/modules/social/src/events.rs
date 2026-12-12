@@ -21,6 +21,9 @@
 
 use serde::{Deserialize, Serialize};
 use ws_core::Event;
+use ws_protocol::AccountId;
+
+use crate::text::parse_account;
 
 /// `social.followed`: `follower` began to follow `followee`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -33,6 +36,13 @@ pub struct Followed {
 
 impl Event for Followed {
     const TOPIC: &'static str = "social.followed";
+
+    fn accounts(&self) -> Vec<AccountId> {
+        [&self.follower, &self.followee]
+            .into_iter()
+            .filter_map(|a| parse_account(a))
+            .collect()
+    }
 }
 
 /// `social.unfollowed`: `follower` stopped following `followee`.
@@ -46,6 +56,13 @@ pub struct Unfollowed {
 
 impl Event for Unfollowed {
     const TOPIC: &'static str = "social.unfollowed";
+
+    fn accounts(&self) -> Vec<AccountId> {
+        [&self.follower, &self.followee]
+            .into_iter()
+            .filter_map(|a| parse_account(a))
+            .collect()
+    }
 }
 
 /// `social.follower_removed`: `followee` removed `follower` from its
@@ -60,6 +77,13 @@ pub struct FollowerRemoved {
 
 impl Event for FollowerRemoved {
     const TOPIC: &'static str = "social.follower_removed";
+
+    fn accounts(&self) -> Vec<AccountId> {
+        [&self.follower, &self.followee]
+            .into_iter()
+            .filter_map(|a| parse_account(a))
+            .collect()
+    }
 }
 
 #[cfg(test)]

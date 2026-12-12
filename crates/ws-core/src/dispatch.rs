@@ -15,6 +15,7 @@ use tokio_util::sync::CancellationToken;
 use tracing::{debug, error, info, warn};
 use uuid::Uuid;
 
+use crate::erasure;
 use crate::module::ModuleSubscription;
 use crate::{AppState, Error, Event, EventEnvelope, ModuleRegistry};
 
@@ -76,7 +77,10 @@ impl Subscription {
     /// # use ws_core::{Delivery, Event, Subscription};
     /// # #[derive(Serialize, Deserialize)]
     /// # struct PostCreated { id: u64 }
-    /// # impl Event for PostCreated { const TOPIC: &'static str = "posts.created"; }
+    /// # impl Event for PostCreated {
+    /// #     const TOPIC: &'static str = "posts.created";
+    /// #     fn accounts(&self) -> Vec<ws_protocol::AccountId> { Vec::new() }
+    /// # }
     /// let subscription = Subscription::new(
     ///     "count_post",
     ///     |_state, delivery: Delivery<PostCreated>| async move {
@@ -352,8 +356,25 @@ impl Dispatcher {
         info!("dispatcher stopped");
     }
 
+    /// Runs rounds until a round finds nothing to do: no due delivery and
+    /// no erasure ready to finish. A delivery that failed waits for its
+    /// backoff and is not due, so this returns without retrying it.
+    ///
+    /// For tests and tools that need the outbox worked off at a known
+    /// point. [`run`](Self::run) is the loop for a running hub.
+    ///
+    /// # Errors
+    ///
+    /// The first database error of a round.
+    pub async fn run_until_idle(&self) -> Result<(), Error> {
+        while self.run_once().await? > 0 {}
+        Ok(())
+    }
+
     /// Marks exhausted deliveries dead, then claims one batch, runs it and
-    /// records the results. Returns how many deliveries it claimed.
+    /// records the results, then finishes the erasures that are ready.
+    /// Returns how many deliveries it claimed plus how many erasures it
+    /// finished.
     async fn run_once(&self) -> Result<usize, Error> {
         self.expire().await?;
         let claims = self.claim().await?;
@@ -381,7 +402,12 @@ impl Dispatcher {
                 error!(error = %err, "delivery task failed");
             }
         }
-        Ok(claimed)
+        let finished = erasure::finish_erasures(self.state.pool()).await?;
+        if !finished.is_empty() {
+            // No account ids: logs outlive the erasure.
+            info!(count = finished.len(), "account erasures finished");
+        }
+        Ok(claimed + finished.len())
     }
 
     /// Marks due deliveries that used up their attempts as dead. These are

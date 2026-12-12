@@ -27,6 +27,9 @@
 
 use serde::{Deserialize, Serialize};
 use ws_core::Event;
+use ws_protocol::AccountId;
+
+use crate::text::parse_account;
 
 /// A field of a profile, as named in events.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -53,6 +56,10 @@ pub struct ProfileCreated {
 
 impl Event for ProfileCreated {
     const TOPIC: &'static str = "profiles.profile_created";
+
+    fn accounts(&self) -> Vec<AccountId> {
+        parse_account(&self.account).into_iter().collect()
+    }
 }
 
 /// `profiles.profile_updated`: an account changed its profile.
@@ -68,6 +75,10 @@ pub struct ProfileUpdated {
 
 impl Event for ProfileUpdated {
     const TOPIC: &'static str = "profiles.profile_updated";
+
+    fn accounts(&self) -> Vec<AccountId> {
+        parse_account(&self.account).into_iter().collect()
+    }
 }
 
 /// `profiles.profile_deleted`: an account deleted its profile. It names
@@ -81,6 +92,10 @@ pub struct ProfileDeleted {
 
 impl Event for ProfileDeleted {
     const TOPIC: &'static str = "profiles.profile_deleted";
+
+    fn accounts(&self) -> Vec<AccountId> {
+        parse_account(&self.account).into_iter().collect()
+    }
 }
 
 #[cfg(test)]

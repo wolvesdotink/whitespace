@@ -17,6 +17,9 @@
 
 use serde::{Deserialize, Serialize};
 use ws_core::Event;
+use ws_protocol::AccountId;
+
+use crate::text::parse_account;
 
 /// `posts.post_published`: the hub published a post of `account`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -29,6 +32,10 @@ pub struct PostPublished {
 
 impl Event for PostPublished {
     const TOPIC: &'static str = "posts.post_published";
+
+    fn accounts(&self) -> Vec<AccountId> {
+        parse_account(&self.account).into_iter().collect()
+    }
 }
 
 /// `posts.post_deleted`: `account` deleted its post. The post id is
@@ -43,6 +50,10 @@ pub struct PostDeleted {
 
 impl Event for PostDeleted {
     const TOPIC: &'static str = "posts.post_deleted";
+
+    fn accounts(&self) -> Vec<AccountId> {
+        parse_account(&self.account).into_iter().collect()
+    }
 }
 
 #[cfg(test)]

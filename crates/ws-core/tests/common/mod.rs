@@ -27,6 +27,9 @@ pub struct Ping {
 
 impl Event for Ping {
     const TOPIC: &'static str = "test.ping";
+    fn accounts(&self) -> Vec<ws_protocol::AccountId> {
+        Vec::new()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -34,6 +37,9 @@ pub struct Other;
 
 impl Event for Other {
     const TOPIC: &'static str = "test.other";
+    fn accounts(&self) -> Vec<ws_protocol::AccountId> {
+        Vec::new()
+    }
 }
 
 /// A module built from parts, so each test declares only what it needs.
