@@ -160,7 +160,7 @@ The protocol makes no security property depend on TLS. An attacker who can read 
 - forge any signed structure;
 - use a stolen grant for anything but uploading the exact bytes the grant names, to the provider it names, before it expires. That is the upload the creator wanted anyway.
 - forge a delisting, or make a provider apply a delist page meant for another provider or for another cursor (section 16.2).
-- make a provider believe that nothing was delisted for longer than a delist page stays fresh. After that, every page it can offer fails verification, and the provider sees that it gets no fresh page (section 16.3).
+- make a provider believe that nothing was delisted for longer than a delist page stays fresh. A replay can verify before the provider clock reaches `issued_at + 900`; a provider clock that lags the hub extends the elapsed replay window by the amount it lags. After that, every page it can offer fails verification, and the provider sees that it gets no fresh page (section 16.3).
 
 It can:
 
@@ -170,7 +170,7 @@ It can:
 - record traffic now and read it later if the transport encryption is broken later. For public media that reveals who looked at what.
 - race a legitimate upload with a stolen grant. The provider accepts one upload per grant id, and both uploads carry the same bytes, so the race changes nothing that is stored.
 - forge or change a lease acknowledgement, which is not signed (section 10.5). A false present makes the hub publish a post whose bytes a provider does not hold. That is a loss of availability, which the attacker can cause anyway by blocking the fetches. A false absent makes the app upload again.
-- withhold or delay delist pages, so that a provider applies delistings late and serves delisted objects meanwhile. A replayed page is an earlier answer to the provider's own request, so it delays and nothing more, the same as blocking the request. A provider that verifies no fresh page for 1800 seconds alerts its operator (section 16.3).
+- withhold or delay delist pages, so that a provider applies delistings late and serves delisted objects meanwhile. A replayed page is an earlier answer to the provider's own request, so it delays and nothing more, the same as blocking the request. A provider that verifies no fresh page for 1800 seconds SHOULD alert its operator (section 16.3).
 - forge error answers to a provider's requests for delist pages, which are not signed. The provider treats each as a failed poll, retries the same cursor and never moves its cursor back because of one (HTTP binding, section 7.1), so a forged error delays like blocking does.
 - read the delist pages, which are signed but not encrypted, and learn the delisted content ids associated with a provider, including ids that were granted but never published. Anyone who knows the provider id can fetch the pages anyway (HTTP binding, section 7.4).
 
@@ -1072,7 +1072,7 @@ Replayed pages. An attacker who recorded earlier pages can send one again in pla
 Decision: a provider refuses a page older than 600 seconds plus the skew, with `expired`, and asks again. Why 600 seconds:
 
 - A provider asks at least every 300 seconds (HTTP binding, section 7.1), and the hub may reuse a page for 60 seconds. Ten minutes is two poll intervals, so a page fetched on time is not refused for its age, also after a retry.
-- It bounds how long a replayed page passes for the hub's current answer to ten minutes plus the skew. After that the provider sees that it gets no fresh page, instead of believing that nothing was delisted.
+- It bounds how long a replayed page passes for the hub's current answer to ten minutes plus the skew. A replay can verify before the provider clock reaches `issued_at + 900`; a provider clock that lags the hub extends the elapsed replay window by the amount it lags. After that the provider sees that it gets no fresh page, instead of believing that nothing was delisted.
 
 Rejected alternatives: no age bound, which lets a replayed empty page keep a provider quiet forever without it noticing; and a bound of a minute or less, which would make the hub sign a new page for nearly every request and refuse pages that a slow link delivered late.
 

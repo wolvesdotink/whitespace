@@ -478,8 +478,8 @@ Each delist page is signed by the hub grant key, and names the provider and the 
 
 What remains:
 
-- Withholding. The attacker can block the requests or the answers. The provider applies no new delisting meanwhile and keeps serving delisted objects. It notices: after 1800 seconds without a fresh page it alerts its operator.
-- Delay by replay. The attacker can send an earlier page for the same provider and cursor while it is fresh, at most 900 seconds after the hub signed it. It lists the first entries of a fresh answer, or nothing, so the provider records true delistings and asks again. That delays and does nothing else, as blocking the request would.
+- Withholding. The attacker can block the requests or the answers. The provider applies no new delisting meanwhile and keeps serving delisted objects. It notices: after 1800 seconds without a fresh page it SHOULD alert its operator (section 7.1).
+- Delay by replay. The attacker can send an earlier page for the same provider and cursor while it is fresh. A replay can verify before the provider clock reaches `issued_at + 900`; a provider clock that lags the hub extends the elapsed replay window by the amount it lags. It lists the first entries of a fresh answer, or nothing, so the provider records true delistings and asks again. That delays and does nothing else, as blocking the request would.
 - Forged errors. Error answers are not signed. The provider treats every one, `not_found` included, as a failed poll: it retries the same cursor with backoff and keeps its saved cursor (section 7.1). So a forged error delays, as blocking does, and the 1800-second alert covers it. A forged `not_found` also makes the provider alert its operator, if it follows the SHOULD of section 7.1.
 - Reading. The pages are signed, not encrypted, and anyone can fetch them (section 7.4).
 
