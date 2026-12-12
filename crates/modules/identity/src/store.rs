@@ -639,7 +639,9 @@ pub(crate) async fn key_standings(
     key_ids: &[KeyId],
 ) -> Result<Vec<(KeyId, KeyStanding)>, Failure> {
     let ids: Vec<Vec<u8>> = key_ids.iter().map(|id| id.as_bytes().to_vec()).collect();
-    let rows: Vec<(Vec<u8>, Vec<u8>, Vec<u8>, Option<i64>)> = sqlx::query_as(
+    // Key id, account, device key and the time of the revocation, if any.
+    type Row = (Vec<u8>, Vec<u8>, Vec<u8>, Option<i64>);
+    let rows: Vec<Row> = sqlx::query_as(
         "SELECT d.key_id, d.account, d.device_key, r.recorded_at
          FROM identity.device_keys d LEFT JOIN identity.revocations r ON r.key_id = d.key_id
          WHERE d.key_id = ANY($1)",
