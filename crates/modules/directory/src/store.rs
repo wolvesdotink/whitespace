@@ -55,34 +55,34 @@
 //! configuration that may serve and sign. The fingerprint covers the hub
 //! root key, every working key with its role, the directory key, the
 //! provider settings and the set of hub key certificates the process
-//! loaded (see `SignedDirectory::start`). A process activates its
-//! configuration at start: [`begin_activation`] takes the row
-//! `FOR UPDATE`, so it waits for every transaction that holds it shared
-//! and every other activation waits for it. Then the process reads the
-//! committed certificates with [`stored_certificates`], verifies them with
-//! the configured files and stores the new ones with
-//! [`store_certificates`], also if it then refuses. Then it refuses a
-//! working key an earlier activation replaced ([`is_superseded`]), checks
-//! its keys, and [`write_activation`] stores the fingerprint, records each
-//! working key as the last working key of its role, records the last
-//! working key of a role that it gives another key as superseded, and
-//! removes the entries of providers no longer in the settings, in the same
-//! transaction. Omitting a role deactivates it and preserves the identity
-//! of its last working key. Activating a different key for that role
-//! supersedes the previous key.
+//! loaded (see `SignedDirectory::start`). A process attempts activation at
+//! startup. [`begin_activation`] takes the row `FOR UPDATE`, so startup
+//! waits for transactions holding the row shared and for other starts
+//! holding it exclusively. Startup reads the committed certificates with
+//! [`stored_certificates`], verifies the combined set with the configured
+//! files, and stores new certificates with [`store_certificates`] if the
+//! set verifies. It then rejects superseded working keys with
+//! [`is_superseded`] and checks the configured working keys. On successful
+//! activation, [`write_activation`] ensures the row holds the process's
+//! fingerprint, records the last working key for each configured role,
+//! marks replaced working keys as superseded, and removes entries for
+//! providers no longer in the settings. Omitting a role deactivates it and
+//! preserves the identity of its last working key. Activating a different
+//! key for that role supersedes the previous key.
 //!
-//! A verification or working-key refusal that commits stores the deciding
-//! clock reading. A working-key refusal that commits new certificates also
-//! marks a previously activated configuration unusable in the same
-//! transaction ([`mark_unusable`]). Before the first successful
-//! activation, a committed refusal leaves the configuration row at its
-//! never-activated value, creating the row if needed. A refusal that
-//! commits no new certificate preserves the existing fingerprint and last
-//! working keys. A start that accepts writes its fingerprint, which covers
-//! the certificate set. So whenever a
-//! process passes the configuration check, the certificate set it loaded
-//! at start equals the set the database retains, and every operation under
-//! the configuration row can rely on the process's loaded keyring as the
+//! When a verification or working-key refusal commits, the stored hub
+//! clock is at least as late as the reading that decided the refusal. A
+//! working-key refusal that commits new certificates also marks a
+//! previously activated configuration unusable in the same transaction
+//! ([`mark_unusable`]). Before the first successful activation, a
+//! committed refusal leaves the configuration row at its never-activated
+//! value, creating the row if needed. A refusal that commits no new
+//! certificate preserves the existing fingerprint and last working keys.
+//! After successful activation, the configuration row holds the process's
+//! fingerprint, which covers the certificate set. So whenever a process
+//! passes the configuration check, the certificate set it loaded at start
+//! equals the set the database retains, and every operation under the
+//! configuration row can rely on the process's loaded keyring as the
 //! retained set.
 //!
 //! Every directory transaction takes the row `FOR SHARE` first, through
@@ -100,7 +100,8 @@
 //! matching process can serve, and a mismatch at that check returns 503
 //! `hub_key_unusable`. A response based on a transaction that completed
 //! before cutover can arrive after cutover. A later start that configures
-//! a superseded key for that role refuses and stores its clock reading.
+//! a superseded key for that role refuses. When the refusal commits, the
+//! stored hub clock is at least as late as the reading that decided it.
 //! The retained certificates can still make the active configuration
 //! unusable.
 //! Provider settings follow the last successful start.

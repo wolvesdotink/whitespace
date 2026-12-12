@@ -640,9 +640,10 @@ async fn provider_entries(site: &Site) -> i64 {
         .unwrap_or_else(|err| panic!("{err}"))
 }
 
-/// Two processes of one hub with different settings: the one that
-/// activated last serves, the other refuses every route, and the answers
-/// of a removed provider are deleted.
+/// The process with the most recently activated configuration serves.
+/// Requests to the older process that reach the configuration check return
+/// 503 `hub_key_unusable`. Activation deletes stored answers for providers
+/// removed from the settings.
 #[sqlx::test(migrations = false)]
 async fn a_new_configuration_stops_the_old_one_from_serving(pool: PgPool) {
     let (first, second) = (provider(0x61), provider(0x62));

@@ -12,8 +12,9 @@
 //! [`VerifiedCertificates::verify`] checks that every certificate verifies
 //! under the root key and that no key is certified for two roles. Startup
 //! verifies the entire combined certificate set before storing any new
-//! certificate. Once the set passes, a working-key refusal still commits
-//! the new certificates and the deciding clock reading.
+//! certificate. After the combined set verifies, a committed working-key
+//! refusal retains any new certificates and leaves the stored hub clock at
+//! least as late as the reading that decided the refusal.
 //! [`HubKeys::with_working`] checks that each working key the hub holds has
 //! a certificate for its role under which the hub may sign at that time.
 //! [`HubKeys::load`] runs both. Anything else is an error that names the

@@ -192,44 +192,48 @@ impl SignedDirectory {
     ///    file from a sequential restart preserves its stored certificate.
     /// 3. It peeks at the hub clock through `clock` and verifies every
     ///    certificate under the hub root key at that reading
-    ///    ([`VerifiedCertificates::verify`]). If one fails, it stores the
-    ///    reading and commits, then fails: it stores no certificate.
+    ///    ([`VerifiedCertificates::verify`]). If verification fails,
+    ///    startup ensures the stored hub clock is at least as late as the
+    ///    peeked reading, commits without storing certificates, and
+    ///    returns the refusal.
     /// 4. It stores every certificate the database does not hold yet.
     /// 5. It refuses a working key that an earlier activation replaced
     ///    with another key of the same role, then checks the working keys
     ///    at the peeked reading with [`HubKeys::with_working`]. If either
-    ///    refuses, it stores the reading and commits, then fails.
+    ///    check refuses, startup ensures the stored hub clock is at least
+    ///    as late as the peeked reading, commits, and returns the refusal.
     /// 6. It takes and stores a final reading, at least the peeked one,
     ///    and checks again that the hub may sign with each working key at
     ///    it. If not, it commits the reading and fails.
     /// 7. It builds the directory and checks that its signer is a
     ///    configured directory working key. If that check fails, it
-    ///    commits the final clock reading and refuses. Otherwise it stores
-    ///    the configuration fingerprint, records each working key as the
-    ///    last working key for its role, marks any replaced working key as
-    ///    superseded, deletes stored entries for providers it no longer
-    ///    answers for, and commits.
+    ///    commits the final clock reading and refuses. Otherwise it
+    ///    updates the configuration fingerprint if it differs, records
+    ///    each working key as the last working key for its role, marks any
+    ///    replaced working key as superseded, deletes stored entries for
+    ///    providers it no longer answers for, and commits.
     ///
-    /// A verification or working-key refusal that commits stores the
-    /// deciding clock reading. A working-key refusal that commits new
-    /// certificates (at step 5, 6 or 7) also marks a previously activated
-    /// configuration unusable in the same transaction. Before the first
-    /// successful activation, a committed refusal leaves the configuration
-    /// row at its never-activated value, creating the row if needed. A
-    /// refusal that commits no new certificate preserves the existing
-    /// fingerprint and last working keys. A start that accepts writes its
-    /// fingerprint, which covers the certificate set. So whenever a
-    /// process passes the configuration
-    /// check, the certificate set it loaded at start equals the set the
-    /// database retains, and every check under the configuration row may
-    /// rely on the process's keyring as the retained set.
+    /// When a verification or working-key refusal commits, the stored hub
+    /// clock is at least as late as the reading that decided the refusal.
+    /// A working-key refusal that commits new certificates (at step 5, 6
+    /// or 7) also marks a previously activated configuration unusable in
+    /// the same transaction. Before the first successful activation, a
+    /// committed refusal leaves the configuration row at its
+    /// never-activated value, creating the row if needed. A refusal that
+    /// commits no new certificate preserves the existing fingerprint and
+    /// last working keys. After successful activation, the configuration
+    /// row holds the process's fingerprint, which covers the certificate
+    /// set. So whenever a process passes the configuration check, the
+    /// certificate set it loaded at start equals the set the database
+    /// retains, and every check under the configuration row may rely on
+    /// the process's keyring as the retained set.
     ///
     /// Omitting a role deactivates it and preserves the identity of its
     /// last working key. Activating a different key for that role
     /// supersedes the previous key.
     ///
-    /// So a clock reading that decided a start, either way, is stored, and
-    /// a later start reads the hub clock at least there. Returns the
+    /// After a committed activation or key refusal, a later start reads
+    /// the hub clock at least as late as the earlier decision. Returns the
     /// directory and the final reading.
     ///
     /// The fingerprint covers the hub root key, every working key and its
