@@ -325,15 +325,16 @@ pub(crate) async fn reservation_root_key(
     )
 }
 
-/// The current root key of `account`, if the account exists.
-pub(crate) async fn root_key(
-    pool: &PgPool,
+/// The current root key of `account`, if the account exists, read with
+/// `executor`: the pool, or a connection the caller already holds.
+pub(crate) async fn root_key<'e>(
+    executor: impl sqlx::PgExecutor<'e>,
     account: &AccountId,
 ) -> Result<Option<Vec<u8>>, Failure> {
     Ok(
         sqlx::query_scalar("SELECT root_key FROM identity.accounts WHERE account = $1")
             .bind(&account.as_bytes()[..])
-            .fetch_optional(pool)
+            .fetch_optional(executor)
             .await?,
     )
 }
@@ -1124,8 +1125,10 @@ async fn delete_locked(
 ) -> Result<Deletion, Failure> {
     let bytes = &account.as_bytes()[..];
     // Plain reads, no lock: each sees what committed before it started.
+    // All on one connection, which goes back to the pool before the
+    // signature is verified. The deletion never holds two connections.
     let mut conn = pool.acquire().await?;
-    let Some(stored_root) = root_key(pool, account).await? else {
+    let Some(stored_root) = root_key(&mut *conn, account).await? else {
         return Ok(match deleted_at(&mut conn, account).await? {
             Some(at) => Deletion::Before(at),
             None => Deletion::Unknown,

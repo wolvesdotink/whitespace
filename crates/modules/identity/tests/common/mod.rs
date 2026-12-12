@@ -85,6 +85,22 @@ pub async fn lock_waiters(pool: &PgPool, n: i64) {
     conn.close().await.unwrap_or_else(|err| panic!("{err}"));
 }
 
+/// How long [`single_connection_pool`] waits for its connection: longer
+/// than [`WAIT_LIMIT`], so a test that bounds a call by `WAIT_LIMIT` fails
+/// if the call waits for a second connection of that pool.
+pub const SINGLE_POOL_ACQUIRE: Duration = Duration::from_secs(60);
+
+/// A pool of one connection to the database of `pool`, as a hub with
+/// `WS_DATABASE_POOL_SIZE=1` has. Close it before the test ends.
+pub async fn single_connection_pool(pool: &PgPool) -> PgPool {
+    sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .acquire_timeout(SINGLE_POOL_ACQUIRE)
+        .connect_with((*pool.connect_options()).clone())
+        .await
+        .unwrap_or_else(|err| panic!("{err}"))
+}
+
 pub fn root_key() -> SigningKey {
     SigningKey::generate(SignatureAlgorithm::MlDsa87).unwrap_or_else(|err| panic!("{err}"))
 }

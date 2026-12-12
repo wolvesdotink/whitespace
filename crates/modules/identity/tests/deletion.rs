@@ -464,3 +464,40 @@ async fn the_export_holds_every_key_record_of_the_account(pool: PgPool) {
         .await
         .assert_refused(StatusCode::UNAUTHORIZED, "wrong_signer");
 }
+
+/// `reply`, or a panic naming `what` if it takes longer than
+/// [`WAIT_LIMIT`].
+async fn bounded(what: &str, reply: impl std::future::Future<Output = Reply>) -> Reply {
+    tokio::time::timeout(WAIT_LIMIT, reply)
+        .await
+        .unwrap_or_else(|_| panic!("{what} waited for a second connection"))
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_deletion_needs_one_connection_of_the_pool(pool: PgPool) {
+    // As a hub with `WS_DATABASE_POOL_SIZE=1`: a deletion that held one
+    // connection while it waited for another would wait until the pool
+    // gives up, longer than the bound here.
+    let single = single_connection_pool(&pool).await;
+    let hub = Hub::start(single.clone()).await;
+    let account = hub.create_account().await;
+
+    // Signed too long ago: refused, with its clock reading stored.
+    let old = deletion(&account.root, account.id, &hub.audience, hub.now() - 400);
+    bounded("an expired deletion", hub.delete(account.id, &old))
+        .await
+        .assert_refused(StatusCode::UNPROCESSABLE_ENTITY, "expired");
+    let first = bounded("a deletion", hub.delete_account(&account)).await;
+    let deleted_at = first.assert_status(StatusCode::ACCEPTED)["deleted_at"].clone();
+    // The retry reads the tombstone on the same single connection.
+    let retry = bounded("a retried deletion", hub.delete_account(&account)).await;
+    assert_eq!(
+        retry.assert_status(StatusCode::OK)["deleted_at"],
+        deleted_at
+    );
+    let status_path = format!("/identity/accounts/{}/deletion", account.hex());
+    bounded("the deletion status", hub.send(get_request(&status_path)))
+        .await
+        .assert_status(StatusCode::OK);
+    single.close().await;
+}
