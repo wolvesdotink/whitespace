@@ -2,13 +2,14 @@
 //! account in two processes are ordered, so a limit holds across them.
 
 use sqlx::PgPool;
-use ws_protocol::{AccountId, GrantId};
+use ws_protocol::{AccountId, ContentId, GrantId};
 
 use super::common::*;
-use super::{Hooked, Pause};
+use super::{Hooked, Pause, crash_at, is_crash};
 use crate::hooks::HookPoint;
 use crate::{
-    AccountLimits, GenerationId, PgStateStore, Reservation, ReserveOutcome, StateStore, UploadId,
+    AccountLimits, AccountUsage, GenerationId, PgStateStore, Reservation, ReserveOutcome,
+    StateStore, UploadId,
 };
 
 /// A reservation under a grant id whose lock key is `grant`: the grant id
@@ -99,4 +100,59 @@ async fn an_upload_that_attaches_while_the_usage_is_counted_still_counts(pool: P
         .await
         .unwrap();
     assert_eq!((usage.stored_bytes, usage.pending_bytes), (1000, 0));
+}
+
+#[sqlx::test(migrations = false)]
+async fn rows_from_before_the_accounting_count_for_no_account(pool: PgPool) {
+    let mut f = Hooked::new(pool).await;
+    let account = [1; 16];
+    let kept = object(1, 1000);
+    let kept_grant = f.grant_with(GrantSpec::new(&f, &kept).account(account));
+    f.upload(&kept_grant, &kept).await.unwrap();
+    // An upload that completed step 1 and not step 2: a pending record.
+    let pending = object(2, 2000);
+    let pending_grant = f.grant_with(GrantSpec::new(&f, &pending).account(account));
+    crash_at(&f.hooks, HookPoint::Completed);
+    assert!(is_crash(&f.upload(&pending_grant, &pending).await));
+    f.hooks.clear(HookPoint::Completed);
+
+    // The database goes back to the schema before migration 3, as if both
+    // rows came from a provider before it, and is upgraded again.
+    f.close_provider().await;
+    sqlx::raw_sql(
+        "ALTER TABLE storage.grant_records DROP COLUMN account, DROP COLUMN upload_size; \
+         ALTER TABLE storage.objects DROP COLUMN account; \
+         DELETE FROM ws_core.schema_migrations WHERE module = 'storage' AND version = 3",
+    )
+    .execute(&f.pool)
+    .await
+    .unwrap();
+    PgStateStore::new(f.pool.clone()).migrate().await.unwrap();
+    let report = f.restart_and_recover().await;
+    assert_eq!(report.records_attached, 1);
+
+    // Both objects are served, and neither counts for the account: the
+    // legacy rows name none, also after recovery attached the pending one.
+    assert_eq!(f.read(ContentId::of(&kept)).await.unwrap(), kept);
+    assert_eq!(f.read(ContentId::of(&pending)).await.unwrap(), pending);
+    let usage = f
+        .provider
+        .account_usage(AccountId::from_bytes(account))
+        .await
+        .unwrap();
+    assert_eq!(usage, AccountUsage::default());
+    // A new upload of the account counts.
+    let fresh = object(3, 500);
+    f.upload(
+        &f.grant_with(GrantSpec::new(&f, &fresh).account(account)),
+        &fresh,
+    )
+    .await
+    .unwrap();
+    let usage = f
+        .provider
+        .account_usage(AccountId::from_bytes(account))
+        .await
+        .unwrap();
+    assert_eq!(usage.stored_bytes, 500);
 }

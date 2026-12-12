@@ -17,7 +17,8 @@ pub struct AccountLimits {
     pub max_uploads: Option<u32>,
     /// The most bytes one account may have stored: the objects attached
     /// under its grants, plus the uploads of it that hold a reservation or
-    /// wait for step 2, plus the new upload.
+    /// wait for step 2, plus the new upload. See [`AccountUsage`] for what
+    /// counts, and for the rows that count for no account.
     pub max_bytes: Option<u64>,
 }
 
@@ -30,6 +31,18 @@ impl AccountLimits {
 
 /// How much one account uses, as the state store counts it for
 /// [`AccountLimits`].
+///
+/// # Rows from before the accounting
+///
+/// Migration 0003 of the state store added the account to grant records
+/// and objects. Rows from before it have none, so their bytes count for
+/// no account: an object attached before the upgrade, a record that held
+/// a reservation, and a record that completed step 1 and waits for step
+/// 2. That stays so when restart recovery or record removal later
+/// attaches the staged generation of such a record: the object takes the
+/// account of its record, which is none. These bytes leave the count once
+/// the objects end. An operator who upgrades a provider with stored data
+/// should expect usage below the true figure until then.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct AccountUsage {
     /// Bytes of the objects attached under the account's grants: each
