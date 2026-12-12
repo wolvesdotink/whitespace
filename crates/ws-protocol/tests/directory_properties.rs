@@ -166,7 +166,11 @@ fn root_statement() -> impl Strategy<Value = RootKeyStatement> {
 }
 
 fn address() -> impl Strategy<Value = String> {
-    ("(https|http)", "[a-z0-9.-]{1,20}", "(/[a-z0-9]{1,8}){0,2}")
+    (
+        "(https|http)",
+        "[a-z][a-z0-9-]{0,8}[a-z0-9](\\.[a-z][a-z0-9]{0,8}){0,2}",
+        "(/[a-z0-9]{1,8}){0,2}",
+    )
         .prop_map(|(scheme, host, path)| format!("{scheme}://{host}{path}"))
 }
 

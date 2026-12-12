@@ -82,7 +82,7 @@ No request to a provider uses the signed requests of identity section 10. Sectio
 
 ### 3.1 Base URL
 
-A provider is reached at a base URL: an absolute `https` URL with a host, an optional port and an optional path, and no user name, password, query or fragment. Its path does not end with `/`. Examples: `https://media.example.org` and `https://example.org/whitespace`. Every path in this document is appended to it.
+A provider is reached at a base URL. The syntax of a base URL is the address syntax of section 9.3 of `docs/protocol/directory.md`, which defines it byte for byte: `https` or `http`, a lower case DNS name, an IPv4 address or a bracketed IPv6 address, an optional port and an optional path, and no user information, query, fragment, backslash or `/` at the end. Examples: `https://media.example.org` and `https://example.org/whitespace`. Every path in this document is appended to it. A client refuses a base URL outside that syntax.
 
 A client learns a provider's base URL from the key directory, which maps a provider id to its current addresses (storage section 12) in a provider entry signed by the hub directory key (section 9 of `docs/protocol/directory.md`). The hub's operator configures the base URLs of each provider the hub works with, and the hub signs them into that entry. A provider SHOULD keep its base URL stable. A client MAY use `http` only for a provider on a loopback address, during development.
 

@@ -115,6 +115,7 @@
 
 mod acknowledgement;
 mod base64;
+mod base_url;
 mod clock;
 mod codec;
 mod delist;
@@ -134,6 +135,7 @@ mod object;
 pub mod post;
 
 pub use acknowledgement::{ACKNOWLEDGEMENT_VERSION, LeaseAcknowledgement, ObjectState};
+pub use base_url::check_base_url;
 pub use clock::TimeFloor;
 pub use delist::{DELIST_PAGE_VERSION, DelistPage, SignedDelistPage, VerifiedDelistPage};
 pub use derivation::{DERIVATION_VERSION, Derivation, SignedDerivation, VerifiedDerivation};

@@ -3,7 +3,7 @@
 use ws_crypto::{SigningKey, VerifyingKey};
 
 use crate::{
-    Error, ProviderId, UnixTime,
+    Error, ProviderId, UnixTime, check_base_url,
     codec::{Reader, Writer, narrow},
     directory::{HUB_WORKING_KEY_ALGORITHM, HubKeyRole, HubKeyring, check_fresh, read_working_key},
     envelope::{self, Codec, Signed, Structure, StructureType, Verified, private::Sealed},
@@ -33,22 +33,6 @@ pub type SignedProviderEntry = Signed<ProviderEntry>;
 /// verified.
 pub type VerifiedProviderEntry = Verified<ProviderEntry>;
 
-/// Checks one address: printable ASCII without `?`, `#` or `@`, starting
-/// with `https://` or `http://`, then a host, and not ending with `/`.
-fn check_address(address: &[u8]) -> Result<(), Error> {
-    let rest = address
-        .strip_prefix(b"https://")
-        .or_else(|| address.strip_prefix(b"http://"))
-        .ok_or(Error::Malformed)?;
-    let printable = address
-        .iter()
-        .all(|&b| (0x21..=0x7e).contains(&b) && !matches!(b, b'?' | b'#' | b'@'));
-    if !printable || rest.is_empty() || rest[0] == b'/' || address.ends_with(b"/") {
-        return Err(Error::Malformed);
-    }
-    Ok(())
-}
-
 fn check_addresses(addresses: &[String]) -> Result<(), Error> {
     if addresses.is_empty() {
         return Err(Error::Malformed);
@@ -57,13 +41,7 @@ fn check_addresses(addresses: &[String]) -> Result<(), Error> {
         return Err(Error::OverLimit);
     }
     for (i, a) in addresses.iter().enumerate() {
-        if a.is_empty() {
-            return Err(Error::Malformed);
-        }
-        if a.len() > MAX_PROVIDER_ADDRESS_LEN {
-            return Err(Error::OverLimit);
-        }
-        check_address(a.as_bytes())?;
+        check_base_url(a.as_bytes())?;
         if addresses[..i].contains(a) {
             return Err(Error::Malformed);
         }
@@ -81,7 +59,8 @@ impl ProviderEntry {
     /// [`Error::OverLimit`] for more than [`MAX_PROVIDER_ADDRESSES`]
     /// addresses or one longer than [`MAX_PROVIDER_ADDRESS_LEN`], and
     /// [`Error::Malformed`] for no address, an address that breaks the
-    /// rules of section 9 of the specification, or one listed twice.
+    /// base URL syntax of section 9.3 of the specification
+    /// ([`check_base_url`]), or one listed twice.
     pub fn new(
         identity_key: &VerifyingKey,
         answered_at: UnixTime,
@@ -198,8 +177,8 @@ impl Codec for ProviderEntry {
                 return Err(Error::OverLimit);
             }
             let bytes = r.bytes(len)?;
-            check_address(bytes)?;
-            // check_address admits printable ASCII only.
+            check_base_url(bytes)?;
+            // check_base_url admits ASCII only.
             let address = String::from_utf8(bytes.to_vec()).map_err(|_| Error::Malformed)?;
             if addresses.contains(&address) {
                 return Err(Error::Malformed);
@@ -251,39 +230,5 @@ impl Signed<ProviderEntry> {
         check_not_future(entry.answered_at, now)?;
         check_fresh(entry.answered_at, now)?;
         Ok(Verified::new(self.clone(), entry))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn address_rules() {
-        for good in [
-            "https://media.example.org",
-            "https://example.org/whitespace",
-            "http://127.0.0.1:8080",
-            "https://h",
-        ] {
-            assert_eq!(check_address(good.as_bytes()), Ok(()), "{good}");
-        }
-        for bad in [
-            "ftp://example.org",
-            "https://",
-            "https:///path",
-            "https://example.org/",
-            "https://example.org?x",
-            "https://example.org#x",
-            "https://user@example.org",
-            "https://exa mple.org",
-            "HTTPS://example.org",
-        ] {
-            assert_eq!(
-                check_address(bad.as_bytes()),
-                Err(Error::Malformed),
-                "{bad}"
-            );
-        }
     }
 }

@@ -883,12 +883,12 @@ fn provider_cases() -> Vec<Case> {
         )
     };
     let long = {
-        let mut a = b"https://".to_vec();
+        let mut a = b"https://media.example.org/".to_vec();
         a.resize(2049, b'a');
         a
     };
     let max = {
-        let mut a = b"https://".to_vec();
+        let mut a = b"https://media.example.org/".to_vec();
         a.resize(2048, b'a');
         a
     };
@@ -903,7 +903,7 @@ fn provider_cases() -> Vec<Case> {
         .input("provider", provider.clone()),
         case(
             "loopback-and-longest",
-            "An http address on a loopback address and one of 2048 bytes.",
+            "An http address on a loopback address and one of 2048 bytes, with a long path.",
             p(ANSWERED, &[b"http://127.0.0.1:8080", &max]),
             None,
         )
@@ -992,9 +992,177 @@ fn provider_cases() -> Vec<Case> {
         )
         .input("provider", provider.clone()),
         case(
+            "ipv6-with-port-and-path",
+            "An IPv6 address in the form of RFC 5952, with a port and a path with a percent escape.",
+            p(ANSWERED, &[b"https://[2001:db8::1]:8443/media/%C3%BC"]),
+            None,
+        )
+        .input("provider", provider.clone()),
+        case(
             "duplicate-address",
             "The same address twice.",
             p(ANSWERED, &[a1, a1]),
+            Some(Malformed),
+        )
+        .input("provider", provider.clone()),
+        case(
+            "address-empty-authority",
+            "An address with an empty host and port: https://:.",
+            p(ANSWERED, &[b"https://:"]),
+            Some(Malformed),
+        )
+        .input("provider", provider.clone()),
+        case(
+            "address-port-not-numeric",
+            "A port that is not a number.",
+            p(ANSWERED, &[b"https://media.example.org:abc"]),
+            Some(Malformed),
+        )
+        .input("provider", provider.clone()),
+        case(
+            "address-port-empty",
+            "A colon with no port after it.",
+            p(ANSWERED, &[b"https://media.example.org:"]),
+            Some(Malformed),
+        )
+        .input("provider", provider.clone()),
+        case(
+            "address-port-zero",
+            "Port 0.",
+            p(ANSWERED, &[b"https://media.example.org:0"]),
+            Some(Malformed),
+        )
+        .input("provider", provider.clone()),
+        case(
+            "address-port-leading-zero",
+            "A port with a leading zero.",
+            p(ANSWERED, &[b"https://media.example.org:0443"]),
+            Some(Malformed),
+        )
+        .input("provider", provider.clone()),
+        case(
+            "address-port-too-large",
+            "Port 65536.",
+            p(ANSWERED, &[b"https://media.example.org:65536"]),
+            Some(Malformed),
+        )
+        .input("provider", provider.clone()),
+        case(
+            "address-user-information",
+            "An address with user information.",
+            p(ANSWERED, &[b"https://user@media.example.org"]),
+            Some(Malformed),
+        )
+        .input("provider", provider.clone()),
+        case(
+            "address-backslash",
+            "A backslash, which some URL libraries read as a slash.",
+            p(ANSWERED, &[b"https://media.example.org\\@other.example"]),
+            Some(Malformed),
+        )
+        .input("provider", provider.clone()),
+        case(
+            "address-upper-case-host",
+            "A host with an upper case letter.",
+            p(ANSWERED, &[b"https://Media.example.org"]),
+            Some(Malformed),
+        )
+        .input("provider", provider.clone()),
+        case(
+            "address-upper-case-scheme",
+            "A scheme in upper case.",
+            p(ANSWERED, &[b"HTTPS://media.example.org"]),
+            Some(Malformed),
+        )
+        .input("provider", provider.clone()),
+        case(
+            "address-trailing-dot",
+            "A host that ends with a dot.",
+            p(ANSWERED, &[b"https://media.example.org."]),
+            Some(Malformed),
+        )
+        .input("provider", provider.clone()),
+        case(
+            "address-empty-label",
+            "A host with an empty label.",
+            p(ANSWERED, &[b"https://media..example.org"]),
+            Some(Malformed),
+        )
+        .input("provider", provider.clone()),
+        case(
+            "address-label-hyphen",
+            "A label that starts with a hyphen.",
+            p(ANSWERED, &[b"https://-media.example.org"]),
+            Some(Malformed),
+        )
+        .input("provider", provider.clone()),
+        case(
+            "address-numeric-last-label",
+            "A host whose last label starts with a digit but that is no IPv4 address.",
+            p(ANSWERED, &[b"https://media.example.123"]),
+            Some(Malformed),
+        )
+        .input("provider", provider.clone()),
+        case(
+            "address-ipv4-leading-zero",
+            "An IPv4 address with a leading zero.",
+            p(ANSWERED, &[b"https://127.0.0.01"]),
+            Some(Malformed),
+        )
+        .input("provider", provider.clone()),
+        case(
+            "address-ipv6-not-canonical",
+            "An IPv6 address not in the form of RFC 5952.",
+            p(ANSWERED, &[b"https://[0:0:0:0:0:0:0:1]"]),
+            Some(Malformed),
+        )
+        .input("provider", provider.clone()),
+        case(
+            "address-empty-segment",
+            "A path with an empty segment.",
+            p(ANSWERED, &[b"https://example.org//whitespace"]),
+            Some(Malformed),
+        )
+        .input("provider", provider.clone()),
+        case(
+            "address-dot-segment",
+            "A path with a dot segment.",
+            p(ANSWERED, &[b"https://example.org/a/../whitespace"]),
+            Some(Malformed),
+        )
+        .input("provider", provider.clone()),
+        case(
+            "address-lower-case-escape",
+            "A percent escape with lower case hex digits.",
+            p(ANSWERED, &[b"https://example.org/%c3%bc"]),
+            Some(Malformed),
+        )
+        .input("provider", provider.clone()),
+        case(
+            "address-escaped-unreserved",
+            "A percent escape of an unreserved character.",
+            p(ANSWERED, &[b"https://example.org/%41"]),
+            Some(Malformed),
+        )
+        .input("provider", provider.clone()),
+        case(
+            "address-escaped-slash",
+            "A percent escape of a slash.",
+            p(ANSWERED, &[b"https://example.org/a%2Fb"]),
+            Some(Malformed),
+        )
+        .input("provider", provider.clone()),
+        case(
+            "address-truncated-escape",
+            "A percent sign without two hex digits.",
+            p(ANSWERED, &[b"https://example.org/a%2"]),
+            Some(Malformed),
+        )
+        .input("provider", provider.clone()),
+        case(
+            "address-non-ascii-path",
+            "A path with a byte above 0x7e.",
+            p(ANSWERED, &[b"https://example.org/\xc3\xbc"]),
             Some(Malformed),
         )
         .input("provider", provider.clone()),

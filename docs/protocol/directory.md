@@ -361,7 +361,7 @@ Structure type 51, signed by the hub directory key. The payload has these fields
 | addresses | address count times: `u16` length, then that many bytes | base URLs, in order of preference |
 | extensions | extension list | storage section 6.6 |
 
-An address is a base URL of section 3.1 of the HTTP binding (`docs/protocol/storage-http.md`). It MUST be 1 to 2048 bytes of printable ASCII (`0x21` to `0x7e`) without `?`, `#` or `@`, MUST start with `https://` or `http://` followed by at least one byte that is not `/`, and MUST NOT end with `/`. No address may appear twice. A client uses an `http` address only where section 3.1 of the HTTP binding allows it.
+An address is a base URL of section 3.1 of the HTTP binding (`docs/protocol/storage-http.md`), with the syntax of section 9.3. No address may appear twice. A client uses an `http` address only where section 3.1 of the HTTP binding allows it.
 
 Parsing, in this order:
 
@@ -369,7 +369,7 @@ Parsing, in this order:
 2. The provider field. Fewer than 1953 bytes left for the identity key: `malformed`. First byte other than `0x31`: `unsupported_algorithm`. The provider not the key id of the identity key: `malformed`.
 3. The answered at field.
 4. Address count 0: `malformed`. Above 4: `over_limit`.
-5. For each address in order: length 0 `malformed`; length above 2048 `over_limit`; fewer bytes left `malformed`; an address that breaks the rules above, or equals an earlier one, `malformed`.
+5. For each address in order: length 0 `malformed`; length above 2048 `over_limit`; fewer bytes left `malformed`; an address that breaks the syntax of section 9.3, or equals an earlier one, `malformed`.
 6. The extension list, then no trailing bytes.
 
 ### 9.2 Who signs, and how fresh
@@ -377,6 +377,44 @@ Parsing, in this order:
 The hub directory key signs provider entries, with the freshness bound of section 10. The provider's identity key signs nothing in version 1 (storage section 3), so the hub's signature is the only evidence for the addresses. That is enough because addresses are location hints: a false address can make a download fail or reveal who fetches it, but cannot change content, which the content id checks (storage section 6.5). A false identity key cannot be listed for a provider id, because the provider id is the key id of the identity key.
 
 Rejected alternative: the provider signs its own entry. It would protect only the addresses, which content ids already make harmless, and would need every provider to sign again at least daily.
+
+A replayed entry with a former address can send requests to a previous operator of that address within the freshness window: a client keeps using an address for up to 86700 seconds after the answered at of the last entry that listed it. The harm is bounded. Content ids keep integrity, so the former operator cannot change what a client downloads. An upload grant names the provider id, and a provider refuses a grant for another provider with `wrong_provider` (storage section 10.2), so the former operator cannot accept an upload as the provider the grant names. It can see which objects a client asks for, withhold downloads, and read the bytes of an upload sent to it before it refuses the grant, which the client then retries at another address.
+
+### 9.3 Address syntax
+
+An address MUST be an absolute HTTP or HTTPS base URL with a nonempty host, an optional numeric port and an optional path. It MUST NOT contain user information, a query, a fragment or a backslash, and MUST NOT end in `/`.
+
+Exactly, an address is 1 to 2048 bytes that match `address` in this grammar, in the ABNF of RFC 5234, where every literal is case-sensitive:
+
+```
+address    = scheme "://" host [ ":" port ] path
+scheme     = %s"https" / %s"http"
+host       = dns-name / ipv4 / "[" ipv6 "]"
+dns-name   = *( label "." ) last-label
+label      = let-dig [ *61( let-dig / "-" ) let-dig ]
+last-label = lower [ *61( let-dig / "-" ) let-dig ]
+let-dig    = lower / DIGIT
+lower      = %x61-7A                       ; a to z
+ipv4       = octet "." octet "." octet "." octet
+octet      = DIGIT / %x31-39 DIGIT / "1" 2DIGIT / "2" %x30-34 DIGIT / "25" %x30-35
+port       = %x31-39 *4DIGIT               ; value 1 to 65535
+path       = *( "/" segment )
+segment    = 1*( unreserved / sub-delims / ":" / escape ), but not "." or ".."
+unreserved = ALPHA / DIGIT / "-" / "." / "_" / "~"
+sub-delims = "!" / "$" / "&" / "'" / "(" / ")" / "*" / "+" / "," / ";" / "="
+escape     = "%" HEXUP HEXUP
+HEXUP      = DIGIT / %x41-46               ; 0 to 9, A to F
+```
+
+And these rules, which the grammar does not express:
+
+- A `dns-name` is at most 253 bytes. Each label is 1 to 63 bytes, which the grammar gives. The last label starts with a letter, so a host never reads as a DNS name to one parser and as a numeric address to another. Upper case letters, a trailing dot, an empty label and an underscore are not allowed.
+- An `ipv4` is four decimal numbers from 0 to 255 without leading zeros. A host whose last label starts with a digit must be an `ipv4`.
+- An `ipv6` is an IPv6 address written exactly in the text form of RFC 5952, section 4: lower case hex digits, no leading zeros in a group, the longest run of two or more zero groups replaced by `::` (the first of several equally long runs), a single zero group written as `0`, and no embedded IPv4 part or zone. A verifier checks this by parsing the eight groups and writing them out again in that form: the result equals the address bytes.
+- A `port` is a decimal number from 1 to 65535 without a leading zero.
+- An `escape` does not encode an unreserved character, `/` (`%2F`) or `\` (`%5C`).
+
+So an address holds only bytes from `0x21` to `0x7e`, and never `?`, `#`, `@`, `\`, a space or a `/` at the end. Each address has one spelling: two addresses that differ in their bytes are different addresses. The reference implementation checks this grammar in `check_base_url`, which the HTTP binding's base URLs use as well.
 
 ## 10. Freshness
 
@@ -516,7 +554,7 @@ A parser MUST check each limit as soon as it has read the value the limit applie
 | freshness bound | 86400 seconds after answered at, plus the skew |
 | age of a served answer | at most 43200 seconds |
 | provider addresses | 1 to 4 |
-| provider address | 1 to 2048 bytes |
+| provider address | 1 to 2048 bytes; a DNS name at most 253 bytes, each label at most 63 |
 | clock skew | 300 seconds |
 
 Everything else in the formats has a fixed length.
@@ -535,7 +573,7 @@ This document uses the codes of storage section 18 and identity section 16, and 
 
 | Code | Meaning here |
 |---|---|
-| `malformed` | the bytes break the format, as in the storage protocol; also a time, state, address or provider id that breaks a rule of this document |
+| `malformed` | the bytes break the format, as in the storage protocol; also a time, state, address or provider id that breaks a rule of this document, such as an address outside the grammar of section 9.3 |
 | `over_limit` | a length, count or validity above its limit |
 | `unknown_version` | an envelope or payload version the implementation does not know |
 | `unknown_critical_extension` | a critical extension of unknown type |
