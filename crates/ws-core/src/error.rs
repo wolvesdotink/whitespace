@@ -145,9 +145,49 @@ pub fn loggable_database_error(error: &sqlx::Error) -> String {
     }
 }
 
+/// What a log line may say about an [`Error`]: a database error as
+/// [`loggable_database_error`] gives it, a failed migration by its module
+/// and version with its database error given that way, and an event
+/// payload error without the payload. The other errors name only modules,
+/// handlers, topics, versions and settings, and keep their own text.
+pub fn loggable_error(error: &Error) -> String {
+    match error {
+        Error::Database(err) => loggable_database_error(err),
+        Error::MigrationFailed {
+            module,
+            version,
+            source,
+        } => format!(
+            "migration {version} of module {module:?} failed: {}",
+            loggable_database_error(source)
+        ),
+        Error::Payload(_) => "event payload error".to_owned(),
+        other => other.to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_loggable_error_quotes_no_database_message() {
+        let error = Error::Database(sqlx::Error::Protocol("value 00112233 is wrong".to_owned()));
+        assert_eq!(loggable_error(&error), "database protocol error");
+        let failed = Error::MigrationFailed {
+            module: "posts".to_owned(),
+            version: 2,
+            source: sqlx::Error::Protocol("value 00112233 is wrong".to_owned()),
+        };
+        assert_eq!(
+            loggable_error(&failed),
+            "migration 2 of module \"posts\" failed: database protocol error"
+        );
+        let payload = serde_json::from_str::<u8>("\"00112233\"").map(|_| ());
+        if let Err(err) = payload {
+            assert_eq!(loggable_error(&Error::Payload(err)), "event payload error");
+        }
+    }
 
     #[test]
     fn a_loggable_database_error_quotes_no_message() {

@@ -16,6 +16,7 @@ use tracing::{debug, error, info, warn};
 use uuid::Uuid;
 
 use crate::erasure;
+use crate::error::{loggable_database_error, loggable_error};
 use crate::module::ModuleSubscription;
 use crate::{AppState, Error, Event, EventEnvelope, ModuleRegistry};
 
@@ -334,8 +335,9 @@ impl Dispatcher {
     /// `handler_timeout`, plus the writes that record the results. A
     /// handler that blocks its thread delays shutdown until it returns.
     ///
-    /// Database errors are logged and retried after `poll_interval`; they
-    /// never end the loop.
+    /// Database errors are logged by kind, SQLSTATE and constraint, never
+    /// by message, and retried after `poll_interval`; they never end the
+    /// loop.
     pub async fn run(self, shutdown: CancellationToken) {
         info!(handlers = self.names.len(), "dispatcher started");
         while !shutdown.is_cancelled() {
@@ -344,7 +346,7 @@ impl Dispatcher {
                 // Something was due, so more may be. Look again right away.
                 Ok(_) => continue,
                 Err(err) => {
-                    error!(error = %err, "dispatcher round failed");
+                    error!(error = %loggable_error(&err), "dispatcher round failed");
                     self.config.poll_interval
                 }
             };
@@ -587,7 +589,8 @@ async fn record(pool: &PgPool, config: &DispatcherConfig, claim: &Claim, outcome
     let (event_id, handler, attempt) = (claim.event_id, &claim.handler, claim.attempt);
     match result {
         Err(err) => {
-            error!(%event_id, %handler, attempt, error = %err, "could not record delivery result");
+            let error = loggable_database_error(&err);
+            error!(%event_id, %handler, attempt, %error, "could not record delivery result");
         }
         Ok(done) if done.rows_affected() == 0 => {
             warn!(%event_id, %handler, attempt, "lease expired before the result was recorded");

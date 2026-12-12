@@ -82,7 +82,7 @@ pub use auth::{
 };
 pub use dispatch::{Backoff, Delivery, Dispatcher, DispatcherConfig, HandlerError, Subscription};
 pub use erasure::{AccountDeleted, erase_account, erasure_pending};
-pub use error::{Error, loggable_database_error};
+pub use error::{Error, loggable_database_error, loggable_error};
 pub use event::{Event, EventEnvelope, publish};
 pub use export::{
     AccountExport, BundleError, BundleHeader, BundleSummary, EXPORT_FORMAT, EXPORT_VERSION,
