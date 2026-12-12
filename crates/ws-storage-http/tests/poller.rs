@@ -370,11 +370,13 @@ async fn the_background_poller_delists_a_served_object(pool: PgPool) {
         StatusCode::OK
     );
     let background = http.start();
-    wait_until("the object is delisted", || async {
+    // The object stops being served once its delisting is durable, and
+    // the cursor moves only after that, so wait for both.
+    wait_until("the object is delisted and the cursor stored", || async {
         call(&router, get(&object_path(id))).await.status == StatusCode::NOT_FOUND
+            && cursor(&f).await == 1
     })
     .await;
-    assert_eq!(cursor(&f).await, 1);
     assert!(!background.is_finished());
     drop(background);
 }
