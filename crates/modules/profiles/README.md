@@ -95,7 +95,7 @@ No payload names a handle the account gave up, and the deletion event names no h
 
 ## Account deletion
 
-The handler `profiles.erase_account` of `identity.account_deleted` runs in one transaction with the module's lock order. It deletes the account's profile, its row in `accounts` and every hold of the account that already ended. Every other handle row of the account stays as a hold for no account (`account` is `NULL`): the profile's handle until 30 days after the handler ran, a handle the account had given up until its hold ends. Nobody can take such a handle before then, so no one can pass for the person right after they left. Once the hold ends, the handle is free like any other ended hold, and the next write that touches it removes the row.
+The handler `profiles.erase_account` of `identity.account_deleted` runs in one transaction with the module's lock order. It deletes the account's profile, its row in `accounts` and every hold of the account that already ended. Every other handle row of the account stays as a hold for no account (`account` is `NULL`): the profile's handle until 30 days after the handler ran, a handle the account had given up until its hold ends. Nobody can take such a handle before then, so no one can pass for the person right after they left. Once the hold ends, the handle is free like any other ended hold, and the cleanup of a later write removes the row.
 
 The handler is idempotent: once the account's row in `accounts` is gone, it finds nothing to do. It publishes nothing, because the deletion event already says everything a subscriber needs.
 

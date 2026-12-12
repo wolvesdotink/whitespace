@@ -198,7 +198,11 @@ fn documents_the_social_routes() {
             "delete",
             &["204", "400", "401", "410", "413"][..],
         ),
-        ("/social/me", "get", &["200", "400", "401", "410", "413"][..]),
+        (
+            "/social/me",
+            "get",
+            &["200", "400", "401", "410", "413"][..],
+        ),
     ];
     // Every route of the module is signed and listed here.
     let social: usize = paths

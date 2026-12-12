@@ -71,6 +71,24 @@ impl AccountExport for SocialExport {
     }
 }
 
+/// What the dispatcher logs about a failed erasure: the kind of failure,
+/// and for a database error only its SQLSTATE. A database error's message
+/// and detail can quote a key, such as the account id, which no log may
+/// hold.
+fn handler_error(failure: Failure) -> HandlerError {
+    match failure {
+        Failure::Database(err) => {
+            let code = err
+                .as_database_error()
+                .and_then(|db| db.code())
+                .map_or_else(|| "none".to_owned(), |code| code.into_owned());
+            format!("a database error, SQLSTATE {code}").into()
+        }
+        Failure::Internal(what) => what.into(),
+        Failure::Refused { .. } => "a refusal".into(),
+    }
+}
+
 /// The handler of `identity.account_deleted`: [`store::erase`].
 pub(crate) fn erase_on_deletion(env: Env) -> Subscription {
     Subscription::new(
@@ -84,7 +102,7 @@ pub(crate) fn erase_on_deletion(env: Env) -> Subscription {
                     .ok_or("the deletion event names no account")?;
                 store::erase(state.pool(), &account, &env)
                     .await
-                    .map_err(|failure| -> HandlerError { format!("{failure:?}").into() })
+                    .map_err(handler_error)
             }
         },
     )
