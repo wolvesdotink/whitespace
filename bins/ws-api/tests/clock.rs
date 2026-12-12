@@ -892,7 +892,8 @@ async fn a_refused_start_keeps_the_revocation_it_carried(pool: PgPool) {
         refused.err()
     );
 
-    // A, still running, stops at once.
+    // A is still running and returns 503 `hub_key_unusable` on requests
+    // that reach the configuration check.
     assert_fenced(&a, &quill).await;
     assert_refused(
         &a.send(get(&early_path)).await,
@@ -920,9 +921,10 @@ async fn a_refused_start_keeps_the_revocation_it_carried(pool: PgPool) {
 
 /// A runs. A replacement start carries a retirement of A's directory key
 /// and configures a new directory key without a certificate, so it
-/// refuses. The retirement is stored anyway. A never learns its since, so
-/// A stops at once, as it does for a revocation, and a restart of A's
-/// settings refuses.
+/// refuses. The refused start commits the retirement and marks A's
+/// configuration unusable. A returns 503 `hub_key_unusable` on requests
+/// that reach the configuration check, and a restart with A's settings
+/// refuses.
 #[sqlx::test(migrations = false)]
 async fn a_refused_start_keeps_the_retirement_it_carried(pool: PgPool) {
     let start = ahead();
@@ -969,7 +971,8 @@ async fn a_refused_start_keeps_the_retirement_it_carried(pool: PgPool) {
         refused.err()
     );
 
-    // A, still running, stops at once.
+    // A is still running and returns 503 `hub_key_unusable` on requests
+    // that reach the configuration check.
     assert_fenced(&a, &quill).await;
     assert_eq!(posts_count(&pool).await, 1);
 

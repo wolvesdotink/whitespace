@@ -27,9 +27,9 @@
 //! configured, the grant key each have a certificate for their role that
 //! lets the hub sign at the hub clock. When activation or a key refusal
 //! commits, the stored hub clock is at least as late as the reading that
-//! decided it. Otherwise the server does not start, and the error names
-//! the key or the file and the reason. It logs a warning for each key
-//! whose certificates end within 60 days.
+//! decided it. If hub key validation fails, the server does not start,
+//! and the error names the key or the file and the reason. It logs a
+//! warning for each key whose certificates end within 60 days.
 //!
 //! Startup loads the certificates already committed to the database when
 //! it reads them, then adds the configured files. Omitting a file from a
