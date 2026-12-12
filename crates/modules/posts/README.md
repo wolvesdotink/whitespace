@@ -94,7 +94,7 @@ Which posts are new does not come from the display order. Every published post g
 
 Known property: the mark tells a signed-in caller how many publications the hub has had, and two marks tell how many came in between. Hiding it would need a keyed encoding, which is new cryptography, so the mark stays a plain number that clients treat as opaque.
 
-Cursors and marks are always accepted again: every field of one the server returns is copied from an accepted input, from a post it served or from the counter, and none is computed. A walk from the top says so with a flag instead of a made-up place.
+Cursors and marks are always accepted again: every field of one the server returns is copied from an accepted input, from a post it served or from the counter, and none is computed. A walk from the top says so with a flag instead of a made-up place. A property test checks this for arbitrary accepted inputs.
 
 ## Key standing
 
@@ -147,8 +147,9 @@ A retry, a second deletion, and a refused or failed request publish nothing.
 
 - `tests/publish.rs`: every refusal code of a publication, the order of checks when two things are wrong, retries, and a post that verifies with `PublishedPost::verify_bytes`. The post and the record come from the read route, and the directory answers from the hub's own records and the configured hub media key, as a stand-in for the signed key directory.
 - `tests/routes.rs`: reading, deleting, rotating the hub media key, the outbox, the API description, and that no answer holds a count or key standing.
-- `tests/lists.rs`: the order, cursors under inserts and deletes, ties in one second, the feed under follows and unfollows, `since` with a post of the same second and a smaller id, a follow and a deletion between two refreshes, and the same answers with and without a withheld post at the first place, in the middle, at a page boundary and at the end.
+- `tests/lists.rs`: the order, cursors under inserts and deletes, ties in one second, the feed under follows and unfollows, `since` with a post of the same second and a smaller id, a follow and a deletion between two refreshes, forged cursors at the edges of their ranges, and the same answers with and without a withheld post at the first place, in the middle, at a page boundary and at the end.
 - `src/tests/feed.rs`: a publication that reads the clock first and commits last is new, and a publication that waits for the counter cannot make a lower number visible after a higher one.
+- `src/routes.rs`: a property test that every cursor and mark of an answer is accepted again.
 - `src/tests/concurrency.rs`: two copies of one publication, publication against deletion both ways, and publication against revocation both ways, with R at exactly the receipt time.
 - `bins/ws-api/tests/posts.rs`: the routes with real signatures, the real key directory and follow graph.
 

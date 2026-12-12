@@ -451,6 +451,58 @@ async fn a_deletion_between_two_refreshes_leaves_both_walks(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
+async fn a_forged_cursor_at_the_edges_leads_only_to_cursors_the_hub_accepts(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let quill = site.creator(account(1), 1).await;
+    let reader = account(3);
+    site.follow(reader, quill.account).await;
+    for i in 0..3 {
+        publish_at(&site, &quill, &format!("Post {i}."), START + i).await;
+    }
+    let largest = format!("{:016x}", i64::MAX);
+    let top_id = format!("01{}", "ff".repeat(32));
+    // A mark with the largest number, and feed cursors with the largest
+    // bounds and the largest place, with and without a lower bound.
+    let starts = [
+        format!("since=03{largest}"),
+        format!("cursor=0203{largest}{largest}{largest}{top_id}"),
+        format!("cursor=0202{largest}{}{largest}{top_id}", "0".repeat(16)),
+        format!("cursor=0201{largest}{largest}{}", "0".repeat(82)),
+        format!("cursor=0200{largest}{}", "0".repeat(98)),
+    ];
+    for start in starts {
+        for limit in [1, 50] {
+            // Follow every cursor the answers give, to the end.
+            let mut query = format!("{start}&limit={limit}");
+            for _ in 0..10 {
+                let reply = site.feed(reader, &query).await;
+                reply.assert_status(StatusCode::OK);
+                if let Some(mark) = reply.text("mark") {
+                    site.feed(reader, &format!("since={mark}"))
+                        .await
+                        .assert_status(StatusCode::OK);
+                }
+                match reply.text("next_cursor") {
+                    Some(next) => query = format!("cursor={next}&limit={limit}"),
+                    None => break,
+                }
+            }
+        }
+    }
+    // A creator's cursor at the largest place.
+    let reply = site
+        .account_page(
+            quill.account,
+            &format!("cursor=01{largest}{top_id}&limit=1"),
+        )
+        .await;
+    let next = reply.text("next_cursor").unwrap_or_default();
+    site.account_page(quill.account, &format!("cursor={next}"))
+        .await
+        .assert_status(StatusCode::OK);
+}
+
+#[sqlx::test(migrations = false)]
 async fn the_feed_refuses_bad_queries(pool: PgPool) {
     let site = Site::start(pool).await;
     let quill = site.creator(account(1), 1).await;

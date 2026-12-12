@@ -1093,6 +1093,131 @@ mod tests {
         assert_eq!(links.next_cursor, None);
     }
 
+    mod accepted_again {
+        use proptest::prelude::*;
+
+        use super::*;
+
+        /// A time or sequence number in the accepted range, with its edges
+        /// often.
+        fn value() -> impl Strategy<Value = u64> {
+            prop_oneof![
+                Just(0),
+                Just(1),
+                Just(LARGEST - 1),
+                Just(LARGEST),
+                0..=LARGEST,
+            ]
+        }
+
+        /// A place a cursor may name: any accepted time, and a post id
+        /// with a known hash algorithm and any digest, all ones included.
+        fn place() -> impl Strategy<Value = Position> {
+            let digest = prop_oneof![Just([0xff; 32]), Just([0; 32]), any::<[u8; 32]>()];
+            (value(), digest).prop_map(|(published_at, digest)| {
+                let mut post_id = [0u8; 33];
+                post_id[0] = 0x01;
+                post_id[1..].copy_from_slice(&digest);
+                Position {
+                    published_at,
+                    post_id,
+                }
+            })
+        }
+
+        fn feed_cursor() -> impl Strategy<Value = FeedCursor> {
+            (
+                value(),
+                proptest::option::of(value()),
+                proptest::option::of(place()),
+            )
+                .prop_map(|(upper, lower, position)| FeedCursor {
+                    upper,
+                    lower,
+                    position,
+                })
+        }
+
+        #[track_caller]
+        fn accepted_feed_cursor(text: &str) -> FeedCursor {
+            decode_feed_cursor(Some(text.as_bytes()))
+                .ok()
+                .flatten()
+                .unwrap_or_else(|| panic!("refused: {text}"))
+        }
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(2000))]
+
+            /// For any accepted `cursor`, `since` and `limit`, and any page
+            /// the store can answer with, every cursor and mark in the
+            /// answer is accepted again.
+            #[test]
+            fn every_cursor_and_mark_of_an_answer_is_accepted_again(
+                cursor in proptest::option::of(feed_cursor()),
+                since in proptest::option::of(value()),
+                limit in 1u32..=MAX_PAGE_LIMIT,
+                snapshot in value(),
+                next in proptest::option::of(place()),
+            ) {
+                // The request as the client sends it, and as the server
+                // reads it.
+                let cursor = cursor.map(|c| accepted_feed_cursor(&encode_feed_cursor(c)));
+                let since = since.map(|s| {
+                    decode_mark(Some(encode_mark(s).as_bytes()))
+                        .ok()
+                        .flatten()
+                        .unwrap_or_else(|| panic!("mark refused"))
+                });
+                let limit = page_limit(Some(limit.to_string().as_bytes()))
+                    .unwrap_or_else(|_| panic!("limit refused"));
+                prop_assert!((1..=MAX_PAGE_LIMIT).contains(&limit));
+                let Ok(walk) = feed_walk(cursor, since) else {
+                    prop_assert!(cursor.is_some() && since.is_some());
+                    return Ok(());
+                };
+                // The store takes the snapshot's number on a first page,
+                // and `next` is the last post it served.
+                let upper = walk.upper.unwrap_or(snapshot);
+                let links = feed_links(&walk, upper, next);
+                if let Some(next_cursor) = links.next_cursor {
+                    let text = encode_feed_cursor(next_cursor);
+                    prop_assert_eq!(accepted_feed_cursor(&text), next_cursor);
+                }
+                if let Some(mark) = links.mark {
+                    let text = encode_mark(mark);
+                    prop_assert_eq!(decode_mark(Some(text.as_bytes())).ok(), Some(Some(mark)));
+                }
+                // A creator's list: the cursor names the last post served.
+                if let Some(next) = next {
+                    let text = encode_account_cursor(next);
+                    prop_assert_eq!(
+                        decode_account_cursor(Some(text.as_bytes())).ok(),
+                        Some(Some(next))
+                    );
+                }
+            }
+
+            /// A cursor has one encoding: whatever the server accepts, it
+            /// writes back as it was.
+            #[test]
+            fn an_accepted_cursor_is_written_back_as_it_came(
+                cursor in feed_cursor(),
+                flip in 0usize..FEED_CURSOR_BYTES * 8,
+            ) {
+                let mut bytes = text::parse_hex::<FEED_CURSOR_BYTES>(
+                    encode_feed_cursor(cursor).as_bytes(),
+                )
+                .unwrap_or_else(|| panic!("hex"));
+                bytes[flip / 8] ^= 1 << (flip % 8);
+                let changed = text::hex(&bytes);
+                if let Ok(Some(decoded)) = decode_feed_cursor(Some(changed.as_bytes())) {
+                    prop_assert_eq!(encode_feed_cursor(decoded), changed);
+                }
+            }
+        }
+    }
+
     #[test]
     fn a_limit_is_a_number_from_1_to_50() {
         assert_eq!(page_limit(None).ok(), Some(DEFAULT_PAGE_LIMIT));
