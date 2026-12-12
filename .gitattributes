@@ -1,0 +1,5 @@
+# The WebAssembly module of packages/crypto, base64 in one line. Diffs of it
+# say nothing; CI checks that it matches a rebuild.
+packages/crypto/src/generated/wasm.ts -diff linguist-generated
+packages/crypto/src/generated/ws_ffi.js linguist-generated
+packages/crypto/src/generated/ws_ffi.d.ts linguist-generated

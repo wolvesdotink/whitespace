@@ -1,0 +1,559 @@
+// The typed API over the WebAssembly module of crates/ws-ffi.
+//
+// Each class here holds the module's object in a private field and gives
+// out only bytes, strings, numbers and plain objects. Records the module
+// returns (signed statements, posts, verified posts) are copied into frozen
+// plain objects and the module's object is freed at once. Only the keys
+// and the viewer state stay in WebAssembly memory, until `dispose()` or
+// until the garbage collector frees them.
+
+import type { components, SignatureInput, Signer } from "@whitespace/api-client";
+import { toHex } from "./bytes.ts";
+import { call, type ErrorCode, errorCodes } from "./errors.ts";
+import type * as wasm from "./generated/ws_ffi.js";
+
+type Schemas = components["schemas"];
+export type ReservationBody = Schemas["ReservationRequest"];
+export type NewAccountBody = Schemas["NewAccount"];
+export type NewCertificateBody = Schemas["NewCertificate"];
+export type NewPostBody = Schemas["NewPost"];
+export type NewRevocationBody = Schemas["NewRevocation"];
+export type NewSignOutBody = Schemas["NewSignOut"];
+
+/** The module's exports that this file uses. */
+export type Module = typeof wasm;
+
+/**
+ * Reads a clock in whole seconds since the Unix epoch. The functions that
+ * sign take the time as an argument, so a caller that corrects its device
+ * clock against the hub's `Date` header (identity protocol section 13)
+ * passes the corrected time.
+ */
+export type Clock = () => number;
+
+/** The device clock, rounded down to whole seconds. */
+export const systemClock: Clock = () => Math.floor(Date.now() / 1000);
+
+const inspect = Symbol.for("nodejs.util.inspect.custom");
+
+// Only this module can make the classes below, so every instance holds an
+// object of the loaded module.
+const token = Symbol("ws-ffi");
+
+function check(given: symbol): void {
+  if (given !== token) throw new TypeError("use loadCrypto() to make this object");
+}
+
+function parse<T>(json: string, keys: readonly (keyof T & string)[]): T {
+  const value: unknown = JSON.parse(json);
+  if (typeof value !== "object" || value === null) throw new TypeError("not an object");
+  for (const key of keys) {
+    if (typeof (value as Record<string, unknown>)[key] !== "string") {
+      throw new TypeError(`missing ${key}`);
+    }
+  }
+  return Object.freeze(value as T);
+}
+
+/** An envelope and the JSON body of the route that takes it. */
+export interface SignedStatement<B> {
+  readonly envelope: Uint8Array;
+  readonly body: B;
+}
+
+/** A signed post and the body of `PUT /posts/{post_id}`. */
+export interface SignedPost {
+  readonly envelope: Uint8Array;
+  /** 33 bytes. */
+  readonly postId: Uint8Array;
+  /** 66 lowercase hex digits, the `{post_id}` of the route. */
+  readonly postIdText: string;
+  readonly body: NewPostBody;
+}
+
+/** One block of a verified post. */
+export interface PostBlock {
+  readonly kind: "text" | "image" | "unsupported";
+  readonly typeCode: number;
+  readonly text: string | null;
+  /** The content id of an image's original, hex. */
+  readonly imageOriginal: string | null;
+  readonly aspectRatio: number | null;
+  readonly altText: string | null;
+}
+
+/** A post that passed the checks of posts protocol section 11. */
+export interface VerifiedPost {
+  readonly postId: Uint8Array;
+  readonly postIdText: string;
+  readonly account: Uint8Array;
+  readonly accountText: string;
+  readonly signerKeyId: Uint8Array;
+  /** What the creator's device says. Seconds since the Unix epoch. */
+  readonly createdAt: number;
+  /** When the hub first received the post. */
+  readonly receivedAt: number;
+  /** When the hub published the post. */
+  readonly publishedAt: number;
+  readonly language: string | null;
+  readonly paidPartnership: boolean;
+  readonly blocks: readonly PostBlock[];
+}
+
+/** What `ViewerState.verifyPost` checks. */
+export interface PostToVerify {
+  /** The publication record, as `GET /posts/{post_id}` returns it, decoded. */
+  readonly record: Uint8Array;
+  /** The post envelope, decoded. */
+  readonly post: Uint8Array;
+  /** The media manifest, for a post with images. */
+  readonly manifest?: Uint8Array;
+  /** Key standing answers for the signing device key. */
+  readonly standings: readonly Uint8Array[];
+  /** The post id the viewer asked for, if it asked for one. */
+  readonly requestedPost?: Uint8Array;
+  /** The account the viewer asked for, if it asked for one. */
+  readonly requestedAccount?: Uint8Array;
+}
+
+function statement<B>(
+  made: wasm.SignedStatement,
+  keys: readonly (keyof B & string)[],
+): SignedStatement<B> {
+  try {
+    return Object.freeze({ envelope: made.envelope, body: parse<B>(made.body, keys) });
+  } finally {
+    made.free();
+  }
+}
+
+function signedPost(made: wasm.SignedPost): SignedPost {
+  try {
+    return Object.freeze({
+      envelope: made.envelope,
+      postId: made.postId,
+      postIdText: made.postIdText,
+      body: parse<NewPostBody>(made.body, ["post"]),
+    });
+  } finally {
+    made.free();
+  }
+}
+
+function blockKind(kind: string): PostBlock["kind"] {
+  return kind === "text" || kind === "image" ? kind : "unsupported";
+}
+
+function verifiedPost(made: wasm.VerifiedPost): VerifiedPost {
+  try {
+    const blocks = made.blocks.map((block) => {
+      try {
+        return Object.freeze({
+          kind: blockKind(block.kind),
+          typeCode: block.typeCode,
+          text: block.text ?? null,
+          imageOriginal: block.imageOriginal ?? null,
+          aspectRatio: block.aspectRatio ?? null,
+          altText: block.altText ?? null,
+        });
+      } finally {
+        block.free();
+      }
+    });
+    return Object.freeze({
+      postId: made.postId,
+      postIdText: made.postIdText,
+      account: made.account,
+      accountText: made.accountText,
+      signerKeyId: made.signerKeyId,
+      createdAt: made.createdAt,
+      receivedAt: made.receivedAt,
+      publishedAt: made.publishedAt,
+      language: made.language ?? null,
+      paidPartnership: made.paidPartnership,
+      blocks: Object.freeze(blocks),
+    });
+  } finally {
+    made.free();
+  }
+}
+
+/**
+ * An account root key. It reserves the account, certifies device keys and
+ * revokes them. Its secret stays in WebAssembly memory: the only way out is
+ * `exportForDeviceStorage`.
+ */
+export class RootKey {
+  #key: wasm.RootKey;
+
+  /** @internal */
+  constructor(given: symbol, key: wasm.RootKey) {
+    check(given);
+    this.#key = key;
+  }
+
+  /** The encoded ML-DSA-87 verifying key. */
+  get verifyingKey(): Uint8Array {
+    return call(() => this.#key.verifyingKey());
+  }
+
+  /** The key id, 32 bytes. */
+  get keyId(): Uint8Array {
+    return call(() => this.#key.keyId());
+  }
+
+  /**
+   * The secret key in its stored form, for the device's key storage. This is
+   * the one call that gives out secret bytes. Wipe the array with `fill(0)`
+   * once it is stored.
+   */
+  exportForDeviceStorage(): Uint8Array {
+    return call(() => this.#key.exportForDeviceStorage());
+  }
+
+  /** The body of `POST /identity/reservations`. */
+  reservationBody(): ReservationBody {
+    return parse<ReservationBody>(
+      call(() => this.#key.reservationBody()),
+      ["root_key"],
+    );
+  }
+
+  /** Certifies `deviceKey` (from `Session.deviceKey`) for `account`. */
+  certifyDevice(account: Uint8Array, deviceKey: Uint8Array, issuedAt: number): Uint8Array {
+    return call(() => this.#key.certifyDevice(account, deviceKey, issuedAt));
+  }
+
+  /** Revokes a device key. The result is the body of `POST .../revocations`. */
+  revokeDevice(
+    account: Uint8Array,
+    deviceKeyId: Uint8Array,
+    signedAt: number,
+  ): SignedStatement<NewRevocationBody> {
+    const made = call(() => this.#key.revokeDevice(account, deviceKeyId, signedAt));
+    return statement<NewRevocationBody>(made, ["revocation"]);
+  }
+
+  /** Frees the key in WebAssembly memory. Later calls fail. */
+  dispose(): void {
+    this.#key.free();
+  }
+
+  toJSON(): { readonly type: "RootKey"; readonly keyId: string } {
+    return { type: "RootKey", keyId: toHex(this.keyId) };
+  }
+
+  [inspect](): string {
+    return `RootKey { keyId: ${toHex(this.keyId)} }`;
+  }
+}
+
+/**
+ * A device key fixed to one account and one hub: the hub whose root key
+ * made it. It signs requests, enrolment bodies, posts and its own sign-out.
+ */
+export class Session {
+  #session: wasm.Session;
+
+  /** @internal */
+  constructor(given: symbol, session: wasm.Session) {
+    check(given);
+    this.#session = session;
+  }
+
+  /** The account id, 16 bytes. */
+  get account(): Uint8Array {
+    return call(() => this.#session.account());
+  }
+
+  /** The account id, 32 lowercase hex digits. */
+  get accountText(): string {
+    return call(() => this.#session.accountText());
+  }
+
+  /** The audience of signed requests: the key id of the hub root key. */
+  get audience(): Uint8Array {
+    return call(() => this.#session.audience());
+  }
+
+  /** The encoded ML-DSA-65 device verifying key, for `RootKey.certifyDevice`. */
+  get deviceKey(): Uint8Array {
+    return call(() => this.#session.deviceKey());
+  }
+
+  get deviceKeyId(): Uint8Array {
+    return call(() => this.#session.deviceKeyId());
+  }
+
+  /** True after `signOut`: the device key is gone. */
+  get isSignedOut(): boolean {
+    return call(() => this.#session.isSignedOut());
+  }
+
+  /**
+   * The secret device key in its stored form, with the account and the hub.
+   * Wipe the array with `fill(0)` once it is stored.
+   */
+  exportForDeviceStorage(): Uint8Array {
+    return call(() => this.#session.exportForDeviceStorage());
+  }
+
+  /** The value of the `Whitespace-Signature` header for one request. */
+  signRequest(input: SignatureInput, deviceTime: number): string {
+    return call(() =>
+      this.#session.signRequest(input.method, input.path, input.rawQuery, input.body, deviceTime),
+    );
+  }
+
+  /**
+   * A signer for `createApiClient`. It reads `clock` once per request. The
+   * session must stay alive as long as the client uses it.
+   */
+  signer(clock: Clock = systemClock): Signer {
+    return (input) => this.signRequest(input, clock());
+  }
+
+  /**
+   * The body of `POST /identity/accounts`, for the first device. It checks
+   * the certificate first: signed by `rootKey`, for this account and this
+   * device key.
+   */
+  createAccountBody(
+    certificate: Uint8Array,
+    rootKey: Uint8Array,
+    deviceTime: number,
+  ): NewAccountBody {
+    return parse<NewAccountBody>(
+      call(() => this.#session.createAccountBody(certificate, rootKey, deviceTime)),
+      ["account", "certificate"],
+    );
+  }
+
+  /** The body of `POST /identity/accounts/{account}/certificates`. */
+  addDeviceBody(
+    certificate: Uint8Array,
+    rootKey: Uint8Array,
+    deviceTime: number,
+  ): NewCertificateBody {
+    return parse<NewCertificateBody>(
+      call(() => this.#session.addDeviceBody(certificate, rootKey, deviceTime)),
+      ["certificate"],
+    );
+  }
+
+  /**
+   * Signs a post of one text block. The text must pass the publish rule of
+   * posts protocol section 18, or this fails with that code.
+   */
+  signTextPost(text: string, options: { language?: string; createdAt: number }): SignedPost {
+    return signedPost(
+      call(() => this.#session.signTextPost(text, options.language, options.createdAt)),
+    );
+  }
+
+  /**
+   * Signs the sign-out statement and drops the device key. The result is the
+   * body of `POST /identity/accounts/{account}/sign-outs`. Every later call
+   * that signs fails with `signed_out`.
+   */
+  signOut(deviceTime: number): SignedStatement<NewSignOutBody> {
+    const made = call(() => this.#session.signOut(deviceTime));
+    return statement<NewSignOutBody>(made, ["sign_out"]);
+  }
+
+  /** Frees the key in WebAssembly memory. Later calls fail. */
+  dispose(): void {
+    this.#session.free();
+  }
+
+  toJSON(): { readonly type: "Session"; readonly account: string; readonly deviceKeyId: string } {
+    return { type: "Session", account: this.accountText, deviceKeyId: toHex(this.deviceKeyId) };
+  }
+
+  [inspect](): string {
+    return `Session { account: ${this.accountText}, deviceKeyId: ${toHex(this.deviceKeyId)} }`;
+  }
+}
+
+/**
+ * What one viewer knows of the key directory of one hub: hub keys, pinned
+ * root keys, revocations and a time floor. Store it with
+ * `exportForDeviceStorage` and restore it only from storage this device
+ * trusts (directory protocol section 10.4).
+ *
+ * Every method that takes `systemTime` reads it as the device clock in
+ * seconds. The state never moves its floor back, so a clock set back cannot
+ * make an old answer look fresh.
+ */
+export class ViewerState {
+  #state: wasm.ViewerState;
+
+  /** @internal */
+  constructor(given: symbol, state: wasm.ViewerState) {
+    check(given);
+    this.#state = state;
+  }
+
+  exportForDeviceStorage(): Uint8Array {
+    return call(() => this.#state.exportForDeviceStorage());
+  }
+
+  get clockFloor(): number {
+    return call(() => this.#state.clockFloor());
+  }
+
+  addHubKeyCertificate(envelope: Uint8Array, systemTime: number): void {
+    call(() => this.#state.addHubKeyCertificate(envelope, systemTime));
+  }
+
+  /** Pins the root key of `account` from a root key statement. */
+  pinRootKey(account: Uint8Array, envelope: Uint8Array, systemTime: number): void {
+    call(() => this.#state.pinRootKey(account, envelope, systemTime));
+  }
+
+  /** Pins the viewer's own root key, which it knows first hand. */
+  pinOwnRootKey(account: Uint8Array, rootKey: Uint8Array): void {
+    call(() => this.#state.pinOwnRootKey(account, rootKey));
+  }
+
+  pinnedRootKey(account: Uint8Array): Uint8Array | null {
+    return call(() => this.#state.pinnedRootKey(account)) ?? null;
+  }
+
+  /** Checks a key standing answer and keeps any revocation it carries. */
+  verifyStanding(envelope: Uint8Array, systemTime: number): void {
+    call(() => this.#state.verifyStanding(envelope, systemTime));
+  }
+
+  knowsRevocation(account: Uint8Array, deviceKeyId: Uint8Array): boolean {
+    return call(() => this.#state.knowsRevocation(account, deviceKeyId));
+  }
+
+  /** Verifies a published post (posts protocol section 11). */
+  verifyPost(input: PostToVerify, systemTime: number): VerifiedPost {
+    const made = call(() =>
+      this.#state.verifyPost(
+        input.record,
+        input.post,
+        input.manifest,
+        [...input.standings],
+        input.requestedPost,
+        input.requestedAccount,
+        systemTime,
+      ),
+    );
+    return verifiedPost(made);
+  }
+
+  dispose(): void {
+    this.#state.free();
+  }
+
+  toJSON(): { readonly type: "ViewerState"; readonly clockFloor: number } {
+    return { type: "ViewerState", clockFloor: this.clockFloor };
+  }
+}
+
+/** The loaded client core. Get it from `loadCrypto()`. */
+export class WhitespaceCrypto {
+  #module: Module;
+
+  /** @internal */
+  constructor(given: symbol, module: Module) {
+    check(given);
+    this.#module = module;
+  }
+
+  /** Generates a root key from the platform's secure random source. */
+  generateRootKey(): RootKey {
+    return new RootKey(
+      token,
+      call(() => this.#module.RootKey.generate()),
+    );
+  }
+
+  /** Loads a root key from `RootKey.exportForDeviceStorage`. The array is not changed. */
+  restoreRootKey(stored: Uint8Array): RootKey {
+    // The module wipes the copy it gets.
+    return new RootKey(
+      token,
+      call(() => this.#module.RootKey.restore(stored)),
+    );
+  }
+
+  /**
+   * Generates a device key for `account` on the hub whose encoded ML-DSA-87
+   * root key is `hubRootKey`.
+   */
+  generateSession(account: Uint8Array, hubRootKey: Uint8Array): Session {
+    return new Session(
+      token,
+      call(() => this.#module.Session.generate(account, hubRootKey)),
+    );
+  }
+
+  /**
+   * Loads a session from `Session.exportForDeviceStorage`. Fails with
+   * `wrong_hub` if it was made for another hub. The array is not changed.
+   */
+  restoreSession(stored: Uint8Array, hubRootKey: Uint8Array): Session {
+    return new Session(
+      token,
+      call(() => this.#module.Session.restore(stored, hubRootKey)),
+    );
+  }
+
+  /** An empty viewer state for the hub `hubRootKey`. */
+  createViewerState(hubRootKey: Uint8Array): ViewerState {
+    return new ViewerState(
+      token,
+      call(() => new this.#module.ViewerState(hubRootKey)),
+    );
+  }
+
+  /**
+   * Loads a viewer state from `ViewerState.exportForDeviceStorage`. Only pass
+   * bytes from storage this device trusts.
+   */
+  restoreViewerState(hubRootKey: Uint8Array, stored: Uint8Array, systemTime: number): ViewerState {
+    return new ViewerState(
+      token,
+      call(() => this.#module.ViewerState.restore(hubRootKey, stored, systemTime)),
+    );
+  }
+
+  /** The content id of `data`, 33 bytes. */
+  contentId(data: Uint8Array): Uint8Array {
+    return call(() => this.#module.contentId(data));
+  }
+
+  /** The content id of `data`, 66 lowercase hex digits. */
+  contentIdText(data: Uint8Array): string {
+    return call(() => this.#module.contentIdText(data));
+  }
+
+  /** The post id of a post envelope, 66 lowercase hex digits. */
+  postIdText(envelope: Uint8Array): string {
+    return call(() => this.#module.postIdText(envelope));
+  }
+
+  /** The audience of the hub whose root key is `hubRootKey`. */
+  hubAudience(hubRootKey: Uint8Array): Uint8Array {
+    return call(() => this.#module.hubAudience(hubRootKey));
+  }
+
+  /** The error codes the module knows, to check against `errorCodes`. */
+  moduleErrorCodes(): readonly string[] {
+    return this.#module.errorCodes();
+  }
+}
+
+/** @internal Makes the one `WhitespaceCrypto` of a loaded module. */
+export function wrapModule(module: Module): WhitespaceCrypto {
+  const codes = module.errorCodes();
+  const same =
+    codes.length === errorCodes.length &&
+    codes.every((code, i) => code === (errorCodes[i] satisfies ErrorCode | undefined));
+  if (!same) throw new Error("the WebAssembly module does not match this package");
+  return new WhitespaceCrypto(token, module);
+}
