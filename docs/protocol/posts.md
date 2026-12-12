@@ -129,11 +129,11 @@ A stolen device key cannot edit an existing post and can delete one through the 
 
 ### A network attacker
 
-It cannot change a post, its manifest or its publication record without detection, and cannot forge any of them. It cannot make a viewer show a post the hub has not published, such as a captured collaboration draft, because a viewer shows a post only with a publication record signed by the hub media key that names its exact post id. It cannot give a post another receipt or publication time, because the record binds both to the post id. It can block, delay or replay posts and records, as for any signed structure. A replayed post with its record is the post the creator signed, with the times the hub signed.
+It cannot change a post, its manifest or its publication record without detection, and cannot forge any of them. It cannot make a viewer show a post the hub has not published, such as a captured collaboration draft, because a viewer shows a post only with a publication record signed by the hub media key that names its exact post id. A network attacker cannot alter a record's times, but can choose which previously signed record to replay if eligible media keys signed conflicting records for the same post id. It can block, delay or replay posts and records, as for any signed structure. A replayed post with its record is the post the creator signed, with the times a hub media key signed (section 12.5).
 
 ### What this design does not protect
 
-- Freshness. A replayed or re-served post verifies forever, with its record. Deletion and delisting are enforced by the hub, not by cryptography.
+- Freshness. A post and its record have no expiry time. A replay can still verify after deletion or delisting while the record's media key remains eligible and the current key-standing checks pass. Version 1 supplies no signed deletion notice. Deletion and delisting are enforced by the hub, not by cryptography.
 - The order of feeds, and the truth of the times the hub signs.
 - That the creator asked for a post to be published. The hub checks a signed request (section 12.1), but the request is not passed on, so a viewer relies on the hub for it.
 - Faithful derived media and honest display hints.
@@ -524,19 +524,20 @@ The manifest MAY list objects with other roles, such as a preview the creator ma
 
 ### 10.3 Checks
 
-At step 11 of section 11, first check whether a manifest envelope is required and whether its content id matches the post. For a matching envelope, verify it under storage section 8 using a device key certified for the account named by the manifest, then apply the expiry, account and image-source checks below.
+At step 11 of section 11, first check whether a manifest envelope is required and whether the content id of its raw bytes matches the post. Only then parse the envelope. For a matching envelope, verify it under storage section 8 using a device key certified for the account named by the manifest, then apply the expiry, account and image-source checks below.
 
 In this order:
 
-1. The post has a manifest id and the verifier has no manifest envelope, or the post has none and the verifier has one, or the manifest id differs from the content id of the envelope: `manifest_mismatch`.
-2. Look up the signer key id of the manifest envelope in the directory. The hub recorded a revocation of that key at or before the manifest's receipt time in the publication record: `wrong_signer`.
-3. Verify the envelope by storage section 8 with that key, at the verifier's current time. Its errors are those of storage section 8, such as `bad_signature` or `expired`.
-4. The key is not a device key of the account the manifest names: `wrong_signer`.
-5. The manifest has an expiry time: `expiring_manifest`.
-6. The manifest names another account than the post: `wrong_account`.
-7. For each image block this version shows, in order: its original is not the content id of an entry with role original in the manifest, `unknown_source`; that entry's media type is known and not an image type, `media_mismatch`.
+1. The post has a manifest id and the verifier has no manifest envelope, or the post has none and the verifier has one, or the manifest id differs from the content id of the raw bytes of the envelope: `manifest_mismatch`.
+2. Parse the envelope by storage section 6.2. Its errors are those of storage section 6.2, such as `malformed`.
+3. Look up the signer key id of the manifest envelope in the directory, by the freshness rule of section 11. The directory lists no device key with that key id, or the hub recorded a revocation of that key at or before the manifest's receipt time in the publication record: `wrong_signer`.
+4. Verify the envelope by storage section 8 with that key, at the verifier's current time. Its errors are those of storage section 8, such as `bad_signature` or `expired`.
+5. The key is not a device key of the account the manifest names: `wrong_signer`.
+6. The manifest has an expiry time: `expiring_manifest`.
+7. The manifest names another account than the post: `wrong_account`.
+8. For each image block this version shows, in order: its original is not the content id of an entry with role original in the manifest, `unknown_source`; that entry's media type is known and not an image type, `media_mismatch`.
 
-The manifest envelope is checked only here, after every check of the post itself, so a post that fails its own checks gives that error whatever its manifest is. The manifest's revocation is decided by its own receipt time, not the post's, because a device key revoked after it signed the manifest and before the post arrived does not make the manifest invalid (section 12.6).
+The manifest envelope is checked only here, after every check of the post itself, so a post that fails its own checks gives that error whatever its manifest is, also when the manifest envelope does not parse. The manifest's revocation is decided by its own receipt time, not the post's, because a device key revoked after it signed the manifest and before the post arrived does not make the manifest invalid (section 12.6).
 
 For each supported image block, the viewer MUST apply the display procedure of storage section 11 and the delisting rules of storage section 16. It MAY display a rendition only after verifying its derivation under storage section 9 against the exact bound manifest and the block's named original. If the bound manifest is unavailable or fails verification, the viewer MUST withhold the entire post. If an individual image is unavailable or delisted, the viewer MUST withhold that image. It MUST NOT show an original of the manifest that no image block names, and MUST NOT show an object of the manifest outside the post. This narrows storage section 11 for posts: there, any object of a published manifest may be shown.
 
@@ -572,16 +573,18 @@ Rejected alternative: the composer uploads the full photo and signs a crop recta
 
 ## 11. Verifying a post
 
-A viewer MUST obtain the post's receipt time from a signature-authenticated hub or directory statement that binds the exact post id to its first receipt time, and MUST refuse the post if the statement is missing or invalid or if its revocation state is outside the directory's freshness bound. Before showing a post as published, a viewer MUST also verify an authenticated hub publication record that binds the exact post id to its publication time and matches any post id or account the viewer requested.
+A viewer MUST obtain the post's receipt time from a signature-authenticated hub or directory statement that binds the exact post id to its first receipt time, and MUST refuse the post if the statement is missing or invalid. Before showing a post as published, a viewer MUST also verify an authenticated hub publication record that binds the exact post id to its publication time and matches any post id or account the viewer requested.
+
+At the signer lookup in steps 1, 4 and 11, the viewer MUST use signature-authenticated key standing within the directory's freshness bound for that signer, including when the hub supplies the answer directly. If it cannot obtain such an answer, it MUST refuse at that step. The directory document will define the bound. Until it exists, the hub supplies these answers.
 
 In version 1 that statement and that record are one structure: the publication record of section 12.4, signed by the hub media key. It also carries the receipt time of the post's manifest. A viewer gets it from the hub with the post. A viewer that has no record for a post does not show the post, and reports `publication_mismatch`.
 
 A viewer that verifies a post, in this order:
 
-1. Verifies the publication record by section 12.4: the envelope as structure type 33 with a hub media key from the directory, then its payload, then its publication time. Errors: `wrong_structure_type`, `unsupported_algorithm`, `wrong_signer`, `bad_signature`, the parse errors of section 12.4, `not_yet_valid`.
+1. Verifies the publication record by section 12.4: the envelope as structure type 33 with the hub media key that the directory lists under the record's signer key id, then its payload, then its publication time. The directory lists no hub media key with that key id, or lists that hub media key as revoked: `wrong_signer`. Errors: `wrong_structure_type`, `unsupported_algorithm`, `wrong_signer`, `bad_signature`, the parse errors of section 12.4, `not_yet_valid`.
 2. If it asked the hub for a post by post id, compares that id with the record's: another post id is `publication_mismatch`. If it asked for posts of an account, such as a creator's profile or a feed of followed accounts, compares that account with the record's: another account is `wrong_account`.
-3. Computes the post id of the post envelope (section 5.1). It differs from the record's post id: `publication_mismatch`.
-4. Looks up the signer key id of the post envelope in the directory. If the directory answer the viewer holds is older than the directory's freshness bound, it gets a fresh one or refuses the post; the directory document will define the bound and its error. If the key acts for no account, or for another than the record's, it refuses the post with `wrong_signer`.
+3. Computes the post id of the post envelope from its raw bytes (section 5.1). It differs from the record's post id: `publication_mismatch`. Then parses the envelope by storage section 6.2, with its errors.
+4. Looks up the signer key id of the post envelope in the directory. If the directory lists no device key with that key id, or the key acts for another account than the record's: `wrong_signer`.
 5. If the hub recorded a revocation of the key at a time R at or before the record's receipt time of the post: `wrong_signer` (section 15).
 6. Verifies the envelope by storage section 6.2 as structure type 32, with that key: `wrong_structure_type`, `unsupported_algorithm` for a key or signature that is not ML-DSA-65, `wrong_signer`, `bad_signature`.
 7. Parses the payload by sections 7 and 8.
@@ -590,13 +593,17 @@ A viewer that verifies a post, in this order:
 10. Created at more than 300 seconds after the verifier's current time: `not_yet_valid`.
 11. For a post with media, verifies the manifest and performs the checks of section 10.3.
 
+At step 3, hash the raw post bytes before parsing their envelope. After the id matches, parse its envelope by storage section 6.2 before step 4. At step 11, compare the raw manifest bytes' content id before parsing that envelope by storage section 6.2.
+
 Only then does it show the post, as published at the record's publication time. The current time of a viewer is the time from its time floor (storage section 13).
 
-What the viewer compares, in short: the post id it asked for and the post id of the envelope with the record's post id; the account it asked for, the account of the post's signer key and the account in the post with the record's account; the revocation time of the post's signer key with the record's receipt time of the post; the manifest id in the post and the content id of the manifest envelope with the record's manifest id; the revocation time of the manifest's signer key with the record's receipt time of the manifest.
+What the viewer compares, in short: the record's signer key id with the hub media keys of the directory; the post id it asked for and the post id of the envelope with the record's post id; the account it asked for, the account of the post's signer key and the account in the post with the record's account; the revocation time of the post's signer key with the record's receipt time of the post; the manifest id in the post and the content id of the manifest envelope with the record's manifest id; the revocation time of the manifest's signer key with the record's receipt time of the manifest.
 
-The hub runs steps 4 to 11 when it receives a post, without a record, as section 12.1 says. The reference implementation offers steps 1 and 2 and steps 3 to 11 as separate calls: the caller supplies the record envelope, the hub media key, the directory's answer for each signer key (its account and revocation time), the manifest envelope, what it asked for, and the current time.
+The hub runs steps 4 to 11 when it receives a post, without a record, as section 12.1 says. The reference implementation offers the whole of this section as one call on the bytes the viewer received: the record, the post and the manifest. Underneath it offers step 1, step 2, steps 3 to 11 and steps 4 to 11 as separate calls. The caller supplies the directory's answers, one per key: whether the key is a hub media key or a device key, the account a device key acts for, and whether and when the hub recorded its revocation. A key without an answer that meets the freshness rule above is left out, and the post then fails with `wrong_signer` at the step that looks it up. The caller also supplies what it asked for and the current time.
 
-What the viewer may conclude is in sections 7 and 12.4. A post never expires: it has no expiry time, and a verified post verifies at every later time, with its record.
+A viewer that holds two verified records for the same post id checks them against each other by section 12.5.
+
+What the viewer may conclude is in sections 7 and 12.4. A post and its record have no expiry time. A replay can still verify after deletion or delisting while the record's media key remains eligible and the current key-standing checks pass. Version 1 supplies no signed deletion notice.
 
 ## 12. Publishing
 
@@ -676,7 +683,7 @@ Parsing, in this order:
 6. Manifest received at after published at: `malformed`.
 7. The extension list, then no trailing bytes.
 
-Verifying, with a hub media key the directory lists, the current one or an earlier one that is not revoked: storage section 6.2 as structure type 33, then parsing, then `not_yet_valid` if published at is more than 300 seconds after the verifier's current time. Section 11 says how a viewer then checks the record against the post, its manifest and what it asked for.
+Verifying: storage section 6.2 as structure type 33, with the hub media key that the directory lists under the record's signer key id, the current one or an earlier one. At the signer check of storage section 6.2, a key id under which the directory lists no hub media key, or a hub media key it lists as revoked, fails with `wrong_signer`, by the freshness rule of section 11. Then parsing, then `not_yet_valid` if published at is more than 300 seconds after the verifier's current time. Section 11 says how a viewer then checks the record against the post, its manifest and what it asked for.
 
 The manifest's receipt time may come before or after the post's: the composer signs the manifest first, but the app may send both in one request, or send the manifest long before the post. Both come before the publication time, because the hub publishes the manifest no later than the post (section 12.1).
 
@@ -686,7 +693,9 @@ What a viewer may conclude from a valid record: the holder of the hub media key 
 
 Viewers already hold the hub media key and check it for every derivation (storage section 9), and the directory already answers for it (storage section 12). A publication record is the same kind of statement: what the hub vouches for about content it serves to viewers. So the hub media key signs both, with separate type codes and contexts, and viewers need no new key.
 
-Rotation and revocation. After a rotation of the hub media key, records signed by the old key stay valid unless the key is revoked, as derivations do (storage section 12). A record carries no time of its own signature, so a viewer cannot tell a record signed before a revocation from one a thief signed after it. A viewer therefore refuses every record signed by a revoked hub media key, and the hub signs a new record with its current key for every post it still serves, with the same post id, account and times. A viewer that kept an old record and gets a new one for the same post id SHOULD compare the times, and treat a difference as a sign of a dishonest or compromised hub.
+Rotation and revocation. After a rotation of the hub media key, records signed by the old key stay valid unless the key is revoked, as derivations do (storage section 12). A record carries no time of its own signature, so a viewer cannot tell a record signed before a revocation from one a thief signed after it. A viewer therefore refuses every record signed by a revoked hub media key, with `wrong_signer` (section 11, step 1), and the hub signs a new record with its current key for every post it still serves, with the same post id, account and times.
+
+A retired media key remains able to authenticate newly forged records until viewers learn its revocation. A viewer that observes two otherwise valid records with conflicting times for the same post id MUST withhold the post. A viewer that has seen only one record cannot detect the conflict. Two records conflict when they name the same post id and differ in the account, a receipt time, the publication time or the manifest. Re-signing never changes any of them, so a conflict shows a dishonest or compromised hub, or a stolen media key.
 
 Rejected alternatives:
 
@@ -720,7 +729,7 @@ It cannot:
 - make a post of one account count for another;
 - deny a record it signed: a viewer that kept one can show it.
 
-A network attacker without the hub media key can do none of the first list.
+A network attacker without a hub media key cannot sign a record, so it cannot lie about the times or sign a record the hub should refuse. It can withhold a record by blocking it, and replay the record of a deleted post, as section 4 says. A network attacker cannot alter a record's times, but can choose which previously signed record to replay if eligible media keys signed conflicting records for the same post id.
 
 ## 13. The paid-partnership label
 
@@ -764,7 +773,7 @@ Revocation follows identity section 9.4 and storage section 12, applied to posts
 - A post signed by a device key that was revoked at time R stays valid only if the hub recorded receiving the post before R. R is the time the hub recorded the revocation.
 - The hub MUST NOT publish a post it received at or after R. It MUST stop serving a post signed by a revoked key that it received at or after R. A post it received before R stays valid, also if the thief signed it: the owner deletes such posts through the hub.
 - The created at field cannot decide this, because whoever holds the key can set it to any time.
-- A viewer takes the receipt time only from the publication record of the post, signed by the hub media key (section 12.4), never from an unsigned answer, and refuses the post without one (section 11). It learns R from the directory, and refuses the post if what it knows of revocations is older than the directory's freshness bound. Until the directory exists, it learns R from the hub. The hub can still state a false receipt time or a false R, as section 12.7 says, but no one else can.
+- A viewer takes the receipt time only from the publication record of the post, signed by the hub media key (section 12.4), never from an unsigned answer, and refuses the post without one (section 11). It learns R from the directory. At the signer lookup in steps 1, 4 and 11 of section 11, the viewer MUST use signature-authenticated key standing within the directory's freshness bound for that signer, including when the hub supplies the answer directly. If it cannot obtain such an answer, it MUST refuse at that step. Until the directory exists, it learns R from the hub. The hub can still state a false receipt time or a false R, as section 12.7 says, but no one else can.
 
 The manifest of a post follows the same rule on its own, by the manifest's receipt time, which the publication record also carries (storage section 12). A post whose manifest no longer counts fails to verify, with `wrong_signer` (section 10.3).
 
@@ -840,7 +849,7 @@ Verification uses the codes of storage section 18 and identity section 16. An im
 | `unknown_critical_extension` | a critical extension of unknown type on the post or its publication record |
 | `unsupported_algorithm` | a key or signature that is not ML-DSA-65, an unknown signature tag, or a content id with an unknown hash algorithm |
 | `wrong_structure_type` | the envelope holds another structure type than a post, or than a publication record |
-| `wrong_signer` | the envelope names another key than the expected one; the post's signer key is not a device key of the record's account, or the manifest's signer key not one of the manifest's account; or the hub recorded the revocation of the post's or the manifest's signer key at or before the record's receipt time of that envelope |
+| `wrong_signer` | the envelope names another key than the expected one; the directory lists no hub media key under the record's signer key id, or lists that key as revoked; the directory lists no device key under the post's or the manifest's signer key id; the post's signer key is not a device key of the record's account, or the manifest's signer key not one of the manifest's account; or the hub recorded the revocation of the post's or the manifest's signer key at or before the record's receipt time of that envelope |
 | `bad_signature` | the signature does not verify |
 | `not_yet_valid` | created at, or the publication time of the record, lies more than the allowed skew in the future |
 | `wrong_account` | the post names another account than its record, the record names another account than the viewer asked for, or the post's manifest names another account than the post |
@@ -874,14 +883,16 @@ The file `crates/ws-protocol/tests/vectors/posts-v1.json` holds machine-readable
 
 The file is JSON with these members:
 
-- `keys`: the signing keys by name, as in the storage vectors: `algorithm`, `seed`, `verifying_key` and `key_id`. They are keys of the storage vectors.
+- `keys`: the signing keys by name, as in the storage vectors: `algorithm`, `seed`, `verifying_key` and `key_id`. They are keys of the storage vectors, except `second-device`, a second device key of `account` that only these vectors use.
 - `accounts`: account ids by name, in hex.
-- `manifests`: media manifests by `name`, each with its `envelope` (hex), the `key` that signed it, the `key_account` the directory lists that key for, and its manifest `id` in text form. Each verifies by storage section 8 at the time of every case that uses it, except `bad-signature`, the manifest `photo` with the last byte of its signature changed.
-- `posts`: the checks the hub runs when it receives a post, steps 4 to 11 of section 11. Each case has `envelope` (hex), `key` (the device key the signer key id names), `key_account` (the account the directory lists that key for), `account` (the account of the publication request), `manifest` (the name of the manifest envelope given, or `null`), `receipts` (`post_received_at`, and `manifest` and `manifest_received_at`: the manifest the hub recorded receiving with the post, by name, and when, or `null`), `now`, and `expected`: either `{"result": "error", "code": ...}`, or `{"result": "ok", "id": ..., "contents": ...}` with the post id and every parsed field. No key is revoked. A block in `contents` has its `type` and its fields; an unsupported block has `"unsupported": true` and its `body` in hex. A case that verifies also has `publish`: the outcome of the checks of section 12.1 that need no decoded image and no collaboration, steps 3 to 5, as `{"result": "ok"}` or `{"result": "error", "code": ..., "block": ...}`.
-- `publications`: the whole procedure of section 11 for a viewer. Each case has `record` (the publication record envelope in hex), `hub_key` (the key to verify it with), `post` (the name of the case of `posts` whose `envelope`, `key`, `key_account` and `manifest` the viewer has), `revoked_at` and `manifest_revoked_at` (when the hub recorded the revocation of the post's and the manifest's signer key, or `null`), `requested_post` (the name of the case of `posts` whose post id the viewer asked for, or `null`), `requested_account` (by name, or `null`), `now`, and `expected`: an error code, or `{"result": "ok", "id": ..., "contents": ...}` with the content id of the record and its parsed fields.
+- `manifests`: media manifests by `name`, each with its `envelope` (hex), the `key` that signed it, the `key_account` the directory lists that key for, and its manifest `id` in text form. Each verifies by storage section 8 at the time of every case that uses it, except `bad-signature`, the manifest `photo` with the last byte of its signature changed, and `truncated`, the manifest `photo` without its last byte, whose envelope does not parse.
+- `posts`: the checks the hub runs when it receives a post, steps 4 to 11 of section 11. Each case has `envelope` (hex), `directory` (the directory's answers, see below), `account` (the account of the publication request), `manifest` (the name of the manifest envelope given, or `null`), `receipts` (`post_received_at`, and `manifest` and `manifest_received_at`: the manifest the hub recorded receiving with the post, by name, and when, or `null`), `now`, and `expected`: either `{"result": "error", "code": ...}`, or `{"result": "ok", "id": ..., "contents": ...}` with the post id and every parsed field. No key is revoked. A block in `contents` has its `type` and its fields; an unsupported block has `"unsupported": true` and its `body` in hex. A case that verifies also has `publish`: the outcome of the checks of section 12.1 that need no decoded image and no collaboration, steps 3 to 5, as `{"result": "ok"}` or `{"result": "error", "code": ..., "block": ...}`.
+- `publications`: the whole procedure of section 11 for a viewer. Each case has `record` (the publication record envelope in hex), `post` (the name of the case of `posts` whose `envelope` and `manifest` the viewer has), `directory` (the directory's answers the viewer holds, see below), `requested_post` (the name of the case of `posts` whose post id the viewer asked for, or `null`), `requested_account` (by name, or `null`), `now`, and `expected`: an error code, or `{"result": "ok", "id": ..., "contents": ...}` with the content id of the record and its parsed fields.
 - `texts`: texts for the two rules of section 9, as `text` (the bytes in hex, which need not be UTF-8), `format` (the outcome of a post with one text block of these bytes) and `publish` (the outcome of the publish rule for it, or `null` when the format rule refused it).
 
-To test an implementation, run each case of `posts` and `publications` with the inputs it lists, and compare with `expected` and `publish`. The signatures were made in the deterministic mode of FIPS 204, so an implementation can reproduce every envelope byte for byte from the seeds.
+The `directory` of each case of `posts` and `publications` holds one answer per key, each with `key` (by name), `role` (`device` or `hub-media`), `account` (for a device key, the account it acts for, by name, else `null`) and `revoked_at` (when the hub recorded the key's revocation, or `null`). A key the list does not name has no answer, and a lookup of it fails with `wrong_signer`. Each answer stands for one that meets the freshness rule of section 11.
+
+To test an implementation, run each case of `posts` and `publications` with the inputs it lists, and compare with `expected` and `publish`. Run them on the bytes, in the order of section 11: the content id of the raw post bytes is compared with the record before the post envelope is parsed, and the content id of the raw manifest bytes with the post before the manifest envelope is parsed. Some cases fail in two ways at once, and only that order gives their expected code. The signatures were made in the deterministic mode of FIPS 204, so an implementation can reproduce every envelope byte for byte from the seeds.
 
 The publish outcomes depend on the Unicode data of the publish rule. The texts of the vectors use characters whose properties have not changed in the Unicode versions in use, so any current implementation gets the same outcomes.
 
