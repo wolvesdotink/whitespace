@@ -143,10 +143,16 @@ where
     ///    only if the stored cursor is still `after`. It also restarts the
     ///    count of the alert of section 16.3.
     /// 5. Deletes the bytes of the detached generations, in a task of its
-    ///    own that this call does not wait for. No deletion starts before
-    ///    every entry of the page is recorded, so a deletion that blocks
-    ///    or fails holds up no entry and no cursor. A failed deletion
-    ///    leaves its generation on the list for the sweep.
+    ///    own that this call does not wait for. That task starts only
+    ///    after next is stored, so a deletion of its own that blocks or
+    ///    fails holds up no entry and no cursor. A failed deletion leaves
+    ///    its generation on the list for the sweep.
+    ///
+    /// Step 3 lists each generation durably as it goes, so a sweep that
+    /// runs meanwhile may delete the bytes of a generation this page
+    /// already listed while later entries are still being recorded and
+    /// before next is stored. That deletion is safe, since the object
+    /// stopped being served and its downloads were woken first.
     ///
     /// A page that fails changes nothing.
     ///

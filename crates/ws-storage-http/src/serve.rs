@@ -96,7 +96,9 @@ impl ConnectionAborted {
 ///
 /// - At most [`Limits::max_connections`] connections at once. One more
 ///   gets `503 unavailable` with `Retry-After` and is closed, without its
-///   request being read.
+///   request being read. At most 64 such refusals run at once, each for
+///   up to 5 seconds; while they all run, a further connection over the
+///   limit is closed without an answer.
 /// - Each connection gets [`Limits::header_read_timeout`] to send its
 ///   request headers (section 5.6 of the binding asks for at least 30
 ///   seconds), and a [`ConnectionAbort`], see [`serve_connection`].

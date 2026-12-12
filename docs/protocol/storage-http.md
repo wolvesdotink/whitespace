@@ -719,7 +719,7 @@ This section is informative. It says what the provider in this repository does t
 What the provider does that this binding relies on:
 
 1. It keeps the delist cursor and the time of the last fresh page durably (section 7.1), and reports when the alert of storage section 16.3 is due.
-2. It verifies each delist page by storage section 16.2 before it records a delisting. It records every entry of a page and stores next before it deletes any bytes, so a deletion that blocks or fails holds up no entry; the sweep retries a failed deletion.
+2. It verifies each delist page by storage section 16.2 before it records a delisting. The page's own deletion of bytes starts only after every entry of the page is recorded and next is stored, so a deletion of its own that blocks or fails holds up no entry; the sweep retries a failed deletion. A sweep that runs at the same time can already delete a generation the page listed while later entries are still being recorded. That is safe, because the object stopped being served before its generation was listed.
 3. It keeps a third cut-off per retired hub grant key for delist pages (storage section 12).
 4. It checks the grant's account before the reservation, so `account_not_served` costs no reservation (section 10).
 5. It counts stored and pending bytes and concurrent uploads per account, in the state store, so the limits hold across processes (section 10). Objects and records from before this accounting count for no account.

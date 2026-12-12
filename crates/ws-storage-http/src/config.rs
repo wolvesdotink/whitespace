@@ -87,6 +87,13 @@ pub struct Limits {
     /// The most connections [`serve`](crate::serve) keeps open at once,
     /// whatever they do. One more gets `503 unavailable` with
     /// `Retry-After` and is closed before its request is read.
+    ///
+    /// Those refusals are bounded too: at most 64 run at once, and each
+    /// waits up to 5 seconds after its answer for the client to close.
+    /// While 64 refusals wait, for example because 64 peers keep their
+    /// sending halves open, a further connection over the limit is
+    /// closed at once, without an answer. Its client sees a closed
+    /// connection, which it treats like `unavailable`.
     pub max_connections: usize,
     /// The most lease batches the adapter takes at once, from the first
     /// byte of the body until every lease of the batch was handled, also
