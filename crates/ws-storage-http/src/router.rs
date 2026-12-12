@@ -601,6 +601,7 @@ where
     };
     let stream = futures_util::stream::unfold(Some(state), move |state| {
         let note_reset = note_reset.clone();
+        let counters = Arc::clone(&counters);
         async move {
             let mut state = state?;
             let next = tokio::select! {
@@ -617,7 +618,12 @@ where
                 },
             };
             match next {
-                Ok(Some(bytes)) => Some((Ok(bytes), Some(state))),
+                Ok(Some(bytes)) => {
+                    counters
+                        .bytes_sent
+                        .fetch_add(bytes.len() as u64, Ordering::SeqCst);
+                    Some((Ok(bytes), Some(state)))
+                }
                 Ok(None) => None,
                 Err(()) => {
                     note_reset();

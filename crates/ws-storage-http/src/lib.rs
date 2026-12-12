@@ -76,10 +76,11 @@ pub(crate) struct Shared<B, S, K, C> {
     pub(crate) counters: Arc<Counters>,
 }
 
-/// Counts of what the adapter did, for an operator (section 11).
+/// Counts of what the adapter did, for an operator's metrics.
 #[derive(Debug, Default)]
 pub(crate) struct Counters {
     pub(crate) streams_reset: AtomicU64,
+    pub(crate) bytes_sent: AtomicU64,
 }
 
 /// A provider's HTTP API and its background tasks.
@@ -182,6 +183,11 @@ where
     /// How many downloads stopped because their object stopped being live.
     pub fn streams_reset(&self) -> u64 {
         self.shared.counters.streams_reset.load(Ordering::SeqCst)
+    }
+
+    /// How many object bytes downloads handed to the server so far.
+    pub fn bytes_sent(&self) -> u64 {
+        self.shared.counters.bytes_sent.load(Ordering::SeqCst)
     }
 
     /// A delist poller over the configured source, or `None` without one.

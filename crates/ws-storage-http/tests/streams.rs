@@ -22,6 +22,9 @@ use ws_storage::UploadPolicy;
 /// Large enough that a socket cannot buffer all of it.
 const LARGE: usize = 16 << 20;
 
+/// Large enough that the socket buffers fill long before its end.
+const HUGE: usize = 64 << 20;
+
 /// When the object `id` stops being live by time.
 async fn live_until(f: &Fixture, id: ContentId) -> ws_protocol::UnixTime {
     ws_storage::rules::live_until(t(f.retain_until(id).await.unwrap()))
@@ -412,14 +415,32 @@ mod socket_requests {
         .await;
     }
 
-    /// A client that reads the head and a little, then stops reading.
-    async fn stalled_download(server: &Server, id: ContentId) -> common::wire::Conn {
+    /// A client that reads the head and a little, then stops reading. It
+    /// returns once the server has stopped handing bytes to the socket,
+    /// whose buffers are full: from then on only the adapter's own watch
+    /// of the object can end the answer.
+    async fn stalled_download(server: &Server, http: &Api, id: ContentId) -> common::wire::Conn {
         let mut conn = server.connect_small().await;
         conn.send(&get_head(&object_path(id), "")).await;
         let head = conn.head().await;
         assert_eq!(head.status, 200);
-        assert_eq!(head.content_length(), LARGE);
+        assert_eq!(head.content_length(), HUGE);
         conn.read_up_to(1000).await;
+        let mut last = 0;
+        let mut same = 0;
+        wait_until("the server stops writing", || {
+            let sent = http.bytes_sent();
+            same = if sent == last && sent > 0 {
+                same + 1
+            } else {
+                0
+            };
+            last = sent;
+            let stalled = same >= 20;
+            async move { stalled }
+        })
+        .await;
+        assert!(http.bytes_sent() < HUGE as u64, "the whole object was sent");
         conn
     }
 
@@ -428,8 +449,8 @@ mod socket_requests {
         let f = fixture(pool).await;
         let http = api(&f, limits());
         let server = Server::start(http.router(), WAIT_LIMIT).await;
-        let id = put_large(&f, &object(6, LARGE)).await;
-        let mut conn = stalled_download(&server, id).await;
+        let id = put_large(&f, &object(6, HUGE)).await;
+        let mut conn = stalled_download(&server, &http, id).await;
         f.provider.delist(id).await.unwrap();
         // The connection closes while the client reads nothing.
         wait_until("the stream is reset", || async {
@@ -437,7 +458,7 @@ mod socket_requests {
         })
         .await;
         let received = 1000 + conn.read_to_close().await;
-        assert!(received < LARGE, "the whole object arrived");
+        assert!(received < HUGE, "the whole object arrived");
     }
 
     #[sqlx::test(migrations = false)]
@@ -445,15 +466,15 @@ mod socket_requests {
         let f = fixture(pool).await;
         let http = api(&f, limits());
         let server = Server::start(http.router(), WAIT_LIMIT).await;
-        let id = put_large(&f, &object(7, LARGE)).await;
-        let mut conn = stalled_download(&server, id).await;
+        let id = put_large(&f, &object(7, HUGE)).await;
+        let mut conn = stalled_download(&server, &http, id).await;
         f.clock.set(live_until(&f, id).await);
         wait_until("the stream is reset", || async {
             http.streams_reset() == 1
         })
         .await;
         let received = 1000 + conn.read_to_close().await;
-        assert!(received < LARGE, "the whole object arrived");
+        assert!(received < HUGE, "the whole object arrived");
         // And the object is not found any more.
         let mut conn = server.connect().await;
         conn.send(&get_head(&object_path(id), "")).await;
