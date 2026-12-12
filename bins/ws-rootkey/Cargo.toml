@@ -1,0 +1,17 @@
+[package]
+name = "ws-rootkey"
+description = "The tool for the offline hub root key of Whitespace: generates it and signs hub key certificates."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+ws-crypto.workspace = true
+ws-protocol.workspace = true
+zeroize.workspace = true
+
+[lints]
+workspace = true

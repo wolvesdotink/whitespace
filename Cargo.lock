@@ -3968,6 +3968,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ws-rootkey"
+version = "0.1.0"
+dependencies = [
+ "ws-crypto",
+ "ws-protocol",
+ "zeroize",
+]
+
+[[package]]
 name = "ws-social"
 version = "0.1.0"
 dependencies = [
