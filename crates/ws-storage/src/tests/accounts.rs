@@ -77,9 +77,12 @@ async fn an_upload_that_attaches_while_the_usage_is_counted_still_counts(pool: P
     let mut upload = f.provider.start_upload(&grant, Some(1000)).await.unwrap();
     upload.write(&bytes).await.unwrap();
     // The upload holds 1000 bytes as pending. A second reservation of
-    // 1000 bytes under a limit of 1500 counts the account's usage and
-    // stops after reading it.
-    let read = Pause::install(&f.hooks, HookPoint::UsageRead, 1);
+    // 1000 bytes under a limit of 1500 holds the account lock and stops
+    // before it reads the clock. It reads the clock and counts the usage
+    // in one locked step, so the upload cannot attach between two reads of
+    // that count; it can only attach before the count or after the
+    // reservation commits.
+    let read = Pause::install(&f.hooks, HookPoint::ReserveLocked, 1);
     let limits = AccountLimits {
         max_uploads: None,
         max_bytes: Some(1500),
@@ -90,10 +93,47 @@ async fn an_upload_that_attaches_while_the_usage_is_counted_still_counts(pool: P
     let second = tokio::spawn(async move { s.reserve(&second, &|_| true, &clock).await.unwrap() });
     read.reached(1).await;
     // The first upload attaches its object and clears its pending bytes
-    // meanwhile. Its 1000 bytes count either as pending or as stored,
-    // whatever moment the count saw.
+    // meanwhile. Its 1000 bytes count as stored when the count runs.
     upload.finish().await.unwrap();
     read.release(1);
+    assert_eq!(join(second).await, ReserveOutcome::Limited);
+    let usage = f
+        .provider
+        .account_usage(AccountId::from_bytes([1; 16]))
+        .await
+        .unwrap();
+    assert_eq!((usage.stored_bytes, usage.pending_bytes), (1000, 0));
+}
+
+/// One clock reading decides the reservation. The system time passes the
+/// end of the account's only hold while the reservation waits for its
+/// locks, and goes back before the reservation reads the clock. The
+/// reservation counts the hold at the reading it acts on, so it is
+/// refused; a count at the earlier, later sample would admit 1000 bytes
+/// over a limit of 1500 next to a hold of 1000 that is live at the stored
+/// reading.
+#[sqlx::test(migrations = false)]
+async fn a_clock_that_goes_back_before_the_reading_cannot_split_the_reservation(pool: PgPool) {
+    let f = Hooked::new(pool).await;
+    let bytes = object(1, 1000);
+    let grant = f.grant_with(GrantSpec::new(&f, &bytes).account([1; 16]));
+    f.upload(&grant, &bytes).await.unwrap();
+    // The upload hold of the account ends 6 hours after T0.
+    let end = T0 + 21_600;
+    f.clock.set(t(end + 301));
+    let locked = Pause::install(&f.hooks, HookPoint::ReserveLocked, 1);
+    let limits = AccountLimits {
+        max_uploads: None,
+        max_bytes: Some(1500),
+    };
+    let mut second = reservation(2, limits);
+    second.size = 1000;
+    second.grant_expires_at = t(end + GRANT_LIFETIME);
+    let (s, clock) = (f.provider.state().clone(), f.clock.clone());
+    let second = tokio::spawn(async move { s.reserve(&second, &|_| true, &clock).await.unwrap() });
+    locked.reached(1).await;
+    f.clock.set(t(end));
+    locked.release(1);
     assert_eq!(join(second).await, ReserveOutcome::Limited);
     let usage = f
         .provider

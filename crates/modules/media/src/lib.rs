@@ -5,11 +5,12 @@
 //! `docs/protocol/storage.md`), uploads the bytes to the hosted provider
 //! with it, signs a media manifest (section 8) that lists the objects, and
 //! registers the manifest with the hub. The hub runs the publish gate of
-//! section 8: it fetches and verifies every object, sends the provider the
-//! lease that keeps them on the condition that every object is present,
-//! and accepts the manifest only once the provider's acknowledgement
-//! reports every object present. It records the receipt time from the hub
-//! clock and keeps the exact envelope.
+//! section 8. For a new registration, the hub fetches and verifies objects
+//! that lack a recorded verification for their content ID and size. It
+//! then sends the provider the lease that keeps them on the condition that
+//! every object is present, and accepts the manifest only once the
+//! provider's acknowledgement reports every object present. It records the
+//! receipt time from the hub clock and keeps the exact envelope.
 //!
 //! The module reads key standings and the hub clock through
 //! [`ws_core::KeyDirectory`], which the identity module implements, and

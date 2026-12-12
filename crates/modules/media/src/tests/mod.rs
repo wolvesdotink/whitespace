@@ -6,6 +6,7 @@
 mod common;
 
 mod concurrency;
+mod durability;
 mod renewal;
 
 use std::collections::HashMap;

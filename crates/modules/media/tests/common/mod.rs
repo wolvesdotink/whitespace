@@ -359,6 +359,9 @@ pub struct FakeState {
     pub refusing: Option<&'static str>,
     /// The size each account's live hold charges, by account and object.
     pub charged: HashMap<(AccountId, ContentId), u64>,
+    /// Objects it reports absent in the acknowledgement of a lease it
+    /// applied, as a provider that checked again after its decision would.
+    pub absent_after_decision: Vec<ContentId>,
 }
 
 /// The stand-in hosted provider. It verifies each lease with the hub grant
@@ -438,13 +441,22 @@ impl HostedStorage for FakeStorage {
         })
     }
 
-    fn charged_size(&self, account: AccountId, id: ContentId) -> StorageFuture<'_, Option<u64>> {
+    fn upload_usage(
+        &self,
+        account: AccountId,
+        id: ContentId,
+        size: u64,
+    ) -> StorageFuture<'_, AccountUsage> {
         Box::pin(async move {
             let state = self.state();
             if state.unavailable {
                 return Err(StorageFailure::Unavailable);
             }
-            Ok(state.charged.get(&(account, id)).copied())
+            let mut usage = state.usage;
+            if state.charged.get(&(account, id)) != Some(&size) {
+                usage.pending_bytes = usage.pending_bytes.saturating_add(size);
+            }
+            Ok(usage)
         })
     }
 
@@ -500,11 +512,13 @@ impl HostedStorage for FakeStorage {
             for id in lease.objects() {
                 let retain = state.retain.entry(*id).or_insert(0);
                 *retain = (*retain).max(until);
-                states.push(if state.objects.contains_key(id) {
-                    ObjectState::Present
-                } else {
-                    ObjectState::Absent
-                });
+                states.push(
+                    if state.objects.contains_key(id) && !state.absent_after_decision.contains(id) {
+                        ObjectState::Present
+                    } else {
+                        ObjectState::Absent
+                    },
+                );
             }
             state
                 .leases

@@ -410,6 +410,23 @@ async fn a_registration_refused_for_a_missing_object_applies_no_lease(pool: PgPo
     assert_eq!(site.rows().await, 1);
 }
 
+/// A provider that applied a conditional lease and reports an object
+/// absent has created holds, so the hub must not answer `objects_missing`,
+/// which promises that no hold was created. It fails the registration as
+/// a storage failure and records nothing.
+#[sqlx::test(migrations = false)]
+async fn an_applied_conditional_lease_that_reports_an_object_absent_is_a_failure(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let quill = site.creator(account(1), 1).await;
+    let bytes = object(1, 10);
+    let id = site.storage.put(&bytes);
+    site.storage.state().absent_after_decision.push(id);
+    site.register(&quill, &quill.manifest(&[&bytes]))
+        .await
+        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(site.rows().await, 0);
+}
+
 /// The operator lowers the lease term and restarts the hub. A renewal at
 /// the new term would not extend the stored lease, so the hub delivers
 /// nothing and schedules the next attempt from the stored retain until.

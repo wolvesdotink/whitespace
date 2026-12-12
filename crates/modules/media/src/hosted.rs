@@ -2,7 +2,7 @@
 //! settings of hosted storage.
 //!
 //! The module talks to the provider only through [`HostedStorage`]: it
-//! reads an account's usage and the size an account's hold charges,
+//! reads an account's usage as it would be with a proposed upload,
 //! fetches and verifies an object (steps 1 and 2 of the publish gate of
 //! section 8 of `docs/protocol/storage.md`), and delivers a lease and gets
 //! its acknowledgement back as bytes (step 4 and section 10.5). A
@@ -89,9 +89,17 @@ pub trait HostedStorage: Send + Sync + 'static {
     /// How much `account` uses at the provider.
     fn account_usage(&self, account: AccountId) -> StorageFuture<'_, AccountUsage>;
 
-    /// The size the live hold of `account` on `id` charges, if it has one
-    /// with a size. A grant for that object adds no bytes to the account.
-    fn charged_size(&self, account: AccountId, id: ContentId) -> StorageFuture<'_, Option<u64>>;
+    /// How much `account` would use at the provider with a new upload of
+    /// the object `id` of `size` bytes, from one snapshot at one provider
+    /// clock reading. An object that a live hold of the account with that
+    /// size already charges adds no bytes. `uploads` does not count the
+    /// new upload.
+    fn upload_usage(
+        &self,
+        account: AccountId,
+        id: ContentId,
+        size: u64,
+    ) -> StorageFuture<'_, AccountUsage>;
 
     /// Fetches the object `id` and verifies it against `id` and `size`.
     fn check_object(&self, id: ContentId, size: u64) -> StorageFuture<'_, ObjectCheck>;
@@ -134,10 +142,15 @@ where
         Box::pin(async move { self.provider.account_usage(account).await.map_err(failure) })
     }
 
-    fn charged_size(&self, account: AccountId, id: ContentId) -> StorageFuture<'_, Option<u64>> {
+    fn upload_usage(
+        &self,
+        account: AccountId,
+        id: ContentId,
+        size: u64,
+    ) -> StorageFuture<'_, AccountUsage> {
         Box::pin(async move {
             self.provider
-                .charged_size(account, id)
+                .upload_usage(account, id, size)
                 .await
                 .map_err(failure)
         })
@@ -378,7 +391,12 @@ mod tests {
         fn account_usage(&self, _: AccountId) -> StorageFuture<'_, AccountUsage> {
             Box::pin(async { Err(StorageFailure::Unavailable) })
         }
-        fn charged_size(&self, _: AccountId, _: ContentId) -> StorageFuture<'_, Option<u64>> {
+        fn upload_usage(
+            &self,
+            _: AccountId,
+            _: ContentId,
+            _: u64,
+        ) -> StorageFuture<'_, AccountUsage> {
             Box::pin(async { Err(StorageFailure::Unavailable) })
         }
         fn check_object(&self, _: ContentId, _: u64) -> StorageFuture<'_, ObjectCheck> {

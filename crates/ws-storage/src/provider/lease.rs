@@ -30,9 +30,10 @@ where
     ///    the new holds of the lease's account against its byte limit,
     ///    raises each retain until to the lease's, and decides each state.
     ///    The step is durable when it returns.
-    /// 3. For each object decided present, checks that the backend has the
-    ///    bytes of its generation. One whose bytes are gone is detached
-    ///    under its fence and reported absent.
+    /// 3. For each object decided present, checks that the backend has a
+    ///    file of the recorded length for its generation. One whose file is
+    ///    missing or has another length is detached under its fence and
+    ///    reported absent.
     /// 4. Returns the acknowledgement of section 10.5 with those states.
     ///    Encode it with [`LeaseAcknowledgement::to_bytes`].
     ///
@@ -76,16 +77,20 @@ where
     /// It runs the steps of [`accept_lease`](Self::accept_lease), with one
     /// more check in the atomic step, before anything changes: each object
     /// must be attached, live and not delisted, and the backend must have
-    /// its bytes. If one is not, the step changes nothing but the stored
-    /// clock reading, detaches any generation whose bytes are missing, and
-    /// returns [`Conditional::NotApplied`] with the absent content ids.
-    /// Otherwise the lease is applied as `accept_lease` applies it and its
-    /// acknowledgement reports every object present.
+    /// a file of its recorded length. If one is not, the step changes
+    /// nothing but the stored clock reading, detaches any generation whose
+    /// file is missing or has another length, and returns
+    /// [`Conditional::NotApplied`] with the absent content ids. Otherwise
+    /// the lease is applied as `accept_lease` applies it and its
+    /// acknowledgement reports every object present: the decision the
+    /// atomic step committed. Step 3 of `accept_lease` does not run, so an
+    /// applied lease is never reported with an absent object.
     ///
     /// No provider step can detach an object while the atomic step holds
     /// its lock, so the decision holds against every other step of the
-    /// provider. A file that disappears outside the provider after the
-    /// check is found missing by the next lease or download.
+    /// provider at that moment. A delisting, an expiry or a file loss
+    /// after the decision can make an object unavailable later; the next
+    /// lease or download finds it.
     ///
     /// # Errors
     ///
@@ -145,22 +150,25 @@ where
                 for generation in ended {
                     self.objects_ended(generation);
                 }
-                // Present was decided from the attached generation. A
-                // generation whose bytes are gone is detached here, under
-                // its fence, and its object reported absent, so that the
-                // hub asks for it again and a new upload replaces it.
-                for (i, generation) in attached.iter().enumerate() {
-                    let Some(generation) = *generation else {
-                        continue;
-                    };
-                    match self.inner.backend.size(generation).await {
-                        Ok(_) => {}
-                        Err(StorageError::MissingGeneration(_)) => {
+                hook!(self.inner.hooks, LeaseApplied);
+                // A conditional lease reports the decision its atomic step
+                // committed: every object was present at that decision. A
+                // loss after it is found by the next lease or download.
+                if !require_present {
+                    // Present was decided from the attached generation. A
+                    // generation whose file is missing or has another
+                    // length is detached here, under its fence, and its
+                    // object reported absent, so that the hub asks for it
+                    // again and a new upload replaces it.
+                    for (i, generation) in attached.iter().enumerate() {
+                        let Some((generation, size)) = *generation else {
+                            continue;
+                        };
+                        if self.bytes_missing(generation, size).await? {
                             self.reconcile_missing(contents.objects()[i], generation)
                                 .await?;
                             states[i] = ObjectState::Absent;
                         }
-                        Err(error) => return Err(error.into()),
                     }
                 }
                 Ok(Conditional::Applied(LeaseAcknowledgement::new(

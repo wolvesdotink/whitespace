@@ -136,9 +136,10 @@ where
     ///
     /// The provider serves only the generation attached to the content id,
     /// never a staged one, and only while the object is live by the
-    /// provider clock and not delisted. It checks that the backend has the
-    /// generation's file before it returns: one without it is detached and
-    /// not served. A client verifies the bytes it gets by section 5.3; the
+    /// provider clock and not delisted. It checks that the backend has a
+    /// file of the recorded length for the generation before it returns:
+    /// one whose file is missing or has another length is detached and not
+    /// served. A client verifies the bytes it gets by section 5.3; the
     /// provider does not vouch for them.
     ///
     /// # Errors
@@ -227,13 +228,14 @@ where
     }
 
     /// The serving step, and then a check that the backend has a regular
-    /// file for the generation it selected, before anything is sent: a
-    /// transport answers `HEAD`, a conditional request and the start of a
-    /// `GET` from what this returns. A generation without its bytes is
-    /// detached under its fence, as a lease does, and the serving step
-    /// runs once more, since a replacement upload may have attached new
-    /// bytes in between. If the generation it selects then has no bytes
-    /// either, the object is not served.
+    /// file of the recorded length for the generation it selected, before
+    /// anything is sent: a transport answers `HEAD`, a conditional request
+    /// and the start of a `GET` from what this returns. A generation whose
+    /// file is missing or has another length is detached under its fence,
+    /// as a lease does, and the serving step runs once more, since a
+    /// replacement upload may have attached new bytes in between. If the
+    /// generation it selects then fails the check too, the object is not
+    /// served.
     async fn serving_with_bytes(
         &self,
         content_id: ContentId,
@@ -242,10 +244,8 @@ where
             let Some(served) = self.serving(content_id).await? else {
                 return Ok(None);
             };
-            match self.inner.backend.size(served.generation).await {
-                Ok(_) => return Ok(Some(served)),
-                Err(StorageError::MissingGeneration(_)) => {}
-                Err(error) => return Err(error.into()),
+            if !self.bytes_missing(served.generation, served.size).await? {
+                return Ok(Some(served));
             }
             hook!(self.inner.hooks, DownloadMissing);
             let generation = served.generation;

@@ -257,12 +257,11 @@ export interface paths {
          *     standing.
          *
          *     `lost` means the latest recorded acknowledgement reported the object
-         *     absent. `unconfirmed` means the latest recorded acknowledgement
-         *     reported it present and its acknowledged retention has since passed. A
-         *     newer acknowledgement can restore the location if it reports the
-         *     object present and its retention is still current. Either way the
-         *     object has no location. An object reported absent has `lost` set, even
-         *     after its acknowledged retention passes.
+         *     absent. When the latest acknowledgement reports it present, the hub
+         *     uses the greatest acknowledged retention deadline recorded for the
+         *     manifest. The object is `unconfirmed` and has no location once the hub
+         *     clock reaches that deadline. A lost object has no location either, and
+         *     keeps `lost` set after that deadline passes.
          */
         get: operations["get_manifest"];
         /**
@@ -286,9 +285,11 @@ export interface paths {
          *     7. The publish gate. For a new registration, the hub verifies objects
          *        it has no recorded verification for (`objects_missing`,
          *        `size_mismatch`, `hash_mismatch`). It then sends one lease for the
-         *        intended retention, which the in-process provider applies only if
-         *        every listed object is present; if one is absent, the provider
-         *        changes no hold (`objects_missing`). `storage_full` means the
+         *        intended retention. The in-process provider applies the lease only
+         *        when every listed object is present at the atomic lease decision.
+         *        An `objects_missing` refusal from this decision leaves existing
+         *        holds unchanged and creates no holds. A subsequent loss can make an
+         *        object unavailable after that decision. `storage_full` means the
          *        provider refused the lease for the account's byte limit and changed
          *        nothing. If the provider applies a lease and the hub later refuses
          *        or fails to record the registration, the resulting holds can remain
@@ -1051,9 +1052,7 @@ export interface components {
             locations: components["schemas"]["LocationView"][];
             /**
              * @description `lost` means the latest recorded acknowledgement reported the
-             *     object absent. A lost object has no location. A newer
-             *     acknowledgement can restore the location if it reports the object
-             *     present and its retention is still current.
+             *     object absent. A lost object has no location.
              */
             lost: boolean;
             /**
@@ -1072,11 +1071,10 @@ export interface components {
              */
             size: number;
             /**
-             * @description `unconfirmed` means the latest recorded acknowledgement reported
-             *     the object present and its acknowledged retention has since passed.
-             *     An unconfirmed object has no location. A newer acknowledgement can
-             *     restore the location if it reports the object present and its
-             *     retention is still current.
+             * @description When the latest acknowledgement reports the object present, the hub
+             *     uses the greatest acknowledged retention deadline recorded for the
+             *     manifest. The object is `unconfirmed` and has no location once the
+             *     hub clock reaches that deadline.
              */
             unconfirmed: boolean;
         };

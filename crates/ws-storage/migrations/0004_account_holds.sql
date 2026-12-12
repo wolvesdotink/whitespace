@@ -15,10 +15,13 @@ CREATE TABLE account_holds (
     retain_until bigint NOT NULL,
     -- The bytes the hold charges, or NULL for a lease hold on an object
     -- whose size the provider did not know when it admitted the hold. A
-    -- NULL size charges nothing until an upload attaches the object. Then
-    -- the hold gets the size if the account's byte limit admits it, and is
-    -- removed if not; the account's next lease that names the object is
-    -- then admitted as a new hold.
+    -- lease on an absent object can record retention before the provider
+    -- knows the object's size. When an upload would attach those bytes,
+    -- the provider admits the resulting live charges together with the
+    -- attachment. If a resulting charge exceeds an account's limit, the
+    -- upload is refused and the object remains absent. A hold whose
+    -- retain until has passed counts as no hold, and a raise overwrites
+    -- its size and retain until.
     size bigint CHECK (size > 0),
     PRIMARY KEY (content_id, account)
 );

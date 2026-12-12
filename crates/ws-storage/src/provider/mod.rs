@@ -428,23 +428,26 @@ where
             .await?)
     }
 
-    /// The size that a live hold of `account` on `content_id` charges, or
-    /// `None`. An upload of an object the account's hold charges already
-    /// adds no bytes, so a check before a grant can leave it out, as the
-    /// reservation does. A hint: the reservation decides.
+    /// How much `account` would use with a new upload of `content_id` of
+    /// `size` bytes, counted from one snapshot at one provider clock
+    /// reading, as the reservation counts it. An upload of an object that
+    /// a live hold of the account with that size already charges adds no
+    /// bytes. `uploads` does not count the new upload. A check before a
+    /// grant uses it; the reservation decides.
     ///
     /// # Errors
     ///
     /// [`ProviderError::Storage`] if storage fails.
-    pub async fn charged_size(
+    pub async fn upload_usage(
         &self,
         account: ws_protocol::AccountId,
         content_id: ContentId,
-    ) -> Result<Option<u64>, ProviderError> {
+        size: u64,
+    ) -> Result<crate::AccountUsage, ProviderError> {
         Ok(self
             .inner
             .state
-            .charged_size(account, content_id, &self.inner.clock)
+            .upload_usage(account, content_id, size, &self.inner.clock)
             .await?)
     }
 
@@ -563,27 +566,37 @@ where
         })
     }
 
-    /// Detaches `generation` from `content_id` if the backend does not have
-    /// its bytes, with [`StateStore::detach_missing`], which checks again
-    /// under the content id lock and the generation's fence. Returns
-    /// whether it detached. The open downloads of the generation hear of
-    /// the end at once.
     /// Asks the backend whether the published bytes of a generation are
-    /// missing: no regular file under its final name.
+    /// missing: no regular file under its final name, or one whose length
+    /// is not the recorded size.
     pub(crate) fn missing_check(&self) -> Box<MissingCheck> {
         let provider = self.clone();
-        Box::new(move |generation| {
+        Box::new(move |generation, size| {
             let provider = provider.clone();
-            Box::pin(async move {
-                match provider.inner.backend.size(generation).await {
-                    Ok(_) => Ok(false),
-                    Err(StorageError::MissingGeneration(_)) => Ok(true),
-                    Err(error) => Err(error),
-                }
-            })
+            Box::pin(async move { provider.bytes_missing(generation, size).await })
         })
     }
 
+    /// Whether the backend lacks a regular file of `size` bytes for
+    /// `generation` under its final name. A file of another length, such
+    /// as one truncated outside the provider, counts as missing.
+    pub(crate) async fn bytes_missing(
+        &self,
+        generation: GenerationId,
+        size: u64,
+    ) -> Result<bool, StorageError> {
+        match self.inner.backend.size(generation).await {
+            Ok(len) => Ok(len != size),
+            Err(StorageError::MissingGeneration(_)) => Ok(true),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Detaches `generation` from `content_id` if the backend does not have
+    /// a file of its recorded length, with [`StateStore::detach_missing`],
+    /// which checks again under the content id lock and the generation's
+    /// fence. Returns whether it detached. The open downloads of the
+    /// generation hear of the end at once.
     pub(crate) async fn reconcile_missing(
         &self,
         content_id: ContentId,
@@ -604,28 +617,25 @@ where
     }
 
     /// Before an upload attaches `ours` to `content_id`: if another
-    /// generation is attached and the backend does not have its bytes, it
-    /// is detached first, so that the verified upload replaces it instead
-    /// of being discarded as a copy of bytes the provider holds.
+    /// generation is attached and the backend does not have a file of its
+    /// recorded length, it is detached first, so that the verified upload
+    /// replaces it instead of being discarded as a copy of bytes the
+    /// provider holds.
     pub(crate) async fn reconcile_attached(
         &self,
         content_id: ContentId,
         ours: GenerationId,
     ) -> Result<(), StorageError> {
-        let Some(attached) = self.inner.state.attached_generation(content_id).await? else {
+        let Some((attached, size)) = self.inner.state.attached_generation(content_id).await? else {
             return Ok(());
         };
         if attached == ours {
             return Ok(());
         }
-        match self.inner.backend.size(attached).await {
-            Ok(_) => Ok(()),
-            Err(StorageError::MissingGeneration(_)) => {
-                self.reconcile_missing(content_id, attached).await?;
-                Ok(())
-            }
-            Err(error) => Err(error),
+        if self.bytes_missing(attached, size).await? {
+            self.reconcile_missing(content_id, attached).await?;
         }
+        Ok(())
     }
 
     /// Deletes the bytes of a generation on the list of generations to

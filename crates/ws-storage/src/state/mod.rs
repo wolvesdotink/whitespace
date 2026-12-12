@@ -166,6 +166,13 @@ pub enum ServableOutcome {
     /// changed, and the staged generation is on the list of generations to
     /// delete.
     Delisted,
+    /// Attaching the bytes would make a charge that exceeds an account's
+    /// byte limit: the uploader's, or that of a live hold without a size
+    /// that a lease recorded while the object was absent. Nothing is
+    /// attached, no hold and no retain until changed, the object stays
+    /// absent, and the staged generation is on the list of generations to
+    /// delete.
+    Limited,
     /// Another step decided the staged generation before, and it is not
     /// attached, or the record is gone. Nothing changed. Its bytes may be
     /// deleted already.
@@ -199,9 +206,10 @@ pub enum LeaseOutcome {
         /// The states, in the order of the content ids passed in.
         states: Vec<ObjectState>,
         /// For each content id, in the same order, the generation that
-        /// was attached when the state was decided present, so that the
-        /// provider can check that its bytes exist.
-        attached: Vec<Option<GenerationId>>,
+        /// was attached when the state was decided present and its
+        /// recorded size, so that the provider can check that a file of
+        /// that length exists.
+        attached: Vec<Option<(GenerationId, u64)>>,
         /// The generations of objects that were no longer live and that
         /// this step deleted first, as the deletion decision does. They
         /// are on the list of generations to delete.
@@ -247,8 +255,12 @@ pub enum MissingOutcome {
 }
 
 /// Checks, while the caller holds the backend fence of a generation,
-/// whether its published bytes are missing.
-pub type MissingCheck = dyn Fn(GenerationId) -> std::pin::Pin<Box<dyn Future<Output = Result<bool, StorageError>> + Send>>
+/// whether its published bytes are missing: no regular file under its
+/// final name, or one whose length is not the recorded size passed in.
+pub type MissingCheck = dyn Fn(
+        GenerationId,
+        u64,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<bool, StorageError>> + Send>>
     + Send
     + Sync;
 
@@ -333,13 +345,12 @@ pub trait StateStore: Send + Sync + 'static {
 
     /// Section 10.3 step 4. Takes the grant id lock. If a record exists,
     /// refuses without reading the clock. If the reservation's account has
-    /// limits, takes a lock of the account and refuses without storing a
-    /// clock reading if the new upload would pass one of them, counted as
-    /// [`account_usage`](Self::account_usage) counts. An upload of an
-    /// object that a live hold of the account charges adds no bytes.
-    /// Otherwise reads the provider clock, asks `signer_eligible` whether
-    /// the key that signed the grant may still sign grants at that reading
-    /// (section 12), then checks the completion deadline, and creates a
+    /// limits, takes a lock of the account. Then reads the provider clock
+    /// once, and at that one reading refuses without storing it if the new
+    /// upload would pass a limit, counted as
+    /// [`upload_usage`](Self::upload_usage) counts, asks `signer_eligible`
+    /// whether the key that signed the grant may still sign grants
+    /// (section 12), checks the completion deadline, and creates a
     /// reserved record that notes the account, the content id and the size.
     ///
     /// The account lock orders the steps that admit bytes for one account,
@@ -437,12 +448,17 @@ pub trait StateStore: Send + Sync + 'static {
     /// cases it notes in the record, in the same step, that the generation
     /// is no longer pending.
     ///
-    /// When it attaches the bytes, it also activates the holds without a
-    /// size that leases recorded while the object was absent. Without a
-    /// byte limit in `limits`, each now charges the object's size. With
-    /// one, it takes the lock of each such account, after the content id
-    /// lock, and admits each hold as a lease would: a hold that fits
-    /// charges the size, and one that does not fit is removed.
+    /// When it would attach the bytes, it admits in the same step every
+    /// charge the attachment makes, at the same clock reading: the
+    /// uploader's upload hold, which replaces its pending upload, and the
+    /// size of every live hold without a size that a lease recorded while
+    /// the object was absent. With a byte limit in `limits`, it takes the
+    /// locks of the uploader and of each account with a hold without a
+    /// size, after the content id lock and in ascending order. If any
+    /// charge exceeds its account's limit, it attaches nothing, changes no
+    /// hold, lists the staged generation for deletion, notes the record
+    /// settled and returns [`ServableOutcome::Limited`]. Otherwise each
+    /// live hold without a size now charges the object's size.
     fn make_servable(
         &self,
         staged: &StagedObject,
@@ -500,10 +516,12 @@ pub trait StateStore: Send + Sync + 'static {
     /// bytes, which it asks `missing` about. If any is not, it changes
     /// nothing and returns [`LeaseOutcome::NotAllPresent`].
     ///
-    /// Then it admits the lease's new holds: a hold is new where the
-    /// account has no live hold on the object that charges a size, and it
-    /// charges the object's size if the provider holds the object. If the
-    /// new holds would take the account above its byte limit, counting its
+    /// Then it admits the lease's new holds at the same reading: a hold is
+    /// new where the account has no live hold on the object that charges a
+    /// size, and it charges the object's size if the object is attached
+    /// and live at the reading. A hold of the account that has passed at
+    /// the reading is no hold, and the raise overwrites it. If the new
+    /// holds would take the account above its byte limit, counting its
     /// pending uploads and the capacity its holds reserve for absent
     /// objects, it changes nothing and returns [`LeaseOutcome::Limited`].
     /// The new holds are counted in the same snapshot as the rest, and a
@@ -525,19 +543,21 @@ pub trait StateStore: Send + Sync + 'static {
         system: &dyn SystemClock,
     ) -> impl Future<Output = Result<LeaseOutcome, StorageError>> + Send;
 
-    /// The generation attached to `content_id`, if any, without a lock. A
-    /// hint for [`detach_missing`](Self::detach_missing), which checks
-    /// again under the lock.
+    /// The generation attached to `content_id` and its recorded size, if
+    /// any, without a lock. A hint for
+    /// [`detach_missing`](Self::detach_missing), which checks again under
+    /// the lock.
     fn attached_generation(
         &self,
         content_id: ContentId,
-    ) -> impl Future<Output = Result<Option<GenerationId>, StorageError>> + Send;
+    ) -> impl Future<Output = Result<Option<(GenerationId, u64)>, StorageError>> + Send;
 
     /// Reconciles an attached generation whose bytes the backend does not
     /// have. Takes the content id lock, and if `generation` is still
     /// attached to `content_id`, waits for the backend fence of the
     /// generation with `fence` and asks `missing` under the fence whether
-    /// its bytes are missing. Only then it detaches the generation and
+    /// its bytes are missing or of another length than the recorded size.
+    /// Only then it detaches the generation and
     /// lists it for deletion. The retain until and the holds stay, so the
     /// capacity of the holds stays reserved and a verified upload of the
     /// same bytes attaches again (section 10.3 step 2).
@@ -692,7 +712,9 @@ pub trait StateStore: Send + Sync + 'static {
     /// the provider clock, the bytes and number of its uploads that hold a
     /// reservation, and the bytes of those that completed step 1 and wait
     /// for step 2. An upload of an object that a live hold of the account
-    /// charges counts as an upload and adds no bytes.
+    /// with the same size charges, or that another pending upload of the
+    /// account with the same content id and size counts, counts as an
+    /// upload and adds no bytes.
     ///
     /// An account holds an object through the upload hold of an upload
     /// under its grant and through a lease that names it. A hold charges
@@ -707,17 +729,20 @@ pub trait StateStore: Send + Sync + 'static {
         system: &dyn SystemClock,
     ) -> impl Future<Output = Result<AccountUsage, StorageError>> + Send;
 
-    /// The size that a live hold of `account` on `content_id` charges, or
-    /// `None` if none charges a size: an upload of that object would add
-    /// no bytes to the account's usage. Read at the provider clock without
-    /// storing it, as [`account_usage`](Self::account_usage) reads. A
-    /// hint, which a reservation checks again under its locks.
-    fn charged_size(
+    /// The usage of `account` as it would be with a new upload of
+    /// `content_id` of `size` bytes reserved, counted as the reservation
+    /// counts it: from one snapshot and one provider clock reading, which
+    /// is not stored. The upload adds no bytes if a live hold of the
+    /// account with that size, or another of its pending uploads of the
+    /// same content id and size, covers it. `uploads` does not count the
+    /// new upload. A check before a grant uses it; the reservation decides.
+    fn upload_usage(
         &self,
         account: AccountId,
         content_id: ContentId,
+        size: u64,
         system: &dyn SystemClock,
-    ) -> impl Future<Output = Result<Option<u64>, StorageError>> + Send;
+    ) -> impl Future<Output = Result<AccountUsage, StorageError>> + Send;
 
     /// Whether the content id is on the delist list, section 10.3 step 3.
     fn is_delisted(

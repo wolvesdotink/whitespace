@@ -41,13 +41,16 @@
 //!   decide its generation once.
 //!
 //! - The account lock is a transaction-scoped advisory lock keyed by the
-//!   account, see [`lock_account`]. The two steps that admit bytes for an
-//!   account take it when the account has a byte or upload limit: the
-//!   reservation step, after the grant id lock, and lease acceptance,
-//!   after its content id locks. Both take it before the provider clock
-//!   row. While it holds it, a step runs only plain reads and statements
-//!   on rows it locked already, so no holder of an account lock waits for
-//!   another lock but the clock row.
+//!   account, see [`lock_account`]. The three steps that admit bytes for
+//!   an account take it when the provider has a limit that the step
+//!   checks: the reservation step, after the grant id lock; lease
+//!   acceptance, after its content id locks; and step 2
+//!   ([`StateStore::make_servable`]), after its content id lock, for the
+//!   uploader and every account with a hold without a size on the object,
+//!   in ascending order of their keys. Each takes it before the grant
+//!   record row and the provider clock row. While it holds it, a step
+//!   waits for no other lock but the grant record row it names and the
+//!   clock row.
 //!
 //! - The owner row and the shared-mode lock. A store that holds a claim
 //!   (see [`PgStateStore::claim`]) locks the row of `provider_owner` in
@@ -60,19 +63,72 @@
 //!
 //! The order is: the owner row of a claimed store or the shared-mode lock
 //! of a shared one, then the grant id lock, then content id locks in
-//! ascending order, then the account lock, then the grant record row, then
-//! the provider clock row. No step holds a grant id lock and a content id
-//! lock together, and a grant id lock is always the first lock of its
-//! transaction after the owner row or the shared-mode lock, which only a
-//! claim waits for, so two grant ids whose advisory keys collide only wait
-//! for each other. No step that holds an account lock waits for a content
-//! id lock: the reservation takes none, and lease acceptance takes all of
-//! its content id locks first. No step that holds a grant record row waits
-//! for a content id lock: the steps that hold the grant id lock take no
-//! content id lock at all. And no step waits for a grant record row while
+//! ascending order, then account locks in ascending order of their keys,
+//! then the grant record row, then the provider clock row. No step holds a
+//! grant id lock and a content id lock together, and a grant id lock is
+//! always the first lock of its transaction after the owner row or the
+//! shared-mode lock, which only a claim waits for, so two grant ids whose
+//! advisory keys collide only wait for each other. No step that holds an
+//! account lock waits for a content id lock: the reservation takes none,
+//! and lease acceptance and step 2 take all of their content id locks
+//! first. A step that takes several account locks takes them in ascending
+//! order of their keys, and two accounts whose keys collide share one
+//! lock. No step that holds a grant record row waits for a content id lock
+//! or an account lock: the steps that hold the grant id lock take no
+//! content id lock at all, and step 2 and the discard take the record row
+//! after their other locks. And no step waits for a grant record row while
 //! it holds the clock row: each step that locks a record row locks it
 //! before the clock row, and after the clock read it changes only that
 //! row.
+//!
+//! The paths, checked against that order:
+//!
+//! - reservation: grant id, account (with a limit), clock;
+//! - release, staging, step 1, record removal: grant id, record row, and
+//!   for step 1 and record removal the clock;
+//! - step 2: content id, accounts (with a byte limit), record row, clock;
+//! - discard of a staged generation: content id, record row;
+//! - lease acceptance: content ids ascending, account (with a byte
+//!   limit), clock;
+//! - removal of passed holds, deletion decision: content id, clock;
+//! - reconciliation of missing bytes, delisting: content id;
+//! - serving: content id row in share mode, then the clock row only for a
+//!   refusal;
+//! - restart recovery: grant record rows, no advisory lock;
+//! - usage reads: no lock.
+//!
+//! # Accounting
+//!
+//! An account's usage at a provider clock reading is the sum of the sizes
+//! of its live holds that have a size, plus the size of each of its
+//! pending uploads (reserved, or completed and waiting for step 2) whose
+//! content id and size no such hold covers, each content id and size
+//! counted once. [`usage_in`] computes it in one statement. The rules:
+//!
+//! 1. An expired hold is no hold. A hold whose retain until has passed at
+//!    a step's reading counts for nothing, and a step that raises it
+//!    overwrites its size and retain until as for a new hold
+//!    ([`raise_hold`]). The sweep deletes such rows under the content id
+//!    lock ([`StateStore::reclaim_holds`]).
+//! 2. One clock reading per decision. Every admission (reservation, lease,
+//!    step 2) reads the provider clock once, under the clock row lock, and
+//!    uses that reading for the quota and for every other check of the
+//!    step. The check before a grant reads it once without the lock,
+//!    since it writes nothing, and counts in the same snapshot.
+//! 3. A hold has a size once the provider knows the object's size: a
+//!    lease on an attached live object records it, and a lease on an
+//!    absent object records a hold without a size.
+//! 4. Step 2 admits everything it attaches: under the locks of the
+//!    uploader and of every account with a hold without a size on the
+//!    object, it admits the uploader's charge and the charge of every
+//!    live hold without a size together. If one does not fit, it attaches
+//!    nothing and changes no hold.
+//! 5. So every attached generation of a live object has a live hold with
+//!    a size: each raise of a retain until raises a hold of an account to
+//!    the same value, a hold is removed only once it passed or its object
+//!    ended, and a live hold on an attached object has a size. Objects
+//!    from before the accounting are the exception: they have no holds,
+//!    see [`AccountUsage`](crate::AccountUsage).
 //!
 //! The provider clock row is the last lock. Every step that acts on a
 //! clock reading locks it after its other locks, with `SELECT ... FOR
@@ -275,15 +331,29 @@ impl PgStateStore {
     }
 
     async fn begin(&self) -> Result<Transaction<'static, Postgres>, StorageError> {
+        self.begin_with(
+            "SET TRANSACTION ISOLATION LEVEL READ COMMITTED; SET LOCAL synchronous_commit TO on",
+        )
+        .await
+    }
+
+    /// Begins a reading transaction whose statements all see one snapshot,
+    /// for a usage read: its clock reading and its count come from the
+    /// same state.
+    async fn begin_snapshot(&self) -> Result<Transaction<'static, Postgres>, StorageError> {
+        self.begin_with("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+            .await
+    }
+
+    async fn begin_with(
+        &self,
+        settings: &'static str,
+    ) -> Result<Transaction<'static, Postgres>, StorageError> {
         if let Some(claim) = &self.claim {
             claim.check()?;
         }
         let mut tx = self.pool.begin().await?;
-        sqlx::raw_sql(
-            "SET TRANSACTION ISOLATION LEVEL READ COMMITTED; SET LOCAL synchronous_commit TO on",
-        )
-        .execute(&mut *tx)
-        .await?;
+        sqlx::raw_sql(settings).execute(&mut *tx).await?;
         match &self.claim {
             Some(claim) => {
                 // A claim by another process raises the epoch under an
@@ -381,64 +451,73 @@ fn account_key(account: &AccountId) -> i32 {
 }
 
 /// The usage of an account at the provider clock reading `clock`, read
-/// inside `tx`, as it would be with the new holds `adding` recorded.
-/// `except` is a grant id whose record is left out.
+/// inside `tx` in one statement, as it would be with the charges a step
+/// proposes. See "Accounting" in the module docs for what counts.
 ///
-/// Stored bytes are the sizes that the account's live holds charge: the
-/// upload hold of an upload under its grant, or a lease of the account
-/// that names the object. A hold charges the size it was admitted with,
-/// also while its object is absent, so the capacity stays reserved for an
-/// upload of the same object. Whether a hold is live is decided at
-/// `clock`, which the caller read without storing it. A clock that goes
-/// back later can only count a hold again, which refuses more, never less.
-/// Each of `adding` is a content id the account has no live hold on that
-/// charges a size, and the size its new hold would charge.
+/// - `except` is a grant id whose record is left out, such as the record
+///   of the reservation being admitted or of the upload being attached.
+/// - `holds` are holds the step would give a size: each content id and the
+///   object's size. One that a live hold of the account with a size covers
+///   already adds nothing.
+/// - `upload` is an upload the step would add as pending: its content id
+///   and the grant's size. It adds nothing if a live hold with a size of
+///   that content id and size, a hold of `holds`, or another pending
+///   upload of the account with the same content id and size covers it.
 ///
-/// Pending bytes are the sizes of the account's uploads that hold a
-/// reservation or wait for step 2, apart from uploads of an object that a
-/// live hold of the account charges already or that a hold of `adding`
-/// would charge, so the same bytes never count twice.
+/// Whether a hold is live is decided at `clock` alone. The returned
+/// `uploads` counts the account's reserved records apart from `except`,
+/// and `added` is what `holds` add to the stored bytes.
 ///
-/// One statement reads the stored bytes and the pending bytes, so both
-/// come from one snapshot, and the net increment of `adding` is computed
-/// against that same snapshot. Read apart, under READ COMMITTED, an upload
-/// that attaches its object and clears its pending mark between the two
-/// reads would count in neither, and an upload over the limit would pass.
+/// One statement reads the holds and the pending uploads, so both come
+/// from one snapshot. Read apart, under READ COMMITTED, an upload that
+/// attaches its object and clears its pending mark between the two reads
+/// would count in neither, and an upload over the limit would pass.
 async fn usage_in(
     tx: &mut Transaction<'static, Postgres>,
     account: AccountId,
     except: Option<GrantId>,
     clock: UnixTime,
-    adding: &[(ContentId, u64)],
+    holds: &[(ContentId, u64)],
+    upload: Option<(ContentId, u64)>,
     #[cfg(test)] hooks: &Hooks,
-) -> Result<AccountUsage, StorageError> {
+) -> Result<Usage, StorageError> {
     let key = account.as_bytes().to_vec();
     let except = except.map_or_else(Vec::new, |g| g.as_bytes().to_vec());
     // A hold whose retain until is at or before this bound has passed.
     let passed = rules::passed_bound(clock).map(encode_time);
-    let new_ids: Vec<Vec<u8>> = adding
-        .iter()
-        .map(|(id, _)| id.to_bytes().to_vec())
-        .collect();
-    let new_sizes = adding
+    let new_ids: Vec<Vec<u8>> = holds.iter().map(|(id, _)| id.to_bytes().to_vec()).collect();
+    let new_sizes = holds
         .iter()
         .map(|(_, size)| encode_size(*size))
         .collect::<Result<Vec<_>, _>>()?;
-    let (stored, pending, uploads): (i64, i64, i64) = sqlx::query_as(
-        "SELECT \
-            (SELECT COALESCE(SUM(h.size), 0)::bigint FROM storage.account_holds h \
-             WHERE h.account = $1 AND h.size IS NOT NULL \
-               AND (h.retain_until = $4 OR $3::bigint IS NULL OR h.retain_until > $3)) \
-              + (SELECT COALESCE(SUM(n), 0)::bigint FROM unnest($6::bigint[]) AS n), \
-            COALESCE(SUM(CASE WHEN r.upload_content_id = ANY($5::bytea[]) OR EXISTS ( \
-                SELECT 1 FROM storage.account_holds h \
-                WHERE h.account = $1 AND h.content_id = r.upload_content_id \
-                  AND h.size IS NOT NULL \
-                  AND (h.retain_until = $4 OR $3::bigint IS NULL OR h.retain_until > $3)) \
-              THEN 0 ELSE r.upload_size END), 0)::bigint, \
-            count(*) FILTER (WHERE r.state = 'reserved') \
-         FROM storage.grant_records r \
-         WHERE r.account = $1 AND (r.state = 'reserved' OR r.pending) AND r.grant_id <> $2",
+    let upload_id = upload.map(|(id, _)| id.to_bytes().to_vec());
+    let upload_size = upload.map(|(_, size)| encode_size(size)).transpose()?;
+    let (stored, added, pending, uploads): (i64, i64, i64, i64) = sqlx::query_as(
+        "WITH live AS ( \
+             SELECT content_id, size FROM storage.account_holds \
+             WHERE account = $1 AND size IS NOT NULL \
+               AND (retain_until = $4 OR $3::bigint IS NULL OR retain_until > $3)), \
+         added AS ( \
+             SELECT DISTINCT n.content_id, n.size \
+             FROM unnest($5::bytea[], $6::bigint[]) AS n(content_id, size) \
+             WHERE NOT EXISTS (SELECT 1 FROM live l WHERE l.content_id = n.content_id)), \
+         held AS (SELECT content_id, size FROM live UNION ALL SELECT content_id, size FROM added), \
+         uploads AS ( \
+             SELECT COALESCE(r.upload_content_id, r.grant_id) AS content_id, \
+                    r.upload_size AS size \
+             FROM storage.grant_records r \
+             WHERE r.account = $1 AND (r.state = 'reserved' OR r.pending) AND r.grant_id <> $2 \
+             UNION ALL SELECT $7::bytea, $8::bigint WHERE $7::bytea IS NOT NULL), \
+         pending AS ( \
+             SELECT DISTINCT u.content_id, u.size FROM uploads u \
+             WHERE NOT EXISTS (SELECT 1 FROM held h \
+                               WHERE h.content_id = u.content_id AND h.size = u.size)) \
+         SELECT \
+             (SELECT COALESCE(SUM(size), 0)::bigint FROM held), \
+             (SELECT COALESCE(SUM(size), 0)::bigint FROM added), \
+             (SELECT COALESCE(SUM(size), 0)::bigint FROM pending), \
+             (SELECT count(*) FROM storage.grant_records r \
+              WHERE r.account = $1 AND r.state = 'reserved' AND r.grant_id <> $2)",
     )
     .bind(&key)
     .bind(&except)
@@ -446,53 +525,46 @@ async fn usage_in(
     .bind(encode_time(UnixTime::NEVER))
     .bind(&new_ids)
     .bind(&new_sizes)
+    .bind(upload_id)
+    .bind(upload_size)
     .fetch_one(&mut **tx)
     .await?;
     hook!(hooks, UsageRead);
-    Ok(AccountUsage {
-        stored_bytes: decode_size(stored)?,
-        pending_bytes: decode_size(pending)?,
-        uploads: u32::try_from(uploads).unwrap_or(u32::MAX),
+    Ok(Usage {
+        usage: AccountUsage {
+            stored_bytes: decode_size(stored)?,
+            pending_bytes: decode_size(pending)?,
+            uploads: u32::try_from(uploads).unwrap_or(u32::MAX),
+        },
+        added: decode_size(added)?,
     })
 }
 
-/// The size that a live hold of `account` on `content_id` charges at
-/// `clock`, or `None` if the account has no live hold on it that charges
-/// a size. Read inside a step that holds the content id lock or the
-/// account lock.
-async fn charged_hold(
-    tx: &mut Transaction<'static, Postgres>,
-    content_id: ContentId,
-    account: AccountId,
-    clock: UnixTime,
-) -> Result<Option<u64>, StorageError> {
-    let passed = rules::passed_bound(clock).map(encode_time);
-    let size: Option<Option<i64>> = sqlx::query_scalar(
-        "SELECT size FROM storage.account_holds \
-         WHERE content_id = $1 AND account = $2 \
-           AND (retain_until = $4 OR $3::bigint IS NULL OR retain_until > $3)",
-    )
-    .bind(content_id.to_bytes().to_vec())
-    .bind(account.as_bytes().to_vec())
-    .bind(passed)
-    .bind(encode_time(UnixTime::NEVER))
-    .fetch_optional(&mut **tx)
-    .await?;
-    size.flatten().map(decode_size).transpose()
+/// What [`usage_in`] counted.
+#[derive(Debug, Clone, Copy)]
+struct Usage {
+    /// The usage with the proposed charges.
+    usage: AccountUsage,
+    /// The bytes the proposed holds add to the stored bytes.
+    added: u64,
 }
 
-/// Whether `adding` more bytes, or one more upload if `upload`, would pass
-/// a limit, with `usage` that leaves them out.
-fn exceeds_limit(limits: &AccountLimits, usage: &AccountUsage, adding: u64, upload: bool) -> bool {
-    let uploads = upload && limits.max_uploads.is_some_and(|max| usage.uploads >= max);
-    let bytes = limits.max_bytes.is_some_and(|max| {
-        usage
-            .stored_bytes
-            .saturating_add(usage.pending_bytes)
-            .saturating_add(adding)
-            > max
-    });
-    uploads || bytes
+impl Usage {
+    /// Whether the usage passes a limit of `limits`, with one more upload
+    /// counted if `upload`.
+    fn exceeds(&self, limits: &AccountLimits, upload: bool) -> bool {
+        let uploads = upload
+            && limits
+                .max_uploads
+                .is_some_and(|max| self.usage.uploads >= max);
+        let bytes = limits.max_bytes.is_some_and(|max| {
+            self.usage
+                .stored_bytes
+                .saturating_add(self.usage.pending_bytes)
+                > max
+        });
+        uploads || bytes
+    }
 }
 
 /// The row of a content id, locked.
@@ -689,27 +761,43 @@ async fn end_if_not_live(
 }
 
 /// Raises the hold of `account` on `content_id` to `retain_until`, inside
-/// a step that holds the content id lock and raises the object's retain
-/// until at least as far, so a hold never outlasts its object. `size` is
-/// what the hold charges once admitted; `None` keeps the size the hold
-/// has, if any.
+/// a step that holds the content id lock, has admitted the hold at the
+/// provider clock reading `clock`, and raises the object's retain until
+/// at least as far, so a hold never outlasts its object. `size` is what
+/// the hold charges once admitted.
+///
+/// A hold that is live at `clock` keeps its size if `size` is `None`, and
+/// its retain until only moves later. A hold that has passed at `clock`
+/// is no hold (rule 1 of the module docs): it is overwritten as a new
+/// hold would be written, with `size` and `retain_until`, so no expired
+/// size or retain until is carried into the new hold.
 async fn raise_hold(
     tx: &mut Transaction<'static, Postgres>,
     content_id: ContentId,
     account: AccountId,
     retain_until: UnixTime,
     size: Option<u64>,
+    clock: UnixTime,
 ) -> Result<(), StorageError> {
+    let passed = rules::passed_bound(clock).map(encode_time);
+    // Every expression of the update reads the row as it was before it.
     sqlx::query(
-        "INSERT INTO storage.account_holds (content_id, account, retain_until, size) \
+        "INSERT INTO storage.account_holds AS h (content_id, account, retain_until, size) \
          VALUES ($1, $2, $3, $4) ON CONFLICT (content_id, account) \
-         DO UPDATE SET retain_until = GREATEST(storage.account_holds.retain_until, $3), \
-                       size = COALESCE($4, storage.account_holds.size)",
+         DO UPDATE SET \
+             retain_until = CASE \
+                 WHEN h.retain_until = $6 OR $5::bigint IS NULL OR h.retain_until > $5 \
+                 THEN GREATEST(h.retain_until, $3) ELSE $3 END, \
+             size = CASE \
+                 WHEN h.retain_until = $6 OR $5::bigint IS NULL OR h.retain_until > $5 \
+                 THEN COALESCE($4, h.size) ELSE $4 END",
     )
     .bind(content_id.to_bytes().to_vec())
     .bind(account.as_bytes().to_vec())
     .bind(encode_time(retain_until))
     .bind(size.map(encode_size).transpose()?)
+    .bind(passed)
+    .bind(encode_time(UnixTime::NEVER))
     .execute(&mut **tx)
     .await?;
     Ok(())
@@ -786,73 +874,103 @@ async fn delisted_in(
     )
 }
 
+/// The accounts with a hold without a size on `content_id`, live or not.
+/// Read inside a step that holds the content id lock, under which every
+/// hold of the content id changes, so the set stays true until it commits.
+async fn sizeless_holders(
+    tx: &mut Transaction<'static, Postgres>,
+    content_id: ContentId,
+) -> Result<Vec<AccountId>, StorageError> {
+    let accounts: Vec<Vec<u8>> = sqlx::query_scalar(
+        "SELECT account FROM storage.account_holds WHERE content_id = $1 AND size IS NULL",
+    )
+    .bind(content_id.to_bytes().to_vec())
+    .fetch_all(&mut **tx)
+    .await?;
+    accounts.iter().map(|a| decode_account(a)).collect()
+}
+
 impl PgStateStore {
-    /// Activates the holds without a size on the object `staged` just
-    /// attached, inside step 2, which holds its content id lock, the
-    /// locks of the accounts in `locked` and the clock row. A lease
-    /// admitted while the object was absent recorded such a hold, which
-    /// charged nothing. Without a byte limit each such hold now charges
-    /// the object's size. With one, each account of `locked` is admitted
-    /// as a lease would be at this reading: a hold that fits charges the
-    /// size, and a hold that does not fit is removed, so no account's
-    /// charge passes its limit. The object's retain until stays as the
-    /// lease raised it.
-    async fn activate_holds(
+    /// Rule 4 of the module docs, inside step 2, which holds the content id
+    /// lock of `staged`, the locks of the uploader and of every account
+    /// with a hold without a size on the object, and the clock row, and is
+    /// about to attach `staged`. Returns whether every charge that the
+    /// attachment makes fits its account's byte limit at `clock`: the
+    /// uploader's upload hold, which replaces its pending upload, and the
+    /// size of every hold without a size that is live at `clock`. Nothing
+    /// changes here.
+    async fn attach_fits(
         &self,
         tx: &mut Transaction<'static, Postgres>,
         staged: &StagedObject,
         limits: &AccountLimits,
-        locked: &[AccountId],
         clock: UnixTime,
-    ) -> Result<(), StorageError> {
-        let key = staged.content_id.to_bytes().to_vec();
-        let size = encode_size(staged.size)?;
+    ) -> Result<bool, StorageError> {
         if limits.max_bytes.is_none() {
-            sqlx::query(
-                "UPDATE storage.account_holds SET size = $2 \
-                 WHERE content_id = $1 AND size IS NULL",
-            )
-            .bind(&key)
-            .bind(size)
-            .execute(&mut **tx)
-            .await?;
-            return Ok(());
+            return Ok(true);
         }
-        for account in locked {
+        let passed = rules::passed_bound(clock).map(encode_time);
+        let live: Vec<Vec<u8>> = sqlx::query_scalar(
+            "SELECT account FROM storage.account_holds \
+             WHERE content_id = $1 AND size IS NULL \
+               AND (retain_until = $3 OR $2::bigint IS NULL OR retain_until > $2)",
+        )
+        .bind(staged.content_id.to_bytes().to_vec())
+        .bind(passed)
+        .bind(encode_time(UnixTime::NEVER))
+        .fetch_all(&mut **tx)
+        .await?;
+        let mut accounts = live
+            .iter()
+            .map(|a| decode_account(a))
+            .collect::<Result<Vec<_>, _>>()?;
+        accounts.extend(staged.account);
+        accounts.sort_by_key(account_key);
+        accounts.dedup();
+        for account in accounts {
+            // The uploader's pending upload becomes its upload hold, so its
+            // record is left out and the hold counted instead.
+            let except = (Some(account) == staged.account).then_some(staged.grant_id);
             let usage = usage_in(
                 tx,
-                *account,
-                None,
+                account,
+                except,
                 clock,
                 &[(staged.content_id, staged.size)],
+                None,
                 #[cfg(test)]
                 &self.hooks,
             )
             .await?;
-            let account = account.as_bytes().to_vec();
-            if exceeds_limit(limits, &usage, 0, false) {
-                sqlx::query(
-                    "DELETE FROM storage.account_holds \
-                     WHERE content_id = $1 AND account = $2 AND size IS NULL",
-                )
-                .bind(&key)
-                .bind(account)
-                .execute(&mut **tx)
-                .await?;
-            } else {
-                sqlx::query(
-                    "UPDATE storage.account_holds SET size = $3 \
-                     WHERE content_id = $1 AND account = $2 AND size IS NULL",
-                )
-                .bind(&key)
-                .bind(account)
-                .bind(size)
-                .execute(&mut **tx)
-                .await?;
+            if usage.added > 0 && usage.exceeds(limits, false) {
+                return Ok(false);
             }
         }
-        Ok(())
+        Ok(true)
     }
+}
+
+/// Gives the size of the object `staged` just attached to every hold
+/// without a size on it that is live at `clock`, inside step 2 after
+/// [`PgStateStore::attach_fits`] admitted them.
+async fn size_holds(
+    tx: &mut Transaction<'static, Postgres>,
+    staged: &StagedObject,
+    clock: UnixTime,
+) -> Result<(), StorageError> {
+    let passed = rules::passed_bound(clock).map(encode_time);
+    sqlx::query(
+        "UPDATE storage.account_holds SET size = $2 \
+         WHERE content_id = $1 AND size IS NULL \
+           AND (retain_until = $4 OR $3::bigint IS NULL OR retain_until > $3)",
+    )
+    .bind(staged.content_id.to_bytes().to_vec())
+    .bind(encode_size(staged.size)?)
+    .bind(passed)
+    .bind(encode_time(UnixTime::NEVER))
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
 }
 
 impl StateStore for PgStateStore {
@@ -899,33 +1017,34 @@ impl StateStore for PgStateStore {
             // here for the one before it to commit, and then counts it.
             lock_account(&mut tx, reservation.account).await?;
             hook!(self.hooks, AccountLocked);
-            let clock = peek_clock(&mut tx, system.now()).await?;
+        }
+        hook!(self.hooks, ReserveLocked);
+        // One reading, under the clock row lock, for the quota and for the
+        // grant's checks (rule 2 of the module docs).
+        let clock = read_clock(&mut tx, system).await?;
+        if reservation.limits.any() {
+            // An upload of an object that a live hold of the account with
+            // the same size charges already adds no bytes: the hold
+            // reserved them.
             let usage = usage_in(
                 &mut tx,
                 reservation.account,
                 Some(reservation.grant_id),
                 clock,
                 &[],
+                Some((reservation.content_id, reservation.size)),
                 #[cfg(test)]
                 &self.hooks,
             )
             .await?;
-            // An upload of an object that a live hold of the account
-            // charges already adds no bytes: the hold reserved them.
-            let adding =
-                match charged_hold(&mut tx, reservation.content_id, reservation.account, clock)
-                    .await?
-                {
-                    Some(_) => 0,
-                    None => reservation.size,
-                };
-            if exceeds_limit(&reservation.limits, &usage, adding, true) {
+            if usage.exceeds(&reservation.limits, true) {
+                // Nothing changed. The reading is not stored: a later
+                // reading that is lower counts more holds as live, which
+                // refuses more, never less.
                 tx.rollback().await?;
                 return Ok(ReserveOutcome::Limited);
             }
         }
-        hook!(self.hooks, ReserveLocked);
-        let clock = read_clock(&mut tx, system).await?;
         let refusal = if !signer_eligible(clock) {
             Some(ReserveOutcome::KeyRetired)
         } else if !rules::before_deadline(reservation.grant_expires_at, clock) {
@@ -1098,30 +1217,17 @@ impl StateStore for PgStateStore {
         let Some((row, inserted)) = lock_object(&mut tx, staged.content_id, true).await? else {
             return Err(StorageError::Corrupt("content id lock not taken"));
         };
-        // The accounts whose holds this step may activate if it attaches
-        // the bytes: those with a hold without a size, other than the
-        // uploader, whose own hold was admitted with its reservation. Their
-        // account locks come after the content id lock and before the
+        // The accounts whose charges an attachment makes (rule 4 of the
+        // module docs): the uploader and every account with a hold without
+        // a size. Their locks come after the content id lock and before the
         // grant record row, in ascending order of their keys. Holds of a
-        // content id change only under its lock, so this read stays true.
-        let mut activating: Vec<AccountId> = Vec::new();
-        if row.attached.is_none() && limits.max_bytes.is_some() {
-            let accounts: Vec<Vec<u8>> = sqlx::query_scalar(
-                "SELECT account FROM storage.account_holds \
-                 WHERE content_id = $1 AND size IS NULL",
-            )
-            .bind(staged.content_id.to_bytes().to_vec())
-            .fetch_all(&mut *tx)
-            .await?;
-            for account in accounts {
-                let account = decode_account(&account)?;
-                if Some(account) != staged.account {
-                    activating.push(account);
-                }
-            }
-            activating.sort_by_key(account_key);
-            activating.dedup();
-            for account in &activating {
+        // content id change only under its lock, so this set stays true.
+        if limits.max_bytes.is_some() {
+            let mut accounts = sizeless_holders(&mut tx, staged.content_id).await?;
+            accounts.extend(staged.account);
+            accounts.sort_by_key(account_key);
+            accounts.dedup();
+            for account in &accounts {
                 lock_account(&mut tx, *account).await?;
             }
         }
@@ -1142,6 +1248,7 @@ impl StateStore for PgStateStore {
                 ServableOutcome::Discarded
             });
         }
+        // One reading for every check of this step and for the admission.
         let clock = read_clock(&mut tx, system).await?;
 
         let listed: bool = sqlx::query_scalar(
@@ -1181,6 +1288,19 @@ impl StateStore for PgStateStore {
         } else {
             end_if_not_live(&mut tx, staged.content_id, row, clock).await?
         };
+        if row.attached.is_none() && !self.attach_fits(&mut tx, staged, limits, clock).await? {
+            // A charge the attachment would make does not fit. Attach
+            // nothing and change no hold and no retain until: the object
+            // stays absent. The object was live with holds, or there would
+            // be no hold without a size to charge, so nothing ended above.
+            if inserted {
+                delete_object_row(&mut tx, staged.content_id).await?;
+            }
+            list_for_deletion(&mut tx, staged.generation).await?;
+            settle(&mut tx, staged).await?;
+            tx.commit().await?;
+            return Ok(ServableOutcome::Limited);
+        }
         let hold_end = rules::upload_hold_end(clock);
         let retain_until = rules::raise(row.retain_until, hold_end);
         let key = staged.content_id.to_bytes().to_vec();
@@ -1200,6 +1320,9 @@ impl StateStore for PgStateStore {
                 .bind(staged.account.map(|a| a.as_bytes().to_vec()))
                 .execute(&mut *tx)
                 .await?;
+                // Every live hold without a size now charges the size; the
+                // admission above found that each fits.
+                size_holds(&mut tx, staged, clock).await?;
                 ServableOutcome::Attached { ended }
             }
             Some(attached) => {
@@ -1217,7 +1340,8 @@ impl StateStore for PgStateStore {
             }
         };
         // The uploader pays for the bytes while its upload hold keeps
-        // them, also when another upload attached them first.
+        // them, also when another upload attached them first. Its pending
+        // upload counted the same content id and size until now.
         if let Some(account) = staged.account {
             raise_hold(
                 &mut tx,
@@ -1225,12 +1349,9 @@ impl StateStore for PgStateStore {
                 account,
                 hold_end,
                 Some(staged.size),
+                clock,
             )
             .await?;
-        }
-        if matches!(outcome, ServableOutcome::Attached { .. }) {
-            self.activate_holds(&mut tx, staged, limits, &activating, clock)
-                .await?;
         }
         settle(&mut tx, staged).await?;
         tx.commit().await?;
@@ -1382,7 +1503,7 @@ impl StateStore for PgStateStore {
                 match candidate {
                     None => absent.push(i),
                     Some(served) => {
-                        if missing(served.generation).await? {
+                        if missing(served.generation, served.size).await? {
                             absent.push(i);
                             gone.push((i, served.generation));
                         }
@@ -1406,45 +1527,45 @@ impl StateStore for PgStateStore {
             return Ok(refusal);
         }
 
-        // Admission, before anything changes. A hold is new where the
-        // account has no live hold that charges a size: it then charges
-        // the object's size, if the provider holds the object. An object
-        // that is no longer live is deleted below and counts as absent.
-        // The new holds are counted against the same snapshot as the
-        // account's other holds and pending uploads, so a pending upload
-        // of an object that a new hold will charge is not counted twice.
-        let mut sizes = Vec::with_capacity(objects.len());
-        let mut adding = Vec::new();
-        for (i, (row, _)) in rows.iter().enumerate() {
-            let live = row
-                .retain_until
-                .is_some_and(|retain_until| rules::is_live(retain_until, clock));
-            let known = if live {
-                row.attached.map(|attached| attached.size)
-            } else {
-                None
-            };
-            let charged = charged_hold(&mut tx, objects[i], lease.account, clock).await?;
-            if let (None, Some(size)) = (charged, known) {
-                adding.push((objects[i], size));
-            }
-            sizes.push(charged.or(known));
-        }
-        if !adding.is_empty() && lease.limits.max_bytes.is_some() {
+        // Admission, before anything changes, at the step's one reading.
+        // An object attached and live at the reading has a known size, and
+        // the account's hold on it charges that size; a hold on any other
+        // object records no size (rule 3 of the module docs). A hold of
+        // the account that is live and has a size already adds nothing,
+        // and a hold that has passed is no hold (rule 1). The new charges
+        // are counted against the same snapshot as the account's other
+        // holds and pending uploads, so a pending upload of an object that
+        // a new hold will charge is not counted twice.
+        let sizes: Vec<Option<u64>> = rows
+            .iter()
+            .map(|(row, _)| {
+                let live = row
+                    .retain_until
+                    .is_some_and(|retain_until| rules::is_live(retain_until, clock));
+                row.attached.filter(|_| live).map(|attached| attached.size)
+            })
+            .collect();
+        if lease.limits.max_bytes.is_some() {
+            let charges: Vec<(ContentId, u64)> = objects
+                .iter()
+                .zip(&sizes)
+                .filter_map(|(id, size)| size.map(|size| (*id, size)))
+                .collect();
             let usage = usage_in(
                 &mut tx,
                 lease.account,
                 None,
                 clock,
-                &adding,
+                &charges,
+                None,
                 #[cfg(test)]
                 &self.hooks,
             )
             .await?;
-            if exceeds_limit(lease.limits, &usage, 0, false) {
-                // Nothing changed, and the clock reading is not stored: a
-                // clock that goes back later counts more holds as live,
-                // which refuses more, never less.
+            if usage.added > 0 && usage.exceeds(lease.limits, false) {
+                // Nothing changed. The reading is not stored: a later
+                // reading that is lower counts more holds as live, which
+                // refuses more, never less.
                 tx.rollback().await?;
                 return Ok(LeaseOutcome::Limited);
             }
@@ -1472,6 +1593,7 @@ impl StateStore for PgStateStore {
                 lease.account,
                 lease.retain_until,
                 sizes[i],
+                clock,
             )
             .await?;
             let present = row.attached.filter(|_| !delisted.contains(&keys[i]));
@@ -1480,7 +1602,7 @@ impl StateStore for PgStateStore {
             } else {
                 ObjectState::Absent
             });
-            attached.push(present.map(|served| served.generation));
+            attached.push(present.map(|served| (served.generation, served.size)));
         }
         tx.commit().await?;
         Ok(LeaseOutcome::Accepted {
@@ -1493,18 +1615,21 @@ impl StateStore for PgStateStore {
     async fn attached_generation(
         &self,
         content_id: ContentId,
-    ) -> Result<Option<GenerationId>, StorageError> {
+    ) -> Result<Option<(GenerationId, u64)>, StorageError> {
         let mut tx = self.begin().await?;
-        let generation: Option<Option<Vec<u8>>> =
-            sqlx::query_scalar("SELECT generation FROM storage.objects WHERE content_id = $1")
+        let row: Option<(Option<Vec<u8>>, Option<i64>)> =
+            sqlx::query_as("SELECT generation, size FROM storage.objects WHERE content_id = $1")
                 .bind(content_id.to_bytes().to_vec())
                 .fetch_optional(&mut *tx)
                 .await?;
         tx.commit().await?;
-        generation
-            .flatten()
-            .map(|g| GenerationId::from_slice(&g))
-            .transpose()
+        match row {
+            Some((Some(generation), Some(size))) => Ok(Some((
+                GenerationId::from_slice(&generation)?,
+                decode_size(size)?,
+            ))),
+            _ => Ok(None),
+        }
     }
 
     async fn detach_missing(
@@ -1519,17 +1644,17 @@ impl StateStore for PgStateStore {
             tx.commit().await?;
             return Ok(MissingOutcome::NotAttached);
         };
-        if row.attached.map(|a| a.generation) != Some(generation) {
+        let Some(attached) = row.attached.filter(|a| a.generation == generation) else {
             tx.commit().await?;
             return Ok(MissingOutcome::NotAttached);
-        }
+        };
         hook!(self.hooks, MissingLocked);
         // After the database lock, as in a release: no holder of a fence
         // waits for a database lock. While it holds the fence, this step
         // changes only the row it locked and lists a generation that no
         // other step lists while this one holds the content id lock.
         let fence = fence(generation).await?;
-        if !missing(generation).await? {
+        if !missing(generation, attached.size).await? {
             tx.commit().await?;
             drop(fence);
             return Ok(MissingOutcome::Present);
@@ -1923,7 +2048,7 @@ impl StateStore for PgStateStore {
         account: AccountId,
         system: &dyn SystemClock,
     ) -> Result<AccountUsage, StorageError> {
-        let mut tx = self.begin().await?;
+        let mut tx = self.begin_snapshot().await?;
         let clock = peek_clock(&mut tx, system.now()).await?;
         let usage = usage_in(
             &mut tx,
@@ -1931,25 +2056,38 @@ impl StateStore for PgStateStore {
             None,
             clock,
             &[],
+            None,
             #[cfg(test)]
             &self.hooks,
         )
         .await?;
         tx.commit().await?;
-        Ok(usage)
+        Ok(usage.usage)
     }
 
-    async fn charged_size(
+    async fn upload_usage(
         &self,
         account: AccountId,
         content_id: ContentId,
+        size: u64,
         system: &dyn SystemClock,
-    ) -> Result<Option<u64>, StorageError> {
-        let mut tx = self.begin().await?;
+    ) -> Result<AccountUsage, StorageError> {
+        // One clock reading and one snapshot for the reading and the count.
+        let mut tx = self.begin_snapshot().await?;
         let clock = peek_clock(&mut tx, system.now()).await?;
-        let size = charged_hold(&mut tx, content_id, account, clock).await?;
+        let usage = usage_in(
+            &mut tx,
+            account,
+            None,
+            clock,
+            &[],
+            Some((content_id, size)),
+            #[cfg(test)]
+            &self.hooks,
+        )
+        .await?;
         tx.commit().await?;
-        Ok(size)
+        Ok(usage.usage)
     }
 
     async fn is_delisted(&self, content_id: ContentId) -> Result<bool, StorageError> {

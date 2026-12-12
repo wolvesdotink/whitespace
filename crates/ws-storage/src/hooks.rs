@@ -151,6 +151,9 @@ mod imp {
         HoldsLocked,
         /// Lease acceptance holds every content id lock of the lease.
         LeaseLocked,
+        /// The atomic step of a lease committed, and the provider has not
+        /// yet checked the files of the objects it decided present.
+        LeaseApplied,
         /// The deletion decision holds the content id lock.
         DecisionLocked,
         /// Record removal holds the grant id lock.

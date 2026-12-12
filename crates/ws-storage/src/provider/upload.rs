@@ -405,6 +405,10 @@ where
                 Err(Refusal::Protocol(ws_protocol::Error::Expired))
             }
             ServableOutcome::Delisted => Err(Refusal::Delisted),
+            // Section 10 of the binding: an upload over an account's byte
+            // limit is a rate limit. Here another account's hold on the
+            // same object may be the one that does not fit.
+            ServableOutcome::Limited => Err(Refusal::RateLimited),
         };
         // Step 2 noted the outcome in the record. A refused or discarded
         // generation is on the list, or was deleted by whoever listed it.
@@ -510,6 +514,12 @@ where
     ///   recovery do both.
     /// - `expired` if the completion deadline passed at step 1 or step 2.
     /// - [`Refusal::Delisted`] if the content id was delisted meanwhile.
+    /// - [`Refusal::RateLimited`] if step 2 would attach the bytes and a
+    ///   charge that the attachment makes exceeds an account's byte limit:
+    ///   the uploader's, or that of a lease hold another account recorded
+    ///   while the object was absent. Nothing is attached and the object
+    ///   stays absent. The grant id stays recorded, so a new upload needs
+    ///   a new grant.
     /// - [`ProviderError::Storage`] if storage fails.
     pub async fn finish(mut self) -> Result<UploadReceipt, ProviderError> {
         if self.torn {

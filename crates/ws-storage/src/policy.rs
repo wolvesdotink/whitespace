@@ -45,11 +45,14 @@ impl AccountLimits {
 /// should expect usage below the true figure until then.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct AccountUsage {
-    /// Bytes of the objects attached under the account's grants: each
-    /// object counts for the account whose upload first made it servable.
+    /// Bytes of the account's live holds that have a size: each object
+    /// the account holds through an upload hold or a lease, counted once,
+    /// at the size it was admitted with, also while the object is absent.
     pub stored_bytes: u64,
     /// Bytes of the account's uploads that hold a reservation, or that
-    /// completed step 1 and wait for step 2.
+    /// completed step 1 and wait for step 2, except those whose content
+    /// id and size a live hold of the account with a size covers. Each
+    /// content id and size counts once.
     pub pending_bytes: u64,
     /// The account's uploads that hold a reservation now.
     pub uploads: u32,

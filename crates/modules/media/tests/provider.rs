@@ -387,6 +387,28 @@ async fn a_story_keeps_its_objects_no_longer_than_its_expiry_and_the_upload_hold
     assert!(!world.served(id).await);
 }
 
+/// The grant check takes the projected usage from one provider read, as
+/// the reservation counts it: a new upload of an object the account's
+/// live hold already charges at that size adds nothing, so a repair upload
+/// at the limit gets a grant, while a new object over the limit does not.
+#[sqlx::test(migrations = false)]
+async fn the_grant_check_counts_an_upload_the_account_already_holds_once(pool: PgPool) {
+    let world = World::new(pool).await;
+    let quill = world.site.creator(account(1), 1).await;
+    let held = object(1, 1_000_000);
+    world.upload(&quill, &held).await;
+    world
+        .site
+        .grant(quill.account, ContentId::of(&held), 1_000_000, 1, 1)
+        .await
+        .assert_status(StatusCode::OK);
+    world
+        .site
+        .grant(quill.account, ContentId::of(&object(2, 1)), 1, 1, 1)
+        .await
+        .assert_refused(StatusCode::CONFLICT, "storage_full");
+}
+
 /// The hub checks the limits when it signs a grant, against the usage
 /// the provider reports then. The provider checks them again when the
 /// upload starts, so a grant signed before the account filled up cannot
@@ -824,6 +846,47 @@ async fn a_registration_refused_for_a_missing_object_charges_nothing(pool: PgPoo
         .register(&quill, &envelope)
         .await
         .assert_refused_objects(StatusCode::CONFLICT, "objects_missing", &[lost_id]);
+    assert_eq!(world.site.rows().await, 1);
+    assert_eq!(world.usage(quill.account).await.stored_bytes, 0);
+}
+
+/// A registration that finds a recorded verification for each object
+/// skips the fetch, so only the provider's lease decision sees the file.
+/// A file shorter than its recorded length counts as missing there: the
+/// registration is refused with `objects_missing` and charges nothing.
+#[sqlx::test(migrations = false)]
+async fn a_registration_with_cached_verification_refuses_a_file_cut_short(pool: PgPool) {
+    let world = World::new(pool).await;
+    let quill = world.site.creator(account(1), 1).await;
+    let wren = world.site.creator(account(2), 2).await;
+    let short = object(3, 1800);
+    let short_id = world.upload(&wren, &short).await;
+    world
+        .site
+        .register(&wren, &wren.manifest(&[&short]))
+        .await
+        .assert_status(StatusCode::CREATED);
+    let generation: Vec<u8> =
+        sqlx::query_scalar("SELECT generation FROM storage.objects WHERE content_id = $1")
+            .bind(&short_id.to_bytes()[..])
+            .fetch_one(&world.pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+    let name = ws_storage::GenerationId::from_slice(&generation)
+        .unwrap_or_else(|err| panic!("{err}"))
+        .to_text();
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(world.dir.0.join("objects").join(name))
+        .and_then(|file| file.set_len(1799))
+        .unwrap_or_else(|err| panic!("{err}"));
+
+    let envelope = quill.manifest(&[&short]);
+    world
+        .site
+        .register(&quill, &envelope)
+        .await
+        .assert_refused_objects(StatusCode::CONFLICT, "objects_missing", &[short_id]);
     assert_eq!(world.site.rows().await, 1);
     assert_eq!(world.usage(quill.account).await.stored_bytes, 0);
 }
