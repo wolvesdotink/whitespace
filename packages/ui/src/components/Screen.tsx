@@ -57,6 +57,10 @@ export function Screen({ children, edges = ALL_EDGES, endSpace = 0, scroll, test
         <ScrollView
           {...scroll}
           {...(testID !== undefined && { testID: `${testID}-scroll` })}
+          // The padding below keeps the content inside the safe area. iOS
+          // adding its own insets on top would move it twice, and the scroll
+          // event would not report them to the tab bar.
+          contentInsetAdjustmentBehavior="never"
           contentContainerStyle={{
             flexGrow: 1,
             paddingTop: inset("top") + gutter,

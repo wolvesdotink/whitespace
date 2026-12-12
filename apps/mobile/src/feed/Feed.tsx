@@ -75,6 +75,10 @@ export function Feed({ items, header, empty, label, testID }: FeedProps) {
       testID={testID}
       aria-label={label}
       style={{ flex: 1, backgroundColor: theme.colors.frame }}
+      // The padding below keeps the content clear of the safe area and the
+      // tab bar. iOS adding its own insets on top would move it twice, and
+      // the scroll event would not report them to the tab bar.
+      contentInsetAdjustmentBehavior="never"
       data={items}
       keyExtractor={(item) => item.id}
       // Rows render again when a post opens or closes.
