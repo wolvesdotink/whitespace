@@ -2,13 +2,15 @@
 //! fails: every entry of a page is recorded and the cursor moves first,
 //! and downloads learn that their object ended before any deletion.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use super::common::*;
 use super::{Hooked, Pause, crash_at};
-use crate::hooks::HookPoint;
+use crate::hooks::{HookAction, HookPoint, Hooks};
 use crate::{ProviderOptions, WatchTimings};
 use sqlx::PgPool;
+use tokio::sync::Semaphore;
 
 /// Options whose downloads notice that their object ended only when the
 /// provider wakes them: they never look at the clock or the state store
@@ -55,12 +57,27 @@ async fn a_blocked_deletion_holds_up_no_entry_of_a_page(pool: PgPool) {
     assert!(f.files().objects.is_empty());
 }
 
+/// Makes every deletion of a listed generation fail, as a backend that
+/// fails would, and returns what counts the failures.
+fn fail_deletions(hooks: &Hooks) -> Arc<Semaphore> {
+    let failures = Arc::new(Semaphore::new(0));
+    let counted = Arc::clone(&failures);
+    hooks.set(HookPoint::Deleting, move || {
+        let counted = Arc::clone(&counted);
+        async move {
+            counted.add_permits(1);
+            HookAction::Crash
+        }
+    });
+    failures
+}
+
 #[sqlx::test(migrations = false)]
 async fn a_failed_deletion_holds_up_no_entry_of_a_page(pool: PgPool) {
     let f = Hooked::new(pool).await;
     let a = f.put(&object(1, 100)).await;
     let b = f.put(&object(2, 100)).await;
-    crash_at(&f.hooks, HookPoint::Deleting);
+    let failures = fail_deletions(&f.hooks);
     let applied = f
         .provider
         .apply_delist_page(0, &f.page(0, &[a, b], false))
@@ -70,11 +87,28 @@ async fn a_failed_deletion_holds_up_no_entry_of_a_page(pool: PgPool) {
     assert_eq!(code(f.read(a).await), "not_found");
     assert_eq!(code(f.read(b).await), "not_found");
     assert_eq!(f.provider.delist_status().await.unwrap().cursor, 2);
+    // The page's own deletion task tries both generations and fails.
+    tokio::time::timeout(WAIT_LIMIT, failures.acquire_many(2))
+        .await
+        .expect("the page's deletions did not reach the failure")
+        .unwrap()
+        .forget();
     // The generations stay on the list, and the sweep deletes them once
     // the backend works again.
+    assert_eq!(
+        f.sql_count("SELECT count(*) FROM storage.generations_to_delete")
+            .await,
+        2
+    );
+    assert_eq!(f.files().objects.len(), 2);
     f.hooks.clear(HookPoint::Deleting);
     f.provider.sweep().await.unwrap();
     assert!(f.files().objects.is_empty());
+    assert_eq!(
+        f.sql_count("SELECT count(*) FROM storage.generations_to_delete")
+            .await,
+        0
+    );
 }
 
 #[sqlx::test(migrations = false)]
