@@ -561,10 +561,15 @@ fn insert_etag(headers: &mut HeaderMap, etag: &str) {
 /// after the signal never comes: its check before each chunk refuses.
 ///
 /// The download's slot lasts until the transport took the last byte of
-/// the answer, or the connection closed: the server drops the body as
-/// soon as the last chunk is in its buffer, and those bytes are not yet
-/// handed to the transport. Once the transport took them, the download is
-/// completed, and its signal closes the connection no more.
+/// the answer, or the connection closed. The body knows the answer's
+/// length, so when it yields the last chunk it hands the ticket, which
+/// holds the slot, to the connection, before the server buffers that
+/// chunk: those bytes are not yet handed to the transport. The next flush
+/// that finds the server's buffer empty, which is the one that drains
+/// that chunk at the latest, completes the download, also when the server
+/// flushes before it drops the body, as hyper does with a chunk at least
+/// as large as its buffer. Once completed, the download's signal closes
+/// the connection no more.
 ///
 /// [`TrackedIo`]: crate::TrackedIo
 fn stream_body<B, S, K, C>(
@@ -634,7 +639,16 @@ where
                     counters
                         .bytes_sent
                         .fetch_add(bytes.len() as u64, Ordering::SeqCst);
-                    Some((Ok(bytes), Some(state)))
+                    if state.download.remaining() > 0 {
+                        return Some((Ok(bytes), Some(state)));
+                    }
+                    // The last chunk: the ticket goes to the connection now,
+                    // before the server buffers the chunk, so that the
+                    // flush that drains the chunk completes the download.
+                    // The server may flush a large chunk before it drops
+                    // the body.
+                    drop(state);
+                    Some((Ok(bytes), None))
                 }
                 Ok(None) => None,
                 Err(()) => {

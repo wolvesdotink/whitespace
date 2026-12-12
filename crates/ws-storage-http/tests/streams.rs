@@ -617,6 +617,159 @@ mod stalled_downloads {
     }
 }
 
+/// A download whose last chunk is at least as large as the server's
+/// buffer, so the server flushes that chunk before it drops the body.
+mod large_last_chunk {
+    use super::*;
+    use common::wire::Conn;
+    use std::pin::Pin;
+    use std::sync::{Arc, Mutex};
+    use std::task::{Context, Poll, Waker};
+    use tokio::io::{AsyncRead, AsyncWrite, DuplexStream, ReadBuf};
+
+    /// What the server's end and the test share.
+    #[derive(Default)]
+    struct Shared {
+        /// Every byte the server wrote.
+        written: Vec<u8>,
+        /// Whether a flush found the whole first answer written.
+        drained: bool,
+        /// Whether flushes after that one may go on.
+        released: bool,
+        /// The flush that waits for the release.
+        waiting: Option<Waker>,
+    }
+
+    /// The server's end. The first flush that finds the whole first
+    /// answer written succeeds and tells the test. Every flush after it is
+    /// pending until the test releases it. So between that flush and the
+    /// release, the server cannot complete anything by a flush, and the
+    /// test can end the object there.
+    struct HeldAfterDrain {
+        inner: DuplexStream,
+        shared: Arc<Mutex<Shared>>,
+        drained: tokio::sync::mpsc::UnboundedSender<()>,
+    }
+
+    /// Whether `written` holds a whole answer with a `Content-Length`.
+    fn whole_answer(written: &[u8]) -> bool {
+        let Some(end) = written.windows(4).position(|w| w == b"\r\n\r\n") else {
+            return false;
+        };
+        let head = String::from_utf8_lossy(&written[..end]).to_ascii_lowercase();
+        let len: usize = head
+            .lines()
+            .find_map(|line| line.strip_prefix("content-length:"))
+            .map_or(0, |value| value.trim().parse().unwrap());
+        written.len() >= end + 4 + len
+    }
+
+    impl AsyncRead for HeldAfterDrain {
+        fn poll_read(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            buf: &mut ReadBuf<'_>,
+        ) -> Poll<std::io::Result<()>> {
+            Pin::new(&mut self.inner).poll_read(cx, buf)
+        }
+    }
+
+    impl AsyncWrite for HeldAfterDrain {
+        fn poll_write(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            buf: &[u8],
+        ) -> Poll<std::io::Result<usize>> {
+            let written = Pin::new(&mut self.inner).poll_write(cx, buf);
+            if let Poll::Ready(Ok(n)) = written {
+                self.shared
+                    .lock()
+                    .unwrap()
+                    .written
+                    .extend_from_slice(&buf[..n]);
+            }
+            written
+        }
+
+        fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+            {
+                let mut shared = self.shared.lock().unwrap();
+                if shared.drained && !shared.released {
+                    shared.waiting = Some(cx.waker().clone());
+                    return Poll::Pending;
+                }
+                if !shared.drained && whole_answer(&shared.written) {
+                    shared.drained = true;
+                    let _ = self.drained.send(());
+                }
+            }
+            Pin::new(&mut self.inner).poll_flush(cx)
+        }
+
+        fn poll_shutdown(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+        ) -> Poll<std::io::Result<()>> {
+            Pin::new(&mut self.inner).poll_shutdown(cx)
+        }
+    }
+
+    /// The server takes the last chunk, larger than its buffer, flushes
+    /// it, and only then drops the body. The object ends after that flush,
+    /// while no further flush can complete anything: the download already
+    /// completed with the flush that drained its last chunk, so the
+    /// connection stays open and answers the next request.
+    #[sqlx::test(migrations = false)]
+    async fn a_large_last_chunk_completes_with_the_flush_that_drains_it(pool: PgPool) {
+        let f = fixture(pool).await;
+        let http = api(&f, limits());
+        // One chunk of the provider, larger than the server's buffer.
+        let len = ws_storage_http::MAX_CONNECTION_BUFFER + (36 << 10);
+        assert!(len <= ws_storage::CHUNK_LEN);
+        let bytes = object(16, len);
+        let id = put_large(&f, &bytes).await;
+        let other = f.put(&object(17, 100)).await;
+        let (client, server) = tokio::io::duplex(4 << 20);
+        let shared = Arc::new(Mutex::new(Shared::default()));
+        let (drained, mut on_drained) = tokio::sync::mpsc::unbounded_channel();
+        let io = HeldAfterDrain {
+            inner: server,
+            shared: Arc::clone(&shared),
+            drained,
+        };
+        tokio::spawn(ws_storage_http::serve_connection(
+            io,
+            http.router(),
+            WAIT_LIMIT,
+        ));
+        let mut conn = Conn::over(client);
+        conn.send(&get_head(&object_path(id), "")).await;
+        tokio::time::timeout(WAIT_LIMIT, on_drained.recv())
+            .await
+            .expect("no flush drained the answer")
+            .unwrap();
+        // The object ends after the flush that drained the last chunk.
+        f.provider.delist(id).await.unwrap();
+        {
+            let mut shared = shared.lock().unwrap();
+            shared.released = true;
+            if let Some(waker) = shared.waiting.take() {
+                waker.wake();
+            }
+        }
+        let (head, body) = conn.answer().await;
+        assert_eq!(head.status, 200);
+        assert!(body == bytes, "the body differs");
+        assert!(
+            conn.try_send(&get_head(&object_path(other), "")).await,
+            "the connection closed"
+        );
+        let (head, _) = conn.answer().await;
+        assert_eq!(head.status, 200);
+        assert_eq!(http.streams_reset(), 0);
+    }
+}
+
 /// Downloads whose storage is slow while their client keeps reading.
 mod storage_stalls {
     use super::*;
