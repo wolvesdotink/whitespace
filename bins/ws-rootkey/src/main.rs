@@ -675,6 +675,7 @@ mod tests {
     /// other process's entry is kept as it was, and nothing of this
     /// command is left. The rename never replaces, so no rollback ever
     /// touches the destination.
+    #[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
     #[test]
     fn a_destination_taken_during_generation_is_never_replaced_or_removed() {
         for taken in ["file", "full directory", "empty directory"] {
@@ -719,11 +720,11 @@ mod tests {
         }
     }
 
-    /// A destination whose name is 255 bytes long, the limit of a path
-    /// component on common filesystems: the staging name does not grow
-    /// with it, so both outputs are written and published.
+    /// A file destination whose name is 255 bytes long, the limit of a
+    /// path component on common filesystems: the staging name does not
+    /// grow with it, so the file is written and published.
     #[test]
-    fn a_destination_name_at_the_component_limit_is_staged_and_published() {
+    fn a_file_name_at_the_component_limit_is_staged_and_published() {
         let dir = Dir::new();
         let file = dir.0.join("f".repeat(255));
         publish_file(&file, b"bytes").unwrap_or_else(|f| panic!("{}", message(f)));
@@ -731,6 +732,16 @@ mod tests {
             std::fs::read(&file).unwrap_or_else(|e| panic!("{e}")),
             b"bytes"
         );
+        assert_eq!(dir.entries(), ["f".repeat(255)]);
+    }
+
+    /// A directory destination whose name is 255 bytes long. Publishing a
+    /// directory needs the rename that never replaces, so the test runs
+    /// only where `generate` is implemented.
+    #[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
+    #[test]
+    fn a_directory_name_at_the_component_limit_is_staged_and_published() {
+        let dir = Dir::new();
         let root = dir.0.join("r".repeat(255));
         let mut staging = Staging::new(&root).unwrap_or_else(|f| panic!("{}", message(f)));
         staging
@@ -739,10 +750,10 @@ mod tests {
         staging
             .publish_directory(&root)
             .unwrap_or_else(|f| panic!("{}", message(f)));
-        assert_eq!(dir.entries(), ["f".repeat(255), "r".repeat(255)]);
+        assert_eq!(dir.entries(), ["r".repeat(255)]);
     }
 
-    #[cfg(unix)]
+    #[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
     #[test]
     fn staging_is_private_and_a_staged_secret_too() {
         use std::os::unix::fs::PermissionsExt;
