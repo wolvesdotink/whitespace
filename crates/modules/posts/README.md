@@ -142,7 +142,7 @@ These are the choices of the first version. The project owner may change any of 
 | Decision | Chosen | Rejected, and why |
 |---|---|---|
 | Reading other modules' records | Interfaces in ws-core (`KeyDirectory`, `FollowGraph`) that identity and social implement, wired in by `ws-api` | Events: a revocation must be seen inside the publishing transaction, under a lock |
-| Media | Refused with `media_not_supported` (422), the module's own code | Designing a media interface now: the storage side does not exist yet |
+| Media | Refused with `media_not_supported` (422), the module's own code | Accepting posts with media now: the hub does not scan media yet, see the media module's README |
 | Read shape | The envelope, the record and the directory's signed answers for them | |
 | Key standings | The directory's signed answers. Each read attempt asks the directory for one batch covering the page and its lookahead, and sends the standing and certificate material for the posts on the returned page | Unsigned standings: a viewer that trusted them would depend on TLS, which sections 11 and 15 rule out. One set per post: a list would ask and send the same answer many times |
 | A media key outside its window | 503 `hub_key_unusable`, nothing stored but the clock reading | Signing anyway: no verifier would accept the record, and nobody would notice |
@@ -202,6 +202,6 @@ The tests here use stand-ins for the verifier, the key directory, the follow gra
 
 ## Not here yet
 
-- Image and video posts, which need the hub side of the storage protocol.
+- Image and video posts. The media module stores and serves manifests, but the hub does not scan media yet (step 3 of the publish gate), and this module does not read manifests yet.
 - Signing stored records again. This version does not sign stored publication records again under a current media key, which section 6.4 of the directory protocol allows in place of renewing a retired media key's certificate. Until then a record of a revoked or expired media key is not served.
 - Rate limiting, which belongs in a shared layer of `ws-api`.
