@@ -752,7 +752,7 @@ What the adapter adds:
 What is still open:
 
 - The `ws-node` binary. The hub's hosted storage mounts the router in `bins/ws-api`.
-- Reading hub key certificates (directory section 6.4). The operator still configures the hub grant keys and the cut-offs of retired ones, and removes a revoked key.
+- Reading hub key certificates (directory section 6.4). The provider still takes the hub grant keys and the rotation time of a retired one from configuration. The hosted hub checks that configuration against the hub key certificates at start, and does not start unless they certify the current key as active and retire the configured retired key at its configured time. A revoked key stops the start, so the operator removes it.
 - HTTP/2, which section 1 recommends. The connection loop speaks HTTP/1.1 only.
 - TLS termination. A host puts a proxy in front; no security property depends on it.
 - Limits per client address and per device key (section 10). A proxy in front can apply the per-address ones.

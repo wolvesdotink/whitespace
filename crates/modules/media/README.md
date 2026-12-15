@@ -92,15 +92,15 @@ What this cannot guarantee: an object the hub names can still be missing when a 
 
 ## Settings
 
-The binary reads them, see the top-level README for the whole list. All four of the first group must be set for hosted storage to run. With hosted storage off, all four media routes return 503 `hosted_storage_off` for otherwise valid requests. With only some of them, the hub refuses to start and names the missing ones.
+The binary reads them, see the top-level README for the whole list. The first three and `WS_HUB_GRANT_KEY_SEED` must be set for hosted storage to run. With none of the others set, hosted storage is off, and all four media routes return 503 `hosted_storage_off` for otherwise valid requests. With some of them set and one of those four missing, the hub refuses to start and names the missing ones. `WS_HUB_GRANT_KEY_SEED` alone does not turn hosted storage on: the key directory certifies the grant key also without it.
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `WS_STORAGE_DIR` | none | The directory of the filesystem backend. Run one hosted provider process per storage database and its bound filesystem directory. Startup rejects another process or a mismatched directory for that state. Startup automatically binds an empty database to an empty backend, and existing unbound storage requires validated adoption before recovery: run `ws-api --adopt-storage` once, see the top-level README. |
 | `WS_STORAGE_PROVIDER_ID` | none | The provider id, 64 lowercase hex digits. |
 | `WS_STORAGE_BASE_URL` | none | The provider's public base URL, by section 3 of the binding. Must be an HTTP or HTTPS base URL ending in `/hosted-storage`, without credentials, a query, a fragment or a trailing slash. |
-| `WS_HUB_GRANT_KEY_SEED` | none | The seed of the hub grant key, 64 lowercase hex digits. A secret. |
-| `WS_HUB_RETIRED_GRANT_KEY` | none | The ML-DSA-65 verification key of the hub grant key used before the current one, after a rotation, as `ws-api --print-grant-key` prints it: base64url without padding. Public. Set it together with `WS_HUB_GRANT_KEY_ROTATED_AT`, or neither. |
+| `WS_HUB_GRANT_KEY_SEED` | none | The seed of the hub grant key, 64 lowercase hex digits. A secret. The same key needs a certificate for the grant role, which the hub checks at start and the key directory serves. |
+| `WS_HUB_RETIRED_GRANT_KEY` | none | The ML-DSA-65 verification key of the hub grant key used before the current one, after a rotation, as `ws-api --print-grant-key` prints it: base64url without padding. Public. Set it together with `WS_HUB_GRANT_KEY_ROTATED_AT`, or neither. A hub key certificate must retire it at that time. |
 | `WS_HUB_GRANT_KEY_ROTATED_AT` | none | When the retired grant key stopped signing, in seconds since the Unix epoch. |
 | `WS_STORAGE_MAX_ACCOUNT_BYTES` | 10737418240 (10 GiB) | The most bytes one account may store, uploads in progress included. At least 1. |
 | `WS_STORAGE_MAX_UPLOADS` | 8 | The most uploads one account may run at once, 1 to 1024. |
@@ -113,7 +113,7 @@ The grant lifetime is not a setting: the time to upload the object at 1 Mbit/s p
 
 Grant issuance has a limit of its own, apart from upload admission: an account holds at most 64 grants that have not expired by the hub clock with the clock skew, counted under a lock of the account. The background task periodically removes grants that have expired by the hub clock plus the allowed skew, including while hosted storage is disabled.
 
-Rotating the hub grant key. Start the hub with the new signing seed, the retired key's ML-DSA-65 verification key and the time the retired key stopped signing. They go in `WS_HUB_GRANT_KEY_SEED`, `WS_HUB_RETIRED_GRANT_KEY` and `WS_HUB_GRANT_KEY_ROTATED_AT`. To get the verification key, run `ws-api --print-grant-key` with the old seed in `WS_HUB_GRANT_KEY_SEED` before the rotation; it prints the key and exits without starting the server. The hosted provider keeps accepting what the old key signed through the cut-offs of section 12: grants and leases until 3900 seconds after the rotation, delist pages until 900 seconds after it. The hub signs every new grant and lease with the new key. The retired key must differ from the current one. After the cut-offs, remove both settings.
+Rotating the hub grant key. Certify the new key for the grant role and the old key as retired at the time T it stops signing, with `ws-rootkey certify`. Start the hub with those certificates, the new signing seed, the retired key's ML-DSA-65 verification key and T. They go in `WS_HUB_GRANT_KEY_SEED`, `WS_HUB_RETIRED_GRANT_KEY` and `WS_HUB_GRANT_KEY_ROTATED_AT`. To get the verification key, run `ws-api --print-grant-key` with the old seed in `WS_HUB_GRANT_KEY_SEED` before the rotation; it prints the key and exits without starting the server. The hosted provider keeps accepting what the old key signed through the cut-offs of section 12: grants and leases until 3900 seconds after the rotation, delist pages until 900 seconds after it. The hub signs every new grant and lease with the new key. The retired key must differ from the current one. The hub refuses to start hosted storage if no certificate retires the old key at T, if a certificate revokes it, or if a certificate retires the new key, so the hosted provider's cut-offs are the ones every provider takes from the certificates (section 6.4 of the directory protocol). After the cut-offs, remove both settings.
 
 ## Protocol change
 
