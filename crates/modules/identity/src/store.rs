@@ -916,8 +916,10 @@ pub(crate) async fn lock_recorded_device(
 }
 
 /// The key ids of every device key of `account`, revoked ones included,
-/// in ascending order, or `None` if the account does not exist. Accounts
-/// are never deleted, so the two statements agree on whether it exists.
+/// in ascending order, or `None` if the account does not exist. A
+/// deletion can commit between the two statements. Then the second finds
+/// no keys, and the caller's second reading, which finds no account, makes
+/// it start again.
 pub(crate) async fn account_device_keys(
     conn: &mut PgConnection,
     account: &AccountId,
