@@ -60,15 +60,19 @@
 //! | [`lock_standing`], for another module | | `FOR SHARE`, in id order, before any lock of the caller | | the caller's, last | |
 //! | [`lock_recorded_root_key`], for the directory module | | `FOR SHARE`, before any lock of the caller but the configuration row | | the caller's, last | |
 //! | [`delete_account`] | | `FOR UPDATE` | `FOR UPDATE`, in key id order | yes | updates it, last |
-//! | [`lock_for_export`] | first, an advisory lock | `FOR SHARE` | | | `FOR NO KEY UPDATE NOWAIT`, last |
+//! | [`lock_for_export`] | first, an advisory lock | `FOR SHARE` | | | `FOR NO KEY UPDATE NOWAIT`, then the directory's configuration row shared, until the header is signed |
 //!
 //! Every transaction takes these locks in the order of the columns, so no
 //! two wait for each other in a cycle. Another module takes its own locks
 //! after [`lock_standing`] and before the clock, and never waits for an
 //! account or device key row while it holds one of its own that the
-//! deletion needs: the deletion needs none. An export waits for no lock
-//! after its account row: its `account_ids` lock is `NOWAIT`, and it takes
-//! its time with [`peek_hub_clock`] instead of the clock row.
+//! deletion needs: the deletion needs none. After its account row, an
+//! export waits only for the directory's configuration row, and only
+//! while a start that activates holds it, which takes none of these rows
+//! (see [`lock_for_export`]): its `account_ids` lock is `NOWAIT`, and it
+//! takes its time with [`peek_hub_clock`] instead of the clock row. It
+//! holds the configuration row from its check until the header is signed,
+//! and no longer.
 //!
 //! The export slots are transaction advisory locks `(EXPORT_SLOT_CLASS,
 //! n)` for `n` below [`MAX_EXPORTS`], tried without waiting. Every process
@@ -1556,7 +1560,8 @@ pub(crate) async fn watch_client(
 /// The result of [`lock_for_export`].
 pub(crate) enum ExportLock {
     /// The export holds a slot, the account's standing lock and the
-    /// account's export lock. The transaction is read-only from now on.
+    /// account's export lock, and the directory's configuration row until
+    /// [`release_export_fence`]. After that the transaction is read-only.
     Held,
     /// No account row is visible: the account does not exist, or no
     /// longer. The caller ends the transaction and asks why.
@@ -1578,14 +1583,23 @@ pub(crate) enum ExportLock {
 
 /// Begins the export transaction for `account` on `conn`, which holds no
 /// transaction: `REPEATABLE READ`, so every section reads one snapshot;
-/// then one free export slot; then the configuration check of `signer`,
-/// which holds the directory module's configuration row shared until the
-/// export ends, so a process whose hub key configuration is not the
-/// active one signs no export header; then the account's standing lock, `FOR
+/// then one free export slot; then the account's standing lock, `FOR
 /// SHARE` on its `accounts` row, so a deletion waits until the export
 /// ends; then the account's export lock, `FOR NO KEY UPDATE NOWAIT` on its
 /// `account_ids` row, which only another export of the same account holds
-/// at the same time; then read-only.
+/// at the same time; then, inside the savepoint `export_fence`, the
+/// configuration check of `signer`, which takes the directory module's
+/// configuration row shared, so a process whose hub key configuration is
+/// not the active one signs no export header. The route holds that row
+/// while it reads the clock and signs the header, and then releases it
+/// and makes the transaction read-only with [`release_export_fence`].
+///
+/// The configuration row comes after the account rows here, while the
+/// other transactions take it before them. That makes no cycle: only the
+/// activation at start takes the row exclusively, and it takes no account
+/// row, device key row or `account_ids` row, and waits for nothing an
+/// export holds. A shared request for the row is granted at once while
+/// only shared holders have it, also while an activation waits for them.
 ///
 /// The row locks name the account itself, so two accounts never share an
 /// export lock. Unless the result is [`ExportLock::Held`], the transaction
@@ -1702,22 +1716,6 @@ pub(crate) async fn lock_for_export(
     if slot.is_none() {
         return Ok(ExportLock::Busy);
     }
-    // The fence of every use of the directory key, before any account
-    // lock and while the transaction may still lock rows. Its row lock
-    // waits at most the export's lock timeout for a start that activates.
-    match signer.check_configuration(conn).await {
-        Ok(()) => {}
-        Err(LookupError::HubKeyUnusable(why)) => return Ok(ExportLock::Unusable(why)),
-        Err(LookupError::Busy) => return Ok(ExportLock::Busy),
-        Err(LookupError::Internal(what)) => return Err(Failure::Internal(what)),
-        Err(LookupError::Database(err)) if sqlstate_is(&err, SERIALIZATION_FAILURE) => {
-            return Ok(ExportLock::Conflict);
-        }
-        Err(LookupError::Database(err)) if is_export_timeout(&err) => {
-            return Ok(ExportLock::Busy);
-        }
-        Err(LookupError::Database(err)) => return Err(err.into()),
-    }
     hook!(env, ExportSnapshot);
     let bytes = &account.as_bytes()[..];
     let found = sqlx::query_scalar::<_, i32>(
@@ -1747,14 +1745,47 @@ pub(crate) async fn lock_for_export(
         Err(err) if is_export_timeout(&err) => return Ok(ExportLock::Busy),
         Err(err) => return Err(err.into()),
     }
-    match sqlx::query("SET TRANSACTION READ ONLY")
+    match sqlx::query("SAVEPOINT export_fence")
         .execute(&mut *conn)
         .await
     {
-        Ok(_) => Ok(ExportLock::Held),
-        Err(err) if is_export_timeout(&err) => Ok(ExportLock::Busy),
-        Err(err) => Err(err.into()),
+        Ok(_) => {}
+        Err(err) if is_export_timeout(&err) => return Ok(ExportLock::Busy),
+        Err(err) => return Err(err.into()),
     }
+    // The fence of every use of the directory key, inside the savepoint,
+    // so [`release_export_fence`] lets go of its row lock once the header
+    // is signed. Its row lock waits at most the export's lock timeout for
+    // a start that activates.
+    match signer.check_configuration(conn).await {
+        Ok(()) => Ok(ExportLock::Held),
+        Err(LookupError::HubKeyUnusable(why)) => Ok(ExportLock::Unusable(why)),
+        Err(LookupError::Busy) => Ok(ExportLock::Busy),
+        Err(LookupError::Internal(what)) => Err(Failure::Internal(what)),
+        Err(LookupError::Database(err)) if sqlstate_is(&err, SERIALIZATION_FAILURE) => {
+            Ok(ExportLock::Conflict)
+        }
+        Err(LookupError::Database(err)) if is_export_timeout(&err) => Ok(ExportLock::Busy),
+        Err(LookupError::Database(err)) => Err(err.into()),
+    }
+}
+
+/// Lets go of the export's fence: rolls back to the savepoint that
+/// [`lock_for_export`] set before the configuration check, which releases
+/// the configuration row and nothing else, then makes the transaction
+/// read-only. The export keeps its slot, its account locks and its
+/// snapshot. The route calls it once the export header is signed, so a
+/// start that activates waits for an export only that long, not for the
+/// whole export. Read-only comes last: Postgres refuses a row lock, the
+/// fence's included, in a read-only transaction.
+pub(crate) async fn release_export_fence(conn: &mut PgConnection) -> Result<(), Failure> {
+    for sql in [
+        "ROLLBACK TO SAVEPOINT export_fence",
+        "SET TRANSACTION READ ONLY",
+    ] {
+        sqlx::query(sql).execute(&mut *conn).await?;
+    }
+    Ok(())
 }
 
 /// Ends the transaction that [`lock_for_export`] began, whatever state it

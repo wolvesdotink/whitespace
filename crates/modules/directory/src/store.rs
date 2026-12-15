@@ -181,11 +181,20 @@
 //!   for a lock. An account deletion takes the account row and the device
 //!   key rows exclusively.
 //! - A publication of the posts module takes a post id lock, the
-//!   configuration row shared, account rows shared, a device key row
-//!   shared, the publication counter, the clock row, then its media key
-//!   row and the outbox.
-//! - Neither takes a permit, a signing lock of this module or a row of its
-//!   tables, and the identity module takes no configuration row.
+//!   configuration row shared, a device key row shared, the publication
+//!   counter, the clock row, then its media key row and the outbox. A
+//!   deletion of a post takes a post id lock and then the account row
+//!   shared.
+//! - An account export of the identity module takes an export slot, the
+//!   account row shared and its `account_ids` row, and then the
+//!   configuration row shared, through the export signer's configuration
+//!   check, inside a savepoint it rolls back to once the export header is
+//!   signed. It takes the configuration row after the account rows, but
+//!   only a start takes that row exclusively, and a start takes no account
+//!   row, so this closes no cycle.
+//! - None of these takes a permit, a signing lock of this module or a row
+//!   of its tables, and the identity module takes the configuration row
+//!   only for an export.
 //! - The erasure handler of this module ([`erase`]) deletes rows of
 //!   `key_standings` and `root_key_statements` in a transaction that takes
 //!   no other lock.
@@ -195,9 +204,11 @@
 //! key rows, the publication counter and this module's signing locks (no
 //! transaction takes both),
 //! the clock row, then the rows each module writes last. Each transaction
-//! takes its locks in that order and holds them until it commits, so it
-//! waits only for a lock later in the order than every lock it holds, and
-//! no chain of waits closes into a cycle. A permit is taken only while no
+//! but the export takes its locks in that order and holds them until it
+//! commits, so it waits only for a lock later in the order than every lock
+//! it holds, and no chain of waits closes into a cycle. The export waits
+//! after its account rows only for a start, which waits for no account
+//! row, so it adds no cycle either. A permit is taken only while no
 //! database lock is held, so a permit holder never waits for a lookup
 //! that waits for a permit. Shared locks on one device key do not
 //! conflict with each other, so lookups never wait for each other at

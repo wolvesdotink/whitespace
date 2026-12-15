@@ -279,6 +279,16 @@ impl Hub {
             .migrate(&pool)
             .await
             .unwrap_or_else(|err| panic!("{err}"));
+        // The row the test signer's configuration check takes shared, as
+        // the directory's check takes its configuration row.
+        sqlx::raw_sql(
+            "CREATE SCHEMA IF NOT EXISTS test_fence;
+             CREATE TABLE IF NOT EXISTS test_fence.configuration (singleton boolean PRIMARY KEY);
+             INSERT INTO test_fence.configuration VALUES (true) ON CONFLICT DO NOTHING;",
+        )
+        .execute(&pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
         let signer = TestExportSigner::new(&hub_root);
         let configuration_active = Arc::clone(&signer.active);
         let state = AppState::new(pool.clone())
@@ -791,14 +801,17 @@ impl ExportHeaderSigner for TestExportSigner {
         ws_protocol::identity::check_export_signer(&self.keyring, &key_id(&self.key), at)
     }
 
-    /// Runs a statement on the export's connection, as the directory's
-    /// check does, without taking a lock another test transaction needs.
+    /// Takes the row of `test_fence.configuration` shared on the export's
+    /// connection, as the directory's check takes its configuration row.
+    /// Only a test that stands for a start takes the row exclusively.
     fn check_configuration<'a>(
         &'a self,
         conn: &'a mut sqlx::PgConnection,
     ) -> ws_core::LookupFuture<'a, ()> {
         Box::pin(async move {
-            sqlx::query("SELECT 1").execute(&mut *conn).await?;
+            sqlx::query("SELECT 1 FROM test_fence.configuration WHERE singleton FOR SHARE")
+                .execute(&mut *conn)
+                .await?;
             if self.active.load(Ordering::SeqCst) {
                 Ok(())
             } else {

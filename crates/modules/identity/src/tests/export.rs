@@ -1,7 +1,8 @@
 //! The export's limits and its races with a deletion: the shared slots,
 //! the account's own export lock, the deadline from acceptance, a reader
-//! that goes away, a snapshot that a deletion overtakes, and the
-//! deletion's checks before and under its locks.
+//! that goes away, a snapshot that a deletion overtakes, the
+//! deletion's checks before and under its locks, and how long the export
+//! holds the configuration row a start takes.
 //!
 //! As in `deletion`, hooks fix the order of operations. A slot that
 //! another process holds is a session advisory lock that the test takes on
@@ -205,6 +206,55 @@ async fn an_export_whose_rows_changed_after_its_snapshot_tries_again(pool: PgPoo
             .unwrap_or_else(|e| panic!("{e}")),
     );
     assert_eq!(lines.last().map(|l| l["type"].clone()), Some("end".into()));
+}
+
+// The fence.
+
+/// Whether a start could take the configuration row now, as the
+/// activation does, exclusively, without waiting.
+async fn start_takes_the_configuration(pool: &PgPool) -> bool {
+    let mut conn = connection(pool).await;
+    let mut tx = conn.begin().await.unwrap_or_else(|err| panic!("{err}"));
+    let taken =
+        sqlx::query("SELECT 1 FROM test_fence.configuration WHERE singleton FOR UPDATE NOWAIT")
+            .execute(&mut *tx)
+            .await;
+    let _ = tx.rollback().await;
+    match taken {
+        Ok(_) => true,
+        Err(err) if err.as_database_error().and_then(|e| e.code()).as_deref() == Some("55P03") => {
+            false
+        }
+        Err(err) => panic!("{err}"),
+    }
+}
+
+/// The export holds the configuration row from its check until the header
+/// is signed. While it writes the bundle, a start takes the row at once.
+#[sqlx::test(migrations = false)]
+async fn a_start_does_not_wait_for_a_running_export(pool: PgPool) {
+    let (hub, gates) = gated_hub_with(pool, |identity| identity).await;
+    let account = hub.create_account().await;
+    let locked = gates.arm(Point::ExportLocked);
+    let writing = gates.arm(Point::ExportWriting);
+    let (recipient, export) = spawn_export(&hub, &account);
+    locked.reached().await;
+    assert!(
+        !start_takes_the_configuration(&hub.pool).await,
+        "the export holds its fence before it signs"
+    );
+    locked.release();
+    writing.reached().await;
+    assert!(
+        start_takes_the_configuration(&hub.pool).await,
+        "a start waits for a running export"
+    );
+    writing.release();
+    let (status, _, sealed, failed) = joined(export).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!failed);
+    assert!(hub.open_export(&recipient, &sealed).is_ok());
+    wait_until_released(&hub.pool).await;
 }
 
 // The slots and the account's export lock.

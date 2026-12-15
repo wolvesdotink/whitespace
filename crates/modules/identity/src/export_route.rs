@@ -227,12 +227,16 @@ pub(crate) async fn export(
         Failure::Database(err) if store::is_export_timeout(&err) => busy(),
         other => other,
     })?;
-    let Prepared { conn, exported_at } = prepared;
+    let Prepared {
+        mut conn,
+        exported_at,
+    } = prepared;
     // The directory key and its certificates must be usable at the time
     // the header carries, by the hub clock, however long the hub has run.
-    // The export transaction holds the configuration row from before this
-    // check until it ends, so the certificates are the ones the hub
-    // retains. Dropping the connection ends the export transaction.
+    // The export transaction holds the configuration row from before the
+    // clock reading until the header is signed, so the certificates are the
+    // ones the hub retains. Dropping the connection ends the export
+    // transaction.
     if signer.check_usable(exported_at).is_err() {
         drop(conn);
         return Err(unavailable().into());
@@ -252,6 +256,24 @@ pub(crate) async fn export(
     let (sealer, opening) = ExportSealer::start(&header, &shared_secret, &signer.certificates())
         .map_err(|_| Failure::Internal("the export header could not be framed"))?;
     drop(shared_secret);
+    // The header is signed: the export lets go of the configuration row,
+    // so a start that activates does not wait for the rest of the export.
+    // A failure here drops the connection, which ends the transaction.
+    match tokio::time::timeout_at(deadline, store::release_export_fence(&mut conn)).await {
+        Ok(Ok(())) => {}
+        Ok(Err(Failure::Database(err))) if store::is_export_timeout(&err) => {
+            drop(conn);
+            return Err(busy().into());
+        }
+        Ok(Err(failure)) => {
+            drop(conn);
+            return Err(failure.into());
+        }
+        Err(_) => {
+            drop(conn);
+            return Err(busy().into());
+        }
+    }
 
     let bundle_header = BundleHeader {
         account: text::hex(account.as_bytes()),
