@@ -1,0 +1,159 @@
+# ws-media
+
+The media module: upload grants, media manifests and the leases that keep their objects at the hub's hosted storage provider, in the Postgres schema `media`. It implements the hub side of [the storage protocol](../../../docs/protocol/storage.md) for the hub's own provider. The module depends on no other module crate and reads no other module's tables. It reads key standing and the hub clock through the `KeyDirectory` of ws-core, which the identity module implements, and reaches the provider through its own `HostedStorage` trait, which `ProviderStorage` implements over a `ws_storage::Provider` in the same process. It implements `ManifestRecords` of ws-core as `MediaRecords`, for the posts module later.
+
+The crate docs (`cargo doc -p ws-media --open`) hold the full rules, and the store's module docs the locks. This file is the short version.
+
+## Routes
+
+Every answer carries `Cache-Control: no-store`, so a deleted manifest stops being served at once.
+
+| Route | Signed | Does | Answers |
+|---|---|---|---|
+| `POST /media/grants` | yes | Signs an upload grant for the caller | 200, 400, 401, 409, 413, 429, 503 |
+| `PUT /media/manifests/{manifest_id}` | yes | Registers a manifest of the caller | 201 accepted, 200 accepted before, 400, 401, 403, 409, 413, 422, 503 |
+| `GET /media/manifests/{manifest_id}` | yes | A manifest of the caller, its receipt and its objects | 200, 400, 401, 404, 413, 503 |
+| `DELETE /media/manifests/{manifest_id}` | yes | Deletes a manifest of the caller | 204, 400, 401, 404, 413, 503 |
+
+The hub authorizes `GET` and `DELETE` only for the creating account. Any other account gets the same 404 as for a manifest id the hub never accepted, from the same lookup, and an unsigned request gets 401. DELETE checks ownership before acquiring the manifest's advisory lock. A foreign or unknown manifest ID returns `manifest_not_found` without acquiring that lock.
+
+What this does not hide. An observer who can read the application messages can learn content ids from grant requests and uploads and the signed manifest envelope from registration. A provider serves any available object to a requester who knows its content id. The gate controls what the hub serves. Confidentiality of unpublished media is outside this version's application-layer guarantees. No security property depends on TLS. Application-layer confidentiality for unpublished media is open work, see "Not here yet".
+
+Bodies. Envelopes are base64url without padding, content ids and manifest ids 66 lowercase hex digits, account ids 32, provider ids 64 and grant ids 32. Times are seconds since the Unix epoch.
+
+- `POST /media/grants` takes `{"content_id", "size", "media_type", "role"}` with the codes of sections 7.1 and 7.2, and answers `{"grant", "grant_id", "provider_id", "base_url", "expires_at"}`. The app uploads to `base_url` by [the HTTP binding](../../../docs/protocol/storage-http.md).
+- `PUT /media/manifests/{manifest_id}` takes `{"manifest": "<envelope>"}` and answers `{"manifest_id", "received_at", "expires_at"}`, with `expires_at` null for a manifest that does not expire. A 201 also has `Location: /media/manifests/{manifest_id}`.
+- `GET /media/manifests/{manifest_id}`: `{"manifest_id", "account", "manifest", "received_at", "expires_at", "objects": [{"content_id", "size", "media_type", "role", "locations": [{"provider_id", "base_url"}], "lost", "unconfirmed"}]}`. `lost` means the latest recorded acknowledgement reported the object absent. When the latest acknowledgement reports it present, the hub uses the greatest acknowledged retention deadline recorded for the manifest. The object is `unconfirmed` and has no location once the hub clock reaches that deadline. A lost object has no location either. The JSON receipt is for creator workflow. A viewer must obtain a hub-signed or directory-signed receipt before checking the signer's standing.
+
+## Refusals
+
+Every refusal is an RFC 9457 problem with a stable `code`. Missing-object, size-mismatch, and hash-mismatch responses list the affected content ids in `objects`, in the manifest's order, so the app knows which to upload again. `unsupported_location` lists the entries at fault the same way.
+
+| Status | Codes |
+|---|---|
+| 400 | `malformed`, `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`, `unknown_media_type`, `manifest_id_mismatch` |
+| 403 | `wrong_signer`, `bad_signature`, `wrong_account` |
+| 404 | `manifest_not_found` |
+| 409 | `objects_missing`, `storage_full`, `manifest_deleted`. `storage_full` answers a grant whose object would pass the account's byte limit (an object a live hold of the account already charges adds nothing), and a registration whose lease the provider refused for that limit |
+| 422 | `not_yet_valid`, `expired`, `unsupported_location`, `size_mismatch`, `hash_mismatch` |
+| 429 | `rate_limited`: the account is at its concurrent-upload limit or its unexpired-grant limit. The response includes `Retry-After`. |
+| 503 | `hosted_storage_off`, `unavailable` with `Retry-After: 5` |
+
+The codes of section 18 of the storage protocol keep their names, and so do `rate_limited` of the binding and `wrong_account` of the post protocol. `manifest_id_mismatch`, `unsupported_location`, `objects_missing`, `storage_full`, `manifest_deleted`, `manifest_not_found` and `hosted_storage_off` are the module's own.
+
+## Registering a manifest
+
+In this order (section 8 of the storage protocol):
+
+1. Without a lock: the hub verifies the manifest against its record of the signing key at the hub clock, checks that every entry lists no location or only the hosted provider, and fetches and verifies every object it has not verified before (gate steps 1 and 2). A content id names exact bytes, so a verified content id and size stays verified.
+2. It takes the manifest id's lock. A manifest id it has a row for is a retry. An authenticated retry of a known manifest returns its original receipt, or `manifest_deleted` if its account deleted it. The hub verifies the envelope and its account against the recorded acceptance first (`wrong_signer`, `wrong_account`), and runs no time check, so a retry after the age of a story has passed gets the same answer.
+3. It signs one lease for all objects (a manifest has at most 64, a lease may list 2048), to the story's expiry time or for one term, and delivers it on the condition that every listed object is present. The in-process provider applies the lease only when every listed object is present at the atomic lease decision. An `objects_missing` refusal from this decision leaves existing holds unchanged and creates no holds. A subsequent loss can make an object unavailable after that decision. A refusal for the account's byte limit gives `storage_full`, and the provider changed nothing. Otherwise the hub checks the acknowledgement (gate step 4).
+4. It takes the shared lock of the signing key, then reads and stores the receipt time from the hub clock, after every acknowledgement arrived.
+5. It verifies the manifest again at the receipt time and records it.
+
+A revocation of the signing key either committed before step 4, so the hub sees it and refuses, or waits for the key until the registration commits and then reads the clock, so its R is at or after the receipt time. The store's module docs give the whole argument and the lock order.
+
+Registration and renewal hold the exclusive manifest lock while awaiting the in-process provider. Both wait before taking the hub clock lock. A retry takes the exclusive manifest lock and the shared signing-key lock, then verifies against the recorded receipt time. A renewal takes the exclusive manifest lock, delivers the lease if due, then takes the hub clock lock before updating media rows.
+
+### What a registration can leave behind
+
+For a new registration, the hub verifies objects it has no recorded verification for. It then sends one lease for the intended retention. The in-process provider applies the lease only when every listed object is present at the atomic lease decision. An `objects_missing` refusal from this decision leaves existing holds unchanged and creates no holds. A subsequent loss can make an object unavailable after that decision. If the provider applies a lease and the hub later refuses or fails to record the registration, the resulting holds can remain chargeable through the applied lease's deadline plus provider clock skew.
+
+That is the orphan-hold policy, and these are its invariants:
+
+- A registration refused before step 3 delivers no lease and leaves no hold. A refusal in step 3 (`objects_missing`, `storage_full`) leaves no hold either: the provider applied nothing.
+- A registration that fails after the provider applied its lease, from a revocation that commits during step 3, a story that became too old, a database failure, or an answer that never reached the hub, leaves the holds that lease created. The hub keeps no record of that lease and never renews it, because renewal reads only recorded manifests. The holds stay chargeable through the lease's deadline plus the provider's clock skew of 300 seconds, at most one term, and then the provider releases them. A retry of the same registration delivers a new lease, which replaces nothing and raises the holds' retain until again.
+- The conditional lease is an operation of the in-process provider only. The protocol and its HTTP binding have no such operation. A remote provider over HTTP applies a lease to every listed content id, present or not, so a registration refused for a missing object would leave holds on the present objects through that lease's deadline plus skew. The hub talks to no remote provider yet. A short preliminary lease can limit the holds left by an initial missing-object result. A later ordinary lease can still apply when an object disappears between deliveries.
+
+Every answer that acts on a hub clock reading stores that reading first: a refusal in step 1, a read that finds a story expired, and a read that withholds a location because the acknowledged retention passed. So a story that the hub once found expired stays expired when the system clock goes back, also across a restart.
+
+## Leases and deletion
+
+- A story's lease keeps its objects until the story's expiry time and is never renewed (section 17).
+- A manifest without an expiry time gets a lease of the configured term, renewed while the manifest is live: not deleted, and its signing key not revoked at or before its receipt time. The renewal worker starts attempting renewal before the current lease ends, with scheduling margin for polling, backlog and failed attempts. The binary calls `renew_leases` every ten minutes. Each lease has a next attempt time of its own: one hour before half the term remains after a complete renewal, so a two-day lease is first tried more than a day before it ends, as section 10.4 asks. A pass reads every due lease in pages of 256, earliest first.
+- A failed attempt counts against the lease and moves its next attempt a backoff later (10 minutes, doubling up to an hour), apart from its retain until, so leases that keep failing never hold back the others. Renewal transactions for a manifest run one at a time. If a transaction ends before recording its outcome, a later failure update applies only if the attempt counter still matches.
+- A complete renewal schedules its next attempt from the effective acknowledged retain-until. After the operator lowers the term, a renewal that would not extend the stored lease delivers nothing and schedules its next attempt from the stored retain until, unless an object of the manifest is lost. While a manifest has a lost object, renewal remains eligible even if the current term would leave retention unchanged. The worker schedules retries with a backoff capped at one hour. Polling, backlog, downtime, and unsuccessful deliveries can delay the next successful presence check.
+- A renewal whose acknowledgement reports objects absent still records the new lease, which the provider applied to every listed content id. It marks those objects lost, the read names no location for them, and the next attempt comes after the same backoff. An accepted renewal that finds the file missing reports the object absent and reconciles the missing generation. A renewal refused for quota changes no attachment. After the creator uploads a missing object under a new grant, renewal restores its location once the provider confirms that the replacement bytes are available. A replacement adds zero projected bytes while a live sized hold of the account covers it, or when an equivalent pending upload already counts. The `lost` flag can outlast both. The grant check counts the replacement as new bytes once neither a live sized hold nor an equivalent pending upload covers it.
+- Deleting a manifest stops future renewals. It shortens no lease the provider already applied: the provider stops serving the objects after every lease and upload hold that keeps them ends, including clock skew, and removes the bytes through cleanup. The hub records the greatest lease deadline whose acknowledgement it successfully stored, which can reflect an older, longer term than the last renewal's. The provider continues to honor every applied lease and upload hold through its deadline plus clock skew, including a lease whose acknowledgement the hub failed to record.
+- An object that another live manifest names, of any account, stays, because that manifest's leases keep being renewed. The provider charges an object to every account whose lease or upload hold keeps it, and stops charging an account once its own holds end. The provider admits a new account hold only if it fits within the account's byte limit, including pending uploads and reserved capacity for absent objects. A registration whose lease the provider refuses for that limit gets `storage_full`.
+
+This needs a change to the storage protocol, see "Protocol change" below.
+
+### Object availability as the hub reports it
+
+These are the invariants of the `locations`, `lost` and `unconfirmed` fields of a read:
+
+- The hub names the hosted provider as a location for an object only while its latest recorded acknowledgement for the manifest reported the object present and the hub clock is before the greatest acknowledged retention deadline recorded for the manifest. The provider keeps the object at least until then plus its clock skew, so a named location is never one the provider may already have dropped for retention reasons. A file loss reaches the manifest read when a renewal acknowledgement reporting absence is successfully recorded. Stories have no renewals, and an attempted renewal can fail, so a read can name a location whose file is gone until its retention deadline.
+- `lost` means the latest recorded acknowledgement reported the object absent. When the latest acknowledgement reports it present, the hub uses the greatest acknowledged retention deadline recorded for the manifest. The object is `unconfirmed` and has no location once the hub clock reaches that deadline. An object reported absent has `lost` set, even after that deadline passes.
+- A read that withholds a location because the retention passed stores the hub clock reading first, so a system clock set back later never restores it.
+- While a manifest has a lost object, renewal remains eligible even if the current term would leave retention unchanged. The worker schedules retries with a backoff capped at one hour. Polling, backlog, downtime, and unsuccessful deliveries can delay the next successful presence check.
+
+What this cannot guarantee: an object the hub names can still be missing when a viewer fetches it, if the provider lost the file after its latest acknowledgement. The provider answers 404 for it then. The read marks it lost only once a renewal acknowledgement reporting it absent is successfully recorded; stories have no renewals, and an attempted renewal can fail.
+
+## Settings
+
+The binary reads them, see the top-level README for the whole list. Hosted storage runs when `WS_STORAGE_DIR`, `WS_STORAGE_PROVIDER_ID`, `WS_STORAGE_BASE_URL` and `WS_HUB_GRANT_KEY_SEED` are set. When no setting of this table other than `WS_HUB_GRANT_KEY_SEED` is set, hosted storage is off, and all four media routes return 503 `hosted_storage_off` for otherwise valid requests. When any setting of this table other than `WS_HUB_GRANT_KEY_SEED` is set and one of those four is missing, the hub refuses to start, names the first missing one and lists all four. `WS_HUB_GRANT_KEY_SEED` alone does not turn hosted storage on: the key directory certifies the grant key also without hosted storage.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `WS_STORAGE_DIR` | none | The directory of the filesystem backend. Run one hosted provider process per storage database and its bound filesystem directory. Startup rejects another process or a mismatched directory for that state. Startup automatically binds an empty database to an empty backend, and existing unbound storage requires validated adoption before recovery: run `ws-api --adopt-storage` once, see the top-level README. |
+| `WS_STORAGE_PROVIDER_ID` | none | The provider id, 64 lowercase hex digits. |
+| `WS_STORAGE_BASE_URL` | none | The provider's public base URL, by section 3 of the binding. Must be an HTTP or HTTPS base URL ending in `/hosted-storage`, without credentials, a query, a fragment or a trailing slash. |
+| `WS_HUB_GRANT_KEY_SEED` | none | The seed of the hub grant key, 64 lowercase hex digits. A secret. The same key needs a certificate for the grant role, which the hub checks at start and the key directory serves. |
+| `WS_HUB_RETIRED_GRANT_KEY` | none | The ML-DSA-65 verification key of the hub grant key used before the current one, after a rotation, as `ws-api --print-grant-key` prints it: base64url without padding. Public. Set it together with `WS_HUB_GRANT_KEY_ROTATED_AT`, or neither. A hub key certificate must retire it at that time. |
+| `WS_HUB_GRANT_KEY_ROTATED_AT` | none | When the retired grant key stopped signing, in seconds since the Unix epoch. |
+| `WS_STORAGE_MAX_ACCOUNT_BYTES` | 10737418240 (10 GiB) | The most bytes one account may store, uploads in progress included. At least 1. |
+| `WS_STORAGE_MAX_UPLOADS` | 8 | The most uploads one account may run at once, 1 to 1024. |
+| `WS_STORAGE_SWEEP_INTERVAL_SECS` | 300 | How often the provider sweeps, 1 to 600, so that a deletion falls well inside the hour the protocol allows. |
+| `WS_MEDIA_LEASE_DAYS` | 7 | The lease term of a manifest without an expiry time, 2 to 365 days. |
+
+The defaults are proposals for the owner to confirm. 10 GiB holds a few thousand full-size photos per account; 8 uploads at once lets an app send a post of several photos in parallel. Seven days keeps the work of renewal low (one lease per manifest every three and a half days) and bounds how long a deleted post's objects stay.
+
+The grant lifetime is not a setting: the time to upload the object at 1 Mbit/s plus a minute, at least 15 minutes and at most the protocol's hour.
+
+Grant issuance has a limit of its own, apart from upload admission: an account holds at most 64 grants that have not expired by the hub clock with the clock skew, counted under a lock of the account. The background task periodically removes grants that have expired by the hub clock plus the allowed skew, including while hosted storage is disabled.
+
+Rotating the hub grant key. Certify the new key for the grant role and the old key as retired at the time T it stops signing, with `ws-rootkey certify`. Start the hub with those certificates, the new signing seed, the retired key's ML-DSA-65 verification key and T. They go in `WS_HUB_GRANT_KEY_SEED`, `WS_HUB_RETIRED_GRANT_KEY` and `WS_HUB_GRANT_KEY_ROTATED_AT`. To get the verification key, run `ws-api --print-grant-key` with the old seed in `WS_HUB_GRANT_KEY_SEED` before the rotation; it prints the key and exits without starting the server. The hosted provider keeps accepting what the old key signed through the cut-offs of section 12: grants and leases until 3900 seconds after the rotation, delist pages until 900 seconds after it. As every provider does, it stops accepting the old key once its certificates end, so no cut-off is later than the latest valid until of the old key's certificates that the hub loaded at start, plus 300 seconds. The hub signs every new grant and lease with the new key. The retired key must differ from the current one. The hub refuses to start hosted storage if no certificate retires the old key at T, if a certificate revokes it, or if a certificate retires the new key, so the hosted provider's cut-offs are the ones every provider takes from the certificates (section 6.4 of the directory protocol). After the cut-offs, remove both settings.
+
+## Protocol change
+
+Sections 8 (publish gate step 4), 9.2, 10.4 and question 4 of section 20 of the storage protocol said that a manifest without an expiry time gets a lease without end. Such a lease can never be shortened in version 1, so its objects could never leave the provider, not after the post is deleted, and not after the account is deleted, which the product plan requires ("A storage provider deletes an object once no live reference to it remains"). The change allows a lease with an end that the hub renews while the manifest is live, and says what follows for deletion.
+
+A lease with an end also changes what publication promises. The changed text says so:
+
+- Section 9.2: "Before serving a derivation, the hub MUST fetch, verify and scan each listed object and receive a present acknowledgement from each listed provider for a lease covering that object at least until the manifest expires. For a manifest without an expiry time, that lease may have no end or an end the hub renews while it serves the derivation."
+- Section 10.4, the failure bullet: "Initial lease acknowledgements protect publication against failed initial delivery. For a finite lease, missed renewals can still make an already published object unavailable." The hub's own text in section 10.4 adds that other leases and upload holds can still keep the objects of a lease that ended.
+- Section 17.3, the table of retention reasons: a highlight's lease has no end, or an end the hub renews while it keeps the highlight.
+- Section 17.5, the row on dropped or delayed leases: renewals that keep failing until a finite lease ends make the object unavailable.
+- Question 4 of section 20: "If the hub gives these leases an end and stops renewing them at deletion, the last such lease ends at the greatest deadline of the applied leases. Other leases and upload holds can retain the same bytes, and provider skew and cleanup still apply."
+
+The HTTP binding's section 13 says how the hosted provider counts stored bytes: an account pays for an object while its own upload hold or one of its leases keeps it. The provider admits a new account hold with a known size only if it fits within the account's byte limit, including pending uploads. A lease on an absent object can record retention before the provider knows the object's size. When an upload would attach those bytes, the provider admits the resulting live charges together with the attachment. If a resulting charge exceeds an account's limit, the upload is refused and the object remains absent. The uploader then gets `rate_limited`, as for any upload over a byte limit. Section 10 of the binding adds the `storage_full` refusal of a lease.
+
+## Not here yet
+
+- Scanning, step 3 of the publish gate. The posts module still refuses posts with media.
+- A viewer endpoint for published manifests, and a hub-signed receipt for it. The JSON receipt is for creator workflow. A viewer must obtain a hub-signed or directory-signed receipt before checking the signer's standing (section 12 of the storage protocol); for the manifest of a post the publication record carries it.
+- Repair of lost objects by the hub. The hub has no second copy, so the creator uploads a lost object again.
+- Application-layer confidentiality for unpublished media. An observer who can read the application messages can learn content ids from grant requests and uploads and the signed manifest envelope from registration. A provider serves any available object to a requester who knows its content id. The gate controls what the hub serves. Confidentiality of unpublished media is outside this version's application-layer guarantees. Closing that needs encryption at the application layer, which is an owner decision.
+- Providers other than the hosted one, and the hub delist feed (binding section 7.1). An entry that lists another provider is refused with `unsupported_location`.
+- Derivations, thumbnails, video handling, moderation and usage metering.
+- Grant revocation: a grant stays valid until it expires, also after the device key that asked for it is revoked. The provider checks only the grant.
+
+## Events
+
+| Topic | Payload |
+|---|---|
+| `media.manifest_registered` | `manifest_id`, `account` |
+| `media.manifest_deleted` | `manifest_id`, `account` |
+
+A retry, a second deletion, and a refused or failed request publish nothing.
+
+## Tests
+
+- `src/tests/concurrency.rs`: the races, ordered with test hooks and lock waits, never with sleeps: two copies of one registration, a registration against a revocation in both orders and with R equal to and after the receipt time, a registration against a deletion in both orders, an object lost between its check and the lease, a deletion during a registration and a deletion by another account that never wait for the lock, a renewal against a deletion in both orders, two renewal passes at once with a delivered and with a failed lease, and a failure noted late that must not undo a later renewal.
+- `src/tests/renewal.rs`: a full page of failing leases followed by a healthy one, and a pass over several pages.
+- `tests/routes.rs`: the routes, every refusal, and the boundaries: grant lifetime, the byte and upload limits, the role's size limit, `not_yet_valid`, the age of a story, and a story's expiry time, each at the boundary and one step either side.
+- `tests/leases.rs`: the one lease at registration, the renewal boundary with its margin, a two-day lease that becomes due between ticks, a story that is never renewed, an object two manifests share, revocations, a provider that loses an object or is not ready, an object that becomes unconfirmed when renewals fail across its acknowledged retain until, a registration refused with `storage_full`, a registration refused for a missing object that applies no lease, a lower term after a restart that defers the renewal, a lower term that keeps rechecking a lost object until its bytes are back, and a system clock set back after a read found an object unconfirmed.
+- `tests/provider.rs`: the same module with a real `ws_storage::Provider`: grant, upload, registration, deletion, and the provider's sweep once the last lease ended, a shared object and what each account is charged, a story, the provider enforcing the limits, a renewal at the old term plus 299 and plus 300 seconds with and without a restart, a restart after the retention deadline, grants that compete at upload admission, the reclaim of expired grants, a two-object manifest whose provider loses one file and gets it back by a new upload, a lease over the byte limit that refuses the registration, a replacement grant at the exact byte limit after a loss, a registration refused for a missing object that charges nothing, and the holds of a lease the hub failed to record, which end with that lease.
+
+The tests need Postgres at `DATABASE_URL`. `tests/common` stands in for the request verifier, the key directory and the provider. The tests in `bins/ws-api` run the routes with the real identity module and a real provider.

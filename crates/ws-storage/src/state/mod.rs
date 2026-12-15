@@ -37,7 +37,9 @@ use std::future::Future;
 
 use ws_protocol::{AccountId, ContentId, GrantId, MediaType, ObjectState, UnixTime};
 
-pub use postgres::{MIGRATIONS, PgStateStore, SCHEMA};
+pub use postgres::{
+    BackendBinding, ClaimMode, Inventory, MIGRATIONS, PgStateStore, SCHEMA, StateClaim,
+};
 
 use crate::{AccountLimits, AccountUsage, GenerationId, StorageError, SystemClock, UploadId};
 
@@ -77,6 +79,9 @@ pub struct Reservation {
     pub grant_expires_at: UnixTime,
     /// The account the grant names, for accounting and its limits.
     pub account: AccountId,
+    /// The grant's content id. An upload of an object that a live hold of
+    /// the account already charges adds no bytes to the account's usage.
+    pub content_id: ContentId,
     /// The grant's size.
     pub size: u64,
     /// The limits of the account, checked in the same step.
@@ -99,7 +104,7 @@ pub enum ReserveOutcome {
     /// was changed and no clock was read.
     InUse,
     /// The upload would pass a limit of its account. Nothing was changed
-    /// and no clock was read.
+    /// and no clock reading was stored.
     Limited,
 }
 
@@ -141,13 +146,17 @@ pub enum CompleteOutcome {
 pub enum ServableOutcome {
     /// The staged generation is now attached and the upload hold started.
     Attached {
-        /// The generation of an object that was no longer live and that
-        /// this step deleted first, as the deletion decision does, if it
-        /// had one attached. It is on the list of generations to delete.
-        ended: Option<GenerationId>,
+        /// The generation this step detached first, if any: that of an
+        /// object that was no longer live, deleted as the deletion
+        /// decision does, or one whose file was missing or of another
+        /// length than its recorded size. It is on the list of generations
+        /// to delete.
+        detached: Option<GenerationId>,
     },
-    /// Another generation was attached already. The staged one is on the
-    /// list of generations to delete, and the upload hold started.
+    /// Another generation was attached already, and this step found its
+    /// file present at its recorded length under the content id lock.
+    /// The staged one is on the list of generations to delete, and the
+    /// upload hold started.
     AlreadyAttached,
     /// The staged generation was attached by an earlier run of this step,
     /// before a crash. The upload hold started again, which changes
@@ -161,10 +170,40 @@ pub enum ServableOutcome {
     /// changed, and the staged generation is on the list of generations to
     /// delete.
     Delisted,
+    /// Attaching the bytes would make a charge that exceeds an account's
+    /// byte limit: the uploader's, or that of a live hold without a size
+    /// that a lease recorded while the object was absent. Nothing is
+    /// attached, no hold and no retain until changed, the object stays
+    /// absent, and the staged generation is on the list of generations to
+    /// delete.
+    Limited {
+        /// A generation this step detached before the admission, as in
+        /// [`ServableOutcome::Attached`]. It stays detached.
+        detached: Option<GenerationId>,
+    },
     /// Another step decided the staged generation before, and it is not
     /// attached, or the record is gone. Nothing changed. Its bytes may be
     /// deleted already.
     Discarded,
+}
+
+/// A verified lease to apply with [`StateStore::accept_lease`].
+#[derive(Debug, Clone, Copy)]
+pub struct LeaseRequest<'a> {
+    /// The account the lease names, which pays for the bytes it keeps.
+    pub account: AccountId,
+    /// The content ids the lease lists, without duplicates.
+    pub objects: &'a [ContentId],
+    /// The lease's issued at.
+    pub issued_at: UnixTime,
+    /// The lease's retain until, [`UnixTime::NEVER`] for none.
+    pub retain_until: UnixTime,
+    /// The limits of the account. Only the byte limit applies to a lease.
+    pub limits: &'a AccountLimits,
+    /// Apply the lease only if every object is present, its bytes
+    /// included, and otherwise change nothing. The hosted hub asks for
+    /// this at registration, see [`Provider::accept_lease_if_present`](crate::Provider::accept_lease_if_present).
+    pub require_present: bool,
 }
 
 /// The result of [`StateStore::accept_lease`].
@@ -174,9 +213,15 @@ pub enum LeaseOutcome {
     Accepted {
         /// The states, in the order of the content ids passed in.
         states: Vec<ObjectState>,
-        /// The generations of objects that were no longer live and that
-        /// this step deleted first, as the deletion decision does. They
-        /// are on the list of generations to delete.
+        /// For each content id, in the same order, the generation that
+        /// was attached when the state was decided present and its
+        /// recorded size, so that the provider can check that a file of
+        /// that length exists.
+        attached: Vec<Option<(GenerationId, u64)>>,
+        /// The generations this step detached: those of objects that were
+        /// no longer live, deleted first as the deletion decision does, and
+        /// those whose file was missing or of another length than the
+        /// recorded size. They are on the list of generations to delete.
         ended: Vec<GenerationId>,
     },
     /// Check 3 or 4 of section 10.4 failed at the provider clock read
@@ -185,7 +230,48 @@ pub enum LeaseOutcome {
     /// The key that signed the lease may no longer sign leases at the
     /// provider clock read under the locks, section 12. Nothing changed.
     KeyRetired,
+    /// The new holds of the lease's account would take it above its byte
+    /// limit, counting its pending uploads and the capacity its holds
+    /// reserve for absent objects (section 13 of the HTTP binding).
+    /// Nothing changed and no clock reading was stored.
+    Limited,
+    /// The lease asked to be applied only if every object is present, and
+    /// these are not. Nothing changed but the stored clock reading.
+    NotAllPresent {
+        /// The positions, in the lease's objects, of the objects that are
+        /// absent: not attached, no longer live, delisted, or without
+        /// their bytes.
+        absent: Vec<usize>,
+        /// The positions and the attached generations of the objects
+        /// whose bytes the backend does not have, for the provider to
+        /// detach.
+        missing: Vec<(usize, GenerationId)>,
+    },
 }
+
+/// The result of [`StateStore::detach_missing`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MissingOutcome {
+    /// The generation was attached and its bytes are missing. It is
+    /// detached and on the list of generations to delete; the retain until
+    /// and the holds stay, so an upload of the same bytes attaches again.
+    Detached,
+    /// The generation is no longer attached to the content id. Nothing
+    /// changed.
+    NotAttached,
+    /// The bytes exist after all. Nothing changed.
+    Present,
+}
+
+/// Checks, while the caller holds the backend fence of a generation,
+/// whether its published bytes are missing: no regular file under its
+/// final name, or one whose length is not the recorded size passed in.
+pub type MissingCheck = dyn Fn(
+        GenerationId,
+        u64,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<bool, StorageError>> + Send>>
+    + Send
+    + Sync;
 
 /// The result of [`StateStore::decide_deletion`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -268,16 +354,17 @@ pub trait StateStore: Send + Sync + 'static {
 
     /// Section 10.3 step 4. Takes the grant id lock. If a record exists,
     /// refuses without reading the clock. If the reservation's account has
-    /// limits, takes a lock of the account, which only this step takes,
-    /// and refuses without reading the clock if the new upload would pass
-    /// one of them, counted as [`account_usage`](Self::account_usage)
-    /// counts. Otherwise reads the provider clock, asks `signer_eligible`
-    /// whether the key that signed the grant may still sign grants at that
-    /// reading (section 12), then checks the completion deadline, and
-    /// creates a reserved record that notes the account and the size.
+    /// limits, takes a lock of the account. Then reads the provider clock
+    /// once, and at that one reading refuses without storing it if the new
+    /// upload would pass a limit, counted as
+    /// [`upload_usage`](Self::upload_usage) counts, asks `signer_eligible`
+    /// whether the key that signed the grant may still sign grants
+    /// (section 12), checks the completion deadline, and creates a
+    /// reserved record that notes the account, the content id and the size.
     ///
-    /// The account lock orders the steps that reserve for one account, in
-    /// every process, so the limits hold across processes.
+    /// The account lock orders the steps that admit bytes for one account,
+    /// reservations and leases, in every process, so the limits hold
+    /// across processes.
     fn reserve(
         &self,
         reservation: &Reservation,
@@ -361,16 +448,37 @@ pub trait StateStore: Send + Sync + 'static {
     /// Otherwise it reads the provider clock and checks the completion
     /// deadline again and the delist list. If the deadline passed or the
     /// content id is delisted, attaches nothing and lists the staged
-    /// generation for deletion. Otherwise, if the object is no longer
-    /// live, first deletes it as the deletion decision does. Then attaches
-    /// the staged generation with its media type if none is attached, or
-    /// lists it for deletion if one is, and in both cases raises the retain
-    /// until to the clock plus the upload hold. In every one of these
+    /// generation for deletion. Otherwise, if another generation is
+    /// attached and `missing` reports its file missing or of another
+    /// length than its recorded size, it first detaches that generation as
+    /// [`detach_missing`](Self::detach_missing) does, keeping the retain
+    /// until and the holds. `missing` runs under the content id lock and
+    /// before any other lock of the step, and reads only metadata. Then, if
+    /// the object is no longer live, it deletes it as the deletion decision
+    /// does. Then it attaches the staged generation with its media type if
+    /// none is attached, or lists it for deletion if one is, and in both
+    /// cases raises the retain
+    /// until to the clock plus the upload hold, and the hold of the
+    /// record's account to the same end. In every one of these
     /// cases it notes in the record, in the same step, that the generation
     /// is no longer pending.
+    ///
+    /// When it would attach the bytes, it admits in the same step every
+    /// charge the attachment makes, at the same clock reading: the
+    /// uploader's upload hold, which replaces its pending upload, and the
+    /// size of every live hold without a size that a lease recorded while
+    /// the object was absent. With a byte limit in `limits`, it takes the
+    /// locks of the uploader and of each account with a hold without a
+    /// size, after the content id lock and in ascending order. If any
+    /// charge exceeds its account's limit, it attaches nothing, changes no
+    /// hold, lists the staged generation for deletion, notes the record
+    /// settled and returns [`ServableOutcome::Limited`]. Otherwise each
+    /// live hold without a size now charges the object's size.
     fn make_servable(
         &self,
         staged: &StagedObject,
+        limits: &AccountLimits,
+        missing: &MissingCheck,
         system: &dyn SystemClock,
     ) -> impl Future<Output = Result<ServableOutcome, StorageError>> + Send;
 
@@ -413,23 +521,102 @@ pub trait StateStore: Send + Sync + 'static {
     ) -> impl Future<Output = Result<bool, StorageError>> + Send;
 
     /// Section 10.4 "Accepting a lease", step 2. Takes the locks of all
-    /// `objects` in ascending order, then reads the provider clock, asks
+    /// objects of `lease` in ascending order, and asks `missing`, under
+    /// those locks alone, whether the file of each attached generation is
+    /// missing or of another length than its recorded size; an object
+    /// whose file is missing counts as absent in everything that follows.
+    /// Then it takes the account lock if the account has a byte limit,
+    /// then reads the provider clock, asks
     /// `signer_eligible` whether the key that signed the lease may still
-    /// sign leases at that reading (section 12), checks the lease again by
-    /// checks 3 and 4, raises each retain until to
-    /// `retain_until`, and decides each state after the raise. An object
-    /// that is no longer live at the reading is first deleted as the
-    /// deletion decision does, so the lease never brings it back and it is
-    /// absent. `objects` holds no duplicates; the states come back in its
-    /// order.
+    /// sign leases at that reading (section 12), and checks the lease again
+    /// by checks 3 and 4.
+    ///
+    /// If the lease has [`LeaseRequest::require_present`], it then checks
+    /// each object: attached, live, not delisted, and with its file. If any
+    /// is not, it changes nothing and returns
+    /// [`LeaseOutcome::NotAllPresent`].
+    ///
+    /// Then it admits the lease's new holds at the same reading: a hold is
+    /// new where the account has no live hold on the object that charges a
+    /// size, and it charges the object's size if the object is attached
+    /// and live at the reading and its file is present. A live hold with a
+    /// size on an object whose file is missing keeps its size; a new hold
+    /// on it has none. A hold of the account that has passed at
+    /// the reading is no hold, and the raise overwrites it. If the new
+    /// holds would take the account above its byte limit, counting its
+    /// pending uploads and the capacity its holds reserve for absent
+    /// objects, it changes nothing and returns [`LeaseOutcome::Limited`].
+    /// The new holds are counted in the same snapshot as the rest, and a
+    /// pending upload of the account for an object that a new hold charges
+    /// counts once.
+    ///
+    /// Otherwise it raises each retain until to the lease's, and decides
+    /// each state after the raise. In the same step it raises the hold of
+    /// the lease's account on each object, so that account pays for the
+    /// bytes while the lease keeps them. An object that is no longer live
+    /// at the reading is first deleted as the deletion decision does, so
+    /// the lease never brings it back and it is absent. A generation whose
+    /// file is missing is detached in the same step, as
+    /// [`detach_missing`](Self::detach_missing) does, and its object is
+    /// absent. The states come back in the order of the lease's objects.
     fn accept_lease(
         &self,
-        objects: &[ContentId],
-        issued_at: UnixTime,
-        retain_until: UnixTime,
+        lease: &LeaseRequest<'_>,
         signer_eligible: &(dyn Fn(UnixTime) -> bool + Sync),
+        missing: &MissingCheck,
         system: &dyn SystemClock,
     ) -> impl Future<Output = Result<LeaseOutcome, StorageError>> + Send;
+
+    /// The generation attached to `content_id` and its recorded size, if
+    /// any, without a lock. A hint for
+    /// [`detach_missing`](Self::detach_missing), which checks again under
+    /// the lock.
+    fn attached_generation(
+        &self,
+        content_id: ContentId,
+    ) -> impl Future<Output = Result<Option<(GenerationId, u64)>, StorageError>> + Send;
+
+    /// Reconciles an attached generation whose bytes the backend does not
+    /// have. Takes the content id lock, and if `generation` is still
+    /// attached to `content_id`, waits for the backend fence of the
+    /// generation with `fence` and asks `missing` under the fence whether
+    /// its bytes are missing or of another length than the recorded size.
+    /// Only then it detaches the generation and
+    /// lists it for deletion. The retain until and the holds stay, so the
+    /// capacity of the holds stays reserved and a verified upload of the
+    /// same bytes attaches again (section 10.3 step 2).
+    ///
+    /// The step holds the content id lock while it waits for the fence. No
+    /// holder of a fence waits for a database lock, so this cannot form a
+    /// cycle. It reads no provider clock.
+    fn detach_missing(
+        &self,
+        content_id: ContentId,
+        generation: GenerationId,
+        fence: &Fencer,
+        missing: &MissingCheck,
+    ) -> impl Future<Output = Result<MissingOutcome, StorageError>> + Send;
+
+    /// Content ids with an account hold that has passed by `clock`, at
+    /// most `limit`. A hint for [`reclaim_holds`](Self::reclaim_holds),
+    /// which checks again under the lock.
+    fn expired_holds(
+        &self,
+        clock: UnixTime,
+        limit: u32,
+    ) -> impl Future<Output = Result<Vec<ContentId>, StorageError>> + Send;
+
+    /// Removes the account holds on `content_id` that have passed. Takes
+    /// the content id lock, then reads the provider clock, and removes
+    /// only holds whose retain until has passed at that reading. Every
+    /// step that raises a hold holds the same lock, so a removal never
+    /// removes a hold that a concurrent lease or upload extended. Returns
+    /// how many holds it removed.
+    fn reclaim_holds(
+        &self,
+        content_id: ContentId,
+        system: &dyn SystemClock,
+    ) -> impl Future<Output = Result<u64, StorageError>> + Send;
 
     /// Section 11: what the provider serves for `content_id` at the
     /// provider clock, if anything. Only an attached generation of a live
@@ -545,13 +732,40 @@ pub trait StateStore: Send + Sync + 'static {
     /// (section 7.1 of the HTTP binding).
     fn reset_delist_cursor(&self) -> impl Future<Output = Result<(), StorageError>> + Send;
 
-    /// How much `account` uses: the bytes of the objects attached under its
-    /// grants, the bytes and number of its uploads that hold a
+    /// How much `account` uses: the sizes that its live holds charge at
+    /// the provider clock, the bytes and number of its uploads that hold a
     /// reservation, and the bytes of those that completed step 1 and wait
-    /// for step 2.
+    /// for step 2. An upload of an object that a live hold of the account
+    /// with the same size charges, or that another pending upload of the
+    /// account with the same content id and size counts, counts as an
+    /// upload and adds no bytes.
+    ///
+    /// An account holds an object through the upload hold of an upload
+    /// under its grant and through a lease that names it. A hold charges
+    /// the size it was admitted with, also while the object is absent, so
+    /// that the capacity stays reserved for an upload of the same bytes. A
+    /// hold ends at its retain until plus the clock skew, as an object
+    /// does. The clock is read from `system` and the stored value, and not
+    /// stored.
     fn account_usage(
         &self,
         account: AccountId,
+        system: &dyn SystemClock,
+    ) -> impl Future<Output = Result<AccountUsage, StorageError>> + Send;
+
+    /// The usage of `account` as it would be with a new upload of
+    /// `content_id` of `size` bytes reserved, counted as the reservation
+    /// counts it: from one snapshot and one provider clock reading, which
+    /// is not stored. The upload adds no bytes if a live hold of the
+    /// account with that size, or another of its pending uploads of the
+    /// same content id and size, covers it. `uploads` does not count the
+    /// new upload. A check before a grant uses it; the reservation decides.
+    fn upload_usage(
+        &self,
+        account: AccountId,
+        content_id: ContentId,
+        size: u64,
+        system: &dyn SystemClock,
     ) -> impl Future<Output = Result<AccountUsage, StorageError>> + Send;
 
     /// Whether the content id is on the delist list, section 10.3 step 3.

@@ -86,6 +86,17 @@ impl KeyFiles {
         Self::new(system_now() + 86_400)
     }
 
+    /// Adds a certificate for the grant key of `seed` in `state`, valid
+    /// for a day, as the grant key of hosted storage needs.
+    fn with_grant(self, seed: &[u8; 32], state: HubKeyState) -> Self {
+        let now = system_now();
+        self.dir.write(
+            "certificates/grant.cert",
+            &certificate(seed, HubKeyRole::Grant, now - 60, now + 86_400, state),
+        );
+        self
+    }
+
     /// The settings that name the files and the seeds.
     fn apply(&self, command: &mut Command) {
         command
@@ -143,13 +154,16 @@ struct Server {
 
 impl Server {
     fn start(database_url: &str) -> Self {
-        Self::start_with(database_url, KeyFiles::valid())
+        Self::start_with(database_url, KeyFiles::valid(), &[])
     }
 
-    fn start_with(database_url: &str, keys: KeyFiles) -> Self {
+    /// Starts `ws-api` with `keys` and `extra` on top of the settings of
+    /// [`Server::start`].
+    fn start_with(database_url: &str, keys: KeyFiles, extra: &[(&str, String)]) -> Self {
         let mut command = Command::new(env!("CARGO_BIN_EXE_ws-api"));
         keys.apply(&mut command);
         let mut child = command
+            .envs(extra.iter().map(|(name, value)| (*name, value.as_str())))
             .env("DATABASE_URL", database_url)
             .env("WS_API_ADDR", "127.0.0.1:0")
             .env("WS_LOG_FORMAT", "json")
@@ -323,9 +337,14 @@ fn startup_fails_clearly_without_a_root_key_or_with_another_audience() {
         (
             "WS_API_AUDIENCE",
             Some(other),
-            "ws-api: invalid configuration: WS_API_AUDIENCE: \"00112233445566778899aabbccddeeff\
-             00112233445566778899aabbccddeeff\" is not the key id of the hub root key in \
-             WS_HUB_ROOT_KEY_FILE. Leave it unset, or set it to that key id",
+            "ws-api: invalid configuration: WS_API_AUDIENCE: is not the key id of the hub root \
+             key in WS_HUB_ROOT_KEY_FILE. Leave it unset, or set it to that key id",
+        ),
+        (
+            "WS_API_AUDIENCE",
+            Some("hub.example"),
+            "ws-api: invalid configuration: WS_API_AUDIENCE: is not a key id: \
+             use 64 lowercase hex digits",
         ),
     ] {
         let mut command = Command::new(env!("CARGO_BIN_EXE_ws-api"));
@@ -468,4 +487,361 @@ fn rejects_unknown_arguments() {
         .output()
         .unwrap_or_else(|err| panic!("cannot run ws-api: {err}"));
     assert_eq!(output.status.code(), Some(2), "{output:?}");
+}
+
+/// With hosted storage off, the background task still runs: the first run
+/// at startup removes a grant that expired by the hub clock plus the
+/// allowed skew, and keeps one that has not.
+#[sqlx::test(migrations = false)]
+async fn with_hosted_storage_off_expired_grants_are_removed(pool: PgPool) {
+    ws_app::registry()
+        .unwrap_or_else(|err| panic!("{err}"))
+        .migrate(&pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
+    let now = i64::try_from(now).unwrap_or(i64::MAX);
+    for (seed, expires_at) in [(1u8, 1_000_i64), (2, now + 3600)] {
+        sqlx::query(
+            "INSERT INTO media.grants (grant_id, account, device_key_id, provider_id, content_id,
+                                       size, media_type, issued_at, expires_at)
+             VALUES ($1, $2, $3, $4, $5, 1, 1, 1, $6)",
+        )
+        .bind(vec![seed; 16])
+        .bind(vec![1u8; 16])
+        .bind(vec![2u8; 32])
+        .bind(vec![3u8; 32])
+        .bind(vec![4u8; 33])
+        .bind(expires_at)
+        .execute(&pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    }
+
+    let mut server = Server::start(&database_url(&pool));
+    server.wait_for_log("hosted storage is off");
+    let renewed = server.wait_for_log("media leases renewed");
+    assert!(
+        renewed["fields"]["report"]
+            .as_str()
+            .is_some_and(|report| report.contains("grants_reclaimed: 1")),
+        "{renewed}"
+    );
+    let left: Vec<Vec<u8>> = sqlx::query_scalar("SELECT grant_id FROM media.grants")
+        .fetch_all(&pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(left, vec![vec![2u8; 16]]);
+
+    server.terminate();
+    let status = server.wait_for_exit();
+    assert!(status.success(), "ws-api exited with {status}");
+}
+
+/// `ws-api --print-grant-key` prints the verification key of the grant
+/// key seed, in the form `WS_HUB_RETIRED_GRANT_KEY` takes, and starts no
+/// server: it needs no database or any other setting.
+#[test]
+fn print_grant_key_prints_the_verification_key_of_the_seed() {
+    const SEED: &str = "4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b";
+    let output = Command::new(env!("CARGO_BIN_EXE_ws-api"))
+        .arg("--print-grant-key")
+        .env_clear()
+        .env("WS_HUB_GRANT_KEY_SEED", SEED)
+        .output()
+        .unwrap_or_else(|err| panic!("cannot run ws-api: {err}"));
+    assert!(output.status.success(), "{output:?}");
+    let printed = String::from_utf8(output.stdout).unwrap_or_else(|err| panic!("{err}"));
+    let expected = ws_media::GrantKey::from_seed_hex(SEED)
+        .unwrap_or_else(|| panic!("seed"))
+        .verifying_key_text();
+    assert_eq!(printed.trim_end(), expected);
+    assert!(ws_media::parse_grant_verifying_key(printed.trim_end()).is_some());
+
+    let output = Command::new(env!("CARGO_BIN_EXE_ws-api"))
+        .arg("--print-grant-key")
+        .env_clear()
+        .output()
+        .unwrap_or_else(|err| panic!("cannot run ws-api: {err}"));
+    assert!(!output.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr).trim_end(),
+        "ws-api: WS_HUB_GRANT_KEY_SEED: is not set"
+    );
+}
+
+/// The provider id of the hosted storage tests. A test value.
+const PROVIDER: [u8; 32] = [0x70; 32];
+/// The seed of the hub grant key of the hosted storage tests. A test value.
+const GRANT_SEED: [u8; 32] = [0x67; 32];
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// The settings of hosted storage on `dir`.
+fn hosted_env(dir: &TempDir) -> Vec<(&'static str, String)> {
+    vec![
+        ("WS_STORAGE_DIR", dir.path().display().to_string()),
+        ("WS_STORAGE_PROVIDER_ID", hex(&PROVIDER)),
+        (
+            "WS_STORAGE_BASE_URL",
+            "https://hub.example/hosted-storage".to_owned(),
+        ),
+        ("WS_HUB_GRANT_KEY_SEED", hex(&GRANT_SEED)),
+    ]
+}
+
+/// Runs `ws-api --adopt-storage` with `keys` and the hosted storage
+/// settings of `dir`.
+fn adopt(database_url: &str, keys: &KeyFiles, dir: &TempDir) -> std::process::Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_ws-api"));
+    keys.apply(&mut command);
+    command
+        .arg("--adopt-storage")
+        .envs(hosted_env(dir))
+        .env("DATABASE_URL", database_url)
+        .output()
+        .unwrap_or_else(|err| panic!("cannot run ws-api: {err}"))
+}
+
+/// Storage from before the binding: a provider without a claim stores one
+/// object, so the database has no owner row and the directory no instance
+/// id. Returns the object's bytes and the path of its file.
+async fn unbound_storage(pool: &PgPool, dir: &TempDir) -> (Vec<u8>, std::path::PathBuf) {
+    use ws_protocol::{
+        AccountId, ContentId, GrantId, KeyId, MediaType, ProviderId, UnixTime, UploadGrant,
+        UploadGrantFields,
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
+    let key = ws_crypto::SigningKey::from_random_seed(
+        ws_crypto::SignatureAlgorithm::MlDsa65,
+        &GRANT_SEED,
+    );
+    ws_storage::PgStateStore::new(pool.clone())
+        .migrate()
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let provider = ws_storage::Provider::new(
+        ProviderId::from_bytes(PROVIDER),
+        ws_storage::FsBackend::open(dir.path())
+            .await
+            .unwrap_or_else(|err| panic!("{err}")),
+        ws_storage::PgStateStore::new(pool.clone()),
+        ws_storage::HubKeys::new(key.verifying_key().clone()),
+        ws_storage::ManualClock::new(UnixTime::from_secs(now)),
+    )
+    .unwrap_or_else(|err| panic!("{err}"));
+    provider
+        .recover()
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let bytes = b"stored before the owner row".to_vec();
+    let fields = UploadGrantFields {
+        id: GrantId::from_bytes([9; 16]),
+        account: AccountId::from_bytes([1; 16]),
+        device_key: KeyId::from_bytes([2; 32]),
+        provider: ProviderId::from_bytes(PROVIDER),
+        object: ContentId::of(&bytes),
+        size: u64::try_from(bytes.len()).unwrap_or(0),
+        media_type: MediaType::Jpeg,
+        issued_at: UnixTime::from_secs(now),
+        expires_at: UnixTime::from_secs(now + 3600),
+    };
+    let grant = UploadGrant::new(fields)
+        .and_then(|grant| grant.sign(&key))
+        .unwrap_or_else(|err| panic!("{err}"));
+    let mut upload = provider
+        .start_upload(
+            grant.as_bytes(),
+            Some(u64::try_from(bytes.len()).unwrap_or(0)),
+        )
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    upload
+        .write(&bytes)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    upload.finish().await.unwrap_or_else(|err| panic!("{err}"));
+    tokio::time::timeout(WAIT_LIMIT, provider.close())
+        .await
+        .unwrap_or_else(|_| panic!("the provider did not close"));
+    // A provider used without a claim records no owner, as an older
+    // version did.
+    let owners: i64 = sqlx::query_scalar("SELECT count(*) FROM storage.provider_owner")
+        .fetch_one(pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(owners, 0);
+    assert!(!dir.path().join("instance").exists());
+    let file = std::fs::read_dir(dir.path().join("objects"))
+        .unwrap_or_else(|err| panic!("{err}"))
+        .map(|entry| entry.unwrap_or_else(|err| panic!("{err}")).path())
+        .next()
+        .unwrap_or_else(|| panic!("no file"));
+    (bytes, file)
+}
+
+/// `ws-api --adopt-storage` through the binary: it refuses storage whose
+/// file has another length than the recorded size and binds nothing, then
+/// adopts the storage once the file matches, and `ws-api` then starts with
+/// it as usual.
+#[sqlx::test(migrations = false)]
+async fn adopt_storage_refuses_then_adopts_then_the_api_starts(pool: PgPool) {
+    let keys = KeyFiles::valid().with_grant(&GRANT_SEED, HubKeyState::Active);
+    let dir = TempDir::new();
+    let (bytes, file) = unbound_storage(&pool, &dir).await;
+    let url = database_url(&pool);
+
+    std::fs::remove_file(&file).unwrap_or_else(|err| panic!("{err}"));
+    std::fs::write(&file, &bytes[1..]).unwrap_or_else(|err| panic!("{err}"));
+    let refused = adopt(&url, &keys, &dir);
+    assert!(!refused.status.success(), "{refused:?}");
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        stderr.contains("adoption refused: 1 attached generations"),
+        "{stderr}"
+    );
+    assert!(!dir.path().join("instance").exists());
+
+    std::fs::remove_file(&file).unwrap_or_else(|err| panic!("{err}"));
+    std::fs::write(&file, &bytes).unwrap_or_else(|err| panic!("{err}"));
+    let adopted = adopt(&url, &keys, &dir);
+    assert!(adopted.status.success(), "{adopted:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&adopted.stdout).trim_end(),
+        "ws-api: hosted storage adopted"
+    );
+    assert!(dir.path().join("instance").exists());
+
+    let mut server = Server::start_with(&url, keys, &hosted_env(&dir));
+    server.wait_for_log("hosted storage recovered");
+    server.wait_for_log("listening");
+    server.terminate();
+    let status = server.wait_for_exit();
+    assert!(status.success(), "ws-api exited with {status}");
+}
+
+/// The one startup path with hosted storage on and a certified grant key:
+/// the hub keys are checked first, then hosted storage recovers, then the
+/// server listens. The directory serves the grant key's certificate next
+/// to the others, and the hub has no other grant key to publish.
+#[sqlx::test(migrations = false)]
+async fn hosted_storage_starts_after_the_hub_keys_with_a_certified_grant_key(pool: PgPool) {
+    let keys = KeyFiles::valid().with_grant(&GRANT_SEED, HubKeyState::Active);
+    let dir = TempDir::new();
+    let mut server = Server::start_with(&database_url(&pool), keys, &hosted_env(&dir));
+    server.wait_for_log("hub keys checked");
+    server.wait_for_log("hosted storage recovered");
+    let listening = server.wait_for_log("listening");
+    let addr: SocketAddr = listening["fields"]["addr"]
+        .as_str()
+        .and_then(|addr| addr.parse().ok())
+        .unwrap_or_else(|| panic!("no address in {listening}"));
+    let certificates = hub_key_certificates(addr);
+    let grant = common::hub::working(&GRANT_SEED);
+    let roles: Vec<(HubKeyRole, bool)> = certificates
+        .iter()
+        .map(|bytes| {
+            let certificate = ws_protocol::directory::SignedHubKeyCertificate::from_bytes(bytes)
+                .and_then(|signed| {
+                    signed.verify(
+                        root().verifying_key(),
+                        ws_protocol::UnixTime::from_secs(system_now()),
+                    )
+                })
+                .unwrap_or_else(|err| panic!("{err}"));
+            let contents = certificate.contents();
+            (contents.role(), contents.key() == grant.verifying_key())
+        })
+        .collect();
+    assert!(roles.contains(&(HubKeyRole::Grant, true)), "{roles:?}");
+    assert_eq!(
+        roles
+            .iter()
+            .filter(|(role, _)| *role == HubKeyRole::Grant)
+            .count(),
+        1,
+        "{roles:?}"
+    );
+    server.terminate();
+    let status = server.wait_for_exit();
+    assert!(status.success(), "ws-api exited with {status}");
+}
+
+/// The certificates of `GET /directory/hub-keys` on `addr`, decoded.
+fn hub_key_certificates(addr: SocketAddr) -> Vec<Vec<u8>> {
+    let mut stream = TcpStream::connect(addr).unwrap_or_else(|err| panic!("{err}"));
+    stream
+        .set_read_timeout(Some(WAIT_LIMIT))
+        .unwrap_or_else(|err| panic!("{err}"));
+    write!(
+        stream,
+        "GET /directory/hub-keys HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"
+    )
+    .unwrap_or_else(|err| panic!("{err}"));
+    let mut response = String::new();
+    stream
+        .read_to_string(&mut response)
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    let body = response
+        .split_once("\r\n\r\n")
+        .map(|(_, body)| body)
+        .unwrap_or_default();
+    let body: serde_json::Value =
+        serde_json::from_str(body).unwrap_or_else(|err| panic!("{err}: {body}"));
+    common::hub::list(&body["certificates"])
+}
+
+/// Hosted storage signs with the grant key, so it does not start without
+/// a certificate for it: the directory's check refuses the start before
+/// the provider recovers or serves. The claim before the check binds the
+/// empty directory to the empty storage database, and a later start uses
+/// that binding.
+#[sqlx::test(migrations = false)]
+async fn startup_refuses_hosted_storage_without_a_certified_grant_key(pool: PgPool) {
+    let keys = KeyFiles::valid();
+    let dir = TempDir::new();
+    let env = hosted_env(&dir);
+    let extra: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    let (code, error) = refused_start(&pool, &keys, &extra);
+    assert_eq!(code, Some(1));
+    assert!(
+        error.starts_with("hub keys: no hub key certificate names the grant key (key id "),
+        "{error}"
+    );
+    assert!(dir.path().join("instance").exists());
+}
+
+/// A retired grant key in the hosted storage settings needs a certificate
+/// that retires it at the rotation time of the settings. Without one, the
+/// server names the setting and does not start.
+#[sqlx::test(migrations = false)]
+async fn startup_refuses_a_retired_grant_key_that_no_certificate_retires(pool: PgPool) {
+    let keys = KeyFiles::valid().with_grant(&GRANT_SEED, HubKeyState::Active);
+    let dir = TempDir::new();
+    let retired = ws_media::GrantKey::from_seed(&common::hub::GRANT_SEED).verifying_key_text();
+    let rotated_at = (system_now() - 600).to_string();
+    let mut extra: Vec<(&str, &str)> = Vec::new();
+    let env = hosted_env(&dir);
+    extra.extend(env.iter().map(|(k, v)| (*k, v.as_str())));
+    extra.push(("WS_HUB_RETIRED_GRANT_KEY", &retired));
+    extra.push(("WS_HUB_GRANT_KEY_ROTATED_AT", &rotated_at));
+    let (code, error) = refused_start(&pool, &keys, &extra);
+    assert_eq!(code, Some(1));
+    assert!(
+        error.starts_with(
+            "hub keys: hosted storage: no hub key certificate names the key of \
+             WS_HUB_RETIRED_GRANT_KEY"
+        ),
+        "{error}"
+    );
+    // The claim comes before the key check, so the refused start has
+    // bound the empty directory.
+    assert!(dir.path().join("instance").exists());
 }

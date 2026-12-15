@@ -1,0 +1,966 @@
+//! A model test of the per-account byte accounting of the Postgres state
+//! store.
+//!
+//! Each sequence starts from an empty state and runs generated steps from
+//! a fixed seed: leases of several accounts over shared and distinct
+//! objects, present and absent, with and without end, short and long;
+//! reservations, completions, attachments and abandoned uploads; files
+//! that are lost or truncated and the reconciliation that notices; the
+//! hold sweep and the retention sweep; and a system clock that moves
+//! forward and back, also between two reads inside one step. After every
+//! step it checks these invariants at the provider clock, the larger of
+//! the stored clock value and the system time:
+//!
+//! - I1: for every account, the sizes of its live holds with a size plus
+//!   its pending uploads that no such hold covers, each content id and size
+//!   counted once, are at most the limit;
+//! - I2: every attached generation of a live object has a live hold with a
+//!   size;
+//! - I3: an object is charged at most once per account: each hold of a
+//!   content id charges the object's size, and the usage the store
+//!   reports equals the usage computed here from the rows;
+//! - I4: after a hold sweep at reading C, no hold with a size has passed at
+//!   C, so no hold that passed before the last sweep can count;
+//! - I5: an expired hold is no hold, and a hold is sized only on a file
+//!   that exists: a hold gains a size, or a hold with a size that had
+//!   passed at the step's reading is extended, only in a step that finds
+//!   its object attached with its file present at the recorded length,
+//!   before or after the step, so that the step admits the size;
+//! - I6: step 2 discards an upload as a copy of an attached object only if
+//!   the attached generation's file is present at its recorded length.
+//!
+//! The presence of files is a map in the test, which the missing check
+//! reads, as the provider's check reads the backend: a lost file is gone,
+//! a truncated one has another length than the recorded size. A file is
+//! lost or truncated in a step of its own, or right before a lease or an
+//! attachment in the same step, so that the loss lands after every check
+//! the provider makes before that step and before the step's admission.
+//!
+//! A failure prints the seed and every step up to the failing one. A
+//! failing seed can be turned into a named regression test with
+//! [`run_sequence`].
+
+use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::fmt::Write as _;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use sqlx::PgPool;
+use ws_protocol::{AccountId, ContentId, GrantId, MediaType, UnixTime};
+use ws_storage::rules::is_live;
+use ws_storage::{
+    AccountLimits, CompleteOutcome, Fencer, GenerationId, HeldFence, LeaseOutcome, LeaseRequest,
+    MissingCheck, PgStateStore, RemovalOutcome, Reservation, ServableOutcome, StagedObject,
+    StateStore, SystemClock, TryFencer, UploadId,
+};
+
+/// The system time every sequence starts at.
+const T0: u64 = 1_800_000_000;
+/// The byte limit of every account: a few kilobytes, so it binds often.
+const LIMIT: u64 = 4096;
+/// How many accounts lease and upload.
+const ACCOUNTS: u8 = 3;
+/// The objects, by size. Two or three of them fill an account.
+const SIZES: [u64; 5] = [700, 1300, 2100, 2800, 1700];
+/// Steps per sequence.
+const STEPS: usize = 90;
+/// Sequences per test function. Six functions run in parallel.
+const SEQUENCES: u64 = 50;
+/// How long a grant is valid.
+const GRANT_LIFETIME: u64 = 900;
+
+fn limits() -> AccountLimits {
+    AccountLimits {
+        max_uploads: Some(4),
+        max_bytes: Some(LIMIT),
+    }
+}
+
+fn account(index: u8) -> AccountId {
+    AccountId::from_bytes([index + 1; 16])
+}
+
+fn content_id(object: usize) -> ContentId {
+    ContentId::of(&[u8::try_from(object).unwrap_or(0), 0x6d])
+}
+
+/// SplitMix64: small, seeded and deterministic.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    }
+
+    fn below(&mut self, n: usize) -> usize {
+        usize::try_from(self.next() % u64::try_from(n).unwrap_or(1)).unwrap_or(0)
+    }
+
+    fn pick<T: Copy>(&mut self, items: &[T]) -> T {
+        items[self.below(items.len())]
+    }
+}
+
+/// A system clock that reads its base time, except that the next reads
+/// return queued values first: a clock that jumps forward and back
+/// between two reads of one step.
+#[derive(Clone, Default)]
+struct ScriptClock {
+    base: Arc<AtomicU64>,
+    spikes: Arc<Mutex<VecDeque<u64>>>,
+}
+
+impl ScriptClock {
+    fn base(&self) -> u64 {
+        self.base.load(Ordering::SeqCst)
+    }
+
+    fn set(&self, secs: u64) {
+        self.base.store(secs, Ordering::SeqCst);
+    }
+
+    fn spike(&self, secs: u64, reads: usize) {
+        let mut spikes = self.spikes.lock().unwrap_or_else(PoisonError::into_inner);
+        spikes.clear();
+        spikes.extend(std::iter::repeat_n(secs, reads));
+    }
+
+    fn clear_spikes(&self) {
+        self.spikes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+    }
+}
+
+impl SystemClock for ScriptClock {
+    fn now(&self) -> UnixTime {
+        let spike = self
+            .spikes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pop_front();
+        UnixTime::from_secs(spike.unwrap_or_else(|| self.base()))
+    }
+}
+
+/// A system clock fixed at one value, for reading the usage at the
+/// provider clock the invariants use.
+struct Fixed(UnixTime);
+
+impl SystemClock for Fixed {
+    fn now(&self) -> UnixTime {
+        self.0
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Term {
+    Short,
+    Hold,
+    Long,
+    Never,
+}
+
+impl Term {
+    fn until(self, now: u64) -> UnixTime {
+        match self {
+            Self::Short => UnixTime::from_secs(now + 600),
+            Self::Hold => UnixTime::from_secs(now + 6 * 3600),
+            Self::Long => UnixTime::from_secs(now + 30_000),
+            Self::Never => UnixTime::NEVER,
+        }
+    }
+}
+
+/// One generated step.
+#[derive(Debug, Clone)]
+enum Op {
+    Lease {
+        account: u8,
+        objects: Vec<usize>,
+        term: Term,
+        conditional: bool,
+    },
+    Reserve {
+        account: u8,
+        object: usize,
+        wrong_size: bool,
+    },
+    Complete(usize),
+    Attach(usize),
+    Abandon(usize),
+    /// A file is lost, and with `detect` a download notices at once.
+    Lose {
+        object: usize,
+        detect: bool,
+    },
+    Truncate(usize),
+    /// A file is lost or truncated, and `then` runs right away: an
+    /// ordinary lease that lists the object, or step 2 of an upload of it.
+    LoseThen {
+        object: usize,
+        truncate: bool,
+        then: Box<Op>,
+    },
+    Detect(usize),
+    HoldSweep,
+    RetentionSweep,
+    Advance(u64),
+    Back(u64),
+    /// The next `reads` reads of the system time return a later value,
+    /// then it is back at its base. With `then`, that step runs right
+    /// away, so the jump lands between two reads inside it.
+    Spike {
+        secs: u64,
+        reads: usize,
+        then: Option<Box<Op>>,
+    },
+}
+
+/// A row of `storage.account_holds`: content id, account, retain until
+/// and size.
+type HoldRow = (Vec<u8>, Vec<u8>, i64, Option<i64>);
+
+/// A hold's content id and account.
+type HoldKey = (Vec<u8>, Vec<u8>);
+
+/// A grant record that counts as pending: grant id, account, content id
+/// and size.
+type RecordRow = (Vec<u8>, Option<Vec<u8>>, Option<Vec<u8>>, Option<i64>);
+
+/// An upload the sequence started.
+#[derive(Debug, Clone, Copy)]
+struct UploadRec {
+    staged: StagedObject,
+    upload_id: UploadId,
+    wrong_size: bool,
+}
+
+/// The state of one sequence.
+struct Run {
+    store: PgStateStore,
+    clock: ScriptClock,
+    /// The length of each generation's file, if it has one.
+    files: Arc<Mutex<HashMap<GenerationId, u64>>>,
+    uploads: Vec<UploadRec>,
+    /// The reading of the last hold sweep.
+    swept_at: Option<UnixTime>,
+    log: Vec<String>,
+    seed: u64,
+}
+
+fn no_fence() -> Box<Fencer> {
+    Box::new(|_| Box::pin(async { Ok(Box::new(()) as HeldFence) }))
+}
+
+fn free_fence() -> Box<TryFencer> {
+    Box::new(|_| Ok(Some(Box::new(()) as HeldFence)))
+}
+
+fn encode_time(secs: u64) -> i64 {
+    i64::from_ne_bytes((secs ^ (1 << 63)).to_ne_bytes())
+}
+
+fn decode_time(value: i64) -> UnixTime {
+    UnixTime::from_secs(u64::from_ne_bytes(value.to_ne_bytes()) ^ (1 << 63))
+}
+
+impl Run {
+    fn missing(&self) -> Box<MissingCheck> {
+        let files = Arc::clone(&self.files);
+        Box::new(move |generation, size| {
+            let len = files
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get(&generation)
+                .copied();
+            Box::pin(async move { Ok(len != Some(size)) })
+        })
+    }
+
+    /// I6: an upload discarded as a copy of an attached object leaves a
+    /// generation whose file is present at its recorded length.
+    async fn check_kept(&self, staged: &StagedObject, outcome: ServableOutcome) {
+        if outcome != ServableOutcome::AlreadyAttached {
+            return;
+        }
+        let attached = self
+            .store
+            .attached_generation(staged.content_id)
+            .await
+            .unwrap();
+        let present = attached.is_some_and(|(generation, size)| {
+            self.files
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get(&generation)
+                == Some(&size)
+        });
+        if !present {
+            self.fail("I6: step 2 discarded an upload for a generation without its file");
+        }
+    }
+
+    fn fail(&self, what: &str) -> ! {
+        let mut steps = String::new();
+        for (i, step) in self.log.iter().enumerate() {
+            let _ = writeln!(steps, "  {i:3}: {step}");
+        }
+        panic!(
+            "accounting model: seed {} broke {what}\nsteps:\n{steps}",
+            self.seed
+        );
+    }
+
+    async fn stored_clock(&self) -> UnixTime {
+        let stored: i64 = sqlx::query_scalar("SELECT value FROM storage.provider_clock")
+            .fetch_one(self.store.pool())
+            .await
+            .unwrap();
+        decode_time(stored)
+    }
+
+    /// The provider clock the invariants use: the stored value or the
+    /// system time, whichever is later, without consuming a spike.
+    async fn provider_clock(&self) -> UnixTime {
+        self.stored_clock()
+            .await
+            .max(UnixTime::from_secs(self.clock.base()))
+    }
+
+    fn generate(&self, rng: &mut Rng) -> Op {
+        let roll = rng.below(106);
+        let open: Vec<usize> = (0..self.uploads.len()).collect();
+        match roll {
+            0..=24 => {
+                let count = 1 + rng.below(3);
+                let mut objects = BTreeSet::new();
+                for _ in 0..count {
+                    objects.insert(rng.below(SIZES.len()));
+                }
+                Op::Lease {
+                    account: u8::try_from(rng.below(usize::from(ACCOUNTS))).unwrap_or(0),
+                    objects: objects.into_iter().collect(),
+                    term: rng.pick(&[
+                        Term::Short,
+                        Term::Short,
+                        Term::Hold,
+                        Term::Long,
+                        Term::Never,
+                    ]),
+                    conditional: rng.below(4) == 0,
+                }
+            }
+            25..=39 => Op::Reserve {
+                account: u8::try_from(rng.below(usize::from(ACCOUNTS))).unwrap_or(0),
+                object: rng.below(SIZES.len()),
+                wrong_size: rng.below(10) == 0,
+            },
+            40..=49 if !open.is_empty() => Op::Complete(rng.pick(&open)),
+            50..=59 if !open.is_empty() => Op::Attach(rng.pick(&open)),
+            60..=62 if !open.is_empty() => Op::Abandon(rng.pick(&open)),
+            63..=67 => Op::Lose {
+                object: rng.below(SIZES.len()),
+                detect: rng.below(2) == 0,
+            },
+            68..=69 => Op::Truncate(rng.below(SIZES.len())),
+            70..=74 => Op::Detect(rng.below(SIZES.len())),
+            75..=77 => Op::HoldSweep,
+            78..=83 => Op::RetentionSweep,
+            84..=90 => Op::Advance(rng.pick(&[1, 299, 300, 301, 600, 900, 3600, 21_600, 30_000])),
+            91..=94 => Op::Back(rng.pick(&[1, 300, 600, 3600, 21_600])),
+            95..=99 => {
+                let secs = rng.pick(&[301, 600, 3600, 21_901, 30_000]);
+                let reads = 1 + rng.below(3);
+                // An admitting step: a lease, a reservation or an attachment.
+                let then = match rng.below(3) {
+                    0 => None,
+                    _ => {
+                        let mut inner;
+                        loop {
+                            inner = self.generate(rng);
+                            if matches!(
+                                inner,
+                                Op::Lease { .. } | Op::Reserve { .. } | Op::Attach(_)
+                            ) {
+                                break;
+                            }
+                        }
+                        Some(Box::new(inner))
+                    }
+                };
+                Op::Spike { secs, reads, then }
+            }
+            100..=105 => {
+                let object = rng.below(SIZES.len());
+                let uploads: Vec<usize> = self
+                    .uploads
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, u)| u.staged.content_id == content_id(object))
+                    .map(|(i, _)| i)
+                    .collect();
+                let then = if !uploads.is_empty() && rng.below(2) == 0 {
+                    Op::Attach(rng.pick(&uploads))
+                } else {
+                    let mut objects = BTreeSet::from([object]);
+                    for _ in 0..rng.below(3) {
+                        objects.insert(rng.below(SIZES.len()));
+                    }
+                    Op::Lease {
+                        account: u8::try_from(rng.below(usize::from(ACCOUNTS))).unwrap_or(0),
+                        objects: objects.into_iter().collect(),
+                        term: rng.pick(&[Term::Short, Term::Hold, Term::Long, Term::Never]),
+                        conditional: false,
+                    }
+                };
+                Op::LoseThen {
+                    object,
+                    truncate: rng.below(3) == 0,
+                    then: Box::new(then),
+                }
+            }
+            _ => Op::HoldSweep,
+        }
+    }
+
+    async fn apply(&mut self, op: &Op) -> String {
+        let limits = limits();
+        match op {
+            Op::Lease {
+                account: a,
+                objects,
+                term,
+                conditional,
+            } => {
+                let now = self.provider_clock().await.as_secs();
+                let ids: Vec<ContentId> = objects.iter().map(|&o| content_id(o)).collect();
+                let request = LeaseRequest {
+                    account: account(*a),
+                    objects: &ids,
+                    issued_at: UnixTime::from_secs(now),
+                    retain_until: term.until(now),
+                    limits: &limits,
+                    require_present: *conditional,
+                };
+                let missing = self.missing();
+                let outcome = self
+                    .store
+                    .accept_lease(&request, &|_| true, &*missing, &self.clock)
+                    .await
+                    .unwrap();
+                // As the provider does after the step: a present object
+                // whose file is gone or of another length is detached.
+                let mut gone = Vec::new();
+                match &outcome {
+                    LeaseOutcome::Accepted { attached, .. } if !*conditional => {
+                        for (i, entry) in attached.iter().enumerate() {
+                            if let Some((generation, size)) = entry
+                                && missing(*generation, *size).await.unwrap()
+                            {
+                                gone.push((ids[i], *generation));
+                            }
+                        }
+                    }
+                    LeaseOutcome::NotAllPresent { missing: m, .. } => {
+                        gone.extend(m.iter().map(|(i, g)| (ids[*i], *g)));
+                    }
+                    _ => {}
+                }
+                for (id, generation) in gone {
+                    self.store
+                        .detach_missing(id, generation, &*no_fence(), &*missing)
+                        .await
+                        .unwrap();
+                }
+                outcome_name(&outcome)
+            }
+            Op::Reserve {
+                account: a,
+                object,
+                wrong_size,
+            } => {
+                let now = self.provider_clock().await.as_secs();
+                let size = SIZES[*object] + u64::from(*wrong_size);
+                let mut grant = [0u8; 16];
+                grant[..8].copy_from_slice(&self.seed.to_be_bytes());
+                grant[8..].copy_from_slice(&(self.uploads.len() as u64).to_be_bytes());
+                let staged = StagedObject {
+                    grant_id: GrantId::from_bytes(grant),
+                    generation: GenerationId::random().unwrap(),
+                    content_id: content_id(*object),
+                    size,
+                    media_type: MediaType::Jpeg,
+                    grant_expires_at: UnixTime::from_secs(now + GRANT_LIFETIME),
+                    account: Some(account(*a)),
+                };
+                let upload_id = UploadId::random().unwrap();
+                let reservation = Reservation {
+                    grant_id: staged.grant_id,
+                    upload_id,
+                    generation: staged.generation,
+                    grant_expires_at: staged.grant_expires_at,
+                    account: account(*a),
+                    content_id: staged.content_id,
+                    size,
+                    limits,
+                };
+                let outcome = self
+                    .store
+                    .reserve(&reservation, &|_| true, &self.clock)
+                    .await
+                    .unwrap();
+                self.files
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(staged.generation, size);
+                self.uploads.push(UploadRec {
+                    staged,
+                    upload_id,
+                    wrong_size: *wrong_size,
+                });
+                format!("{outcome:?} as upload {}", self.uploads.len() - 1)
+            }
+            Op::Complete(i) => {
+                let upload = self.uploads[*i];
+                if upload.wrong_size {
+                    // Bytes of another size never verify: the upload ends.
+                    let released = self
+                        .store
+                        .release_reservation(upload.staged.grant_id, upload.upload_id, &*no_fence())
+                        .await
+                        .unwrap();
+                    return format!("wrong size, released {released}");
+                }
+                let outcome: CompleteOutcome = self
+                    .store
+                    .complete_reservation(&upload.staged, upload.upload_id, &self.clock)
+                    .await
+                    .unwrap();
+                format!("{outcome:?}")
+            }
+            Op::Attach(i) => {
+                let upload = self.uploads[*i];
+                let missing = self.missing();
+                let outcome = self
+                    .store
+                    .make_servable(&upload.staged, &limits, &*missing, &self.clock)
+                    .await
+                    .unwrap();
+                self.check_kept(&upload.staged, outcome).await;
+                format!("{outcome:?}")
+            }
+            Op::Abandon(i) => {
+                let upload = self.uploads[*i];
+                let released = self
+                    .store
+                    .release_reservation(upload.staged.grant_id, upload.upload_id, &*no_fence())
+                    .await
+                    .unwrap();
+                format!("released {released}")
+            }
+            Op::Lose { object, .. } | Op::Truncate(object) => {
+                let attached = self
+                    .store
+                    .attached_generation(content_id(*object))
+                    .await
+                    .unwrap();
+                let Some((generation, size)) = attached else {
+                    return "nothing attached".to_owned();
+                };
+                {
+                    let mut files = self.files.lock().unwrap_or_else(PoisonError::into_inner);
+                    if matches!(op, Op::Truncate(_)) {
+                        files.insert(generation, size - 1);
+                        return "file truncated".to_owned();
+                    }
+                    files.remove(&generation);
+                }
+                if !matches!(op, Op::Lose { detect: true, .. }) {
+                    return "file lost".to_owned();
+                }
+                let missing = self.missing();
+                let outcome = self
+                    .store
+                    .detach_missing(content_id(*object), generation, &*no_fence(), &*missing)
+                    .await
+                    .unwrap();
+                format!("file lost, {outcome:?}")
+            }
+            Op::LoseThen {
+                object,
+                truncate,
+                then,
+            } => {
+                let loss = if *truncate {
+                    Op::Truncate(*object)
+                } else {
+                    Op::Lose {
+                        object: *object,
+                        detect: false,
+                    }
+                };
+                let lost = Box::pin(self.apply(&loss)).await;
+                let then = Box::pin(self.apply(then)).await;
+                format!("{lost}, then {then}")
+            }
+            Op::Detect(object) => {
+                let attached = self
+                    .store
+                    .attached_generation(content_id(*object))
+                    .await
+                    .unwrap();
+                let Some((generation, _)) = attached else {
+                    return "nothing attached".to_owned();
+                };
+                let missing = self.missing();
+                let outcome = self
+                    .store
+                    .detach_missing(content_id(*object), generation, &*no_fence(), &*missing)
+                    .await
+                    .unwrap();
+                format!("{outcome:?}")
+            }
+            Op::HoldSweep => {
+                let clock = self.store.clock(&self.clock).await.unwrap();
+                let mut removed = 0;
+                for id in self.store.expired_holds(clock, 256).await.unwrap() {
+                    removed += self.store.reclaim_holds(id, &self.clock).await.unwrap();
+                }
+                self.swept_at = Some(clock);
+                format!("at {}, removed {removed}", clock.as_secs() - T0)
+            }
+            Op::RetentionSweep => {
+                let clock = self.store.clock(&self.clock).await.unwrap();
+                let mut decided = 0;
+                for id in self.store.deletion_candidates(clock, 256).await.unwrap() {
+                    self.store.decide_deletion(id, &self.clock).await.unwrap();
+                    decided += 1;
+                }
+                let mut removed = 0;
+                for grant in self.store.removable_records(clock, 256).await.unwrap() {
+                    let mut outcome = self
+                        .store
+                        .remove_record(grant, &self.clock, &*free_fence())
+                        .await
+                        .unwrap();
+                    if let RemovalOutcome::Pending(staged) = outcome {
+                        // Handled as on restart: the bytes verify.
+                        let missing = self.missing();
+                        let attached = self
+                            .store
+                            .make_servable(&staged, &limits, &*missing, &self.clock)
+                            .await
+                            .unwrap();
+                        self.check_kept(&staged, attached).await;
+                        outcome = self
+                            .store
+                            .remove_record(grant, &self.clock, &*free_fence())
+                            .await
+                            .unwrap();
+                    }
+                    if matches!(outcome, RemovalOutcome::Removed { .. }) {
+                        removed += 1;
+                    }
+                }
+                format!(
+                    "at {}, decided {decided}, removed {removed} records",
+                    clock.as_secs() - T0
+                )
+            }
+            Op::Advance(secs) => {
+                self.clock.clear_spikes();
+                self.clock.set(self.clock.base() + secs);
+                format!("system at {}", self.clock.base() - T0)
+            }
+            Op::Back(secs) => {
+                self.clock.clear_spikes();
+                self.clock
+                    .set(self.clock.base().saturating_sub(*secs).max(T0));
+                format!("system at {}", self.clock.base() - T0)
+            }
+            Op::Spike { secs, reads, .. } => {
+                self.clock.spike(self.clock.base() + secs, *reads);
+                format!("next {reads} reads at {}", self.clock.base() + secs - T0)
+            }
+        }
+    }
+
+    async fn check(&self) {
+        let now = self.provider_clock().await;
+        let holds: Vec<HoldRow> = sqlx::query_as(
+            "SELECT content_id, account, retain_until, size FROM storage.account_holds",
+        )
+        .fetch_all(self.store.pool())
+        .await
+        .unwrap();
+        let records: Vec<RecordRow> = sqlx::query_as(
+            "SELECT grant_id, account, upload_content_id, upload_size \
+                 FROM storage.grant_records WHERE state = 'reserved' OR pending",
+        )
+        .fetch_all(self.store.pool())
+        .await
+        .unwrap();
+        let objects: Vec<(Vec<u8>, i64, Option<Vec<u8>>)> =
+            sqlx::query_as("SELECT content_id, retain_until, generation FROM storage.objects")
+                .fetch_all(self.store.pool())
+                .await
+                .unwrap();
+        let true_size = |id: &[u8]| {
+            (0..SIZES.len())
+                .find(|&o| content_id(o).to_bytes().as_slice() == id)
+                .map(|o| SIZES[o])
+        };
+
+        // I3, first half: every hold charges its object's size.
+        for (id, _, _, size) in &holds {
+            if let Some(size) = size
+                && Some(u64::try_from(*size).unwrap()) != true_size(id)
+            {
+                self.fail("I3: a hold charges another size than its object's");
+            }
+        }
+
+        for a in 0..ACCOUNTS {
+            let key = account(a).as_bytes().to_vec();
+            let live: Vec<(&Vec<u8>, i64)> = holds
+                .iter()
+                .filter(|(_, acct, until, size)| {
+                    *acct == key && size.is_some() && is_live(decode_time(*until), now)
+                })
+                .map(|(id, _, _, size)| (id, size.unwrap_or(0)))
+                .collect();
+            let stored: u64 = live.iter().map(|(_, s)| u64::try_from(*s).unwrap()).sum();
+            let mut pending: BTreeSet<(Vec<u8>, i64)> = BTreeSet::new();
+            for (grant, acct, id, size) in &records {
+                if acct.as_deref() != Some(key.as_slice()) {
+                    continue;
+                }
+                let id = id.clone().unwrap_or_else(|| grant.clone());
+                let size = size.unwrap_or(0);
+                if !live.iter().any(|(l, s)| **l == id && *s == size) {
+                    pending.insert((id, size));
+                }
+            }
+            let pending: u64 = pending
+                .iter()
+                .map(|(_, s)| u64::try_from(*s).unwrap())
+                .sum();
+            // I1.
+            if stored + pending > LIMIT {
+                self.fail(&format!(
+                    "I1: account {a} uses {stored} stored and {pending} pending bytes at {}",
+                    now.as_secs() - T0
+                ));
+            }
+            // I3, second half: the store counts each object once, as here.
+            let usage = self
+                .store
+                .account_usage(account(a), &Fixed(now))
+                .await
+                .unwrap();
+            if (usage.stored_bytes, usage.pending_bytes) != (stored, pending) {
+                self.fail(&format!(
+                    "I3: account {a}: the store counts {:?}, the rows give ({stored}, {pending})",
+                    (usage.stored_bytes, usage.pending_bytes)
+                ));
+            }
+        }
+
+        // I2: retention never outlives every charge.
+        for (id, until, generation) in &objects {
+            if generation.is_none() || !is_live(decode_time(*until), now) {
+                continue;
+            }
+            let charged = holds.iter().any(|(hid, _, huntil, size)| {
+                hid == id && size.is_some() && is_live(decode_time(*huntil), now)
+            });
+            if !charged {
+                self.fail(&format!(
+                    "I2: an attached live object has no live hold with a size at {}",
+                    now.as_secs() - T0
+                ));
+            }
+        }
+
+        // I4.
+        if let Some(swept) = self.swept_at {
+            for (_, _, until, size) in &holds {
+                if size.is_some() && !is_live(decode_time(*until), swept) {
+                    self.fail("I4: a hold with a size that passed before the last sweep");
+                }
+            }
+        }
+    }
+}
+
+/// The holds and the attached objects at one point of a sequence.
+struct Snapshot {
+    holds: HashMap<HoldKey, (i64, Option<i64>)>,
+    /// Each attached content id, with its generation and recorded size.
+    attached: HashMap<Vec<u8>, (GenerationId, u64)>,
+}
+
+impl Run {
+    async fn snapshot(&self) -> Snapshot {
+        let holds: Vec<HoldRow> = sqlx::query_as(
+            "SELECT content_id, account, retain_until, size FROM storage.account_holds",
+        )
+        .fetch_all(self.store.pool())
+        .await
+        .unwrap();
+        let attached: Vec<(Vec<u8>, Vec<u8>, i64)> = sqlx::query_as(
+            "SELECT content_id, generation, size FROM storage.objects \
+             WHERE generation IS NOT NULL",
+        )
+        .fetch_all(self.store.pool())
+        .await
+        .unwrap();
+        Snapshot {
+            holds: holds
+                .into_iter()
+                .map(|(id, acct, until, size)| ((id, acct), (until, size)))
+                .collect(),
+            attached: attached
+                .into_iter()
+                .map(|(id, generation, size)| {
+                    let generation = GenerationId::from_slice(&generation).unwrap();
+                    (id, (generation, u64::try_from(size).unwrap()))
+                })
+                .collect(),
+        }
+    }
+
+    /// Whether `id` is attached in `snapshot` and its generation's file is
+    /// present at the recorded length now. Files change only in the steps
+    /// that lose or truncate them, before any admission of the same step,
+    /// so the files now are the files the admission saw.
+    fn present(&self, snapshot: &Snapshot, id: &[u8]) -> bool {
+        snapshot.attached.get(id).is_some_and(|(generation, size)| {
+            self.files
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get(generation)
+                == Some(size)
+        })
+    }
+
+    /// I5: a size enters a hold only with an admission, which needs the
+    /// object attached with its file present at the recorded length.
+    async fn check_sized(&self, before: &Snapshot) {
+        let after = self.snapshot().await;
+        // A step that writes a hold stores its reading in the clock row.
+        let reading = self.stored_clock().await;
+        for (key, (until, size)) in &after.holds {
+            if size.is_none() {
+                continue;
+            }
+            let gained = match before.holds.get(key) {
+                None | Some((_, None)) => true,
+                Some((old_until, Some(_))) => {
+                    old_until != until && !is_live(decode_time(*old_until), reading)
+                }
+            };
+            if gained && !self.present(before, &key.0) && !self.present(&after, &key.0) {
+                self.fail("I5: a hold took or kept a size without its object's file");
+            }
+        }
+    }
+}
+
+fn outcome_name(outcome: &LeaseOutcome) -> String {
+    match outcome {
+        LeaseOutcome::Accepted { states, .. } => format!("Accepted {states:?}"),
+        other => format!("{other:?}"),
+    }
+}
+
+/// Empties the provider state for the next sequence.
+async fn reset(pool: &PgPool) {
+    sqlx::raw_sql(
+        "TRUNCATE storage.account_holds, storage.objects, storage.grant_records, \
+         storage.generations_to_delete, storage.delisted",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE storage.provider_clock SET value = $1")
+        .bind(encode_time(T0))
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+/// Runs the sequence of `seed` on a migrated database and checks the
+/// invariants after every step.
+async fn run_sequence(pool: &PgPool, seed: u64) {
+    reset(pool).await;
+    let clock = ScriptClock::default();
+    clock.set(T0);
+    let mut run = Run {
+        store: PgStateStore::new(pool.clone()),
+        clock,
+        files: Arc::default(),
+        uploads: Vec::new(),
+        swept_at: None,
+        log: Vec::new(),
+        seed,
+    };
+    let mut rng = Rng(seed);
+    for _ in 0..STEPS {
+        let op = run.generate(&mut rng);
+        let before = run.snapshot().await;
+        let mut result = run.apply(&op).await;
+        if let Op::Spike {
+            then: Some(inner), ..
+        } = &op
+        {
+            let _ = write!(result, ", then {}", run.apply(inner).await);
+        }
+        run.log.push(format!("{op:?} -> {result}"));
+        run.check().await;
+        run.check_sized(&before).await;
+    }
+}
+
+async fn run_range(pool: PgPool, first: u64) {
+    PgStateStore::new(pool.clone()).migrate().await.unwrap();
+    for seed in first..first + SEQUENCES {
+        run_sequence(&pool, seed).await;
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn accounting_model_seeds_0(pool: PgPool) {
+    run_range(pool, 0).await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn accounting_model_seeds_1(pool: PgPool) {
+    run_range(pool, SEQUENCES).await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn accounting_model_seeds_2(pool: PgPool) {
+    run_range(pool, 2 * SEQUENCES).await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn accounting_model_seeds_3(pool: PgPool) {
+    run_range(pool, 3 * SEQUENCES).await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn accounting_model_seeds_4(pool: PgPool) {
+    run_range(pool, 4 * SEQUENCES).await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn accounting_model_seeds_5(pool: PgPool) {
+    run_range(pool, 5 * SEQUENCES).await;
+}

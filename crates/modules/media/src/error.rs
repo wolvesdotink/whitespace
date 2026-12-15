@@ -1,0 +1,360 @@
+//! Error codes, HTTP statuses and the problem responses built from them.
+
+use axum::http::{HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use tracing::error;
+use ws_core::{LookupError, Problem};
+use ws_protocol::ContentId;
+
+/// The `Retry-After` of a refusal that sending again later can fix:
+/// `rate_limited` and `unavailable`.
+pub const RETRY_AFTER_SECS: u64 = 5;
+
+/// A machine-readable error code, the `code` member of a problem.
+///
+/// The codes of section 18 of `docs/protocol/storage.md` and of section 9
+/// of `docs/protocol/storage-http.md` that a refusal of this module can
+/// carry, `wrong_account` of `docs/protocol/posts.md`, and the module's
+/// own codes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Code {
+    /// `malformed`: a path, query or body that does not parse, or an
+    /// envelope or manifest that breaks the format.
+    Malformed,
+    /// `over_limit`: a count, length or size above its limit, such as an
+    /// object larger than its role allows.
+    OverLimit,
+    /// `unknown_version`: an envelope or payload version the hub does not
+    /// know.
+    UnknownVersion,
+    /// `unknown_critical_extension`: a critical extension of unknown type.
+    UnknownCriticalExtension,
+    /// `unsupported_algorithm`: a key or signature that is not ML-DSA-65,
+    /// or a content id with an unknown hash algorithm.
+    UnsupportedAlgorithm,
+    /// `wrong_structure_type`: the envelope is not a media manifest.
+    WrongStructureType,
+    /// `unknown_media_type`: a grant asked for a media type that section
+    /// 7.1 does not list.
+    UnknownMediaType,
+    /// `wrong_signer`: the hub has no record of the manifest's signing
+    /// key, the key acts for another account than the manifest names, or
+    /// its revocation is recorded at or before the receipt time.
+    WrongSigner,
+    /// `bad_signature`: the manifest's signature does not verify.
+    BadSignature,
+    /// `wrong_account`: the manifest names another account than the one
+    /// the request acts for.
+    WrongAccount,
+    /// `not_yet_valid`: the manifest's created at lies more than 300
+    /// seconds after the hub clock.
+    NotYetValid,
+    /// `expired`: a story whose expiry time has passed by the hub clock,
+    /// or whose created at lies 300 seconds or more before it (section 8).
+    Expired,
+    /// `size_mismatch`: the hosted provider holds the content id with
+    /// another size than the manifest names. With `objects`.
+    SizeMismatch,
+    /// `hash_mismatch`: the bytes the hosted provider serves for the
+    /// content id do not hash to it. With `objects`.
+    HashMismatch,
+    /// `rate_limited`: the account has as many uploads running at the
+    /// hosted provider as it may have at once.
+    RateLimited,
+    /// `manifest_id_mismatch`: the manifest id in the path is not the
+    /// content id of the envelope in the body.
+    ManifestIdMismatch,
+    /// `unsupported_location`: an object entry lists a provider other
+    /// than the hub's hosted provider. With `objects`.
+    UnsupportedLocation,
+    /// `objects_missing`: the hosted provider does not hold these objects,
+    /// so the app uploads them again under new grants (section 8). With
+    /// `objects`.
+    ObjectsMissing,
+    /// `storage_full`: the object would take the account above the bytes
+    /// it may store at the hosted provider.
+    StorageFull,
+    /// `manifest_deleted`: the manifest id was deleted and is never
+    /// accepted again.
+    ManifestDeleted,
+    /// `manifest_not_found`: the hub serves no manifest with this id, or,
+    /// for a deletion, has none of the caller with this id.
+    ManifestNotFound,
+    /// `hosted_storage_off`: this hub runs without hosted storage.
+    HostedStorageOff,
+    /// `unavailable`: the hosted provider is not ready yet, such as before
+    /// its restart recovery.
+    Unavailable,
+}
+
+impl Code {
+    /// Every code, for tests and documentation.
+    pub const ALL: [Self; 23] = [
+        Self::Malformed,
+        Self::OverLimit,
+        Self::UnknownVersion,
+        Self::UnknownCriticalExtension,
+        Self::UnsupportedAlgorithm,
+        Self::WrongStructureType,
+        Self::UnknownMediaType,
+        Self::WrongSigner,
+        Self::BadSignature,
+        Self::WrongAccount,
+        Self::NotYetValid,
+        Self::Expired,
+        Self::SizeMismatch,
+        Self::HashMismatch,
+        Self::RateLimited,
+        Self::ManifestIdMismatch,
+        Self::UnsupportedLocation,
+        Self::ObjectsMissing,
+        Self::StorageFull,
+        Self::ManifestDeleted,
+        Self::ManifestNotFound,
+        Self::HostedStorageOff,
+        Self::Unavailable,
+    ];
+
+    /// The code as it appears in the `code` member of a problem.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Malformed => "malformed",
+            Self::OverLimit => "over_limit",
+            Self::UnknownVersion => "unknown_version",
+            Self::UnknownCriticalExtension => "unknown_critical_extension",
+            Self::UnsupportedAlgorithm => "unsupported_algorithm",
+            Self::WrongStructureType => "wrong_structure_type",
+            Self::UnknownMediaType => "unknown_media_type",
+            Self::WrongSigner => "wrong_signer",
+            Self::BadSignature => "bad_signature",
+            Self::WrongAccount => "wrong_account",
+            Self::NotYetValid => "not_yet_valid",
+            Self::Expired => "expired",
+            Self::SizeMismatch => "size_mismatch",
+            Self::HashMismatch => "hash_mismatch",
+            Self::RateLimited => "rate_limited",
+            Self::ManifestIdMismatch => "manifest_id_mismatch",
+            Self::UnsupportedLocation => "unsupported_location",
+            Self::ObjectsMissing => "objects_missing",
+            Self::StorageFull => "storage_full",
+            Self::ManifestDeleted => "manifest_deleted",
+            Self::ManifestNotFound => "manifest_not_found",
+            Self::HostedStorageOff => "hosted_storage_off",
+            Self::Unavailable => "unavailable",
+        }
+    }
+
+    /// The HTTP status of a refusal with this code.
+    ///
+    /// Bytes that do not parse are 400. A manifest whose signer, signature
+    /// or account does not hold up is 403. A manifest that verifies but
+    /// that the hub may not accept, by its clock or by what the hosted
+    /// provider holds, is 422, and so are objects that do not match their
+    /// entries. Objects the provider does not hold, a full account and a
+    /// deleted manifest id are 409: the hub's records rule them out until
+    /// something changes. Too many uploads at once is 429, an unknown
+    /// manifest 404, and a hub without hosted storage or a provider that is
+    /// not ready 503.
+    pub const fn status(self) -> StatusCode {
+        match self {
+            Self::Malformed
+            | Self::OverLimit
+            | Self::UnknownVersion
+            | Self::UnknownCriticalExtension
+            | Self::UnsupportedAlgorithm
+            | Self::WrongStructureType
+            | Self::UnknownMediaType
+            | Self::ManifestIdMismatch => StatusCode::BAD_REQUEST,
+            Self::WrongSigner | Self::BadSignature | Self::WrongAccount => StatusCode::FORBIDDEN,
+            Self::NotYetValid
+            | Self::Expired
+            | Self::SizeMismatch
+            | Self::HashMismatch
+            | Self::UnsupportedLocation => StatusCode::UNPROCESSABLE_ENTITY,
+            Self::ObjectsMissing | Self::StorageFull | Self::ManifestDeleted => {
+                StatusCode::CONFLICT
+            }
+            Self::RateLimited => StatusCode::TOO_MANY_REQUESTS,
+            Self::ManifestNotFound => StatusCode::NOT_FOUND,
+            Self::HostedStorageOff | Self::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
+        }
+    }
+
+    /// The code of a protocol error the hub can meet when it parses and
+    /// verifies a manifest or builds a grant, or `None` for one it cannot.
+    pub(crate) const fn from_protocol(error: ws_protocol::Error) -> Option<Self> {
+        use ws_protocol::Error as E;
+        Some(match error {
+            E::Malformed => Self::Malformed,
+            E::OverLimit => Self::OverLimit,
+            E::UnknownVersion => Self::UnknownVersion,
+            E::UnknownCriticalExtension => Self::UnknownCriticalExtension,
+            E::UnsupportedAlgorithm => Self::UnsupportedAlgorithm,
+            E::WrongStructureType => Self::WrongStructureType,
+            E::UnknownMediaType => Self::UnknownMediaType,
+            E::WrongSigner => Self::WrongSigner,
+            E::BadSignature => Self::BadSignature,
+            E::NotYetValid => Self::NotYetValid,
+            E::Expired => Self::Expired,
+            E::SizeMismatch => Self::SizeMismatch,
+            E::HashMismatch => Self::HashMismatch,
+            _ => return None,
+        })
+    }
+}
+
+/// Everything a route can fail with.
+#[derive(Debug)]
+pub(crate) enum Failure {
+    /// The request breaks a rule. The client gets the code, the detail and
+    /// the objects at fault, if any.
+    Refused {
+        code: Code,
+        detail: &'static str,
+        objects: Vec<ContentId>,
+    },
+    /// The database failed.
+    Database(sqlx::Error),
+    /// The hosted provider failed, or refused what the hub sent it.
+    Storage(String),
+    /// The module's own records, or another module's, are inconsistent, or
+    /// the app is wired wrong.
+    Internal(&'static str),
+}
+
+impl Failure {
+    /// A refusal with `code`, explained by `detail`.
+    pub(crate) const fn refuse(code: Code, detail: &'static str) -> Self {
+        Self::Refused {
+            code,
+            detail,
+            objects: Vec::new(),
+        }
+    }
+
+    /// A refusal with `code` about `objects`.
+    pub(crate) fn about(code: Code, detail: &'static str, objects: Vec<ContentId>) -> Self {
+        Self::Refused {
+            code,
+            detail,
+            objects,
+        }
+    }
+
+    /// A refusal for a protocol error met while parsing or verifying a
+    /// manifest.
+    pub(crate) fn protocol(error: ws_protocol::Error) -> Self {
+        match Code::from_protocol(error) {
+            Some(code) => Self::refuse(code, "The manifest does not verify."),
+            None => Self::Internal("a protocol error the hub cannot meet"),
+        }
+    }
+}
+
+impl From<sqlx::Error> for Failure {
+    fn from(error: sqlx::Error) -> Self {
+        Self::Database(error)
+    }
+}
+
+impl From<LookupError> for Failure {
+    fn from(error: LookupError) -> Self {
+        match error {
+            LookupError::Database(err) => Self::Database(err),
+            LookupError::Internal(what) => Self::Internal(what),
+            // Only the key directory's signed answers give these, and the
+            // media module asks for none.
+            LookupError::HubKeyUnusable(_) | LookupError::Busy => {
+                Self::Internal("a key directory answer the media module does not ask for")
+            }
+        }
+    }
+}
+
+fn with_retry_after(mut response: Response) -> Response {
+    response
+        .headers_mut()
+        .insert(header::RETRY_AFTER, HeaderValue::from(RETRY_AFTER_SECS));
+    response
+}
+
+impl IntoResponse for Failure {
+    fn into_response(self) -> Response {
+        match self {
+            Self::Refused {
+                code,
+                detail,
+                objects,
+            } => {
+                let mut problem = Problem::new(code.status())
+                    .with_code(code.as_str())
+                    .with_detail(detail);
+                if !objects.is_empty() {
+                    problem =
+                        problem.with_objects(objects.iter().map(ContentId::to_text).collect());
+                }
+                let response = problem.into_response();
+                match code {
+                    Code::RateLimited | Code::Unavailable => with_retry_after(response),
+                    _ => response,
+                }
+            }
+            Self::Database(err) => {
+                error!(error = %err, "media: database error");
+                with_retry_after(
+                    Problem::new(StatusCode::SERVICE_UNAVAILABLE)
+                        .with_detail("The database did not answer.")
+                        .into_response(),
+                )
+            }
+            Self::Storage(what) => {
+                error!(what, "media: hosted storage failed");
+                Problem::new(StatusCode::INTERNAL_SERVER_ERROR).into_response()
+            }
+            Self::Internal(what) => {
+                error!(what, "media: internal error");
+                Problem::new(StatusCode::INTERNAL_SERVER_ERROR).into_response()
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn codes_are_unique_and_every_status_is_an_error() {
+        let mut names: Vec<&str> = Code::ALL.iter().map(|code| code.as_str()).collect();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), Code::ALL.len());
+        for code in Code::ALL {
+            let status = code.status();
+            assert!(
+                status.is_client_error() || status == StatusCode::SERVICE_UNAVAILABLE,
+                "{code:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn protocol_codes_keep_their_names() {
+        for error in [
+            ws_protocol::Error::Malformed,
+            ws_protocol::Error::WrongSigner,
+            ws_protocol::Error::NotYetValid,
+            ws_protocol::Error::Expired,
+            ws_protocol::Error::HashMismatch,
+            ws_protocol::Error::UnknownMediaType,
+        ] {
+            assert_eq!(
+                Code::from_protocol(error).map(Code::as_str),
+                Some(error.code())
+            );
+        }
+        assert_eq!(Code::from_protocol(ws_protocol::Error::WrongProvider), None);
+        assert_eq!(Code::WrongAccount.as_str(), "wrong_account");
+        assert_eq!(Code::RateLimited.as_str(), "rate_limited");
+    }
+}

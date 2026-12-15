@@ -490,6 +490,7 @@ impl Site {
             working: vec![(HubKeyRole::Directory, signer.verifying_key().clone())],
             directory_key: signer,
             providers,
+            check: None,
         };
         SignedDirectory::start(pool, &TestIdentity, settings).await
     }

@@ -110,6 +110,7 @@ async fn a_release_waits_for_a_reservation_that_has_not_committed(pool: PgPool) 
         generation: GenerationId::random().unwrap(),
         grant_expires_at: t(T0 + GRANT_LIFETIME),
         account: ws_protocol::AccountId::from_bytes([1; 16]),
+        content_id: ws_protocol::ContentId::of(b"x"),
         size: 1,
         limits: crate::AccountLimits::default(),
     };

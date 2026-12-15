@@ -1,0 +1,240 @@
+//! The media module: upload grants, media manifests and the leases that
+//! keep their objects at the hub's hosted storage provider.
+//!
+//! A device asks the hub for an upload grant (section 10.2 of
+//! `docs/protocol/storage.md`), uploads the bytes to the hosted provider
+//! with it, signs a media manifest (section 8) that lists the objects, and
+//! registers the manifest with the hub. The hub runs the publish gate of
+//! section 8. For a new registration, the hub fetches and verifies objects
+//! that lack a recorded verification for their content ID and size. It
+//! then sends the provider the lease that keeps them on the condition that
+//! every object is present, and accepts the manifest only once the
+//! provider's acknowledgement reports every object present. It records the
+//! receipt time from the hub clock and keeps the exact envelope.
+//!
+//! The module reads key standings and the hub clock through
+//! [`ws_core::KeyDirectory`], which the identity module implements, and
+//! reaches the provider through [`HostedStorage`]. It implements
+//! [`ws_core::ManifestRecords`] as [`MediaRecords`], for the posts module
+//! later. The app puts the directory, the records and [`HostedMedia`] into
+//! the [`ws_core::AppState`].
+//!
+//! # Routes
+//!
+//! | Route | Signed | What it does |
+//! |---|---|---|
+//! | `POST /media/grants` | yes | Signs an upload grant for the caller |
+//! | `PUT /media/manifests/{manifest_id}` | yes | Registers a manifest of the caller |
+//! | `GET /media/manifests/{manifest_id}` | yes | Reads a manifest of the caller, its receipt and its objects |
+//! | `DELETE /media/manifests/{manifest_id}` | yes | Deletes a manifest of the caller |
+//!
+//! The hub authorizes `GET /media/manifests/{manifest_id}` only for the
+//! creating account. An observer who can read the application messages
+//! can learn content ids from grant requests and uploads and the signed
+//! manifest envelope from registration. A provider serves any available
+//! object to a requester who knows its content id. The gate controls what
+//! the hub serves. Confidentiality of unpublished media is outside this
+//! version's application-layer guarantees.
+//!
+//! # Hosted storage off
+//!
+//! Without a [`HostedMedia`] in the app state, all four routes answer
+//! `hosted_storage_off` (503) for otherwise valid requests, and the renewal
+//! renews nothing. The background task periodically removes grants that
+//! have expired by the hub clock plus the allowed skew, including while
+//! hosted storage is disabled.
+//!
+//! # Times, locks and leases
+//!
+//! The store's module docs give the steps of a registration, the order of
+//! every lock and why it has no cycle, why a revocation never falls before
+//! the receipt time of a manifest the hub accepted, what a retry gets, and
+//! how leases keep and then release objects. In short: a story's lease
+//! ends at its expiry time and is never renewed; a manifest without an
+//! expiry time gets a lease of the configured term that [`renew_leases`]
+//! renews while the manifest is live. Renewal transactions for a manifest
+//! run one at a time. If a transaction ends before recording its outcome,
+//! a later failure update applies only if the attempt counter still
+//! matches. Deleting a manifest stops future renewals. The provider stops
+//! serving its objects after every lease and upload hold that keeps them
+//! ends, including clock skew, and removes the bytes through cleanup. The
+//! hub records the greatest lease deadline whose acknowledgement it
+//! successfully stored. The provider continues to honor every applied
+//! lease and upload hold through its deadline plus clock skew, including a
+//! lease whose acknowledgement the hub failed to record.
+//!
+//! # Not done yet
+//!
+//! - Scanning (step 3 of the publish gate). The hub fetches and verifies
+//!   every object, and scans none. Section 8 requires a scan before the hub
+//!   publishes a manifest, so this must exist before posts name manifests.
+//! - Providers other than the hosted one. An entry that lists another
+//!   provider is refused with `unsupported_location`.
+//! - Delisting, derivations and usage metering.
+//! - Application-layer confidentiality for unpublished media. An observer
+//!   who can read the application messages can learn content ids from
+//!   grant requests and uploads and the signed manifest envelope from
+//!   registration. A provider serves any available object to a requester
+//!   who knows its content id. The gate controls what the hub serves.
+//!   Confidentiality of unpublished media is outside this version's
+//!   application-layer guarantees. This needs an owner decision.
+//!
+//! # Answers
+//!
+//! Every refusal is an RFC 9457 problem with a `code` member, see
+//! [`Code`], and an `objects` member with the content ids at fault when
+//! some objects are. Every answer carries `Cache-Control: no-store`.
+//!
+//! # Events
+//!
+//! A registration publishes `media.manifest_registered` and a deletion
+//! `media.manifest_deleted` through the outbox, in the same transaction,
+//! see [`events`].
+//!
+//! # Tests
+//!
+//! The tests of races live in the crate's own unit test target, in
+//! `src/tests`, with the hooks of the module `hooks`, which exist only
+//! under `cfg(test)`. The tests of the routes live in `tests/`. Both share
+//! the helpers in `tests/common`, which stand in for the request verifier,
+//! the key directory and the hosted provider. The tests in `bins/ws-api`
+//! run the routes with the real identity module and a real provider.
+
+mod check;
+mod env;
+mod error;
+pub mod events;
+mod hooks;
+mod hosted;
+mod keys;
+mod records;
+mod routes;
+mod store;
+#[cfg(test)]
+mod tests;
+mod text;
+
+// Lets the helpers in `tests/common`, which `src/tests` shares with the
+// integration tests, name this crate as `ws_media` in both places.
+#[cfg(test)]
+extern crate self as ws_media;
+
+use utoipa_axum::router::OpenApiRouter;
+use ws_core::{AppState, Migration, Module};
+
+use crate::env::Env;
+
+pub use error::{Code, RETRY_AFTER_SECS};
+pub use hosted::{
+    Apply, DEFAULT_LEASE_TERM_SECS, DEFAULT_MAX_STORED_BYTES, DEFAULT_MAX_UPLOADS, HostedMedia,
+    HostedStorage, LeaseAnswer, Limits, MAX_LEASE_TERM_SECS, MAX_MAX_UPLOADS, MIN_LEASE_TERM_SECS,
+    ObjectCheck, ProviderStorage, SettingsError, StorageFailure, StorageFuture,
+};
+pub use keys::{GrantKey, parse_grant_verifying_key};
+pub use records::MediaRecords;
+pub use routes::{
+    BODY_LIMIT_BYTES, GrantBody, GrantView, LocationView, ManifestView, NO_STORE, NewManifest,
+    ObjectView, ReceiptView,
+};
+pub use store::{
+    GRANT_UPLOAD_RATE, MAX_OPEN_GRANTS, MIN_GRANT_LIFETIME_SECS, RENEW_BATCH, RENEW_MARGIN_SECS,
+    RENEW_RETRY_MAX_SECS, RENEW_RETRY_MIN_SECS, RenewReport, grant_lifetime,
+};
+
+/// How often the binary should call [`renew_leases`]: every ten minutes.
+/// The renewal worker starts attempting renewal before the current lease
+/// ends, with scheduling margin for polling, backlog and failed attempts:
+/// a lease is due [`RENEW_MARGIN_SECS`] before half its term remains, and
+/// the shortest term is two days.
+pub const RENEW_INTERVAL_SECS: u64 = 600;
+
+/// The media module.
+#[derive(Default)]
+pub struct Media {
+    env: Env,
+}
+
+impl Media {
+    /// The module.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The same module, pausing at the points `hooks` asks for. Only in
+    /// this crate's unit tests.
+    #[cfg(test)]
+    pub(crate) fn with_hooks(mut self, hooks: std::sync::Arc<dyn hooks::Hooks>) -> Self {
+        self.env = self.env.with_hooks(hooks);
+        self
+    }
+}
+
+impl Module for Media {
+    fn name(&self) -> &'static str {
+        "media"
+    }
+
+    fn migrations(&self) -> Vec<Migration> {
+        vec![Migration::new(
+            1,
+            "grants, manifests and leases",
+            include_str!("../migrations/0001_media.sql"),
+        )]
+    }
+
+    fn routes(&self) -> OpenApiRouter<AppState> {
+        routes::router(self.env.clone())
+    }
+}
+
+/// Why [`renew_leases`] failed.
+#[derive(Debug)]
+pub struct RenewError(String);
+
+impl std::fmt::Display for RenewError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for RenewError {}
+
+/// Renews the leases that are due, see the store's module docs, and
+/// removes the rows of expired grants. The binary calls it every
+/// [`RENEW_INTERVAL_SECS`], also while hosted storage is off. Several
+/// processes may call it at once. Renewal attempts for a manifest run one at a time, and each attempt records its acknowledgement or failure before another attempt starts.
+/// Renews nothing while hosted storage is off, and still removes expired
+/// grants then.
+///
+/// # Errors
+///
+/// A [`RenewError`] if the app has no key directory or the database fails
+/// while it reads the due leases or removes grants.
+pub async fn renew_leases(state: &AppState) -> Result<RenewReport, RenewError> {
+    let failed = |failure: error::Failure| RenewError(format!("{failure:?}"));
+    let directory = state
+        .key_directory()
+        .ok_or_else(|| RenewError("the app has no key directory".to_owned()))?;
+    let grants_reclaimed = store::reclaim_grants(state.pool(), directory)
+        .await
+        .map_err(failed)?;
+    let Some(hosted) = state.extension::<HostedMedia>() else {
+        return Ok(RenewReport {
+            grants_reclaimed,
+            ..RenewReport::default()
+        });
+    };
+    let report = store::renew_due(
+        state.pool(),
+        directory,
+        hosted,
+        RENEW_BATCH,
+        &Env::default(),
+    )
+    .await
+    .map_err(failed)?;
+    Ok(RenewReport {
+        grants_reclaimed,
+        ..report
+    })
+}

@@ -15,35 +15,76 @@
 //! with the audience, the key id of the hub root key. In the same way
 //! [`state`] adds the identity module's [`IdentityDirectory`] as the key
 //! directory and the key records, the social module's [`SocialGraph`], the
-//! directory module's [`SignedDirectory`], and the hub media key. This is
-//! the one place that connects the interfaces in ws-core with their
-//! implementations, so no module depends on another.
+//! directory module's [`SignedDirectory`], the hub media key, and the media
+//! module's [`MediaRecords`]. This is the one place that connects the
+//! interfaces in ws-core with their implementations, so no module depends
+//! on another.
 //!
 //! # Hub keys
 //!
-//! Before it serves, [`run`] starts the directory with [`load_hub_keys`],
-//! which calls `SignedDirectory::start`: every certificate verifies under
-//! the hub root key, and the media key, the directory key and, if
-//! configured, the grant key each have a certificate for their role that
-//! lets the hub sign at the hub clock. When activation or a key refusal
-//! commits, the stored hub clock is at least as late as the reading that
-//! decided it. If hub key validation fails, the server does not start,
-//! and the error names the key or the file and the reason. It logs a
-//! warning for each key whose certificates end within 60 days.
+//! Before it serves, [`run`] starts the directory with [`start_hub`],
+//! which calls `SignedDirectory::start` as [`load_hub_keys`] does: every
+//! certificate verifies under the hub root key, and the media key, the
+//! directory key and, if configured, the grant key each have a certificate
+//! for their role that lets the hub sign at the hub clock. When activation
+//! or a key refusal commits, the stored hub clock is at least as late as
+//! the reading that decided it. If hub key validation fails, the server
+//! does not start, and the error names the key or the file and the reason.
+//! It logs a warning for each key whose certificates end within 60 days.
 //!
 //! Startup loads the certificates already committed to the database when
 //! it reads them, then adds the configured files. Omitting a file from a
 //! sequential restart preserves its stored certificate. A successful
 //! activation records the fingerprint of the process's hub key
 //! configuration. Each fenced operation checks the active fingerprint,
-//! and a mismatch at that check returns 503 `hub_key_unusable`.
+//! and a mismatch at that check returns 503 `hub_key_unusable`. Grant
+//! issuance, manifest registration and lease renewal of hosted storage are
+//! not fenced: they use the grant key the process checked at its start.
 //!
-//! The certificates are read once. When one runs out while the server
-//! runs, the hub stops signing with that key: a new publication outside
-//! the media key's signing window returns 503 `hub_key_unusable` and
-//! commits the hub clock reading, and so does a directory lookup that
-//! needs a new answer, and each refusal logs an error that names the key.
-//! A new certificate takes effect when the server starts again with it.
+//! The certificates are read once. When the certificates of the media key
+//! or the directory key run out while the server runs, the hub stops
+//! signing with that key: a new publication outside the media key's
+//! signing window returns 503 `hub_key_unusable` and commits the hub clock
+//! reading, and so does a directory lookup that needs a new answer, and
+//! each refusal logs an error that names the key. The grant key is checked
+//! at start only: hosted storage keeps signing grants and leases with it,
+//! and its provider keeps accepting it, until the server stops, so renew
+//! its certificate before it runs out. A new certificate takes effect when
+//! the server starts again with it.
+//!
+//! # Hosted storage
+//!
+//! With the hosted storage settings (see [`config`]), [`run`] starts the
+//! hub's own storage provider in this process with [`start_hub`]: it
+//! claims the provider state before the hub keys activate, and recovers
+//! and starts the sweep after them and before it serves. See [`hosted`]
+//! for the order and why the sweep runs here. The provider verifies with
+//! the grant key the directory certifies, and the directory's activation
+//! refuses the start unless the certificates agree with the hosted
+//! storage settings, see [`hosted::check_hub_keys`]. It mounts the
+//! provider's router under `/hosted-storage` with [`mount_storage`],
+//! outside the API's middleware and puts the media module's
+//! [`HostedMedia`] into the state. Without the settings the hub runs with
+//! hosted storage off.
+//!
+//! The background task runs every ten minutes in both configurations: it
+//! renews the media module's leases when hosted storage is on, and it
+//! periodically removes grants that have expired by the hub clock plus the
+//! allowed skew, including while hosted storage is disabled.
+//!
+//! A lost claim stops new provider state steps, and the API shuts down so
+//! a replacement can acquire the backend root. [`serve_until`] watches the
+//! claim: once it is lost, the server stops accepting connections, drains
+//! the ones it has, and [`run`] returns [`RunError::ClaimLost`], so the
+//! process exits with a failure.
+//!
+//! Every connection is admitted by the provider's
+//! [`ws_storage_http::ConnectionAdmission`], so the connection limit and
+//! the bounded overload refusals of the standalone provider hold here too,
+//! and served with [`ws_storage_http::serve_connection_until`], which puts
+//! the abort that section 8.3 of `docs/protocol/storage-http.md` needs into
+//! each request and shuts the connection down gracefully on a shutdown
+//! signal.
 //!
 //! # OpenAPI
 //!
@@ -59,10 +100,13 @@
 
 pub mod config;
 mod health;
+pub mod hosted;
 pub mod middleware;
 
-use std::future::IntoFuture;
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use axum::Router;
@@ -71,31 +115,38 @@ use axum::response::IntoResponse;
 use axum::routing::get;
 use sqlx::PgPool;
 use tokio::net::TcpListener;
+use tokio_util::task::TaskTracker;
 use tower::ServiceBuilder;
 use tower_http::limit::RequestBodyLimitLayer;
 use tower_http::trace::{DefaultOnResponse, TraceLayer};
-use tracing::{Level, info, warn};
+use tracing::{Level, error, info, warn};
 use utoipa::openapi::OpenApi as OpenApiDocument;
 use utoipa::openapi::security::{ApiKey, ApiKeyValue, SecurityScheme};
 use utoipa::{Modify, OpenApi};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
-use ws_core::{AppState, KeyDirectory, ModuleRegistry, Problem, SIGNATURE_SECURITY_SCHEME};
+use ws_core::{
+    AppState, CancellationToken, KeyDirectory, ModuleRegistry, Problem, SIGNATURE_SECURITY_SCHEME,
+};
 use ws_crypto::VerifyingKey;
 use ws_directory::{
-    CertificateFile, DirectoryKey, KeyError, ProviderSetting, SignedDirectory, StartError,
-    StartSettings,
+    CertificateFile, DirectoryKey, KeyCheck, KeyError, ProviderSetting, SignedDirectory,
+    StartError, StartSettings,
 };
 use ws_identity::{IdentityDirectory, IdentityVerifier};
+use ws_media::{HostedMedia, MediaRecords};
 use ws_posts::HubMediaKey;
 use ws_protocol::directory::HubKeyRole;
 use ws_protocol::identity::Audience;
 use ws_social::SocialGraph;
 
-use crate::config::{Config, Limits};
+use crate::config::{Config, HostedConfig, Limits, STORAGE_PATH};
 
 /// How long the pool may take to close after the server stopped.
 const POOL_CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// How long the server waits after a failed accept.
+const ACCEPT_ERROR_PAUSE: Duration = Duration::from_millis(100);
 
 /// The parts of the API description that do not come from routes.
 #[derive(OpenApi)]
@@ -138,6 +189,14 @@ const POOL_CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
                            counts and nothing is inserted. Each page names this rule in `rule` as \
                            `newest_first`. Posts with images are refused with \
                            `media_not_supported` for now.",
+        ),
+        (
+            name = "media",
+            description = "Upload grants and media manifests for the hub's hosted storage \
+                           provider, which serves uploads and downloads under /hosted-storage by \
+                           docs/protocol/storage-http.md. See docs/protocol/storage.md. A hub \
+                           without hosted storage answers grants and registrations with \
+                           `hosted_storage_off`.",
         ),
     ),
 )]
@@ -216,8 +275,9 @@ pub fn openapi_json(
 /// The state the routes share: the pool, the identity module's verifier
 /// of signed requests for `audience`, the identity module's key directory
 /// and key records, the social module's follow graph, the directory
-/// module's signing directory, and the hub media key that signs
-/// publication records.
+/// module's signing directory, the media module's manifest records, and
+/// the hub media key that signs publication records. Add the
+/// [`HostedMedia`] of hosted storage with [`with_hosted_media`].
 pub fn state(
     pool: PgPool,
     audience: Audience,
@@ -230,6 +290,7 @@ pub fn state(
         .with_key_records(IdentityDirectory::new())
         .with_follow_graph(SocialGraph::new())
         .with_hub_directory(directory)
+        .with_manifest_records(MediaRecords)
         .with_extension(media_key)
 }
 
@@ -270,6 +331,17 @@ pub async fn load_hub_keys(
     clock: &dyn KeyDirectory,
     settings: HubKeySettings,
 ) -> Result<(HubMediaKey, SignedDirectory), RunError> {
+    load_checked_hub_keys(pool, clock, settings, None).await
+}
+
+/// [`load_hub_keys`] with `check`, which the directory runs inside its
+/// activation transaction, see [`StartSettings::check`].
+async fn load_checked_hub_keys(
+    pool: &PgPool,
+    clock: &dyn KeyDirectory,
+    settings: HubKeySettings,
+    check: Option<KeyCheck>,
+) -> Result<(HubMediaKey, SignedDirectory), RunError> {
     let HubKeySettings {
         root_key,
         certificates,
@@ -291,6 +363,7 @@ pub async fn load_hub_keys(
         working,
         directory_key,
         providers,
+        check,
     };
     let (directory, now) =
         SignedDirectory::start(pool, clock, start)
@@ -314,6 +387,141 @@ pub async fn load_hub_keys(
     let media_key = media_key.with_signing_window(window.from, window.until);
     info!(media_key_until = window.until.as_secs(), "hub keys checked");
     Ok((media_key, directory))
+}
+
+/// What [`start_hub`] started.
+#[derive(Debug)]
+pub struct Started {
+    /// The media key with its signing window.
+    pub media_key: HubMediaKey,
+    /// The signing directory.
+    pub directory: SignedDirectory,
+    /// Hosted storage, if it is configured.
+    pub hosted: Option<hosted::Hosted>,
+}
+
+/// Starts the hub's keys and, with `hosted`, hosted storage, in the order
+/// [`run`] needs before it serves:
+///
+/// 1. With `hosted`, it claims the provider state with [`hosted::claim`],
+///    on the provider pool `hosted` gives. If another process holds the
+///    claim, the start fails here, before it changes anything of the key
+///    directory, so the process that holds the claim keeps serving.
+/// 2. It checks the hub's keys and activates the configuration as
+///    [`load_hub_keys`] does. With `hosted`, the activation transaction
+///    also runs [`hosted::grant_key_check`] before it activates, so a
+///    refused grant key leaves the last working keys and the superseded
+///    keys as they were, and the active configuration too unless the
+///    start stored a new certificate, which marks it unusable as every
+///    working-key refusal that stores one does. On a refusal it releases
+///    the claim.
+/// 3. With `hosted`, it starts the provider with [`hosted::Claimed::start`]:
+///    restart recovery, then the sweep.
+///
+/// # Errors
+///
+/// What [`load_hub_keys`] fails with, and [`RunError::Hosted`] if hosted
+/// storage fails to claim or to start.
+pub async fn start_hub(
+    pool: &PgPool,
+    clock: &dyn KeyDirectory,
+    settings: HubKeySettings,
+    hosted: Option<(&HostedConfig, PgPool)>,
+) -> Result<Started, RunError> {
+    let claimed = match hosted {
+        None => None,
+        Some((config, provider_pool)) => {
+            Some((config, hosted::claim(config, provider_pool).await?))
+        }
+    };
+    let check = claimed
+        .as_ref()
+        .map(|(config, _)| hosted::grant_key_check(config));
+    let (media_key, directory) = match load_checked_hub_keys(pool, clock, settings, check).await {
+        Ok(checked) => checked,
+        Err(err) => {
+            if let Some((_, claimed)) = claimed {
+                claimed.release(POOL_CLOSE_TIMEOUT).await;
+            }
+            return Err(err);
+        }
+    };
+    let hosted = match claimed {
+        None => None,
+        Some((config, claimed)) => Some(claimed.start(config, directory.keys()).await?),
+    };
+    Ok(Started {
+        media_key,
+        directory,
+        hosted,
+    })
+}
+
+/// `state` with hosted storage on.
+pub fn with_hosted_media(state: AppState, media: HostedMedia) -> AppState {
+    state.with_extension(media)
+}
+
+/// Mounts the hosted provider's router under `/hosted-storage` of `app`.
+///
+/// The router comes after the API's middleware, so none of it applies:
+/// not the 1 MiB body limit, which an upload passes, not the request
+/// timeout, which a long download passes, and not the problem layer. The
+/// provider's router has its own limits and answers by
+/// `docs/protocol/storage-http.md`. Module names are identifiers without
+/// a hyphen, so no module route can collide with the path, and the hub's
+/// delist endpoint of section 7.1 of the binding, under `/storage`, stays
+/// free.
+pub fn mount_storage(app: Router, storage: Router) -> Router {
+    app.nest_service(STORAGE_PATH, storage)
+}
+
+/// Serves `app` on `listener` until `shutdown` is cancelled, each
+/// connection with [`ws_storage_http::serve_connection_until`].
+///
+/// Every accepted connection passes `admission` first: at most its
+/// connection limit run at once, and one more gets `503 unavailable` with
+/// `Retry-After` and is closed before its request is read, with the
+/// refusals bounded as in the standalone provider. A connection holds its
+/// place until it ends. Each connection gets `header_read_timeout` to send
+/// a request's headers.
+///
+/// On shutdown it stops accepting, lets every connection finish the
+/// request in progress, and returns once every connection ended.
+pub async fn serve(
+    listener: TcpListener,
+    app: Router,
+    admission: ws_storage_http::ConnectionAdmission,
+    header_read_timeout: Duration,
+    shutdown: CancellationToken,
+) {
+    let connections = TaskTracker::new();
+    loop {
+        let stream = tokio::select! {
+            () = shutdown.cancelled() => break,
+            accepted = listener.accept() => match accepted {
+                Ok((stream, _)) => stream,
+                Err(error) => {
+                    // Running out of file descriptors is the usual cause.
+                    // Wait a moment instead of spinning.
+                    warn!(%error, "accept failed");
+                    tokio::time::sleep(ACCEPT_ERROR_PAUSE).await;
+                    continue;
+                }
+            },
+        };
+        let Some((stream, permit)) = admission.admit(stream) else {
+            continue;
+        };
+        let app = app.clone();
+        let stop = shutdown.clone().cancelled_owned();
+        connections.spawn(async move {
+            ws_storage_http::serve_connection_until(stream, app, header_read_timeout, stop).await;
+            drop(permit);
+        });
+    }
+    connections.close();
+    connections.wait().await;
 }
 
 /// Builds the complete HTTP application.
@@ -404,23 +612,104 @@ pub enum RunError {
     /// The hub clock could not be read.
     #[error("hub clock: {0}")]
     Clock(String),
+    /// Hosted storage did not start.
+    #[error("{0}")]
+    Hosted(#[from] hosted::HostedError),
+    /// The process lost its claim on the hosted provider state while it
+    /// served, and shut down so a replacement can take the state.
+    #[error("lost the claim on the hosted storage state")]
+    ClaimLost,
+}
+
+/// How [`serve_until`] ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServeEnd {
+    /// The shutdown token was cancelled, such as by a signal.
+    Shutdown,
+    /// The claim on the hosted provider state was lost.
+    ClaimLost,
+}
+
+/// A future that completes once the claim on the hosted provider state is
+/// lost, see [`hosted::Hosted::claim_lost`].
+pub type ClaimLost = Pin<Box<dyn Future<Output = ()> + Send>>;
+
+/// Serves `app` on `listener`, as [`serve`] does, until `shutdown` is
+/// cancelled or `claim_lost` completes, then waits at most
+/// `shutdown_timeout` for the connections in progress.
+///
+/// A lost claim cancels `shutdown`: the server stops accepting at once and
+/// drains, and the provider's state store already refuses every new step.
+pub async fn serve_until(
+    listener: TcpListener,
+    app: Router,
+    limits: &ws_storage_http::Limits,
+    shutdown: CancellationToken,
+    shutdown_timeout: Duration,
+    claim_lost: Option<ClaimLost>,
+) -> ServeEnd {
+    let lost = Arc::new(AtomicBool::new(false));
+    let watcher = claim_lost.map(|claim_lost| {
+        let (shutdown, lost) = (shutdown.clone(), Arc::clone(&lost));
+        tokio::spawn(async move {
+            tokio::select! {
+                () = claim_lost => {
+                    error!("lost the claim on the hosted storage state; shutting down");
+                    lost.store(true, Ordering::SeqCst);
+                    shutdown.cancel();
+                }
+                () = shutdown.cancelled() => {}
+            }
+        })
+    });
+    let server = serve(
+        listener,
+        app,
+        ws_storage_http::ConnectionAdmission::new(limits),
+        limits.header_read_timeout,
+        shutdown.clone(),
+    );
+    let deadline = async {
+        shutdown.cancelled().await;
+        tokio::time::sleep(shutdown_timeout).await;
+    };
+    tokio::select! {
+        () = server => {}
+        () = deadline => warn!(
+            timeout_secs = shutdown_timeout.as_secs(),
+            "The graceful shutdown deadline elapsed with requests still in flight.",
+        ),
+    }
+    if let Some(watcher) = watcher {
+        watcher.abort();
+    }
+    if lost.load(Ordering::SeqCst) {
+        ServeEnd::ClaimLost
+    } else {
+        ServeEnd::Shutdown
+    }
 }
 
 /// Runs the API server until SIGTERM or Ctrl-C.
 ///
 /// Connects to the database, migrates it for the production registry,
-/// checks the hub's keys with [`load_hub_keys`], then serves. Logs `listening` with the bound address once it accepts
-/// connections.
+/// checks the hub's keys and starts hosted storage when it is configured,
+/// both with [`start_hub`], then serves. Logs `listening` with the bound address
+/// once it accepts connections.
 ///
 /// A shutdown signal during startup stops the startup work at once, even
 /// while migrating waits for another process's migration lock. The server
 /// then closes the pool and returns `Ok`, as it does after serving.
 ///
+/// A lost claim on the hosted provider state while serving shuts the
+/// server down the same way, and `run` returns [`RunError::ClaimLost`].
+///
 /// On a shutdown signal while serving, the server stops accepting
 /// connections and waits up to `config.shutdown_timeout` for in-flight
 /// requests. Then it closes the pool, which takes at most 5 seconds. So
 /// `run` returns at most `config.shutdown_timeout` plus 5 seconds after
-/// the signal. The tasks of requests still running at the deadline keep
+/// the signal, plus 10 seconds more with hosted storage on: 5 for the
+/// release of its claim on the provider state and 5 for its pool. The tasks of requests still running at the deadline keep
 /// running while the pool closes, so some of them may still finish and
 /// answer in that window. When `run` returns, the process exits and the
 /// runtime drops the rest, which closes their connections without a
@@ -459,41 +748,106 @@ pub async fn run(config: Config) -> Result<(), RunError> {
         grant_key: config.grant_key,
         providers: config.providers,
     };
-    let (media_key, directory) =
-        match load_hub_keys(&pool, &IdentityDirectory::new(), settings).await {
-            Ok(checked) => checked,
-            Err(err) => {
-                close_pool(&pool).await;
-                return Err(err);
+    // Hosted storage claims its state before the hub keys activate, and
+    // recovers before the socket is bound, so the provider serves nothing
+    // before its restart recovery. It starts only with grant keys that the
+    // certificates the directory loaded agree with.
+    let starting = async {
+        let hosted = match &config.hosted {
+            None => None,
+            Some(hosted_config) => {
+                let provider_pool = ws_app::connect(&config.common, "ws-api-storage")
+                    .await
+                    .map_err(hosted::HostedError::from)?;
+                Some((hosted_config, provider_pool))
             }
         };
+        start_hub(&pool, &IdentityDirectory::new(), settings, hosted).await
+    };
+    let started = tokio::select! {
+        () = shutdown.cancelled() => None,
+        started = starting => Some(started),
+    };
+    let Started {
+        media_key,
+        directory,
+        hosted,
+    } = match started {
+        Some(Ok(started)) => started,
+        Some(Err(err)) => {
+            close_pool(&pool).await;
+            return Err(err);
+        }
+        None => {
+            close_pool(&pool).await;
+            info!("stopped");
+            return Ok(());
+        }
+    };
+    if hosted.is_none() {
+        info!("hosted storage is off");
+    }
 
     let listener = TcpListener::bind(config.addr).await?;
     info!(addr = %listener.local_addr()?, "listening");
 
-    let app = app(
-        &registry,
-        state(pool.clone(), config.audience, media_key, directory),
-        config.limits,
-    )?;
-    let server = axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown.clone().cancelled_owned())
-        .into_future();
-    let deadline = async {
-        shutdown.cancelled().await;
-        tokio::time::sleep(config.shutdown_timeout).await;
-    };
-    tokio::select! {
-        result = server => result?,
-        () = deadline => warn!(
-            timeout_secs = config.shutdown_timeout.as_secs(),
-            "in-flight requests did not finish in time and were dropped",
-        ),
+    let mut state = state(pool.clone(), config.audience, media_key, directory);
+    if let Some(hosted) = &hosted {
+        state = with_hosted_media(state, hosted.media.clone());
     }
+    let mut router = app(&registry, state.clone(), config.limits)?;
+    let connection_limits = match &hosted {
+        Some(hosted) => {
+            router = mount_storage(router, hosted.router.clone());
+            hosted.connection_limits
+        }
+        None => ws_storage_http::Limits::default(),
+    };
+    // In both configurations: with hosted storage off it still removes
+    // expired grants.
+    let renewal = tokio::spawn(renew_leases(state));
 
+    let claim_lost = hosted
+        .as_ref()
+        .map(|hosted| Box::pin(hosted.claim_lost()) as ClaimLost);
+    let end = serve_until(
+        listener,
+        router,
+        &connection_limits,
+        shutdown.clone(),
+        config.shutdown_timeout,
+        claim_lost,
+    )
+    .await;
+
+    renewal.abort();
+    if let Some(hosted) = hosted {
+        hosted.shut_down(POOL_CLOSE_TIMEOUT).await;
+    }
     close_pool(&pool).await;
     info!("stopped");
-    Ok(())
+    match end {
+        ServeEnd::Shutdown => Ok(()),
+        ServeEnd::ClaimLost => Err(RunError::ClaimLost),
+    }
+}
+
+/// Renews the media module's leases every
+/// [`ws_media::RENEW_INTERVAL_SECS`], the first time at once, and removes
+/// expired grants, also while hosted storage is off. Runs until aborted. A renewal that the abort cuts off rolls back; at worst the
+/// provider accepted its lease, which keeps the objects no longer than
+/// the lease the hub would have recorded.
+async fn renew_leases(state: AppState) {
+    let mut interval = tokio::time::interval(Duration::from_secs(ws_media::RENEW_INTERVAL_SECS));
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        interval.tick().await;
+        match ws_media::renew_leases(&state).await {
+            Ok(report) if report == ws_media::RenewReport::default() => {}
+            Ok(report) => info!(?report, "media leases renewed"),
+            Err(error) => warn!(%error, "renewing media leases failed"),
+        }
+    }
 }
 
 /// Closes the pool, waiting at most [`POOL_CLOSE_TIMEOUT`].

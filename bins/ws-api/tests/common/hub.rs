@@ -51,9 +51,26 @@ pub fn certificate(
     valid_until: u64,
     state: HubKeyState,
 ) -> Vec<u8> {
+    key_certificate(
+        working(seed).verifying_key(),
+        role,
+        issued_at,
+        valid_until,
+        state,
+    )
+}
+
+/// A certificate for `key`, signed by the test root.
+pub fn key_certificate(
+    key: &VerifyingKey,
+    role: HubKeyRole,
+    issued_at: u64,
+    valid_until: u64,
+    state: HubKeyState,
+) -> Vec<u8> {
     HubKeyCertificate::new(
         role,
-        working(seed).verifying_key(),
+        key,
         UnixTime::from_secs(issued_at),
         UnixTime::from_secs(valid_until),
         state,

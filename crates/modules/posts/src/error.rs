@@ -55,7 +55,7 @@ pub enum Code {
     /// `too_long`: the text blocks together above 5000 grapheme clusters.
     TooLong,
     /// `media_not_supported`: the post names a media manifest. Temporary,
-    /// until the hub side of the storage protocol exists.
+    /// until the hub scans media and this module reads manifests.
     MediaNotSupported,
     /// `post_id_mismatch`: the post id in the path is not the content id
     /// of the envelope in the body.

@@ -226,12 +226,22 @@ where
             && self.verify_staged(staged).await?;
         hook!(self.inner.hooks, PendingVerified);
         let outcome = if verified {
-            state.make_servable(staged, &self.inner.clock).await?
+            // Step 2 checks an attached generation's file under the
+            // content id lock, as after an upload.
+            hook!(self.inner.hooks, Attaching);
+            let limits = self.inner.options.uploads.limits();
+            let missing = self.missing_check();
+            state
+                .make_servable(staged, &limits, &*missing, &self.inner.clock)
+                .await?
         } else {
             state.discard_generation(staged).await?
         };
         if let ServableOutcome::Attached {
-            ended: Some(generation),
+            detached: Some(generation),
+        }
+        | ServableOutcome::Limited {
+            detached: Some(generation),
         } = outcome
         {
             self.objects_ended(generation);

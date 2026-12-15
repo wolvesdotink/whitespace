@@ -29,6 +29,7 @@ const problemMembers = [
   "code",
   "pointer",
   "block",
+  "objects",
 ] as const;
 
 // If the spec adds a member to `Problem`, this fails to compile until the list
@@ -114,6 +115,11 @@ export interface ProblemData {
    * null if the problem is about no single block.
    */
   readonly block: number | null;
+  /**
+   * The content ids of the objects the problem is about, such as the objects
+   * a provider reported absent, or null if the problem names none.
+   */
+  readonly objects: readonly string[] | null;
   /** The members of the problem object that the spec does not declare. */
   readonly extensions: Record<string, unknown>;
   /** The response headers, for example `Date` to compare clocks. */
@@ -134,6 +140,7 @@ export interface ProblemMembers {
   readonly instance: string | null;
   readonly pointer: string | null;
   readonly block: number | null;
+  readonly objects: readonly string[] | null;
   readonly code: string | null;
 }
 
@@ -182,6 +189,7 @@ export class ApiProblem extends ApiErrorBase {
       instance: members.instance,
       pointer: members.pointer,
       block: members.block,
+      objects: members.objects === null ? null : Object.freeze([...members.objects]),
       extensions: JSON.stringify(extensions),
       headers,
     });
@@ -207,6 +215,7 @@ export class ApiProblem extends ApiErrorBase {
       instance: stored.instance,
       pointer: stored.pointer,
       block: stored.block,
+      objects: stored.objects === null ? null : [...stored.objects],
       extensions: JSON.parse(stored.extensions) as Record<string, unknown>,
       headers: new Headers(stored.headers),
     };
@@ -374,13 +383,21 @@ function indexOrNull(value: unknown): number | null {
     : null;
 }
 
+/** A list of strings, or null for anything else or a list with a non-string. */
+function stringsOrNull(value: unknown): readonly string[] | null {
+  return Array.isArray(value) && value.every((item) => typeof item === "string")
+    ? [...(value as string[])]
+    : null;
+}
+
 /**
  * Reads a problem object. Returns undefined if `body` is not a JSON object.
  *
  * Each member is read on its own. A member of the wrong type is ignored, as
  * RFC 9457 section 3.1 says: a `type` that is not a string becomes
  * `about:blank`, `title`, `detail`, `instance`, `pointer` and `code`
- * become null, and so does a `block` that is not a whole number from 0.
+ * become null, and so does a `block` that is not a whole number from 0 and
+ * an `objects` that is not a list of strings.
  * The `status` member is not read at all: the HTTP status is the status.
  */
 export function parseProblem(
@@ -398,6 +415,7 @@ export function parseProblem(
     instance: stringOrNull(record.instance),
     pointer: stringOrNull(record.pointer),
     block: indexOrNull(record.block),
+    objects: stringsOrNull(record.objects),
     code: stringOrNull(record.code),
   };
   // Object.fromEntries defines own properties, so a member named __proto__

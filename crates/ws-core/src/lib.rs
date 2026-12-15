@@ -8,10 +8,11 @@
 //! - [`SignedRequest`] and [`RequestVerifier`]: a route requires a request
 //!   signed by a device key by taking a `SignedRequest`. The identity
 //!   module implements the verifier, so no module depends on it.
-//! - [`KeyDirectory`], [`KeyRecords`] and [`FollowGraph`]: how a module
-//!   reads the device keys and envelopes the identity module records and
-//!   the follow graph of the social module, inside its own transaction,
-//!   without depending on them.
+//! - [`KeyDirectory`], [`KeyRecords`], [`FollowGraph`] and
+//!   [`ManifestRecords`]: how a module reads the device keys and envelopes
+//!   the identity module records, the follow graph of the social module
+//!   and the media manifests of the media module, inside its own
+//!   transaction, without depending on them.
 //! - [`HubDirectory`]: how a module gets the signed answers of the key
 //!   directory module for what it serves.
 //! - [`migrate`](crate::migrate()): each module owns the Postgres schema
@@ -81,8 +82,8 @@ pub use name::{validate_handler_name, validate_module_name, validate_topic};
 pub use problem::{PROBLEM_JSON, Problem};
 pub use records::{
     AnsweredStanding, BUSY, DeviceKeyRecord, FollowGraph, HUB_KEY_UNUSABLE, HubDirectory,
-    KeyDirectory, KeyRecords, LookupError, LookupFuture, RecordedDevice, RecordedRevocation,
-    RecordedRootKey, SignedAnswers,
+    KeyDirectory, KeyRecords, LookupError, LookupFuture, ManifestReceipt, ManifestRecords,
+    RecordedDevice, RecordedRevocation, RecordedRootKey, SignedAnswers,
 };
 
 /// Re-exported so modules can name the cancellation type that

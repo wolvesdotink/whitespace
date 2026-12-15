@@ -529,7 +529,8 @@ fn media_key(state: &AppState) -> Result<&HubMediaKey, Failure> {
 /// the hub media key in the same step.
 ///
 /// Posts with images are refused with `media_not_supported` for now: the
-/// hub side of the storage protocol does not exist yet.
+/// hub does not scan media yet, and the posts module does not read
+/// manifests yet.
 #[utoipa::path(
     put,
     path = "/{post_id}",

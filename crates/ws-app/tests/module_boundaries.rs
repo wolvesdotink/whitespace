@@ -92,6 +92,7 @@ fn no_module_crate_depends_on_another() {
         "ws-profiles",
         "ws-social",
         "ws-posts",
+        "ws-media",
         "ws-directory",
     ] {
         assert!(

@@ -17,17 +17,18 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use tracing::warn;
-use ws_protocol::{GrantId, KeyId, ProviderId, StructureType, UnixTime};
+use ws_protocol::{ContentId, GrantId, KeyId, ProviderId, StructureType, UnixTime};
 
 pub use delist::{DelistApplied, DelistStatus};
 pub use download::{ByteRange, Download, RangeRequest};
+pub use lease::Conditional;
 pub use recovery::RecoveryReport;
 pub use sweep::SweepReport;
 pub use upload::{Upload, UploadReceipt};
 
 #[cfg(test)]
 use crate::hooks::Hooks;
-use crate::state::{Fencer, HeldFence, TryFencer};
+use crate::state::{Fencer, HeldFence, MissingCheck, MissingOutcome, TryFencer};
 use crate::{
     ClaimReleased, GenerationId, KeySource, ProviderError, ProviderOptions, StateStore,
     StorageBackend, StorageError, SystemClock, UploadId,
@@ -38,7 +39,7 @@ use crate::{
 pub const CHUNK_LEN: usize = 256 * 1024;
 
 /// How many rows a sweep or recovery fetches per query.
-const BATCH: u32 = 256;
+pub(crate) const BATCH: u32 = 256;
 
 /// A storage provider of protocol version 1, built from a byte store, a
 /// state store, the hub keys and the system clock.
@@ -408,7 +409,10 @@ where
     }
 
     /// How much `account` uses, as the limits of its
-    /// [`UploadPolicy`](crate::UploadPolicy) count it.
+    /// [`UploadPolicy`](crate::UploadPolicy) count it. An attached object
+    /// counts while the account's upload hold or one of its leases keeps
+    /// it, so an uploader stops paying once only another account's lease
+    /// keeps the bytes.
     ///
     /// # Errors
     ///
@@ -417,7 +421,34 @@ where
         &self,
         account: ws_protocol::AccountId,
     ) -> Result<crate::AccountUsage, ProviderError> {
-        Ok(self.inner.state.account_usage(account).await?)
+        Ok(self
+            .inner
+            .state
+            .account_usage(account, &self.inner.clock)
+            .await?)
+    }
+
+    /// How much `account` would use with a new upload of `content_id` of
+    /// `size` bytes, counted from one snapshot at one provider clock
+    /// reading, as the reservation counts it. An upload of an object that
+    /// a live hold of the account with that size already charges adds no
+    /// bytes. `uploads` does not count the new upload. A check before a
+    /// grant uses it; the reservation decides.
+    ///
+    /// # Errors
+    ///
+    /// [`ProviderError::Storage`] if storage fails.
+    pub async fn upload_usage(
+        &self,
+        account: ws_protocol::AccountId,
+        content_id: ContentId,
+        size: u64,
+    ) -> Result<crate::AccountUsage, ProviderError> {
+        Ok(self
+            .inner
+            .state
+            .upload_usage(account, content_id, size, &self.inner.clock)
+            .await?)
     }
 
     fn check_recovered(&self) -> Result<(), ProviderError> {
@@ -533,6 +564,56 @@ where
                 Ok(Box::new(fence) as HeldFence)
             })
         })
+    }
+
+    /// Asks the backend whether the published bytes of a generation are
+    /// missing: no regular file under its final name, or one whose length
+    /// is not the recorded size.
+    pub(crate) fn missing_check(&self) -> Box<MissingCheck> {
+        let provider = self.clone();
+        Box::new(move |generation, size| {
+            let provider = provider.clone();
+            Box::pin(async move { provider.bytes_missing(generation, size).await })
+        })
+    }
+
+    /// Whether the backend lacks a regular file of `size` bytes for
+    /// `generation` under its final name. A file of another length, such
+    /// as one truncated outside the provider, counts as missing.
+    pub(crate) async fn bytes_missing(
+        &self,
+        generation: GenerationId,
+        size: u64,
+    ) -> Result<bool, StorageError> {
+        match self.inner.backend.size(generation).await {
+            Ok(len) => Ok(len != size),
+            Err(StorageError::MissingGeneration(_)) => Ok(true),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Detaches `generation` from `content_id` if the backend does not have
+    /// a file of its recorded length, with [`StateStore::detach_missing`],
+    /// which checks again under the content id lock and the generation's
+    /// fence. Returns whether it detached. The open downloads of the
+    /// generation hear of the end at once.
+    pub(crate) async fn reconcile_missing(
+        &self,
+        content_id: ContentId,
+        generation: GenerationId,
+    ) -> Result<bool, StorageError> {
+        let missing = self.missing_check();
+        let outcome = self
+            .inner
+            .state
+            .detach_missing(content_id, generation, &*self.fencer(), &*missing)
+            .await?;
+        if outcome == MissingOutcome::Detached {
+            warn!(%content_id, %generation, "an attached generation has no bytes; detached");
+            self.objects_ended(generation);
+            return Ok(true);
+        }
+        Ok(false)
     }
 
     /// Deletes the bytes of a generation on the list of generations to

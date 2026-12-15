@@ -141,6 +141,10 @@ pub enum KeyError {
         /// Why.
         why: Unusable,
     },
+    /// A check that the binary adds to the start refuses the keys, see
+    /// [`StartSettings::check`](crate::StartSettings::check). The text says
+    /// why.
+    Refused(String),
 }
 
 /// Why the hub may not sign with a working key at a time.
@@ -271,6 +275,7 @@ impl fmt::Display for KeyError {
                 role_name(*role),
                 hex(key_id.as_bytes())
             ),
+            Self::Refused(why) => f.write_str(why),
         }
     }
 }

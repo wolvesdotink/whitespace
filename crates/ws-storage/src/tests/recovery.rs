@@ -636,7 +636,15 @@ async fn step_two_for_a_removed_record_attaches_nothing(pool: PgPool) {
     };
     let store = PgStateStore::new(f.pool.clone());
     assert_eq!(
-        store.make_servable(&staged, &f.clock).await.unwrap(),
+        store
+            .make_servable(
+                &staged,
+                &ws_storage::AccountLimits::default(),
+                &*f.provider.missing_check(),
+                &f.clock
+            )
+            .await
+            .unwrap(),
         ServableOutcome::Discarded
     );
     assert_eq!(

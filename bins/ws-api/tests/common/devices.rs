@@ -11,9 +11,12 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::json;
 use sqlx::PgPool;
+use ws_api::config::HostedConfig;
 use ws_api::config::Limits;
+use ws_api::hosted::Hosted;
 use ws_crypto::{SignatureAlgorithm, SigningKey};
 use ws_posts::HubMediaKey;
+use ws_protocol::directory::{HubKeyRole, HubKeyState};
 use ws_protocol::identity::{
     Audience, DeviceCertificate, DeviceRevocation, HttpRequest, RequestSignature,
 };
@@ -72,6 +75,7 @@ pub fn manual_registry(clock: &Arc<ManualClock>) -> ModuleRegistry {
         .register(ws_identity::Identity::with_clock(clock.clone()))
         .and_then(|r| r.register(ws_social::Social::new()))
         .and_then(|r| r.register(ws_posts::Posts::new()))
+        .and_then(|r| r.register(ws_media::Media::new()))
         .and_then(|r| r.register(ws_directory::Directory::new()))
         .unwrap_or_else(|err| panic!("{err}"));
     registry
@@ -83,30 +87,83 @@ impl Setup {
     }
 
     pub async fn start_with(pool: PgPool, limits: Limits) -> Self {
+        Self::build(pool, limits, None).await.0
+    }
+
+    /// An app with hosted storage on, started as `run` starts it: the hub
+    /// keys with a certificate for the grant key of `config`, then the
+    /// check of hosted storage's grant keys, then hosted storage with its
+    /// state on `provider_pool`, its media module's view in the state and
+    /// the provider's router mounted.
+    pub async fn start_hosted(
+        pool: PgPool,
+        limits: Limits,
+        config: &HostedConfig,
+        provider_pool: PgPool,
+    ) -> (Self, Hosted) {
+        let (setup, hosted) = Self::build(pool, limits, Some((config, provider_pool))).await;
+        (
+            setup,
+            hosted.unwrap_or_else(|| panic!("hosted storage did not start")),
+        )
+    }
+
+    async fn build(
+        pool: PgPool,
+        limits: Limits,
+        hosted: Option<(&HostedConfig, PgPool)>,
+    ) -> (Self, Option<Hosted>) {
         let registry = ws_app::registry().unwrap_or_else(|err| panic!("{err}"));
         registry
             .migrate(&pool)
             .await
             .unwrap_or_else(|err| panic!("{err}"));
         // The hub starts as `ws-api` does: its keys are checked against the
-        // hub clock before it serves.
+        // hub clock before it serves, then hosted storage starts with the
+        // grant key the directory certified.
         let audience = Audience::of(super::hub::root().verifying_key());
-        let settings = super::hub::settings(super::hub::certificates(now().as_secs()));
+        let mut settings = super::hub::settings(super::hub::certificates(now().as_secs()));
+        if let Some((config, _)) = &hosted {
+            let key = config.grant_key.verifying_key();
+            let at = now().as_secs();
+            settings.certificates.push(ws_directory::CertificateFile {
+                name: "grant.cert".to_owned(),
+                bytes: super::hub::key_certificate(
+                    key,
+                    HubKeyRole::Grant,
+                    at - 60,
+                    at + 30 * 86_400,
+                    HubKeyState::Active,
+                ),
+            });
+            settings.grant_key = Some(key.clone());
+        }
         let clock = ws_identity::IdentityDirectory::new();
-        let (media_key, directory) = ws_api::load_hub_keys(&pool, &clock, settings)
+        let ws_api::Started {
+            media_key,
+            directory,
+            hosted,
+        } = ws_api::start_hub(&pool, &clock, settings, hosted)
             .await
             .unwrap_or_else(|err| panic!("{err}"));
-        let state = ws_api::state(pool, audience, media_key.clone(), directory);
-        let app =
+        let mut state = ws_api::state(pool, audience, media_key.clone(), directory);
+        if let Some(hosted) = &hosted {
+            state = ws_api::with_hosted_media(state, hosted.media.clone());
+        }
+        let mut app =
             ws_api::app(&registry, state.clone(), limits).unwrap_or_else(|err| panic!("{err}"));
-        Self {
+        if let Some(hosted) = &hosted {
+            app = ws_api::mount_storage(app, hosted.router.clone());
+        }
+        let setup = Self {
             app,
             audience,
             hub_root: Arc::new(super::hub::root()),
             media_key,
             state,
             clock: None,
-        }
+        };
+        (setup, hosted)
     }
 
     /// A hub whose system time is `clock`, as `ws-api` starts it, with
@@ -145,6 +202,7 @@ impl Setup {
             .with_key_records(records)
             .with_follow_graph(ws_social::SocialGraph::new())
             .with_hub_directory(wrap(directory))
+            .with_manifest_records(ws_media::MediaRecords)
             .with_extension(media_key.clone());
         let app = ws_api::app(&registry, state.clone(), Limits::default())?;
         Ok(Self {

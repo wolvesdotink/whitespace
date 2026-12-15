@@ -86,7 +86,7 @@ A provider is reached at a base URL. The syntax of a base URL is the address syn
 
 A client learns a provider's base URL from the key directory, which maps a provider id to its current addresses (storage section 12) in a provider entry signed by the hub directory key (section 9 of `docs/protocol/directory.md`). The hub's operator configures the base URLs of each provider the hub works with, and the hub signs them into that entry. A provider SHOULD keep its base URL stable. A client MAY use `http` only for a provider on a loopback address, during development.
 
-TLS keeps the content of requests and the identity of objects from the network. No security property of the storage protocol or of this binding depends on it. A provider SHOULD serve only over HTTPS.
+Authenticated TLS encrypts request and response contents in transit and can still expose traffic metadata to a passive observer. The storage protocol and this binding require no security property from TLS. A provider SHOULD serve only over HTTPS.
 
 ### 3.2 Provider description
 
@@ -159,7 +159,7 @@ The attacker can read, change, replay, delay and drop every message between any 
 | Request | Authenticated by | What a network attacker can do |
 |---|---|---|
 | provider description | nothing | Forge the limits, so that the hub issues grants that the provider refuses with `too_large`, or a client gives up on the provider. Forge the version list, see section 3.3. It cannot make a client trust the provider for anything, because nothing in the protocol rests on the description. |
-| upload | the grant | Read the grant and the object bytes, which belong to a post that is not published yet; media is public once published, and storage section 4 does not protect the confidentiality of media. A reader of the grant, here or from a log, learns the account, the device key id, the content id, the size and the media type, and can probe and fetch the object by its content id during the upload hold, before the post is published. It cannot upload other bytes with the grant. Replay the upload: the provider refuses the copy with `grant_in_use`, or accepts it in place of a failed original, which stores the same bytes. Hold a stolen grant's reservation with a slow upload until the grant ends, so that the app needs a new grant (section 5.5). Change the bytes: the provider refuses them with `hash_mismatch`. Change the answer: a forged failure makes the app retry and find the object present (section 5.5); a forged success is caught when the hub fetches the object (storage section 8). |
+| upload | the grant | Read the grant and the object bytes, which belong to a post that is not published yet; media is public once published, and storage section 4 does not protect the confidentiality of media. A reader of the grant, here or from a log, learns the account, the device key id, the content id, the size and the media type, and can probe and fetch the object by its content id during the upload hold, before the post is published. It cannot upload other bytes with the grant. Replay the upload: the provider refuses the copy with `grant_in_use`, or accepts it in place of a failed original, which stores the same bytes. A slow upload can reserve a stolen grant first and cause the app to get `grant_in_use`. If the object remains unavailable, the app requests a new grant under section 5.5. Change the bytes: the provider refuses them with `hash_mismatch`. Change the answer: a forged failure makes the app retry and find the object present (section 5.5); a forged success is caught when the hub fetches the object (storage section 8). |
 | lease batch | each lease | Replay a batch: the provider refuses leases past their delivery window and repeats the others without effect (storage section 10.4). Drop or delay it: the hub sends it again, and objects fail toward deletion. Forge an acknowledgement in the answer: storage section 10.5 covers it. Change, swap or replace refusals, also with an older answer of the same length: refusals are not signed, so the hub treats them as hints and sends the leases again (section 6.4). |
 | download | nothing | See which content ids each address fetches. Change the bytes or any header: the viewer detects it by storage section 5.3 and tries another location. Forge a 404: the viewer tries another location. |
 | delist page | the hub grant key | Withhold or delay pages, or replay an earlier page for the same provider and cursor, which delays delistings and does nothing else (section 7.3). Forge an error answer: the provider treats it as a failed poll and retries the same cursor (section 7.1). It cannot add, remove or skip an entry, move the provider's cursor back, or pass off a page for another provider or another cursor. |
@@ -177,7 +177,7 @@ Anyone can send any request to a provider. A provider is protected as follows:
 - Timely delisting, against an attacker that blocks or delays a provider's requests to the hub. See section 7.3.
 - The authenticity of the provider description. See section 3.2.
 - Viewer privacy from the provider and the network. See section 11.
-- Unpublished media from the network, without TLS.
+- The confidentiality of unpublished media. An observer who can read the application messages can learn content ids from grant requests and uploads and the signed manifest envelope from registration. A provider serves any available object to a requester who knows its content id. The gate controls what the hub serves. Confidentiality of unpublished media is outside this version's application-layer guarantees. Application-layer confidentiality for unpublished media is future work (storage section 4).
 - The secrecy of delisted content ids, including ids that were granted but never published. See section 7.4.
 
 ## 5. Upload
@@ -250,6 +250,7 @@ The answer does not say whether this upload's bytes became the stored copy or th
 | the bytes have another hash | 422 | `hash_mismatch` |
 | the content id is delisted, before the first byte or at step 2 | 403 | `delisted` |
 | a record exists for the grant id | 409 | `grant_in_use` |
+| the upload is over a limit of the provider at the reservation, or attaching the bytes at step 2 would give an account a charge over its byte limit (section 10) | 429 | `rate_limited`, with `Retry-After` |
 | the reservation was removed while the upload ran | 409 | `reservation_lost` |
 | the completion deadline passed at step 1 or step 2 | 403 | `expired` |
 | the provider's storage failed | 500 | `provider_failure` |
@@ -263,12 +264,14 @@ If the connection ends after the body has ended and before the answer arrived, t
 
 1. Sends the same upload again with the same grant, while the grant is valid.
 2. On `204`, is done.
-3. On `grant_in_use`, sends `HEAD {base}/v1/objects/{content id}` (section 8). On `200`, the provider holds the object and the client treats the upload as done. On `404`, the earlier upload is still running, still being released, or held by someone else: the client waits a few seconds and goes back to step 1.
-4. When the grant has expired, or on any other refusal of section 5.4 that sending again cannot fix, asks the hub for a new grant.
+3. On `grant_in_use`, sends `HEAD {base}/v1/objects/{content id}` (section 8). On `200`, the provider holds the object and the client treats the upload as done. A `404` means the provider does not currently serve the object. The earlier upload may still be running, its reservation may already have been released, or its grant may be closed. For example, a refusal for a limit at step 2 completes the grant record without attaching the object (section 10). On `404`, count one round for this grant. If this is the third such round or the grant has expired, ask the hub for a new grant. Otherwise wait a few seconds and go back to step 1.
+4. On any other refusal of section 5.4 that sending again cannot fix, asks the hub for a new grant.
+
+The client counts only rounds of `grant_in_use` followed by `404`, which it observes itself, for each grant on its own. The client switches grants after the third such round or when the grant expires, whichever comes first. The waits after the first two rounds give a running or releasing upload time to finish. A new grant costs one round trip to the hub. An upload under it passes the same checks as any other upload, the limits of the reservation included.
 
 Treating a `200` to `HEAD` as success is safe: the hub fetches and checks the object itself before anything is published (storage section 8). The object may have come from another upload of the same bytes, which serves just as well.
 
-A thief with a copy of the grant can reserve it first and send bytes slowly, so that the app gets `grant_in_use` until the grant ends. The app then needs a new grant from the hub, which names a new grant id. That costs one round trip to the hub.
+A thief with a copy of the grant can reserve it first and send bytes slowly, causing the app's upload attempts under that grant to get `grant_in_use`. If the object remains unavailable, the app asks the hub for a new grant under the rule above. The new grant names a new grant id. That costs one round trip to the hub.
 
 ### 5.6 Size limits and timeouts
 
@@ -516,7 +519,7 @@ A provider MUST send `Cache-Control: no-store` on every response from the object
 
 A client MAY ask for one range of the object with a `Range` header of RFC 9110 section 14.2 on a `GET`, for example to resume an interrupted download. It feeds the bytes of each range in order into one running hash, and uses no byte before the whole object has verified (storage section 5.4).
 
-A provider MUST ignore `Range` on `HEAD` and evaluate `Range` on `GET` only after ordinary request preconditions and the object's serving check succeed. So a request for an object the provider does not serve gets 404 whatever its range, and a `HEAD` gets the answer of a `GET` without a range. Then a provider:
+A provider MUST ignore `Range` on `HEAD` and evaluate `Range` on `GET` only after the object's serving check and then the ordinary request preconditions succeed. The serving check includes that the provider still has the object's bytes. So a request for an object the provider does not serve, or whose bytes it has lost, gets 404 whatever its preconditions and range, and a `HEAD` gets the answer of a `GET` without a range. Then a provider:
 
 - MUST support `bytes=first-last` and `bytes=first-`.
 - MAY support suffix ranges, `bytes=-suffix`. A provider that does not implement suffix ranges MUST ignore them. A provider that implements them returns 416 for `bytes=-0`.
@@ -556,7 +559,7 @@ A provider MUST NOT redirect a download. A client MUST NOT follow a redirect fro
 
 ### 8.4 Decision: one answer for every object that is not served
 
-A provider answers 404 with `not_found` for every content id it does not serve: one it never had, one that expired or was deleted, one that is delisted, and one whose upload has not made it servable yet (storage section 10.3). For a given method and request, the provider uses the same status, problem fields and representation headers for every `not_found` reason. Timing, prior observations and the delist feed can still reveal changes in availability.
+A provider answers 404 with `not_found` for every content id it does not serve: one it never had, one that expired or was deleted, one that is delisted, one whose stored bytes it found missing, and one whose upload has not made it servable yet (storage section 10.3). For a given method and request, the provider uses the same status, problem fields and representation headers for every `not_found` reason. Timing, prior observations and the delist feed can still reveal changes in availability.
 
 Why:
 
@@ -568,7 +571,7 @@ Rejected alternatives: 410 for an expired object, and 451 for a delisted one. Bo
 
 ### 8.5 Decision: no HTTP caching
 
-Objects are immutable: the bytes under a content id never change. But they stop being served: an expired object within an hour, a delisted one at once (storage section 10.4). And an object that a provider does not serve yet becomes servable when its upload completes. So a provider sends `Cache-Control: no-store` on every answer of the object endpoint, 404 and `HEAD` included (section 8.1).
+Objects are immutable: the bytes under a content id never change. An object stops being served when it ceases to be live or is delisted. The provider has up to one hour to remove expired bytes. And an object that a provider does not serve yet becomes servable when its upload completes. So a provider sends `Cache-Control: no-store` on every answer of the object endpoint, 404 and `HEAD` included (section 8.1).
 
 A cache that a provider controls, such as its own content delivery network, is a copy under storage section 10.4: it serves an object only while its storage generation is attached, and drops the copy when the object ends. Such a cache MAY keep the object, but it MUST NOT pass the provider's `no-store` on to clients as anything weaker.
 
@@ -623,6 +626,7 @@ Codes of storage section 18, as a provider sends them:
 | `not_found` | 404 | an object the provider does not serve (section 8.4), or a path it does not know |
 | `grant_in_use` | 409 | an upload whose grant id has a record (storage section 10.3, step 4) |
 | `reservation_lost` | 409 | an upload whose reservation was removed while it ran |
+| `storage_full` | none | Inside a 200 lease batch answer, a per-lease refusal when accepting the lease would exceed the account's byte limit. |
 | `range_not_satisfiable` | 416 | on `GET` only, after the object was found servable: a range that starts at or after the end of the object, or `bytes=-0` at a provider that implements suffix ranges (section 8.2) |
 | `size_mismatch` | 422 | a `Content-Length` other than the grant's size, or uploaded bytes of another size |
 | `hash_mismatch` | 422 | uploaded bytes with another hash than the grant's content id |
@@ -660,7 +664,9 @@ A provider MAY limit:
 - concurrent downloads and bandwidth per client address;
 - lease batches per client address.
 
-It answers a request over a limit with `rate_limited` and a `Retry-After` header, and an overload with `unavailable`. A provider MAY refuse uploads for accounts it does not store for, for example a self-hosted provider that serves only its operator's accounts, with `account_not_served`. Its operator then tells the hub, which stops issuing grants for other accounts to it.
+The provider uses `storage_full` for per-lease byte admission, `rate_limited` with `Retry-After` for rate limits, and `unavailable` for overload. It never uses an absent acknowledgement to enforce a limit. An upload over an account limit, the byte limit included, is a rate limit. A quota refusal at reservation leaves the grant usable. A quota refusal after the upload verifies completes the grant record without attaching the object. Both return `429 rate_limited` with `Retry-After`. A client cannot tell the two apart from the answer: it retries with the same grant. A closed grant can lead to `grant_in_use` followed by `404` while its completed record remains and the object is unavailable, and section 5.5 bounds that retry. If another upload has made the object available, `HEAD` answers `200` and the client treats the upload as done. A provider MAY refuse uploads for accounts it does not store for, for example a self-hosted provider that serves only its operator's accounts, with `account_not_served`. Its operator then tells the hub, which stops issuing grants for other accounts to it.
+
+A provider that limits the bytes stored per account counts every hold of that account, lease or upload hold, as section 13 describes for the reference provider. It MAY refuse a lease that would add a hold over the account's limit with `storage_full` (storage section 10.4), and changes nothing for that lease. A lease on an absent object can record retention before the provider knows the object's size. When an upload would attach those bytes, the provider admits the resulting live charges together with the attachment. If a resulting charge exceeds an account's limit, the upload is refused and the object remains absent. The uploader gets `rate_limited`, as for any upload over a byte limit, and its grant id stays recorded, so a retry needs a new grant. The acknowledgement that recorded such a hold reported the object absent because it was absent then, not to enforce a limit. A hub receiving `storage_full` over HTTP follows the retry rules in section 6.4. The hosted hub can report a quota refusal received directly from its in-process provider to the registering account.
 
 A provider MUST apply its limits only by refusing, and never by a false protocol answer:
 
@@ -671,7 +677,7 @@ A provider MUST apply its limits only by refusing, and never by a false protocol
 A client that gets `rate_limited` or `unavailable` waits a few seconds before it sends again, and backs off on each repeat, up to a configured ceiling. It MAY use `Retry-After` to increase the delay up to that ceiling. `Retry-After` is not signed, so a network attacker can set any value, and a client MUST disregard a value that would prevent a retry while the request can still succeed:
 
 - The hub delivering leases follows section 6.4.
-- The app retrying an upload disregards a value that would delay the retry past the grant's expires at, and asks the hub for a new grant once the grant has expired (section 5.5).
+- The app retrying an upload disregards a value that would delay the retry past the grant's expires at, and asks the hub for a new grant once the grant has expired, or after the rounds of `grant_in_use` followed by `404` that section 5.5 allows.
 - A provider polling its delist list follows section 7.1, and never waits more than 300 seconds between polls because of `Retry-After`.
 
 A viewer MAY try the next location at once instead.
@@ -728,9 +734,12 @@ What the provider does that this binding relies on:
 2. It verifies each delist page by storage section 16.2 before it records a delisting. The page's own deletion of bytes starts only after every entry of the page is recorded and next is stored, so a deletion of its own that blocks or fails holds up no entry; the sweep retries a failed deletion. A sweep that runs at the same time can already delete a generation the page listed while later entries are still being recorded. That is safe, because the object stopped being served before its generation was listed.
 3. It keeps a third cut-off per retired hub grant key for delist pages (storage section 12).
 4. It checks the grant's account before the reservation, so `account_not_served` costs no reservation (section 10).
-5. It counts stored and pending bytes and concurrent uploads per account, in the state store, so the limits hold across processes (section 10). Objects and records from before this accounting count for no account.
+5. It counts stored and pending bytes and concurrent uploads per account, in the state store, so the limits hold across processes (section 10). An account pays for a stored object while one of its own holds keeps it: the upload hold of an upload under its grant, or a lease that names it, once per object. A pending upload counts its size unless a live hold of the account with a size covers the same object. Every step that adds to an account's usage (reserving a grant, admitting a lease, attaching bytes) runs under a lock of the account, reads the provider clock once under the clock lock for the quota and every other check of the step, and computes the net increment from the same snapshot it checks against the byte limit, so no step takes an account above its limit. A hold whose retain until has passed counts as no hold, and a lease that names its object again records it as a new hold. A hold keeps charging its size while its object is absent, for example after the provider found the file missing, so the capacity stays reserved for a new upload of the same bytes, which adds nothing while that hold is live. The provider sizes a hold only on a file it holds: a lease checks the file of each attached object, under the object's lock and before it admits any charge, and treats an object whose file is gone or of another length as absent. The account's live hold with a size keeps it, and a new hold gets none, so a lease is never refused for a charge on bytes the provider lost. An accepted ordinary lease detaches the generation in the same step. A lease refused for a charge on another object rolls back and leaves the generation attached. Step 2 of an upload checks an attached generation's file the same way before it discards the upload as a copy, and, if admission succeeds, attaches the upload in place of a generation whose file is gone. A lease on an absent object can record retention before the provider knows the object's size. When an upload would attach those bytes, the provider admits the resulting live charges together with the attachment. If a resulting charge exceeds an account's limit, the upload is refused and the object remains absent. So every attached object that is live has a live hold with a size, apart from the exceptions at the end of this item. A lease over the limit gets `storage_full` and changes nothing. A hold ends at its retain until plus the clock skew, as an object does, so an uploader stops paying once only another account's lease keeps the bytes, and the sweep removes ended holds in batches. A retain-until recorded before per-account holds can keep an attached generation live without a charge, including a generation attached later under that deadline. A newer per-account hold charges the object while that hold is live. A pending upload stored before accounts were noted counts for no account.
 6. It opens an object for an open-ended or suffix range without knowing the size first (section 8.2).
 7. A provider instance sets the end signals of its registered downloads after its own delisting or deletion decision becomes durable. Before deleting a generation's bytes, it also sets any end signals for that generation in its own registry. A download observes expiry or a delisting by another process when a fresh check finds that the object is no longer served, as described in section 8.3. Setting a signal runs the transport callback before the setter proceeds.
+8. Before evaluating request preconditions or ranges, the provider checks that the selected generation has a regular file of the recorded length. A download that finds a generation whose file is missing or has the wrong length reconciles it under the generation's fence. The provider checks once more for a replacement generation before returning `not_found`. If an accepted ordinary lease finds such a file during its admission step, it detaches the generation under the content id lock and reports the object absent. If the ordinary lease finds the loss on its check after commit, it reconciles the generation under its fence and reports the object absent. A new upload of the same bytes under a new grant attaches the replacement if its admission succeeds.
+9. One process at a time owns the provider state and its backend directory, through a claim on the state database. Startup automatically binds an empty database to an empty backend, and existing unbound storage requires validated adoption before recovery. A new binding writes and syncs a binding intent file with a fresh id in the directory before it commits that id in the database, and resumes an interrupted binding only in the directory that holds that intent, so two directories never get the same id. It makes the instance id visible and syncs the directory before it marks the binding bound, and commits each change of the owner row synchronously. Adoption requires a regular file of the recorded size for each attachment. A lost claim stops new provider state steps.
+10. The hosted hub's in-process provider also offers a lease that applies only if every listed object is present, decided in the same step. Neither the storage protocol nor this binding has that operation; over HTTP a lease applies to every listed content id.
 
 What the adapter adds:
 
@@ -742,8 +751,8 @@ What the adapter adds:
 
 What is still open:
 
-- Mounting the router in the hub's hosted storage, and the `ws-node` binary.
-- Reading hub key certificates (directory section 6.4). The operator still configures the hub grant keys and the cut-offs of retired ones, and removes a revoked key.
+- The `ws-node` binary. The hub's hosted storage mounts the router in `bins/ws-api`.
+- Reading hub key certificates (directory section 6.4). The provider still takes the hub grant keys and the rotation time of a retired one from configuration. The hosted hub checks that configuration against the hub key certificates at start, and does not start unless they certify the current key as active and retire the configured retired key at its configured time. A revoked key stops the start, so the operator removes it. The hosted hub reads the certificates only at start: a certificate that revokes or retires its grant key while it runs counts from its next start, and until then the hub keeps signing grants and leases with the key and its provider keeps accepting them.
 - HTTP/2, which section 1 recommends. The connection loop speaks HTTP/1.1 only.
 - TLS termination. A host puts a proxy in front; no security property depends on it.
 - Limits per client address and per device key (section 10). A proxy in front can apply the per-address ones.

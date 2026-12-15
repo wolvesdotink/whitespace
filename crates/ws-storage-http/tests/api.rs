@@ -242,6 +242,81 @@ async fn every_not_found_reason_answers_the_same(pool: PgPool) {
     upload.abort().await;
 }
 
+/// An object whose file is gone answers 404 to HEAD, to a conditional
+/// request and to a range: the provider checks the file before the
+/// preconditions and the range, and detaches the object.
+#[sqlx::test(migrations = false)]
+async fn an_object_whose_file_is_gone_is_not_found(pool: PgPool) {
+    let f = fixture(pool).await;
+    let router = api(&f, limits()).router();
+    let id = f.put(&object(6, 100)).await;
+    let etag = format!("\"{}\"", id.to_text());
+    for name in f.files().objects {
+        std::fs::remove_file(f.dir.path().join("objects").join(name)).unwrap();
+    }
+    let head = call(&router, request(Method::HEAD, &object_path(id))).await;
+    assert_eq!(head.status, StatusCode::NOT_FOUND);
+    for (name, value) in [
+        (header::IF_NONE_MATCH, etag.as_str()),
+        (header::IF_MATCH, "\"other\""),
+        (header::RANGE, "bytes=5000-"),
+    ] {
+        let request = Request::get(object_path(id))
+            .header(name, value)
+            .body(Body::empty())
+            .unwrap();
+        call(&router, request).await.expect(404, "not_found");
+    }
+    assert_eq!(
+        f.sql_count("SELECT count(*) FROM storage.objects WHERE generation IS NOT NULL")
+            .await,
+        0
+    );
+}
+
+/// An object whose file is shorter than its recorded length answers 404
+/// to HEAD and to a conditional GET whose precondition would otherwise
+/// answer 304, each on its own object, so each request is the one that
+/// finds the short file. The provider detaches every such object.
+#[sqlx::test(migrations = false)]
+async fn an_object_whose_file_is_cut_short_is_not_found(pool: PgPool) {
+    let f = fixture(pool).await;
+    let router = api(&f, limits()).router();
+    for (i, condition) in [None, Some(header::IF_NONE_MATCH)].into_iter().enumerate() {
+        let before = f.files().objects;
+        let id = f.put(&object(20 + u8::try_from(i).unwrap(), 100)).await;
+        let name = f
+            .files()
+            .objects
+            .into_iter()
+            .find(|name| !before.contains(name))
+            .unwrap();
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .open(f.dir.path().join("objects").join(name))
+            .unwrap();
+        file.set_len(99).unwrap();
+        match condition {
+            None => {
+                let head = call(&router, request(Method::HEAD, &object_path(id))).await;
+                assert_eq!(head.status, StatusCode::NOT_FOUND);
+            }
+            Some(name) => {
+                let request = Request::get(object_path(id))
+                    .header(name, format!("\"{}\"", id.to_text()))
+                    .body(Body::empty())
+                    .unwrap();
+                call(&router, request).await.expect(404, "not_found");
+            }
+        }
+    }
+    assert_eq!(
+        f.sql_count("SELECT count(*) FROM storage.objects WHERE generation IS NOT NULL")
+            .await,
+        0
+    );
+}
+
 #[sqlx::test(migrations = false)]
 async fn a_lease_batch_answers_each_lease(pool: PgPool) {
     let f = fixture(pool).await;
