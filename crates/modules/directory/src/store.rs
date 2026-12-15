@@ -153,13 +153,16 @@
 //! the state at one moment, the second reading.
 //!
 //! A root key statement takes a permit if it must sign, the configuration
-//! row, the signing lock of its account (class [`ROOT_LOCK_CLASS`]), the
-//! clock row and its row, in that order, and a provider entry the same
-//! with the signing lock of its provider (class [`PROVIDER_LOCK_CLASS`]).
-//! Each gives its permit back after a signing transaction commits.
-//! Neither takes a row lock of the identity module: version 1 has no
-//! operation that changes a recorded root key, and the provider settings
-//! are the process's own.
+//! row, the account's row in the identity module shared, through
+//! [`KeyRecords::lock_root_key`], the signing lock of its account (class
+//! [`ROOT_LOCK_CLASS`]), the clock row and its row, in that order. A
+//! provider entry takes the same but the account row, with the signing
+//! lock of its provider (class [`PROVIDER_LOCK_CLASS`]). Each gives its
+//! permit back after a signing transaction commits. Version 1 has no
+//! operation that changes a recorded root key, but an account deletion
+//! removes it: the account row lock makes the deletion wait until a
+//! statement about the account is stored, so the deletion's handler
+//! removes it ([`erase`]). The provider settings are the process's own.
 //!
 //! The activation at start takes the configuration row exclusively, then
 //! the rows of `hub_key_certificates` it inserts, then the clock row
@@ -183,6 +186,9 @@
 //!   row and the outbox.
 //! - Neither takes a permit, a signing lock of this module or a row of its
 //!   tables, and the identity module takes no configuration row.
+//! - The erasure handler of this module ([`erase`]) deletes rows of
+//!   `key_standings` and `root_key_statements` in a transaction that takes
+//!   no other lock.
 //!
 //! So there is one order: admission and signing permits, then reservation
 //! rows and post id locks, the configuration row, account rows, device
@@ -1043,7 +1049,7 @@ pub(crate) async fn root_key_statement(
     let mut permit = None;
     for _ in 0..MAX_ATTEMPTS {
         let mut tx = begin(cx).await?;
-        let Some(recorded) = cx.records.root_key(&mut tx, account).await? else {
+        let Some(recorded) = cx.records.lock_root_key(&mut tx, account).await? else {
             return Ok(None);
         };
         let root_hash = hash(&recorded.root_key);
@@ -1398,6 +1404,25 @@ pub(crate) async fn write_activation(
         .bind(&kept)
         .execute(&mut *conn)
         .await?;
+    Ok(())
+}
+
+/// Removes the stored key standing answers and the root key statement of
+/// `account`, which the hub deleted. Publishes nothing. One transaction:
+/// an account has few device keys, and the index of migration 2 finds
+/// them. Idempotent, so a repeated delivery changes nothing.
+pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Failure> {
+    let id = &account.as_bytes()[..];
+    let mut tx = pool.begin().await?;
+    sqlx::query("DELETE FROM directory.key_standings WHERE account = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM directory.root_key_statements WHERE account = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
     Ok(())
 }
 

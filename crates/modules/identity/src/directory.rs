@@ -225,4 +225,20 @@ impl KeyRecords for IdentityDirectory {
             }))
         })
     }
+
+    fn lock_root_key<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        account: &'a AccountId,
+    ) -> LookupFuture<'a, Option<RecordedRootKey>> {
+        Box::pin(async move {
+            let recorded = store::lock_recorded_root_key(conn, account)
+                .await
+                .map_err(lookup_error)?;
+            Ok(recorded.map(|(root_key, recorded_at)| RecordedRootKey {
+                root_key,
+                recorded_at,
+            }))
+        })
+    }
 }

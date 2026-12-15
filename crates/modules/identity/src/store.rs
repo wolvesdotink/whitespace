@@ -58,6 +58,7 @@
 //! | [`accept_request`], [`record_revocation`] | | | one `FOR NO KEY UPDATE` | last | |
 //! | [`lock_key_standing`], [`lock_recorded_device`], for another module | | | one `FOR SHARE` | the caller's, last | |
 //! | [`lock_standing`], for another module | | `FOR SHARE`, in id order, before any lock of the caller | | the caller's, last | |
+//! | [`lock_recorded_root_key`], for the directory module | | `FOR SHARE`, before any lock of the caller but the configuration row | | the caller's, last | |
 //! | [`delete_account`] | | `FOR UPDATE` | `FOR UPDATE`, in key id order | yes | updates it, last |
 //! | [`lock_for_export`] | first, an advisory lock | `FOR SHARE` | | | `FOR NO KEY UPDATE NOWAIT`, last |
 //!
@@ -948,6 +949,24 @@ pub(crate) async fn recorded_root_key(
             .bind(&account.as_bytes()[..])
             .fetch_optional(&mut *conn)
             .await?;
+    row.map(|(root_key, at)| Ok((root_key, UnixTime::from_secs(from_db(at)?))))
+        .transpose()
+}
+
+/// [`recorded_root_key`], with the account row locked shared, as
+/// [`lock_standing`] does, so the deletion of the account, which removes
+/// the root key, waits until the caller's transaction ends, and a caller
+/// that waited for a deletion finds no root key.
+pub(crate) async fn lock_recorded_root_key(
+    conn: &mut PgConnection,
+    account: &AccountId,
+) -> Result<Option<(Vec<u8>, UnixTime)>, Failure> {
+    let row: Option<(Vec<u8>, i64)> = sqlx::query_as(
+        "SELECT root_key, recorded_at FROM identity.accounts WHERE account = $1 FOR SHARE",
+    )
+    .bind(&account.as_bytes()[..])
+    .fetch_optional(&mut *conn)
+    .await?;
     row.map(|(root_key, at)| Ok((root_key, UnixTime::from_secs(from_db(at)?))))
         .transpose()
 }

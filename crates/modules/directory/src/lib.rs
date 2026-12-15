@@ -17,6 +17,11 @@
 //! as a [`ws_core::ExportHeaderSigner`], fenced by the same configuration
 //! check as the directory's answers, see [`DirectoryExportSigner`].
 //!
+//! Its handler of `identity.account_deleted` removes the key standing
+//! answers and the root key statement it stored about a deleted account,
+//! so the hub keeps nothing about the account but what section 9.5 of
+//! `docs/protocol/identity.md` allows (`src/erase.rs`).
+//!
 //! The formats and their verification come from `ws-protocol`. This crate
 //! keeps the answers it signed in the Postgres schema `directory`, serves
 //! the routes under `/directory`, and implements [`ws_core::HubDirectory`]
@@ -86,6 +91,7 @@
 //! The tests in `bins/ws-api` run the routes with the real ones.
 
 mod env;
+mod erase;
 mod error;
 mod export;
 pub mod fresh;
@@ -106,7 +112,7 @@ mod tests;
 extern crate self as ws_directory;
 
 use utoipa_axum::router::OpenApiRouter;
-use ws_core::{AppState, Migration, Module};
+use ws_core::{AppState, Migration, Module, Subscription};
 
 pub use error::Code;
 pub use export::DirectoryExportSigner;
@@ -144,14 +150,25 @@ impl Module for Directory {
     }
 
     fn migrations(&self) -> Vec<Migration> {
-        vec![Migration::new(
-            1,
-            "signed key standing answers, root key statements and provider entries",
-            include_str!("../migrations/0001_directory.sql"),
-        )]
+        vec![
+            Migration::new(
+                1,
+                "signed key standing answers, root key statements and provider entries",
+                include_str!("../migrations/0001_directory.sql"),
+            ),
+            Migration::new(
+                2,
+                "the stored answers of an account, for its erasure",
+                include_str!("../migrations/0002_erasure.sql"),
+            ),
+        ]
     }
 
     fn routes(&self) -> OpenApiRouter<AppState> {
         routes::router()
+    }
+
+    fn subscriptions(&self) -> Vec<Subscription> {
+        vec![erase::erase_on_deletion()]
     }
 }

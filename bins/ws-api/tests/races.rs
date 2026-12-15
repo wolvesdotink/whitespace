@@ -144,6 +144,14 @@ impl KeyRecords for InterjectingRecords {
     ) -> LookupFuture<'a, Option<RecordedRootKey>> {
         self.inner.root_key(conn, account)
     }
+
+    fn lock_root_key<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        account: &'a AccountId,
+    ) -> LookupFuture<'a, Option<RecordedRootKey>> {
+        self.inner.lock_root_key(conn, account)
+    }
 }
 
 fn ahead() -> u64 {

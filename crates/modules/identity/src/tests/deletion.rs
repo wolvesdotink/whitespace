@@ -8,7 +8,7 @@
 
 use axum::http::StatusCode;
 use sqlx::PgPool;
-use ws_core::{AccountStanding, KeyDirectory, Standing};
+use ws_core::{AccountStanding, KeyDirectory, KeyRecords, Standing};
 
 use super::common::*;
 use super::gated_hub;
@@ -169,6 +169,63 @@ async fn another_modules_standing_lock_and_a_deletion_exclude_each_other(pool: P
     let mut expected = vec![first.id, second.id];
     expected.sort();
     assert_eq!(deleted, expected);
+}
+
+/// A locking root key lookup of another module, the directory's, holds
+/// the account until its transaction ends, so an answer it stores about
+/// the account commits before the deletion and its erasure handler runs
+/// after it; and one that comes during the deletion finds no root key. The
+/// plain root key read, which a key standing lookup makes while it holds
+/// device key locks, waits for nothing, so it never closes a cycle with
+/// the deletion, which takes the account before the device keys.
+#[sqlx::test(migrations = false)]
+async fn a_root_key_lookup_and_a_deletion_exclude_each_other(pool: PgPool) {
+    let (hub, gates) = gated_hub(pool.clone()).await;
+    let directory = IdentityDirectory::with_clock(hub.clock.clone());
+    let first = hub.create_account().await;
+
+    let mut lookup = pool.begin().await.unwrap_or_else(|err| panic!("{err}"));
+    let recorded = directory
+        .lock_root_key(&mut lookup, &first.id)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert!(recorded.is_some());
+    let deletion = spawn_deletion(&hub, &first);
+    hub.wait_for_lock_waiters(1).await;
+    lookup.commit().await.unwrap_or_else(|err| panic!("{err}"));
+    joined(deletion).await.assert_status(StatusCode::ACCEPTED);
+
+    let second = hub.create_account().await;
+    let locked = gates.arm(Point::DeletionLocked);
+    let deletion = spawn_deletion(&hub, &second);
+    locked.reached().await;
+    let mut reader = pool.begin().await.unwrap_or_else(|err| panic!("{err}"));
+    let read = tokio::time::timeout(
+        std::time::Duration::from_secs(30),
+        directory.root_key(&mut reader, &second.id),
+    )
+    .await
+    .unwrap_or_else(|_| panic!("the plain root key read waited for the deletion"))
+    .unwrap_or_else(|err| panic!("{err}"));
+    assert!(read.is_some(), "the deletion has not committed yet");
+    reader.commit().await.unwrap_or_else(|err| panic!("{err}"));
+    let lookup = tokio::spawn({
+        let pool = pool.clone();
+        let clock = hub.clock.clone();
+        let id = second.id;
+        async move {
+            let directory = IdentityDirectory::with_clock(clock);
+            let mut tx = pool.begin().await.unwrap_or_else(|err| panic!("{err}"));
+            directory
+                .lock_root_key(&mut tx, &id)
+                .await
+                .unwrap_or_else(|err| panic!("{err}"))
+        }
+    });
+    hub.wait_for_lock_waiters(1).await;
+    locked.release();
+    joined(deletion).await.assert_status(StatusCode::ACCEPTED);
+    assert!(joined(lookup).await.is_none());
 }
 
 #[sqlx::test(migrations = false)]

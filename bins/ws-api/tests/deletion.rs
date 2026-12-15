@@ -89,6 +89,15 @@ async fn fill(setup: &Setup) -> Filled {
         .await;
     assert_status(&reply, StatusCode::NO_CONTENT);
     publish(setup, &other, &post(&other, "Not the deleted account's.")).await;
+    // The directory signs and stores answers about the account: its root
+    // key statement and the key standing of each of its device keys.
+    for what in ["root-key", "key-standings"] {
+        let path = format!(
+            "/directory/accounts/{}/{what}",
+            hex(gone.account.as_bytes())
+        );
+        assert_status(&setup.send(get(&path)).await, StatusCode::OK);
+    }
 
     let mut needles = BTreeMap::new();
     needles.insert("account id".to_owned(), hex(gone.account.as_bytes()));
@@ -254,6 +263,19 @@ fn places(entries: &[(&str, &[&str])]) -> BTreeMap<String, BTreeSet<String>> {
         .collect()
 }
 
+/// How many key standing answers and root key statements the directory
+/// stores about the account.
+async fn directory_answers(pool: &PgPool, gone: &Device) -> (i64, i64) {
+    sqlx::query_as(
+        "SELECT (SELECT count(*) FROM directory.key_standings WHERE account = $1),
+                (SELECT count(*) FROM directory.root_key_statements WHERE account = $1)",
+    )
+    .bind(&gone.account.as_bytes()[..])
+    .fetch_one(pool)
+    .await
+    .unwrap_or_else(|err| panic!("{err}"))
+}
+
 /// What the deletion keeps, row by row: the account id with no issue time,
 /// the deletion time, the device key ids with no account, and the handle
 /// held for nobody for 30 days from the profile cleanup.
@@ -314,6 +336,9 @@ async fn a_deleted_account_leaves_only_what_the_deletion_keeps(pool: PgPool) {
         );
     }
 
+    // Both device keys, the revoked one included, and the root key.
+    assert_eq!(directory_answers(&pool, gone).await, (2, 1));
+
     // Through the production middleware, a found profile may be stored by
     // a cache only if the cache asks the hub again before each use, so the
     // deletion below ends what any cache serves.
@@ -363,8 +388,18 @@ async fn a_deleted_account_leaves_only_what_the_deletion_keeps(pool: PgPool) {
         StatusCode::UNAUTHORIZED,
     );
     assert_status(&setup.export(gone).await.0, StatusCode::UNAUTHORIZED);
+    // The directory serves no answer about the account from the deletion
+    // on (section 9.5), before its handler removed the stored ones.
+    for what in ["root-key", "key-standings"] {
+        let path = format!(
+            "/directory/accounts/{}/{what}",
+            hex(gone.account.as_bytes())
+        );
+        assert_status(&setup.send(get(&path)).await, StatusCode::NOT_FOUND);
+    }
 
     run_outbox(&pool).await;
+    assert_eq!(directory_answers(&pool, gone).await, (0, 0));
     let status = setup.send(get(&deletion_path(gone))).await;
     assert_eq!(status.json()["complete"], true, "{:?}", status.body);
     let deleted_at = status.json()["deleted_at"].as_i64().unwrap_or(-1);
