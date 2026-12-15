@@ -37,7 +37,9 @@
 //! sequential restart preserves its stored certificate. A successful
 //! activation records the fingerprint of the process's hub key
 //! configuration. Each fenced operation checks the active fingerprint,
-//! and a mismatch at that check returns 503 `hub_key_unusable`.
+//! and a mismatch at that check returns 503 `hub_key_unusable`. Grant
+//! issuance, manifest registration and lease renewal of hosted storage are
+//! not fenced: they use the grant key the process checked at its start.
 //!
 //! The certificates are read once. When the certificates of the media key
 //! or the directory key run out while the server runs, the hub stops
