@@ -172,7 +172,8 @@ pub struct HostedConfig {
     /// verification key of the hub grant key before the last rotation and
     /// when it stopped signing, or `None`. The provider keeps accepting
     /// what it signed through the cut-offs of section 12 of
-    /// `docs/protocol/storage.md`. The server starts only if a hub key
+    /// `docs/protocol/storage.md`, and no longer than its certificates
+    /// hold plus the clock skew. The server starts only if a hub key
     /// certificate retires this key at this time, so the cut-offs are the
     /// ones a provider takes from the certificates.
     pub retired_grant_key: Option<RetiredGrantKey>,

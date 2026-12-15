@@ -443,7 +443,7 @@ pub async fn start_hub(
     };
     let hosted = match claimed {
         None => None,
-        Some((config, claimed)) => Some(claimed.start(config).await?),
+        Some((config, claimed)) => Some(claimed.start(config, directory.keys()).await?),
     };
     Ok(Started {
         media_key,

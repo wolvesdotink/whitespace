@@ -1,11 +1,12 @@
 //! Hosted storage in the API process, below the routes: the connection
 //! admission of the API's accept loop over real sockets, a graceful
 //! shutdown with an upload in progress, the rotation of the hub grant key
-//! on a manual provider clock, and the check of the grant keys against the
-//! hub key certificates before hosted storage starts. The start of
-//! `ws-api` with hosted storage: a refused grant key check activates
-//! nothing, and an overlapping start fails at the claim before it
-//! activates.
+//! on a manual provider clock, the check of the grant keys against the
+//! hub key certificates before hosted storage starts, and the cut-offs of
+//! a retired grant key as a provider takes them from the certificates. The
+//! start of `ws-api` with hosted storage: a refused grant key check
+//! activates nothing, and an overlapping start fails at the claim before
+//! it activates.
 
 mod common;
 
@@ -86,10 +87,45 @@ async fn provider_pool(pool: &PgPool) -> PgPool {
         .unwrap_or_else(|err| panic!("{err}"))
 }
 
+/// Starts the provider with `config` on `clock` and the hub keys of
+/// [`rotated_keys`].
 async fn start(pool: &PgPool, config: &HostedConfig, clock: &ManualClock) -> Hosted {
-    hosted::start_with_clock(config, provider_pool(pool).await, clock.clone())
+    start_with_keys(pool, config, &rotated_keys(), clock).await
+}
+
+async fn start_with_keys(
+    pool: &PgPool,
+    config: &HostedConfig,
+    keys: &ws_directory::HubKeys,
+    clock: &ManualClock,
+) -> Hosted {
+    hosted::start_with_clock(config, keys, provider_pool(pool).await, clock.clone())
         .await
         .unwrap_or_else(|err| panic!("{err}"))
+}
+
+/// The hub keys of a start at `ROTATED_AT`: the grant key of `NEW_SEED`
+/// active, and the one of `OLD_SEED` retired at `ROTATED_AT`, both
+/// certified until a day after it.
+fn rotated_keys() -> ws_directory::HubKeys {
+    hub_keys(
+        vec![
+            grant_certificate(
+                &NEW_SEED,
+                HubKeyRole::Grant,
+                HubKeyState::Active,
+                ROTATED_AT,
+            ),
+            grant_certificate(
+                &OLD_SEED,
+                HubKeyRole::Grant,
+                HubKeyState::Retired(UnixTime::from_secs(ROTATED_AT)),
+                ROTATED_AT,
+            ),
+        ],
+        ROTATED_AT,
+    )
+    .unwrap_or_else(|err| panic!("{err}"))
 }
 
 /// The signing key of a hub grant key seed.
@@ -446,7 +482,8 @@ async fn download_status(router: &Router, id: ContentId) -> StatusCode {
 }
 
 async fn start_error(pool: &PgPool, config: &HostedConfig, clock: &ManualClock) -> String {
-    match hosted::start_with_clock(config, provider_pool(pool).await, clock.clone()).await {
+    let keys = rotated_keys();
+    match hosted::start_with_clock(config, &keys, provider_pool(pool).await, clock.clone()).await {
         Ok(_) => panic!("a second hosted provider started"),
         Err(err) => err.to_string(),
     }
@@ -810,6 +847,167 @@ fn a_retired_grant_key_must_be_certified_as_retired_at_the_rotation_time() {
     assert!(
         other_role.ends_with("is certified for another role than the grant role"),
         "{other_role}"
+    );
+}
+
+/// Several certificates retire one grant key at different times. The
+/// keyring merges them to the earliest, as every provider takes it
+/// (section 6.5 of `docs/protocol/directory.md`), so the rotation time of
+/// the settings is compared with that earliest time, also when a later
+/// certificate names the rotation time of the settings.
+#[test]
+fn the_earliest_of_several_retirements_counts() {
+    let now = common::devices::now().as_secs();
+    let (earlier, later) = (now - 900, now - 600);
+    let dir = TempDir::new();
+    let retired_at = |at: u64| HubKeyState::Retired(UnixTime::from_secs(at));
+    let keys = hub_keys(
+        vec![
+            grant_certificate(&NEW_SEED, HubKeyRole::Grant, HubKeyState::Active, now),
+            grant_certificate(&OLD_SEED, HubKeyRole::Grant, retired_at(later), now),
+            grant_certificate(&OLD_SEED, HubKeyRole::Grant, retired_at(earlier), now),
+        ],
+        now,
+    )
+    .unwrap_or_else(|err| panic!("{err}"));
+    let old_id = KeyId::of(signer(&OLD_SEED).verifying_key());
+    let standing = keys
+        .keyring()
+        .standing(&old_id)
+        .unwrap_or_else(|| panic!("no standing"));
+    assert_eq!(standing.state(), retired_at(earlier));
+    let retired = |at: u64| RetiredGrantKey {
+        key: signer(&OLD_SEED).verifying_key().clone(),
+        rotated_at: UnixTime::from_secs(at),
+    };
+    assert_eq!(check(&config(&dir, Some(retired(earlier))), &keys), None);
+    assert_eq!(
+        check(&config(&dir, Some(retired(later))), &keys),
+        Some(format!(
+            "hosted storage: a certificate retires the key of WS_HUB_RETIRED_GRANT_KEY (key id \
+             {}) at {earlier}, but WS_HUB_GRANT_KEY_ROTATED_AT is {later}. Set the time the \
+             certificate states",
+            hex(old_id.as_bytes())
+        ))
+    );
+    // The provider's cut-offs are the earliest retirement's.
+    assert_cutoffs_as_keyring(&config(&dir, Some(retired(earlier))), &keys, &old_id);
+}
+
+/// The hosted provider accepts the retired grant key for a structure at a
+/// time exactly when a provider that reads the keyring does: the keyring
+/// lets it use the key, and the time is before the key's cut-off for the
+/// structure. Checked at each second around every bound.
+fn assert_cutoffs_as_keyring(config: &HostedConfig, keys: &ws_directory::HubKeys, old_id: &KeyId) {
+    use ws_protocol::StructureType;
+    use ws_storage::KeySource;
+    let provider = hosted::hub_keys(config, keys).unwrap_or_else(|err| panic!("{err}"));
+    let standing = keys
+        .keyring()
+        .standing(old_id)
+        .unwrap_or_else(|| panic!("no standing"));
+    let cutoffs = standing
+        .grant_cutoffs()
+        .unwrap_or_else(|| panic!("not retired"));
+    let ended = standing.valid_until().as_secs() + 300;
+    for (structure, cutoff) in [
+        (StructureType::UploadGrant, cutoffs.grants),
+        (StructureType::Lease, cutoffs.leases),
+        (StructureType::DelistPage, cutoffs.delist_pages),
+    ] {
+        for bound in [cutoff.as_secs(), ended] {
+            for at in [bound - 1, bound, bound + 1] {
+                let at = UnixTime::from_secs(at);
+                let keyring =
+                    keys.keyring().usable(HubKeyRole::Grant, old_id, at).is_ok() && at < cutoff;
+                let hosted = provider
+                    .hub_grant_key(old_id, structure, at)
+                    .until
+                    .is_some();
+                assert_eq!(hosted, keyring, "{structure:?} at {}", at.as_secs());
+            }
+        }
+    }
+}
+
+/// A retired grant key whose certificates end before its cut-offs counts
+/// only until they end, plus the clock skew: other providers refuse it
+/// then, so the hosted provider does too. A key certified for longer keeps
+/// its cut-offs.
+#[test]
+fn a_retired_grant_key_counts_no_longer_than_its_certificates() {
+    let now = common::devices::now().as_secs();
+    let rotated_at = now - 600;
+    let dir = TempDir::new();
+    let old_id = KeyId::of(signer(&OLD_SEED).verifying_key());
+    let config = config(
+        &dir,
+        Some(RetiredGrantKey {
+            key: signer(&OLD_SEED).verifying_key().clone(),
+            rotated_at: UnixTime::from_secs(rotated_at),
+        }),
+    );
+    let active = grant_certificate(&NEW_SEED, HubKeyRole::Grant, HubKeyState::Active, now);
+    for until in [rotated_at + 1000, rotated_at + 2000, rotated_at + 86_400] {
+        let retirement = common::hub::certificate(
+            &OLD_SEED,
+            HubKeyRole::Grant,
+            now - 3600,
+            until,
+            HubKeyState::Retired(UnixTime::from_secs(rotated_at)),
+        );
+        let keys =
+            hub_keys(vec![active.clone(), retirement], now).unwrap_or_else(|err| panic!("{err}"));
+        assert_eq!(check(&config, &keys), None);
+        assert_cutoffs_as_keyring(&config, &keys, &old_id);
+    }
+}
+
+/// A grant signed by the retired key, whose certificate ends 1000 seconds
+/// after the rotation, passes the provider one second before the end plus
+/// the skew and is refused at it, long before the cut-off of section 12.
+#[sqlx::test(migrations = false)]
+async fn the_hosted_provider_refuses_a_retired_key_once_its_certificates_ended(pool: PgPool) {
+    let dir = TempDir::new();
+    let old = signer(&OLD_SEED);
+    let retired = RetiredGrantKey {
+        key: old.verifying_key().clone(),
+        rotated_at: UnixTime::from_secs(ROTATED_AT),
+    };
+    let until = ROTATED_AT + 1000;
+    let keys = hub_keys(
+        vec![
+            grant_certificate(
+                &NEW_SEED,
+                HubKeyRole::Grant,
+                HubKeyState::Active,
+                ROTATED_AT,
+            ),
+            common::hub::certificate(
+                &OLD_SEED,
+                HubKeyRole::Grant,
+                ROTATED_AT - 3600,
+                until,
+                HubKeyState::Retired(UnixTime::from_secs(ROTATED_AT)),
+            ),
+        ],
+        ROTATED_AT,
+    )
+    .unwrap_or_else(|err| panic!("{err}"));
+    let clock = ManualClock::new(UnixTime::from_secs(ROTATED_AT));
+    let hosted = start_with_keys(&pool, &config(&dir, Some(retired)), &keys, &clock).await;
+    let (a, b) = (b"before the end".to_vec(), b"at the end".to_vec());
+
+    clock.set(UnixTime::from_secs(until + 300 - 1));
+    assert_eq!(
+        upload(&hosted.router, &grant(&old, &a, ROTATED_AT), &a).await,
+        (StatusCode::NO_CONTENT, String::new())
+    );
+    clock.set(UnixTime::from_secs(until + 300));
+    let (status, code) = upload(&hosted.router, &grant(&old, &b, ROTATED_AT), &b).await;
+    assert_eq!(
+        (status, code.as_str()),
+        (StatusCode::FORBIDDEN, "wrong_signer")
     );
 }
 

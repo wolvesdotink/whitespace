@@ -44,6 +44,7 @@ use tracing::info;
 use ws_directory::{KeyCheck, KeyError};
 use ws_media::{HostedMedia, ProviderStorage};
 use ws_protocol::directory::{HubKeyRole, HubKeyState};
+use ws_protocol::limits::MAX_CLOCK_SKEW_SECS;
 use ws_protocol::{KeyId, UnixTime};
 use ws_storage::{
     ClaimMode, Cutoffs, FsBackend, HubKeys, OsClock, PgStateStore, Provider, ProviderOptions,
@@ -330,15 +331,19 @@ pub async fn claim(config: &HostedConfig, pool: PgPool) -> Result<Claimed, Hoste
 
 impl Claimed {
     /// Starts the provider on the claimed state: restart recovery, then
-    /// the sweep. The provider verifies with the grant keys of
-    /// [`hub_keys`], which [`grant_key_check`] checked in the directory's
-    /// start.
+    /// the sweep. `keys` are the hub keys the directory checked at start,
+    /// with [`grant_key_check`]; the provider verifies with the grant keys
+    /// [`hub_keys`] takes from them.
     ///
     /// # Errors
     ///
     /// A [`HostedError`] if any step fails. The caller does not serve then.
-    pub async fn start(self, config: &HostedConfig) -> Result<Hosted, HostedError> {
-        self.start_with_clock(config, OsClock).await
+    pub async fn start(
+        self,
+        config: &HostedConfig,
+        keys: &ws_directory::HubKeys,
+    ) -> Result<Hosted, HostedError> {
+        self.start_with_clock(config, keys, OsClock).await
     }
 
     /// [`start`](Self::start) with the provider on `clock`. Tests use a
@@ -350,6 +355,7 @@ impl Claimed {
     pub async fn start_with_clock<C: SystemClock>(
         self,
         config: &HostedConfig,
+        keys: &ws_directory::HubKeys,
         clock: C,
     ) -> Result<Hosted, HostedError> {
         let storage = |err: &dyn std::fmt::Display| HostedError::Storage(err.to_string());
@@ -369,7 +375,7 @@ impl Claimed {
             config.provider_id,
             backend,
             state,
-            hub_keys(config)?,
+            hub_keys(config, keys)?,
             clock,
             options,
         )
@@ -422,8 +428,12 @@ impl Claimed {
 /// # Errors
 ///
 /// A [`HostedError`] if any step fails.
-pub async fn start_on(config: &HostedConfig, pool: PgPool) -> Result<Hosted, HostedError> {
-    start_with_clock(config, pool, OsClock).await
+pub async fn start_on(
+    config: &HostedConfig,
+    keys: &ws_directory::HubKeys,
+    pool: PgPool,
+) -> Result<Hosted, HostedError> {
+    start_with_clock(config, keys, pool, OsClock).await
 }
 
 /// [`start_on`] with the provider on `clock`. Tests use a manual clock.
@@ -433,12 +443,13 @@ pub async fn start_on(config: &HostedConfig, pool: PgPool) -> Result<Hosted, Hos
 /// A [`HostedError`] if any step fails.
 pub async fn start_with_clock<C: SystemClock>(
     config: &HostedConfig,
+    keys: &ws_directory::HubKeys,
     pool: PgPool,
     clock: C,
 ) -> Result<Hosted, HostedError> {
     claim(config, pool)
         .await?
-        .start_with_clock(config, clock)
+        .start_with_clock(config, keys, clock)
         .await
 }
 
@@ -448,21 +459,42 @@ pub async fn start_with_clock<C: SystemClock>(
 /// when the last grant of the retired key expires, so the grant cut-off is
 /// the bound of section 12, 3900 seconds after the rotation.
 ///
+/// A provider that reads the certificates stops using the retired key
+/// also once its certificates ended: at the latest valid until of its
+/// certificates in `keys` plus the clock skew of 300 seconds (section 6.5
+/// of `docs/protocol/directory.md`). So no cut-off is later than that
+/// time. `keys` are the keys of the start, so a certificate that renews
+/// the retired key counts when the hub starts again with it.
+///
 /// # Errors
 ///
-/// A [`HostedError`] if the retired key is the current key.
-pub fn hub_keys(config: &HostedConfig) -> Result<HubKeys, HostedError> {
-    let keys = HubKeys::new(config.grant_key.verifying_key().clone());
-    match &config.retired_grant_key {
-        None => Ok(keys),
-        Some(retired) => keys
-            .with_retired(
-                retired.key.clone(),
-                retired.rotated_at,
-                Cutoffs::after_rotation(retired.rotated_at, UnixTime::NEVER),
-            )
-            .map_err(|err| HostedError::Storage(err.to_string())),
-    }
+/// A [`HostedError`] if no certificate in `keys` names the retired key, or
+/// if the retired key is the current key.
+pub fn hub_keys(
+    config: &HostedConfig,
+    keys: &ws_directory::HubKeys,
+) -> Result<HubKeys, HostedError> {
+    let current = HubKeys::new(config.grant_key.verifying_key().clone());
+    let Some(retired) = &config.retired_grant_key else {
+        return Ok(current);
+    };
+    let id = KeyId::of(&retired.key);
+    let standing = keys.keyring().standing(&id).ok_or_else(|| {
+        HostedError::Keys(format!(
+            "no hub key certificate names the key of WS_HUB_RETIRED_GRANT_KEY (key id {})",
+            hex(&id)
+        ))
+    })?;
+    let ended = standing.valid_until().saturating_add(MAX_CLOCK_SKEW_SECS);
+    let bound = Cutoffs::after_rotation(retired.rotated_at, UnixTime::NEVER);
+    let cutoffs = Cutoffs {
+        grants: bound.grants.min(ended),
+        leases: bound.leases.min(ended),
+        delist_pages: bound.delist_pages.min(ended),
+    };
+    current
+        .with_retired(retired.key.clone(), retired.rotated_at, cutoffs)
+        .map_err(|err| HostedError::Storage(err.to_string()))
 }
 
 /// Adopts existing unbound storage: provider state and a backend directory
