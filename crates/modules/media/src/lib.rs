@@ -190,11 +190,18 @@ impl Module for Media {
     }
 
     fn migrations(&self) -> Vec<Migration> {
-        vec![Migration::new(
-            1,
-            "grants, manifests and leases",
-            include_str!("../migrations/0001_media.sql"),
-        )]
+        vec![
+            Migration::new(
+                1,
+                "grants, manifests and leases",
+                include_str!("../migrations/0001_media.sql"),
+            ),
+            Migration::new(
+                2,
+                "the accounts of earlier events",
+                include_str!("../migrations/0002_event_accounts.sql"),
+            ),
+        ]
     }
 
     fn routes(&self) -> OpenApiRouter<AppState> {

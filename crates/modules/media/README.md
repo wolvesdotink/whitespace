@@ -166,6 +166,8 @@ The HTTP binding's section 13 says how the hosted provider counts stored bytes: 
 
 A retry, a second deletion, and a refused or failed request publish nothing.
 
+Each event names its account in `ws_core.event_accounts`, so the erasure of a deleted account removes it. Migration 2 records the account of every event stored before the outbox kept that table.
+
 ## Tests
 
 - `src/tests/concurrency.rs`: the races, ordered with test hooks and lock waits, never with sleeps: two copies of one registration, a registration against a revocation in both orders and with R equal to and after the receipt time, a registration against a deletion in both orders, an object lost between its check and the lease, a deletion during a registration and a deletion by another account that never wait for the lock, a renewal against a deletion in both orders, two renewal passes at once with a delivered and with a failed lease, and a failure noted late that must not undo a later renewal. And account deletion: a deletion that waits for a registration and for a manifest deletion, a grant, a registration and a manifest deletion that wait for a deletion and are refused, and an erasure that waits for a renewal.

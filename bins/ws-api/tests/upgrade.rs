@@ -1,7 +1,7 @@
 //! Upgrading a database from the release before account deletion.
 //!
 //! The test builds the schema of that release: ws-core's first migration
-//! and the first migration of every module. It stores events of all eight
+//! and the first migration of every module. It stores events of all ten
 //! topics that release published, the way its `publish` stored them,
 //! without the accounts they name, and gives them deliveries in every
 //! state. Then it upgrades with the registry, as a new process does when
@@ -77,6 +77,16 @@ fn earlier_events() -> Vec<(&'static str, Value, BTreeSet<Vec<u8>>)> {
             "social.follower_removed",
             json!({"follower": gone, "followee": stays}),
             both,
+        ),
+        (
+            "media.manifest_registered",
+            json!({"manifest_id": "02".repeat(33), "account": gone}),
+            only(&GONE),
+        ),
+        (
+            "media.manifest_deleted",
+            json!({"manifest_id": "03".repeat(33), "account": stays}),
+            only(&STAYS),
         ),
     ]
 }
@@ -193,7 +203,7 @@ async fn an_upgrade_records_the_accounts_of_earlier_events_and_keeps_their_deliv
         expected.insert(id, accounts);
     }
     let before = deliveries(&pool).await;
-    assert_eq!(before.len(), 8);
+    assert_eq!(before.len(), 10);
 
     let registry = ws_app::registry().unwrap_or_else(|err| panic!("{err}"));
     registry
@@ -233,8 +243,8 @@ async fn an_upgrade_records_the_accounts_of_earlier_events_and_keeps_their_deliv
     assert!(erasure_pending(&pool, &GONE).await);
     assert_eq!(
         events_naming(&pool, &GONE).await,
-        7,
-        "six earlier ones and the deletion"
+        8,
+        "seven earlier ones and the deletion"
     );
 
     // Once an operator settled them, the erasure removes every event that
@@ -255,5 +265,5 @@ async fn an_upgrade_records_the_accounts_of_earlier_events_and_keeps_their_deliv
         .map(|(id, _)| *id)
         .collect();
     assert_eq!(left, stays_only);
-    assert_eq!(events_naming(&pool, &STAYS).await, 2);
+    assert_eq!(events_naming(&pool, &STAYS).await, 3);
 }
