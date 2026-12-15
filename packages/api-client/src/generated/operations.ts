@@ -6,6 +6,46 @@
  * `Whitespace-Signature` header, and which success statuses carry a JSON body.
  */
 export const operationTable = {
+  "/directory/accounts/{account}/key-standings": {
+    "get": {
+      "signed": false,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/directory/accounts/{account}/root-key": {
+    "get": {
+      "signed": false,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/directory/hub-keys": {
+    "get": {
+      "signed": false,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/directory/key-standings/{key_id}": {
+    "get": {
+      "signed": false,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/directory/providers/{provider_id}": {
+    "get": {
+      "signed": false,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/healthz": {
     "get": {
       "signed": false,

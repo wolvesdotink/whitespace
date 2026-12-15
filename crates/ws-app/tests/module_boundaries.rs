@@ -93,6 +93,7 @@ fn no_module_crate_depends_on_another() {
         "ws-social",
         "ws-posts",
         "ws-media",
+        "ws-directory",
     ] {
         assert!(
             modules.iter().any(|m| m == expected),

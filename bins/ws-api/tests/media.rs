@@ -1,7 +1,8 @@
 //! The media module in the complete application with a real hosted
 //! provider: the production registry, real signatures through the
-//! identity module, `ws_api::hosted::start_on` with a filesystem backend
-//! in a temporary directory, and the provider's router mounted under
+//! identity module, the hub keys checked with a certificate for the grant
+//! key, `ws_api::hosted::start_on` with a filesystem backend in a
+//! temporary directory, and the provider's router mounted under
 //! `/hosted-storage` as `run` mounts it.
 //!
 //! The provider runs on the operating system clock, like the identity
@@ -22,7 +23,7 @@ use serde_json::json;
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use ws_api::config::{HostedConfig, Limits, STORAGE_PATH};
-use ws_api::hosted::{self, Hosted};
+use ws_api::hosted::Hosted;
 use ws_media::GrantKey;
 use ws_protocol::http::{GRANT_HEADER, encode_grant_header};
 use ws_protocol::{ContentId, Manifest, MediaType, ObjectEntry, ObjectRole, ProviderId};
@@ -78,10 +79,9 @@ impl World {
             .connect_with((*pool.connect_options()).clone())
             .await
             .unwrap_or_else(|err| panic!("{err}"));
-        let hosted = hosted::start_on(&config, provider_pool)
-            .await
-            .unwrap_or_else(|err| panic!("{err}"));
-        let setup = Setup::start_hosted(pool, limits, &hosted).await;
+        // The hub keys first, with a certificate for the grant key, then
+        // hosted storage, as `run` starts them.
+        let (setup, hosted) = Setup::start_hosted(pool, limits, &config, provider_pool).await;
         Self {
             setup,
             hosted,

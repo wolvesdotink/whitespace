@@ -3831,6 +3831,8 @@ dependencies = [
  "ws-app",
  "ws-core",
  "ws-crypto",
+ "ws-directory",
+ "ws-ffi",
  "ws-identity",
  "ws-media",
  "ws-posts",
@@ -3839,6 +3841,7 @@ dependencies = [
  "ws-social",
  "ws-storage",
  "ws-storage-http",
+ "zeroize",
 ]
 
 [[package]]
@@ -3852,6 +3855,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "ws-core",
+ "ws-directory",
  "ws-identity",
  "ws-media",
  "ws-posts",
@@ -3894,6 +3898,41 @@ dependencies = [
  "serde_json",
  "subtle",
  "thiserror",
+ "zeroize",
+]
+
+[[package]]
+name = "ws-directory"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tokio",
+ "tower",
+ "tracing",
+ "utoipa",
+ "utoipa-axum",
+ "ws-core",
+ "ws-crypto",
+ "ws-protocol",
+ "zeroize",
+]
+
+[[package]]
+name = "ws-ffi"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "js-sys",
+ "serde",
+ "serde_json",
+ "wasm-bindgen",
+ "ws-crypto",
+ "ws-protocol",
  "zeroize",
 ]
 
@@ -4004,6 +4043,16 @@ dependencies = [
  "unicode-normalization",
  "unicode-segmentation",
  "ws-crypto",
+]
+
+[[package]]
+name = "ws-rootkey"
+version = "0.1.0"
+dependencies = [
+ "rustix",
+ "ws-crypto",
+ "ws-protocol",
+ "zeroize",
 ]
 
 [[package]]

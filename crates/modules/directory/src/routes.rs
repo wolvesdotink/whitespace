@@ -1,0 +1,497 @@
+//! The HTTP routes of the directory module, mounted under `/directory`.
+//!
+//! No route is signed. Answers are not secret (section 4 of
+//! `docs/protocol/directory.md`), and storage providers and `ws-node`,
+//! which hold no device key, must be able to ask. Every answer is a signed
+//! envelope that the verifier checks itself, so nothing here depends on
+//! TLS or on who asked.
+
+use axum::Json;
+use axum::extract::rejection::PathRejection;
+use axum::extract::{Path, RawQuery, State};
+use axum::http::{HeaderValue, header};
+use axum::middleware::map_response;
+use axum::response::{IntoResponse, Response};
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
+use ws_core::{AppState, Problem};
+
+use crate::error::{Code, Failure};
+use crate::service::{Class, SignedDirectory};
+use crate::store::{self, Keys};
+use crate::text;
+
+/// How long a cache may keep the list of hub key certificates: one hour.
+/// The list changes only when the hub starts with other certificates, and
+/// a verifier fetches it at least once a day (section 6.3).
+pub const HUB_KEYS_MAX_AGE_SECS: u64 = 3600;
+
+/// `Cache-Control` of every answer that sets none: refusals, and the
+/// answer that the hub has no record of something, which can change at
+/// any moment.
+pub const NO_STORE: &str = "no-store";
+
+/// The routes.
+pub(crate) fn router() -> OpenApiRouter<AppState> {
+    OpenApiRouter::default()
+        .routes(routes!(hub_keys))
+        .routes(routes!(key_standing))
+        .routes(routes!(account_key_standings))
+        .routes(routes!(root_key))
+        .routes(routes!(provider))
+        .layer(map_response(no_store_by_default))
+}
+
+async fn no_store_by_default(mut response: Response) -> Response {
+    response
+        .headers_mut()
+        .entry(header::CACHE_CONTROL)
+        .or_insert(HeaderValue::from_static(NO_STORE));
+    response
+}
+
+// Bodies.
+
+/// Every hub key certificate the hub holds.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct HubKeysView {
+    /// Hub key certificate envelopes (structure type 48 of
+    /// docs/protocol/directory.md), each exactly as the hub root key signed
+    /// it, in base64url without padding: for every working key of every
+    /// role, active, retired or revoked, that the hub has certificates
+    /// for. A verifier adds each to its keyring.
+    pub certificates: Vec<String>,
+}
+
+/// The key standing answer of one device key.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct KeyStandingView {
+    /// The key standing envelope (structure type 49), signed by the hub
+    /// directory key, in base64url without padding.
+    pub answer: String,
+}
+
+/// The key standing answers of every device key of an account.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct KeyStandingsView {
+    /// One key standing envelope (structure type 49) for each device key
+    /// the hub recorded for the account, revoked ones included, in
+    /// ascending order of key id, in base64url without padding.
+    pub answers: Vec<String>,
+}
+
+/// The root key statement of an account.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct RootKeyView {
+    /// The root key statement envelope (structure type 50), signed by the
+    /// hub directory key, in base64url without padding.
+    pub statement: String,
+}
+
+/// The provider entry of a storage provider.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ProviderView {
+    /// The provider entry envelope (structure type 51), signed by the hub
+    /// directory key, in base64url without padding.
+    pub entry: String,
+}
+
+// Parsing.
+
+type PathParam = Result<Path<String>, PathRejection>;
+
+fn malformed(detail: &'static str) -> Failure {
+    Failure::refuse(Code::Malformed, detail)
+}
+
+/// Refuses any query, also an empty one: a bare `?` is a query too.
+fn no_query(query: &RawQuery) -> Result<(), Failure> {
+    match query.0 {
+        None => Ok(()),
+        Some(_) => Err(malformed("This route takes no query.")),
+    }
+}
+
+fn path_text(path: PathParam) -> Option<String> {
+    path.ok().map(|Path(text)| text)
+}
+
+/// `Cache-Control` for answers a cache may keep `seconds` more: see
+/// [`crate::fresh::cache_seconds`]. The smallest of the answers of a
+/// response, and `no-store` for 0.
+fn cached(seconds: u64) -> HeaderValue {
+    let value = if seconds == 0 {
+        NO_STORE.to_owned()
+    } else {
+        format!("public, max-age={seconds}")
+    };
+    HeaderValue::from_str(&value).unwrap_or(HeaderValue::from_static(NO_STORE))
+}
+
+// Handlers.
+
+/// Every hub key certificate.
+///
+/// The certificates the offline hub root key signed for the hub's grant,
+/// media and directory keys, of every state (section 6 of
+/// docs/protocol/directory.md). Returns retained hub certificates in
+/// first-acceptance order, followed by newly configured certificates in
+/// file order, with duplicate envelopes omitted. A verifier starts with the
+/// hub root public key, learns the hub key certificates, and authenticates
+/// and pins the account root before verifying a key standing. It verifies
+/// every other answer of the directory and every publication record with
+/// the working keys they certify. A cache may keep the list for an hour.
+#[utoipa::path(
+    get,
+    path = "/hub-keys",
+    tag = "directory",
+    responses(
+        (
+            status = 200,
+            description = "Every hub key certificate. `Cache-Control: public, max-age=3600`.",
+            body = HubKeysView,
+        ),
+        (
+            status = 400,
+            description = "`malformed`: the request has a query.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 503,
+            description = "`hub_key_unusable`: the process cannot serve with its current \
+                           directory configuration or key. `busy`: the lookup reached its work \
+                           limit. Retry after the number of seconds in `Retry-After`. A database \
+                           failure can also return 503.",
+            body = Problem,
+            content_type = "application/problem+json",
+            headers(("Retry-After" = u32, description = "Seconds to wait before asking again. Sent with `busy` only.")),
+        ),
+    ),
+)]
+async fn hub_keys(State(state): State<AppState>, query: RawQuery) -> Result<Response, Failure> {
+    no_query(&query)?;
+    let directory = SignedDirectory::of(&state)?;
+    let _admitted = directory.admit()?;
+    store::check_active(&directory.context(&state, Class::Route)?).await?;
+    let view = HubKeysView {
+        certificates: directory.keys().certificates().map(text::base64).collect(),
+    };
+    let cache = HeaderValue::from_str(&format!("public, max-age={HUB_KEYS_MAX_AGE_SECS}"))
+        .map_err(|_| Failure::Internal("a cache header that is not a header value"))?;
+    Ok(([(header::CACHE_CONTROL, cache)], Json(view)).into_response())
+}
+
+/// The key standing answer of one device key.
+///
+/// The hub directory key states that the device key acts for an account,
+/// with its certificate exactly as the hub recorded it and, if the hub
+/// recorded a revocation or sign-out, that envelope with R, the first time
+/// the hub recorded one (section 7 of docs/protocol/directory.md). The
+/// hub serves a stored answer younger than 21600 seconds whose facts match
+/// the current records, and signs a new one otherwise. A lookup whose
+/// shared lock is granted after a revocation commits sees that revocation.
+/// The oldest answer and the remaining signing window determine `max-age`
+/// at the final clock reading. A key the
+/// hub has no record of gets 404 and no signed answer: a verifier treats
+/// that as no answer (section 7.1).
+#[utoipa::path(
+    get,
+    path = "/key-standings/{key_id}",
+    tag = "directory",
+    params(("key_id" = String, Path, description = "The device key id, 64 lowercase hex digits.")),
+    responses(
+        (
+            status = 200,
+            description = "The answer. `Cache-Control: public, max-age=N`: N is the smaller of the \
+                           rest of the directory signing window and 43200 minus the age of the \
+                           answer, or `no-store` if that is 0.",
+            body = KeyStandingView,
+        ),
+        (
+            status = 400,
+            description = "`malformed`: the key id is not 64 lowercase hex digits, or the request \
+                           has a query.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 404,
+            description = "`unknown_key`: the hub has no record of the key.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 500,
+            description = "Internal error. The hub also answers 500 when a recorded device \
+                           certificate, revocation or sign-out of a key does not verify at the \
+                           time the hub recorded it: it signs no key standing for that key and \
+                           logs the evidence failure.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 503,
+            description = "`hub_key_unusable`: the process cannot serve with its current \
+                           directory configuration or key. `busy`: the lookup reached its work \
+                           limit. Retry after the number of seconds in `Retry-After`. A database \
+                           failure can also return 503.",
+            body = Problem,
+            content_type = "application/problem+json",
+            headers(("Retry-After" = u32, description = "Seconds to wait before asking again. Sent with `busy` only.")),
+        ),
+    ),
+)]
+async fn key_standing(
+    State(state): State<AppState>,
+    key_id: PathParam,
+    query: RawQuery,
+) -> Result<Response, Failure> {
+    let key_id = path_text(key_id)
+        .and_then(|text| text::parse_key_id(&text))
+        .ok_or_else(|| malformed("A key id is 64 lowercase hex digits."))?;
+    no_query(&query)?;
+    let directory = SignedDirectory::of(&state)?;
+    let _admitted = directory.admit()?;
+    let served = store::key_standings(
+        &directory.context(&state, Class::Route)?,
+        Keys::Listed(&[key_id]),
+    )
+    .await?
+    .ok_or(Failure::Internal("a key list without an answer"))?;
+    let Some(standing) = served.answers.first() else {
+        return Err(Failure::refuse(
+            Code::UnknownKey,
+            "The hub has no record of this device key.",
+        ));
+    };
+    let cache = cached(served.cache_seconds);
+    let view = KeyStandingView {
+        answer: text::base64(&standing.answer.envelope),
+    };
+    Ok(([(header::CACHE_CONTROL, cache)], Json(view)).into_response())
+}
+
+/// The key standing answers of every device key of an account.
+///
+/// One answer per device key the hub recorded for the account, revoked
+/// ones included, each as `GET /directory/key-standings/{key_id}` gives
+/// it. The account's own devices use it to find device keys the user did
+/// not add (section 8.3 of docs/protocol/directory.md). `max-age` follows
+/// the oldest answer. The keys, their revocations and the account's list
+/// of keys are read at one moment, so an answer never leaves out a key the
+/// account had when another key's revocation was recorded.
+#[utoipa::path(
+    get,
+    path = "/accounts/{account}/key-standings",
+    tag = "directory",
+    params(("account" = String, Path, description = "The account id, 32 lowercase hex digits.")),
+    responses(
+        (
+            status = 200,
+            description = "The answers. `Cache-Control: public, max-age=N`: N is the smaller of \
+                           the rest of the directory signing window and 43200 minus the age of \
+                           the oldest answer, or `no-store` for an empty list or if that is 0.",
+            body = KeyStandingsView,
+        ),
+        (
+            status = 400,
+            description = "`malformed`: the account id is not 32 lowercase hex digits, or the \
+                           request has a query.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 404,
+            description = "`unknown_account`: the account does not exist.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 500,
+            description = "Internal error. The hub also answers 500 when a recorded device \
+                           certificate, revocation or sign-out of a key does not verify at the \
+                           time the hub recorded it: it signs no key standing for that key and \
+                           logs the evidence failure.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 503,
+            description = "`hub_key_unusable`: the process cannot serve with its current \
+                           directory configuration or key. `busy`: the lookup reached its work \
+                           limit. Retry after the number of seconds in `Retry-After`. A database \
+                           failure can also return 503.",
+            body = Problem,
+            content_type = "application/problem+json",
+            headers(("Retry-After" = u32, description = "Seconds to wait before asking again. Sent with `busy` only.")),
+        ),
+    ),
+)]
+async fn account_key_standings(
+    State(state): State<AppState>,
+    account: PathParam,
+    query: RawQuery,
+) -> Result<Response, Failure> {
+    let account = path_text(account)
+        .and_then(|text| text::parse_account(&text))
+        .ok_or_else(|| malformed("An account id is 32 lowercase hex digits."))?;
+    no_query(&query)?;
+    let directory = SignedDirectory::of(&state)?;
+    let _admitted = directory.admit()?;
+    let served = store::key_standings(
+        &directory.context(&state, Class::Route)?,
+        Keys::Account(&account),
+    )
+    .await?
+    .ok_or_else(|| Failure::refuse(Code::UnknownAccount, "The account does not exist."))?;
+    let cache = cached(served.cache_seconds);
+    let view = KeyStandingsView {
+        answers: served
+            .answers
+            .iter()
+            .map(|standing| text::base64(&standing.answer.envelope))
+            .collect(),
+    };
+    Ok(([(header::CACHE_CONTROL, cache)], Json(view)).into_response())
+}
+
+/// The root key statement of an account.
+///
+/// The hub directory key states which root key the hub recorded for the
+/// account, and when (section 8 of docs/protocol/directory.md). A
+/// verifier pins it on first use and refuses a later statement that names
+/// another key. Signed and cached as the key standing answers are.
+#[utoipa::path(
+    get,
+    path = "/accounts/{account}/root-key",
+    tag = "directory",
+    params(("account" = String, Path, description = "The account id, 32 lowercase hex digits.")),
+    responses(
+        (
+            status = 200,
+            description = "The statement. `Cache-Control: public, max-age=N`: N is the smaller of the \
+                           rest of the directory signing window and 43200 minus the age of the \
+                           answer, or `no-store` if that is 0.",
+            body = RootKeyView,
+        ),
+        (
+            status = 400,
+            description = "`malformed`: the account id is not 32 lowercase hex digits, or the \
+                           request has a query.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 404,
+            description = "`unknown_account`: the account does not exist.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 503,
+            description = "`hub_key_unusable`: the process cannot serve with its current \
+                           directory configuration or key. `busy`: the lookup reached its work \
+                           limit. Retry after the number of seconds in `Retry-After`. A database \
+                           failure can also return 503.",
+            body = Problem,
+            content_type = "application/problem+json",
+            headers(("Retry-After" = u32, description = "Seconds to wait before asking again. Sent with `busy` only.")),
+        ),
+    ),
+)]
+async fn root_key(
+    State(state): State<AppState>,
+    account: PathParam,
+    query: RawQuery,
+) -> Result<Response, Failure> {
+    let account = path_text(account)
+        .and_then(|text| text::parse_account(&text))
+        .ok_or_else(|| malformed("An account id is 32 lowercase hex digits."))?;
+    no_query(&query)?;
+    let directory = SignedDirectory::of(&state)?;
+    let _admitted = directory.admit()?;
+    let served = store::root_key_statement(&directory.context(&state, Class::Route)?, &account)
+        .await?
+        .ok_or_else(|| Failure::refuse(Code::UnknownAccount, "The account does not exist."))?;
+    let cache = cached(served.cache_seconds);
+    let view = RootKeyView {
+        statement: text::base64(&served.answers.envelope),
+    };
+    Ok(([(header::CACHE_CONTROL, cache)], Json(view)).into_response())
+}
+
+/// The provider entry of a storage provider.
+///
+/// The hub directory key states the provider's identity key and its
+/// addresses, in order of preference (section 9 of
+/// docs/protocol/directory.md). The hub answers for the providers in its
+/// settings. Signed and cached as the key standing answers are.
+#[utoipa::path(
+    get,
+    path = "/providers/{provider_id}",
+    tag = "directory",
+    params(("provider_id" = String, Path, description = "The provider id, the key id of its identity key: 64 lowercase hex digits.")),
+    responses(
+        (
+            status = 200,
+            description = "The entry. `Cache-Control: public, max-age=N`: N is the smaller of the \
+                           rest of the directory signing window and 43200 minus the age of the \
+                           answer, or `no-store` if that is 0.",
+            body = ProviderView,
+        ),
+        (
+            status = 400,
+            description = "`malformed`: the provider id is not 64 lowercase hex digits, or the \
+                           request has a query.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 404,
+            description = "`unknown_provider`: the hub answers for no provider with this id.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 503,
+            description = "`hub_key_unusable`: the process cannot serve with its current \
+                           directory configuration or key. `busy`: the lookup reached its work \
+                           limit. Retry after the number of seconds in `Retry-After`. A database \
+                           failure can also return 503.",
+            body = Problem,
+            content_type = "application/problem+json",
+            headers(("Retry-After" = u32, description = "Seconds to wait before asking again. Sent with `busy` only.")),
+        ),
+    ),
+)]
+async fn provider(
+    State(state): State<AppState>,
+    provider_id: PathParam,
+    query: RawQuery,
+) -> Result<Response, Failure> {
+    let provider_id = path_text(provider_id)
+        .and_then(|text| text::parse_provider(&text))
+        .ok_or_else(|| malformed("A provider id is 64 lowercase hex digits."))?;
+    no_query(&query)?;
+    let directory = SignedDirectory::of(&state)?;
+    let _admitted = directory.admit()?;
+    let cx = directory.context(&state, Class::Route)?;
+    let Some(setting) = directory.provider(&provider_id) else {
+        // The provider settings are part of the configuration: a process
+        // whose configuration is not the active one says so instead.
+        store::check_active(&cx).await?;
+        return Err(Failure::refuse(
+            Code::UnknownProvider,
+            "The hub answers for no provider with this id.",
+        ));
+    };
+    let served = store::provider_entry(&cx, setting).await?;
+    let cache = cached(served.cache_seconds);
+    let view = ProviderView {
+        entry: text::base64(&served.answers.envelope),
+    };
+    Ok(([(header::CACHE_CONTROL, cache)], Json(view)).into_response())
+}

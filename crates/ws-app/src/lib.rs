@@ -50,6 +50,7 @@ pub fn registry() -> Result<ModuleRegistry, ws_core::Error> {
     registry.register(ws_social::Social::new())?;
     registry.register(ws_posts::Posts::new())?;
     registry.register(ws_media::Media::new())?;
+    registry.register(ws_directory::Directory::new())?;
 
     Ok(registry)
 }

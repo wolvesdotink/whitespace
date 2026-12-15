@@ -20,10 +20,22 @@
 //! 1. the transaction-scoped advisory lock of its post id, so one post id
 //!    has one writer at a time, and two copies of one publication, or a
 //!    publication and a deletion of the same post, run one after the
-//!    other;
+//!    other. Right after it, the directory module's configuration row,
+//!    shared, through [`HubDirectory::check_configuration`]: the
+//!    publication refuses with `hub_key_unusable` and stores nothing
+//!    unless this process's hub key configuration is the active one, and a
+//!    start that activates another configuration waits for the publication
+//!    to commit;
 //! 2. the shared lock on the post's signing key, through
 //!    [`KeyDirectory::lock_device_key`], which a revocation of that key
-//!    waits for;
+//!    waits for. The publication then uses
+//!    [`HubDirectory::certified_hub_keys`] to check whether a retained hub
+//!    certificate names the signing key. Once the publication passes the
+//!    configuration check, the process's loaded certificates match the
+//!    retained set. A start that commits new certificates holds the
+//!    configuration row exclusively and either activates its fingerprint,
+//!    marks a previously activated configuration unusable, or preserves
+//!    the never-activated fingerprint;
 //! 3. no lock: it reads the receipt time with
 //!    [`KeyDirectory::peek_hub_clock`], a plain read of the stored clock
 //!    that takes no lock, waits for none and stores nothing;
@@ -39,7 +51,8 @@
 //! The other transactions that take these locks:
 //!
 //! - A retry or a post refused by the untimed checks takes the post id
-//!   lock, the signer's shared lock and then reads the clock through
+//!   lock, the configuration row, the signer's shared lock and then reads
+//!   the clock through
 //!   [`KeyDirectory::hub_clock`]. A new post that reaches the timed checks
 //!   takes the counter before reading the publication time, including when
 //!   those checks refuse it.
@@ -48,10 +61,15 @@
 //!   shared or exclusive, then the clock row, and nothing after the clock
 //!   row that another transaction holds while it waits for a lock. A
 //!   revocation takes the key's row exclusively and then reads the clock
-//!   for R. The identity module never takes the counter or a post id lock.
+//!   for R. The identity module never takes the counter, a post id lock or
+//!   the configuration row.
+//! - The directory module takes the configuration row shared in every
+//!   transaction, before device key rows, and exclusively at a start,
+//!   before the clock row. It never takes a post id lock or the counter.
 //!
 //! So there is one order for every lock: reservation rows and post id
-//! locks, then device key rows, then the counter, then the clock row, then
+//! locks, then the configuration row, then device key rows, then the
+//! counter, then the clock row, then
 //! the media key row and the outbox. Every transaction takes the locks it
 //! needs in that order and holds each until it commits. So a transaction
 //! waits only for a lock later in the order than every lock it holds. In
@@ -66,7 +84,7 @@
 //! Another publication that holds the counter and reads its publication
 //! time waits for the clock row: a cycle. The peek in step 3 holds
 //! nothing, so the publication waits for the counter holding only its post
-//! id lock and its key's shared lock. A revocation of that key waits for
+//! id lock, the configuration row shared and its key's shared lock. A revocation of that key waits for
 //! the key and holds no clock row, the publication that holds the counter
 //! may take the clock row, and a transaction that holds the clock row
 //! waits for nothing a publication holds. `tests::concurrency` drives two
@@ -193,10 +211,11 @@
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{
-    Caller, DeviceKeyRecord, FollowGraph, KeyDirectory, SignedParts, publish as publish_event,
+    Caller, DeviceKeyRecord, FollowGraph, HubDirectory, KeyDirectory, SignedParts,
+    publish as publish_event,
 };
 use ws_crypto::ContentHash;
-use ws_protocol::post::{Publication, Receipts, SignedPost};
+use ws_protocol::post::{Publication, Receipts, SignedPost, SignedPublication};
 use ws_protocol::{AccountId, ContentId, KeyId, UnixTime};
 
 use crate::check;
@@ -227,13 +246,28 @@ pub(crate) enum Outcome {
 }
 
 /// A post the store may serve: its envelope and record, exactly as stored,
-/// and its sequence number, its place in every list.
+/// its sequence number, its place in every list, and the keys a viewer
+/// needs directory answers for: the device key that signed the post and
+/// the hub media key that signed the record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ServedPost {
     pub(crate) post_id: ContentId,
     pub(crate) envelope: Vec<u8>,
     pub(crate) record: Vec<u8>,
     pub(crate) seq: u64,
+    pub(crate) signer_key_id: KeyId,
+    pub(crate) media_key_id: KeyId,
+    pub(crate) account: AccountId,
+    pub(crate) received_at: UnixTime,
+}
+
+/// What decides whether the hub may serve a post: its account, the key
+/// that signed it, and its receipt time (section 15).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Eligibility {
+    pub(crate) account: AccountId,
+    pub(crate) signer_key_id: KeyId,
+    pub(crate) received_at: UnixTime,
 }
 
 /// Posts to serve.
@@ -249,6 +283,8 @@ pub(crate) struct Page {
     /// The sequence number of the first post after the page that the hub
     /// serves, if the list goes on.
     pub(crate) following: Option<u64>,
+    /// What decides whether the hub may serve that post.
+    pub(crate) following_post: Option<Eligibility>,
 }
 
 impl Page {
@@ -349,7 +385,10 @@ async fn earlier(conn: &mut PgConnection, post_id: &ContentId) -> Result<Option<
 /// 4. Lock the publication counter, then read and store the publication
 ///    time, never before the receipt time.
 /// 5. The checks that need the time ([`check::timed`]).
-/// 6. Sign the record with `media_key`: received at the receipt time and
+/// 6. Check that `media_key` may sign at the publication time, or fail
+///    with [`Failure::HubKeyUnusable`] and store nothing but the clock
+///    reading. Sign the record
+///    with it: received at the receipt time and
 ///    published at the publication time. Store the envelope, the record,
 ///    the publication request `request` and the event, take the next
 ///    sequence number, and commit.
@@ -370,9 +409,11 @@ async fn earlier(conn: &mut PgConnection, post_id: &ContentId) -> Result<Option<
 ///
 /// The caller compared the post id in the request with the envelope's
 /// content id and parsed the envelope before.
+#[allow(clippy::too_many_arguments)] // One per collaborator: pool, records, keys, request, post.
 pub(crate) async fn publish(
     pool: &PgPool,
     directory: &dyn KeyDirectory,
+    hub: &dyn HubDirectory,
     media_key: &HubMediaKey,
     caller: &Caller,
     request: &SignedParts<'_>,
@@ -383,10 +424,18 @@ pub(crate) async fn publish(
     let account = caller.account();
     let mut tx = begin(pool).await?;
     lock_post(&mut tx, &post_id).await?;
+    // The hub key configuration this process signs with must be the active
+    // one, until the commit: another process may have started with other
+    // keys or certificates, such as a revocation of this media key.
+    hub.check_configuration(&mut tx).await?;
     let earlier = earlier(&mut tx, &post_id).await?;
     let standing = directory
         .lock_device_key(&mut tx, &signed.signer_key_id())
         .await?;
+    // A device key that a retained hub key certificate also names is left
+    // out by a verifier (section 10.3 of docs/protocol/directory.md, step
+    // 5), so the hub treats it as a key it has no record of.
+    let standing = signer_standing(hub, &signed.signer_key_id(), standing);
     let checked = match &earlier {
         None => check::untimed(signed, standing.as_ref(), &account)
             .and_then(|post| check::publishable(&post).map(|()| post))
@@ -406,6 +455,16 @@ pub(crate) async fn publish(
             now,
             earlier,
         );
+        // A stored record is returned only while a verifier can use its
+        // media signer, checked under the configuration row this
+        // transaction holds, by the rule of the read path.
+        let decision = match decision {
+            Decision::Existing(record) => match existing_signer_usable(hub, &record, now) {
+                Ok(()) => Decision::Existing(record),
+                Err(failure) => Decision::Refuse(failure),
+            },
+            other => other,
+        };
         tx.commit().await?;
         return match decision {
             Decision::Refuse(failure) => Err(failure),
@@ -432,6 +491,16 @@ pub(crate) async fn publish(
     if let Err(failure) = check::timed(&post, standing.as_ref(), received_at, now) {
         tx.commit().await?;
         return Err(failure);
+    }
+    // The publication time is the time of the record's signature. A media
+    // key whose certificates do not hold then signs nothing: the request
+    // fails, and nothing of the post is stored.
+    if let Err(why) = media_key.check_signing(now) {
+        // Nothing of the post is written yet: the commit stores only the
+        // clock reading the refusal acted on, so a system clock that steps
+        // back never reopens the window.
+        tx.commit().await?;
+        return Err(Failure::HubKeyUnusable(why));
     }
 
     let record = Publication::new(post_id, account, Receipts::new(received_at, None), now)
@@ -491,6 +560,38 @@ pub(crate) async fn publish(
     hook!(env, PublishRecorded);
     tx.commit().await?;
     Ok(Outcome::Published(record.as_bytes().to_vec()))
+}
+
+/// The identity module's record `standing` of the device key `signer`,
+/// or `None` if a hub key certificate the hub retained names that key id:
+/// a verifier leaves such a device key out (section 10.3 of
+/// `docs/protocol/directory.md`, step 5), so the post fails with
+/// `wrong_signer` as for a key the hub has no record of. The caller holds
+/// the configuration row, so the certificates this process loaded are the
+/// retained ones.
+fn signer_standing(
+    hub: &dyn HubDirectory,
+    signer: &KeyId,
+    standing: Option<DeviceKeyRecord>,
+) -> Option<DeviceKeyRecord> {
+    let hub_keys = hub.certified_hub_keys(std::slice::from_ref(signer));
+    standing.filter(|_| hub_keys.is_empty())
+}
+
+/// Checks that a verifier can use the media key that signed the stored
+/// publication record `record` at `now`, by the rule the read path uses
+/// ([`HubDirectory::check_hub_keys`]). Otherwise 503 `hub_key_unusable`:
+/// the hub does not sign stored records again yet.
+fn existing_signer_usable(
+    hub: &dyn HubDirectory,
+    record: &[u8],
+    now: UnixTime,
+) -> Result<(), Failure> {
+    let signer = SignedPublication::from_bytes(record)
+        .map_err(|_| Failure::Internal("a stored publication record does not parse"))?
+        .signer_key_id();
+    hub.check_hub_keys(&[signer], now)?;
+    Ok(())
 }
 
 /// What a publication without a new record answers: a refusal, or the
@@ -651,20 +752,27 @@ pub(crate) fn may_serve(
 
 /// The rows of `rows` the hub may serve, in their order: the key that
 /// signed each acts for its account and has no revocation recorded at or
-/// before its receipt time (section 15).
+/// before its receipt time (section 15), and no hub key certificate this
+/// process loaded names it (section 10.3 of `docs/protocol/directory.md`,
+/// step 5). The directory answers decide again after the snapshot, under
+/// the configuration check, where the loaded certificates are the
+/// retained ones. Leaving such rows out here keeps the page and its
+/// lookahead the same across read attempts.
 async fn servable(
     conn: &mut PgConnection,
     directory: &dyn KeyDirectory,
+    hub: &dyn HubDirectory,
     rows: Vec<Row>,
 ) -> Result<Vec<Row>, Failure> {
     let mut signers: Vec<KeyId> = rows.iter().map(|row| row.signer_key_id).collect();
     signers.sort_unstable();
     signers.dedup();
     let standings = directory.device_keys(conn, &signers).await?;
+    let hub_keys = hub.certified_hub_keys(&signers);
     let standing = |id: &KeyId| {
         standings
             .iter()
-            .find(|(key, _)| key == id)
+            .find(|(key, _)| key == id && !hub_keys.contains(id))
             .map(|(_, record)| record)
     };
     Ok(rows
@@ -673,18 +781,26 @@ async fn servable(
         .collect())
 }
 
-fn served(rows: Vec<Row>) -> Served {
-    Served {
-        posts: rows
-            .into_iter()
-            .map(|row| ServedPost {
+fn served(rows: Vec<Row>) -> Result<Served, Failure> {
+    let posts = rows
+        .into_iter()
+        .map(|row| {
+            let media_key_id = SignedPublication::from_bytes(&row.record)
+                .map_err(|_| Failure::Internal("a stored publication record does not parse"))?
+                .signer_key_id();
+            Ok(ServedPost {
                 post_id: row.post_id,
                 envelope: row.envelope,
                 record: row.record,
                 seq: row.seq,
+                signer_key_id: row.signer_key_id,
+                media_key_id,
+                account: row.account,
+                received_at: row.received_at,
             })
-            .collect(),
-    }
+        })
+        .collect::<Result<_, Failure>>()?;
+    Ok(Served { posts })
 }
 
 /// The post `post_id`, or `None` if
@@ -693,6 +809,7 @@ fn served(rows: Vec<Row>) -> Served {
 pub(crate) async fn read(
     pool: &PgPool,
     directory: &dyn KeyDirectory,
+    hub: &dyn HubDirectory,
     post_id: &ContentId,
 ) -> Result<Option<Served>, Failure> {
     let mut tx = begin_read(pool).await?;
@@ -706,9 +823,12 @@ pub(crate) async fn read(
     let Some(found) = found else {
         return Ok(None);
     };
-    let rows = servable(&mut tx, directory, vec![row(found)?]).await?;
+    let rows = servable(&mut tx, directory, hub, vec![row(found)?]).await?;
     tx.commit().await?;
-    Ok((!rows.is_empty()).then(|| served(rows)))
+    if rows.is_empty() {
+        return Ok(None);
+    }
+    served(rows).map(Some)
 }
 
 /// The query of a page of a creator's posts or of the feed. For each
@@ -774,6 +894,7 @@ const MAX_BATCH: i64 = 1024;
 async fn page(
     conn: &mut PgConnection,
     directory: &dyn KeyDirectory,
+    hub: &dyn HubDirectory,
     accounts: &[AccountId],
     follows: Option<Vec<AccountId>>,
     before: Option<u64>,
@@ -796,13 +917,18 @@ async fn page(
         if let Some(last) = selected.last() {
             below = last.seq;
         }
-        rows.extend(servable(conn, directory, selected).await?);
+        rows.extend(servable(conn, directory, hub, selected).await?);
         if rows.len() > take || ended {
             break;
         }
         batch = (batch * 2).min(MAX_BATCH);
     }
     let following = rows.get(take).map(|row| row.seq);
+    let following_post = rows.get(take).map(|row| Eligibility {
+        account: row.account,
+        signer_key_id: row.signer_key_id,
+        received_at: row.received_at,
+    });
     rows.truncate(take);
 
     // The rule's function decides the order of what was selected.
@@ -829,8 +955,9 @@ async fn page(
         }
     }
     Ok(Page {
-        served: served(sorted),
+        served: served(sorted)?,
         following,
+        following_post,
     })
 }
 
@@ -839,12 +966,13 @@ async fn page(
 pub(crate) async fn account_page(
     pool: &PgPool,
     directory: &dyn KeyDirectory,
+    hub: &dyn HubDirectory,
     account: &AccountId,
     before: Option<u64>,
     limit: u32,
 ) -> Result<Page, Failure> {
     let mut tx = begin_page(pool).await?;
-    let page = page(&mut tx, directory, &[*account], None, before, limit).await?;
+    let page = page(&mut tx, directory, hub, &[*account], None, before, limit).await?;
     tx.commit().await?;
     Ok(page)
 }
@@ -859,6 +987,7 @@ pub(crate) async fn account_page(
 pub(crate) async fn feed_page(
     pool: &PgPool,
     directory: &dyn KeyDirectory,
+    hub: &dyn HubDirectory,
     graph: &dyn FollowGraph,
     reader: &AccountId,
     before: Option<u64>,
@@ -873,6 +1002,7 @@ pub(crate) async fn feed_page(
     let page = page(
         &mut tx,
         directory,
+        hub,
         &follows,
         Some(follows.clone()),
         before,

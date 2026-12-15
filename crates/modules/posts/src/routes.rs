@@ -5,11 +5,16 @@
 //! not signed: posts are public in version 1 of the protocol, and an
 //! unsigned read carries no account or device.
 //!
-//! No answer carries key standing: neither the device key that signed a
-//! post nor the hub media key that signed its record. A viewer must take
-//! both from signature-authenticated answers (sections 11 and 15 of
-//! docs/protocol/posts.md), which the key directory will give. Until it
-//! exists, a viewer cannot complete section 11 from these answers alone.
+//! Every answer that serves posts carries, in `directory`, the answers of
+//! the key directory a viewer needs to verify them (section 11 of
+//! docs/protocol/posts.md): the key standing of each device key that
+//! signed a post, signed by the hub directory key, and the hub key
+//! certificates of each hub media key that signed a record and of the
+//! directory key. They come from the [`HubDirectory`] of the app state,
+//! once per answer, whatever the number of posts. A viewer can verify
+//! each post from these bytes after it authenticates and pins the
+//! account's root key. None of it depends on the transport: every part is
+//! signed.
 
 use axum::extract::rejection::PathRejection;
 use axum::extract::{DefaultBodyLimit, Path, RawQuery, State};
@@ -21,17 +26,19 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
-use ws_core::{AppState, FollowGraph, KeyDirectory, Problem, SignedRequest};
+use ws_core::{
+    AnsweredStanding, AppState, FollowGraph, HubDirectory, KeyDirectory, Problem, SignedRequest,
+};
 use ws_protocol::identity::CanonicalQuery;
 use ws_protocol::limits::MAX_ENVELOPE_LEN;
 use ws_protocol::post::SignedPost;
-use ws_protocol::{AccountId, ContentId};
+use ws_protocol::{AccountId, ContentId, KeyId};
 
 use crate::env::Env;
 use crate::error::{Code, Failure};
 use crate::keys::HubMediaKey;
 use crate::ordering::Rule;
-use crate::store::{self, Outcome, Served};
+use crate::store::{self, Eligibility, Outcome, Served};
 use crate::text;
 
 /// The largest body the module reads: the JSON of a publication with the
@@ -109,11 +116,46 @@ pub struct PostView {
     pub publication: String,
 }
 
+/// The key directory's answers a viewer needs to verify the posts of an
+/// answer (section 11 of docs/protocol/posts.md), each once. They hold no
+/// root key statement: a viewer can verify a post from them after it
+/// authenticates and pins the account's root key.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
+pub struct DirectoryAnswers {
+    /// A key standing envelope (structure type 49 of
+    /// docs/protocol/directory.md), signed by the hub directory key, for
+    /// each device key that signed one of the posts, in ascending order of
+    /// key id, each in base64url without padding. Each is at most 43200
+    /// seconds old when the hub sends it.
+    pub key_standings: Vec<String>,
+    /// The hub key certificate envelopes (structure type 48), signed by the
+    /// hub root key, of each hub media key that signed one of the records
+    /// and, when `key_standings` is not empty, of the hub directory key,
+    /// each in base64url without padding.
+    pub hub_key_certificates: Vec<String>,
+}
+
+/// One post with its record and the directory answers that verify it.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct PostAnswer {
+    /// The post id, 66 lowercase hex digits.
+    pub post_id: String,
+    /// The post envelope, in base64url without padding.
+    pub post: String,
+    /// The publication record, in base64url without padding.
+    pub publication: String,
+    /// The directory answers for the post's signing key and the record's
+    /// media key.
+    pub directory: DirectoryAnswers,
+}
+
 /// One page of a creator's posts.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct PostPage {
     /// The posts of this page, in the order of `rule`.
     pub posts: Vec<PostView>,
+    /// The directory answers for every post of the page.
+    pub directory: DirectoryAnswers,
     /// The cursor of the next page, or null on the last page. Treat it as
     /// opaque.
     pub next_cursor: Option<String>,
@@ -126,6 +168,8 @@ pub struct PostPage {
 pub struct FeedPage {
     /// The posts of this page, in the order of `rule`.
     pub posts: Vec<PostView>,
+    /// The directory answers for every post of the page.
+    pub directory: DirectoryAnswers,
     /// The cursor of the next page, or null at the end of the feed. Treat
     /// it as opaque.
     pub next_cursor: Option<String>,
@@ -335,10 +379,111 @@ fn post_views(served: &Served) -> Vec<PostView> {
         .collect()
 }
 
+/// A read makes at most three attempts to assemble a page whose posts and
+/// lookahead agree with the directory's standings. The lookahead needs a
+/// device standing for eligibility and contributes no media certificate to
+/// the response.
+const READ_ATTEMPTS: usize = 3;
+
+/// Whether the directory's `standings` let the hub serve the post
+/// `post`: its signing key acts for its account, and no revocation is
+/// recorded at or before its receipt time (section 15).
+fn eligible(standings: &[AnsweredStanding], post: &Eligibility) -> bool {
+    standings
+        .iter()
+        .find(|standing| standing.key_id == post.signer_key_id)
+        .is_some_and(|standing| {
+            standing.account == post.account
+                && standing.revoked_at.is_none_or(|r| r > post.received_at)
+        })
+}
+
+/// The directory answers for one read attempt: one batch covering the
+/// page `served` and its lookahead `extra`, from one call into the
+/// [`HubDirectory`], each signing key and each media key once. It sends
+/// the standing and certificate material for the posts on the page. The
+/// lookahead needs a device standing for eligibility and contributes no
+/// media certificate to the response.
+///
+/// The directory reads standings after the post snapshot. If a standing
+/// is missing, names a different account, or records R at or before a
+/// post's receipt time, or if a retained hub certificate names the device
+/// key, the posts module retries the read. The check includes the post
+/// that determines whether another page exists. Here that is `None`, for
+/// a post of `served` or `extra`. The directory leaves out the standing of
+/// a device key that a retained hub key certificate names, after its
+/// configuration check, so such a key reads as a missing standing.
+async fn directory_answers(
+    state: &AppState,
+    served: &Served,
+    extra: Option<&Eligibility>,
+) -> Result<Option<DirectoryAnswers>, Failure> {
+    if served.posts.is_empty() && extra.is_none() {
+        return Ok(Some(DirectoryAnswers::default()));
+    }
+    let hub = hub(state)?;
+    let posts: Vec<Eligibility> = served
+        .posts
+        .iter()
+        .map(|post| Eligibility {
+            account: post.account,
+            signer_key_id: post.signer_key_id,
+            received_at: post.received_at,
+        })
+        .collect();
+    let mut signers: Vec<KeyId> = posts
+        .iter()
+        .chain(extra)
+        .map(|post| post.signer_key_id)
+        .collect();
+    signers.sort_unstable();
+    signers.dedup();
+    let mut media: Vec<KeyId> = served.posts.iter().map(|p| p.media_key_id).collect();
+    media.sort_unstable();
+    media.dedup();
+    let answers = hub.answers(state, &signers, &media).await?;
+    if !posts
+        .iter()
+        .chain(extra)
+        .all(|post| eligible(&answers.standings, post))
+    {
+        return Ok(None);
+    }
+    let sent: Vec<KeyId> = posts.iter().map(|post| post.signer_key_id).collect();
+    let key_standings = answers
+        .standings
+        .iter()
+        .zip(&answers.key_standings)
+        .filter(|(standing, _)| sent.contains(&standing.key_id))
+        .map(|(_, bytes)| text::base64(bytes))
+        .collect();
+    // Without a post, no standing is sent, and no directory key
+    // certificate either.
+    let hub_key_certificates = if served.posts.is_empty() {
+        Vec::new()
+    } else {
+        answers
+            .hub_key_certificates
+            .iter()
+            .map(|b| text::base64(b))
+            .collect()
+    };
+    Ok(Some(DirectoryAnswers {
+        key_standings,
+        hub_key_certificates,
+    }))
+}
+
 fn directory(state: &AppState) -> Result<&dyn KeyDirectory, Failure> {
     state
         .key_directory()
         .ok_or(Failure::Internal("the app has no key directory"))
+}
+
+fn hub(state: &AppState) -> Result<&dyn HubDirectory, Failure> {
+    state
+        .hub_directory()
+        .ok_or(Failure::Internal("the app has no key directory that signs"))
 }
 
 fn graph(state: &AppState) -> Result<&dyn FollowGraph, Failure> {
@@ -421,8 +566,9 @@ fn media_key(state: &AppState) -> Result<&HubMediaKey, Failure> {
         (
             status = 403,
             description = "`wrong_signer`: the hub has no record of the post's signing key, the \
-                           key is not a device key of the request's account, or its revocation \
-                           is recorded at or before the receipt time. `bad_signature`: the post's \
+                           key is not a device key of the request's account, its revocation is \
+                           recorded at or before the receipt time, or a hub key certificate the \
+                           hub retained names the key. `bad_signature`: the post's \
                            signature does not verify. `wrong_account`: the post names another \
                            account than the request.",
             body = Problem,
@@ -452,6 +598,20 @@ fn media_key(state: &AppState) -> Result<&HubMediaKey, Failure> {
             body = Problem,
             content_type = "application/problem+json",
         ),
+        (
+            status = 503,
+            description = "`hub_key_unusable`: the hub media key cannot sign at the \
+                           publication time. The hub stores the clock reading and creates no \
+                           publication. A retry of a post published before gets it if the \
+                           stored record's media signer is revoked or no longer usable, until a \
+                           verifiable record is available. A configuration mismatch returns 503 \
+                           `hub_key_unusable` before the publication transaction changes any post \
+                           or publication record. Signed-request acceptance has already recorded \
+                           the request's nonce, so a retry needs a fresh signed request. A \
+                           database failure can also return 503.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
     ),
 )]
 async fn put_post(
@@ -476,6 +636,7 @@ async fn put_post(
     let outcome = store::publish(
         state.pool(),
         directory(&state)?,
+        hub(&state)?,
         media_key(&state)?,
         &signed.caller(),
         &signed.signed_parts(),
@@ -504,20 +665,23 @@ async fn put_post(
 
 /// Read a post.
 ///
-/// The exact post envelope and its publication record. The answer holds no
-/// key standing: a viewer takes the standing of the post's device key and
-/// of the hub media key from signature-authenticated answers, as section 11
-/// of docs/protocol/posts.md requires, which the key directory will give.
-/// A post id the hub never published, one that was deleted, and one whose
-/// signing key was revoked at or before its receipt time all get the same
-/// 404.
+/// The exact post envelope and its publication record, with the key
+/// directory's answers a viewer needs to verify them (section 11 of
+/// docs/protocol/posts.md): the key standing of the post's device key,
+/// signed by the hub directory key, and the hub key certificates of the
+/// media key that signed the record and of the directory key.
+/// A viewer can verify the post from this response after it authenticates and pins the account's root key.
+/// The directory answers are read after the post: a revocation recorded in
+/// between shows in them. A post id the hub never published, one that was deleted, one whose
+/// signing key was revoked at or before its receipt time, and one whose
+/// signing key a hub key certificate also names all get the same 404.
 #[utoipa::path(
     get,
     path = "/{post_id}",
     tag = "posts",
     params(("post_id" = String, Path, description = "The post id, 66 lowercase hex digits.")),
     responses(
-        (status = 200, description = "The post and its record.", body = PostView),
+        (status = 200, description = "The post, its record and the directory answers that verify them.", body = PostAnswer),
         (
             status = 400,
             description = "`malformed`: the post id is not 66 lowercase hex digits with a known \
@@ -531,25 +695,62 @@ async fn put_post(
             body = Problem,
             content_type = "application/problem+json",
         ),
+        (
+            status = 500,
+            description = "Internal error. The hub also answers 500 when a recorded device \
+                           certificate, revocation or sign-out of a signing key does not verify \
+                           at the time the hub recorded it: it signs no key standing for that \
+                           key and logs the evidence failure.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 503,
+            description = "`hub_key_unusable`: the directory cannot serve with its current \
+                           configuration or key. A post read returns 503 `hub_key_unusable` if a \
+                           publication record's media key is missing, revoked or outside its \
+                           certificate window. The hub stops serving with that key at the latest \
+                           certificate's `valid_until`. Verifiers allow a further 300 seconds of \
+                           clock skew. `busy`: the directory reached \
+                           its work limit or post eligibility changed during all three read \
+                           attempts. Retry after the number of seconds in `Retry-After`. A \
+                           database failure can also return 503.",
+            body = Problem,
+            content_type = "application/problem+json",
+            headers(("Retry-After" = u32, description = "Seconds to wait before asking again. Sent with `busy` only.")),
+        ),
     ),
 )]
 async fn get_post(
     State(state): State<AppState>,
     post_id: PathParam,
     query: RawQuery,
-) -> Result<Json<PostView>, Failure> {
+) -> Result<Json<PostAnswer>, Failure> {
     let post_id = path_post_id(post_id)?;
     pick(unsigned_query(&query)?.pairs(), [])?;
-    let served = store::read(state.pool(), directory(&state)?, &post_id)
-        .await?
-        .ok_or_else(|| {
-            Failure::refuse(Code::PostNotFound, "The hub serves no post with this id.")
-        })?;
+    let mut found = None;
+    for _ in 0..READ_ATTEMPTS {
+        let served = store::read(state.pool(), directory(&state)?, hub(&state)?, &post_id)
+            .await?
+            .ok_or_else(|| {
+                Failure::refuse(Code::PostNotFound, "The hub serves no post with this id.")
+            })?;
+        if let Some(answers) = directory_answers(&state, &served, None).await? {
+            found = Some((served, answers));
+            break;
+        }
+    }
+    let (served, directory) = found.ok_or(Failure::Busy)?;
     let view = post_views(&served)
         .into_iter()
         .next()
         .ok_or(Failure::Internal("a read served no post"))?;
-    Ok(Json(view))
+    Ok(Json(PostAnswer {
+        post_id: view.post_id,
+        post: view.post,
+        publication: view.publication,
+        directory,
+    }))
 }
 
 /// Refuses a body on a signed route that takes none.
@@ -662,6 +863,30 @@ async fn delete_post(
             body = Problem,
             content_type = "application/problem+json",
         ),
+        (
+            status = 500,
+            description = "Internal error. The hub also answers 500 when a recorded device \
+                           certificate, revocation or sign-out of a signing key does not verify \
+                           at the time the hub recorded it: it signs no key standing for that \
+                           key and logs the evidence failure.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 503,
+            description = "`hub_key_unusable`: the directory cannot serve with its current \
+                           configuration or key. A post read returns 503 `hub_key_unusable` if a \
+                           publication record's media key is missing, revoked or outside its \
+                           certificate window. The hub stops serving with that key at the latest \
+                           certificate's `valid_until`. Verifiers allow a further 300 seconds of \
+                           clock skew. `busy`: the directory reached \
+                           its work limit or post eligibility changed during all three read \
+                           attempts. Retry after the number of seconds in `Retry-After`. A \
+                           database failure can also return 503.",
+            body = Problem,
+            content_type = "application/problem+json",
+            headers(("Retry-After" = u32, description = "Seconds to wait before asking again. Sent with `busy` only.")),
+        ),
     ),
 )]
 async fn list_account_posts(
@@ -674,10 +899,27 @@ async fn list_account_posts(
     let [cursor, limit] = pick(query.pairs(), [b"cursor", b"limit"])?;
     let before = decode(Kind::Account, cursor)?;
     let limit = page_limit(limit)?;
-    let page =
-        store::account_page(state.pool(), directory(&state)?, &account, before, limit).await?;
+    let mut found = None;
+    for _ in 0..READ_ATTEMPTS {
+        let page = store::account_page(
+            state.pool(),
+            directory(&state)?,
+            hub(&state)?,
+            &account,
+            before,
+            limit,
+        )
+        .await?;
+        let answers = directory_answers(&state, &page.served, page.following_post.as_ref()).await?;
+        if let Some(answers) = answers {
+            found = Some((page, answers));
+            break;
+        }
+    }
+    let (page, directory) = found.ok_or(Failure::Busy)?;
     Ok(Json(PostPage {
         posts: post_views(&page.served),
+        directory,
         next_cursor: page.next().map(|seq| encode(Kind::Account, seq)),
         rule: Rule::NewestFirst,
     }))
@@ -747,6 +989,30 @@ async fn list_account_posts(
             body = Problem,
             content_type = "application/problem+json",
         ),
+        (
+            status = 500,
+            description = "Internal error. The hub also answers 500 when a recorded device \
+                           certificate, revocation or sign-out of a signing key does not verify \
+                           at the time the hub recorded it: it signs no key standing for that \
+                           key and logs the evidence failure.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 503,
+            description = "`hub_key_unusable`: the directory cannot serve with its current \
+                           configuration or key. A post read returns 503 `hub_key_unusable` if a \
+                           publication record's media key is missing, revoked or outside its \
+                           certificate window. The hub stops serving with that key at the latest \
+                           certificate's `valid_until`. Verifiers allow a further 300 seconds of \
+                           clock skew. `busy`: the directory reached \
+                           its work limit or post eligibility changed during all three read \
+                           attempts. Retry after the number of seconds in `Retry-After`. A \
+                           database failure can also return 503.",
+            body = Problem,
+            content_type = "application/problem+json",
+            headers(("Retry-After" = u32, description = "Seconds to wait before asking again. Sent with `busy` only.")),
+        ),
     ),
 )]
 async fn get_feed(
@@ -758,19 +1024,30 @@ async fn get_feed(
     let before = decode(Kind::Feed, cursor)?;
     let since = decode(Kind::Mark, since)?;
     let limit = page_limit(limit)?;
-    let (page, mark) = store::feed_page(
-        state.pool(),
-        directory(&state)?,
-        graph(&state)?,
-        &signed.caller().account(),
-        before,
-        limit,
-    )
-    .await?;
+    let mut found = None;
+    for _ in 0..READ_ATTEMPTS {
+        let (page, mark) = store::feed_page(
+            state.pool(),
+            directory(&state)?,
+            hub(&state)?,
+            graph(&state)?,
+            &signed.caller().account(),
+            before,
+            limit,
+        )
+        .await?;
+        let answers = directory_answers(&state, &page.served, page.following_post.as_ref()).await?;
+        if let Some(answers) = answers {
+            found = Some((page, mark, answers));
+            break;
+        }
+    }
+    let (page, mark, directory) = found.ok_or(Failure::Busy)?;
     let seqs: Vec<u64> = page.served.posts.iter().map(|post| post.seq).collect();
     let newness = since.map(|since| newness(since, &seqs, page.following));
     Ok(Json(FeedPage {
         posts: post_views(&page.served),
+        directory,
         next_cursor: page.next().map(|seq| encode(Kind::Feed, seq)),
         mark: before.is_none().then(|| encode(Kind::Mark, mark)),
         new_posts: newness.map(|n| n.new_posts),
@@ -931,10 +1208,15 @@ mod tests {
                                 envelope: Vec::new(),
                                 record: Vec::new(),
                                 seq: *seq,
+                                signer_key_id: KeyId::from_bytes([0; 32]),
+                                media_key_id: KeyId::from_bytes([0; 32]),
+                                account: AccountId::from_bytes([0; 16]),
+                                received_at: ws_protocol::UnixTime::from_secs(0),
                             })
                             .collect(),
                     },
                     following,
+                    following_post: None,
                 };
                 if let Some(next) = page.next() {
                     for kind in [Kind::Account, Kind::Feed] {

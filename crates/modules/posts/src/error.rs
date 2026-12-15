@@ -3,7 +3,7 @@
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use tracing::error;
-use ws_core::{LookupError, Problem};
+use ws_core::{HUB_KEY_UNUSABLE, LookupError, Problem};
 use ws_protocol::post::{PostError, PublishCode, PublishError};
 
 /// A machine-readable error code, the `code` member of a problem.
@@ -208,6 +208,16 @@ pub(crate) enum Failure {
     },
     /// The database failed.
     Database(sqlx::Error),
+    /// A hub key cannot sign or be supplied for verification, or this
+    /// process's hub key configuration is not the active one. The text
+    /// names the reason, for the log. The client gets 503 with the code
+    /// [`HUB_KEY_UNUSABLE`], which is not a [`Code`]: those are refusals of
+    /// the request, and this is the hub's own fault.
+    HubKeyUnusable(String),
+    /// The directory reached its work limit, or post eligibility changed
+    /// during all three read attempts. The client gets 503 with
+    /// `Retry-After: 1`.
+    Busy,
     /// The module's own records, or another module's, are inconsistent, or
     /// the app is wired wrong.
     Internal(&'static str),
@@ -269,6 +279,8 @@ impl From<LookupError> for Failure {
     fn from(error: LookupError) -> Self {
         match error {
             LookupError::Database(err) => Self::Database(err),
+            LookupError::HubKeyUnusable(why) => Self::HubKeyUnusable(why),
+            LookupError::Busy => Self::Busy,
             LookupError::Internal(what) => Self::Internal(what),
         }
     }
@@ -295,6 +307,26 @@ impl IntoResponse for Failure {
                 Problem::new(StatusCode::SERVICE_UNAVAILABLE)
                     .with_detail("The database did not answer.")
                     .into_response()
+            }
+            Self::HubKeyUnusable(why) => {
+                error!(why, "posts: a hub key is unusable");
+                Problem::new(StatusCode::SERVICE_UNAVAILABLE)
+                    .with_code(HUB_KEY_UNUSABLE)
+                    .with_detail("The hub cannot use a hub key this answer needs with its current configuration.")
+                    .into_response()
+            }
+            Self::Busy => {
+                let mut response = Problem::new(StatusCode::SERVICE_UNAVAILABLE)
+                    .with_code(ws_core::BUSY)
+                    .with_detail(
+                        "The hub could not finish this answer within its work limit. Ask again.",
+                    )
+                    .into_response();
+                response.headers_mut().insert(
+                    axum::http::header::RETRY_AFTER,
+                    axum::http::HeaderValue::from_static("1"),
+                );
+                response
             }
             Self::Internal(what) => {
                 error!(what, "posts: internal error");

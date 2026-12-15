@@ -1,0 +1,409 @@
+//! A device signed in to one account on one hub.
+
+use core::fmt;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+use ws_crypto::SigningKey;
+use ws_protocol::identity::{
+    Audience, DEVICE_KEY_ALGORITHM, HttpRequest, RequestSignature, SignOut, SignedDeviceCertificate,
+};
+use ws_protocol::post::{Block, LanguageTag, Post, TextBlock};
+use ws_protocol::{AccountId, ContentId, KeyId, UnixTime};
+
+use crate::encoding::{self, base64url, hex};
+use crate::error::{ErrorCode, Result};
+use crate::stored::{self, Kind};
+use crate::{SignedPost, SignedStatement};
+
+/// A device key and the one account and hub it acts for.
+///
+/// Identity section 6 asks for a separate device key per account, and
+/// section 10.2 for the hub's audience in every signed request. A session
+/// fixes both when it is made, so a request or post cannot be signed for
+/// another account or hub than the one the key belongs to. The device key
+/// exists only inside a session: [`generate`](Self::generate) makes it
+/// together with the session, after the account id is known.
+///
+/// The session signs requests, posts and its own sign-out. It cannot sign
+/// a certificate or a revocation: that needs the [`RootKey`](crate::RootKey).
+///
+/// The secret stays inside the handle. Only
+/// [`export_for_device_storage`](Self::export_for_device_storage) gives it
+/// out, in the stored form of this crate. A successful
+/// [`sign_out`](Self::sign_out) drops this handle's device key. Later calls
+/// cannot sign with that handle. Delete any stored session copy.
+pub struct Session {
+    account: AccountId,
+    audience: Audience,
+    key_id: KeyId,
+    verifying_key: Vec<u8>,
+    // A lock, not `&mut self`: binding generators hand out shared handles.
+    key: Mutex<Option<SigningKey>>,
+}
+
+impl Session {
+    /// Generates a new device key from the platform's secure random source
+    /// for `account` on the hub whose root key is `hub_root_key`.
+    ///
+    /// `hub_root_key` is the encoded ML-DSA-87 hub root key that ships with
+    /// the app. Its key id is the audience of every request the session
+    /// signs.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidInput`](ErrorCode::InvalidInput) for an account that is not
+    /// 16 bytes or a hub root key that does not decode,
+    /// [`UnsupportedAlgorithm`](ErrorCode::UnsupportedAlgorithm) for a hub
+    /// root key that is not ML-DSA-87, and
+    /// [`Randomness`](ErrorCode::Randomness).
+    pub fn generate(account: &[u8], hub_root_key: &[u8]) -> Result<Self> {
+        let account = encoding::account(account)?;
+        let audience = encoding::hub_audience(hub_root_key)?;
+        Ok(Self::new(
+            account,
+            audience,
+            SigningKey::generate(DEVICE_KEY_ALGORITHM)?,
+        ))
+    }
+
+    /// Loads a session from the bytes that
+    /// [`export_for_device_storage`](Self::export_for_device_storage)
+    /// returned, for the hub whose root key is `hub_root_key`.
+    ///
+    /// # Errors
+    ///
+    /// [`WrongKeyKind`](ErrorCode::WrongKeyKind) for the stored form of a
+    /// root key, [`StateCorrupt`](ErrorCode::StateCorrupt) for anything else
+    /// that is not the stored form of a session,
+    /// [`WrongHub`](ErrorCode::WrongHub) if the session belongs to another
+    /// hub, and the errors of the hub root key as for
+    /// [`generate`](Self::generate).
+    pub fn restore(stored: &[u8], hub_root_key: &[u8]) -> Result<Self> {
+        let audience = encoding::hub_audience(hub_root_key)?;
+        let (prefix, seed) = stored::read(Kind::Session, stored)?;
+        let (account, stored_audience) = prefix.split_at(16);
+        if stored_audience != audience.as_bytes() {
+            return Err(ErrorCode::WrongHub.into());
+        }
+        Ok(Self::new(
+            encoding::account(account)?,
+            audience,
+            SigningKey::from_random_seed(DEVICE_KEY_ALGORITHM, &seed),
+        ))
+    }
+
+    fn new(account: AccountId, audience: Audience, key: SigningKey) -> Self {
+        Self {
+            account,
+            audience,
+            key_id: KeyId::of(key.verifying_key()),
+            verifying_key: key.verifying_key().as_bytes().to_vec(),
+            key: Mutex::new(Some(key)),
+        }
+    }
+
+    fn key(&self) -> Result<MutexGuard<'_, Option<SigningKey>>> {
+        // Nothing panics while holding the lock, so a poisoned lock still
+        // holds a consistent value.
+        let guard = self.key.lock().unwrap_or_else(PoisonError::into_inner);
+        if guard.is_none() {
+            return Err(ErrorCode::SignedOut.into());
+        }
+        Ok(guard)
+    }
+
+    fn with_key<T>(&self, f: impl FnOnce(&SigningKey) -> Result<T>) -> Result<T> {
+        let guard = self.key()?;
+        match guard.as_ref() {
+            Some(key) => f(key),
+            None => Err(ErrorCode::SignedOut.into()),
+        }
+    }
+
+    /// The session in the stored form of this crate: the device key with
+    /// its account and hub, for the device's protected storage and nowhere
+    /// else. A device key must not leave its device (identity section 6).
+    ///
+    /// The returned buffer is the caller's to wipe.
+    ///
+    /// # Errors
+    ///
+    /// [`SignedOut`](ErrorCode::SignedOut) after [`sign_out`](Self::sign_out).
+    pub fn export_for_device_storage(&self) -> Result<Vec<u8>> {
+        self.with_key(|key| {
+            let mut prefix = [0u8; 48];
+            prefix[..16].copy_from_slice(self.account.as_bytes());
+            prefix[16..].copy_from_slice(self.audience.as_bytes());
+            Ok(stored::write(Kind::Session, &prefix, key.export_seed()).to_vec())
+        })
+    }
+
+    /// The account id, 16 bytes.
+    pub fn account(&self) -> Vec<u8> {
+        self.account.as_bytes().to_vec()
+    }
+
+    /// The account id as the hub writes it: 32 lowercase hex digits.
+    pub fn account_text(&self) -> String {
+        hex(self.account.as_bytes())
+    }
+
+    /// The audience: the key id of the hub root key, 32 bytes.
+    pub fn audience(&self) -> Vec<u8> {
+        self.audience.as_bytes().to_vec()
+    }
+
+    /// The encoded ML-DSA-65 device verifying key, tag byte `0x31`
+    /// included. The root key certifies it.
+    pub fn device_key(&self) -> Vec<u8> {
+        self.verifying_key.clone()
+    }
+
+    /// The key id of the device key, 32 bytes.
+    pub fn device_key_id(&self) -> Vec<u8> {
+        self.key_id.as_bytes().to_vec()
+    }
+
+    /// Whether the session signed out.
+    pub fn is_signed_out(&self) -> bool {
+        self.key
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_none()
+    }
+
+    /// Signs one API request (identity section 10) and returns the value of
+    /// the `Whitespace-Signature` header.
+    ///
+    /// `path` and `query` are the request target as it is sent: the path
+    /// up to the first `?`, not decoded, and the raw query after it without
+    /// the `?`, empty if there is none. `body` is the body bytes as sent,
+    /// empty if there is none. `device_time` is the device's clock in
+    /// seconds since the Unix epoch, possibly corrected by the offset to
+    /// the hub's `Date` header (identity section 13). Request acceptance
+    /// includes the system-time window and the applicable replay,
+    /// key-standing and signature checks.
+    ///
+    /// Each call draws a new nonce from the platform's secure random
+    /// source, so a retry must call this again.
+    ///
+    /// # Errors
+    ///
+    /// [`SignedOut`](ErrorCode::SignedOut), the method, path and query
+    /// errors of identity sections 10.3 and 10.4
+    /// ([`Malformed`](ErrorCode::Malformed),
+    /// [`OverLimit`](ErrorCode::OverLimit)), and
+    /// [`SigningFailed`](ErrorCode::SigningFailed).
+    pub fn sign_request(
+        &self,
+        method: &str,
+        path: &str,
+        query: &str,
+        body: &[u8],
+        device_time: u64,
+    ) -> Result<String> {
+        let request = HttpRequest::new(method, path, query, body);
+        self.with_key(|key| {
+            Ok(RequestSignature::sign(
+                key,
+                self.account,
+                &self.audience,
+                &request,
+                UnixTime::from_secs(device_time),
+            )?
+            .to_header_value())
+        })
+    }
+
+    /// As [`sign_request`](Self::sign_request), with a nonce the caller
+    /// chose. For the test vectors only.
+    #[cfg(test)]
+    pub(crate) fn sign_request_with_nonce(
+        &self,
+        request: &HttpRequest<'_>,
+        device_time: u64,
+        nonce: [u8; 16],
+    ) -> Result<String> {
+        self.with_key(|key| {
+            Ok(RequestSignature::sign_with_nonce(
+                key,
+                self.account,
+                &self.audience,
+                request,
+                UnixTime::from_secs(device_time),
+                ws_protocol::identity::RequestNonce::from_bytes(nonce),
+            )?
+            .to_header_value())
+        })
+    }
+
+    /// Checks that `certificate` is a device certificate of this session's
+    /// account, signed by the root key `root_key`, that certifies this
+    /// session's device key (identity section 8, steps 1 to 4).
+    fn check_own_certificate(
+        &self,
+        certificate: &[u8],
+        root_key: &[u8],
+        device_time: u64,
+    ) -> Result<()> {
+        let root_key =
+            encoding::verifying_key(root_key, ws_protocol::identity::ROOT_KEY_ALGORITHM)?;
+        let verified = SignedDeviceCertificate::from_bytes(certificate)?.verify(
+            &root_key,
+            &self.account,
+            UnixTime::from_secs(device_time),
+        )?;
+        if verified.contents().device_key_id() != self.key_id {
+            return Err(ErrorCode::WrongSigner.into());
+        }
+        Ok(())
+    }
+
+    /// The JSON body of `POST /identity/accounts`, which creates the
+    /// account this session was generated for:
+    /// `{"account":"<hex>","certificate":"<base64url>"}`.
+    ///
+    /// Sign the request with [`sign_request`](Self::sign_request) of this
+    /// session: the hub records the certificate only from a request the
+    /// certified key signed (identity section 10.8).
+    ///
+    /// The certificate is checked first against `root_key`, the encoded
+    /// root verifying key the account was reserved with, and against this
+    /// session's account and device key, at `device_time`. So a
+    /// certificate for another key or account fails here and not at the
+    /// hub.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidInput`](ErrorCode::InvalidInput) or
+    /// [`UnsupportedAlgorithm`](ErrorCode::UnsupportedAlgorithm) for a root
+    /// key that is not an ML-DSA-87 verifying key, the verification errors
+    /// of identity section 8, and [`WrongSigner`](ErrorCode::WrongSigner)
+    /// for a certificate of another device key.
+    pub fn create_account_body(
+        &self,
+        certificate: &[u8],
+        root_key: &[u8],
+        device_time: u64,
+    ) -> Result<String> {
+        self.check_own_certificate(certificate, root_key, device_time)?;
+        Ok(format!(
+            "{{\"account\":\"{}\",\"certificate\":\"{}\"}}",
+            self.account_text(),
+            base64url(certificate)
+        ))
+    }
+
+    /// The JSON body of `POST /identity/accounts/{account}/certificates`,
+    /// which enrols this session's device key in an existing account:
+    /// `{"certificate":"<base64url>"}`. The method verifies the certificate
+    /// before returning the body, and the caller signs the request
+    /// separately with this session.
+    ///
+    /// # Errors
+    ///
+    /// As for [`create_account_body`](Self::create_account_body).
+    pub fn add_device_body(
+        &self,
+        certificate: &[u8],
+        root_key: &[u8],
+        device_time: u64,
+    ) -> Result<String> {
+        self.check_own_certificate(certificate, root_key, device_time)?;
+        Ok(format!(
+            "{{\"certificate\":\"{}\"}}",
+            base64url(certificate)
+        ))
+    }
+
+    /// Builds and signs a post of one text block (posts protocol, section
+    /// 6) and returns the envelope, the post id and the JSON body of
+    /// `PUT /posts/{post_id}`.
+    ///
+    /// The text must already be what the user means to publish, in NFC and
+    /// trimmed. The helper applies the text construction and publish rules
+    /// before signing and returns the applicable validation error.
+    /// `language` is a BCP 47 tag in lowercase, or `None`. `created_at` is
+    /// the device's clock.
+    ///
+    /// # Errors
+    ///
+    /// [`SignedOut`](ErrorCode::SignedOut), the text errors
+    /// ([`Malformed`](ErrorCode::Malformed) for an empty text or a refused
+    /// code point, [`OverLimit`](ErrorCode::OverLimit)), the language
+    /// errors, the publish codes of posts section 18, and the signing
+    /// errors.
+    pub fn sign_text_post(
+        &self,
+        text: &str,
+        language: Option<String>,
+        created_at: u64,
+    ) -> Result<SignedPost> {
+        let language = language.as_deref().map(LanguageTag::parse).transpose()?;
+        let block = TextBlock::new(text)?;
+        let post = Post::new(
+            self.account,
+            UnixTime::from_secs(created_at),
+            None,
+            vec![Block::Text(block)],
+        )?
+        .with_language(language);
+        post.check_publishable(None)?;
+        let signed = self.with_key(|key| Ok(post.sign(key)?))?;
+        let envelope = signed.as_bytes().to_vec();
+        let id = signed.content_id();
+        Ok(SignedPost {
+            post_id: id.to_bytes().to_vec(),
+            post_id_text: id.to_text(),
+            body: format!("{{\"post\":\"{}\"}}", base64url(&envelope)),
+            envelope,
+        })
+    }
+
+    /// Signs out (identity section 9.2): signs a sign-out with the device
+    /// key, then drops the key. It returns the signed envelope and the JSON
+    /// body for `POST /identity/accounts/{account}/sign-outs`, whose HTTP
+    /// request requires no `Whitespace-Signature` header.
+    ///
+    /// A successful sign-out drops this handle's device key. Later calls
+    /// cannot sign with that handle. Delete any stored session copy. Send
+    /// the body to the hub, and resend the same body if the answer is lost.
+    /// The sign-out takes effect when the hub records it.
+    ///
+    /// # Errors
+    ///
+    /// [`SignedOut`](ErrorCode::SignedOut) if the session signed out
+    /// before, and the signing errors. On a signing error the key stays.
+    pub fn sign_out(&self, device_time: u64) -> Result<SignedStatement> {
+        let mut guard = self.key()?;
+        let Some(key) = guard.as_ref() else {
+            return Err(ErrorCode::SignedOut.into());
+        };
+        let signed = SignOut::new(self.account, UnixTime::from_secs(device_time)).sign(key)?;
+        // Dropping the key wipes its seed and its expanded form.
+        *guard = None;
+        let envelope = signed.as_bytes().to_vec();
+        let body = format!("{{\"sign_out\":\"{}\"}}", base64url(&envelope));
+        Ok(SignedStatement { envelope, body })
+    }
+}
+
+impl fmt::Debug for Session {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Session")
+            .field("account", &self.account_text())
+            .field("device_key_id", &hex(self.key_id.as_bytes()))
+            .field("signed_out", &self.is_signed_out())
+            .finish_non_exhaustive()
+    }
+}
+
+/// The content id of `envelope` as a post id, after checking that it is a
+/// post envelope: 66 lowercase hex digits.
+pub(crate) fn post_id_of(envelope: &[u8]) -> Result<ContentId> {
+    let signed = ws_protocol::post::SignedPost::from_bytes(envelope)?;
+    if signed.structure_type_code() != ws_protocol::StructureType::Post.code() {
+        return Err(ErrorCode::WrongStructureType.into());
+    }
+    Ok(signed.content_id())
+}

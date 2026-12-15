@@ -262,6 +262,11 @@ impl From<LookupError> for Failure {
         match error {
             LookupError::Database(err) => Self::Database(err),
             LookupError::Internal(what) => Self::Internal(what),
+            // Only the key directory's signed answers give these, and the
+            // media module asks for none.
+            LookupError::HubKeyUnusable(_) | LookupError::Busy => {
+                Self::Internal("a key directory answer the media module does not ask for")
+            }
         }
     }
 }

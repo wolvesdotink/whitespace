@@ -1,0 +1,1110 @@
+// Account creation from start to end: the flow of identity protocol
+// sections 5 and 6 over the typed client, with one account record that
+// keeps the keys from before the creation request is sent.
+
+import {
+  type ApiClient,
+  type ApiError,
+  createApiClient,
+  type FetchFunction,
+} from "@whitespace/api-client";
+import { fromBase64, fromHex, toHex } from "./bytes.ts";
+import {
+  type Clock,
+  maxUnixSeconds,
+  type NewAccountBody,
+  type RootKey,
+  type Session,
+  systemClock,
+  unixSeconds,
+  type WhitespaceCrypto,
+} from "./core.ts";
+import { CryptoError, type ErrorCode } from "./errors.ts";
+import type { SecretStore } from "./store.ts";
+
+export interface CreateAccountOptions {
+  /** The hub's base URL, as `createApiClient` takes it. */
+  readonly baseUrl: string;
+  /** The hub's encoded ML-DSA-87 root key, from a source the app trusts. */
+  readonly hubRootKey: Uint8Array;
+  /**
+   * Where the account record goes, under the name `account`. It is stored
+   * before the creation request is sent.
+   */
+  readonly store: SecretStore;
+  /** The device clock. Defaults to `systemClock`. */
+  readonly clock?: Clock;
+  readonly fetch?: FetchFunction;
+  /** Passed to `createApiClient`. Only for a hub on the same machine. */
+  readonly allowCleartextSigning?: boolean;
+}
+
+/**
+ * Where the account record stands:
+ *
+ * - `pending`: no matching acknowledgement has come back. `attempts` says
+ *   whether a creation request may have been sent.
+ * - `acknowledged`: the hub answered with an acknowledgement that names
+ *   this account and both of its keys. The answer is unsigned (identity
+ *   protocol section 18), so the record keeps the enrolment body and
+ *   `resumeAccount` can still send it.
+ * - `finalized`: the app called `finalizeAccount`. The enrolment body is
+ *   gone, and `loadRootKey` and `loadSession` return the keys.
+ * - `signed_out`: the app called `markSignedOut`. The device key is gone,
+ *   and `loadRootKey` still returns the root key.
+ */
+export type AccountState = "pending" | "acknowledged" | "finalized" | "signed_out";
+
+/**
+ * One version of the account record, without its keys. The explicit
+ * finalize and discard helpers use the ID and revision to guard writes.
+ */
+export interface AccountRecord {
+  /** Random, fixed when the record is made. 32 lowercase hex digits. */
+  readonly id: string;
+  /**
+   * The initial write sets it to zero, and each replacement that updates the
+   * record increments it. A write must leave enough revision increments
+   * through `2^32 - 1` for the remaining transitions. Those are
+   * acknowledge, finalize and sign out, and a write that would not leave
+   * them throws a `RangeError`.
+   */
+  readonly revision: number;
+  /**
+   * How many times a helper has been permitted to send the creation
+   * request. Each helper records its attempt in the record before it
+   * sends, so while this is 0 no helper has sent the request. A request
+   * may have reached the hub for each attempt, also when the helper then
+   * failed.
+   */
+  readonly attempts: number;
+  readonly state: AccountState;
+  /** The account id, 32 lowercase hex digits. */
+  readonly account: string;
+}
+
+/** Why an answer to the creation request was not taken as an acknowledgement. */
+export type AcknowledgementReason =
+  /** The body is not an `AccountCreated` object. */
+  | "invalid_shape"
+  /** It names another account. */
+  | "wrong_account"
+  /** It names another root key. */
+  | "wrong_root_key"
+  /** It names another device key. */
+  | "wrong_device_key";
+
+/**
+ * The hub answered the creation request with a success status, but the body
+ * is not an acknowledgement of this account and these keys. An invalid
+ * acknowledgement leaves the record's state unchanged by this call, and the
+ * attempt remains recorded.
+ */
+export class AcknowledgementError extends Error {
+  readonly kind = "acknowledgement";
+  readonly status: number;
+  readonly reason: AcknowledgementReason;
+
+  constructor(status: number, reason: AcknowledgementReason) {
+    super(`The hub's answer does not acknowledge this account: ${reason}.`);
+    this.status = status;
+    this.reason = reason;
+  }
+
+  override get name(): string {
+    return "AcknowledgementError";
+  }
+}
+
+export type CreateAccountResult =
+  | {
+      readonly ok: true;
+      /** The record, now `acknowledged` or already `finalized`. */
+      readonly record: AccountRecord;
+      /** The root key. The record holds it. */
+      readonly rootKey: RootKey;
+      /** The first device's session. The record holds it. */
+      readonly session: Session;
+      /** A client that signs with `session`. */
+      readonly client: ApiClient;
+    }
+  | {
+      readonly ok: false;
+      /**
+       * The reservation failed before this call wrote an account record or
+       * sent an enrolment request.
+       */
+      readonly step: "reservation";
+      readonly error: ApiError;
+    }
+  | {
+      readonly ok: false;
+      readonly step: "account";
+      /**
+       * `createAccount` could not build or sign the creation request, so
+       * this call sent none and recorded no attempt. The record stays with
+       * the keys. A `resumeAccount` running at the same time may have sent
+       * its own copy, which `record.attempts` then counts. Read the current
+       * record before asking the app to finalize or discard it.
+       */
+      readonly outcome: "not_sent";
+      /** The record as this call last read it. */
+      readonly record: AccountRecord;
+      readonly error: ApiError;
+    }
+  | {
+      readonly ok: false;
+      readonly step: "account";
+      /**
+       * The hub may have created the account. The record stays with the
+       * keys. `error` says what the hub answered, if it answered: the app
+       * can call `resumeAccount` to send the enrolment again, or ask the
+       * person and call `discardPendingAccount`. Read the current record
+       * before asking the app to finalize or discard it.
+       */
+      readonly outcome: "unknown";
+      /** The record as this call last read it. */
+      readonly record: AccountRecord;
+      readonly error: ApiError | AcknowledgementError;
+    };
+
+/** `createAccount` found an account record in the store, or lost the claim to another call. */
+export class StoreOccupiedError extends Error {
+  constructor() {
+    super("the store already holds an account record");
+  }
+
+  override get name(): string {
+    return "StoreOccupiedError";
+  }
+}
+
+/**
+ * `AccountRecordChangedError` means the call could not obtain send
+ * permission or record the acknowledgement because the record was absent,
+ * replaced, in an incompatible state, or changed too often to complete the
+ * write.
+ */
+export class AccountRecordChangedError extends Error {
+  constructor() {
+    super("the account record changed during the call");
+  }
+
+  override get name(): string {
+    return "AccountRecordChangedError";
+  }
+}
+
+/**
+ * The bytes under `account` are not an intact account record: the structure
+ * is malformed or the checksum fails, or a stored key fails a
+ * deterministic check because it does not load or does not match the
+ * record.
+ */
+export class AccountRecordDamagedError extends Error {
+  constructor() {
+    super("the account record is damaged");
+  }
+
+  override get name(): string {
+    return "AccountRecordDamagedError";
+  }
+}
+
+// Store errors and clock exceptions during local certificate or body
+// construction propagate. A clock exception when the API client invokes the
+// signer becomes a `signer_failed` result. An invalid hub key fails with its
+// own `CryptoError`. A malformed record structure or a failed checksum
+// throws `AccountRecordDamagedError`, and a helper that restores a key also
+// throws it if a deterministic check of a stored key fails.
+
+/**
+ * Generates a root key, reserves an account for it, generates the first
+ * device key, certifies it and creates the account.
+ *
+ * Before the creation request is sent, the account helpers store both keys
+ * together under `account`: this call creates the record in the `pending`
+ * state with no attempts, using `replace` so that it never overwrites
+ * another record. After the client has built and signed the request, and
+ * before it sends it, this call records its attempt in the record with a
+ * compare-and-write on the version it holds. If the comparison loses to a
+ * write on the same sendable record with the same keys and enrolment body,
+ * the call retries on the newer bytes, up to 32 writes total. If the record
+ * disappears, is replaced, becomes unsendable, or the call exhausts those
+ * writes, it throws `AccountRecordChangedError` before invoking the
+ * transport. If the store rejects that write, the store's error comes back
+ * and nothing was sent.
+ *
+ * - A matching acknowledgement moves a pending record to `acknowledged`,
+ *   or returns the same record if another call already acknowledged or
+ *   finalized it.
+ * - If the client could not build or sign the request, this call sent
+ *   none: the outcome is `not_sent`.
+ * - If the transport or response cannot confirm creation, the outcome is
+ *   `unknown` and this call makes no acknowledgement write. A refusal is
+ *   `unknown` too: it describes only the copy of the request that received
+ *   it, and the answer is unsigned.
+ *
+ * If another call claims the slot first, `createAccount` throws
+ * `StoreOccupiedError` before sending an enrolment request. If the store
+ * rejects an acknowledgement write, read the current record before
+ * retrying.
+ *
+ * The device signs the creation request for the audience derived from
+ * `hubRootKey`. A conforming hub with a different configured audience
+ * rejects it.
+ */
+export async function createAccount(
+  crypto: WhitespaceCrypto,
+  options: CreateAccountOptions,
+): Promise<CreateAccountResult> {
+  checkHubKey(crypto, options.hubRootKey);
+  const existing = await options.store.get("account");
+  if (existing !== null) {
+    existing.fill(0);
+    throw new StoreOccupiedError();
+  }
+  const clock = options.clock ?? systemClock;
+  const unsigned = createApiClient({ baseUrl: options.baseUrl, ...transportOf(options) });
+
+  const rootKey = crypto.generateRootKey();
+  let session: Session | undefined;
+  let record: Uint8Array | undefined;
+  let handedOut = false;
+  try {
+    const reserved = await unsigned.post("/identity/reservations", {
+      body: rootKey.reservationBody(),
+    });
+    if (!reserved.ok) return { ok: false, step: "reservation", error: reserved.error };
+
+    const account = fromHex(reserved.data.account);
+    session = crypto.generateSession(account, options.hubRootKey);
+    const certificate = rootKey.certifyDevice(account, session.deviceKey, clock());
+    const body = session.createAccountBody(certificate, rootKey.verifyingKey, clock());
+
+    // Nothing irreversible has happened yet. From the next step on the hub
+    // can create the account, so the record is created first, and only if
+    // no record exists.
+    const id = globalThis.crypto.getRandomValues(new Uint8Array(16));
+    const header = { id, revision: 0, attempts: 0, state: "pending", account } as const;
+    record = encodeRecord(header, rootKey, session, body);
+    if (!(await options.store.replace("account", null, record))) throw new StoreOccupiedError();
+
+    const held: Held = { rootKey, session, body, parsed: parseRecord(record) };
+    const result = await submit(options, held, true);
+    handedOut = result.ok;
+    return result;
+  } finally {
+    record?.fill(0);
+    if (!handedOut) {
+      rootKey.dispose();
+      session?.dispose();
+    }
+  }
+}
+
+/**
+ * Sends the enrolment of a `pending` or `acknowledged` account record
+ * again, signed anew, and finishes as `createAccount` does. Before it
+ * sends, it records its attempt with a compare-and-write, so a record that
+ * was discarded in the meantime is not sent.
+ *
+ * Discarding a version with zero attempts prevents any helper from sending
+ * its enrolment. With a recorded attempt, a sender may still invoke the
+ * transport after discard, or its request may already have reached the
+ * hub. A call whose result processing observes the missing or replaced
+ * record throws `AccountRecordChangedError` without writing an
+ * acknowledgement. Concurrent resumes can both succeed if they obtain send
+ * permission and observe a compatible record while processing their
+ * responses.
+ *
+ * A fresh retry of the same certificate can return 200 if it passes the
+ * enrolment checks and the device key has no recorded revocation (identity
+ * protocol section 10.8), so this recovers an account whose creation answer
+ * was lost. Nothing deletes the record here either. A resume that cannot build or
+ * sign its request returns `unknown` because an earlier copy may have
+ * reached the hub.
+ *
+ * Returns `null` if the store holds no account record, or one that is
+ * `finalized` or `signed_out`. Fails with `wrong_hub` if the record was made
+ * for another hub, and with an `AccountRecordDamagedError` if the record is
+ * damaged. The record then stays.
+ */
+export async function resumeAccount(
+  crypto: WhitespaceCrypto,
+  options: CreateAccountOptions,
+): Promise<CreateAccountResult | null> {
+  checkHubKey(crypto, options.hubRootKey);
+  const bytes = await options.store.get("account");
+  if (bytes === null) return null;
+  let keys: Keys | undefined;
+  let handedOut = false;
+  try {
+    const parsed = parseRecord(bytes);
+    if (parsed.body === null) return null;
+    keys = openKeys(crypto, options.hubRootKey, parsed);
+    if (keys.session === null) throw new AccountRecordDamagedError();
+    const held: Held = { rootKey: keys.rootKey, session: keys.session, body: parsed.body, parsed };
+    const result = await submit(options, held, false);
+    handedOut = result.ok;
+    return result;
+  } finally {
+    bytes.fill(0);
+    if (!handedOut) {
+      keys?.rootKey.dispose();
+      keys?.session?.dispose();
+    }
+  }
+}
+
+/**
+ * Returns the record's ID, revision, attempts, state and account, or
+ * `null` if the slot is empty. It checks the record's structure and checksum. It loads no
+ * key, so a record whose keys do not load still reads here.
+ */
+export async function readAccountRecord(store: SecretStore): Promise<AccountRecord | null> {
+  const bytes = await store.get("account");
+  if (bytes === null) return null;
+  try {
+    return parseRecord(bytes).info;
+  } finally {
+    bytes.fill(0);
+  }
+}
+
+/**
+ * Marks the account record that `record` names as `finalized` and drops its
+ * enrolment body, once the app decides the account is established. The
+ * hub's acknowledgement is unsigned, so it proves nothing by itself. A later
+ * branch can make this decision from a hub-signed directory answer that
+ * lists the account's root key and device key.
+ *
+ * It takes a `pending` or `acknowledged` record and first checks that its
+ * keys load for `hubRootKey`, belong to the record's account and match the
+ * enrolment body. Returns the finalized record, or `null` if the requested
+ * version is unavailable. It also returns an already finalized record with
+ * the same ID, after checking that its keys load for `hubRootKey` and
+ * belong to the record's account. A version read earlier can lose a race with a later write,
+ * such as a resume that records its attempt, and `null` then asks the app
+ * to read the record again.
+ */
+export async function finalizeAccount(
+  crypto: WhitespaceCrypto,
+  store: SecretStore,
+  hubRootKey: Uint8Array,
+  record: AccountRecord,
+): Promise<AccountRecord | null> {
+  checkHubKey(crypto, hubRootKey);
+  const bytes = await store.get("account");
+  if (bytes === null) return null;
+  let next: Uint8Array | undefined;
+  try {
+    const parsed = parseRecord(bytes);
+    if (parsed.info.id !== record.id) return null;
+    if (parsed.info.state === "finalized") {
+      checkKeys(crypto, hubRootKey, parsed);
+      return parsed.info;
+    }
+    if (parsed.body === null || parsed.info.revision !== record.revision) return null;
+    checkKeys(crypto, hubRootKey, parsed);
+    next = reencode(parsed, { state: "finalized", json: new Uint8Array() });
+    if (await store.replace("account", bytes, next)) return infoOf(next);
+  } finally {
+    bytes.fill(0);
+    next?.fill(0);
+  }
+  // Another write came first. A same-ID finalized record is the result, once
+  // its keys pass the same checks.
+  const current = await store.get("account");
+  if (current === null) return null;
+  try {
+    const parsed = parseRecord(current);
+    if (parsed.info.id !== record.id || parsed.info.state !== "finalized") return null;
+    checkKeys(crypto, hubRootKey, parsed);
+    return parsed.info;
+  } finally {
+    current.fill(0);
+  }
+}
+
+/**
+ * Deletes the account record that `record` names, if it has not been
+ * finalized. Returns `true` if the supplied unfinalized version was deleted
+ * and `false` otherwise.
+ *
+ * If `record.attempts` is 0, no helper has sent this record's creation
+ * request, and none can send it afterwards: each send first writes a newer
+ * version. If it is above 0, a request may already have reached the hub.
+ * Discard cannot retract an enrolment that reaches the hub. If the hub
+ * created the account and the record holds the only copies of its keys,
+ * access to that account is lost.
+ */
+export async function discardPendingAccount(
+  store: SecretStore,
+  record: AccountRecord,
+): Promise<boolean> {
+  const bytes = await store.get("account");
+  if (bytes === null) return false;
+  try {
+    const { info } = parseRecord(bytes);
+    if (info.id !== record.id || info.revision !== record.revision) return false;
+    if (info.state !== "pending" && info.state !== "acknowledged") return false;
+    return await store.replace("account", bytes, null);
+  } finally {
+    bytes.fill(0);
+  }
+}
+
+/**
+ * Removes the device key from the `finalized` record that `record` names
+ * and keeps the root key, after the hub accepted this device's sign-out.
+ * `loadSession` then returns `null`, and `loadRootKey` still returns the
+ * root key. Returns the `signed_out` record, including an already signed
+ * out record with the same ID, or `null` if the requested version is
+ * unavailable.
+ */
+export async function markSignedOut(
+  store: SecretStore,
+  record: AccountRecord,
+): Promise<AccountRecord | null> {
+  const bytes = await store.get("account");
+  if (bytes === null) return null;
+  let next: Uint8Array | undefined;
+  try {
+    const parsed = parseRecord(bytes);
+    if (parsed.info.id !== record.id) return null;
+    if (parsed.info.state === "signed_out") return parsed.info;
+    if (parsed.info.state !== "finalized" || parsed.info.revision !== record.revision) return null;
+    next = reencode(parsed, { state: "signed_out", device: new Uint8Array() });
+    if (await store.replace("account", bytes, next)) return infoOf(next);
+  } finally {
+    bytes.fill(0);
+    next?.fill(0);
+  }
+  const current = await readAccountRecord(store);
+  return current?.id === record.id && current.state === "signed_out" ? current : null;
+}
+
+/**
+ * Deletes a damaged account record, in any state, once the app chooses to.
+ * `snapshot` is the value the app read with `store.get("account")`.
+ *
+ * The helper checks the snapshot's structure and checksum and restores the
+ * keys present in that state, including checking the session's account and
+ * any enrolment body. It deletes only the bytes it validated, and only after
+ * a deterministic damage check fails.
+ *
+ * It returns whether it deleted: `false` for an intact record or if the
+ * store no longer holds exactly these bytes. A record made for another hub
+ * fails with `wrong_hub`, and a failure of the module that is not a damage
+ * check, such as `unexpected`, passes through. `snapshot` is not changed.
+ *
+ * A damaged record can still hold a key the app can recover by other
+ * means, so the app keeps the bytes it needs before it calls this.
+ */
+export async function discardDamagedAccountRecord(
+  crypto: WhitespaceCrypto,
+  store: SecretStore,
+  hubRootKey: Uint8Array,
+  snapshot: Uint8Array,
+): Promise<boolean> {
+  checkHubKey(crypto, hubRootKey);
+  if (!(snapshot instanceof Uint8Array)) throw new CryptoError("invalid_input");
+  // The store compares against this private copy, so a change to
+  // `snapshot` after the check cannot change what is deleted.
+  const copy = new Uint8Array(snapshot);
+  try {
+    try {
+      checkKeys(crypto, hubRootKey, parseRecord(copy));
+      return false;
+    } catch (error: unknown) {
+      if (!(error instanceof AccountRecordDamagedError)) throw error;
+    }
+    return await store.replace("account", copy, null);
+  } finally {
+    copy.fill(0);
+  }
+}
+
+/**
+ * The root key of a `finalized` or `signed_out` account record, or `null`
+ * if the store holds no record or one in another state.
+ */
+export async function loadRootKey(
+  crypto: WhitespaceCrypto,
+  store: SecretStore,
+): Promise<RootKey | null> {
+  const bytes = await store.get("account");
+  if (bytes === null) return null;
+  try {
+    const parsed = parseRecord(bytes);
+    if (parsed.info.state !== "finalized" && parsed.info.state !== "signed_out") return null;
+    return fromRecord(() => crypto.restoreRootKey(parsed.root));
+  } finally {
+    bytes.fill(0);
+  }
+}
+
+/**
+ * The session of a `finalized` account record, or `null` if the store holds
+ * no record or one in another state. Fails with `wrong_hub` if it belongs
+ * to another hub.
+ */
+export async function loadSession(
+  crypto: WhitespaceCrypto,
+  store: SecretStore,
+  hubRootKey: Uint8Array,
+): Promise<Session | null> {
+  checkHubKey(crypto, hubRootKey);
+  const bytes = await store.get("account");
+  if (bytes === null) return null;
+  try {
+    const parsed = parseRecord(bytes);
+    if (parsed.info.state !== "finalized") return null;
+    const keys = openKeys(crypto, hubRootKey, parsed);
+    keys.rootKey.dispose();
+    if (keys.session === null) throw new AccountRecordDamagedError();
+    return keys.session;
+  } finally {
+    bytes.fill(0);
+  }
+}
+
+/**
+ * Checks the hub key the caller supplied, outside the record checks, so an
+ * invalid key fails with its own code and is never taken for a damaged
+ * record.
+ */
+function checkHubKey(crypto: WhitespaceCrypto, hubRootKey: Uint8Array): void {
+  if (!(hubRootKey instanceof Uint8Array)) throw new CryptoError("invalid_input");
+  crypto.hubAudience(hubRootKey);
+}
+
+/**
+ * The codes with which the module rejects stored bytes deterministically: a
+ * stored key form that does not load (`state_corrupt`, `wrong_key_kind`),
+ * and a certificate that fails the checks of identity protocol section 8.
+ * `not_yet_valid` counts only for the stored certificate, which is checked
+ * against the latest time, so `openKeys` adds it there.
+ */
+const damageCodes: ReadonlySet<ErrorCode> = new Set<ErrorCode>([
+  "state_corrupt",
+  "wrong_key_kind",
+  "malformed",
+  "over_limit",
+  "unknown_version",
+  "unknown_critical_extension",
+  "unsupported_algorithm",
+  "wrong_structure_type",
+  "wrong_signer",
+  "bad_signature",
+  "wrong_account",
+]);
+
+/**
+ * Restores a key from the record. Only a code of `damageCodes`, or
+ * `alsoDamage`, makes the record damaged. Any other failure, such as
+ * `unexpected` from a trap in the module or `wrong_hub` for a session of
+ * another hub, passes through, so it never authorizes deleting the record.
+ * The hub key was checked before.
+ */
+function fromRecord<T>(restore: () => T, alsoDamage?: ErrorCode): T {
+  try {
+    return restore();
+  } catch (error: unknown) {
+    if (
+      error instanceof CryptoError &&
+      (damageCodes.has(error.code) || error.code === alsoDamage)
+    ) {
+      throw new AccountRecordDamagedError();
+    }
+    throw error;
+  }
+}
+
+interface Keys {
+  readonly rootKey: RootKey;
+  /** `null` for a `signed_out` record. */
+  readonly session: Session | null;
+}
+
+/**
+ * Loads the keys of a parsed record and checks that they belong to it: the
+ * session is for the record's account, and an enrolment body is exactly the
+ * one this session builds from its certificate, so the certificate is
+ * signed by this root key for this account and this device key.
+ */
+function openKeys(crypto: WhitespaceCrypto, hubRootKey: Uint8Array, parsed: Parsed): Keys {
+  const rootKey = fromRecord(() => crypto.restoreRootKey(parsed.root));
+  if (parsed.info.state === "signed_out") return { rootKey, session: null };
+  let session: Session | undefined;
+  try {
+    session = fromRecord(() => crypto.restoreSession(parsed.device, hubRootKey));
+    if (session.accountText !== parsed.info.account) throw new AccountRecordDamagedError();
+    const body = parsed.body;
+    if (body !== null) {
+      // Base64url without padding, as the module writes it, so decoding
+      // cannot fail.
+      if (!/^[A-Za-z0-9_-]*$/.test(body.certificate) || body.certificate.length % 4 === 1) {
+        throw new AccountRecordDamagedError();
+      }
+      const own = session;
+      // The certificate check is only that it is not from the future, so
+      // the latest time leaves the signature, account and key checks. A
+      // certificate from after that time is damaged.
+      const rebuilt = fromRecord(
+        () =>
+          own.createAccountBody(
+            fromBase64(body.certificate),
+            rootKey.verifyingKey,
+            unixSeconds(maxUnixSeconds),
+          ),
+        "not_yet_valid",
+      );
+      if (JSON.stringify(rebuilt) !== JSON.stringify(body)) throw new AccountRecordDamagedError();
+    }
+    return { rootKey, session };
+  } catch (error: unknown) {
+    rootKey.dispose();
+    session?.dispose();
+    throw error;
+  }
+}
+
+/** Checks that the keys of a parsed record load and belong to it, and releases them. */
+function checkKeys(crypto: WhitespaceCrypto, hubRootKey: Uint8Array, parsed: Parsed): void {
+  const keys = openKeys(crypto, hubRootKey, parsed);
+  keys.rootKey.dispose();
+  keys.session?.dispose();
+}
+
+/** The keys, the body and the parsed bytes of the record a call works on. */
+interface Held {
+  readonly rootKey: RootKey;
+  readonly session: Session;
+  readonly body: NewAccountBody;
+  /** The record as the call read or wrote it. Views into bytes the caller wipes. */
+  readonly parsed: Parsed;
+}
+
+function transportOf(options: CreateAccountOptions): { fetch?: FetchFunction } {
+  return options.fetch === undefined ? {} : { fetch: options.fetch };
+}
+
+async function submit(
+  options: CreateAccountOptions,
+  held: Held,
+  firstAttempt: boolean,
+): Promise<CreateAccountResult> {
+  const { store } = options;
+  const send: FetchFunction = options.fetch ?? ((input, init) => fetch(input, init));
+  // The client builds and signs the request before it calls fetch, and
+  // calls it once. So the attempt is recorded only for a request that is
+  // about to leave, and a refusal to record it stops the request.
+  const seen: { reachedFetch: boolean; refusal?: { readonly error: unknown } } = {
+    reachedFetch: false,
+  };
+  const guarded: FetchFunction = async (input, init) => {
+    seen.reachedFetch = true;
+    try {
+      await recordAttempt(store, held);
+    } catch (error: unknown) {
+      seen.refusal = { error };
+      throw error;
+    }
+    return send(input, init);
+  };
+  const signer = held.session.signer(options.clock ?? systemClock);
+  const config = {
+    baseUrl: options.baseUrl,
+    // The signer draws a new nonce and reads the clock for every request.
+    signer,
+    allowCleartextSigning: options.allowCleartextSigning === true,
+  };
+  const creating = createApiClient({ ...config, fetch: guarded });
+  const created = await creating.post("/identity/accounts", { body: held.body });
+  if (seen.refusal !== undefined) throw seen.refusal.error;
+
+  if (!created.ok) {
+    const record = await currentRecord(store, held.parsed.info.id);
+    const outcome = firstAttempt && !seen.reachedFetch ? "not_sent" : "unknown";
+    return { ok: false, step: "account", outcome, record, error: created.error };
+  }
+
+  const mismatch = acknowledgementMismatch(created.data, held);
+  if (mismatch !== null) {
+    const record = await currentRecord(store, held.parsed.info.id);
+    const error = new AcknowledgementError(created.status, mismatch);
+    return { ok: false, step: "account", outcome: "unknown", record, error };
+  }
+
+  const record = await acknowledge(store, held);
+  // The client the app gets records no attempts.
+  const client = createApiClient({ ...config, ...transportOf(options) });
+  return { ok: true, record, rootKey: held.rootKey, session: held.session, client };
+}
+
+/** How many writes a helper makes at most, the first one included. */
+const maxWriteRounds = 32;
+
+/** Reads the record of `id` again, also checking that it holds the held keys. */
+async function reread(
+  store: SecretStore,
+  held: Held,
+): Promise<{ bytes: Uint8Array; parsed: Parsed }> {
+  const bytes = await store.get("account");
+  if (bytes === null) throw new AccountRecordChangedError();
+  try {
+    const parsed = parseRecord(bytes);
+    if (parsed.info.id !== held.parsed.info.id) throw new AccountRecordChangedError();
+    return { bytes, parsed };
+  } catch (error: unknown) {
+    bytes.fill(0);
+    throw error;
+  }
+}
+
+/** Whether `parsed` holds the keys and the enrolment body of `held`. */
+function sameKeys(parsed: Parsed, held: Held): boolean {
+  return (
+    sameBytes(parsed.root, held.parsed.root) &&
+    sameBytes(parsed.device, held.parsed.device) &&
+    sameBytes(parsed.json, held.parsed.json)
+  );
+}
+
+/**
+ * Records one more attempt in the held record, with a compare-and-write on
+ * the version the call holds. A concurrent sender's write makes it try
+ * again on the current version. A record that is gone, replaced, or no
+ * longer sendable throws `AccountRecordChangedError`, and nothing is sent.
+ */
+async function recordAttempt(store: SecretStore, held: Held): Promise<void> {
+  let expected = encode(held.parsed.header, partsOf(held.parsed));
+  try {
+    for (let write = 1; ; write++) {
+      const next = reencode(parseRecord(expected), { attempt: true });
+      try {
+        if (await store.replace("account", expected, next)) return;
+      } finally {
+        next.fill(0);
+      }
+      // The last write failed: no read follows, so nothing hides this error.
+      if (write === maxWriteRounds) throw new AccountRecordChangedError();
+      expected.fill(0);
+      const current = await reread(store, held);
+      expected = current.bytes;
+      const { state } = current.parsed.info;
+      if ((state !== "pending" && state !== "acknowledged") || !sameKeys(current.parsed, held)) {
+        throw new AccountRecordChangedError();
+      }
+    }
+  } finally {
+    expected.fill(0);
+  }
+}
+
+/**
+ * Moves the held record to `acknowledged`. It reads the current version
+ * first, so a record that was discarded or replaced in the meantime throws
+ * `AccountRecordChangedError`, and a record that another call acknowledged
+ * or finalized is returned as it is now.
+ */
+async function acknowledge(store: SecretStore, held: Held): Promise<AccountRecord> {
+  for (let round = 0; round < maxWriteRounds; round++) {
+    const { bytes, parsed } = await reread(store, held);
+    let next: Uint8Array | undefined;
+    try {
+      const { state } = parsed.info;
+      if (state === "acknowledged" || state === "finalized") return parsed.info;
+      if (state !== "pending" || !sameKeys(parsed, held)) throw new AccountRecordChangedError();
+      next = reencode(parsed, { state: "acknowledged" });
+      if (await store.replace("account", bytes, next)) return infoOf(next);
+    } finally {
+      bytes.fill(0);
+      next?.fill(0);
+    }
+  }
+  throw new AccountRecordChangedError();
+}
+
+/**
+ * The current version of the record `id`, for a failure result. Fails if
+ * the record is gone or another one took its place. A later write can still
+ * change it before the app acts on it.
+ */
+async function currentRecord(store: SecretStore, id: string): Promise<AccountRecord> {
+  const current = await readAccountRecord(store);
+  if (current === null || current.id !== id) throw new AccountRecordChangedError();
+  return current;
+}
+
+/**
+ * Why `data` does not acknowledge the held account, or `null` if it does.
+ * Matching catches malformed and unrelated answers. It does not
+ * authenticate the hub.
+ */
+function acknowledgementMismatch(data: unknown, held: Held): AcknowledgementReason | null {
+  if (typeof data !== "object" || data === null) return "invalid_shape";
+  const fields = data as {
+    account?: unknown;
+    root_key_id?: unknown;
+    device_key_id?: unknown;
+    recorded_at?: unknown;
+  };
+  const hex = (value: unknown, length: number) =>
+    typeof value === "string" && value.length === length && /^[0-9a-f]*$/.test(value);
+  if (
+    !hex(fields.account, 32) ||
+    !hex(fields.root_key_id, 64) ||
+    !hex(fields.device_key_id, 64) ||
+    // An unsigned integer that JSON parsing kept exactly.
+    !Number.isSafeInteger(fields.recorded_at) ||
+    (fields.recorded_at as number) < 0
+  ) {
+    return "invalid_shape";
+  }
+  if (fields.account !== held.parsed.info.account) return "wrong_account";
+  if (fields.root_key_id !== toHex(held.rootKey.keyId)) return "wrong_root_key";
+  if (fields.device_key_id !== toHex(held.session.deviceKeyId)) return "wrong_device_key";
+  return null;
+}
+
+// The account record. Local storage, not a protocol structure:
+//
+// | Bytes | Field |
+// |-------|-------|
+// | 4 | magic, ASCII `wsac` |
+// | 1 | format version, 2 |
+// | 1 | state: 1 pending, 2 acknowledged, 3 finalized, 4 signed out |
+// | 16 | record id |
+// | 4 | revision |
+// | 4 | attempts |
+// | 16 | account id |
+// | 4 + n | the root key's stored form |
+// | 4 + n | the session's stored form; empty once signed out |
+// | 4 + n | the enrolment body, UTF-8 JSON; empty once finalized |
+// | 4 | CRC-32 of every byte before it |
+//
+// Lengths, the revision, the attempts and the checksum are big-endian
+// `u32`. The checksum finds accidental damage, such as a changed seed byte
+// that would still load. It is computed in JavaScript, so it copies no
+// secret into WebAssembly memory. It does not stop a deliberate change,
+// which a writer of the store could make in any case.
+
+const magic = [0x77, 0x73, 0x61, 0x63];
+const formatVersion = 2;
+const headerLength = 4 + 1 + 1 + 16 + 4 + 4 + 16;
+const checksumLength = 4;
+const states: readonly AccountState[] = ["pending", "acknowledged", "finalized", "signed_out"];
+const maxCounter = 0xffff_ffff;
+
+/**
+ * The writes a record in each state may still need: acknowledge, finalize
+ * and sign out. Every write keeps that many revisions free, so an attempt
+ * can never use up the revisions that finalizing or signing out needs.
+ */
+const laterWrites: Readonly<Record<AccountState, number>> = {
+  pending: 3,
+  acknowledged: 2,
+  finalized: 1,
+  signed_out: 0,
+};
+
+interface Header {
+  readonly id: Uint8Array;
+  readonly revision: number;
+  readonly attempts: number;
+  readonly state: AccountState;
+  readonly account: Uint8Array;
+}
+
+const crcTable = (() => {
+  const table = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb8_8320 ^ (c >>> 1) : c >>> 1;
+    table[n] = c >>> 0;
+  }
+  return table;
+})();
+
+/** CRC-32 (IEEE 802.3) of `bytes`. */
+function crc32(bytes: Uint8Array): number {
+  let c = 0xffff_ffff;
+  for (const byte of bytes) c = (crcTable[(c ^ byte) & 0xff] ?? 0) ^ (c >>> 8);
+  return (c ^ 0xffff_ffff) >>> 0;
+}
+
+function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  let difference = 0;
+  for (let i = 0; i < a.length; i++) difference |= (a[i] ?? 0) ^ (b[i] ?? 0);
+  return difference === 0;
+}
+
+function encode(header: Header, parts: readonly Uint8Array[]): Uint8Array {
+  const body = parts.reduce((sum, part) => sum + 4 + part.length, 0);
+  const out = new Uint8Array(headerLength + body + checksumLength);
+  const view = new DataView(out.buffer);
+  out.set(magic, 0);
+  out[4] = formatVersion;
+  out[5] = states.indexOf(header.state) + 1;
+  out.set(header.id, 6);
+  view.setUint32(22, header.revision);
+  view.setUint32(26, header.attempts);
+  out.set(header.account, 30);
+  let at = headerLength;
+  for (const part of parts) {
+    view.setUint32(at, part.length);
+    out.set(part, at + 4);
+    at += 4 + part.length;
+  }
+  view.setUint32(at, crc32(out.subarray(0, at)));
+  return out;
+}
+
+function encodeRecord(
+  header: Header,
+  rootKey: RootKey,
+  session: Session,
+  body: NewAccountBody,
+): Uint8Array {
+  let root: Uint8Array | undefined;
+  let device: Uint8Array | undefined;
+  try {
+    root = rootKey.exportForDeviceStorage();
+    device = session.exportForDeviceStorage();
+    return encode(header, [root, device, new TextEncoder().encode(JSON.stringify(body))]);
+  } finally {
+    root?.fill(0);
+    device?.fill(0);
+  }
+}
+
+interface Parsed {
+  readonly info: AccountRecord;
+  readonly header: Header;
+  /** Views into the parsed bytes. */
+  readonly root: Uint8Array;
+  readonly device: Uint8Array;
+  readonly json: Uint8Array;
+  /** The enrolment body, or `null` once finalized. */
+  readonly body: NewAccountBody | null;
+}
+
+function partsOf(parsed: Parsed): Uint8Array[] {
+  return [parsed.root, parsed.device, parsed.json];
+}
+
+/**
+ * The next version of a parsed record: the next revision, with the given
+ * changes. `attempt` counts one more attempt.
+ */
+function reencode(
+  parsed: Parsed,
+  change: {
+    readonly state?: AccountState;
+    readonly attempt?: boolean;
+    readonly device?: Uint8Array;
+    readonly json?: Uint8Array;
+  },
+): Uint8Array {
+  const { header } = parsed;
+  const state = change.state ?? header.state;
+  const revision = header.revision + 1;
+  const attempts = header.attempts + (change.attempt === true ? 1 : 0);
+  if (revision + laterWrites[state] > maxCounter || attempts > maxCounter) {
+    throw new RangeError("the account record's counters are at their limit");
+  }
+  const next: Header = { ...header, state, revision, attempts };
+  return encode(next, [parsed.root, change.device ?? parsed.device, change.json ?? parsed.json]);
+}
+
+/** Whether `error` is named `name`, also if it comes from another realm. */
+function isNamed(error: unknown, name: string): boolean {
+  return (error as { name?: unknown } | null)?.name === name;
+}
+
+/**
+ * The UTF-8 JSON of an enrolment body. Only invalid UTF-8 (a `TypeError`
+ * from the decoder) and invalid JSON (a `SyntaxError` from the parser) make
+ * the record damaged. Any other failure, such as a `RangeError`, passes
+ * through. The names are compared because the decoder of Node can throw
+ * errors of another realm.
+ */
+function parseJson(json: Uint8Array): unknown {
+  let text: string;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true }).decode(json);
+  } catch (error: unknown) {
+    if (isNamed(error, "TypeError")) throw new AccountRecordDamagedError();
+    throw error;
+  }
+  try {
+    return JSON.parse(text);
+  } catch (error: unknown) {
+    if (isNamed(error, "SyntaxError")) throw new AccountRecordDamagedError();
+    throw error;
+  }
+}
+
+function infoOf(bytes: Uint8Array): AccountRecord {
+  return parseRecord(bytes).info;
+}
+
+/**
+ * Parses a record. Bytes that break the layout or fail the checksum throw
+ * `AccountRecordDamagedError`. Any other failure passes through.
+ */
+function parseRecord(bytes: Uint8Array): Parsed {
+  const damaged = () => new AccountRecordDamagedError();
+  const length = bytes.length;
+  if (length < headerLength + checksumLength) throw damaged();
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const checked = length - checksumLength;
+  if (view.getUint32(checked) !== crc32(bytes.subarray(0, checked))) throw damaged();
+  if (magic.some((b, i) => bytes[i] !== b) || bytes[4] !== formatVersion) throw damaged();
+  const state = states[(bytes[5] ?? 0) - 1];
+  if (state === undefined) throw damaged();
+  const header: Header = {
+    id: bytes.subarray(6, 22),
+    revision: view.getUint32(22),
+    attempts: view.getUint32(26),
+    state,
+    account: bytes.subarray(30, 46),
+  };
+  const parts: Uint8Array[] = [];
+  let at = headerLength;
+  for (let i = 0; i < 3; i++) {
+    if (at + 4 > checked) throw damaged();
+    const partLength = view.getUint32(at);
+    if (at + 4 + partLength > checked) throw damaged();
+    parts.push(bytes.subarray(at + 4, at + 4 + partLength));
+    at += 4 + partLength;
+  }
+  const [root, device, json] = parts;
+  if (at !== checked || root === undefined || device === undefined || json === undefined) {
+    throw damaged();
+  }
+  if (root.length === 0 || (device.length === 0) !== (state === "signed_out")) throw damaged();
+  const account = toHex(header.account);
+  let body: NewAccountBody | null = null;
+  if (state === "finalized" || state === "signed_out") {
+    if (json.length !== 0) throw damaged();
+  } else {
+    const value = parseJson(json);
+    if (typeof value !== "object" || value === null) throw damaged();
+    const fields = value as { account?: unknown; certificate?: unknown };
+    if (typeof fields.certificate !== "string" || fields.account !== account) throw damaged();
+    body = value as NewAccountBody;
+  }
+  const info: AccountRecord = Object.freeze({
+    id: toHex(header.id),
+    revision: header.revision,
+    attempts: header.attempts,
+    state,
+    account,
+  });
+  return { info, header, root, device, json, body };
+}

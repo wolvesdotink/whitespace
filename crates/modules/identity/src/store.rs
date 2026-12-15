@@ -34,8 +34,9 @@
 //! reservation rows, then device key rows, then the clock row, which
 //! [`hub_clock`] locks when it moves the clock forward. Another module that
 //! reads a key's standing through [`lock_key_standing`] and then the hub
-//! clock, in its own transaction, takes the same two in the same order. So no two
-//! transactions of this module wait for each other in a cycle.
+//! clock, in its own transaction, takes the same two in the same order, and
+//! so does one that reads a key's envelopes through [`lock_recorded_device`].
+//! So no two transactions of this module wait for each other in a cycle.
 //!
 //! [`peek_hub_clock`] reads the clock without the row lock, for a caller
 //! that must take a time before it waits for a lock of its own and must
@@ -43,6 +44,7 @@
 //! [`hub_clock_at_least`]. This module never peeks.
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
+use ws_protocol::limits::MAX_CLOCK_SKEW_SECS;
 use ws_protocol::{AccountId, KeyId, UnixTime, identity::VerifiedRequest};
 
 use crate::env::Env;
@@ -69,6 +71,14 @@ impl RevocationKind {
         match self {
             Self::DeviceRevocation => "device_revocation",
             Self::SignOut => "sign_out",
+        }
+    }
+
+    /// The statement, as a refusal names it.
+    const fn what(self) -> &'static str {
+        match self {
+            Self::DeviceRevocation => "revocation",
+            Self::SignOut => "sign-out",
         }
     }
 
@@ -111,6 +121,32 @@ pub(crate) struct NewDevice<'a> {
     pub(crate) key_id: KeyId,
     pub(crate) device_key: &'a [u8],
     pub(crate) certificate: &'a [u8],
+    /// The certificate's issued at, which [`check_dated`] checks against
+    /// the hub clock reading that records the certificate.
+    pub(crate) issued_at: UnixTime,
+}
+
+/// Refuses with `not_yet_valid` an inner time, the issued at of a device
+/// certificate or the signed at of a revocation or sign-out, that is more
+/// than the clock skew after `clock`, the hub clock reading that records
+/// it. A verifier refuses such a record in a key standing (sections 11.3
+/// steps 7 and 8 of `docs/protocol/directory.md`), so the hub records no
+/// new one. Records from before this check keep their times, see the
+/// crate docs. The routes check the same rule with the system time
+/// before the transaction, but only this check, in the transaction that
+/// records the reading, holds when the clock moved in between.
+fn check_dated(inner: UnixTime, clock: UnixTime, what: &str) -> Result<(), Failure> {
+    if inner.as_secs() > clock.as_secs().saturating_add(MAX_CLOCK_SKEW_SECS) {
+        return Err(Failure::refuse(
+            Code::NotYetValid,
+            Place::Content,
+            format!(
+                "The {what} is dated more than {MAX_CLOCK_SKEW_SECS} seconds after the hub \
+                 clock that would record it."
+            ),
+        ));
+    }
+    Ok(())
 }
 
 fn to_db(secs: u64) -> Result<i64, Failure> {
@@ -443,6 +479,15 @@ async fn record_nonce(
     Ok(Ok(()))
 }
 
+/// A revocation or sign-out to record: its kind, the envelope as
+/// received, and its signed at.
+#[derive(Clone, Copy)]
+pub(crate) struct NewRevocationRecord<'a> {
+    pub(crate) kind: RevocationKind,
+    pub(crate) envelope: &'a [u8],
+    pub(crate) signed_at: UnixTime,
+}
+
 /// The result of [`create_account`].
 pub(crate) enum Creation {
     /// The account and its first device key were recorded.
@@ -504,7 +549,10 @@ pub(crate) async fn create_account(
     let refusal = if clock > expires_at {
         Some(Ok(Creation::NoReservation))
     } else {
-        check_fresh(request, clock).err().map(Err)
+        check_dated(device.issued_at, clock, "certificate")
+            .and_then(|()| check_fresh(request, clock))
+            .err()
+            .map(Err)
     };
     if let Some(answer) = refusal {
         unstage_device(&mut tx, &device.key_id).await?;
@@ -593,7 +641,13 @@ pub(crate) async fn add_device(
     // The key's lock is held either way: by the insert, or by the lookup
     // of the conflicting row.
     let clock = hub_clock(&mut tx, env).await?;
-    if let Err(refusal) = check_fresh(request, clock) {
+    // A retry records no certificate, so only a new key's is checked.
+    let dated = if created {
+        check_dated(device.issued_at, clock, "certificate")
+    } else {
+        Ok(())
+    };
+    if let Err(refusal) = dated.and_then(|()| check_fresh(request, clock)) {
         if created {
             unstage_device(&mut tx, &device.key_id).await?;
         }
@@ -703,6 +757,91 @@ pub(crate) async fn key_standings(
         .collect()
 }
 
+/// What the hub records for one device key, with the envelopes: the
+/// account, the certificate as received, when the hub recorded it, and
+/// the revocation or sign-out as received with R, if one is recorded.
+pub(crate) struct RecordedDevice {
+    pub(crate) account: AccountId,
+    pub(crate) certificate: Vec<u8>,
+    pub(crate) certified_at: UnixTime,
+    pub(crate) revocation: Option<(Vec<u8>, UnixTime)>,
+}
+
+/// The records of `key_id` with their envelopes, locked against the
+/// recording of a revocation as [`lock_key_standing`] locks them: `FOR
+/// SHARE` on the key's row in the first statement, which reads only that
+/// row, and the revocation in a second statement, after the lock is held.
+pub(crate) async fn lock_recorded_device(
+    conn: &mut PgConnection,
+    key_id: &KeyId,
+) -> Result<Option<RecordedDevice>, Failure> {
+    let row: Option<(Vec<u8>, Vec<u8>, i64)> = sqlx::query_as(
+        "SELECT account, certificate, recorded_at FROM identity.device_keys
+         WHERE key_id = $1 FOR SHARE",
+    )
+    .bind(&key_id.as_bytes()[..])
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some((account, certificate, recorded_at)) = row else {
+        return Ok(None);
+    };
+    let revocation: Option<(Vec<u8>, i64)> =
+        sqlx::query_as("SELECT envelope, recorded_at FROM identity.revocations WHERE key_id = $1")
+            .bind(&key_id.as_bytes()[..])
+            .fetch_optional(&mut *conn)
+            .await?;
+    Ok(Some(RecordedDevice {
+        account: account_id(&account)?,
+        certificate,
+        certified_at: UnixTime::from_secs(from_db(recorded_at)?),
+        revocation: revocation
+            .map(|(envelope, at)| Ok::<_, Failure>((envelope, UnixTime::from_secs(from_db(at)?))))
+            .transpose()?,
+    }))
+}
+
+/// The key ids of every device key of `account`, revoked ones included,
+/// in ascending order, or `None` if the account does not exist. Accounts
+/// are never deleted, so the two statements agree on whether it exists.
+pub(crate) async fn account_device_keys(
+    conn: &mut PgConnection,
+    account: &AccountId,
+) -> Result<Option<Vec<KeyId>>, Failure> {
+    let exists: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM identity.accounts WHERE account = $1)")
+            .bind(&account.as_bytes()[..])
+            .fetch_one(&mut *conn)
+            .await?;
+    if !exists {
+        return Ok(None);
+    }
+    let ids: Vec<Vec<u8>> = sqlx::query_scalar(
+        "SELECT key_id FROM identity.device_keys WHERE account = $1 ORDER BY key_id",
+    )
+    .bind(&account.as_bytes()[..])
+    .fetch_all(&mut *conn)
+    .await?;
+    ids.iter()
+        .map(|id| key_id(id))
+        .collect::<Result<_, _>>()
+        .map(Some)
+}
+
+/// The root key of `account` and when the hub recorded it, if the
+/// account exists.
+pub(crate) async fn recorded_root_key(
+    conn: &mut PgConnection,
+    account: &AccountId,
+) -> Result<Option<(Vec<u8>, UnixTime)>, Failure> {
+    let row: Option<(Vec<u8>, i64)> =
+        sqlx::query_as("SELECT root_key, recorded_at FROM identity.accounts WHERE account = $1")
+            .bind(&account.as_bytes()[..])
+            .fetch_optional(&mut *conn)
+            .await?;
+    row.map(|(root_key, at)| Ok((root_key, UnixTime::from_secs(from_db(at)?))))
+        .transpose()
+}
+
 fn account_id(bytes: &[u8]) -> Result<AccountId, Failure> {
     <[u8; 16]>::try_from(bytes)
         .map(AccountId::from_bytes)
@@ -716,15 +855,22 @@ fn account_id(bytes: &[u8]) -> Result<AccountId, Failure> {
 ///
 /// Takes the key's lock first, then reads the hub clock for R. A request of
 /// the key is therefore accepted before R is recorded, or sees the
-/// revocation and is refused.
+/// revocation and is refused. A new record whose `signed_at` is more than
+/// the clock skew after R is refused with `not_yet_valid`, and the
+/// refusal commits the clock reading.
 pub(crate) async fn record_revocation(
     pool: &PgPool,
     account: &AccountId,
     key_id: &KeyId,
-    kind: RevocationKind,
-    envelope: &[u8],
+    revocation: &NewRevocationRecord<'_>,
     env: &Env,
 ) -> Result<(Device, bool), Failure> {
+    let NewRevocationRecord {
+        kind,
+        envelope,
+        signed_at,
+    } = *revocation;
+    hook!(env, RevocationVerified);
     let mut tx = begin(pool).await?;
     let owner: Option<Vec<u8>> = sqlx::query_scalar(
         "SELECT account FROM identity.device_keys WHERE key_id = $1 FOR NO KEY UPDATE",
@@ -741,6 +887,17 @@ pub(crate) async fn record_revocation(
         ));
     }
     let clock = hub_clock(&mut tx, env).await?;
+    // A key revoked before keeps its first record, so nothing new is
+    // recorded and nothing is checked.
+    let dated = if is_revoked(&mut tx, key_id).await? {
+        Ok(())
+    } else {
+        check_dated(signed_at, clock, kind.what())
+    };
+    if let Err(refusal) = dated {
+        tx.commit().await?;
+        return Err(refusal);
+    }
     let inserted = sqlx::query(
         "INSERT INTO identity.revocations (key_id, kind, envelope, recorded_at)
          VALUES ($1, $2, $3, $4)

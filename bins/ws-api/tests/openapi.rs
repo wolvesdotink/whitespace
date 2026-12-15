@@ -292,9 +292,16 @@ fn documents_the_posts_routes() {
             "/posts/{post_id}",
             "put",
             true,
-            &["200", "201", "400", "401", "403", "409", "413", "422"][..],
+            &[
+                "200", "201", "400", "401", "403", "409", "413", "422", "503",
+            ][..],
         ),
-        ("/posts/{post_id}", "get", false, &["200", "400", "404"][..]),
+        (
+            "/posts/{post_id}",
+            "get",
+            false,
+            &["200", "400", "404", "500", "503"][..],
+        ),
         (
             "/posts/{post_id}",
             "delete",
@@ -305,13 +312,13 @@ fn documents_the_posts_routes() {
             "/posts/by-account/{account}",
             "get",
             false,
-            &["200", "400"][..],
+            &["200", "400", "500", "503"][..],
         ),
         (
             "/posts/feed",
             "get",
             true,
-            &["200", "400", "401", "413"][..],
+            &["200", "400", "401", "413", "500", "503"][..],
         ),
     ];
     let posts: usize = paths
@@ -339,6 +346,16 @@ fn documents_the_posts_routes() {
             .collect();
         documented.sort_unstable();
         assert_eq!(documented, statuses, "{method} {path}");
+        // Every 503 that can carry `busy` declares `Retry-After`.
+        let unavailable = &operation["responses"]["503"];
+        let busy = unavailable["description"]
+            .as_str()
+            .is_some_and(|d| d.contains("`busy`"));
+        assert_eq!(
+            unavailable["headers"]["Retry-After"].is_object(),
+            busy,
+            "{method} {path}"
+        );
     }
     // The tag says how the lists are sorted.
     let tag = doc["tags"]

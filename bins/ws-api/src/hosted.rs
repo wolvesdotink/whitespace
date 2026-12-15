@@ -1,7 +1,11 @@
 //! Hosted storage: the hub's own storage provider, run in the API
 //! process, and the media module's view of it.
 //!
-//! [`start`] opens the provider's state store on a pool of its own, opens
+//! [`check_hub_keys`] runs first, after the directory checked the hub
+//! keys: the grant key that signs grants and leases is the one the
+//! directory certifies and publishes under the grant role, and a retired
+//! grant key in the settings is one a certificate retires at the time the
+//! settings name. [`start`] opens the provider's state store on a pool of its own, opens
 //! the filesystem backend, claims the state for this process, runs restart
 //! recovery, and starts the provider's sweep. The provider serves nothing before recovery succeeded: the API
 //! binds its socket only after [`start`] returned.
@@ -31,7 +35,8 @@ use sqlx::PgPool;
 use tracing::info;
 use ws_app::config::CommonConfig;
 use ws_media::{HostedMedia, ProviderStorage};
-use ws_protocol::UnixTime;
+use ws_protocol::directory::{HubKeyRole, HubKeyState};
+use ws_protocol::{KeyId, UnixTime};
 use ws_storage::{
     ClaimMode, Cutoffs, FsBackend, HubKeys, OsClock, PgStateStore, Provider, ProviderOptions,
     StateClaim, SystemClock, UploadPolicy,
@@ -124,6 +129,109 @@ pub enum HostedError {
     /// The provider failed to open, migrate or recover.
     #[error("hosted storage: {0}")]
     Storage(String),
+    /// The hub key certificates do not agree with the grant keys of the
+    /// hosted storage settings.
+    #[error("hosted storage: {0}")]
+    Keys(String),
+}
+
+/// Checks the grant keys of `config` against `keys`, the hub keys the
+/// directory loaded and checked at start, before hosted storage starts:
+///
+/// 1. The current grant key, `WS_HUB_GRANT_KEY_SEED`, is a working key of
+///    the grant role, and no certificate retires or revokes it. The
+///    directory already refused a start in which the hub may not sign with
+///    it now. A retirement, also one in the future, ends the time the hub
+///    may sign with the key, and a provider takes its cut-offs from it
+///    (section 12 of `docs/protocol/storage.md`). The hosted provider
+///    verifies with the current key without cut-offs, and the hub would
+///    keep signing with it after the retirement, so the server refuses to
+///    start: rotate to a new key first.
+/// 2. A retired grant key, `WS_HUB_RETIRED_GRANT_KEY`, has certificates of
+///    the grant role, none of them revokes it, and they retire it at
+///    `WS_HUB_GRANT_KEY_ROTATED_AT`. So the cut-offs of the hosted provider
+///    are the ones every provider takes from the certificates (section 6.4
+///    of `docs/protocol/directory.md`), and a revoked key is never
+///    accepted.
+///
+/// # Errors
+///
+/// [`HostedError::Keys`] naming the key, the setting and the reason.
+pub fn check_hub_keys(
+    config: &HostedConfig,
+    keys: &ws_directory::HubKeys,
+) -> Result<(), HostedError> {
+    let refuse = |reason: String| Err(HostedError::Keys(reason));
+    let current = config.grant_key.key_id();
+    if !keys.holds(HubKeyRole::Grant, &current) {
+        return refuse(format!(
+            "the grant key of WS_HUB_GRANT_KEY_SEED (key id {}) is not a working key of the \
+             grant role",
+            hex(&current)
+        ));
+    }
+    match keys.keyring().standing(&current).map(|s| s.state()) {
+        Some(HubKeyState::Active) => {}
+        Some(HubKeyState::Retired(since)) => {
+            return refuse(format!(
+                "a certificate retires the grant key of WS_HUB_GRANT_KEY_SEED (key id {}) at {}. \
+                 Hosted storage needs an active grant key: start with its successor, and set \
+                 WS_HUB_RETIRED_GRANT_KEY and WS_HUB_GRANT_KEY_ROTATED_AT for this key",
+                hex(&current),
+                since.as_secs()
+            ));
+        }
+        Some(HubKeyState::Revoked(_)) | None => {
+            return refuse(format!(
+                "the grant key of WS_HUB_GRANT_KEY_SEED (key id {}) is not certified as active",
+                hex(&current)
+            ));
+        }
+    }
+    let Some(retired) = &config.retired_grant_key else {
+        return Ok(());
+    };
+    let id = KeyId::of(&retired.key);
+    let Some(standing) = keys.keyring().standing(&id) else {
+        return refuse(format!(
+            "no hub key certificate names the key of WS_HUB_RETIRED_GRANT_KEY (key id {}). \
+             Certify it as retired at WS_HUB_GRANT_KEY_ROTATED_AT with `ws-rootkey certify \
+             --retired`",
+            hex(&id)
+        ));
+    };
+    if standing.role() != HubKeyRole::Grant {
+        return refuse(format!(
+            "the key of WS_HUB_RETIRED_GRANT_KEY (key id {}) is certified for another role than \
+             the grant role",
+            hex(&id)
+        ));
+    }
+    match standing.state() {
+        HubKeyState::Retired(since) if since == retired.rotated_at => Ok(()),
+        HubKeyState::Retired(since) => refuse(format!(
+            "a certificate retires the key of WS_HUB_RETIRED_GRANT_KEY (key id {}) at {}, but \
+             WS_HUB_GRANT_KEY_ROTATED_AT is {}. Set the time the certificate states",
+            hex(&id),
+            since.as_secs(),
+            retired.rotated_at.as_secs()
+        )),
+        HubKeyState::Revoked(_) => refuse(format!(
+            "a certificate revokes the key of WS_HUB_RETIRED_GRANT_KEY (key id {}), so nothing it \
+             signed counts. Remove WS_HUB_RETIRED_GRANT_KEY and WS_HUB_GRANT_KEY_ROTATED_AT",
+            hex(&id)
+        )),
+        HubKeyState::Active => refuse(format!(
+            "no certificate retires the key of WS_HUB_RETIRED_GRANT_KEY (key id {}). Certify it \
+             as retired at WS_HUB_GRANT_KEY_ROTATED_AT with `ws-rootkey certify --retired`",
+            hex(&id)
+        )),
+    }
+}
+
+/// The key id as 64 lowercase hex digits.
+fn hex(id: &KeyId) -> String {
+    id.as_bytes().iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// Starts hosted storage by `config`: the provider pool, the migrations of

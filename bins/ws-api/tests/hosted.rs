@@ -1,7 +1,8 @@
 //! Hosted storage in the API process, below the routes: the connection
 //! admission of the API's accept loop over real sockets, a graceful
-//! shutdown with an upload in progress, and the rotation of the hub grant
-//! key on a manual provider clock.
+//! shutdown with an upload in progress, the rotation of the hub grant key
+//! on a manual provider clock, and the check of the grant keys against the
+//! hub key certificates before hosted storage starts.
 
 mod common;
 
@@ -21,6 +22,7 @@ use ws_api::hosted::{self, Hosted};
 use ws_core::CancellationToken;
 use ws_crypto::{SignatureAlgorithm, SigningKey};
 use ws_media::{Apply, GrantKey, LeaseAnswer};
+use ws_protocol::directory::{HubKeyRole, HubKeyState};
 use ws_protocol::http::{GRANT_HEADER, encode_grant_header};
 use ws_protocol::{
     AccountId, ContentId, GrantId, KeyId, Lease, MediaType, ProviderId, UnixTime, UploadGrant,
@@ -639,5 +641,171 @@ async fn existing_unbound_storage_starts_only_after_adoption(pool: PgPool) {
     assert!(
         refused.contains("existing unbound storage requires validated adoption"),
         "{refused}"
+    );
+}
+
+/// The hub keys of a start at `now` whose working grant key is the key of
+/// `NEW_SEED`, with `certificates` signed by the test hub root key.
+fn hub_keys(certificates: Vec<Vec<u8>>, now: u64) -> Result<ws_directory::HubKeys, String> {
+    let files: Vec<ws_directory::CertificateFile> = certificates
+        .into_iter()
+        .enumerate()
+        .map(|(i, bytes)| ws_directory::CertificateFile {
+            name: format!("{i}.cert"),
+            bytes,
+        })
+        .collect();
+    let grant = signer(&NEW_SEED);
+    ws_directory::HubKeys::load(
+        common::hub::root().verifying_key(),
+        &files,
+        &[(HubKeyRole::Grant, grant.verifying_key())],
+        UnixTime::from_secs(now),
+    )
+    .map_err(|err| err.to_string())
+}
+
+/// A certificate for the grant key of `seed` in `state`, valid around
+/// `now`.
+fn grant_certificate(seed: &[u8; 32], role: HubKeyRole, state: HubKeyState, now: u64) -> Vec<u8> {
+    common::hub::certificate(seed, role, now - 60, now + 86_400, state)
+}
+
+/// The message of `check_hub_keys` for `config` and `keys`, or `None`.
+fn check(config: &HostedConfig, keys: &ws_directory::HubKeys) -> Option<String> {
+    hosted::check_hub_keys(config, keys)
+        .err()
+        .map(|err| err.to_string())
+}
+
+/// Hosted storage starts only with a grant key that the directory
+/// certifies as active: one that a certificate retires, also at a time in
+/// the future, refuses the start, because the hub would keep signing with
+/// it after that time.
+#[test]
+fn hosted_storage_needs_an_active_certified_grant_key() {
+    let now = common::devices::now().as_secs();
+    let dir = TempDir::new();
+    let active = grant_certificate(&NEW_SEED, HubKeyRole::Grant, HubKeyState::Active, now);
+    let keys = hub_keys(vec![active.clone()], now).unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(check(&config(&dir, None), &keys), None);
+
+    // A grant key that is not the working key of the start.
+    let other = GrantKey::from_seed(&OLD_SEED);
+    let mut config_other = config(&dir, None);
+    config_other.grant_key = other;
+    let message = check(&config_other, &keys).unwrap_or_default();
+    assert!(
+        message.ends_with("is not a working key of the grant role"),
+        "{message}"
+    );
+
+    // Retired in an hour: the directory lets the hub sign until then, and
+    // hosted storage refuses.
+    let retiring = grant_certificate(
+        &NEW_SEED,
+        HubKeyRole::Grant,
+        HubKeyState::Retired(UnixTime::from_secs(now + 3600)),
+        now,
+    );
+    let keys = hub_keys(vec![active, retiring], now).unwrap_or_else(|err| panic!("{err}"));
+    let message = check(&config(&dir, None), &keys).unwrap_or_default();
+    assert!(
+        message.starts_with(&format!(
+            "hosted storage: a certificate retires the grant key of WS_HUB_GRANT_KEY_SEED \
+             (key id {}) at {}.",
+            hex(KeyId::of(signer(&NEW_SEED).verifying_key()).as_bytes()),
+            now + 3600
+        )),
+        "{message}"
+    );
+}
+
+/// A retired grant key in the settings counts only as the certificates
+/// state it: retired, for the grant role, at the rotation time of the
+/// settings. So the cut-offs of the hosted provider are those of every
+/// provider, and a revoked key never counts.
+#[test]
+fn a_retired_grant_key_must_be_certified_as_retired_at_the_rotation_time() {
+    let now = common::devices::now().as_secs();
+    let rotated_at = now - 600;
+    let dir = TempDir::new();
+    let retired = || RetiredGrantKey {
+        key: signer(&OLD_SEED).verifying_key().clone(),
+        rotated_at: UnixTime::from_secs(rotated_at),
+    };
+    let active = grant_certificate(&NEW_SEED, HubKeyRole::Grant, HubKeyState::Active, now);
+    let with_old = |old: Option<Vec<u8>>| {
+        let mut certificates = vec![active.clone()];
+        certificates.extend(old);
+        let keys = hub_keys(certificates, now).unwrap_or_else(|err| panic!("{err}"));
+        check(&config(&dir, Some(retired())), &keys)
+    };
+    let old_id = hex(KeyId::of(signer(&OLD_SEED).verifying_key()).as_bytes());
+
+    let retired_at = |at: u64| HubKeyState::Retired(UnixTime::from_secs(at));
+    assert_eq!(
+        with_old(Some(grant_certificate(
+            &OLD_SEED,
+            HubKeyRole::Grant,
+            retired_at(rotated_at),
+            now
+        ))),
+        None
+    );
+    assert_eq!(
+        with_old(None),
+        Some(format!(
+            "hosted storage: no hub key certificate names the key of WS_HUB_RETIRED_GRANT_KEY \
+             (key id {old_id}). Certify it as retired at WS_HUB_GRANT_KEY_ROTATED_AT with \
+             `ws-rootkey certify --retired`"
+        ))
+    );
+    assert_eq!(
+        with_old(Some(grant_certificate(
+            &OLD_SEED,
+            HubKeyRole::Grant,
+            retired_at(rotated_at + 1),
+            now
+        ))),
+        Some(format!(
+            "hosted storage: a certificate retires the key of WS_HUB_RETIRED_GRANT_KEY (key id \
+             {old_id}) at {}, but WS_HUB_GRANT_KEY_ROTATED_AT is {rotated_at}. Set the time the \
+             certificate states",
+            rotated_at + 1
+        ))
+    );
+    let revoked = with_old(Some(grant_certificate(
+        &OLD_SEED,
+        HubKeyRole::Grant,
+        HubKeyState::Revoked(UnixTime::from_secs(rotated_at)),
+        now,
+    )))
+    .unwrap_or_default();
+    assert!(
+        revoked.starts_with("hosted storage: a certificate revokes the key of"),
+        "{revoked}"
+    );
+    let still_active = with_old(Some(grant_certificate(
+        &OLD_SEED,
+        HubKeyRole::Grant,
+        HubKeyState::Active,
+        now,
+    )))
+    .unwrap_or_default();
+    assert!(
+        still_active.starts_with("hosted storage: no certificate retires the key of"),
+        "{still_active}"
+    );
+    let other_role = with_old(Some(grant_certificate(
+        &OLD_SEED,
+        HubKeyRole::Media,
+        retired_at(rotated_at),
+        now,
+    )))
+    .unwrap_or_default();
+    assert!(
+        other_role.ends_with("is certified for another role than the grant role"),
+        "{other_role}"
     );
 }
