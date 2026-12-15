@@ -589,7 +589,8 @@ export interface paths {
          *     the hub media key in the same step.
          *
          *     Posts with images are refused with `media_not_supported` for now: the
-         *     hub side of the storage protocol does not exist yet.
+         *     hub does not scan media yet, and the posts module does not read
+         *     manifests yet.
          */
         put: operations["put_post"];
         post?: never;
