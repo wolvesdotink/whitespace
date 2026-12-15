@@ -310,15 +310,16 @@ export interface paths {
          *     device key of the account and binds the manifest id in its path.
          *     Idempotent: 204 also when the manifest was deleted before. The hub
          *     stops serving the manifest at once and never accepts its id again.
-         *     Deletion stops renewal for this manifest. If no other lease or upload
-         *     hold keeps the bytes, a healthy, running provider stops serving them
-         *     when retention ends plus clock skew and must remove them within one
-         *     hour of that point. The hub records the greatest lease deadline whose
-         *     acknowledgement it successfully stored. The provider continues to
-         *     honor every applied lease and upload hold through its deadline plus
-         *     clock skew, including a lease whose acknowledgement the hub failed to
-         *     record (section 10.4 of docs/protocol/storage.md). A manifest id the hub never accepted and a
-         *     manifest of another account get the same 404.
+         *     Deletion stops renewal for this manifest. A healthy, running provider
+         *     stops serving the bytes when every applied lease and upload hold that
+         *     keeps them has ended, plus clock skew, and must remove them within
+         *     one hour of that point. The hub records the greatest lease deadline
+         *     whose acknowledgement it successfully stored. The provider continues
+         *     to honor every applied lease and upload hold through its deadline
+         *     plus clock skew, including a lease whose acknowledgement the hub
+         *     failed to record (section 10.4 of docs/protocol/storage.md). A
+         *     manifest id the hub never accepted and a manifest of another account
+         *     get the same 404.
          */
         delete: operations["delete_manifest"];
         options?: never;

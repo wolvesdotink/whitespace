@@ -163,8 +163,9 @@
 //!    lease on any other object records a hold without a size; that
 //!    includes an attached object whose file is missing or of another
 //!    length, which counts as absent: a live hold of the account with a
-//!    size keeps it, a new hold has none, and the step detaches the dead
-//!    generation as the reconciliation of missing bytes does.
+//!    size keeps it, a new hold has none, and an applied lease detaches
+//!    the dead generation in the same step, as the reconciliation of
+//!    missing bytes does; a refused lease changes nothing.
 //! 4. Step 2 admits everything it attaches: under the locks of the
 //!    uploader and of every account with a hold without a size on the
 //!    object, it admits the uploader's charge and the charge of every

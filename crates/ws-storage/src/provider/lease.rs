@@ -32,8 +32,9 @@ where
     ///    account against its byte limit, raises each retain until to the
     ///    lease's, and decides each state. An object whose file is missing
     ///    or has another length counts as absent for the admission and the
-    ///    state, and its generation is detached in the same step. The step
-    ///    is durable when it returns.
+    ///    state. If the lease is applied, its generation is detached in the
+    ///    same step; a refused lease changes nothing. The step is durable
+    ///    when it returns.
     /// 3. For each object decided present, checks again that the backend
     ///    has a file of the recorded length for its generation, for a loss
     ///    after the step. If the file is missing or has the wrong length,

@@ -45,7 +45,7 @@ impl ObjectState {
 /// The provider decides the initial states in the atomic step that
 /// applies the lease and sends the answer only after that step is
 /// durable. A file check after commit can change a present decision to
-/// absent. So an object it reports present stays live at least until the
+/// absent. An object it reports present stays live at least until the
 /// lease's retain until, unless the provider breaks the protocol or the
 /// object is delisted. The hub publishes a manifest, or serves a
 /// derivation, only when every object it needs is present by such an
