@@ -187,8 +187,8 @@ pub fn check_hub_keys(
 /// leaves the last working keys and the superseded keys as they were, and
 /// the active configuration too unless the start stored a new certificate,
 /// which marks it unusable as every working-key refusal that stores one
-/// does. The check holds no secret: only the key
-/// id of the grant key and the retired verification key.
+/// does. The check holds no secret: only the key id of the grant key and
+/// the retired verification key.
 pub fn grant_key_check(config: &HostedConfig) -> KeyCheck {
     let current = config.grant_key.key_id();
     let retired = config.retired_grant_key.clone();

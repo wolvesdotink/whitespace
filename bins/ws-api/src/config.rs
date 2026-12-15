@@ -22,8 +22,8 @@
 //! and `WS_HUB_GRANT_KEY_SEED` are required, and the server refuses to
 //! start, names the first missing one and lists all four. The hub grant
 //! key signs the grants and leases of hosted storage, so it needs a
-//! certificate for the grant
-//! role like the other working keys, see [`crate::hosted::check_hub_keys`].
+//! certificate for the grant role like the other working keys, see
+//! [`crate::hosted::check_hub_keys`].
 //!
 //! | Variable | Default | Meaning |
 //! |---|---|---|
@@ -293,9 +293,10 @@ const BASE_URL_RULE: &str = "Must be an HTTP or HTTPS base URL ending in `/hoste
 /// `WS_HUB_GRANT_KEY_SEED`, and `media_key`, the key of
 /// `WS_HUB_MEDIA_KEY_SEED`: `None` when none of [`HOSTED`] is set, an
 /// error that names the first missing one and lists the four hosted
-/// storage needs, when some are set and one of those is missing. A half-configured hub would otherwise start
-/// without the storage its operator meant to run, and apps would learn
-/// only from `hosted_storage_off` answers.
+/// storage needs, when some are set and one of those is missing. A
+/// half-configured hub would otherwise start without the storage its
+/// operator meant to run, and apps would learn only from
+/// `hosted_storage_off` answers.
 ///
 /// It reads no seed: whether `WS_HUB_GRANT_KEY_SEED` is set is whether
 /// `grant_key` is there, and the grant key and the media key are compared

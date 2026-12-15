@@ -24,14 +24,13 @@
 //!
 //! Before it serves, [`run`] starts the directory with [`start_hub`],
 //! which calls `SignedDirectory::start` as [`load_hub_keys`] does: every
-//! certificate verifies under
-//! the hub root key, and the media key, the directory key and, if
-//! configured, the grant key each have a certificate for their role that
-//! lets the hub sign at the hub clock. When activation or a key refusal
-//! commits, the stored hub clock is at least as late as the reading that
-//! decided it. If hub key validation fails, the server does not start,
-//! and the error names the key or the file and the reason. It logs a
-//! warning for each key whose certificates end within 60 days.
+//! certificate verifies under the hub root key, and the media key, the
+//! directory key and, if configured, the grant key each have a certificate
+//! for their role that lets the hub sign at the hub clock. When activation
+//! or a key refusal commits, the stored hub clock is at least as late as
+//! the reading that decided it. If hub key validation fails, the server
+//! does not start, and the error names the key or the file and the reason.
+//! It logs a warning for each key whose certificates end within 60 days.
 //!
 //! Startup loads the certificates already committed to the database when
 //! it reads them, then adds the configured files. Omitting a file from a
@@ -50,8 +49,8 @@
 //! each refusal logs an error that names the key. The grant key is checked
 //! at start only: hosted storage keeps signing grants and leases with it,
 //! and its provider keeps accepting it, until the server stops, so renew
-//! its certificate before it runs out. A
-//! new certificate takes effect when the server starts again with it.
+//! its certificate before it runs out. A new certificate takes effect when
+//! the server starts again with it.
 //!
 //! # Hosted storage
 //!
