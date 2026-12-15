@@ -2,6 +2,136 @@
 // Run `pnpm --filter @whitespace/api-client generate` after the spec changes.
 
 export interface paths {
+    "/directory/accounts/{account}/key-standings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The key standing answers of every device key of an account.
+         * @description One answer per device key the hub recorded for the account, revoked
+         *     ones included, each as `GET /directory/key-standings/{key_id}` gives
+         *     it. The account's own devices use it to find device keys the user did
+         *     not add (section 8.3 of docs/protocol/directory.md). `max-age` follows
+         *     the oldest answer. The keys, their revocations and the account's list
+         *     of keys are read at one moment, so an answer never leaves out a key the
+         *     account had when another key's revocation was recorded.
+         */
+        get: operations["account_key_standings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/directory/accounts/{account}/root-key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The root key statement of an account.
+         * @description The hub directory key states which root key the hub recorded for the
+         *     account, and when (section 8 of docs/protocol/directory.md). A
+         *     verifier pins it on first use and refuses a later statement that names
+         *     another key. Signed and cached as the key standing answers are.
+         */
+        get: operations["root_key"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/directory/hub-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Every hub key certificate.
+         * @description The certificates the offline hub root key signed for the hub's grant,
+         *     media and directory keys, of every state (section 6 of
+         *     docs/protocol/directory.md). Returns retained hub certificates in
+         *     first-acceptance order, followed by newly configured certificates in
+         *     file order, with duplicate envelopes omitted. A verifier starts with the
+         *     hub root public key, learns the hub key certificates, and authenticates
+         *     and pins the account root before verifying a key standing. It verifies
+         *     every other answer of the directory and every publication record with
+         *     the working keys they certify. A cache may keep the list for an hour.
+         */
+        get: operations["hub_keys"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/directory/key-standings/{key_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The key standing answer of one device key.
+         * @description The hub directory key states that the device key acts for an account,
+         *     with its certificate exactly as the hub recorded it and, if the hub
+         *     recorded a revocation or sign-out, that envelope with R, the first time
+         *     the hub recorded one (section 7 of docs/protocol/directory.md). The
+         *     hub serves a stored answer younger than 21600 seconds whose facts match
+         *     the current records, and signs a new one otherwise. A lookup whose
+         *     shared lock is granted after a revocation commits sees that revocation.
+         *     The oldest answer and the remaining signing window determine `max-age`
+         *     at the final clock reading. A key the
+         *     hub has no record of gets 404 and no signed answer: a verifier treats
+         *     that as no answer (section 7.1).
+         */
+        get: operations["key_standing"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/directory/providers/{provider_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The provider entry of a storage provider.
+         * @description The hub directory key states the provider's identity key and its
+         *     addresses, in order of preference (section 9 of
+         *     docs/protocol/directory.md). The hub answers for the providers in its
+         *     settings. Signed and cached as the key standing answers are.
+         */
+        get: operations["provider"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/healthz": {
         parameters: {
             query?: never;
@@ -313,6 +443,129 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/media/grants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask for an upload grant.
+         * @description The hub checks the request against section 7 of
+         *     docs/protocol/storage.md and against the account's limits at the hosted
+         *     provider, then signs an upload grant (section 10.2) with the hub grant
+         *     key for the device key that signed the request. The grant is valid
+         *     from the hub clock's reading for the time an upload of the size takes
+         *     at 1 Mbit/s plus a minute, at least 15 minutes and at most an hour.
+         *
+         *     The limits are checked against the usage the provider reports now. An
+         *     object whose bytes a live hold of the account already charges, such as
+         *     one uploaded again after the provider lost it, adds no bytes. The
+         *     provider checks the limits again when the upload starts and refuses one
+         *     that would pass a limit.
+         */
+        post: operations["post_grant"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/media/manifests/{manifest_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read a media manifest of the caller.
+         * @description The exact manifest envelope, when the hub received it, and where its
+         *     objects are. The request is signed by a device key of the manifest's
+         *     account. The hub authorizes this endpoint only for the creating
+         *     account. A manifest of another account, a manifest id the hub never
+         *     accepted, and one it no longer serves get the same 404. The hub serves
+         *     a manifest while it is not deleted, the signing key's revocation, if any, is recorded after the
+         *     receipt time, and, for a story, the hub clock is before its expiry time.
+         *
+         *     The JSON receipt is for creator workflow. A viewer must obtain a
+         *     hub-signed or directory-signed receipt before checking the signer's
+         *     standing.
+         *
+         *     `lost` means the latest recorded acknowledgement reported the object
+         *     absent. When the latest acknowledgement reports it present, the hub
+         *     uses the greatest acknowledged retention deadline recorded for the
+         *     manifest. The object is `unconfirmed` and has no location once the hub
+         *     clock reaches that deadline. A lost object has no location either, and
+         *     keeps `lost` set after that deadline passes.
+         */
+        get: operations["get_manifest"];
+        /**
+         * Register a media manifest.
+         * @description The body carries the manifest envelope the creator's device key signed.
+         *     The request must be signed by a device key of the manifest's account
+         *     and binds the manifest id in its path. The hub runs, in this order, and
+         *     the first check that fails decides the answer:
+         *
+         *     1. The path, the query (none) and the body.
+         *     2. The manifest id in the path against the content id of the envelope:
+         *        `manifest_id_mismatch`.
+         *     3. The envelope layout.
+         *     4. For a known manifest id, the hub verifies the signature and account
+         *        against the recorded acceptance and returns the original receipt or
+         *        `manifest_deleted`.
+         *     5. For a new manifest id, it verifies the signature, account and time
+         *        bounds before continuing.
+         *     6. Every entry lists no location or only the hosted provider:
+         *        `unsupported_location`.
+         *     7. The publish gate. For a new registration, the hub verifies objects
+         *        it has no recorded verification for (`objects_missing`,
+         *        `size_mismatch`, `hash_mismatch`). It then sends one lease for the
+         *        intended retention. The in-process provider applies the lease only
+         *        when every listed object is present at the atomic lease decision.
+         *        An `objects_missing` refusal from this decision leaves existing
+         *        holds unchanged and creates no holds. A subsequent loss can make an
+         *        object unavailable after that decision. `storage_full` means the
+         *        provider refused the lease for the account's byte limit and changed
+         *        nothing. If the provider applies a lease and the hub later refuses
+         *        or fails to record the registration, the resulting holds can remain
+         *        chargeable through the applied lease's deadline plus provider clock
+         *        skew. Missing-object, size-mismatch, and hash-mismatch responses
+         *        list the affected content ids in `objects`.
+         *     8. The hub reads its clock for the receipt time and checks step 5 again
+         *        at it.
+         *
+         *     The hub does not scan objects yet, which section 8 requires before it
+         *     publishes a manifest. See the module README.
+         */
+        put: operations["put_manifest"];
+        post?: never;
+        /**
+         * Delete a media manifest.
+         * @description The caller deletes one of its own manifests. The request is signed by a
+         *     device key of the account and binds the manifest id in its path.
+         *     Idempotent: 204 also when the manifest was deleted before. The hub
+         *     stops serving the manifest at once and never accepts its id again.
+         *     Deletion stops renewal for this manifest. A healthy, running provider
+         *     stops serving the bytes when every applied lease and upload hold that
+         *     keeps them has ended, plus clock skew, and must remove them within
+         *     one hour of that point. The hub records the greatest lease deadline
+         *     whose acknowledgement it successfully stored. The provider continues
+         *     to honor every applied lease and upload hold through its deadline
+         *     plus clock skew, including a lease whose acknowledgement the hub
+         *     failed to record (section 10.4 of docs/protocol/storage.md). A
+         *     manifest id the hub never accepted and a manifest of another account
+         *     get the same 404.
+         */
+        delete: operations["delete_manifest"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/posts/by-account/{account}": {
         parameters: {
             query?: never;
@@ -404,13 +657,16 @@ export interface paths {
         };
         /**
          * Read a post.
-         * @description The exact post envelope and its publication record. The answer holds no
-         *     key standing: a viewer takes the standing of the post's device key and
-         *     of the hub media key from signature-authenticated answers, as section 11
-         *     of docs/protocol/posts.md requires, which the key directory will give.
-         *     A post id the hub never published, one that was deleted, and one whose
-         *     signing key was revoked at or before its receipt time all get the same
-         *     404.
+         * @description The exact post envelope and its publication record, with the key
+         *     directory's answers a viewer needs to verify them (section 11 of
+         *     docs/protocol/posts.md): the key standing of the post's device key,
+         *     signed by the hub directory key, and the hub key certificates of the
+         *     media key that signed the record and of the directory key.
+         *     A viewer can verify the post from this response after it authenticates and pins the account's root key.
+         *     The directory answers are read after the post: a revocation recorded in
+         *     between shows in them. A post id the hub never published, one that was deleted, one whose
+         *     signing key was revoked at or before its receipt time, and one whose
+         *     signing key a hub key certificate also names all get the same 404.
          */
         get: operations["get_post"];
         /**
@@ -442,7 +698,8 @@ export interface paths {
          *     the hub media key in the same step.
          *
          *     Posts with images are refused with `media_not_supported` for now: the
-         *     hub side of the storage protocol does not exist yet.
+         *     hub does not scan media yet, and the posts module does not read
+         *     manifests yet.
          */
         put: operations["put_post"];
         post?: never;
@@ -842,6 +1099,29 @@ export interface components {
             recorded_at: number;
             revocation?: components["schemas"]["RevocationView"] | null;
         };
+        /**
+         * @description The key directory's answers a viewer needs to verify the posts of an
+         *     answer (section 11 of docs/protocol/posts.md), each once. They hold no
+         *     root key statement: a viewer can verify a post from them after it
+         *     authenticates and pins the account's root key.
+         */
+        DirectoryAnswers: {
+            /**
+             * @description The hub key certificate envelopes (structure type 48), signed by the
+             *     hub root key, of each hub media key that signed one of the records
+             *     and, when `key_standings` is not empty, of the hub directory key,
+             *     each in base64url without padding.
+             */
+            hub_key_certificates: string[];
+            /**
+             * @description A key standing envelope (structure type 49 of
+             *     docs/protocol/directory.md), signed by the hub directory key, for
+             *     each device key that signed one of the posts, in ascending order of
+             *     key id, each in base64url without padding. Each is at most 43200
+             *     seconds old when the hub sends it.
+             */
+            key_standings: string[];
+        };
         /** @description One page of the following feed. */
         FeedPage: {
             /**
@@ -851,6 +1131,8 @@ export interface components {
              *     the first page where this is true. Null without `since`.
              */
             caught_up?: boolean | null;
+            /** @description The directory answers for every post of the page. */
+            directory: components["schemas"]["DirectoryAnswers"];
             /**
              * @description On a page read without `cursor`: the mark to pass as `since` on a
              *     later walk. Every post published after this page was read is new
@@ -888,6 +1170,54 @@ export interface components {
             /** @description Whether the caller follows it. */
             following: boolean;
         };
+        /** @description What an upload grant is for. */
+        GrantBody: {
+            /** @description The content id of the bytes to upload, 66 lowercase hex digits. */
+            content_id: string;
+            /**
+             * Format: int32
+             * @description The media type code of section 7.1, one the hub knows.
+             */
+            media_type: number;
+            /**
+             * Format: int32
+             * @description The role code of section 7.2 the object will have in its manifest.
+             *     It decides the largest size.
+             */
+            role: number;
+            /**
+             * Format: int64
+             * @description The exact size of the bytes, from 1 to the largest size the role
+             *     allows (section 14 of docs/protocol/storage.md).
+             */
+            size: number;
+        };
+        /** @description An upload grant and where to use it. */
+        GrantView: {
+            /**
+             * @description The hosted provider's base URL (section 3 of
+             *     docs/protocol/storage-http.md). The app uploads to it.
+             */
+            base_url: string;
+            /**
+             * Format: int64
+             * @description When the grant stops being valid, by the hub clock, in seconds since
+             *     the Unix epoch.
+             */
+            expires_at: number;
+            /**
+             * @description The grant envelope the hub grant key signed, structure type 3, in
+             *     base64url without padding.
+             */
+            grant: string;
+            /** @description The grant id, 32 lowercase hex digits. */
+            grant_id: string;
+            /**
+             * @description The provider id of the hosted provider, the only provider that
+             *     accepts the grant, 64 lowercase hex digits.
+             */
+            provider_id: string;
+        };
         /** @description The body of a successful health check. */
         Health: {
             /**
@@ -906,6 +1236,70 @@ export interface components {
              *     only this account can take the handle.
              */
             held_until: number;
+        };
+        /** @description Every hub key certificate the hub holds. */
+        HubKeysView: {
+            /**
+             * @description Hub key certificate envelopes (structure type 48 of
+             *     docs/protocol/directory.md), each exactly as the hub root key signed
+             *     it, in base64url without padding: for every working key of every
+             *     role, active, retired or revoked, that the hub has certificates
+             *     for. A verifier adds each to its keyring.
+             */
+            certificates: string[];
+        };
+        /** @description The key standing answer of one device key. */
+        KeyStandingView: {
+            /**
+             * @description The key standing envelope (structure type 49), signed by the hub
+             *     directory key, in base64url without padding.
+             */
+            answer: string;
+        };
+        /** @description The key standing answers of every device key of an account. */
+        KeyStandingsView: {
+            /**
+             * @description One key standing envelope (structure type 49) for each device key
+             *     the hub recorded for the account, revoked ones included, in
+             *     ascending order of key id, in base64url without padding.
+             */
+            answers: string[];
+        };
+        /** @description A provider that serves an object. */
+        LocationView: {
+            /** @description The provider's base URL. */
+            base_url: string;
+            /** @description The provider id, 64 lowercase hex digits. */
+            provider_id: string;
+        };
+        /**
+         * @description A manifest of the caller, with its receipt. The JSON receipt is for
+         *     creator workflow. A viewer must obtain a hub-signed or directory-signed
+         *     receipt before checking the signer's standing.
+         */
+        ManifestView: {
+            /** @description The account the manifest names, 32 lowercase hex digits. */
+            account: string;
+            /**
+             * Format: int64
+             * @description The story's expiry time by the creator's clock, or null.
+             */
+            expires_at?: number | null;
+            /**
+             * @description The manifest envelope exactly as the hub accepted it, in base64url
+             *     without padding.
+             */
+            manifest: string;
+            /** @description The manifest id, 66 lowercase hex digits. */
+            manifest_id: string;
+            /** @description The objects, in the manifest's order. */
+            objects: components["schemas"]["ObjectView"][];
+            /**
+             * Format: int64
+             * @description When the hub received the manifest, by the hub clock. No signature
+             *     binds it, so it is for the creator's workflow only.
+             */
+            received_at: number;
         };
         /**
          * @description A reserved account id and the first device certificate for it.
@@ -955,6 +1349,14 @@ export interface components {
              */
             recipient_key: string;
         };
+        /** @description A manifest to register. */
+        NewManifest: {
+            /**
+             * @description The manifest envelope the creator's device key signed, structure
+             *     type 1 of docs/protocol/storage.md, in base64url without padding.
+             */
+            manifest: string;
+        };
         /** @description A post to publish. */
         NewPost: {
             /**
@@ -978,6 +1380,44 @@ export interface components {
              *     base64url without padding.
              */
             sign_out: string;
+        };
+        /** @description One object of a manifest, from the manifest the hub verified. */
+        ObjectView: {
+            /** @description The content id, 66 lowercase hex digits. */
+            content_id: string;
+            /**
+             * @description Where to fetch the object. A viewer verifies the bytes against the
+             *     content id and size, wherever they come from. Empty for an object
+             *     that is lost or unconfirmed.
+             */
+            locations: components["schemas"]["LocationView"][];
+            /**
+             * @description `lost` means the latest recorded acknowledgement reported the
+             *     object absent. A lost object has no location.
+             */
+            lost: boolean;
+            /**
+             * Format: int32
+             * @description The media type code.
+             */
+            media_type: number;
+            /**
+             * Format: int32
+             * @description The role code.
+             */
+            role: number;
+            /**
+             * Format: int64
+             * @description The size in bytes.
+             */
+            size: number;
+            /**
+             * @description When the latest acknowledgement reports the object present, the hub
+             *     uses the greatest acknowledged retention deadline recorded for the
+             *     manifest. The object is `unconfirmed` and has no location once the
+             *     hub clock reaches that deadline.
+             */
+            unconfirmed: boolean;
         };
         /**
          * @description A profile as its own account sees it: the public profile and what only
@@ -1021,8 +1461,24 @@ export interface components {
              */
             updated_at: number;
         };
+        /** @description One post with its record and the directory answers that verify it. */
+        PostAnswer: {
+            /**
+             * @description The directory answers for the post's signing key and the record's
+             *     media key.
+             */
+            directory: components["schemas"]["DirectoryAnswers"];
+            /** @description The post envelope, in base64url without padding. */
+            post: string;
+            /** @description The post id, 66 lowercase hex digits. */
+            post_id: string;
+            /** @description The publication record, in base64url without padding. */
+            publication: string;
+        };
         /** @description One page of a creator's posts. */
         PostPage: {
+            /** @description The directory answers for every post of the page. */
+            directory: components["schemas"]["DirectoryAnswers"];
             /**
              * @description The cursor of the next page, or null on the last page. Treat it as
              *     opaque.
@@ -1075,6 +1531,15 @@ export interface components {
             detail?: string | null;
             /** @description A URI that identifies this occurrence. */
             instance?: string | null;
+            /**
+             * @description The content ids of the objects that caused the problem, as 66
+             *     lowercase hex digits each, in the order of the request. An
+             *     extension member in the sense of RFC 9457. The media module sets it
+             *     when the objects of a media manifest fail the publish gate of
+             *     section 8 of `docs/protocol/storage.md`, so that the app knows
+             *     which objects to upload again.
+             */
+            objects?: string[] | null;
             /**
              * @description A JSON Pointer (RFC 6901) to the member of the request body that
              *     caused the problem, such as `/handle`. An extension member in the
@@ -1172,6 +1637,14 @@ export interface components {
              */
             handle: string;
         };
+        /** @description The provider entry of a storage provider. */
+        ProviderView: {
+            /**
+             * @description The provider entry envelope (structure type 51), signed by the hub
+             *     directory key, in base64url without padding.
+             */
+            entry: string;
+        };
         /** @description A published post's id and its publication record. */
         PublishedView: {
             /**
@@ -1186,6 +1659,23 @@ export interface components {
              *     original record.
              */
             publication: string;
+        };
+        /** @description What the hub recorded when it accepted a manifest. */
+        ReceiptView: {
+            /**
+             * Format: int64
+             * @description The story's expiry time by the creator's clock, or null for a
+             *     manifest that does not expire.
+             */
+            expires_at?: number | null;
+            /** @description The manifest id, 66 lowercase hex digits. */
+            manifest_id: string;
+            /**
+             * Format: int64
+             * @description When the hub received the manifest, by the hub clock, in seconds
+             *     since the Unix epoch. A retry gets the first receipt time.
+             */
+            received_at: number;
         };
         /** @description An account id the hub handed out for a root key. */
         Reservation: {
@@ -1251,6 +1741,14 @@ export interface components {
              */
             recorded_at: number;
         };
+        /** @description The root key statement of an account. */
+        RootKeyView: {
+            /**
+             * @description The root key statement envelope (structure type 50), signed by the
+             *     hub directory key, in base64url without padding.
+             */
+            statement: string;
+        };
         /**
          * @description A rule that sorts a list, by name.
          *
@@ -1275,6 +1773,272 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    account_key_standings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The account id, 32 lowercase hex digits. */
+                account: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The answers. `Cache-Control: public, max-age=N`: N is the smaller of the rest of the directory signing window and 43200 minus the age of the oldest answer, or `no-store` for an empty list or if that is 0. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeyStandingsView"];
+                };
+            };
+            /** @description `malformed`: the account id is not 32 lowercase hex digits, or the request has a query. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `unknown_account`: the account does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal error. The hub also answers 500 when a recorded device certificate, revocation or sign-out of a key does not verify at the time the hub recorded it: it signs no key standing for that key and logs the evidence failure. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `hub_key_unusable`: the process cannot serve with its current directory configuration or key. `busy`: the lookup reached its work limit. Retry after the number of seconds in `Retry-After`. A database failure can also return 503. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before asking again. Sent with `busy` only. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    root_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The account id, 32 lowercase hex digits. */
+                account: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The statement. `Cache-Control: public, max-age=N`: N is the smaller of the rest of the directory signing window and 43200 minus the age of the answer, or `no-store` if that is 0. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RootKeyView"];
+                };
+            };
+            /** @description `malformed`: the account id is not 32 lowercase hex digits, or the request has a query. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `unknown_account`: the account does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `hub_key_unusable`: the process cannot serve with its current directory configuration or key. `busy`: the lookup reached its work limit. Retry after the number of seconds in `Retry-After`. A database failure can also return 503. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before asking again. Sent with `busy` only. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    hub_keys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Every hub key certificate. `Cache-Control: public, max-age=3600`. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HubKeysView"];
+                };
+            };
+            /** @description `malformed`: the request has a query. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `hub_key_unusable`: the process cannot serve with its current directory configuration or key. `busy`: the lookup reached its work limit. Retry after the number of seconds in `Retry-After`. A database failure can also return 503. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before asking again. Sent with `busy` only. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    key_standing: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The device key id, 64 lowercase hex digits. */
+                key_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The answer. `Cache-Control: public, max-age=N`: N is the smaller of the rest of the directory signing window and 43200 minus the age of the answer, or `no-store` if that is 0. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeyStandingView"];
+                };
+            };
+            /** @description `malformed`: the key id is not 64 lowercase hex digits, or the request has a query. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `unknown_key`: the hub has no record of the key. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal error. The hub also answers 500 when a recorded device certificate, revocation or sign-out of a key does not verify at the time the hub recorded it: it signs no key standing for that key and logs the evidence failure. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `hub_key_unusable`: the process cannot serve with its current directory configuration or key. `busy`: the lookup reached its work limit. Retry after the number of seconds in `Retry-After`. A database failure can also return 503. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before asking again. Sent with `busy` only. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    provider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The provider id, the key id of its identity key: 64 lowercase hex digits. */
+                provider_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The entry. `Cache-Control: public, max-age=N`: N is the smaller of the rest of the directory signing window and 43200 minus the age of the answer, or `no-store` if that is 0. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderView"];
+                };
+            };
+            /** @description `malformed`: the provider id is not 64 lowercase hex digits, or the request has a query. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `unknown_provider`: the hub answers for no provider with this id. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `hub_key_unusable`: the process cannot serve with its current directory configuration or key. `busy`: the lookup reached its work limit. Retry after the number of seconds in `Retry-After`. A database failure can also return 503. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before asking again. Sent with `busy` only. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     healthz: {
         parameters: {
             query?: never;
@@ -1682,7 +2446,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The hub returns 503 `export_unavailable` when it has no currently usable directory signing key and certificate. Without that code: the database failed or did not answer, or the hub waited five seconds for a pool connection and got none. */
+            /** @description `export_unavailable`: the hub directory key is not active and certified at the hub clock reading of the export, or the app has no signer of export headers. `hub_key_unusable`: this process's hub key configuration is not the active one, so it signs nothing with its hub keys. Without a code: the database failed or did not answer, or the hub waited five seconds for a pool connection and got none. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -1947,6 +2711,327 @@ export interface operations {
             };
         };
     };
+    post_grant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description What the grant is for. */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GrantBody"];
+            };
+        };
+        responses: {
+            /** @description The grant. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GrantView"];
+                };
+            };
+            /** @description `malformed`: the body does not parse, or names media type 0, role 0 or size 0, or the request has a query. `unknown_media_type`: a media type section 7.1 does not list. `over_limit`: a size above what the role allows. Or the signature header does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `storage_full`: the object would take the account above the bytes it may store at the hosted provider. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is larger than any body this module reads. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the account is at its concurrent-upload limit or its unexpired-grant limit. The response includes `Retry-After`. */
+            429: {
+                headers: {
+                    /** @description Seconds to wait before asking again. */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `hosted_storage_off`: the hub runs without hosted storage. `unavailable`: the hosted provider is not ready, with `Retry-After`. */
+            503: {
+                headers: {
+                    /** @description With `unavailable`: seconds to wait before asking again. */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_manifest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The manifest id, 66 lowercase hex digits. */
+                manifest_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The manifest, its receipt and its objects. The JSON receipt is for creator workflow. A viewer must obtain a hub-signed or directory-signed receipt before checking the signer's standing. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManifestView"];
+                };
+            };
+            /** @description `malformed`: the manifest id is not 66 lowercase hex digits with a known hash algorithm, or the request has a query or a body. Or the signature header does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `manifest_not_found`: the hub serves no manifest of the caller with this id. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is larger than any body this module reads. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `hosted_storage_off`: the hub runs without hosted storage. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    put_manifest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The manifest id, 66 lowercase hex digits: the content id of the envelope in the body. */
+                manifest_id: string;
+            };
+            cookie?: never;
+        };
+        /** @description The signed manifest envelope. */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewManifest"];
+            };
+        };
+        responses: {
+            /** @description The hub had accepted the manifest before. The answer has the first receipt. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReceiptView"];
+                };
+            };
+            /** @description The hub accepted the manifest now. */
+            201: {
+                headers: {
+                    /** @description The path of the manifest. */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReceiptView"];
+                };
+            };
+            /** @description `malformed`: the path, the query or the body does not parse, or the manifest breaks the format. `manifest_id_mismatch`: the path names another manifest id than the envelope's. `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`: the envelope or manifest. Or the signature header does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `wrong_signer`: the hub has no record of the manifest's signing key, the key acts for another account than the manifest names, or its revocation is recorded at or before the receipt time. `bad_signature`: the signature does not verify. `wrong_account`: the manifest names another account than the request. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `objects_missing`: the hosted provider does not hold the objects in `objects`; upload them again under new grants. `storage_full`: the hosted provider refused a lease because the account's holds would pass its byte limit; delete media to free space. `manifest_deleted`: the manifest id was deleted and is never accepted again. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is larger than the largest envelope in base64url. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_yet_valid`: created at is more than 300 seconds after the hub clock. `expired`: a story whose expiry time has passed, or whose created at lies 300 seconds or more before the hub clock. `unsupported_location`: the entries in `objects` list another provider. `size_mismatch`, `hash_mismatch`: the hosted provider serves other bytes for the objects in `objects`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `hosted_storage_off`: the hub runs without hosted storage. `unavailable`: the hosted provider is not ready, with `Retry-After`. */
+            503: {
+                headers: {
+                    /** @description With `unavailable`: seconds to wait before asking again. */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_manifest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The manifest id, 66 lowercase hex digits. */
+                manifest_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The manifest is deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `malformed`: the manifest id is not 66 lowercase hex digits with a known hash algorithm, or the request has a query or a body. Or the signature header does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `manifest_not_found`: no manifest of the caller has this id. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is larger than any body this module reads. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `hosted_storage_off`: the hub runs without hosted storage. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     list_account_posts: {
         parameters: {
             query?: {
@@ -1976,6 +3061,26 @@ export interface operations {
             /** @description `malformed`: the account id is not 32 lowercase hex digits, or the query has another parameter, or one twice. `invalid_cursor`: the cursor is malformed or belongs to another list. `invalid_limit`: the limit is not a whole number from 1 to 50. */
             400: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal error. The hub also answers 500 when a recorded device certificate, revocation or sign-out of a signing key does not verify at the time the hub recorded it: it signs no key standing for that key and logs the evidence failure. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `hub_key_unusable`: the directory cannot serve with its current configuration or key. A post read returns 503 `hub_key_unusable` if a publication record's media key is missing, revoked or outside its certificate window. The hub stops serving with that key at the latest certificate's `valid_until`. Verifiers allow a further 300 seconds of clock skew. `busy`: the directory reached its work limit or post eligibility changed during all three read attempts. Retry after the number of seconds in `Retry-After`. A database failure can also return 503. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before asking again. Sent with `busy` only. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -2045,6 +3150,26 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description Internal error. The hub also answers 500 when a recorded device certificate, revocation or sign-out of a signing key does not verify at the time the hub recorded it: it signs no key standing for that key and logs the evidence failure. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `hub_key_unusable`: the directory cannot serve with its current configuration or key. A post read returns 503 `hub_key_unusable` if a publication record's media key is missing, revoked or outside its certificate window. The hub stops serving with that key at the latest certificate's `valid_until`. Verifiers allow a further 300 seconds of clock skew. `busy`: the directory reached its work limit or post eligibility changed during all three read attempts. Retry after the number of seconds in `Retry-After`. A database failure can also return 503. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before asking again. Sent with `busy` only. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     get_post: {
@@ -2059,13 +3184,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The post and its record. */
+            /** @description The post, its record and the directory answers that verify them. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PostView"];
+                    "application/json": components["schemas"]["PostAnswer"];
                 };
             };
             /** @description `malformed`: the post id is not 66 lowercase hex digits with a known hash algorithm, or the request has a query. */
@@ -2080,6 +3205,26 @@ export interface operations {
             /** @description `post_not_found`: the hub serves no post with this id. */
             404: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal error. The hub also answers 500 when a recorded device certificate, revocation or sign-out of a signing key does not verify at the time the hub recorded it: it signs no key standing for that key and logs the evidence failure. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `hub_key_unusable`: the directory cannot serve with its current configuration or key. A post read returns 503 `hub_key_unusable` if a publication record's media key is missing, revoked or outside its certificate window. The hub stops serving with that key at the latest certificate's `valid_until`. Verifiers allow a further 300 seconds of clock skew. `busy`: the directory reached its work limit or post eligibility changed during all three read attempts. Retry after the number of seconds in `Retry-After`. A database failure can also return 503. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before asking again. Sent with `busy` only. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -2143,7 +3288,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `wrong_signer`: the hub has no record of the post's signing key, the key is not a device key of the request's account, or its revocation is recorded at or before the receipt time. `bad_signature`: the post's signature does not verify. `wrong_account`: the post names another account than the request. */
+            /** @description `wrong_signer`: the hub has no record of the post's signing key, the key is not a device key of the request's account, its revocation is recorded at or before the receipt time, or a hub key certificate the hub retained names the key. `bad_signature`: the post's signature does not verify. `wrong_account`: the post names another account than the request. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -2172,6 +3317,15 @@ export interface operations {
             };
             /** @description `not_yet_valid`: created at is more than 300 seconds after the hub clock. `media_not_supported`: the post names a media manifest, which the hub does not publish yet. `unsupported_block`, `invalid_characters`, `not_normalized`, `invalid_format`, `cluster_too_long`: a text block breaks the publish rule, with the block's index from 0 in `block`. `too_long`: the text blocks together have more than 5000 grapheme clusters. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `hub_key_unusable`: the hub media key cannot sign at the publication time. The hub stores the clock reading and creates no publication. A retry of a post published before gets it if the stored record's media signer is revoked or no longer usable, until a verifiable record is available. A configuration mismatch returns 503 `hub_key_unusable` before the publication transaction changes any post or publication record. Signed-request acceptance has already recorded the request's nonce, so a retry needs a fresh signed request. A database failure can also return 503. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

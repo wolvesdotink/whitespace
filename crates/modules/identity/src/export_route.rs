@@ -14,8 +14,8 @@ use tokio::time::Instant;
 use tracing::{debug, warn};
 use utoipa::ToSchema;
 use ws_core::{
-    AccountExport, AppState, BundleHeader, ExportChunk, ExportError, ExportSink, Problem,
-    SignedRequest,
+    AccountExport, AppState, BundleHeader, ExportChunk, ExportError, ExportHeaderSigner,
+    ExportSink, Problem, SignedRequest,
 };
 use ws_crypto::EncapsulationKey;
 use ws_protocol::identity::{
@@ -164,10 +164,12 @@ fn malformed(detail: &'static str) -> Failure {
         ),
         (
             status = 503,
-            description = "The hub returns 503 `export_unavailable` when it has no currently \
-                           usable directory signing key and certificate. Without that code: \
-                           the database failed or did not answer, or the hub waited five \
-                           seconds for a pool connection and got none.",
+            description = "`export_unavailable`: the hub directory key is not active and \
+                           certified at the hub clock reading of the export, or the app has no \
+                           signer of export headers. `hub_key_unusable`: this process's hub key \
+                           configuration is not the active one, so it signs nothing with its \
+                           hub keys. Without a code: the database failed or did not answer, or \
+                           the hub waited five seconds for a pool connection and got none.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -215,18 +217,22 @@ pub(crate) async fn export(
     // deadline. A timeout drops the connection, which closes it. The
     // server's own timers can also end preparation first, and their
     // errors mean the same.
-    let prepared =
-        tokio::time::timeout_at(deadline, prepare(&state, &account, &shared.env, deadline))
-            .await
-            .unwrap_or_else(|_| Err(busy()))
-            .map_err(|failure| match failure {
-                Failure::Database(err) if store::is_export_timeout(&err) => busy(),
-                other => other,
-            })?;
+    let prepared = tokio::time::timeout_at(
+        deadline,
+        prepare(&state, signer, &account, &shared.env, deadline),
+    )
+    .await
+    .unwrap_or_else(|_| Err(busy()))
+    .map_err(|failure| match failure {
+        Failure::Database(err) if store::is_export_timeout(&err) => busy(),
+        other => other,
+    })?;
     let Prepared { conn, exported_at } = prepared;
-    // The directory key and its certificate must be usable at the time the
-    // header carries, by the hub clock, however long the hub has run.
-    // Dropping the connection ends the export transaction.
+    // The directory key and its certificates must be usable at the time
+    // the header carries, by the hub clock, however long the hub has run.
+    // The export transaction holds the configuration row from before this
+    // check until it ends, so the certificates are the ones the hub
+    // retains. Dropping the connection ends the export transaction.
     if signer.check_usable(exported_at).is_err() {
         drop(conn);
         return Err(unavailable().into());
@@ -283,7 +289,7 @@ fn unavailable() -> Failure {
     Failure::refuse(
         Code::ExportUnavailable,
         Place::Content,
-        "The hub has no currently usable directory signing key and certificate.",
+        "The hub directory key is not active and certified at the time of this export.",
     )
 }
 
@@ -356,6 +362,7 @@ struct Prepared {
 /// time of the export. The export uses no other connection of the pool.
 async fn prepare(
     state: &AppState,
+    signer: &dyn ExportHeaderSigner,
     account: &AccountId,
     env: &Env,
     deadline: Instant,
@@ -386,7 +393,7 @@ async fn prepare(
             "an export runs without the client connection check"
         );
     }
-    lock(&mut conn, account, env, deadline).await?;
+    lock(&mut conn, signer, account, env, deadline).await?;
     let exported_at = store::peek_hub_clock(&mut conn, env).await?;
     hook!(env, ExportLocked);
     Ok(Prepared { conn, exported_at })
@@ -401,13 +408,15 @@ async fn prepare(
 /// connection.
 async fn lock(
     conn: &mut PgConnection,
+    signer: &dyn ExportHeaderSigner,
     account: &AccountId,
     env: &Env,
     deadline: Instant,
 ) -> Result<(), Failure> {
     for _ in 0..LOCK_ATTEMPTS {
-        match store::lock_for_export(conn, account, env, deadline).await? {
+        match store::lock_for_export(conn, signer, account, env, deadline).await? {
             ExportLock::Held => return Ok(()),
+            ExportLock::Unusable(why) => return Err(Failure::HubKeyUnusable(why)),
             ExportLock::InProgress => {
                 return Err(Failure::refuse(
                     Code::ExportInProgress,

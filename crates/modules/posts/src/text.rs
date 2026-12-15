@@ -26,6 +26,14 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
 /// Parses exactly `2 * N` lowercase hex digits into `N` bytes. The length
 /// is checked before any digit is read.
 pub(crate) fn parse_hex<const N: usize>(text: &[u8]) -> Option<[u8; N]> {
+    let mut out = [0u8; N];
+    parse_hex_into(text, &mut out).then_some(out)
+}
+
+/// Parses exactly `2 * N` lowercase hex digits into `out`, in place, and
+/// returns whether `text` was that. A seed decodes into memory the caller
+/// clears, with no copy on the way, also when the text is malformed.
+pub(crate) fn parse_hex_into<const N: usize>(text: &[u8], out: &mut [u8; N]) -> bool {
     fn digit(c: u8) -> Option<u8> {
         match c {
             b'0'..=b'9' => Some(c - b'0'),
@@ -34,14 +42,16 @@ pub(crate) fn parse_hex<const N: usize>(text: &[u8]) -> Option<[u8; N]> {
         }
     }
     if text.len() != 2 * N {
-        return None;
+        return false;
     }
-    let mut out = [0u8; N];
     let (pairs, _) = text.as_chunks::<2>();
     for (byte, &[high, low]) in out.iter_mut().zip(pairs) {
-        *byte = (digit(high)? << 4) | digit(low)?;
+        match (digit(high), digit(low)) {
+            (Some(high), Some(low)) => *byte = (high << 4) | low,
+            _ => return false,
+        }
     }
-    Some(out)
+    true
 }
 
 /// Parses an account id: exactly 32 lowercase hex digits.

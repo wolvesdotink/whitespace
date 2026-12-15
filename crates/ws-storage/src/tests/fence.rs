@@ -39,7 +39,7 @@ async fn nothing_left(f: &Fixture) {
 /// server then releases every lock of the session.
 async fn end_staging_session(pool: &PgPool) {
     let pids: Vec<i32> = sqlx::query_scalar(
-        "SELECT pid FROM pg_locks WHERE locktype = 'advisory' AND granted \
+        "SELECT DISTINCT pid FROM pg_locks WHERE locktype = 'advisory' AND granted \
          AND database = (SELECT oid FROM pg_database WHERE datname = current_database())",
     )
     .fetch_all(pool)

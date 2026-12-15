@@ -27,8 +27,9 @@
 //! # Signing
 //!
 //! [`ExportHeaderSigner`] is how the route gets the export header signed
-//! with a hub key, without knowing where the key comes from. The binary
-//! that builds the app state provides it.
+//! with the hub directory key, without depending on the module that holds
+//! it. The directory module implements it with the key it loaded and
+//! checked at start, and the binary puts it into the app state.
 //!
 //! The caller runs every section in one `REPEATABLE READ`, read-only
 //! transaction, so the bundle shows the hub's records as of one moment.
@@ -78,6 +79,12 @@ impl From<crate::LookupError> for ExportError {
         match error {
             crate::LookupError::Database(e) => Self::Database(e),
             crate::LookupError::Internal(m) => Self::Internal(m),
+            // The lookups of an export section, the account standing and
+            // the follow graph, sign nothing and have no work limit.
+            crate::LookupError::HubKeyUnusable(_) => {
+                Self::Internal("a lookup of an export section found a hub key unusable")
+            }
+            crate::LookupError::Busy => Self::Internal("a lookup of an export section was busy"),
         }
     }
 }
@@ -217,8 +224,14 @@ impl ExportSink {
 /// do so. Section 10.9 of `docs/protocol/identity.md`: the key is the hub
 /// directory key.
 ///
-/// The binary that builds the app state implements it, so the source of
-/// the key can change without touching the identity module.
+/// The directory module implements it with the directory key and the
+/// certificates it checked at start, so the identity module signs with
+/// the same key as the directory's answers without depending on that
+/// module. The route calls, for each export and in this order,
+/// [`check_configuration`](Self::check_configuration) in the export's own
+/// transaction before it takes the account's locks,
+/// [`check_usable`](Self::check_usable) at the hub clock reading the
+/// header carries, and then [`sign`](Self::sign).
 pub trait ExportHeaderSigner: Send + Sync + 'static {
     /// Signs `header`.
     ///
@@ -244,6 +257,24 @@ pub trait ExportHeaderSigner: Send + Sync + 'static {
     /// [`Error::WrongSigner`](ws_protocol::Error::WrongSigner) if the key is
     /// not usable at `at`.
     fn check_usable(&self, at: ws_protocol::UnixTime) -> Result<(), ws_protocol::Error>;
+
+    /// Checks, in the caller's transaction on `conn`, that this process's
+    /// hub key configuration is the active one, as
+    /// [`HubDirectory::check_configuration`](crate::HubDirectory::check_configuration)
+    /// does for the other uses of the directory key, and holds the
+    /// configuration row shared until the caller's transaction ends. Call
+    /// it before any lock of an account or a device key, and before the
+    /// transaction becomes read-only.
+    ///
+    /// # Errors
+    ///
+    /// [`LookupError::HubKeyUnusable`](crate::LookupError::HubKeyUnusable)
+    /// when another configuration is active, or none was activated, and
+    /// [`LookupError::Database`](crate::LookupError::Database) when the
+    /// database fails, a serialization failure of the caller's snapshot
+    /// included.
+    fn check_configuration<'a>(&'a self, conn: &'a mut PgConnection)
+    -> crate::LookupFuture<'a, ()>;
 }
 
 /// What the header line of the bundle says besides the format and the

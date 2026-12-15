@@ -19,6 +19,8 @@ ws-identity.workspace = true
 ws-profiles.workspace = true
 ws-social.workspace = true
 ws-posts.workspace = true
+ws-media.workspace = true
+ws-directory.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true

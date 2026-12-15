@@ -62,8 +62,9 @@ pub enum Code {
     ExportInProgress,
     /// `export_busy`: the hub runs as many exports as it allows at once.
     ExportBusy,
-    /// `export_unavailable`: the hub has no key to sign export headers
-    /// with, so it cannot seal an export.
+    /// `export_unavailable`: the hub has no signer of export headers, or
+    /// its directory key is not active and certified at the export's hub
+    /// clock reading, so it cannot seal an export.
     ExportUnavailable,
 }
 
@@ -252,6 +253,11 @@ pub(crate) enum Failure {
     /// The hub's own records are inconsistent, or a protocol call failed in
     /// a way that input cannot cause.
     Internal(&'static str),
+    /// The export signer's configuration check refused: this process's hub
+    /// key configuration is not the active one. 503 with
+    /// [`ws_core::HUB_KEY_UNUSABLE`], the code of every module for it,
+    /// which is not a [`Code`]. The detail says why, for the log only.
+    HubKeyUnusable(String),
 }
 
 impl Failure {
@@ -289,6 +295,15 @@ impl From<Failure> for Problem {
             Failure::Internal(what) => {
                 error!(what, "identity: internal error");
                 Problem::new(StatusCode::INTERNAL_SERVER_ERROR)
+            }
+            Failure::HubKeyUnusable(why) => {
+                error!(why, "identity: a hub key is unusable");
+                Problem::new(StatusCode::SERVICE_UNAVAILABLE)
+                    .with_code(ws_core::HUB_KEY_UNUSABLE)
+                    .with_detail(
+                        "The hub cannot sign with its directory key under its current hub key \
+                         configuration.",
+                    )
             }
         }
     }

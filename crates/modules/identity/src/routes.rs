@@ -22,7 +22,8 @@ use ws_protocol::{AccountId, KeyId, StructureType};
 use crate::env::Env;
 use crate::error::{Code, Failure, Place};
 use crate::store::{
-    self, AccountKeys, Creation, Deletion, Device, NewDevice, Revocation, RevocationKind,
+    self, AccountKeys, Creation, Deletion, Device, NewDevice, NewRevocationRecord, Revocation,
+    RevocationKind,
 };
 use crate::text;
 use crate::verifier::{IdentityVerifier, parse_signature};
@@ -570,6 +571,7 @@ async fn create(
         key_id: verified.contents().device_key_id(),
         device_key: verified.contents().device_key().as_bytes(),
         certificate: &certificate,
+        issued_at: verified.contents().issued_at(),
     };
 
     if reserved.is_some() {
@@ -799,6 +801,7 @@ async fn enrol(
         key_id: verified.contents().device_key_id(),
         device_key: verified.contents().device_key().as_bytes(),
         certificate: &certificate,
+        issued_at: verified.contents().issued_at(),
     };
     let (recorded, created) =
         store::add_device(state.pool(), &account, &device, &enrolment, verifier.env()).await?;
@@ -878,12 +881,16 @@ async fn revoke(
     let verified = SignedDeviceRevocation::from_bytes(&bytes)
         .and_then(|signed| signed.verify(&root_key, &account, shared.env.now()))
         .map_err(|err| Failure::protocol(err, Place::Content, "revocation"))?;
+    let record = NewRevocationRecord {
+        kind: RevocationKind::DeviceRevocation,
+        envelope: &bytes,
+        signed_at: verified.contents().signed_at(),
+    };
     let (device, created) = store::record_revocation(
         state.pool(),
         &account,
         &verified.contents().device_key(),
-        RevocationKind::DeviceRevocation,
-        &bytes,
+        &record,
         &shared.env,
     )
     .await?;
@@ -978,18 +985,16 @@ async fn sign_out(
         )
         .into());
     };
-    signed
+    let verified = signed
         .verify(&stored_key(&key_bytes)?, &account, shared.env.now())
         .map_err(|err| Failure::protocol(err, Place::Content, "sign-out"))?;
-    let (device, created) = store::record_revocation(
-        state.pool(),
-        &account,
-        &signer,
-        RevocationKind::SignOut,
-        &bytes,
-        &shared.env,
-    )
-    .await?;
+    let record = NewRevocationRecord {
+        kind: RevocationKind::SignOut,
+        envelope: &bytes,
+        signed_at: verified.contents().signed_at(),
+    };
+    let (device, created) =
+        store::record_revocation(state.pool(), &account, &signer, &record, &shared.env).await?;
     Ok((created_or_ok(created), Json(receipt(&device)?)))
 }
 

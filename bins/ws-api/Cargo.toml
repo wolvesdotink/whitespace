@@ -10,12 +10,12 @@ publish.workspace = true
 
 [dependencies]
 axum = { workspace = true, features = ["http1", "json", "matched-path", "tokio"] }
-base64.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "time"] }
+tokio-util = { workspace = true, features = ["rt"] }
 tower = { workspace = true }
 tower-http = { workspace = true, features = ["limit", "trace"] }
 tracing.workspace = true
@@ -25,19 +25,31 @@ uuid.workspace = true
 ws-app.workspace = true
 ws-core.workspace = true
 ws-crypto.workspace = true
+ws-directory.workspace = true
 ws-identity.workspace = true
+ws-media.workspace = true
 ws-posts.workspace = true
 ws-protocol.workspace = true
 ws-social.workspace = true
+ws-storage.workspace = true
+ws-storage-http.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+base64.workspace = true
 futures-util.workspace = true
 # sqlx::test needs "migrate" even with `migrations = false`. Tests only.
 sqlx = { workspace = true, features = ["macros", "migrate"] }
 tokio = { workspace = true, features = ["io-util"] }
 tower = { workspace = true, features = ["util"] }
+# The client core, tested against the real routes in tests/client_core.rs.
+ws-ffi.workspace = true
 ws-profiles.workspace = true
 
 [lints]
 workspace = true
+
+# The example's tests check its database protocol against Postgres.
+[[example]]
+name = "test_hub"
+test = true

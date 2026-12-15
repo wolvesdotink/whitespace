@@ -8,6 +8,7 @@
 #![allow(dead_code)]
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use axum::Router;
@@ -245,6 +246,10 @@ pub struct Hub {
     pub hub_root: Arc<SigningKey>,
     /// This test's database slot, see [`DATABASE_SLOTS`].
     pub slot: Arc<tokio::sync::SemaphorePermit<'static>>,
+    /// Set it to false, and the export signer's configuration check
+    /// refuses, as when another process activated another hub key
+    /// configuration.
+    pub configuration_active: Arc<AtomicBool>,
 }
 
 impl Hub {
@@ -274,11 +279,13 @@ impl Hub {
             .migrate(&pool)
             .await
             .unwrap_or_else(|err| panic!("{err}"));
+        let signer = TestExportSigner::new(&hub_root);
+        let configuration_active = Arc::clone(&signer.active);
         let state = AppState::new(pool.clone())
             .with_request_verifier(verifier)
             .with_account_standing(IdentityDirectory::with_clock(clock.clone()))
             .with_account_exports(registry.account_exports())
-            .with_export_signer(TestExportSigner::new(&hub_root));
+            .with_export_signer(signer);
         let (router, _) = registry.router().split_for_parts();
         Self {
             router: router.with_state(state),
@@ -287,6 +294,7 @@ impl Hub {
             audience,
             hub_root,
             slot,
+            configuration_active,
         }
     }
 
@@ -733,6 +741,9 @@ pub struct TestExportSigner {
     key: SigningKey,
     certificate: Vec<u8>,
     keyring: HubKeyring,
+    /// Whether the configuration check passes, see
+    /// [`Hub::configuration_active`].
+    active: Arc<AtomicBool>,
 }
 
 /// Until when the certificate of [`TestExportSigner`] is valid.
@@ -762,6 +773,7 @@ impl TestExportSigner {
             key,
             certificate,
             keyring,
+            active: Arc::new(AtomicBool::new(true)),
         }
     }
 }
@@ -777,5 +789,23 @@ impl ExportHeaderSigner for TestExportSigner {
 
     fn check_usable(&self, at: UnixTime) -> Result<(), ws_protocol::Error> {
         ws_protocol::identity::check_export_signer(&self.keyring, &key_id(&self.key), at)
+    }
+
+    /// Runs a statement on the export's connection, as the directory's
+    /// check does, without taking a lock another test transaction needs.
+    fn check_configuration<'a>(
+        &'a self,
+        conn: &'a mut sqlx::PgConnection,
+    ) -> ws_core::LookupFuture<'a, ()> {
+        Box::pin(async move {
+            sqlx::query("SELECT 1").execute(&mut *conn).await?;
+            if self.active.load(Ordering::SeqCst) {
+                Ok(())
+            } else {
+                Err(ws_core::LookupError::HubKeyUnusable(
+                    "another process activated a different hub key configuration".to_owned(),
+                ))
+            }
+        })
     }
 }

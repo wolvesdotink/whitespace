@@ -1,0 +1,162 @@
+// Where the device keeps its keys and its viewer state.
+
+import type { Clock, ViewerState, WhitespaceCrypto } from "./core.ts";
+
+/**
+ * The names this package stores under.
+ *
+ * - `account` holds the account record: the root key, the session until
+ *   `markSignedOut`, a state and an attempt count. It holds the enrolment
+ *   body too until account creation has been finalized locally, and it is
+ *   gone once the record has been discarded. Only the account helpers
+ *   write it (see `createAccount`).
+ * - `viewer-state` holds the stored `ViewerState`.
+ */
+export type StoreName = "account" | "viewer-state";
+
+/**
+ * Storage for secret bytes on this device. The app implements it over the
+ * platform's key storage: the iOS Keychain, Android's Keystore-backed
+ * storage, or on the web whatever the app decides (see the README for what
+ * each one protects).
+ *
+ * An implementation must guarantee:
+ *
+ * - Atomicity. Each call acts on one name in one step. A reader sees the
+ *   value before a change or the value after it, never part of one. Each
+ *   `replace` compares against the value present at its own atomic write
+ *   point. This must hold for every caller that shares the storage, such
+ *   as two tabs or two processes, not only within one JavaScript realm.
+ * - Durability. A persistent implementation must retain a completed change
+ *   across restart and return it on a later read unless another operation
+ *   has changed the value.
+ * - Failure. A call that rejects has either changed nothing or made its
+ *   whole change. It never leaves part of a value. The caller cannot tell
+ *   which, so it reads the value again before it relies on either.
+ * - Copies. `get` returns a new array the caller may wipe. The store must
+ *   finish using caller-owned buffers before the operation settles,
+ *   including on rejection.
+ */
+export interface SecretStore {
+  /** The value under `name`, or `null` if there is none. */
+  get(name: StoreName): Promise<Uint8Array | null>;
+  /** Stores `value` under `name`, whatever was there. */
+  set(name: StoreName, value: Uint8Array): Promise<void>;
+  /** Removes the value under `name`, if there is one. */
+  delete(name: StoreName): Promise<void>;
+  /**
+   * If the value under `name` is byte for byte `expected`, or there is no
+   * value and `expected` is `null`, replaces it with `next` (removes it if
+   * `next` is `null`) and resolves `true`. Otherwise changes nothing and
+   * resolves `false`. `replace(name, null, value)` creates a value only if
+   * none exists.
+   */
+  replace(name: StoreName, expected: Uint8Array | null, next: Uint8Array | null): Promise<boolean>;
+}
+
+function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  let difference = 0;
+  for (let i = 0; i < a.length; i++) difference |= (a[i] ?? 0) ^ (b[i] ?? 0);
+  return difference === 0;
+}
+
+/**
+ * A `SecretStore` in JavaScript memory, for tests and for sessions that
+ * should end with the page. Each call completes in one step of the
+ * JavaScript event loop, which makes it atomic within one realm. It
+ * protects nothing: any script in the realm can reach what it holds, and
+ * the bytes are gone when the realm ends.
+ */
+export class MemorySecretStore implements SecretStore {
+  #values = new Map<StoreName, Uint8Array>();
+
+  async get(name: StoreName): Promise<Uint8Array | null> {
+    const value = this.#values.get(name);
+    // `new Uint8Array(value)` copies. `slice` would not for a Node Buffer,
+    // whose `slice` returns a view of the same memory.
+    return value === undefined ? null : new Uint8Array(value);
+  }
+
+  async set(name: StoreName, value: Uint8Array): Promise<void> {
+    // The copy comes first, so a copy that fails leaves the old value.
+    const copy = new Uint8Array(value);
+    this.#store(name, copy);
+  }
+
+  async delete(name: StoreName): Promise<void> {
+    this.#store(name, null);
+  }
+
+  async replace(
+    name: StoreName,
+    expected: Uint8Array | null,
+    next: Uint8Array | null,
+  ): Promise<boolean> {
+    // Both copies come first, so a copy that fails changes nothing.
+    const want = expected === null ? null : new Uint8Array(expected);
+    const copy = next === null ? null : new Uint8Array(next);
+    const current = this.#values.get(name) ?? null;
+    const matches = current === null || want === null ? current === want : sameBytes(current, want);
+    want?.fill(0);
+    if (!matches) {
+      copy?.fill(0);
+      return false;
+    }
+    this.#store(name, copy);
+    return true;
+  }
+
+  #store(name: StoreName, value: Uint8Array | null): void {
+    this.#values.get(name)?.fill(0);
+    if (value === null) this.#values.delete(name);
+    else this.#values.set(name, value);
+  }
+
+  toJSON(): { readonly type: "MemorySecretStore" } {
+    return { type: "MemorySecretStore" };
+  }
+}
+
+/** @internal Stores `bytes` and wipes them, also when storing fails. */
+export async function put(store: SecretStore, name: StoreName, bytes: Uint8Array): Promise<void> {
+  try {
+    await store.set(name, bytes);
+  } finally {
+    bytes.fill(0);
+  }
+}
+
+/** @internal Reads `name`, passes it to `load` and wipes the bytes read. */
+export async function take<T>(
+  store: SecretStore,
+  name: StoreName,
+  load: (bytes: Uint8Array) => T,
+): Promise<T | null> {
+  const bytes = await store.get(name);
+  if (bytes === null) return null;
+  try {
+    return load(bytes);
+  } finally {
+    bytes.fill(0);
+  }
+}
+
+export function saveViewerState(store: SecretStore, state: ViewerState): Promise<void> {
+  return put(store, "viewer-state", state.exportForDeviceStorage());
+}
+
+/**
+ * Loads the viewer state. `clock` defaults to `systemClock`, and restore
+ * reads it once to load the stored state.
+ */
+export function loadViewerState(
+  crypto: WhitespaceCrypto,
+  store: SecretStore,
+  hubRootKey: Uint8Array,
+  clock?: Clock,
+): Promise<ViewerState | null> {
+  return take(store, "viewer-state", (bytes) =>
+    crypto.restoreViewerState(hubRootKey, bytes, clock),
+  );
+}

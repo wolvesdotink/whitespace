@@ -81,8 +81,8 @@ async fn a_post_whose_key_was_revoked_at_its_receipt_time_is_not_served(pool: Pg
     );
 
     // R one second after the first receipt time serves the first post. The
-    // answer holds no key standing, and the post verifies with the hub's
-    // own record of R.
+    // answer holds no unsigned key standing, and the post verifies with the
+    // hub's own record of R.
     site.revoke_at(quill.key_id(), START + 1).await;
     let read = site.read(&post_id(&at_r)).await;
     let body = read.assert_status(StatusCode::OK);
@@ -318,7 +318,8 @@ async fn every_route_is_described_with_its_codes(pool: PgPool) {
             );
         }
     }
-    // The module serves no key standing.
+    // The module serves no unsigned key standing: only the directory's
+    // signed answers, in `directory`.
     assert!(paths["/posts/media-keys"].is_null(), "{paths:#}");
     let schemas = &description["components"]["schemas"];
     for name in [
@@ -330,12 +331,21 @@ async fn every_route_is_described_with_its_codes(pool: PgPool) {
     ] {
         assert!(schemas[name].is_null(), "{name} is described");
     }
-    for name in ["PostView", "PostPage", "FeedPage"] {
+    for name in ["PostView", "PostAnswer", "PostPage", "FeedPage"] {
         assert!(
             schemas[name]["properties"]["keys"].is_null(),
             "{name} has keys"
         );
     }
+    for name in ["PostAnswer", "PostPage", "FeedPage"] {
+        assert!(
+            schemas[name]["properties"]["directory"].is_object(),
+            "{name} has no directory answers"
+        );
+    }
+    let answers = &schemas["DirectoryAnswers"]["properties"];
+    assert!(answers["key_standings"].is_object(), "{answers:#}");
+    assert!(answers["hub_key_certificates"].is_object(), "{answers:#}");
     // Every code appears in the description of some answer.
     let text = description.to_string();
     for code in Code::ALL {

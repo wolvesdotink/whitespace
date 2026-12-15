@@ -149,3 +149,50 @@ async fn a_download_whose_signal_is_set_reads_nothing_more(pool: PgPool) {
     deleting.release(1);
     join(delisting).await.unwrap();
 }
+
+/// Opening an object whose file is gone serves nothing and detaches it,
+/// so no answer can describe bytes the provider no longer has.
+#[sqlx::test(migrations = false)]
+async fn an_object_whose_file_is_gone_is_not_opened(pool: PgPool) {
+    let f = Hooked::new(pool).await;
+    let bytes = object(6, 100);
+    let id = f.put(&bytes).await;
+    let files = f.files().objects;
+    std::fs::remove_file(f.dir.path().join("objects").join(&files[0])).unwrap();
+    assert_eq!(code(f.provider.open(id, None).await), "not_found");
+    assert_eq!(
+        f.sql_count("SELECT count(*) FROM storage.objects WHERE generation IS NOT NULL")
+            .await,
+        0
+    );
+}
+
+/// A download finds the file gone and, before it reconciles, another
+/// download detaches the object and an upload repairs it. The first
+/// download's reconciliation leaves the new generation alone, and it
+/// serves the repaired bytes.
+#[sqlx::test(migrations = false)]
+async fn a_download_that_races_a_repair_serves_the_new_generation(pool: PgPool) {
+    let f = Hooked::new(pool).await;
+    let bytes = object(7, 100);
+    let id = f.put(&bytes).await;
+    let files = f.files().objects;
+    std::fs::remove_file(f.dir.path().join("objects").join(&files[0])).unwrap();
+
+    let missing = Pause::install(&f.hooks, HookPoint::DownloadMissing, 1);
+    let p = f.provider.clone();
+    let first = tokio::spawn(async move { read(&p, id, None).await });
+    missing.reached(1).await;
+    // A second download passes the hook, detaches, and finds nothing.
+    assert_eq!(code(f.read(id).await), "not_found");
+    f.put(&bytes).await;
+    assert_eq!(f.files().objects.len(), 1);
+    assert_ne!(f.files().objects, files);
+    missing.release(1);
+    assert_eq!(join(first).await.unwrap(), bytes);
+    assert_eq!(
+        f.sql_count("SELECT count(*) FROM storage.objects WHERE generation IS NOT NULL")
+            .await,
+        1
+    );
+}

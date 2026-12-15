@@ -9,7 +9,9 @@ use ws_core::Problem;
 use ws_storage::{ProviderError, Refusal};
 
 /// The status of a problem code, by the two tables of section 9. A code
-/// the tables do not list is a failure of the provider.
+/// the tables do not list is a failure of the provider. `storage_full`
+/// has no status of its own: it appears only inside a 200 lease batch
+/// answer, so as the code of a whole answer it would be a failure.
 pub fn status_of(code: &str) -> StatusCode {
     match code {
         "malformed"
@@ -134,6 +136,7 @@ mod tests {
             ("unsupported_media_type", 415),
             ("rate_limited", 429),
             ("provider_failure", 500),
+            ("storage_full", 500),
             ("unavailable", 503),
             ("precondition_failed", 412),
         ] {

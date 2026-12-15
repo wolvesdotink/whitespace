@@ -171,6 +171,11 @@ fn lookup_failure(error: ws_core::LookupError) -> Failure {
     match error {
         ws_core::LookupError::Database(err) => Failure::Database(err),
         ws_core::LookupError::Internal(what) => Failure::Internal(what),
+        // The account standing signs nothing and has no work limit.
+        ws_core::LookupError::HubKeyUnusable(_) => {
+            Failure::Internal("an account standing lookup found a hub key unusable")
+        }
+        ws_core::LookupError::Busy => Failure::Internal("an account standing lookup was busy"),
     }
 }
 

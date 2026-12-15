@@ -787,6 +787,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "53c0fa8157de1303bfffdaa1cc2a673bfffb60102f76b0ef4441659124373fed"
 
 [[package]]
+name = "futures-macro"
+version = "0.3.34"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9fb9654ba8355388abeb8dcb4fc62f511300867002afc858860463bdd9fe0c44"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
 name = "futures-sink"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -806,6 +817,7 @@ checksum = "0d50a92467f8ba5dd6e3ee5d4bd04d73ab2e4e1c44474a0674821dfce14b79bc"
 dependencies = [
  "futures-core",
  "futures-io",
+ "futures-macro",
  "futures-sink",
  "futures-task",
  "memchr",
@@ -3331,6 +3343,7 @@ dependencies = [
  "bytes",
  "futures-core",
  "futures-sink",
+ "futures-util",
  "pin-project-lite",
  "tokio",
 ]
@@ -3812,6 +3825,7 @@ dependencies = [
  "sqlx",
  "thiserror",
  "tokio",
+ "tokio-util",
  "tower",
  "tower-http",
  "tracing",
@@ -3821,11 +3835,16 @@ dependencies = [
  "ws-app",
  "ws-core",
  "ws-crypto",
+ "ws-directory",
+ "ws-ffi",
  "ws-identity",
+ "ws-media",
  "ws-posts",
  "ws-profiles",
  "ws-protocol",
  "ws-social",
+ "ws-storage",
+ "ws-storage-http",
  "zeroize",
 ]
 
@@ -3840,7 +3859,9 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "ws-core",
+ "ws-directory",
  "ws-identity",
+ "ws-media",
  "ws-posts",
  "ws-profiles",
  "ws-social",
@@ -3885,6 +3906,41 @@ dependencies = [
 ]
 
 [[package]]
+name = "ws-directory"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tokio",
+ "tower",
+ "tracing",
+ "utoipa",
+ "utoipa-axum",
+ "ws-core",
+ "ws-crypto",
+ "ws-protocol",
+ "zeroize",
+]
+
+[[package]]
+name = "ws-ffi"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "js-sys",
+ "serde",
+ "serde_json",
+ "wasm-bindgen",
+ "ws-crypto",
+ "ws-protocol",
+ "zeroize",
+]
+
+[[package]]
 name = "ws-identity"
 version = "0.1.0"
 dependencies = [
@@ -3902,6 +3958,27 @@ dependencies = [
  "ws-core",
  "ws-crypto",
  "ws-protocol",
+]
+
+[[package]]
+name = "ws-media"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tokio",
+ "tower",
+ "tracing",
+ "utoipa",
+ "utoipa-axum",
+ "ws-core",
+ "ws-crypto",
+ "ws-protocol",
+ "ws-storage",
+ "zeroize",
 ]
 
 [[package]]
@@ -3971,6 +4048,16 @@ dependencies = [
  "unicode-normalization",
  "unicode-segmentation",
  "ws-crypto",
+]
+
+[[package]]
+name = "ws-rootkey"
+version = "0.1.0"
+dependencies = [
+ "rustix",
+ "ws-crypto",
+ "ws-protocol",
+ "zeroize",
 ]
 
 [[package]]

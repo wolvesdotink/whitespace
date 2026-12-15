@@ -41,6 +41,9 @@ mod points {
         /// The acceptance step recorded the request's nonce and is about to
         /// commit. It holds the lock on the key.
         RequestAccepted,
+        /// A revocation or sign-out passed its verification and is about
+        /// to start the transaction that records it. It holds no lock.
+        RevocationVerified,
         /// A revocation or sign-out was recorded and is about to commit. It
         /// holds the lock on the key.
         RevocationRecorded,

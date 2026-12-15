@@ -30,8 +30,8 @@ use crate::error::{Code, Failure};
 ///
 /// A post that names a media manifest is refused with
 /// `media_not_supported` where step 9 would compare its manifest with the
-/// one the hub received. The hub side of the storage protocol does not
-/// exist yet, so the hub receives no manifest, and the protocol call
+/// one the hub received. This module does not read the media module's
+/// manifests yet, so it compares no manifest, and the protocol call
 /// reports that step as `publication_mismatch`. Only step 9 gives that
 /// code here, because this call is given no record and no post id to
 /// compare. So a post with media gets every error of steps 4 to 8 first,

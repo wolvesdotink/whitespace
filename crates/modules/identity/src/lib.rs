@@ -51,9 +51,9 @@
 //! Every refusal is an RFC 9457 problem whose `code` member is the error
 //! code of section 16 of the identity protocol, or one of the API codes
 //! `key_in_use`, `revoked`, `unknown_account`, `account_exists`,
-//! `account_deleted`, `not_deleted`, `account_busy`, `export_in_progress`
-//! and `export_busy`. The status depends on the code and on where the check
-//! failed, see [`status`]:
+//! `account_deleted`, `not_deleted`, `account_busy`, `export_in_progress`,
+//! `export_busy` and `export_unavailable`. The status depends on the code
+//! and on where the check failed, see [`status`]:
 //!
 //! | Code | In the signature of a request | In the body or path |
 //! |---|---|---|
@@ -68,8 +68,12 @@
 //! | `unknown_account`, `not_deleted` | | 404 |
 //! | `account_deleted` | | 410 |
 //! | `export_busy` | | 429 |
+//! | `export_unavailable` | | 503 |
 //!
-//! A 401 carries `WWW-Authenticate: Whitespace-Signature`.
+//! A 401 carries `WWW-Authenticate: Whitespace-Signature`. An export of a
+//! process whose hub key configuration is not the active one gets 503
+//! `hub_key_unusable`, the code of `ws_core::HUB_KEY_UNUSABLE` that every
+//! other use of the hub keys answers with.
 //!
 //! # Signed requests for other modules
 //!
@@ -87,6 +91,15 @@
 //! dates something by the hub clock while it holds the lock never gets a
 //! time after R for a key it saw unrevoked. The posts module relies on it
 //! for the receipt time of a post.
+//!
+//! The module refuses a new certificate dated more than the clock skew
+//! after the hub clock reading that records it, and a revocation or
+//! sign-out dated more than the skew after R. Records from before that
+//! check keep the times the hub recorded, and nothing rewrites them. Such
+//! a legacy device key can still sign requests and posts the module
+//! accepts, but the directory module verifies the recorded evidence before
+//! it signs a key standing and answers 500 when it does not verify. So a
+//! publish can succeed and a later read of that post fail.
 //!
 //! # Account deletion and export
 //!

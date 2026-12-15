@@ -10,16 +10,26 @@
 //!
 //! - [`KeyDirectory`]: what the identity module records about device keys,
 //!   and the hub clock.
+//! - [`KeyRecords`]: the envelopes behind those records, from the identity
+//!   module: device certificates, revocations and root keys, exactly as
+//!   received.
 //! - [`FollowGraph`]: whom an account follows, from the social module.
 //! - [`AccountStanding`]: whether an account exists or was deleted, from
 //!   the identity module.
+//! - [`ManifestRecords`]: which media manifests the hub received, from
+//!   whom and when, from the media module.
+//! - [`HubDirectory`]: the signed answers of the key directory
+//!   (`docs/protocol/directory.md`), from the directory module. Unlike the
+//!   others it runs its own transactions, see its docs.
 
 use std::any::Any;
 use std::future::Future;
 use std::pin::Pin;
 
 use sqlx::PgConnection;
-use ws_protocol::{AccountId, KeyId, UnixTime};
+use ws_protocol::{AccountId, ContentId, KeyId, UnixTime};
+
+use crate::AppState;
 
 /// Why a call into another module's records failed.
 #[derive(Debug, thiserror::Error)]
@@ -30,10 +40,28 @@ pub enum LookupError {
     /// The other module's records are inconsistent.
     #[error("{0}")]
     Internal(&'static str),
+    /// The process cannot serve with its current hub key configuration or
+    /// key: a working key's certificates do not let it sign now, a hub key
+    /// has no certificate a verifier accepts, or another process activated
+    /// a different configuration. The detail says why, for the log. A route
+    /// answers it with 503 and the code [`HUB_KEY_UNUSABLE`].
+    #[error("hub key unusable: {0}")]
+    HubKeyUnusable(String),
+    /// The hub could not finish this lookup within its work limit. Ask
+    /// again. A route answers it with 503 and `Retry-After`.
+    #[error("busy: ask again")]
+    Busy,
 }
 
-/// A future returned by the methods of [`KeyDirectory`],
-/// [`FollowGraph`] and [`AccountStanding`].
+/// The problem code of a 503 answer for [`LookupError::HubKeyUnusable`],
+/// the same in every module.
+pub const HUB_KEY_UNUSABLE: &str = "hub_key_unusable";
+
+/// The problem code of a 503 answer for [`LookupError::Busy`], the same in
+/// every module. The answer carries `Retry-After`.
+pub const BUSY: &str = "busy";
+
+/// A future returned by the methods of the traits of this module.
 pub type LookupFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, LookupError>> + Send + 'a>>;
 
 /// What the hub recorded about one device key: the account it acts for,
@@ -181,4 +209,319 @@ pub trait AccountStanding: Any + Send + Sync + 'static {
         conn: &'a mut PgConnection,
         accounts: &'a [AccountId],
     ) -> LookupFuture<'a, Vec<AccountId>>;
+}
+
+/// What the hub recorded when it accepted a media manifest (section 8 of
+/// `docs/protocol/storage.md`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ManifestReceipt {
+    /// The account the manifest names, which is the account of the signed
+    /// request that registered it.
+    pub account: AccountId,
+    /// The key id of the device key that signed the manifest.
+    pub signer: KeyId,
+    /// When the hub received the manifest, by the hub clock of
+    /// [`KeyDirectory::hub_clock`]: the time that decides revocation for
+    /// the manifest (section 12 of `docs/protocol/storage.md`). A revocation
+    /// of the signing key that the hub records after it accepted the
+    /// manifest never has a time before this one.
+    pub received_at: UnixTime,
+    /// When the manifest expires, by the creator's signed clock, or `None`
+    /// for a manifest without an expiry time.
+    pub expires_at: Option<UnixTime>,
+    /// The manifest envelope exactly as the hub accepted it, or `None` once
+    /// the account deleted the manifest.
+    pub envelope: Option<Vec<u8>>,
+}
+
+impl ManifestReceipt {
+    /// Whether the account deleted the manifest.
+    pub fn is_deleted(&self) -> bool {
+        self.envelope.is_none()
+    }
+
+    /// Whether the hub serves the manifest at the hub clock reading `now`,
+    /// given `signer_revoked_at`, the time R the hub recorded for a
+    /// revocation of [`signer`](Self::signer), if any (the
+    /// [`DeviceKeyRecord::revoked_at`] of that key).
+    ///
+    /// It is live while it is not deleted, R is not at or before the
+    /// receipt time, and, for a manifest with an expiry time, `now` is
+    /// before that time. The hub decides expiry by its own clock without
+    /// the clock skew (section 17.2 of `docs/protocol/storage.md`), so a
+    /// story stops being live at exactly its expiry time.
+    pub fn is_live(&self, signer_revoked_at: Option<UnixTime>, now: UnixTime) -> bool {
+        !self.is_deleted()
+            && signer_revoked_at.is_none_or(|revoked| revoked > self.received_at)
+            && self.expires_at.is_none_or(|expires| now < expires)
+    }
+}
+
+/// The media manifests the hub accepted, for modules that name a manifest,
+/// as a post does (section 10 of `docs/protocol/posts.md`).
+///
+/// The media module implements it. Every method runs on the caller's
+/// connection, inside the caller's transaction. The answer says whether a
+/// manifest id was received, from which account, when, and whether the
+/// account deleted it. Whether it is still live also depends on the
+/// signing key's standing, which the caller reads through
+/// [`KeyDirectory`], see [`ManifestReceipt::is_live`].
+pub trait ManifestRecords: Any + Send + Sync + 'static {
+    /// The receipt of `manifest_id`, or `None` if the hub never accepted
+    /// it.
+    ///
+    /// Locks the manifest id against its registration and its deletion
+    /// until the caller's transaction ends, and waits for a registration or
+    /// deletion that is in progress, which can include the publish gate's
+    /// lease step at the hosted provider. Locks of several callers on the
+    /// same manifest id do not wait for each other. Run it in a transaction
+    /// at `READ COMMITTED`, before [`KeyDirectory::lock_device_key`] and
+    /// before any reading of the hub clock: the media module takes the
+    /// manifest id's lock first, then the signing key's, then the clock.
+    fn lock_manifest<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        manifest_id: &'a ContentId,
+    ) -> LookupFuture<'a, Option<ManifestReceipt>>;
+
+    /// The receipt of `manifest_id`, or `None` if the hub never accepted
+    /// it, without locking anything.
+    fn manifest<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        manifest_id: &'a ContentId,
+    ) -> LookupFuture<'a, Option<ManifestReceipt>>;
+}
+
+/// A revocation or sign-out the hub recorded for a device key, exactly as
+/// received, and R, when the hub recorded it (section 9.4 of
+/// `docs/protocol/identity.md`). The first one recorded for a key stays.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordedRevocation {
+    /// The device revocation (structure type 17) or sign-out (structure
+    /// type 18) envelope, as received.
+    pub envelope: Vec<u8>,
+    /// R, by the hub clock.
+    pub revoked_at: UnixTime,
+}
+
+/// What the hub recorded for one device key: the account, the device
+/// certificate exactly as received, when the hub recorded it, and the
+/// first revocation it recorded, if any.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordedDevice {
+    /// The account the certificate certifies the key for.
+    pub account: AccountId,
+    /// The device certificate envelope (structure type 16), as received.
+    pub certificate: Vec<u8>,
+    /// When the hub recorded the certificate, by the hub clock.
+    pub certified_at: UnixTime,
+    /// The first revocation or sign-out the hub recorded for the key.
+    pub revocation: Option<RecordedRevocation>,
+}
+
+/// The root key the hub recorded for an account.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordedRootKey {
+    /// The encoded ML-DSA-87 verifying key, in the encoding of `ws-crypto`.
+    pub root_key: Vec<u8>,
+    /// When the hub recorded it, by the hub clock.
+    pub recorded_at: UnixTime,
+}
+
+/// The envelopes behind the identity module's records, for the module
+/// that signs directory answers about them.
+///
+/// The identity module implements it. Every method runs on the caller's
+/// connection, inside the caller's transaction. The hub clock that dates
+/// these records is [`KeyDirectory::hub_clock`].
+pub trait KeyRecords: Any + Send + Sync + 'static {
+    /// What the hub recorded for the device key `key_id`, or `None` if it
+    /// has no record of it.
+    ///
+    /// Locks the key as [`KeyDirectory::lock_device_key`] does: against
+    /// the recording of a revocation or sign-out until the caller's
+    /// transaction ends, waiting for one in progress, and without waiting
+    /// for other shared locks. Run it in a transaction at `READ
+    /// COMMITTED`, before the caller reads the hub clock, so that a
+    /// revocation recorded after the caller commits gets an R at or after
+    /// every time the caller read from the clock.
+    fn lock_recorded_device<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        key_id: &'a KeyId,
+    ) -> LookupFuture<'a, Option<RecordedDevice>>;
+
+    /// The key ids of every device key the hub recorded for `account`,
+    /// revoked ones included, in ascending order of key id, or `None` if
+    /// the account does not exist. Locks nothing.
+    fn account_device_keys<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        account: &'a AccountId,
+    ) -> LookupFuture<'a, Option<Vec<KeyId>>>;
+
+    /// The root key the hub recorded for `account`, or `None` if the
+    /// account does not exist. Locks nothing: version 1 of the identity
+    /// protocol has no operation that changes a recorded root key.
+    fn root_key<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        account: &'a AccountId,
+    ) -> LookupFuture<'a, Option<RecordedRootKey>>;
+}
+
+/// What a key standing answer states about its device key, as the
+/// directory read it from the identity module's records under the key's
+/// lock in the transaction that served the answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AnsweredStanding {
+    /// The device key.
+    pub key_id: KeyId,
+    /// The account the key acts for.
+    pub account: AccountId,
+    /// R, if a revocation or sign-out is recorded.
+    pub revoked_at: Option<UnixTime>,
+}
+
+/// Signed answers of the key directory that a viewer needs next to what
+/// the hub serves.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SignedAnswers {
+    /// Key standing envelopes (structure type 49), one for each asked
+    /// device key the hub has a record of, in ascending order of key id.
+    pub key_standings: Vec<Vec<u8>>,
+    /// What each of `key_standings` states, in the same order. A caller
+    /// that served content before it asked decides with these whether it
+    /// may still serve it: they are at least as new as its own reading.
+    pub standings: Vec<AnsweredStanding>,
+    /// Hub key certificate envelopes (structure type 48), every one the hub
+    /// has for each asked hub working key and, when `key_standings` is not
+    /// empty, for the directory key that signed them, each once, in the
+    /// order the hub serves them.
+    pub hub_key_certificates: Vec<Vec<u8>>,
+}
+
+/// The key directory's signed answers, for modules that serve content a
+/// viewer verifies against the directory, as the posts module does
+/// (section 11 of `docs/protocol/posts.md`).
+///
+/// The directory module implements it. Unlike the other traits here, it
+/// runs its own transactions on the pool of `state`, after the caller's
+/// read: it may sign new answers and store them, which a reading
+/// transaction cannot do. So its answers can come from a later moment than
+/// the caller's records, and a revocation recorded in between shows in
+/// them. The caller decides finally by [`SignedAnswers::standings`]: it
+/// serves nothing they withhold, so it never serves content next to an
+/// answer that refuses it.
+pub trait HubDirectory: Any + Send + Sync + 'static {
+    /// The key standing answers of the device keys `device_keys` and the
+    /// certificates of the hub working keys `hub_keys`. Each device key is
+    /// answered once, however often it is named, and a key the hub has no
+    /// record of gets no answer.
+    ///
+    /// # Errors
+    ///
+    /// [`LookupError::HubKeyUnusable`] when the directory cannot serve with
+    /// its current configuration or key, or a hub key of `hub_keys` has no
+    /// certificate under which a verifier uses it now, so that what it
+    /// signed would not verify. [`LookupError::Busy`] when the lookup
+    /// reached the directory's work limit.
+    fn answers<'a>(
+        &'a self,
+        state: &'a AppState,
+        device_keys: &'a [KeyId],
+        hub_keys: &'a [KeyId],
+    ) -> LookupFuture<'a, SignedAnswers>;
+
+    /// Checks, in the caller's transaction on `conn`, that this process's
+    /// hub key configuration is the active one: its working keys, the
+    /// certificates it holds, the hub root key and the providers it answers
+    /// for. Takes the configuration row shared until the caller's
+    /// transaction ends, so no other process activates a different
+    /// configuration before the caller commits. Take it before any device
+    /// key lock. A module that signs with a hub key, as the posts module
+    /// does with the media key, calls it in the transaction that signs.
+    ///
+    /// # Errors
+    ///
+    /// [`LookupError::HubKeyUnusable`] when another configuration is
+    /// active, or none was activated.
+    fn check_configuration<'a>(&'a self, conn: &'a mut PgConnection) -> LookupFuture<'a, ()>;
+
+    /// Checks that a verifier uses each hub key of `hub_keys` at `now`
+    /// with the certificates this process serves: one names it, none
+    /// revokes it, and `now` is within its certificates' time. The same
+    /// rule decides whether [`answers`](Self::answers) serves the
+    /// certificates of a hub key. A caller that holds the configuration
+    /// row through [`check_configuration`](Self::check_configuration)
+    /// checks against the active configuration.
+    ///
+    /// # Errors
+    ///
+    /// [`LookupError::HubKeyUnusable`] for the first key that fails, with
+    /// the reason.
+    fn check_hub_keys(&self, hub_keys: &[KeyId], now: UnixTime) -> Result<(), LookupError>;
+
+    /// The key ids of `ids` that a hub key certificate this process loaded
+    /// at start names, for any role and in any state, in ascending order.
+    /// A verifier leaves a device key whose key id its keyring holds as a
+    /// hub working key out of a post's directory answers (section 10.3 of
+    /// `docs/protocol/directory.md`, step 5), so the hub neither publishes
+    /// nor serves a post such a key signed. Reads nothing from the
+    /// database.
+    ///
+    /// Whenever a process passes the configuration check
+    /// ([`check_configuration`](Self::check_configuration), or the check
+    /// inside [`answers`](Self::answers)), the certificates it loaded at
+    /// start are the certificates the hub retained. So a caller that holds
+    /// the configuration row, or that decides again by the answers of a
+    /// later call that passed the check, gets the retained set.
+    fn certified_hub_keys(&self, ids: &[KeyId]) -> Vec<KeyId>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn receipt(expires_at: Option<u64>) -> ManifestReceipt {
+        ManifestReceipt {
+            account: AccountId::from_bytes([1; 16]),
+            signer: KeyId::from_bytes([2; 32]),
+            received_at: UnixTime::from_secs(1000),
+            expires_at: expires_at.map(UnixTime::from_secs),
+            envelope: Some(vec![1]),
+        }
+    }
+
+    fn t(secs: u64) -> UnixTime {
+        UnixTime::from_secs(secs)
+    }
+
+    #[test]
+    fn a_revocation_at_or_before_the_receipt_ends_the_manifest() {
+        let manifest = receipt(None);
+        assert!(manifest.is_live(None, t(5000)));
+        assert!(!manifest.is_live(Some(t(999)), t(5000)));
+        assert!(!manifest.is_live(Some(t(1000)), t(5000)));
+        assert!(manifest.is_live(Some(t(1001)), t(5000)));
+    }
+
+    #[test]
+    fn a_story_ends_at_exactly_its_expiry_time() {
+        let story = receipt(Some(2000));
+        assert!(story.is_live(None, t(1999)));
+        assert!(!story.is_live(None, t(2000)));
+        assert!(!story.is_live(None, t(2001)));
+        let never = receipt(None);
+        assert!(never.is_live(None, UnixTime::NEVER));
+    }
+
+    #[test]
+    fn a_deleted_manifest_is_never_live() {
+        let mut manifest = receipt(None);
+        manifest.envelope = None;
+        assert!(manifest.is_deleted());
+        assert!(!manifest.is_live(None, t(1001)));
+    }
 }

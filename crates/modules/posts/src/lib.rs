@@ -43,9 +43,10 @@
 //!
 //! # Text only, for now
 //!
-//! The hub side of the storage protocol does not exist yet, so the hub
-//! receives no media manifest. A post that names one, which every post
-//! with an image block does, is refused with `media_not_supported` (422).
+//! The hub does not scan media yet, and this module does not read the
+//! media module's manifests yet, so a post that names a manifest, which
+//! every post with an image block does, is refused with
+//! `media_not_supported` (422).
 //! This code is the module's own, not one of section 18, and goes away
 //! once the hub publishes posts with media.
 //!

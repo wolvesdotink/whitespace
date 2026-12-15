@@ -136,8 +136,11 @@ where
     ///
     /// The provider serves only the generation attached to the content id,
     /// never a staged one, and only while the object is live by the
-    /// provider clock and not delisted. A client verifies the bytes it
-    /// gets by section 5.3; the provider does not vouch for them.
+    /// provider clock and not delisted. It checks that the backend has a
+    /// file of the recorded length for the generation before it returns:
+    /// one whose file is missing or has another length is detached and not
+    /// served. A client verifies the bytes it gets by section 5.3; the
+    /// provider does not vouch for them.
     ///
     /// # Errors
     ///
@@ -197,7 +200,10 @@ where
         // Read before the serving check, so that the registration below
         // learns of every detach after that check began.
         let epoch = self.inner.downloads.epoch();
-        let served = self.serving(content_id).await?.ok_or(Refusal::NotFound)?;
+        let served = self
+            .serving_with_bytes(content_id)
+            .await?
+            .ok_or(Refusal::NotFound)?;
         let range = resolve(served.size).ok_or(Refusal::RangeNotSatisfiable)?;
         hook!(self.inner.hooks, DownloadServed);
         let (signal, missed) = self.inner.downloads.register(served.generation, epoch);
@@ -219,6 +225,39 @@ where
             next: range.start,
             end: range.end,
         })
+    }
+
+    /// The serving step, and then a check that the backend has a regular
+    /// file of the recorded length for the generation it selected, before
+    /// anything is sent: a transport answers `HEAD`, a conditional request
+    /// and the start of a `GET` from what this returns. A generation whose
+    /// file is missing or has another length is reconciled under its fence,
+    /// as a lease's check after commit does, and the serving step runs
+    /// once more, since a replacement upload may have attached new bytes
+    /// in between. If the generation it selects then fails the check too,
+    /// the object is not served.
+    async fn serving_with_bytes(
+        &self,
+        content_id: ContentId,
+    ) -> Result<Option<Served>, ProviderError> {
+        for attempt in 0..2 {
+            let Some(served) = self.serving(content_id).await? else {
+                return Ok(None);
+            };
+            if !self.bytes_missing(served.generation, served.size).await? {
+                return Ok(Some(served));
+            }
+            hook!(self.inner.hooks, DownloadMissing);
+            let generation = served.generation;
+            self.detached(
+                move |p| async move { p.reconcile_missing(content_id, generation).await },
+            )
+            .await??;
+            if attempt > 0 {
+                break;
+            }
+        }
+        Ok(None)
     }
 
     /// The serving step of section 11, in a task of its own: a refusal
@@ -418,6 +457,22 @@ where
             Err(StorageError::MissingGeneration(_)) => {
                 self.next = self.end;
                 self.signal.set();
+                // The attached generation has no bytes: detach it, so that
+                // leases report the object absent and an upload replaces
+                // it. A failure here leaves that to the next lease.
+                let (content_id, generation) = (self.content_id, self.served.generation);
+                let reconciled = self
+                    .provider
+                    .detached(
+                        move |p| async move { p.reconcile_missing(content_id, generation).await },
+                    )
+                    .await;
+                match reconciled {
+                    Ok(Ok(_)) => {}
+                    Ok(Err(error)) | Err(error) => {
+                        tracing::warn!(%error, %content_id, "could not detach a generation without bytes");
+                    }
+                }
                 return Err(Refusal::NotFound.into());
             }
             Err(error) => return Err(error.into()),

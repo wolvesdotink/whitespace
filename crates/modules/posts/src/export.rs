@@ -18,6 +18,10 @@ fn export_error(failure: Failure) -> ExportError {
         Failure::Database(e) => ExportError::Database(e),
         Failure::Internal(what) => ExportError::Internal(what),
         Failure::Refused { .. } => ExportError::Internal("a read was refused"),
+        // The export's reads sign nothing and have no work limit.
+        Failure::HubKeyUnusable(_) | Failure::Busy => {
+            ExportError::Internal("a read of the export found the directory unavailable")
+        }
     }
 }
 
@@ -106,6 +110,8 @@ fn handler_error(failure: Failure) -> HandlerError {
         Failure::Database(err) => ws_core::loggable_database_error(&err).into(),
         Failure::Internal(what) => what.into(),
         Failure::Refused { .. } => "a refusal".into(),
+        Failure::HubKeyUnusable(_) => "a hub key unusable".into(),
+        Failure::Busy => "busy".into(),
     }
 }
 

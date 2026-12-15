@@ -60,8 +60,8 @@ async fn processes_of_one_provider_share_the_clock(pool: PgPool) {
     let id = f.put(&object(5, 100)).await;
     // A second process whose system clock is behind, on the same
     // database. One provider uses a backend at a time, so it keeps its
-    // bytes under a root of its own: the test compares only what the
-    // shared state decides, which `open` reports without reading bytes.
+    // bytes under a root of its own, with a copy of the object's file:
+    // the test compares only what the shared state decides.
     let root = TempDir::new();
     let other = Provider::new(
         f.provider_id,
@@ -71,6 +71,13 @@ async fn processes_of_one_provider_share_the_clock(pool: PgPool) {
         ManualClock::new(t(T0)),
     )
     .unwrap();
+    for name in f.files().objects {
+        std::fs::copy(
+            f.dir.path().join("objects").join(&name),
+            root.path().join("objects").join(&name),
+        )
+        .unwrap();
+    }
     other.recover().await.unwrap();
     other.open(id, None).await.unwrap();
 

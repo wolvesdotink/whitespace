@@ -1,19 +1,29 @@
 //! The hub's records of device keys and its clock, for other modules:
-//! the identity module's implementation of [`ws_core::KeyDirectory`].
+//! the identity module's implementation of [`ws_core::KeyDirectory`] and
+//! [`ws_core::KeyRecords`].
 
 use std::sync::Arc;
 
 use sqlx::PgConnection;
-use ws_core::{DeviceKeyRecord, KeyDirectory, LookupError, LookupFuture};
-use ws_protocol::{KeyId, UnixTime};
+use ws_core::{
+    DeviceKeyRecord, KeyDirectory, KeyRecords, LookupError, LookupFuture, RecordedDevice,
+    RecordedRevocation, RecordedRootKey,
+};
+use ws_protocol::{AccountId, KeyId, UnixTime};
 
 use crate::clock::{Clock, SystemClock};
 use crate::env::Env;
 use crate::error::Failure;
 use crate::store::{self, KeyStanding};
 
-/// The identity module's [`KeyDirectory`]. Put it into the app state with
-/// [`AppState::with_key_directory`](ws_core::AppState::with_key_directory).
+/// The identity module's [`KeyDirectory`] and [`KeyRecords`]. Put it into
+/// the app state with
+/// [`AppState::with_key_directory`](ws_core::AppState::with_key_directory)
+/// and [`AppState::with_key_records`](ws_core::AppState::with_key_records).
+///
+/// - [`KeyRecords::lock_recorded_device`] takes the same shared lock as
+///   [`KeyDirectory::lock_device_key`] and reads the certificate and the
+///   revocation exactly as received.
 ///
 /// - [`KeyDirectory::lock_device_key`] takes a shared lock on the key's
 ///   row. The recording of a revocation or sign-out takes an exclusive
@@ -70,6 +80,7 @@ fn lookup_error(failure: Failure) -> LookupError {
         Failure::Database(err) => LookupError::Database(err),
         Failure::Internal(what) => LookupError::Internal(what),
         Failure::Refused(_) => LookupError::Internal("a lookup was refused"),
+        Failure::HubKeyUnusable(why) => LookupError::HubKeyUnusable(why),
     }
 }
 
@@ -159,6 +170,59 @@ impl ws_core::AccountStanding for IdentityDirectory {
             store::deleted_among(conn, accounts)
                 .await
                 .map_err(lookup_error)
+        })
+    }
+}
+
+impl KeyRecords for IdentityDirectory {
+    fn lock_recorded_device<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        key_id: &'a KeyId,
+    ) -> LookupFuture<'a, Option<RecordedDevice>> {
+        Box::pin(async move {
+            let recorded = store::lock_recorded_device(conn, key_id)
+                .await
+                .map_err(lookup_error)?;
+            Ok(recorded.map(|device| RecordedDevice {
+                account: device.account,
+                certificate: device.certificate,
+                certified_at: device.certified_at,
+                revocation: device
+                    .revocation
+                    .map(|(envelope, revoked_at)| RecordedRevocation {
+                        envelope,
+                        revoked_at,
+                    }),
+            }))
+        })
+    }
+
+    fn account_device_keys<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        account: &'a AccountId,
+    ) -> LookupFuture<'a, Option<Vec<KeyId>>> {
+        Box::pin(async move {
+            store::account_device_keys(conn, account)
+                .await
+                .map_err(lookup_error)
+        })
+    }
+
+    fn root_key<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        account: &'a AccountId,
+    ) -> LookupFuture<'a, Option<RecordedRootKey>> {
+        Box::pin(async move {
+            let recorded = store::recorded_root_key(conn, account)
+                .await
+                .map_err(lookup_error)?;
+            Ok(recorded.map(|(root_key, recorded_at)| RecordedRootKey {
+                root_key,
+                recorded_at,
+            }))
         })
     }
 }

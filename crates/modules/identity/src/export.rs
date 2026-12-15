@@ -20,6 +20,7 @@ fn export_error(failure: Failure) -> ExportError {
         Failure::Database(e) => ExportError::Database(e),
         Failure::Internal(what) => ExportError::Internal(what),
         Failure::Refused(_) => ExportError::Internal("a read was refused"),
+        Failure::HubKeyUnusable(_) => ExportError::Internal("a read found a hub key unusable"),
     }
 }
 

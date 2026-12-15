@@ -12,11 +12,19 @@ use tokio::fs::File;
 use tokio::io::AsyncWriteExt;
 
 use super::{ClaimReleased, ClaimSignal, StagedWriter, StorageBackend};
-use crate::{GenerationId, StorageError};
+use crate::state::{BackendBinding, Inventory};
+use crate::{BackendId, GenerationId, StorageError};
 
 const STAGING_DIR: &str = "staging";
 const OBJECTS_DIR: &str = "objects";
 const STAGING_SUFFIX: &str = ".part";
+/// The file in the root that holds the directory's [`BackendId`].
+const INSTANCE_FILE: &str = "instance";
+/// The file in the root that holds the binding intent: the instance id a
+/// binding picked, written before the provider state records it.
+const INTENT_FILE: &str = "instance.binding";
+/// Where a new binding intent is written before it is renamed into place.
+const INTENT_TEMP: &str = "instance.binding.part";
 
 /// Stores each generation as one file under a root directory.
 ///
@@ -108,7 +116,7 @@ const FENCES: usize = 64;
 struct Dirs {
     /// The root, locked with `flock` for the backend's lifetime. Closing
     /// the descriptor releases the lock.
-    _root: OwnedFd,
+    root: OwnedFd,
     staging: OwnedFd,
     objects: OwnedFd,
     fences: Box<[Arc<tokio::sync::Mutex<()>>]>,
@@ -238,6 +246,261 @@ impl FsBackend {
     }
 }
 
+impl FsBackend {
+    /// The instance id of this directory, or `None` if it has none yet.
+    /// [`PgStateStore::claim`](crate::PgStateStore::claim) binds it to the
+    /// provider state.
+    ///
+    /// # Errors
+    ///
+    /// [`StorageError::Io`] if the file cannot be read, and
+    /// [`StorageError::Corrupt`] if it does not hold exactly 16 bytes.
+    pub async fn instance_id(&self) -> Result<Option<BackendId>, StorageError> {
+        let dirs = Arc::clone(&self.dirs);
+        blocking(None, move || read_id(&dirs, INSTANCE_FILE)).await
+    }
+
+    /// The binding intent of this directory: the instance id that a
+    /// binding in progress picked, written here before the provider state
+    /// records it, or `None`.
+    ///
+    /// # Errors
+    ///
+    /// As [`instance_id`](Self::instance_id).
+    pub async fn binding_intent(&self) -> Result<Option<BackendId>, StorageError> {
+        let dirs = Arc::clone(&self.dirs);
+        blocking(None, move || read_id(&dirs, INTENT_FILE)).await
+    }
+
+    /// Writes `id` as the binding intent of this directory, durably,
+    /// replacing an intent an earlier binding left. The id is written to a
+    /// temporary file and synced, renamed over the intent name, and the
+    /// root is synced.
+    ///
+    /// # Errors
+    ///
+    /// [`StorageError::Io`] if the directory has an instance id already or
+    /// a file operation fails.
+    pub async fn write_binding_intent(&self, id: BackendId) -> Result<(), StorageError> {
+        let dirs = Arc::clone(&self.dirs);
+        blocking(None, move || {
+            if read_id(&dirs, INSTANCE_FILE)?.is_some() {
+                return Err(StorageError::Io {
+                    what: "the backend directory has an instance id",
+                    source: ErrorKind::AlreadyExists.into(),
+                });
+            }
+            unlink_if_present(&dirs.root, INTENT_TEMP.to_owned())?;
+            let file = rustix::fs::openat(
+                &dirs.root,
+                INTENT_TEMP,
+                OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                Mode::RUSR | Mode::WUSR,
+            )
+            .map_err(io("create backend binding intent"))?;
+            let file = std::fs::File::from(file);
+            file.write_all_at(id.as_bytes(), 0)
+                .map_err(StorageError::io("write backend binding intent"))?;
+            file.sync_all()
+                .map_err(StorageError::io("sync backend binding intent"))?;
+            rustix::fs::renameat(&dirs.root, INTENT_TEMP, &dirs.root, INTENT_FILE)
+                .map_err(io("name backend binding intent"))?;
+            rustix::fs::fsync(&dirs.root).map_err(io("sync backend root"))
+        })
+        .await
+    }
+
+    /// Makes `id` the instance id of this directory, durably. If the
+    /// directory has no instance id, its binding intent must be `id`: a
+    /// hard link from the intent name installs the instance name, which
+    /// fails if that name exists. If it has the instance id `id` already,
+    /// for example after a crash between the link and the sync, nothing is
+    /// linked. Either way the root is synced while the intent still
+    /// exists, then the intent is removed and the root synced again, so a
+    /// successful return means the instance id is durable.
+    ///
+    /// # Errors
+    ///
+    /// [`StorageError::Io`] if the directory has another instance id, has
+    /// neither the instance id nor the intent `id`, or a file operation
+    /// fails.
+    pub async fn install_instance_id(&self, id: BackendId) -> Result<(), StorageError> {
+        let dirs = Arc::clone(&self.dirs);
+        blocking(None, move || {
+            match read_id(&dirs, INSTANCE_FILE)? {
+                Some(found) if found == id => {}
+                Some(_) => {
+                    return Err(StorageError::Io {
+                        what: "the backend directory has another instance id",
+                        source: ErrorKind::AlreadyExists.into(),
+                    });
+                }
+                None => {
+                    if read_id(&dirs, INTENT_FILE)? != Some(id) {
+                        return Err(StorageError::Io {
+                            what: "the backend directory holds no binding intent for this id",
+                            source: ErrorKind::NotFound.into(),
+                        });
+                    }
+                    rustix::fs::linkat(
+                        &dirs.root,
+                        INTENT_FILE,
+                        &dirs.root,
+                        INSTANCE_FILE,
+                        AtFlags::empty(),
+                    )
+                    .map_err(io("name backend instance id"))?;
+                }
+            }
+            rustix::fs::fsync(&dirs.root).map_err(io("sync backend root"))?;
+            unlink_if_present(&dirs.root, INTENT_FILE.to_owned())?;
+            rustix::fs::fsync(&dirs.root).map_err(io("sync backend root"))
+        })
+        .await
+    }
+
+    /// Writes `id` as this directory's instance id, durably: the binding
+    /// intent first, then the instance id.
+    ///
+    /// # Errors
+    ///
+    /// [`StorageError::Io`] if the directory has an instance id already or
+    /// a file operation fails.
+    pub async fn write_instance_id(&self, id: BackendId) -> Result<(), StorageError> {
+        self.write_binding_intent(id).await?;
+        self.install_instance_id(id).await
+    }
+
+    /// Gives this directory a new random instance id, durably, and
+    /// returns it.
+    ///
+    /// # Errors
+    ///
+    /// As [`write_instance_id`](Self::write_instance_id), and
+    /// [`StorageError::Randomness`] if the random source fails.
+    pub async fn create_instance_id(&self) -> Result<BackendId, StorageError> {
+        let id = BackendId::random()?;
+        self.write_instance_id(id).await?;
+        Ok(id)
+    }
+
+    /// The generations this directory holds: those published under their
+    /// final name in `objects`, and those that only have a staged copy in
+    /// `staging`. Names only: [`published_len`](Self::published_len)
+    /// checks what a name holds.
+    ///
+    /// # Errors
+    ///
+    /// [`StorageError::Io`] if a directory cannot be read.
+    pub async fn inventory(&self) -> Result<Inventory, StorageError> {
+        let dirs = Arc::clone(&self.dirs);
+        blocking(None, move || {
+            let read = |dir: &OwnedFd, suffix: &str| -> Result<Vec<GenerationId>, StorageError> {
+                let mut out = Vec::new();
+                let entries = Dir::read_from(dir).map_err(io("list generations"))?;
+                for entry in entries {
+                    let entry = entry.map_err(io("list generations"))?;
+                    let Ok(name) = entry.file_name().to_str() else {
+                        continue;
+                    };
+                    if let Some(generation) =
+                        name.strip_suffix(suffix).and_then(GenerationId::from_text)
+                    {
+                        out.push(generation);
+                    }
+                }
+                out.sort_unstable();
+                Ok(out)
+            };
+            let published = read(&dirs.objects, "")?;
+            let staged = read(&dirs.staging, STAGING_SUFFIX)?
+                .into_iter()
+                .filter(|g| published.binary_search(g).is_err())
+                .collect();
+            Ok(Inventory { published, staged })
+        })
+        .await
+    }
+
+    /// The length of the published file of `generation`, or `None` if the
+    /// final name holds no regular file: it is missing, a link, a
+    /// directory or another special file. The same check as a download's,
+    /// without following a link.
+    ///
+    /// # Errors
+    ///
+    /// [`StorageError::Io`] if the file cannot be inspected.
+    pub async fn published_len(
+        &self,
+        generation: GenerationId,
+    ) -> Result<Option<u64>, StorageError> {
+        let dirs = Arc::clone(&self.dirs);
+        blocking(None, move || match open_object(&dirs, generation) {
+            Ok(file) => file
+                .metadata()
+                .map(|meta| Some(meta.len()))
+                .map_err(StorageError::io("inspect generation")),
+            Err(StorageError::MissingGeneration(_)) => Ok(None),
+            Err(error) => Err(error),
+        })
+        .await
+    }
+}
+
+/// Reads the 16-byte id in the root file `name`, or `None` if it is
+/// missing.
+fn read_id(dirs: &Dirs, name: &'static str) -> Result<Option<BackendId>, StorageError> {
+    let file = match rustix::fs::openat(
+        &dirs.root,
+        name,
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    ) {
+        Ok(file) => std::fs::File::from(file),
+        Err(Errno::NOENT) => return Ok(None),
+        Err(e) => return Err(io("open backend instance id")(e)),
+    };
+    let mut bytes = [0u8; 17];
+    let mut len = 0;
+    loop {
+        let read = file
+            .read_at(&mut bytes[len..], len as u64)
+            .map_err(StorageError::io("read backend instance id"))?;
+        if read == 0 || len + read == bytes.len() {
+            len += read;
+            break;
+        }
+        len += read;
+    }
+    BackendId::from_slice(&bytes[..len]).map(Some)
+}
+
+impl BackendBinding for FsBackend {
+    async fn instance_id(&self) -> Result<Option<BackendId>, StorageError> {
+        FsBackend::instance_id(self).await
+    }
+
+    async fn binding_intent(&self) -> Result<Option<BackendId>, StorageError> {
+        FsBackend::binding_intent(self).await
+    }
+
+    async fn write_binding_intent(&self, id: BackendId) -> Result<(), StorageError> {
+        FsBackend::write_binding_intent(self, id).await
+    }
+
+    async fn install_instance_id(&self, id: BackendId) -> Result<(), StorageError> {
+        FsBackend::install_instance_id(self, id).await
+    }
+
+    async fn inventory(&self) -> Result<Inventory, StorageError> {
+        FsBackend::inventory(self).await
+    }
+
+    async fn published_len(&self, generation: GenerationId) -> Result<Option<u64>, StorageError> {
+        FsBackend::published_len(self, generation).await
+    }
+}
+
 fn open_dirs(root: &Path) -> Result<Dirs, StorageError> {
     let root = rustix::fs::openat(
         CWD,
@@ -281,7 +544,7 @@ fn open_dirs(root: &Path) -> Result<Dirs, StorageError> {
     // Makes the entries of `staging` and `objects` durable.
     rustix::fs::fsync(&root).map_err(io("sync backend root"))?;
     Ok(Dirs {
-        _root: root,
+        root,
         staging,
         objects,
         fences: (0..FENCES)

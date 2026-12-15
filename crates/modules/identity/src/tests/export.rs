@@ -1000,3 +1000,31 @@ async fn an_export_needs_a_signer_certificate_valid_at_its_time(pool: PgPool) {
         .assert_refused(StatusCode::SERVICE_UNAVAILABLE, "export_unavailable");
     wait_until_released(&hub.pool).await;
 }
+
+// The configuration fence of the directory key.
+
+/// A process whose hub key configuration is not the active one signs no
+/// export header: the export answers 503 `hub_key_unusable`, as every
+/// other use of the directory key does, and leaves no slot or lock behind.
+#[sqlx::test(migrations = false)]
+async fn an_export_of_a_process_whose_configuration_is_not_active_is_refused(pool: PgPool) {
+    let (hub, _gates) = gated_hub(pool).await;
+    let account = hub.create_account().await;
+    hub.configuration_active
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    hub.send(hub.export_request(account.id, &account.device, account.id))
+        .await
+        .assert_refused(StatusCode::SERVICE_UNAVAILABLE, "hub_key_unusable");
+    wait_until_released(&hub.pool).await;
+
+    // Once the configuration is the active one again, the same account
+    // exports: the refusal kept nothing of the export.
+    hub.configuration_active
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let (recipient, export) = spawn_export(&hub, &account);
+    let (status, _, sealed, failed) = joined(export).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!failed);
+    hub.open_export(&recipient, &sealed)
+        .unwrap_or_else(|e| panic!("{e}"));
+}

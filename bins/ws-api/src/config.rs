@@ -4,26 +4,51 @@
 //!
 //! | Variable | Default | Meaning |
 //! |---|---|---|
-//! | `WS_API_AUDIENCE` | required | The audience of signed requests: the key id of the hub root key, 64 lowercase hex digits |
+//! | `WS_HUB_ROOT_KEY_FILE` | required | The file with the hub root public key, 2593 bytes as `ws-rootkey generate` writes it. See [`Config::root_key`] |
+//! | `WS_HUB_KEY_CERTIFICATES` | required | One regular certificate file or a directory of regular certificate files. See [`Config::certificates`] |
 //! | `WS_HUB_MEDIA_KEY_SEED` | required | The secret seed of the hub media key, 64 lowercase hex digits. See [`Config::media_key`] |
-//! | `WS_HUB_ROOT_KEY` | unset | The hub root public key, base64url. With the next two, enables account exports. See [`Config::export_signer`] |
-//! | `WS_HUB_DIRECTORY_KEY_SEED` | unset | The secret seed of the hub directory key, 64 lowercase hex digits |
-//! | `WS_HUB_DIRECTORY_KEY_CERTIFICATE` | unset | The directory key's hub key certificate, base64url |
+//! | `WS_HUB_DIRECTORY_KEY_SEED` | required | The secret seed of the hub directory key, 64 lowercase hex digits. See [`Config::directory_key`] |
+//! | `WS_HUB_GRANT_KEY_SEED` | unset; required with hosted storage | The secret seed of the hub grant key, 64 lowercase hex digits. See [`Config::grant_key`] |
+//! | `WS_DIRECTORY_PROVIDERS_FILE` | unset: no provider | The storage providers the directory answers for. See [`Config::providers`] |
+//! | `WS_API_AUDIENCE` | the key id of the hub root key | If set, it must equal the key id of the hub root key, 64 lowercase hex digits |
 //! | `WS_API_ADDR` | `127.0.0.1:8080` | Socket address to listen on |
 //! | `WS_API_BODY_LIMIT_BYTES` | 1048576 (1 MiB) | Largest request body, 1 to 1073741824. See [`Limits::body_limit`] |
 //! | `WS_API_REQUEST_TIMEOUT_SECS` | 30 | Time limit per request, 1 to 3600 |
 //! | `WS_API_SHUTDOWN_TIMEOUT_SECS` | 20 | Time in-flight requests get to finish on shutdown, 1 to 3600 |
 
+//!
+//! Hosted storage, see [`HostedConfig`]. With none of the nine settings
+//! below set, hosted storage is off. With any of them set, the first three
+//! and `WS_HUB_GRANT_KEY_SEED` are required, and the server refuses to
+//! start, names the first missing one and lists all four. The hub grant
+//! key signs the grants and leases of hosted storage, so it needs a
+//! certificate for the grant role like the other working keys, see
+//! [`crate::hosted::check_hub_keys`].
+//!
+//! | Variable | Default | Meaning |
+//! |---|---|---|
+//! | `WS_STORAGE_DIR` | none | The directory of the provider's filesystem backend |
+//! | `WS_STORAGE_PROVIDER_ID` | none | The provider id, 64 lowercase hex digits |
+//! | `WS_STORAGE_BASE_URL` | none | The provider's public base URL. Must be an HTTP or HTTPS base URL ending in `/hosted-storage`, without credentials, a query, a fragment or a trailing slash |
+//! | `WS_HUB_RETIRED_GRANT_KEY` | none | The ML-DSA-65 verification key of the hub grant key before the last rotation, as `ws-api --print-grant-key` printed it: base64url without padding. Public. With `WS_HUB_GRANT_KEY_ROTATED_AT`, or neither. A certificate must retire it at that time |
+//! | `WS_HUB_GRANT_KEY_ROTATED_AT` | none | When the retired grant key stopped signing, seconds since the Unix epoch, not in the future |
+//! | `WS_STORAGE_MAX_ACCOUNT_BYTES` | 10737418240 (10 GiB) | The most bytes one account may store, 1 to 2^50 |
+//! | `WS_STORAGE_MAX_UPLOADS` | 8 | The most uploads one account may run at once, 1 to 1024 |
+//! | `WS_STORAGE_SWEEP_INTERVAL_SECS` | 300 | How often the provider sweeps, 1 to 600 |
+//! | `WS_MEDIA_LEASE_DAYS` | 7 | The lease term of a manifest without an expiry time, 2 to 365 days |
+
 use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use ws_app::config::{CommonConfig, ConfigError, Vars};
+use ws_crypto::{SIGNING_SEED_LEN, SignatureAlgorithm, SigningKey, VerifyingKey};
+use ws_directory::{CertificateFile, DirectoryKey, ProviderSetting};
+use ws_media::GrantKey;
 use ws_posts::HubMediaKey;
-use ws_protocol::UnixTime;
 use ws_protocol::identity::Audience;
+use ws_protocol::{KeyId, ProviderId, UnixTime, check_base_url};
 use zeroize::Zeroizing;
-
-use crate::export_signer::{HubExportSigner, SEED_LEN};
 
 /// Limits applied to every request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,16 +78,31 @@ impl Default for Limits {
     }
 }
 
-/// Everything the API server reads from the environment.
-#[derive(Debug, Clone)]
+/// Everything the API server reads from the environment, and the files
+/// its settings name.
+#[derive(Debug)]
 pub struct Config {
     /// The settings shared with the worker.
     pub common: CommonConfig,
-    /// `WS_API_AUDIENCE`: the audience that signed requests must name, the
-    /// key id of the hub root key (section 10.2 of
-    /// `docs/protocol/identity.md`). Required. The hub's own keys do not
-    /// exist yet, so the key id is configured rather than computed.
+    /// The audience that signed requests must name: the key id of the hub
+    /// root key (section 10.2 of `docs/protocol/identity.md`), computed
+    /// from [`root_key`](Self::root_key). `WS_API_AUDIENCE` may name it
+    /// too, and the server refuses to start if it names another.
     pub audience: Audience,
+    /// `WS_HUB_ROOT_KEY_FILE`: the hub root public key, from a file of
+    /// exactly the 2593 bytes of the encoded ML-DSA-87 verifying key, as
+    /// `ws-rootkey generate` writes it. Required. The hub holds only the
+    /// public key: the root key signs certificates offline (section 6.3 of
+    /// `docs/protocol/directory.md`).
+    pub root_key: VerifyingKey,
+    /// `WS_HUB_KEY_CERTIFICATES`: the hub key certificates the root key
+    /// signed, as envelope files. Use one regular certificate file or a directory of regular certificate files. The loader skips hidden entries and subdirectories and rejects other non-hidden entries.
+    /// Symbolic links are followed. Each file is at most
+    /// [`ws_protocol::limits::MAX_ENVELOPE_LEN`] bytes. Required. They are
+    /// checked at start with the certificates the hub accepted at earlier
+    /// starts, see [`crate::load_hub_keys`], and served at
+    /// `/directory/hub-keys`.
+    pub certificates: Vec<CertificateFile>,
     /// `WS_HUB_MEDIA_KEY_SEED`: the 32-byte seed of the hub media key, the
     /// ML-DSA-65 key that signs publication records (section 12.5 of
     /// `docs/protocol/posts.md`), as 64 lowercase hex digits. Required:
@@ -70,26 +110,28 @@ pub struct Config {
     /// can sign records in the hub's name, so keep it in a secret store and
     /// never in a file in the repository. `Debug` shows only the key id.
     ///
-    /// To rotate the key, start the hub with a new seed. The posts module
-    /// keeps every key that signed a stored record in its own table. No
-    /// route serves the keys yet: the signed key directory will.
+    /// To rotate the key, start the hub with a new seed and a certificate
+    /// for it. The posts module keeps every key that signed a stored record
+    /// in its own table.
     pub media_key: HubMediaKey,
-    /// `WS_HUB_ROOT_KEY`, `WS_HUB_DIRECTORY_KEY_SEED` and
-    /// `WS_HUB_DIRECTORY_KEY_CERTIFICATE`: the hub directory key, which
-    /// signs the headers of sealed account exports (section 10.9 of
-    /// `docs/protocol/identity.md`), and its certificate. Set all three or
-    /// none. Without them, the export route answers 503
-    /// `export_unavailable`.
-    ///
-    /// The root key is the hub root public key, whose key id must be the
-    /// audience. The seed is 32 secret bytes as 64 lowercase hex digits:
-    /// whoever knows it can sign directory answers in the hub's name, so
-    /// keep it in a secret store. The certificate is a hub key certificate
-    /// envelope (section 6 of `docs/protocol/directory.md`) that the hub
-    /// root key signed for the seed's ML-DSA-65 key with the directory
-    /// role. At startup it must be active and valid. `Debug` shows only
-    /// the key id.
-    pub export_signer: Option<HubExportSigner>,
+    /// `WS_HUB_DIRECTORY_KEY_SEED`: the 32-byte seed of the hub directory
+    /// key, the ML-DSA-65 key that signs the directory's answers (section
+    /// 6.1 of `docs/protocol/directory.md`), as 64 lowercase hex digits.
+    /// Required. A secret like the media key seed. `Debug` shows only the
+    /// key id.
+    pub directory_key: DirectoryKey,
+    /// `WS_HUB_GRANT_KEY_SEED`: the verifying key of the hub grant key, the
+    /// ML-DSA-65 key that signs upload grants, leases and delist pages
+    /// (section 3 of `docs/protocol/storage.md`), from its 32-byte seed as
+    /// 64 lowercase hex digits. Optional without hosted storage, required
+    /// with it. When it is set, the server checks at start that a
+    /// certificate lets it sign, as for the other working keys. Hosted
+    /// storage signs with the same key, see [`HostedConfig::grant_key`].
+    pub grant_key: Option<VerifyingKey>,
+    /// `WS_DIRECTORY_PROVIDERS_FILE`: the storage providers the directory
+    /// answers for, from a JSON file, see [`ws_directory::parse_providers`].
+    /// Unset: the directory answers for no provider.
+    pub providers: Vec<ProviderSetting>,
     /// `WS_API_ADDR`: the address to listen on. Port 0 picks a free port.
     pub addr: SocketAddr,
     /// `WS_API_BODY_LIMIT_BYTES` and `WS_API_REQUEST_TIMEOUT_SECS`.
@@ -97,6 +139,64 @@ pub struct Config {
     /// `WS_API_SHUTDOWN_TIMEOUT_SECS`: after a shutdown signal, how long
     /// in-flight requests get before the server drops them.
     pub shutdown_timeout: Duration,
+    /// Hosted storage, or `None` when it is off.
+    pub hosted: Option<HostedConfig>,
+}
+
+/// The path the hub serves its hosted provider under. The base URL must
+/// end in it.
+pub const STORAGE_PATH: &str = "/hosted-storage";
+
+/// The settings of hosted storage: the hub's own storage provider, which
+/// the server runs in the same process and serves under
+/// [`STORAGE_PATH`], and the media module's grants and leases for it.
+#[derive(Debug, Clone)]
+pub struct HostedConfig {
+    /// `WS_STORAGE_DIR`: the directory of the filesystem backend. Only one
+    /// process may use a directory at a time, so run one API process per
+    /// directory.
+    pub dir: PathBuf,
+    /// `WS_STORAGE_PROVIDER_ID`: the provider id grants and leases name.
+    pub provider_id: ProviderId,
+    /// `WS_STORAGE_BASE_URL`: the provider's public base URL, which the
+    /// hub hands to apps with each grant. It passes section 3 of
+    /// `docs/protocol/storage-http.md` and ends in [`STORAGE_PATH`].
+    pub base_url: String,
+    /// `WS_HUB_GRANT_KEY_SEED`: the hub grant key, which signs grants and
+    /// leases. It is the key of [`Config::grant_key`], read from the same
+    /// setting, so the key the directory certifies under the grant role is
+    /// the key that signs. Whoever knows the seed can make the provider
+    /// store and keep bytes, so keep it in a secret store. It must differ
+    /// from the hub media key's seed. `Debug` shows only the key id.
+    pub grant_key: GrantKey,
+    /// `WS_HUB_RETIRED_GRANT_KEY` and `WS_HUB_GRANT_KEY_ROTATED_AT`: the
+    /// verification key of the hub grant key before the last rotation and
+    /// when it stopped signing, or `None`. The provider keeps accepting
+    /// what it signed through the cut-offs of section 12 of
+    /// `docs/protocol/storage.md`, and no longer than its certificates
+    /// hold plus the clock skew. The server starts only if a hub key
+    /// certificate retires this key at this time, so the cut-offs are the
+    /// ones a provider takes from the certificates.
+    pub retired_grant_key: Option<RetiredGrantKey>,
+    /// `WS_STORAGE_MAX_ACCOUNT_BYTES`, `WS_STORAGE_MAX_UPLOADS` and
+    /// `WS_MEDIA_LEASE_DAYS`.
+    pub limits: ws_media::Limits,
+    /// `WS_STORAGE_SWEEP_INTERVAL_SECS`: how often the provider deletes
+    /// the bytes of objects that ended. Section 10.4 asks for deletion
+    /// within an hour, so at most ten minutes.
+    pub sweep_interval: Duration,
+}
+
+/// A hub grant key after a rotation: its verification key and when it
+/// stopped signing. The hub signs nothing with it, so it needs no secret.
+#[derive(Debug, Clone)]
+pub struct RetiredGrantKey {
+    /// The ML-DSA-65 verification key the provider verifies with.
+    pub key: VerifyingKey,
+    /// The retirement time T of section 12: the provider refuses grants
+    /// and leases it signed from T plus 3900 seconds, and delist pages
+    /// from T plus 900 seconds.
+    pub rotated_at: UnixTime,
 }
 
 impl Config {
@@ -115,12 +215,22 @@ impl Config {
             vars.integer(name, default.as_secs(), 1..=3600)
                 .map(Duration::from_secs)
         };
-        let audience = audience(vars)?;
+        let common = CommonConfig::from_vars(vars)?;
+        let root_key = root_key(vars)?;
+        let grant_key = grant_key(vars, &root_key)?;
+        let audience = audience(vars, &root_key)?;
+        let certificates = certificates(vars)?;
+        let media_key = media_key(vars, &root_key)?;
         Ok(Self {
-            common: CommonConfig::from_vars(vars)?,
-            export_signer: export_signer(vars, &audience, system_now())?,
+            common,
             audience,
-            media_key: media_key(vars)?,
+            certificates,
+            directory_key: directory_key(vars, &root_key)?,
+            hosted: hosted(vars, grant_key.as_ref(), &media_key)?,
+            media_key,
+            grant_key: grant_key.map(|key| key.verifying_key().clone()),
+            providers: providers(vars)?,
+            root_key,
             addr: vars.parse("WS_API_ADDR", Self::DEFAULT_ADDR, |value| {
                 value
                     .parse()
@@ -142,153 +252,498 @@ impl Config {
     }
 }
 
-const AUDIENCE: &str = "WS_API_AUDIENCE";
+const STORAGE_DIR: &str = "WS_STORAGE_DIR";
+const PROVIDER_ID: &str = "WS_STORAGE_PROVIDER_ID";
+const BASE_URL: &str = "WS_STORAGE_BASE_URL";
+const RETIRED_GRANT_KEY: &str = "WS_HUB_RETIRED_GRANT_KEY";
+/// The setting that `WS_HUB_RETIRED_GRANT_KEY` replaced. A hub that finds
+/// it refuses to start, so a rotation never runs without the retired key
+/// by mistake.
+const RETIRED_GRANT_KEY_SEED: &str = "WS_HUB_RETIRED_GRANT_KEY_SEED";
+const GRANT_KEY_ROTATED_AT: &str = "WS_HUB_GRANT_KEY_ROTATED_AT";
+const MAX_ACCOUNT_BYTES: &str = "WS_STORAGE_MAX_ACCOUNT_BYTES";
+const MAX_UPLOADS: &str = "WS_STORAGE_MAX_UPLOADS";
+const SWEEP_INTERVAL: &str = "WS_STORAGE_SWEEP_INTERVAL_SECS";
+const LEASE_DAYS: &str = "WS_MEDIA_LEASE_DAYS";
 
-/// Reads `WS_API_AUDIENCE`, which has no default: a hub that guessed its
-/// audience would refuse every signed request, or accept requests meant
-/// for another service.
-fn audience(vars: &Vars<'_>) -> Result<Audience, ConfigError> {
-    let value = vars.get(AUDIENCE).ok_or_else(|| ConfigError {
-        var: AUDIENCE,
-        reason: "is not set. Set it to the key id of the hub root key, 64 lowercase hex digits"
-            .to_owned(),
-    })?;
-    ws_identity::parse_key_id(&value)
-        .map(|key_id| Audience::from_bytes(*key_id.as_bytes()))
-        .ok_or_else(|| ConfigError {
-            var: AUDIENCE,
-            reason: format!("{value:?} is not a key id: use 64 lowercase hex digits"),
-        })
-}
+/// The settings that hosted storage needs.
+const REQUIRED: [&str; 4] = [STORAGE_DIR, PROVIDER_ID, BASE_URL, GRANT_KEY_SEED];
 
-const MEDIA_KEY_SEED: &str = "WS_HUB_MEDIA_KEY_SEED";
+/// The settings of hosted storage alone. Any of them turns it on.
+/// `WS_HUB_GRANT_KEY_SEED` is not one of them: the directory certifies the
+/// grant key also when hosted storage is off.
+const HOSTED: [&str; 9] = [
+    STORAGE_DIR,
+    PROVIDER_ID,
+    BASE_URL,
+    RETIRED_GRANT_KEY,
+    GRANT_KEY_ROTATED_AT,
+    MAX_ACCOUNT_BYTES,
+    MAX_UPLOADS,
+    SWEEP_INTERVAL,
+    LEASE_DAYS,
+];
 
-/// Reads `WS_HUB_MEDIA_KEY_SEED`, which has no default: a hub must not
-/// sign records with a key nobody chose. The error never shows the value.
-fn media_key(vars: &Vars<'_>) -> Result<HubMediaKey, ConfigError> {
-    let value = vars.get(MEDIA_KEY_SEED).ok_or_else(|| ConfigError {
-        var: MEDIA_KEY_SEED,
-        reason: "is not set. Set it to a secret seed of 64 lowercase hex digits, such as the \
-                 output of `openssl rand -hex 32`"
-            .to_owned(),
-    })?;
-    HubMediaKey::from_seed_hex(&value).ok_or_else(|| ConfigError {
-        var: MEDIA_KEY_SEED,
-        reason: "is not 64 lowercase hex digits".to_owned(),
-    })
-}
+/// The reason given for a base URL that breaks the rules. It never echoes
+/// the value, which could hold credentials.
+const BASE_URL_RULE: &str = "Must be an HTTP or HTTPS base URL ending in `/hosted-storage`, \
+                             without credentials, a query, a fragment or a trailing slash.";
 
-const ROOT_KEY: &str = "WS_HUB_ROOT_KEY";
-const DIRECTORY_KEY_SEED: &str = "WS_HUB_DIRECTORY_KEY_SEED";
-const DIRECTORY_KEY_CERTIFICATE: &str = "WS_HUB_DIRECTORY_KEY_CERTIFICATE";
-
-fn system_now() -> UnixTime {
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_secs());
-    UnixTime::from_secs(secs)
-}
-
-/// Reads the directory key settings: all three, or none. The errors never
-/// show the seed.
-fn export_signer(
+/// Reads the hosted storage settings with `grant_key`, the key of
+/// `WS_HUB_GRANT_KEY_SEED`, and `media_key`, the key of
+/// `WS_HUB_MEDIA_KEY_SEED`: `None` when none of [`HOSTED`] is set, an
+/// error that names the first missing one and lists the four hosted
+/// storage needs, when some are set and one of those is missing. A
+/// half-configured hub would otherwise start without the storage its
+/// operator meant to run, and apps would learn only from
+/// `hosted_storage_off` answers.
+///
+/// It reads no seed: whether `WS_HUB_GRANT_KEY_SEED` is set is whether
+/// `grant_key` is there, and the grant key and the media key are compared
+/// by key id. A leftover `WS_HUB_RETIRED_GRANT_KEY_SEED` is read into
+/// memory that is cleared, only to refuse it.
+fn hosted(
     vars: &Vars<'_>,
-    audience: &Audience,
-    now: UnixTime,
-) -> Result<Option<HubExportSigner>, ConfigError> {
-    let root = vars.get(ROOT_KEY);
-    let seed = vars.get(DIRECTORY_KEY_SEED).map(Zeroizing::new);
-    let certificate = vars.get(DIRECTORY_KEY_CERTIFICATE);
-    let (root, seed, certificate) = match (root, seed, certificate) {
-        (None, None, None) => return Ok(None),
-        (Some(root), Some(seed), Some(certificate)) => (root, seed, certificate),
-        (root, seed, _) => {
-            let missing = if root.is_none() {
-                ROOT_KEY
-            } else if seed.is_none() {
-                DIRECTORY_KEY_SEED
-            } else {
-                DIRECTORY_KEY_CERTIFICATE
-            };
+    grant_key: Option<&GrantKey>,
+    media_key: &HubMediaKey,
+) -> Result<Option<HostedConfig>, ConfigError> {
+    if secret(vars, RETIRED_GRANT_KEY_SEED).is_some() {
+        return Err(ConfigError {
+            var: RETIRED_GRANT_KEY_SEED,
+            reason: format!(
+                "is no longer read. Set {RETIRED_GRANT_KEY} to the retired key's verification \
+                 key, which `ws-api --print-grant-key` prints from its seed, and remove the seed"
+            ),
+        });
+    }
+    let set: Vec<&str> = HOSTED
+        .into_iter()
+        .filter(|name| vars.get(name).is_some())
+        .collect();
+    if set.is_empty() {
+        return Ok(None);
+    }
+    let missing: Vec<&str> = REQUIRED
+        .into_iter()
+        .filter(|name| match *name {
+            GRANT_KEY_SEED => grant_key.is_none(),
+            name => vars.get(name).is_none(),
+        })
+        .collect();
+    if let Some(first) = missing.first() {
+        return Err(ConfigError {
+            var: first,
+            reason: format!(
+                "is not set, but {} {} set. Hosted storage needs all of {}, or none of {}",
+                set.join(", "),
+                if set.len() == 1 { "is" } else { "are" },
+                REQUIRED.join(", "),
+                HOSTED.join(", "),
+            ),
+        });
+    }
+    let required = |name: &'static str| vars.get(name).unwrap_or_default();
+    let provider_id = ws_identity::parse_key_id(&required(PROVIDER_ID))
+        .map(|id| ProviderId::from_bytes(*id.as_bytes()))
+        .ok_or_else(|| ConfigError {
+            var: PROVIDER_ID,
+            reason: "is not 64 lowercase hex digits".to_owned(),
+        })?;
+    let base_url = required(BASE_URL);
+    if check_base_url(base_url.as_bytes()).is_err() || !base_url.ends_with(STORAGE_PATH) {
+        return Err(ConfigError {
+            var: BASE_URL,
+            reason: BASE_URL_RULE.to_owned(),
+        });
+    }
+    // `REQUIRED` holds the seed, so the key was read.
+    let Some(grant_key) = grant_key.cloned() else {
+        return Err(ConfigError {
+            var: GRANT_KEY_SEED,
+            reason: "is not set".to_owned(),
+        });
+    };
+    // One seed gives one key, so equal key ids mean equal seeds.
+    if grant_key.key_id() == media_key.key_id() {
+        return Err(ConfigError {
+            var: GRANT_KEY_SEED,
+            reason: format!("is the same seed as {MEDIA_KEY_SEED}. Use a key of its own"),
+        });
+    }
+    let retired_grant_key = retired_grant_key(vars, &grant_key)?;
+    let defaults = ws_media::Limits::default();
+    let limits = ws_media::Limits {
+        max_stored_bytes: vars.integer(
+            MAX_ACCOUNT_BYTES,
+            defaults.max_stored_bytes,
+            1..=1 << 50,
+        )?,
+        max_uploads: vars.integer(
+            MAX_UPLOADS,
+            defaults.max_uploads,
+            1..=ws_media::MAX_MAX_UPLOADS,
+        )?,
+        lease_term_secs: vars
+            .integer(
+                LEASE_DAYS,
+                defaults.lease_term_secs / 86_400,
+                ws_media::MIN_LEASE_TERM_SECS / 86_400..=ws_media::MAX_LEASE_TERM_SECS / 86_400,
+            )?
+            .saturating_mul(86_400),
+    };
+    Ok(Some(HostedConfig {
+        dir: PathBuf::from(required(STORAGE_DIR)),
+        provider_id,
+        base_url,
+        grant_key,
+        retired_grant_key,
+        limits,
+        sweep_interval: Duration::from_secs(vars.integer(SWEEP_INTERVAL, 300, 1..=600)?),
+    }))
+}
+
+/// Reads the retired hub grant key: both settings or neither. The retired
+/// key must be an ML-DSA-65 verification key other than the current one,
+/// and its rotation time may not lie in the future, which would stretch
+/// the cut-offs of section 12.
+fn retired_grant_key(
+    vars: &Vars<'_>,
+    current: &GrantKey,
+) -> Result<Option<RetiredGrantKey>, ConfigError> {
+    let key = vars.get(RETIRED_GRANT_KEY);
+    let rotated_at = vars.get(GRANT_KEY_ROTATED_AT);
+    let (key, rotated_at) = match (key, rotated_at) {
+        (None, None) => return Ok(None),
+        (Some(key), Some(rotated_at)) => (key, rotated_at),
+        (Some(_), None) => {
             return Err(ConfigError {
-                var: missing,
-                reason: format!(
-                    "is not set. Set {ROOT_KEY}, {DIRECTORY_KEY_SEED} and \
-                     {DIRECTORY_KEY_CERTIFICATE} together, or none of them"
-                ),
+                var: GRANT_KEY_ROTATED_AT,
+                reason: format!("is not set, but {RETIRED_GRANT_KEY} is. Set both or neither"),
+            });
+        }
+        (None, Some(_)) => {
+            return Err(ConfigError {
+                var: RETIRED_GRANT_KEY,
+                reason: format!("is not set, but {GRANT_KEY_ROTATED_AT} is. Set both or neither"),
             });
         }
     };
-    let root = unb64(&root).ok_or_else(|| ConfigError {
-        var: ROOT_KEY,
-        reason: "is not base64url without padding".to_owned(),
+    let key = ws_media::parse_grant_verifying_key(&key).ok_or_else(|| ConfigError {
+        var: RETIRED_GRANT_KEY,
+        reason: "is not an ML-DSA-65 verification key in base64url without padding, as \
+                 `ws-api --print-grant-key` prints it"
+            .to_owned(),
     })?;
-    let seed: Zeroizing<[u8; SEED_LEN]> =
-        Zeroizing::new(parse_seed(&seed).ok_or_else(|| ConfigError {
-            var: DIRECTORY_KEY_SEED,
+    if key.as_bytes() == current.verifying_key().as_bytes() {
+        return Err(ConfigError {
+            var: RETIRED_GRANT_KEY,
+            reason: format!(
+                "is the verification key of {GRANT_KEY_SEED}. Give the key before the rotation"
+            ),
+        });
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
+    let rotated_at = rotated_at
+        .parse::<u64>()
+        .ok()
+        .filter(|at| *at <= now)
+        .ok_or_else(|| ConfigError {
+            var: GRANT_KEY_ROTATED_AT,
+            reason: "is not a time in seconds since the Unix epoch that has passed".to_owned(),
+        })?;
+    Ok(Some(RetiredGrantKey {
+        key,
+        rotated_at: UnixTime::from_secs(rotated_at),
+    }))
+}
+
+/// The verification key of the hub grant key that `WS_HUB_GRANT_KEY_SEED`
+/// in `vars` generates, in the form `WS_HUB_RETIRED_GRANT_KEY` takes. It
+/// reads no other setting. `ws-api --print-grant-key` prints it, so an
+/// operator can record it before a rotation.
+///
+/// # Errors
+///
+/// A [`ConfigError`] if the seed is missing or is not 64 lowercase hex
+/// digits. The error never shows the seed.
+pub fn grant_verifying_key(vars: &Vars<'_>) -> Result<String, ConfigError> {
+    let seed = secret(vars, GRANT_KEY_SEED).ok_or_else(|| ConfigError {
+        var: GRANT_KEY_SEED,
+        reason: "is not set".to_owned(),
+    })?;
+    GrantKey::from_seed_hex(&seed)
+        .map(|key| key.verifying_key_text())
+        .ok_or_else(|| ConfigError {
+            var: GRANT_KEY_SEED,
             reason: "is not 64 lowercase hex digits".to_owned(),
-        })?);
-    let certificate = unb64(&certificate).ok_or_else(|| ConfigError {
-        var: DIRECTORY_KEY_CERTIFICATE,
-        reason: "is not base64url without padding".to_owned(),
-    })?;
-    HubExportSigner::new(audience, &root, &seed, certificate, now)
-        .map(Some)
-        .map_err(|err| {
-            use crate::export_signer::SignerError;
-            let var = match err {
-                SignerError::WrongRoot | SignerError::BadRoot => ROOT_KEY,
-                _ => DIRECTORY_KEY_CERTIFICATE,
-            };
-            ConfigError {
-                var,
-                reason: err.to_string(),
-            }
         })
 }
 
-fn unb64(text: &str) -> Option<Vec<u8>> {
-    use base64::Engine;
-    base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .decode(text)
-        .ok()
+const AUDIENCE: &str = "WS_API_AUDIENCE";
+
+/// Reads `WS_API_AUDIENCE`, which may only confirm the key id of
+/// `root_key`: a hub that named another audience would refuse every signed
+/// request, or accept requests meant for another service.
+fn audience(vars: &Vars<'_>, root_key: &VerifyingKey) -> Result<Audience, ConfigError> {
+    let computed = Audience::from_bytes(*KeyId::of(root_key).as_bytes());
+    // Read as a secret: a seed set here by mistake must not stay in
+    // memory either.
+    let Some(value) = secret(vars, AUDIENCE) else {
+        return Ok(computed);
+    };
+    // The errors do not echo the value: a seed set here by mistake, which
+    // is 64 lowercase hex digits too, must not reach the logs.
+    let named = ws_identity::parse_key_id(&value)
+        .map(|key_id| Audience::from_bytes(*key_id.as_bytes()))
+        .ok_or_else(|| ConfigError {
+            var: AUDIENCE,
+            reason: "is not a key id: use 64 lowercase hex digits".to_owned(),
+        })?;
+    if named != computed {
+        return Err(ConfigError {
+            var: AUDIENCE,
+            reason: format!(
+                "is not the key id of the hub root key in {ROOT_KEY_FILE}. Leave it unset, or \
+                 set it to that key id"
+            ),
+        });
+    }
+    Ok(named)
 }
 
-fn parse_seed(text: &str) -> Option<[u8; SEED_LEN]> {
-    let bytes = text.as_bytes();
-    if bytes.len() != 2 * SEED_LEN {
-        return None;
+const ROOT_KEY_FILE: &str = "WS_HUB_ROOT_KEY_FILE";
+
+fn required(vars: &Vars<'_>, var: &'static str, what: &str) -> Result<String, ConfigError> {
+    vars.get(var).ok_or_else(|| ConfigError {
+        var,
+        reason: format!("is not set. Set it to {what}"),
+    })
+}
+
+fn root_key(vars: &Vars<'_>) -> Result<VerifyingKey, ConfigError> {
+    let path = required(
+        vars,
+        ROOT_KEY_FILE,
+        "the path of the hub root public key, as `ws-rootkey generate` writes it",
+    )?;
+    ws_directory::read_root_key(Path::new(&path)).map_err(|err| ConfigError {
+        var: ROOT_KEY_FILE,
+        reason: err.to_string(),
+    })
+}
+
+const CERTIFICATES: &str = "WS_HUB_KEY_CERTIFICATES";
+
+fn certificates(vars: &Vars<'_>) -> Result<Vec<CertificateFile>, ConfigError> {
+    let path = required(
+        vars,
+        CERTIFICATES,
+        "a hub key certificate file, or a directory of them, as `ws-rootkey certify` writes them",
+    )?;
+    ws_directory::read_certificates(Path::new(&path)).map_err(|err| ConfigError {
+        var: CERTIFICATES,
+        reason: err.to_string(),
+    })
+}
+
+const DIRECTORY_KEY_SEED: &str = "WS_HUB_DIRECTORY_KEY_SEED";
+
+/// The message for a seed setting that is not set.
+const SEED_HINT: &str =
+    "a secret seed of 64 lowercase hex digits, such as the output of `openssl rand -hex 32`";
+
+fn directory_key(vars: &Vars<'_>, root_key: &VerifyingKey) -> Result<DirectoryKey, ConfigError> {
+    let seed = working_seed(
+        DIRECTORY_KEY_SEED,
+        required_secret(vars, DIRECTORY_KEY_SEED)?,
+        root_key,
+    )?;
+    Ok(DirectoryKey::from_seed(&seed))
+}
+
+const GRANT_KEY_SEED: &str = "WS_HUB_GRANT_KEY_SEED";
+
+/// Reads `WS_HUB_GRANT_KEY_SEED` once, for the directory and hosted
+/// storage, into memory that is cleared when it is dropped, and makes the
+/// key from it. Nothing else in this module reads the setting, except
+/// [`grant_verifying_key`] for `ws-api --print-grant-key`, which reads it
+/// the same way. No error shows the value.
+fn grant_key(vars: &Vars<'_>, root_key: &VerifyingKey) -> Result<Option<GrantKey>, ConfigError> {
+    let Some(value) = secret(vars, GRANT_KEY_SEED) else {
+        return Ok(None);
+    };
+    let seed = working_seed(GRANT_KEY_SEED, value, root_key)?;
+    Ok(Some(GrantKey::from_seed(&seed)))
+}
+
+/// The value of the secret setting `var`, in memory that is cleared when
+/// it is dropped, or `None` if it is not set. The process environment
+/// keeps its own copy, which this module cannot clear.
+fn secret(vars: &Vars<'_>, var: &str) -> Option<Zeroizing<String>> {
+    vars.get(var).map(Zeroizing::new)
+}
+
+/// As [`secret`], for a seed that is required.
+fn required_secret(vars: &Vars<'_>, var: &'static str) -> Result<Zeroizing<String>, ConfigError> {
+    secret(vars, var).ok_or_else(|| ConfigError {
+        var,
+        reason: format!("is not set. Set it to {SEED_HINT}"),
+    })
+}
+
+/// The seed of a working key from `value`, the value of the setting
+/// `var`, as [`secret`] read it.
+///
+/// The value is decoded in place into cleared memory, also when it is
+/// malformed, and dropped with its memory cleared. No error shows it.
+///
+/// The seed must not be the seed of the hub root key: the root key stays
+/// offline (section 6.3 of `docs/protocol/directory.md`), and a working
+/// key made from the root seed would put that seed on the hub. The root
+/// key is ML-DSA-87 and the working keys ML-DSA-65, so the key ids of the
+/// two never match: the check derives the ML-DSA-87 key of the seed and
+/// compares it with `root_key`.
+fn working_seed(
+    var: &'static str,
+    value: Zeroizing<String>,
+    root_key: &VerifyingKey,
+) -> Result<Zeroizing<[u8; SIGNING_SEED_LEN]>, ConfigError> {
+    let mut seed = Zeroizing::new([0u8; SIGNING_SEED_LEN]);
+    if !decode_seed(value.as_bytes(), &mut seed) {
+        return Err(ConfigError {
+            var,
+            reason: "is not 64 lowercase hex digits".to_owned(),
+        });
+    }
+    let as_root = SigningKey::from_random_seed(SignatureAlgorithm::MlDsa87, &seed);
+    if as_root.verifying_key() == root_key {
+        return Err(ConfigError {
+            var,
+            reason: format!(
+                "is the seed of the hub root key in {ROOT_KEY_FILE}. Keep the root seed offline, \
+                 and give each working key a seed of its own"
+            ),
+        });
+    }
+    Ok(seed)
+}
+
+/// Decodes 64 lowercase hex digits into `seed`, in place. Returns whether
+/// `text` was that.
+fn decode_seed(text: &[u8], seed: &mut [u8; SIGNING_SEED_LEN]) -> bool {
+    if text.len() != 2 * SIGNING_SEED_LEN {
+        return false;
     }
     let digit = |c: u8| match c {
         b'0'..=b'9' => Some(c - b'0'),
         b'a'..=b'f' => Some(c - b'a' + 10),
         _ => None,
     };
-    let mut seed = [0u8; SEED_LEN];
-    for (i, pair) in bytes.chunks(2).enumerate() {
-        seed[i] = (digit(pair[0])? << 4) | digit(pair[1])?;
+    for (byte, pair) in seed.iter_mut().zip(text.as_chunks::<2>().0) {
+        match (digit(pair[0]), digit(pair[1])) {
+            (Some(high), Some(low)) => *byte = (high << 4) | low,
+            _ => return false,
+        }
     }
-    Some(seed)
+    true
+}
+
+const PROVIDERS_FILE: &str = "WS_DIRECTORY_PROVIDERS_FILE";
+
+fn providers(vars: &Vars<'_>) -> Result<Vec<ProviderSetting>, ConfigError> {
+    let Some(path) = vars.get(PROVIDERS_FILE) else {
+        return Ok(Vec::new());
+    };
+    ws_directory::read_providers(Path::new(&path)).map_err(|err| ConfigError {
+        var: PROVIDERS_FILE,
+        reason: err.to_string(),
+    })
+}
+
+const MEDIA_KEY_SEED: &str = "WS_HUB_MEDIA_KEY_SEED";
+
+/// Reads `WS_HUB_MEDIA_KEY_SEED`, which has no default: a hub must not
+/// sign records with a key nobody chose. The error never shows the value.
+fn media_key(vars: &Vars<'_>, root_key: &VerifyingKey) -> Result<HubMediaKey, ConfigError> {
+    let seed = working_seed(
+        MEDIA_KEY_SEED,
+        required_secret(vars, MEDIA_KEY_SEED)?,
+        root_key,
+    )?;
+    Ok(HubMediaKey::from_seed(&seed))
 }
 
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
+    use std::path::PathBuf;
 
     use super::*;
 
     // Written in pieces so the secret scanner in CI does not take this made-up
     // URL for a credential.
     const URL: &str = concat!("postgres://app:", "hunter2", "@db.internal/whitespace");
+    /// A key id that is not the test root key's.
     const KEY_ID: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
-    /// A made-up seed for these tests only.
+    /// Made-up seeds for these tests only.
     const SEED: &str = "5eed5eed5eed5eed5eed5eed5eed5eed5eed5eed5eed5eed5eed5eed5eed5eed";
+    const DIRECTORY_SEED: &str = "d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1";
+    const GRANT_SEED: &str = "6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a";
 
-    /// Parses `pairs` plus an audience and a media key seed, unless
-    /// `pairs` sets them.
+    fn root() -> SigningKey {
+        SigningKey::from_random_seed(SignatureAlgorithm::MlDsa87, &[0x01; 32])
+    }
+
+    fn root_id() -> String {
+        KeyId::of(root().verifying_key())
+            .as_bytes()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    }
+
+    /// The files the settings name: the root key and a certificate file.
+    /// The file's bytes are read here and checked only at start.
+    struct Files(PathBuf);
+
+    impl Files {
+        fn new() -> Self {
+            let name: [u8; 16] = ws_crypto::random_bytes().unwrap_or_else(|e| panic!("{e}"));
+            let hex: String = name.iter().map(|b| format!("{b:02x}")).collect();
+            let dir = std::env::temp_dir().join(format!("ws-api-config-{hex}"));
+            std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+            std::fs::write(dir.join("root.public"), root().verifying_key().as_bytes())
+                .unwrap_or_else(|e| panic!("{e}"));
+            std::fs::write(dir.join("hub.cert"), b"certificate bytes")
+                .unwrap_or_else(|e| panic!("{e}"));
+            Self(dir)
+        }
+
+        fn path(&self, name: &str) -> String {
+            self.0.join(name).display().to_string()
+        }
+    }
+
+    impl Drop for Files {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// Parses `pairs` plus the root key, the certificates and the seeds of
+    /// the media and directory keys, unless `pairs` sets them.
     fn parse(pairs: &[(&str, &str)]) -> Result<Config, ConfigError> {
-        let mut map: HashMap<&str, &str> =
-            HashMap::from([(AUDIENCE, KEY_ID), (MEDIA_KEY_SEED, SEED)]);
+        let files = Files::new();
+        let root = files.path("root.public");
+        let certificates = files.path("hub.cert");
+        let mut map: HashMap<&str, &str> = HashMap::from([
+            (ROOT_KEY_FILE, root.as_str()),
+            (CERTIFICATES, certificates.as_str()),
+            (MEDIA_KEY_SEED, SEED),
+            (DIRECTORY_KEY_SEED, DIRECTORY_SEED),
+        ]);
         map.extend(pairs.iter().copied());
         Config::from_vars(&Vars::new(|name| map.get(name).map(|v| (*v).to_owned())))
     }
@@ -301,34 +756,211 @@ mod tests {
         assert_eq!(config.limits.request_timeout, Duration::from_secs(30));
         assert_eq!(config.shutdown_timeout, Duration::from_secs(20));
         assert_eq!(config.common.pool_size, 10);
-        assert_eq!(config.audience.as_bytes()[..2], [0x01, 0x23]);
+        assert!(config.grant_key.is_none());
+        assert!(config.providers.is_empty());
         Ok(())
     }
 
     #[test]
-    fn requires_a_valid_audience() {
+    fn the_audience_is_the_root_key_id_and_may_only_confirm_it() {
+        let config = parse(&[("DATABASE_URL", URL)]).unwrap_or_else(|err| panic!("{err}"));
+        assert_eq!(
+            config.audience.as_bytes(),
+            KeyId::of(root().verifying_key()).as_bytes()
+        );
+        assert_eq!(&config.root_key, root().verifying_key());
+        let id = root_id();
+        let confirmed = parse(&[("DATABASE_URL", URL), (AUDIENCE, id.as_str())])
+            .unwrap_or_else(|err| panic!("{err}"));
+        assert_eq!(confirmed.audience, config.audience);
+
         let message = |value: &str| {
             parse(&[("DATABASE_URL", URL), (AUDIENCE, value)])
                 .err()
                 .map(|err| err.to_string())
         };
         assert_eq!(
-            message("").as_deref(),
+            message(KEY_ID).as_deref(),
             Some(
-                "WS_API_AUDIENCE: is not set. Set it to the key id of the hub root key, \
-                 64 lowercase hex digits"
+                "WS_API_AUDIENCE: is not the key id of the hub root key in \
+                 WS_HUB_ROOT_KEY_FILE. Leave it unset, or set it to that key id"
             )
         );
-        let upper = KEY_ID.to_uppercase();
-        let short = &KEY_ID[..62];
-        for bad in [upper.as_str(), short, "hub", &format!("{KEY_ID}00")] {
+        let upper = id.to_uppercase();
+        let short = &id[..62];
+        for bad in [upper.as_str(), short, "hub", &format!("{id}00")] {
             assert_eq!(
-                message(bad),
-                Some(format!(
-                    "WS_API_AUDIENCE: {bad:?} is not a key id: use 64 lowercase hex digits"
-                )),
+                message(bad).as_deref(),
+                Some("WS_API_AUDIENCE: is not a key id: use 64 lowercase hex digits"),
             );
         }
+        // A seed set here by mistake does not reach the error.
+        let shown = message(SEED).unwrap_or_default();
+        assert!(!shown.contains(SEED), "{shown}");
+    }
+
+    #[test]
+    fn requires_the_root_key_and_certificates() {
+        let files = Files::new();
+        let message = |pairs: &[(&str, &str)]| {
+            let mut all = vec![("DATABASE_URL", URL)];
+            all.extend_from_slice(pairs);
+            parse(&all).err().map(|err| err.to_string())
+        };
+        assert_eq!(
+            message(&[(ROOT_KEY_FILE, "")]).as_deref(),
+            Some(
+                "WS_HUB_ROOT_KEY_FILE: is not set. Set it to the path of the hub root public \
+                 key, as `ws-rootkey generate` writes it"
+            )
+        );
+        // A working key, or anything else, is not a root key.
+        let working = files.0.join("working.public");
+        std::fs::write(
+            &working,
+            SigningKey::from_random_seed(SignatureAlgorithm::MlDsa65, &[0x02; 32])
+                .verifying_key()
+                .as_bytes(),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let working = working.display().to_string();
+        let refused = message(&[(ROOT_KEY_FILE, working.as_str())]).unwrap_or_default();
+        assert!(
+            refused.starts_with("WS_HUB_ROOT_KEY_FILE: ")
+                && refused.contains("does not hold a hub root key"),
+            "{refused}"
+        );
+        let missing = files.path("missing");
+        let refused = message(&[(ROOT_KEY_FILE, missing.as_str())]).unwrap_or_default();
+        assert!(
+            refused.starts_with("WS_HUB_ROOT_KEY_FILE: cannot read"),
+            "{refused}"
+        );
+
+        assert_eq!(
+            message(&[(CERTIFICATES, "")]).as_deref(),
+            Some(
+                "WS_HUB_KEY_CERTIFICATES: is not set. Set it to a hub key certificate file, or a \
+                 directory of them, as `ws-rootkey certify` writes them"
+            )
+        );
+        // A directory with only a hidden file holds no certificate.
+        let empty = files.0.join("empty");
+        std::fs::create_dir_all(&empty).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(empty.join(".keep"), b"").unwrap_or_else(|e| panic!("{e}"));
+        let empty = empty.display().to_string();
+        assert_eq!(
+            message(&[(CERTIFICATES, empty.as_str())]),
+            Some(format!(
+                "WS_HUB_KEY_CERTIFICATES: {empty} holds no hub key certificate"
+            ))
+        );
+        // A directory reads every visible file, in name order.
+        std::fs::write(files.0.join("empty").join("b.cert"), b"b")
+            .unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(files.0.join("empty").join("a.cert"), b"a")
+            .unwrap_or_else(|e| panic!("{e}"));
+        let config = parse(&[("DATABASE_URL", URL), (CERTIFICATES, empty.as_str())])
+            .unwrap_or_else(|err| panic!("{err}"));
+        let bytes: Vec<&[u8]> = config.certificates.iter().map(|c| &c.bytes[..]).collect();
+        assert_eq!(bytes, [&b"a"[..], &b"b"[..]]);
+    }
+
+    #[test]
+    fn requires_a_directory_key_seed_and_reads_a_grant_key_seed() {
+        let message = |pairs: &[(&str, &str)]| {
+            let mut all = vec![("DATABASE_URL", URL)];
+            all.extend_from_slice(pairs);
+            parse(&all).err().map(|err| err.to_string())
+        };
+        assert_eq!(
+            message(&[(DIRECTORY_KEY_SEED, "")]).as_deref(),
+            Some(
+                "WS_HUB_DIRECTORY_KEY_SEED: is not set. Set it to a secret seed of 64 lowercase \
+                 hex digits, such as the output of `openssl rand -hex 32`"
+            )
+        );
+        for bad in [&DIRECTORY_SEED[..62], "D1"] {
+            assert_eq!(
+                message(&[(DIRECTORY_KEY_SEED, bad)]).as_deref(),
+                Some("WS_HUB_DIRECTORY_KEY_SEED: is not 64 lowercase hex digits")
+            );
+            assert_eq!(
+                message(&[(GRANT_KEY_SEED, bad)]).as_deref(),
+                Some("WS_HUB_GRANT_KEY_SEED: is not 64 lowercase hex digits")
+            );
+        }
+        let config = parse(&[("DATABASE_URL", URL)]).unwrap_or_else(|err| panic!("{err}"));
+        assert!(config.grant_key.is_none());
+        assert!(config.providers.is_empty());
+        let expected =
+            DirectoryKey::from_seed_hex(DIRECTORY_SEED).unwrap_or_else(|| panic!("seed"));
+        assert_eq!(config.directory_key.key_id(), expected.key_id());
+        let config = parse(&[("DATABASE_URL", URL), (GRANT_KEY_SEED, GRANT_SEED)])
+            .unwrap_or_else(|err| panic!("{err}"));
+        let grant = SigningKey::from_random_seed(SignatureAlgorithm::MlDsa65, &[0x6a; 32]);
+        assert_eq!(config.grant_key.as_ref(), Some(grant.verifying_key()));
+        let debug = format!("{config:?}");
+        for seed in [SEED, DIRECTORY_SEED, GRANT_SEED] {
+            assert!(!debug.contains(seed), "{debug}");
+            assert!(!debug.contains(&seed[..8]), "{debug}");
+        }
+    }
+
+    #[test]
+    fn the_root_seed_is_refused_in_every_working_key_setting() {
+        // The test root key is the ML-DSA-87 key of 32 bytes of 0x01. As an
+        // ML-DSA-65 seed it gives a key id unlike every other key's, so only
+        // the derived root key shows the reuse.
+        let root_seed = "01".repeat(32);
+        for var in [MEDIA_KEY_SEED, DIRECTORY_KEY_SEED, GRANT_KEY_SEED] {
+            let err = parse(&[("DATABASE_URL", URL), (var, root_seed.as_str())])
+                .err()
+                .map(|err| err.to_string())
+                .unwrap_or_default();
+            assert_eq!(
+                err,
+                format!(
+                    "{var}: is the seed of the hub root key in WS_HUB_ROOT_KEY_FILE. Keep the \
+                     root seed offline, and give each working key a seed of its own"
+                )
+            );
+            assert!(!err.contains(&root_seed[..8]), "{err}");
+        }
+    }
+
+    #[test]
+    fn reads_the_providers_file() {
+        let files = Files::new();
+        let key = SigningKey::from_random_seed(SignatureAlgorithm::MlDsa65, &[0x05; 32]);
+        let encoded: String = {
+            use base64::Engine;
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(key.verifying_key().as_bytes())
+        };
+        let one = format!(
+            r#"{{"providers":[{{"identity_key":"{encoded}","addresses":["https://media.example"]}}]}}"#
+        );
+        let path = files.0.join("providers.json");
+        std::fs::write(&path, &one).unwrap_or_else(|e| panic!("{e}"));
+        let path = path.display().to_string();
+        let config = parse(&[("DATABASE_URL", URL), (PROVIDERS_FILE, path.as_str())])
+            .unwrap_or_else(|err| panic!("{err}"));
+        assert_eq!(config.providers.len(), 1);
+        assert_eq!(config.providers[0].identity_key(), key.verifying_key());
+
+        // A provider listed twice is refused.
+        let twice = format!(
+            r#"{{"providers":[{{"identity_key":"{encoded}","addresses":["https://a.example"]}},{{"identity_key":"{encoded}","addresses":["https://b.example"]}}]}}"#
+        );
+        std::fs::write(files.0.join("providers.json"), twice).unwrap_or_else(|e| panic!("{e}"));
+        let err = parse(&[("DATABASE_URL", URL), (PROVIDERS_FILE, path.as_str())])
+            .err()
+            .map(|err| err.to_string())
+            .unwrap_or_default();
+        assert!(
+            err.starts_with("WS_DIRECTORY_PROVIDERS_FILE: ") && err.contains("listed twice"),
+            "{err}"
+        );
     }
 
     #[test]
@@ -359,129 +991,6 @@ mod tests {
         let debug = format!("{config:?}");
         assert!(!debug.contains(SEED), "{debug}");
         assert!(!debug.contains("5eed5eed"), "{debug}");
-    }
-
-    /// A hub root key, a directory key seed and its certificate, valid
-    /// around the system time, as base64url and hex text.
-    struct DirectorySettings {
-        audience: String,
-        root: String,
-        seed: String,
-        certificate: String,
-    }
-
-    fn directory_settings(role: ws_protocol::directory::HubKeyRole) -> DirectorySettings {
-        use base64::Engine;
-        use ws_crypto::{SignatureAlgorithm, SigningKey};
-        use ws_protocol::directory::{HubKeyCertificate, HubKeyState};
-        let b64 = |bytes: &[u8]| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
-        let hex = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
-        let root =
-            SigningKey::generate(SignatureAlgorithm::MlDsa87).unwrap_or_else(|err| panic!("{err}"));
-        let seed = [0x5e_u8; SEED_LEN];
-        let key = SigningKey::from_random_seed(SignatureAlgorithm::MlDsa65, &seed);
-        let now = system_now().as_secs();
-        let certificate = HubKeyCertificate::new(
-            role,
-            key.verifying_key(),
-            UnixTime::from_secs(now - 60),
-            UnixTime::from_secs(now + 86_400),
-            HubKeyState::Active,
-        )
-        .and_then(|c| c.sign(&root))
-        .unwrap_or_else(|err| panic!("{err}"));
-        DirectorySettings {
-            audience: hex(Audience::of(root.verifying_key()).as_bytes()),
-            root: b64(root.verifying_key().as_bytes()),
-            seed: hex(&seed),
-            certificate: b64(certificate.as_bytes()),
-        }
-    }
-
-    #[test]
-    fn exports_are_off_without_a_directory_key() -> Result<(), ConfigError> {
-        assert!(parse(&[("DATABASE_URL", URL)])?.export_signer.is_none());
-        Ok(())
-    }
-
-    #[test]
-    fn reads_the_directory_key_and_never_shows_its_seed() -> Result<(), ConfigError> {
-        let s = directory_settings(ws_protocol::directory::HubKeyRole::Directory);
-        let config = parse(&[
-            ("DATABASE_URL", URL),
-            (AUDIENCE, &s.audience),
-            (ROOT_KEY, &s.root),
-            (DIRECTORY_KEY_SEED, &s.seed),
-            (DIRECTORY_KEY_CERTIFICATE, &s.certificate),
-        ])?;
-        assert!(config.export_signer.is_some());
-        let debug = format!("{config:?}");
-        assert!(!debug.contains(&s.seed), "{debug}");
-        assert!(!debug.contains("5e5e5e5e"), "{debug}");
-        Ok(())
-    }
-
-    #[test]
-    fn refuses_a_directory_key_that_does_not_fit() {
-        use ws_protocol::directory::HubKeyRole;
-        let good = directory_settings(HubKeyRole::Directory);
-        let media = directory_settings(HubKeyRole::Media);
-        let other = directory_settings(HubKeyRole::Directory);
-        let message = |pairs: &[(&str, &str)]| {
-            let mut all = vec![("DATABASE_URL", URL), (AUDIENCE, good.audience.as_str())];
-            all.extend_from_slice(pairs);
-            parse(&all)
-                .err()
-                .map(|err| err.to_string())
-                .unwrap_or_default()
-        };
-        // Only some of the three.
-        assert_eq!(
-            message(&[(ROOT_KEY, &good.root), (DIRECTORY_KEY_SEED, &good.seed)]),
-            "WS_HUB_DIRECTORY_KEY_CERTIFICATE: is not set. Set WS_HUB_ROOT_KEY, \
-             WS_HUB_DIRECTORY_KEY_SEED and WS_HUB_DIRECTORY_KEY_CERTIFICATE together, or none \
-             of them"
-        );
-        let all = |root: &str, seed: &str, certificate: &str| {
-            message(&[
-                (ROOT_KEY, root),
-                (DIRECTORY_KEY_SEED, seed),
-                (DIRECTORY_KEY_CERTIFICATE, certificate),
-            ])
-        };
-        // A root key that is not the audience's.
-        assert_eq!(
-            all(&other.root, &good.seed, &good.certificate),
-            "WS_HUB_ROOT_KEY: the hub root key's key id is not the audience"
-        );
-        // A certificate by another root.
-        assert!(
-            all(&good.root, &good.seed, &other.certificate)
-                .starts_with("WS_HUB_DIRECTORY_KEY_CERTIFICATE: the certificate does not verify"),
-        );
-        // A certificate for the media role.
-        let media_message = message(&[
-            (AUDIENCE, &media.audience),
-            (ROOT_KEY, &media.root),
-            (DIRECTORY_KEY_SEED, &media.seed),
-            (DIRECTORY_KEY_CERTIFICATE, &media.certificate),
-        ]);
-        assert_eq!(
-            media_message,
-            "WS_HUB_DIRECTORY_KEY_CERTIFICATE: the certificate is not for a directory key"
-        );
-        // A seed of another key.
-        let wrong_seed = "ab".repeat(SEED_LEN);
-        assert_eq!(
-            all(&good.root, &wrong_seed, &good.certificate),
-            "WS_HUB_DIRECTORY_KEY_CERTIFICATE: the certificate names another key than the seed's"
-        );
-        // A malformed seed, never shown.
-        let bad = all(&good.root, "seed", &good.certificate);
-        assert_eq!(
-            bad,
-            "WS_HUB_DIRECTORY_KEY_SEED: is not 64 lowercase hex digits"
-        );
     }
 
     #[test]
@@ -550,6 +1059,363 @@ mod tests {
                 Err(err) => assert_eq!(err.to_string(), message),
             }
         }
+    }
+
+    const DIR: &str = "/var/lib/whitespace/storage";
+    const PROVIDER: &str = "7070707070707070707070707070707070707070707070707070707070707070";
+    const HUB_URL: &str = "https://hub.example/hosted-storage";
+
+    fn with_storage(extra: &[(&'static str, &str)]) -> Result<Config, ConfigError> {
+        let mut pairs = vec![
+            ("DATABASE_URL", URL),
+            (STORAGE_DIR, DIR),
+            (PROVIDER_ID, PROVIDER),
+            (BASE_URL, HUB_URL),
+            (GRANT_KEY_SEED, GRANT_SEED),
+        ];
+        pairs.extend_from_slice(extra);
+        parse(&pairs)
+    }
+
+    #[test]
+    fn hosted_storage_is_off_without_its_settings() -> Result<(), ConfigError> {
+        assert!(parse(&[("DATABASE_URL", URL)])?.hosted.is_none());
+        Ok(())
+    }
+
+    /// One setting gives one grant key: hosted storage signs with the key
+    /// whose certificate the directory checks. The seed alone leaves hosted
+    /// storage off, and hosted storage without it names it.
+    #[test]
+    fn hosted_storage_signs_with_the_grant_key_the_directory_checks() {
+        let config = with_storage(&[]).unwrap_or_else(|err| panic!("{err}"));
+        let hosted = config
+            .hosted
+            .as_ref()
+            .unwrap_or_else(|| panic!("hosted storage is off"));
+        assert_eq!(
+            config.grant_key.as_ref(),
+            Some(hosted.grant_key.verifying_key())
+        );
+
+        let alone = parse(&[("DATABASE_URL", URL), (GRANT_KEY_SEED, GRANT_SEED)])
+            .unwrap_or_else(|err| panic!("{err}"));
+        assert!(alone.hosted.is_none());
+        assert_eq!(alone.grant_key, config.grant_key);
+
+        let message = parse(&[
+            ("DATABASE_URL", URL),
+            (STORAGE_DIR, DIR),
+            (PROVIDER_ID, PROVIDER),
+            (BASE_URL, HUB_URL),
+        ])
+        .err()
+        .map(|err| err.to_string())
+        .unwrap_or_default();
+        assert!(
+            message.starts_with(
+                "WS_HUB_GRANT_KEY_SEED: is not set, but WS_STORAGE_DIR, WS_STORAGE_PROVIDER_ID, \
+                 WS_STORAGE_BASE_URL are set."
+            ),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn hosted_storage_has_defaults_and_hides_its_seed() -> Result<(), ConfigError> {
+        let hosted = with_storage(&[])?
+            .hosted
+            .unwrap_or_else(|| panic!("hosted storage is off"));
+        assert_eq!(hosted.dir, PathBuf::from(DIR));
+        assert_eq!(hosted.provider_id, ProviderId::from_bytes([0x70; 32]));
+        assert_eq!(hosted.base_url, HUB_URL);
+        assert_eq!(hosted.limits.max_stored_bytes, 10 * 1024 * 1024 * 1024);
+        assert_eq!(hosted.limits.max_uploads, 8);
+        assert_eq!(hosted.limits.lease_term_secs, 7 * 86_400);
+        assert_eq!(hosted.sweep_interval, Duration::from_secs(300));
+        let expected = GrantKey::from_seed_hex(GRANT_SEED).unwrap_or_else(|| panic!("seed"));
+        assert_eq!(hosted.grant_key.key_id(), expected.key_id());
+        let debug = format!("{hosted:?}");
+        assert!(!debug.contains(&GRANT_SEED[..8]), "{debug}");
+        Ok(())
+    }
+
+    #[test]
+    fn hosted_storage_reads_every_setting_at_its_bounds() -> Result<(), ConfigError> {
+        let low = with_storage(&[
+            (MAX_ACCOUNT_BYTES, "1"),
+            (MAX_UPLOADS, "1"),
+            (SWEEP_INTERVAL, "1"),
+            (LEASE_DAYS, "2"),
+        ])?
+        .hosted
+        .unwrap_or_else(|| panic!("hosted storage is off"));
+        assert_eq!(low.limits.max_stored_bytes, 1);
+        assert_eq!(low.limits.max_uploads, 1);
+        assert_eq!(low.sweep_interval, Duration::from_secs(1));
+        assert_eq!(low.limits.lease_term_secs, 2 * 86_400);
+        let high = with_storage(&[
+            (MAX_ACCOUNT_BYTES, "1125899906842624"),
+            (MAX_UPLOADS, "1024"),
+            (SWEEP_INTERVAL, "600"),
+            (LEASE_DAYS, "365"),
+        ])?
+        .hosted
+        .unwrap_or_else(|| panic!("hosted storage is off"));
+        assert_eq!(high.limits.max_stored_bytes, 1 << 50);
+        assert_eq!(high.limits.max_uploads, 1024);
+        assert_eq!(high.sweep_interval, Duration::from_secs(600));
+        assert_eq!(high.limits.lease_term_secs, 365 * 86_400);
+        Ok(())
+    }
+
+    #[test]
+    fn hosted_storage_refuses_values_past_its_bounds() {
+        let cases = [
+            (
+                MAX_ACCOUNT_BYTES,
+                "0",
+                "is not a whole number from 1 to 1125899906842624",
+            ),
+            (
+                MAX_ACCOUNT_BYTES,
+                "1125899906842625",
+                "is not a whole number from 1 to 1125899906842624",
+            ),
+            (MAX_UPLOADS, "0", "is not a whole number from 1 to 1024"),
+            (MAX_UPLOADS, "1025", "is not a whole number from 1 to 1024"),
+            (SWEEP_INTERVAL, "0", "is not a whole number from 1 to 600"),
+            (SWEEP_INTERVAL, "601", "is not a whole number from 1 to 600"),
+            (LEASE_DAYS, "1", "is not a whole number from 2 to 365"),
+            (LEASE_DAYS, "366", "is not a whole number from 2 to 365"),
+        ];
+        for (var, value, reason) in cases {
+            let message = with_storage(&[(var, value)])
+                .err()
+                .map(|err| err.to_string());
+            assert_eq!(message, Some(format!("{var}: {value:?} {reason}")));
+        }
+    }
+
+    #[test]
+    fn half_configured_hosted_storage_refuses_to_start() {
+        let message = parse(&[
+            ("DATABASE_URL", URL),
+            (STORAGE_DIR, DIR),
+            (MAX_UPLOADS, "4"),
+        ])
+        .err()
+        .map(|err| err.to_string());
+        assert_eq!(
+            message.as_deref(),
+            Some(
+                "WS_STORAGE_PROVIDER_ID: is not set, but WS_STORAGE_DIR, WS_STORAGE_MAX_UPLOADS \
+                 are set. Hosted storage needs all of WS_STORAGE_DIR, WS_STORAGE_PROVIDER_ID, \
+                 WS_STORAGE_BASE_URL, WS_HUB_GRANT_KEY_SEED, or none of WS_STORAGE_DIR, \
+                 WS_STORAGE_PROVIDER_ID, WS_STORAGE_BASE_URL, \
+                 WS_HUB_RETIRED_GRANT_KEY, WS_HUB_GRANT_KEY_ROTATED_AT, \
+                 WS_STORAGE_MAX_ACCOUNT_BYTES, WS_STORAGE_MAX_UPLOADS, \
+                 WS_STORAGE_SWEEP_INTERVAL_SECS, WS_MEDIA_LEASE_DAYS"
+            )
+        );
+        let message = parse(&[("DATABASE_URL", URL), (LEASE_DAYS, "7")])
+            .err()
+            .map(|err| err.var);
+        assert_eq!(message, Some(STORAGE_DIR));
+    }
+
+    #[test]
+    fn hosted_storage_refuses_settings_that_break_the_protocol() {
+        let message = |var: &'static str, value: &'static str| {
+            with_storage(&[(var, value)])
+                .err()
+                .map(|err| err.to_string())
+        };
+        for url in [
+            "https://hub.example/hosted-storage/",
+            "https://hub.example/storage",
+            "ftp://hub.example/hosted-storage",
+            "hub.example/hosted-storage",
+            "https://hub.example/hosted-storage?x=1",
+            "https://hub.example/hosted-storage#x",
+        ] {
+            assert_eq!(
+                message(BASE_URL, url).as_deref(),
+                Some(
+                    "WS_STORAGE_BASE_URL: Must be an HTTP or HTTPS base URL ending in \
+                     `/hosted-storage`, without credentials, a query, a fragment or a \
+                     trailing slash."
+                ),
+                "{url}"
+            );
+        }
+        // Plain HTTP passes; TLS carries no security property here.
+        assert!(message(BASE_URL, "http://hub.example/hosted-storage").is_none());
+        assert_eq!(
+            message(PROVIDER_ID, "70").as_deref(),
+            Some("WS_STORAGE_PROVIDER_ID: is not 64 lowercase hex digits")
+        );
+        assert_eq!(
+            message(GRANT_KEY_SEED, "seed").as_deref(),
+            Some("WS_HUB_GRANT_KEY_SEED: is not 64 lowercase hex digits")
+        );
+        assert_eq!(
+            message(GRANT_KEY_SEED, SEED).as_deref(),
+            Some(
+                "WS_HUB_GRANT_KEY_SEED: is the same seed as WS_HUB_MEDIA_KEY_SEED. Use a key of \
+                 its own"
+            )
+        );
+    }
+
+    /// A base URL with credentials is refused, and neither the error nor
+    /// any debug output shows the password. The URL is built at run time,
+    /// so no file holds a literal URL with credentials.
+    #[test]
+    fn a_base_url_with_credentials_never_shows_them() {
+        let password = ["s3ntinel", "Pa55"].concat();
+        let user = ["https", "://", "op"].concat();
+        let url = format!("{user}:{password}@hub.example/hosted-storage");
+        let result = with_storage(&[(BASE_URL, url.as_str())]);
+        let Err(err) = result else {
+            panic!("a base URL with credentials was accepted");
+        };
+        let shown = format!("{err} {err:?}");
+        assert!(!shown.contains(&password), "{shown}");
+        assert!(shown.contains("without credentials"), "{shown}");
+    }
+
+    const RETIRED_SEED: &str = "4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b";
+
+    /// The verification key of the retired test key, as
+    /// `ws-api --print-grant-key` prints it.
+    fn retired_key() -> String {
+        GrantKey::from_seed_hex(RETIRED_SEED)
+            .unwrap_or_else(|| panic!("seed"))
+            .verifying_key_text()
+    }
+
+    #[test]
+    fn a_retired_grant_key_is_read_and_checked() {
+        let retired_text = retired_key();
+        let config = with_storage(&[
+            (RETIRED_GRANT_KEY, retired_text.as_str()),
+            (GRANT_KEY_ROTATED_AT, "1700000000"),
+        ])
+        .unwrap_or_else(|err| panic!("{err}"));
+        let hosted = config
+            .hosted
+            .unwrap_or_else(|| panic!("hosted storage is off"));
+        let retired = hosted
+            .retired_grant_key
+            .clone()
+            .unwrap_or_else(|| panic!("no retired key"));
+        let expected = GrantKey::from_seed_hex(RETIRED_SEED).unwrap_or_else(|| panic!("seed"));
+        assert_eq!(retired.key.as_bytes(), expected.verifying_key().as_bytes());
+        assert_eq!(retired.rotated_at, UnixTime::from_secs(1_700_000_000));
+        assert!(
+            with_storage(&[])
+                .unwrap_or_else(|err| panic!("{err}"))
+                .hosted
+                .is_some_and(|hosted| hosted.retired_grant_key.is_none())
+        );
+
+        let message =
+            |pairs: &[(&'static str, &str)]| with_storage(pairs).err().map(|err| err.to_string());
+        assert_eq!(
+            message(&[(RETIRED_GRANT_KEY, retired_text.as_str())]).as_deref(),
+            Some(
+                "WS_HUB_GRANT_KEY_ROTATED_AT: is not set, but WS_HUB_RETIRED_GRANT_KEY is. Set \
+                 both or neither"
+            )
+        );
+        assert_eq!(
+            message(&[(GRANT_KEY_ROTATED_AT, "1700000000")]).as_deref(),
+            Some(
+                "WS_HUB_RETIRED_GRANT_KEY: is not set, but WS_HUB_GRANT_KEY_ROTATED_AT is. Set \
+                 both or neither"
+            )
+        );
+        let current = GrantKey::from_seed_hex(GRANT_SEED)
+            .unwrap_or_else(|| panic!("seed"))
+            .verifying_key_text();
+        assert_eq!(
+            message(&[
+                (RETIRED_GRANT_KEY, current.as_str()),
+                (GRANT_KEY_ROTATED_AT, "1700000000")
+            ])
+            .as_deref(),
+            Some(
+                "WS_HUB_RETIRED_GRANT_KEY: is the verification key of WS_HUB_GRANT_KEY_SEED. \
+                 Give the key before the rotation"
+            )
+        );
+        for bad_time in ["soon", "-1", "18446744073709551615"] {
+            assert_eq!(
+                message(&[
+                    (RETIRED_GRANT_KEY, retired_text.as_str()),
+                    (GRANT_KEY_ROTATED_AT, bad_time)
+                ])
+                .as_deref(),
+                Some(
+                    "WS_HUB_GRANT_KEY_ROTATED_AT: is not a time in seconds since the Unix epoch \
+                     that has passed"
+                ),
+                "{bad_time}"
+            );
+        }
+        // A seed where the verification key belongs is refused, and the
+        // error does not show it.
+        let shown = message(&[
+            (RETIRED_GRANT_KEY, RETIRED_SEED),
+            (GRANT_KEY_ROTATED_AT, "1700000000"),
+        ])
+        .unwrap_or_default();
+        assert_eq!(
+            shown,
+            "WS_HUB_RETIRED_GRANT_KEY: is not an ML-DSA-65 verification key in base64url \
+             without padding, as `ws-api --print-grant-key` prints it"
+        );
+        // The setting it replaced stops the start, without showing the seed.
+        let shown = message(&[(RETIRED_GRANT_KEY_SEED, RETIRED_SEED)]).unwrap_or_default();
+        assert!(
+            shown.starts_with("WS_HUB_RETIRED_GRANT_KEY_SEED: is no longer read"),
+            "{shown}"
+        );
+        assert!(!shown.contains(RETIRED_SEED), "{shown}");
+    }
+
+    #[test]
+    fn the_grant_verifying_key_comes_from_the_seed_alone() {
+        let vars = |pairs: &'static [(&'static str, &'static str)]| {
+            move |name: &str| {
+                pairs
+                    .iter()
+                    .find(|(key, _)| *key == name)
+                    .map(|(_, value)| (*value).to_owned())
+            }
+        };
+        let lookup = vars(&[(GRANT_KEY_SEED, RETIRED_SEED)]);
+        assert_eq!(
+            grant_verifying_key(&Vars::new(lookup)).ok(),
+            Some(retired_key())
+        );
+        let lookup = vars(&[]);
+        assert_eq!(
+            grant_verifying_key(&Vars::new(lookup))
+                .err()
+                .map(|err| err.to_string())
+                .as_deref(),
+            Some("WS_HUB_GRANT_KEY_SEED: is not set")
+        );
+        let lookup = vars(&[(GRANT_KEY_SEED, "4b4b")]);
+        assert_eq!(
+            grant_verifying_key(&Vars::new(lookup))
+                .err()
+                .map(|err| err.to_string())
+                .as_deref(),
+            Some("WS_HUB_GRANT_KEY_SEED: is not 64 lowercase hex digits")
+        );
     }
 
     #[test]

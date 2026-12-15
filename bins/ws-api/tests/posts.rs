@@ -1,7 +1,8 @@
 //! The posts module in the complete application, with the production
 //! registry: real signatures, the identity module's key directory and hub
-//! clock, the social module's follow graph, and the hub media key from
-//! `ws_api::state`.
+//! clock, the social module's follow graph, the directory module's signed
+//! answers, and the hub media key from `ws_api::state`. A read post is
+//! verified as a viewer does, from the hub root key and the answer alone.
 
 mod common;
 
@@ -9,14 +10,13 @@ use axum::http::StatusCode;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use common::devices::{Device, Setup, hex, now, request};
+use common::hub::Viewer;
 use common::{Reply, get};
 use serde_json::json;
 use sqlx::PgPool;
-use ws_crypto::{ContentHash, VerifyingKey};
+use ws_crypto::ContentHash;
 use ws_protocol::identity::{HttpRequest, RequestSignature};
-use ws_protocol::post::{
-    Block, DirectoryAnswers, KeyStatus, Post, PublishedPost, SignedPost, TextBlock,
-};
+use ws_protocol::post::{Block, Post, PublishedPost, TextBlock};
 use ws_protocol::{AccountId, ContentId};
 
 /// A text post of `device`'s account, signed by `device`, as envelope bytes.
@@ -54,65 +54,33 @@ fn assert_refused(reply: &Reply, status: StatusCode, code: &str) {
     assert_eq!(problem["code"], code, "{problem}");
 }
 
-/// Verifies what `GET /posts/{post_id}` returned by
-/// `PublishedPost::verify_bytes`. The post and the record come from the
-/// read route. The module serves no key standing, so the directory answers
-/// come from the hub's own records: the device key's standing through the
-/// identity module's `KeyDirectory`, and the hub media key the app was
-/// configured with. This stands in for the signed key directory that does
-/// not exist yet.
-async fn verify_read(setup: &Setup, reply: &Reply) -> PublishedPost {
+/// Verifies what `GET /posts/{post_id}` returned for a post of `account`
+/// as a viewer does: it learns the hub key certificates and pins the
+/// account's root key from the directory's root key statement, then
+/// verifies with `DirectoryState::verify_published_post`, holding only the
+/// hub root public key and the bytes of the answers.
+async fn verify_read(setup: &Setup, account: AccountId, reply: &Reply) -> PublishedPost {
     assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.body);
     let body = reply.json();
     assert!(body.get("keys").is_none(), "{body}");
-    let post = unb64(&body["post"]);
-    let record = unb64(&body["publication"]);
-    let signer = SignedPost::from_bytes(&post)
-        .unwrap_or_else(|err| panic!("{err}"))
-        .signer_key_id();
-    let directory = setup
-        .state
-        .key_directory()
-        .unwrap_or_else(|| panic!("no key directory"));
-    let mut conn = setup
-        .state
-        .pool()
-        .acquire()
-        .await
-        .unwrap_or_else(|err| panic!("{err}"));
-    let standings = directory
-        .device_keys(&mut conn, &[signer])
-        .await
-        .unwrap_or_else(|err| panic!("{err}"));
-    let device_keys: Vec<(VerifyingKey, AccountId, KeyStatus)> = standings
-        .iter()
-        .map(|(_, record)| {
-            (
-                VerifyingKey::from_bytes(&record.key).unwrap_or_else(|err| panic!("{err}")),
-                record.account,
-                record
-                    .revoked_at
-                    .map_or(KeyStatus::Active, KeyStatus::RevokedAt),
-            )
-        })
-        .collect();
-    let mut answers = DirectoryAnswers::from_hub_records()
-        .with_hub_media_key(setup.media_key.verifying_key(), KeyStatus::Active);
-    for (key, account, status) in &device_keys {
-        answers = answers.with_device_key(key, *account, *status);
-    }
-    let requested = ContentId::from_text(body["post_id"].as_str().unwrap_or_default())
-        .unwrap_or_else(|err| panic!("{err}"));
-    PublishedPost::verify_bytes(
-        &record,
-        &post,
-        None,
-        &answers,
-        Some(&requested),
-        None,
-        now(),
-    )
-    .unwrap_or_else(|err| panic!("the read post does not verify: {err}"))
+    let statement = setup
+        .send(get(&format!(
+            "/directory/accounts/{}/root-key",
+            hex(account.as_bytes())
+        )))
+        .await;
+    assert_eq!(statement.status, StatusCode::OK, "{:?}", statement.body);
+    let mut viewer = Viewer::of_test_root();
+    let hub_keys = setup.send(get("/directory/hub-keys")).await;
+    viewer
+        .learn(&hub_keys.json(), now())
+        .unwrap_or_else(|err| panic!("the hub key certificates are refused: {err}"));
+    viewer
+        .pin(&account, &statement.json(), now())
+        .unwrap_or_else(|err| panic!("the root key statement does not pin: {err}"));
+    viewer
+        .verify(&body, now())
+        .unwrap_or_else(|err| panic!("the read post does not verify: {err}"))
 }
 
 #[sqlx::test(migrations = false)]
@@ -133,7 +101,7 @@ async fn a_signed_post_is_published_read_verified_and_deleted(pool: PgPool) {
 
     let read = setup.send(get(&format!("/posts/{id}"))).await;
     assert_eq!(read.header("cache-control"), "no-store");
-    let published = verify_read(&setup, &read).await;
+    let published = verify_read(&setup, quill.account, &read).await;
     assert_eq!(published.post().as_bytes(), envelope.as_slice());
     assert_eq!(published.publication().contents().account(), quill.account);
     assert_eq!(published.publication().as_bytes(), record.as_slice());
@@ -162,6 +130,7 @@ async fn a_revoked_device_key_publishes_nothing_more(pool: PgPool) {
     assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
     let published = verify_read(
         &setup,
+        phone.account,
         &setup
             .send(get(&format!("/posts/{}", ContentId::of(&early).to_text())))
             .await,
@@ -189,7 +158,7 @@ async fn a_revoked_device_key_publishes_nothing_more(pool: PgPool) {
         .send(get(&format!("/posts/{}", ContentId::of(&early).to_text())))
         .await;
     if r > received_at {
-        let published = verify_read(&setup, &read).await;
+        let published = verify_read(&setup, phone.account, &read).await;
         assert_eq!(published.post().as_bytes(), early.as_slice());
     } else {
         assert_refused(&read, StatusCode::NOT_FOUND, "post_not_found");
@@ -374,7 +343,7 @@ async fn the_first_publication_request_is_stored_and_verifies_later(pool: PgPool
         .as_object()
         .map(|map| map.keys().cloned().collect())
         .unwrap_or_default();
-    assert_eq!(names, ["post", "post_id", "publication"]);
+    assert_eq!(names, ["directory", "post", "post_id", "publication"]);
     let first_text = String::from_utf8_lossy(&first_header).into_owned();
     for answer in [&reply, &again, &read] {
         assert!(!answer.json().to_string().contains(&first_text));

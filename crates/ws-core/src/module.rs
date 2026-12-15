@@ -13,7 +13,9 @@ use crate::dispatch::Subscription;
 use crate::export::{AccountExport, ExportHeaderSigner};
 use crate::migrate::{self, Migration};
 use crate::name::{validate_handler_name, validate_module_name, validate_topic};
-use crate::records::{AccountStanding, FollowGraph, KeyDirectory};
+use crate::records::{
+    AccountStanding, FollowGraph, HubDirectory, KeyDirectory, KeyRecords, ManifestRecords,
+};
 use crate::{Error, dispatch};
 
 /// Shared state for route handlers and event handlers.
@@ -22,18 +24,22 @@ use crate::{Error, dispatch};
 /// they open from [`AppState::pool`]. Routes that require a signed request
 /// use the [`RequestVerifier`] through the
 /// [`SignedRequest`](crate::SignedRequest) extractor. A module that needs
-/// another module's records takes the [`KeyDirectory`] or the
-/// [`FollowGraph`] from here, and a module's own settings, such as a key,
+/// another module's records takes the [`KeyDirectory`], the
+/// [`KeyRecords`], the [`FollowGraph`], the [`HubDirectory`] or the
+/// [`ManifestRecords`] from here, and a module's own settings, such as a key,
 /// travel as an extension of their own type ([`AppState::with_extension`]).
 #[derive(Clone)]
 pub struct AppState {
     pool: PgPool,
     verifier: Option<Arc<dyn RequestVerifier>>,
     key_directory: Option<Arc<dyn KeyDirectory>>,
+    key_records: Option<Arc<dyn KeyRecords>>,
     follow_graph: Option<Arc<dyn FollowGraph>>,
     account_standing: Option<Arc<dyn AccountStanding>>,
     account_exports: Arc<[Arc<dyn AccountExport>]>,
     export_signer: Option<Arc<dyn ExportHeaderSigner>>,
+    manifest_records: Option<Arc<dyn ManifestRecords>>,
+    hub_directory: Option<Arc<dyn HubDirectory>>,
     extensions: Arc<HashMap<TypeId, Arc<dyn Any + Send + Sync>>>,
 }
 
@@ -45,10 +51,13 @@ impl AppState {
             pool,
             verifier: None,
             key_directory: None,
+            key_records: None,
             follow_graph: None,
             account_standing: None,
             account_exports: Arc::new([]),
             export_signer: None,
+            manifest_records: None,
+            hub_directory: None,
             extensions: Arc::default(),
         }
     }
@@ -62,6 +71,12 @@ impl AppState {
     /// Sets the directory of device keys.
     pub fn with_key_directory(mut self, directory: impl KeyDirectory) -> Self {
         self.key_directory = Some(Arc::new(directory));
+        self
+    }
+
+    /// Sets the records behind the device keys and root keys.
+    pub fn with_key_records(mut self, records: impl KeyRecords) -> Self {
+        self.key_records = Some(Arc::new(records));
         self
     }
 
@@ -91,6 +106,18 @@ impl AppState {
         self
     }
 
+    /// Sets the records of media manifests.
+    pub fn with_manifest_records(mut self, records: impl ManifestRecords) -> Self {
+        self.manifest_records = Some(Arc::new(records));
+        self
+    }
+
+    /// Sets the key directory that signs answers.
+    pub fn with_hub_directory(mut self, directory: impl HubDirectory) -> Self {
+        self.hub_directory = Some(Arc::new(directory));
+        self
+    }
+
     /// Adds `value`, found again by its type with [`AppState::extension`].
     /// It replaces an earlier value of the same type. A module defines the
     /// type, so that only it and the binary that sets the value name it.
@@ -114,6 +141,11 @@ impl AppState {
         self.key_directory.as_deref()
     }
 
+    /// The records behind the device keys and root keys, if set.
+    pub fn key_records(&self) -> Option<&dyn KeyRecords> {
+        self.key_records.as_deref()
+    }
+
     /// The follow graph, if one is set.
     pub fn follow_graph(&self) -> Option<&dyn FollowGraph> {
         self.follow_graph.as_deref()
@@ -134,6 +166,16 @@ impl AppState {
         self.export_signer.as_deref()
     }
 
+    /// The records of media manifests, if they are set.
+    pub fn manifest_records(&self) -> Option<&dyn ManifestRecords> {
+        self.manifest_records.as_deref()
+    }
+
+    /// The key directory that signs answers, if one is set.
+    pub fn hub_directory(&self) -> Option<&dyn HubDirectory> {
+        self.hub_directory.as_deref()
+    }
+
     /// The extension of type `T`, if one is set.
     pub fn extension<T: Any + Send + Sync>(&self) -> Option<&T> {
         self.extensions
@@ -148,9 +190,12 @@ impl fmt::Debug for AppState {
             .field("pool", &self.pool)
             .field("request_verifier", &self.verifier.is_some())
             .field("key_directory", &self.key_directory.is_some())
+            .field("key_records", &self.key_records.is_some())
             .field("follow_graph", &self.follow_graph.is_some())
             .field("account_standing", &self.account_standing.is_some())
             .field("account_exports", &self.account_exports.len())
+            .field("manifest_records", &self.manifest_records.is_some())
+            .field("hub_directory", &self.hub_directory.is_some())
             .field("extensions", &self.extensions.len())
             .finish()
     }
@@ -510,6 +555,9 @@ mod tests {
         assert_eq!(copy.extension::<Other>(), Some(&Other(3)));
         assert!(state.key_directory().is_none());
         assert!(state.follow_graph().is_none());
+        assert!(state.manifest_records().is_none());
+        assert!(state.key_records().is_none());
+        assert!(state.hub_directory().is_none());
         Ok(())
     }
 

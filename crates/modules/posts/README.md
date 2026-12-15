@@ -1,6 +1,6 @@
 # ws-posts
 
-The posts module: publishing, reading and deleting text posts, a creator's posts and the following feed, in the Postgres schema `posts`. A post is the signed envelope of [the post protocol](../../../docs/protocol/posts.md). The hub publishes it by section 12.1, signs a publication record with its media key, and serves both exactly as stored. The module depends on no other module crate and reads no other module's tables. It reads key standing and the hub clock through the `KeyDirectory` of ws-core, which the identity module implements, and the follow graph through the `FollowGraph`, which the social module implements.
+The posts module: publishing, reading and deleting text posts, a creator's posts and the following feed, in the Postgres schema `posts`. A post is the signed envelope of [the post protocol](../../../docs/protocol/posts.md). The hub publishes it by section 12.1, signs a publication record with its media key, and serves both exactly as stored. The module depends on no other module crate and reads no other module's tables. It reads key standing and the hub clock through the `KeyDirectory` of ws-core, which the identity module implements, the follow graph through the `FollowGraph`, which the social module implements, and the signed directory answers it serves next to posts through the `HubDirectory`, which the directory module implements.
 
 The crate docs (`cargo doc -p ws-posts --open`) hold the full rules. This file is the short version.
 
@@ -10,11 +10,11 @@ Every answer carries `Cache-Control: no-store`, so a deleted post stops being se
 
 | Route | Signed | Does | Answers |
 |---|---|---|---|
-| `PUT /posts/{post_id}` | yes | Publishes a post of the caller | 201 published, 200 published before, 400, 401, 403, 409, 413, 422 |
-| `GET /posts/{post_id}` | no | The post and its record | 200, 400, 404 |
+| `PUT /posts/{post_id}` | yes | Publishes a post of the caller | 201 published, 200 published before, 400, 401, 403, 409, 413, 422, 503 |
+| `GET /posts/{post_id}` | no | The post and its record | 200, 400, 404, 500, 503 |
 | `DELETE /posts/{post_id}` | yes | Deletes a post of the caller | 204, 400, 401, 404, 410, 413 |
-| `GET /posts/by-account/{account}` | no | A creator's posts, newest first, in pages | 200, 400 |
-| `GET /posts/feed` | yes | The caller's following feed, newest first, in pages | 200, 400, 401, 410, 413 |
+| `GET /posts/by-account/{account}` | no | A creator's posts, newest first, in pages | 200, 400, 500, 503 |
+| `GET /posts/feed` | yes | The caller's following feed, newest first, in pages | 200, 400, 401, 410, 413, 500, 503 |
 
 Bodies. Envelopes are base64url without padding, post ids 66 lowercase hex digits, account ids 32 and key ids 64:
 
@@ -47,6 +47,10 @@ Every refusal is a problem detail with a `code`. When one block is at fault, the
 | `post_deleted` | 409 | The post id was deleted and is never published again |
 | `post_not_found` | 404 | No post the hub serves has this id, or, for a deletion, no post of the caller |
 | `account_deleted` | 410 | The hub deleted the caller's account: a deletion of a post or the feed |
+| `hub_key_unusable` | 503 | `hub_key_unusable` covers signing or directory configuration failures and media keys the hub cannot supply for verification |
+| `busy` | 503 | `busy` covers the directory's work limit or three unsuccessful post eligibility checks and carries `Retry-After: 1` |
+
+A read answers 500 when the directory finds that a signing key's recorded certificate, revocation or sign-out does not verify at the time the hub recorded it. The identity module checks new records, but can still accept activity from a legacy device whose recorded evidence fails this check, so a publish can succeed and a later read of that post fail. The hub keeps the recorded times as they are.
 
 ## Publishing
 
@@ -120,13 +124,17 @@ Cursors and marks are always accepted again: each one the server returns is the 
 
 ## Key standing
 
-The module serves no key standing: not the account and revocation time of the device key that signed a post, and not the hub media keys. Sections 11 and 15 of the protocol require a viewer to use signature-authenticated key standing, also when the hub supplies it, and an unsigned answer would make that depend on TLS. So a viewer cannot complete section 11 from this module's answers alone until the signed key directory exists. That directory, and the hub key that signs its answers, get their own protocol document and module change later.
+Every answer that serves posts carries a `directory` member with the signed answers of the key directory a viewer needs for section 11: a key standing for each device key that signed a post of the answer, signed by the hub directory key, and the hub key certificates of each hub media key that signed a record of the answer and of the directory key. The module gets them through the `HubDirectory` of ws-core, which the directory module implements. Each read attempt asks the directory for one batch covering the page and its lookahead, and sends the standing and certificate material for the posts on the returned page. A page of 50 posts by 3 device keys asks for at most 4 standings, one more for the lookahead post's key. A viewer can verify the post from this response after it authenticates and pins the account's root key, with `DirectoryState::verify_published_post`. A viewer starting with the hub root public key first verifies the directory key certificate, then verifies and pins the account root key statement, then verifies the post's key standing. Nothing of it depends on TLS: every part is signed.
 
-The hub itself still decides by key standing what it serves: a post whose signing key was revoked at or before its receipt time reads as `post_not_found` and is left out of every list.
+The directory answers are read after the posts, in the directory module's own transaction, because it may sign and store new answers. The directory reads standings after the post snapshot. If a standing is missing, names a different account, or records R at or before a post's receipt time, or if a retained hub certificate names the device key, the posts module retries the read. The check includes the post that determines whether another page exists. A read makes at most three attempts to assemble a page whose posts and lookahead agree with the directory's standings. The lookahead needs a device standing for eligibility and contributes no media certificate to the response. After three attempts the route answers 503 `busy` with `Retry-After: 1`. So the hub never serves a post with a standing that withholds it.
+
+A post whose signing key was revoked at or before its receipt time reads as `post_not_found` and is left out of every list. A post read returns 503 `hub_key_unusable` if a publication record's media key is missing, revoked or outside its certificate window. The hub stops serving with that key at the latest certificate's `valid_until`. Verifiers allow a further 300 seconds of clock skew. A post whose device key a retained hub key certificate also names, for any role, reads as `post_not_found` and is left out of every list, because a verifier leaves such a device key out of a post's directory answers (section 10.3 of the directory protocol, step 5). A publication of a post signed by such a key is refused with 403 `wrong_signer`, as for a key the hub has no record of.
 
 ## Hub media key
 
-`ws-api` reads the seed of the hub media key from `WS_HUB_MEDIA_KEY_SEED`, 64 lowercase hex digits, and refuses to start without it. The seed is a secret: keep it in a secret store, never in a file in the repository. To rotate the key, start the hub with a new seed. The module keeps the current key and every earlier key that signed a stored record in its table `media_keys`, for later signing and serving decisions. No route reads it yet.
+`ws-api` reads the seed of the hub media key from `WS_HUB_MEDIA_KEY_SEED`, 64 lowercase hex digits, and refuses to start without it, or without a certificate for it from the hub root key that lets it sign now (see the directory module's README). The seed is a secret: keep it in a secret store, never in a file in the repository. To rotate the key, start the hub with a new seed and a certificate for it. The module keeps the current key and every earlier key that signed a stored record in its table `media_keys`, for later signing and serving decisions. No route reads it yet.
+
+`ws-api` gives the key its signing window from its certificates: from 300 seconds before the earliest issued at up to the latest valid until, or the since of a retirement if that comes first. A new publication outside the media key's signing window returns 503 `hub_key_unusable` and commits the hub clock reading. Nothing of the post is stored, so the hub never signs a record no verifier accepts, and a system clock that steps back never makes the key usable again. A retry returns the existing publication record while its media signer remains usable for verification. If the record's signer is revoked or no longer usable, the retry returns 503 `hub_key_unusable` until a verifiable record is available. The window is fixed when the hub starts: a renewed certificate takes effect after a restart. Every publication also takes the directory module's configuration row shared. A configuration mismatch returns 503 `hub_key_unusable` before the publication transaction changes any post or publication record. Signed-request acceptance has already recorded the request's nonce, so a retry needs a fresh signed request. See the directory module's README.
 
 ## Decisions
 
@@ -135,15 +143,19 @@ These are the choices of the first version. The project owner may change any of 
 | Decision | Chosen | Rejected, and why |
 |---|---|---|
 | Reading other modules' records | Interfaces in ws-core (`KeyDirectory`, `FollowGraph`) that identity and social implement, wired in by `ws-api` | Events: a revocation must be seen inside the publishing transaction, under a lock |
-| Media | Refused with `media_not_supported` (422), the module's own code | Designing a media interface now: the storage side does not exist yet |
-| Read shape | The envelope and the record, nothing else | |
-| Key standings | Not served until signed directory answers exist | Serving them unsigned: a viewer that trusted them would depend on TLS, which sections 11 and 15 rule out |
+| Media | Refused with `media_not_supported` (422), the module's own code | Accepting posts with media now: the hub does not scan media yet, see the media module's README |
+| Read shape | The envelope, the record and the directory's signed answers for them | |
+| Key standings | The directory's signed answers. Each read attempt asks the directory for one batch covering the page and its lookahead, and sends the standing and certificate material for the posts on the returned page | Unsigned standings: a viewer that trusted them would depend on TLS, which sections 11 and 15 rule out. One set per post: a list would ask and send the same answer many times |
+| A media key outside its window | 503 `hub_key_unusable`, nothing stored but the clock reading | Signing anyway: no verifier would accept the record, and nobody would notice |
+| A post withheld by the directory's standings after the read | Read again, up to 3 times, then 503 `busy` | Serving the post with a standing that withholds it: a viewer would refuse it, and the hub would serve what it withholds |
 | Deleted or unknown post | The same 404 `post_not_found` | Telling them apart: it would show that a deleted post existed |
 | Deleting another account's post | 404, like an unknown post | 403: it would confirm the post exists |
 | Second deletion | 204, no event | 404: a retry of a deletion must not fail |
 | What a deletion keeps | The post id, the account, the times and the publication request without its body. The envelope, the record and the request body are cleared | Removing the row: the id must stay refused for ever |
 | Stored publication request | The header value as received, the method, the path, the raw query, the body hash and the body | Only the signer's key id: the request could not be verified again. Storing the audience too: it is the hub's own and never travels |
 | Status of a successful retry | 200 with the first record | 201 again: the client could not tell it changed nothing |
+| A retry whose stored record's media key a verifier cannot use | 503 `hub_key_unusable`, the record unchanged | Returning the record: a verifier refuses it, and a GET of the post refuses it too. Signing it again: not in this version |
+| A device key that a hub key certificate also names | `wrong_signer` at publication, withheld at reads | Serving it: a verifier leaves the key out (directory section 10.3, step 5) and refuses the post |
 | Unsigned reads | One post and a creator's posts | Signed reads: posts are public in version 1 |
 | Own posts in the feed | Left out | Mixing them in: the feed is about others |
 | Collapsing runs of one account | Left to the app | Doing it on the hub: it would be a second rule |
@@ -196,7 +208,8 @@ The module adds the section `posts` to the account export of the identity module
 ## Tests
 
 - `tests/publish.rs`: every refusal code of a publication, the order of checks when two things are wrong, also when one of them is checked again under the counter, retries, and a post that verifies with `PublishedPost::verify_bytes`. The post and the record come from the read route, and the directory answers from the hub's own records and the configured hub media key, as a stand-in for the signed key directory.
-- `tests/routes.rs`: reading, deleting, rotating the hub media key, the outbox, the API description, and that no answer holds a count or key standing.
+- `tests/routes.rs`: reading, deleting, rotating the hub media key, the outbox, the API description, and that no answer holds a count or unsigned key standing.
+- `tests/directory.rs`: the directory answers of a read and of both lists, one call per answer with each key once, every media key of a page after a rotation, nothing asked for an empty page, and the media key's signing window pinned at its first and last second and one second either side.
 - `tests/lists.rs`: the mark of an empty feed before any publication and after one that is withheld, deleted or of an account the reader does not follow, the order within one second whatever the post ids, cursors under inserts and deletes, follows and unfollows between pages and between walks with the documented outcome, new posts as a prefix and where the marker falls, deletions between pages and between walks, a mark from the future with a publication during the walk, forged cursors and marks (zero, the future, the largest values, another kind), and the same answers, `new_posts` and `caught_up` included, with a withheld post and with that post deleted, at the first place, in the middle, at a page boundary, at the end and at a mark.
 - `src/tests/feed.rs`: with test hooks, a publication that checked first and commits last reads the later publication time and keeps its earlier receipt time, one that waits for the counter signs the receipt time it read on arrival and reads the publication time after the commit before it, publication times never decrease along the sequence under concurrent publishes, the feed's order agrees with the signed publication times, and no lower number becomes visible after a higher one.
 - `src/tests/plan.rs`: on 400 accounts with 100 posts each and 200 without, a first page (also every refresh), a continuation, a deep continuation and the largest batch each read at most one batch per followed account through `posts_by_account_seq`, under custom and generic plans, by `EXPLAIN (ANALYZE, BUFFERS)` in a transaction that the store's `begin_page` opens, so with the planner setting of a real page.
@@ -205,12 +218,14 @@ The module adds the section `posts` to the account export of the identity module
 - `tests/deletion.rs`: what a deleted account looks like before and after its handler, the handler and the export across their page edges, and every field of the export.
 - `src/tests/deletion.rs`: a publication and a deletion of a post, each in flight at the account deletion and each arriving while it holds its locks.
 - `bins/ws-api/tests/posts.rs`: the routes with real signatures, the real key directory and follow graph.
+- `bins/ws-api/tests/races.rs`: with the real identity module, a revocation that commits between the posts read and the directory answers of a single read, an account list and a feed: the post is left out, and the list and the feed read again, with the cursor and the new posts of the page they serve.
+- `bins/ws-api/tests/clock.rs`: the media key at its last second, at valid until, after the system time goes back, and at a restart, with the real identity clock; a deployment with another media key stops an older running one from publishing and serving; a retry of a post whose media key a later deployment revoked gets 503 and leaves the record as it was, and a retry while the key is usable gets the record; a device key that a later start certifies as a hub key: its earlier post is withheld from the read and the list, a new post and a retry get `wrong_signer`, and another account's post is still served.
+- `bins/ws-api/tests/viewer.rs`: a viewer that starts with the hub root key and pins the account's root key from the root key statement verifies a served post with `DirectoryState::verify_published_post`, before and after a revocation.
 
-The tests here use stand-ins for the verifier, the key directory and the follow graph, in `tests/common`.
+The tests here use stand-ins for the verifier, the key directory, the follow graph and the signing directory, in `tests/common`.
 
 ## Not here yet
 
-- Image and video posts, which need the hub side of the storage protocol.
-- Revoking a hub media key, and signing new records for the posts of a revoked one (section 12.5).
-- Signed key directory answers, and the hub key that signs them. Until they exist, a viewer cannot complete section 11 from this module's answers alone.
+- Image and video posts. The media module stores and serves manifests, but the hub does not scan media yet (step 3 of the publish gate), and this module does not read manifests yet.
+- Signing stored records again. This version does not sign stored publication records again under a current media key, which section 6.4 of the directory protocol allows in place of renewing a retired media key's certificate. Until then a record of a revoked or expired media key is not served.
 - Rate limiting, which belongs in a shared layer of `ws-api`.

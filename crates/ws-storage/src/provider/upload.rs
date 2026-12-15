@@ -220,6 +220,7 @@ where
             generation: held.generation,
             grant_expires_at: grant.expires_at,
             account: grant.account,
+            content_id: grant.object,
             size: grant.size,
             limits: policy.limits(),
         };
@@ -379,13 +380,22 @@ where
         guard.disarm();
         hook!(self.inner.hooks, Completed);
 
-        // Step 2.
-        let outcome = state.make_servable(&staged, &self.inner.clock).await?;
-        // An object that was no longer live and that the step deleted
-        // first: this task sets the end signals of its open downloads in
-        // this provider instance.
+        // Step 2. An attached generation whose file is gone does not keep
+        // this verified upload out: the step checks it under the content
+        // id lock and detaches it.
+        hook!(self.inner.hooks, Attaching);
+        let limits = self.inner.options.uploads.limits();
+        let missing = self.missing_check();
+        let outcome = state
+            .make_servable(&staged, &limits, &*missing, &self.inner.clock)
+            .await?;
+        // A generation the step detached first: this task sets the end
+        // signals of its open downloads in this provider instance.
         if let ServableOutcome::Attached {
-            ended: Some(generation),
+            detached: Some(generation),
+        }
+        | ServableOutcome::Limited {
+            detached: Some(generation),
         } = outcome
         {
             self.objects_ended(generation);
@@ -398,6 +408,10 @@ where
                 Err(Refusal::Protocol(ws_protocol::Error::Expired))
             }
             ServableOutcome::Delisted => Err(Refusal::Delisted),
+            // Section 10 of the binding: an upload over an account's byte
+            // limit is a rate limit. Here another account's hold on the
+            // same object may be the one that does not fit.
+            ServableOutcome::Limited { .. } => Err(Refusal::RateLimited),
         };
         // Step 2 noted the outcome in the record. A refused or discarded
         // generation is on the list, or was deleted by whoever listed it.
@@ -503,6 +517,12 @@ where
     ///   recovery do both.
     /// - `expired` if the completion deadline passed at step 1 or step 2.
     /// - [`Refusal::Delisted`] if the content id was delisted meanwhile.
+    /// - [`Refusal::RateLimited`] if step 2 would attach the bytes and a
+    ///   charge that the attachment makes exceeds an account's byte limit:
+    ///   the uploader's, or that of a lease hold another account recorded
+    ///   while the object was absent. Nothing is attached and the object
+    ///   stays absent. The grant id stays recorded, so a new upload needs
+    ///   a new grant.
     /// - [`ProviderError::Storage`] if storage fails.
     pub async fn finish(mut self) -> Result<UploadReceipt, ProviderError> {
         if self.torn {

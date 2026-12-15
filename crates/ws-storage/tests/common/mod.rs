@@ -240,8 +240,21 @@ impl Fixture {
         provider: ProviderId,
         key: &SigningKey,
     ) -> Vec<u8> {
+        self.lease_for([1; 16], issued_at, objects, retain_until, provider, key)
+    }
+
+    /// A lease of `account`, otherwise as [`lease_with`](Self::lease_with).
+    pub fn lease_for(
+        &self,
+        account: [u8; 16],
+        issued_at: UnixTime,
+        objects: &[ContentId],
+        retain_until: UnixTime,
+        provider: ProviderId,
+        key: &SigningKey,
+    ) -> Vec<u8> {
         Lease::new(
-            AccountId::from_bytes([1; 16]),
+            AccountId::from_bytes(account),
             provider,
             ContentId::of(b"the manifest this lease serves"),
             issued_at,

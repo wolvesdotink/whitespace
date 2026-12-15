@@ -1,0 +1,154 @@
+//! The account root key.
+
+use core::fmt;
+
+use ws_crypto::SigningKey;
+use ws_protocol::identity::{DeviceCertificate, DeviceRevocation, ROOT_KEY_ALGORITHM};
+use ws_protocol::{KeyId, UnixTime};
+
+use crate::encoding::{self, base64url, hex};
+use crate::error::Result;
+use crate::stored::{self, Kind};
+use crate::{SignedStatement, identity_device_key};
+
+/// An account's root key: ML-DSA-87 (identity section 6).
+///
+/// The root key is the account. It signs device certificates and device
+/// revocations, and nothing else: it has no method that signs a request,
+/// a post or a sign-out, so it cannot be used for one by mistake.
+///
+/// The secret stays inside this handle. Only
+/// [`export_for_device_storage`](Self::export_for_device_storage) gives
+/// it out, in the stored form of this crate, for the platform's protected
+/// storage. Where the root key should live, and how it reaches a second
+/// device, is open (identity section 18, question 3); the
+/// package README says what each platform can protect.
+pub struct RootKey {
+    key: SigningKey,
+}
+
+impl RootKey {
+    /// Generates a new root key from the platform's secure random source.
+    ///
+    /// # Errors
+    ///
+    /// [`Randomness`](crate::ErrorCode::Randomness) if the source fails.
+    pub fn generate() -> Result<Self> {
+        Ok(Self {
+            key: SigningKey::generate(ROOT_KEY_ALGORITHM)?,
+        })
+    }
+
+    /// Loads a root key from the bytes that
+    /// [`export_for_device_storage`](Self::export_for_device_storage)
+    /// returned.
+    ///
+    /// # Errors
+    ///
+    /// [`WrongKeyKind`](crate::ErrorCode::WrongKeyKind) for the stored form
+    /// of a session, and [`StateCorrupt`](crate::ErrorCode::StateCorrupt)
+    /// for anything else that is not the stored form of a root key.
+    pub fn restore(stored: &[u8]) -> Result<Self> {
+        let (_, seed) = stored::read(Kind::Root, stored)?;
+        Ok(Self {
+            key: SigningKey::from_random_seed(ROOT_KEY_ALGORITHM, &seed),
+        })
+    }
+
+    /// The secret key in the stored form of this crate, for the device's
+    /// protected storage and nowhere else. Anyone who holds these bytes
+    /// holds the account.
+    ///
+    /// The returned buffer is the caller's to wipe.
+    pub fn export_for_device_storage(&self) -> Vec<u8> {
+        stored::write(Kind::Root, &[], self.key.export_seed()).to_vec()
+    }
+
+    /// The encoded ML-DSA-87 verifying key, tag byte `0x41` included.
+    pub fn verifying_key(&self) -> Vec<u8> {
+        self.key.verifying_key().as_bytes().to_vec()
+    }
+
+    /// The key id of the root key, 32 bytes.
+    pub fn key_id(&self) -> Vec<u8> {
+        KeyId::of(self.key.verifying_key()).as_bytes().to_vec()
+    }
+
+    /// The JSON body of `POST /identity/reservations`, the first step of
+    /// creating an account: `{"root_key":"<base64url>"}`. The route is not
+    /// signed.
+    pub fn reservation_body(&self) -> String {
+        format!(
+            "{{\"root_key\":\"{}\"}}",
+            base64url(self.key.verifying_key().as_bytes())
+        )
+    }
+
+    /// Signs a device certificate (identity section 8): this root key
+    /// states that `device_key`, an encoded ML-DSA-65 verifying key, acts
+    /// for `account`. Returns the envelope.
+    ///
+    /// `issued_at` is the device's clock, in seconds since the Unix epoch.
+    /// The hub refuses a certificate dated more than 300 seconds after its
+    /// own clock.
+    ///
+    /// The new device sends the certificate in a request it signs with the
+    /// certified key: see
+    /// [`Session::create_account_body`](crate::Session::create_account_body)
+    /// and [`Session::add_device_body`](crate::Session::add_device_body).
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidInput`](crate::ErrorCode::InvalidInput) for an account
+    /// that is not 16 bytes or a key that does not decode,
+    /// [`UnsupportedAlgorithm`](crate::ErrorCode::UnsupportedAlgorithm) for
+    /// a key that is not ML-DSA-65, and the signing errors.
+    pub fn certify_device(
+        &self,
+        account: &[u8],
+        device_key: &[u8],
+        issued_at: u64,
+    ) -> Result<Vec<u8>> {
+        let account = encoding::account(account)?;
+        let device_key = identity_device_key(device_key)?;
+        let signed = DeviceCertificate::new(account, &device_key, UnixTime::from_secs(issued_at))?
+            .sign(&self.key)?;
+        Ok(signed.as_bytes().to_vec())
+    }
+
+    /// Signs a device revocation (identity section 9.1): this root key
+    /// revokes the device key with key id `device_key_id` of `account`.
+    /// Returns the envelope and the JSON body of `POST
+    /// /identity/accounts/{account}/revocations`, which is not signed.
+    ///
+    /// `signed_at` is the device's clock. The revocation takes effect when
+    /// the hub records it, not at `signed_at` (identity section 9.4).
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidInput`](crate::ErrorCode::InvalidInput) for an account
+    /// that is not 16 bytes or a key id that is not 32 bytes, and the
+    /// signing errors.
+    pub fn revoke_device(
+        &self,
+        account: &[u8],
+        device_key_id: &[u8],
+        signed_at: u64,
+    ) -> Result<SignedStatement> {
+        let account = encoding::account(account)?;
+        let key_id = encoding::key_id(device_key_id)?;
+        let signed = DeviceRevocation::new(account, key_id, UnixTime::from_secs(signed_at))
+            .sign(&self.key)?;
+        let envelope = signed.as_bytes().to_vec();
+        let body = format!("{{\"revocation\":\"{}\"}}", base64url(&envelope));
+        Ok(SignedStatement { envelope, body })
+    }
+}
+
+impl fmt::Debug for RootKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RootKey")
+            .field("key_id", &hex(&self.key_id()))
+            .finish_non_exhaustive()
+    }
+}
