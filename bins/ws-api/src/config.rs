@@ -20,8 +20,9 @@
 //! Hosted storage, see [`HostedConfig`]. With none of the nine settings
 //! below set, hosted storage is off. With any of them set, the first three
 //! and `WS_HUB_GRANT_KEY_SEED` are required, and the server refuses to
-//! start and names the missing ones. The hub grant key signs the grants
-//! and leases of hosted storage, so it needs a certificate for the grant
+//! start, names the first missing one and lists all four. The hub grant
+//! key signs the grants and leases of hosted storage, so it needs a
+//! certificate for the grant
 //! role like the other working keys, see [`crate::hosted::check_hub_keys`].
 //!
 //! | Variable | Default | Meaning |
@@ -291,8 +292,8 @@ const BASE_URL_RULE: &str = "Must be an HTTP or HTTPS base URL ending in `/hoste
 /// Reads the hosted storage settings with `grant_key`, the key of
 /// `WS_HUB_GRANT_KEY_SEED`, and `media_key`, the key of
 /// `WS_HUB_MEDIA_KEY_SEED`: `None` when none of [`HOSTED`] is set, an
-/// error naming the missing ones when some are set and one that hosted
-/// storage needs is missing. A half-configured hub would otherwise start
+/// error that names the first missing one and lists the four hosted
+/// storage needs, when some are set and one of those is missing. A half-configured hub would otherwise start
 /// without the storage its operator meant to run, and apps would learn
 /// only from `hosted_storage_off` answers.
 ///

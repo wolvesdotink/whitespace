@@ -22,8 +22,9 @@
 //!
 //! # Hub keys
 //!
-//! Before it serves, [`run`] starts the directory with [`load_hub_keys`],
-//! which calls `SignedDirectory::start`: every certificate verifies under
+//! Before it serves, [`run`] starts the directory with [`start_hub`],
+//! which calls `SignedDirectory::start` as [`load_hub_keys`] does: every
+//! certificate verifies under
 //! the hub root key, and the media key, the directory key and, if
 //! configured, the grant key each have a certificate for their role that
 //! lets the hub sign at the hub clock. When activation or a key refusal
@@ -47,8 +48,9 @@
 //! signing window returns 503 `hub_key_unusable` and commits the hub clock
 //! reading, and so does a directory lookup that needs a new answer, and
 //! each refusal logs an error that names the key. The grant key is checked
-//! at start only: hosted storage keeps signing grants and leases with it
-//! until the server stops, so renew its certificate before it runs out. A
+//! at start only: hosted storage keeps signing grants and leases with it,
+//! and its provider keeps accepting it, until the server stops, so renew
+//! its certificate before it runs out. A
 //! new certificate takes effect when the server starts again with it.
 //!
 //! # Hosted storage
@@ -409,8 +411,10 @@ pub struct Started {
 /// 2. It checks the hub's keys and activates the configuration as
 ///    [`load_hub_keys`] does. With `hosted`, the activation transaction
 ///    also runs [`hosted::grant_key_check`] before it activates, so a
-///    refused grant key leaves the active configuration, the last working
-///    keys and the superseded keys as they were. On a refusal it releases
+///    refused grant key leaves the last working keys and the superseded
+///    keys as they were, and the active configuration too unless the
+///    start stored a new certificate, which marks it unusable as every
+///    working-key refusal that stores one does. On a refusal it releases
 ///    the claim.
 /// 3. With `hosted`, it starts the provider with [`hosted::Claimed::start`]:
 ///    restart recovery, then the sweep.

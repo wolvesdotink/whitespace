@@ -841,4 +841,7 @@ async fn startup_refuses_a_retired_grant_key_that_no_certificate_retires(pool: P
         ),
         "{error}"
     );
+    // The claim comes before the key check, so the refused start has
+    // bound the empty directory.
+    assert!(dir.path().join("instance").exists());
 }

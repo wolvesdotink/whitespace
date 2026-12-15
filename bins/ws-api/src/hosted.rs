@@ -1,8 +1,8 @@
 //! Hosted storage: the hub's own storage provider, run in the API
 //! process, and the media module's view of it.
 //!
-//! The start has two steps around the start of the key directory, which
-//! [`crate::start_hub`] runs in this order:
+//! The start has three steps, which [`crate::start_hub`] runs in this
+//! order:
 //!
 //! 1. [`claim`] opens the provider's state store on a pool of its own,
 //!    migrates it, opens the filesystem backend and claims the state for
@@ -13,13 +13,16 @@
 //!    activation transaction: the grant key that signs grants and leases
 //!    is the one the directory certifies and publishes under the grant
 //!    role, and a retired grant key in the settings is one a certificate
-//!    retires at the time the settings name. A refusal leaves the active
-//!    configuration as it was.
+//!    retires at the time the settings name. A refusal leaves the last
+//!    working keys and the superseded keys as they were, and the active
+//!    configuration too unless the start stored a new certificate, which
+//!    marks it unusable as every working-key refusal that stores one does.
 //! 3. [`Claimed::start`] runs restart recovery and starts the provider's
 //!    sweep. The provider serves nothing before recovery succeeded: the
 //!    API binds its socket only after it returned.
 //!
 //! # Why the sweep runs here and not in the worker
+//!
 //! The sweep deletes the bytes of objects that ended, through the backend
 //! of the provider that decided their end, under that backend's fences.
 //! A filesystem backend admits one provider per directory at a time
@@ -181,8 +184,10 @@ pub fn check_hub_keys(
 
 /// [`check_hub_keys`] as a check of the directory's start: a refusal is a
 /// working-key refusal of the directory, [`KeyError::Refused`], so it
-/// leaves the active configuration, the last working keys and the
-/// superseded keys as they were. The check holds no secret: only the key
+/// leaves the last working keys and the superseded keys as they were, and
+/// the active configuration too unless the start stored a new certificate,
+/// which marks it unusable as every working-key refusal that stores one
+/// does. The check holds no secret: only the key
 /// id of the grant key and the retired verification key.
 pub fn grant_key_check(config: &HostedConfig) -> KeyCheck {
     let current = config.grant_key.key_id();

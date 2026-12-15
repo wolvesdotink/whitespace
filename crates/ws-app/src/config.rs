@@ -63,9 +63,17 @@ impl<'a> Vars<'a> {
     }
 
     /// Reads variables from the process environment. A value that is not
-    /// valid Unicode is read lossily and then fails validation.
+    /// valid Unicode is read lossily and then fails validation. A valid
+    /// value is returned in the buffer it was read into, so this function
+    /// leaves no second copy of a secret behind.
     pub fn from_process() -> Vars<'static> {
-        Vars::new(|name| std::env::var_os(name).map(|v| v.to_string_lossy().into_owned()))
+        Vars::new(|name| {
+            std::env::var_os(name).map(|value| {
+                value
+                    .into_string()
+                    .unwrap_or_else(|value| value.to_string_lossy().into_owned())
+            })
+        })
     }
 
     /// The value of `name`, or `None` if it is unset or empty.
