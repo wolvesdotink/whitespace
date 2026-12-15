@@ -3,12 +3,10 @@
 //! module. Every body and signature here comes from `ws-ffi` and nothing
 //! else, and the hub's own checks decide whether they pass.
 //!
-//! The hub serves no signed key directory answers yet (see the posts
-//! module README). To verify the published post as a viewer would, the
-//! test plays the hub's directory role: it certifies a directory key with
-//! the test's hub root key and signs the root key statement and key
-//! standing answer from what `GET /identity/accounts/{account}/keys`
-//! returned. The post and its publication record come from the hub.
+//! The viewer holds only the hub root key. It verifies the published post
+//! from the bytes the hub serves: the hub key certificates, the root key
+//! statement of the account, and the post with its publication record and
+//! key standings.
 
 mod common;
 
@@ -19,18 +17,23 @@ use common::devices::{Setup, hex, now};
 use common::{Reply, get};
 use serde_json::Value;
 use sqlx::PgPool;
-use ws_crypto::{SignatureAlgorithm, SigningKey, VerifyingKey};
 use ws_ffi::{ErrorCode, RootKey, Session, ViewerState};
 use ws_protocol::UnixTime;
-use ws_protocol::directory::{
-    HubKeyCertificate, HubKeyRole, HubKeyState, KeyStanding, RootKeyStatement,
-};
-use ws_protocol::identity::SignedDeviceCertificate;
 
 fn unb64(value: &Value) -> Vec<u8> {
     URL_SAFE_NO_PAD
         .decode(value.as_str().unwrap_or_default())
         .unwrap_or_else(|err| panic!("{err}: {value}"))
+}
+
+/// The base64url strings of a JSON list, decoded.
+fn list(value: &Value) -> Vec<Vec<u8>> {
+    value
+        .as_array()
+        .unwrap_or_else(|| panic!("not a list: {value}"))
+        .iter()
+        .map(unb64)
+        .collect()
 }
 
 fn unhex(text: &str) -> Vec<u8> {
@@ -176,70 +179,39 @@ async fn create_an_account_add_a_device_publish_verify_and_sign_out(pool: PgPool
     assert_eq!(post, signed.envelope);
     assert_eq!(ok(ws_ffi::post_id_text(&post)), signed.post_id_text);
 
-    // 6. Verify the post as a viewer, with directory answers the test signs
-    //    from the hub's records (see the module docs).
+    // 6. Verify the post as a viewer that holds only the hub root key,
+    //    from the bytes the hub serves: the hub key certificates, the root
+    //    key statement of the account, and the key standings that come
+    //    with the post.
     let hub_now = UnixTime::from_secs(now().as_secs());
-    let directory = ok(SigningKey::generate(SignatureAlgorithm::MlDsa65));
-    let certify = |role, key: &VerifyingKey| {
-        ok(ok(HubKeyCertificate::new(
-            role,
-            key,
-            hub_now,
-            hub_now.saturating_add(86_400),
-            HubKeyState::Active,
-        ))
-        .sign(&setup.hub_root))
-        .as_bytes()
-        .to_vec()
-    };
     let viewer = ok(ViewerState::new(&hub_root_key));
-    viewer
-        .add_hub_key_certificate(
-            &certify(HubKeyRole::Directory, directory.verifying_key()),
-            hub_now.as_secs(),
-        )
-        .unwrap_or_else(|e| panic!("{e}"));
-    viewer
-        .add_hub_key_certificate(
-            &certify(HubKeyRole::Media, setup.media_key.verifying_key()),
-            hub_now.as_secs(),
-        )
-        .unwrap_or_else(|e| panic!("{e}"));
-    let account_id =
-        ws_protocol::AccountId::from_bytes(ok(account.clone().try_into().map_err(|_| "account")));
-    let root_vk = ok(VerifyingKey::from_bytes(&unb64(&keys["root_key"])));
-    let recorded_at = UnixTime::from_secs(keys["recorded_at"].as_u64().unwrap_or_default());
-    let statement = ok(ok(RootKeyStatement::new(
-        account_id,
-        &root_vk,
-        recorded_at,
-        hub_now,
-    ))
-    .sign(&directory));
-    ok(viewer.pin_root_key(&account, statement.as_bytes(), hub_now.as_secs()));
-    let device = keys["devices"]
-        .as_array()
-        .and_then(|devices| {
-            devices
-                .iter()
-                .find(|d| d["key_id"] == hex(&first.device_key_id()))
-        })
-        .unwrap_or_else(|| panic!("{keys}"));
-    let standing = ok(ok(KeyStanding::new(
-        account_id,
-        hub_now,
-        UnixTime::from_secs(device["recorded_at"].as_u64().unwrap_or_default()),
-        ok(SignedDeviceCertificate::from_bytes(&unb64(
-            &device["certificate"],
-        ))),
-        None,
-    ))
-    .sign(&directory));
+    let hub_keys = assert_status(
+        &setup.send(get("/directory/hub-keys")).await,
+        StatusCode::OK,
+    );
+    for certificate in list(&hub_keys["certificates"]) {
+        ok(viewer.add_hub_key_certificate(&certificate, hub_now.as_secs()));
+    }
+    let statement = assert_status(
+        &setup
+            .send(get(&format!(
+                "/directory/accounts/{}/root-key",
+                first.account_text()
+            )))
+            .await,
+        StatusCode::OK,
+    );
+    ok(viewer.pin_root_key(&account, &unb64(&statement["statement"]), hub_now.as_secs()));
+    for certificate in list(&read["directory"]["hub_key_certificates"]) {
+        ok(viewer.add_hub_key_certificate(&certificate, hub_now.as_secs()));
+    }
+    let standings = list(&read["directory"]["key_standings"]);
+    assert!(!standings.is_empty(), "{read}");
     let shown = ok(viewer.verify_post(
         &record,
         &post,
         None,
-        vec![standing.as_bytes().to_vec()],
+        standings,
         Some(signed.post_id.clone()),
         None,
         hub_now.as_secs(),

@@ -3,8 +3,11 @@
 //!
 //! It creates a fresh database on the Postgres server that `DATABASE_URL`
 //! names, migrates it with the production registry, generates a hub root
-//! key and a hub media key, and serves the complete API on an ephemeral
-//! port of 127.0.0.1. The database is named by `WS_TEST_HUB_DATABASE` if
+//! key, a hub media key and a hub directory key, certifies both working
+//! keys under the root from 60 seconds before the start until 30 days
+//! after it, starts the hub's keys as `ws-api` does, and serves the
+//! complete API on an ephemeral port of 127.0.0.1.
+//! The database is named by `WS_TEST_HUB_DATABASE` if
 //! that is set, and otherwise gets a random name; either way it is
 //! `ws_test_hub_` followed by 16 lowercase hex digits. `WS_TEST_HUB_OWNER`
 //! is the owner token, 16 lowercase hex digits, random if unset. Once the
@@ -46,9 +49,13 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use sqlx::postgres::PgPoolOptions;
 use sqlx::{AssertSqlSafe, Connection, PgConnection};
 use tokio::net::TcpListener;
+use ws_api::HubKeySettings;
 use ws_api::config::Limits;
-use ws_crypto::{SignatureAlgorithm, SigningKey};
+use ws_crypto::{SignatureAlgorithm, SigningKey, VerifyingKey};
+use ws_directory::{CertificateFile, DirectoryKey};
 use ws_posts::HubMediaKey;
+use ws_protocol::UnixTime;
+use ws_protocol::directory::{HubKeyCertificate, HubKeyRole, HubKeyState};
 use ws_protocol::identity::Audience;
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
@@ -223,6 +230,29 @@ async fn drop_locked(admin: &mut PgConnection, claim: &Claim) -> Result<(), Erro
     }
 }
 
+/// An active certificate for `key` in `role`, signed by `hub_root`, valid
+/// from 60 seconds before `now` until 30 days after `now`.
+fn certificate(
+    hub_root: &SigningKey,
+    name: &str,
+    role: HubKeyRole,
+    key: &VerifyingKey,
+    now: u64,
+) -> Result<CertificateFile, Error> {
+    let signed = HubKeyCertificate::new(
+        role,
+        key,
+        UnixTime::from_secs(now.saturating_sub(60)),
+        UnixTime::from_secs(now + 30 * 86_400),
+        HubKeyState::Active,
+    )?
+    .sign(hub_root)?;
+    Ok(CertificateFile {
+        name: name.to_owned(),
+        bytes: signed.as_bytes().to_vec(),
+    })
+}
+
 async fn serve(base: &str, database: &str) -> Result<(), Error> {
     let pool = PgPoolOptions::new()
         .max_connections(8)
@@ -234,7 +264,38 @@ async fn serve(base: &str, database: &str) -> Result<(), Error> {
     let hub_root = SigningKey::generate(SignatureAlgorithm::MlDsa87)?;
     let audience = Audience::of(hub_root.verifying_key());
     let media_key = HubMediaKey::generate()?;
-    let state = ws_api::state(pool.clone(), audience, media_key);
+    let directory_key = DirectoryKey::generate()?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_secs();
+    let settings = HubKeySettings {
+        root_key: hub_root.verifying_key().clone(),
+        certificates: vec![
+            certificate(
+                &hub_root,
+                "media.cert",
+                HubKeyRole::Media,
+                media_key.verifying_key(),
+                now,
+            )?,
+            certificate(
+                &hub_root,
+                "directory.cert",
+                HubKeyRole::Directory,
+                directory_key.verifying_key(),
+                now,
+            )?,
+        ],
+        media_key,
+        directory_key,
+        grant_key: None,
+        providers: Vec::new(),
+    };
+    // The hub starts as `ws-api` does: its keys are checked against the
+    // hub clock before it serves.
+    let clock = ws_identity::IdentityDirectory::new();
+    let (media_key, directory) = ws_api::load_hub_keys(&pool, &clock, settings).await?;
+    let state = ws_api::state(pool.clone(), audience, media_key, directory);
     let app = ws_api::app(&registry, state, Limits::default())?;
 
     let listener = TcpListener::bind("127.0.0.1:0").await?;

@@ -8,9 +8,12 @@
 //! - [`SignedRequest`] and [`RequestVerifier`]: a route requires a request
 //!   signed by a device key by taking a `SignedRequest`. The identity
 //!   module implements the verifier, so no module depends on it.
-//! - [`KeyDirectory`] and [`FollowGraph`]: how a module reads the device
-//!   keys the identity module records and the follow graph of the social
-//!   module, inside its own transaction, without depending on them.
+//! - [`KeyDirectory`], [`KeyRecords`] and [`FollowGraph`]: how a module
+//!   reads the device keys and envelopes the identity module records and
+//!   the follow graph of the social module, inside its own transaction,
+//!   without depending on them.
+//! - [`HubDirectory`]: how a module gets the signed answers of the key
+//!   directory module for what it serves.
 //! - [`migrate`](crate::migrate()): each module owns the Postgres schema
 //!   named after it and migrates it independently of the others.
 //! - [`Event`], [`publish`] and [`Dispatcher`]: a transactional outbox.
@@ -76,7 +79,11 @@ pub use migrate::{Migration, migrate};
 pub use module::{AppState, Module, ModuleRegistry};
 pub use name::{validate_handler_name, validate_module_name, validate_topic};
 pub use problem::{PROBLEM_JSON, Problem};
-pub use records::{DeviceKeyRecord, FollowGraph, KeyDirectory, LookupError, LookupFuture};
+pub use records::{
+    AnsweredStanding, BUSY, DeviceKeyRecord, FollowGraph, HUB_KEY_UNUSABLE, HubDirectory,
+    KeyDirectory, KeyRecords, LookupError, LookupFuture, RecordedDevice, RecordedRevocation,
+    RecordedRootKey, SignedAnswers,
+};
 
 /// Re-exported so modules can name the cancellation type that
 /// [`Dispatcher::run`] takes without adding the dependency themselves.

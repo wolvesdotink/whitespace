@@ -17,6 +17,7 @@ packages/
   ui          Design system: tokens, themes, icons, logo, primitives
 bins/         Rust binaries
   ws-api      HTTP API
+  ws-rootkey  Offline tool for the hub root key: generates it and signs hub key certificates
   ws-worker   Background work: delivers outbox events
 crates/       Rust library crates
   ws-core     Module trait, migrations and event outbox
@@ -31,6 +32,7 @@ crates/       Rust library crates
     profiles  The public face of an account: handle, display name and bio
     social    The follow graph: who follows whom, and each account's own counts
     posts     Text posts: publishing, reading, deleting, a creator's posts and the following feed
+    directory The key directory: hub key certificates and signed key standings, root key statements and provider entries
 api/          OpenAPI document, generated from the code
 docs/         Product and architecture plan
   decisions/  Records of technical decisions and the evidence behind them
@@ -161,14 +163,31 @@ For a right-to-left language such as Arabic or Hebrew, also:
 
 The backend runs as two processes built from the same list of modules. `ws-api` serves HTTP. `ws-worker` delivers events from the outbox to module handlers. With Postgres running and `DATABASE_URL` set as above, start each in its own terminal:
 
+The hub needs its keys first. For local development, make them once with `ws-rootkey` in `.hub/`, which git ignores:
+
 ```sh
-export WS_API_AUDIENCE=$(openssl rand -hex 32)
-export WS_HUB_MEDIA_KEY_SEED=$(openssl rand -hex 32)
+mkdir -p .hub/certificates
+cargo run -q -p ws-rootkey -- generate .hub/root
+for role in media directory; do
+  openssl rand -hex 32 > .hub/$role.seed
+  cargo run -q -p ws-rootkey -- public-key .hub/$role.seed .hub/$role.public
+  cargo run -q -p ws-rootkey -- certify .hub/root/root.secret .hub/$role.public \
+    .hub/certificates/$role.cert --role $role --valid-until $(( $(date +%s) + 30 * 86400 ))
+done
+```
+
+Then start each process in its own terminal:
+
+```sh
+export WS_HUB_ROOT_KEY_FILE=.hub/root/root.public
+export WS_HUB_KEY_CERTIFICATES=.hub/certificates
+export WS_HUB_MEDIA_KEY_SEED=$(cat .hub/media.seed)
+export WS_HUB_DIRECTORY_KEY_SEED=$(cat .hub/directory.seed)
 cargo run -p ws-api
 cargo run -p ws-worker
 ```
 
-`ws-api` needs `WS_API_AUDIENCE`, the key id of the hub root key, which signed requests name as their audience. The hub has no root key yet, so for local development any 64 lowercase hex digits work. It also needs `WS_HUB_MEDIA_KEY_SEED`, the secret seed of the key that signs publication records. A fresh random seed works for local development. In production, keep the seed in a secret store and never in a file in the repository.
+`ws-api` checks its keys before it serves: every certificate must verify under the hub root key, and the media key and the directory key each need a certificate for their role that lets the hub sign now. Otherwise it does not start, and the error names the key or the file and the reason. When activation or a key refusal commits, the stored hub clock is at least as late as the reading that decided it. So a system clock that steps back cannot make a later start accept what this one refused. The audience of signed requests is the key id of the hub root key. The certificates above hold for 30 days: sign new ones before then, and the hub warns at start when a key's certificates end within 60 days. In production, the root key stays offline (see "Hub keys" below), and the seeds belong in a secret store, never in a file in the repository.
 
 Both migrate the database at startup, so either can start first. A lock in the database makes sure only one of them applies the migrations. Stop them with Ctrl-C or SIGTERM. A signal during startup, for example while one process waits for the other's migration lock, stops it at once.
 
@@ -194,8 +213,13 @@ Both processes read their settings from environment variables:
 | `WS_DATABASE_POOL_SIZE` | `10` | both | Maximum database connections, 1 to 1000 |
 | `WS_LOG_FORMAT` | `text` | both | `text`, or `json` for one JSON object per line |
 | `RUST_LOG` | `info` | both | Log filter, for example `info,ws_api=debug` |
-| `WS_API_AUDIENCE` | required | ws-api | Key id of the hub root key, 64 lowercase hex digits. A signed request must name it as its audience (section 10.2 of [the identity protocol](docs/protocol/identity.md)) |
-| `WS_HUB_MEDIA_KEY_SEED` | required | ws-api | Secret seed of the hub media key, the ML-DSA-65 key that signs publication records (section 12.5 of [the post protocol](docs/protocol/posts.md)), 64 lowercase hex digits. Never shown in messages or logs. To rotate the key, start with a new seed. The posts module keeps every key that signed a stored record, and no route serves the keys yet: the signed key directory will |
+| `WS_HUB_ROOT_KEY_FILE` | required | ws-api | The hub root public key: a file of the 2593 bytes of the encoded ML-DSA-87 key, as `ws-rootkey generate` writes it. Its key id is the audience a signed request must name (section 10.2 of [the identity protocol](docs/protocol/identity.md)) |
+| `WS_HUB_KEY_CERTIFICATES` | required | ws-api | The hub key certificates, as `ws-rootkey certify` writes them. Use one regular certificate file or a directory of regular certificate files. The loader accepts symbolic links to regular files and skips hidden entries and subdirectories when reading a certificate directory. It verifies the opened descriptor and reads at most the configured size limit plus one byte. The limit is 540,672 bytes, the largest envelope. Checked at start with the certificates the hub accepted before, and served at `GET /directory/hub-keys` |
+| `WS_HUB_MEDIA_KEY_SEED` | required | ws-api | Secret seed of the hub media key, the ML-DSA-65 key that signs publication records (section 12.5 of [the post protocol](docs/protocol/posts.md)), 64 lowercase hex digits. Never shown in messages or logs. It needs a certificate for the media role. To rotate the key, start with a new seed and its certificate |
+| `WS_HUB_DIRECTORY_KEY_SEED` | required | ws-api | Secret seed of the hub directory key, the ML-DSA-65 key that signs the directory's answers (section 6.1 of [the directory protocol](docs/protocol/directory.md)), 64 lowercase hex digits. Never shown. It needs a certificate for the directory role |
+| `WS_HUB_GRANT_KEY_SEED` | unset | ws-api | Secret seed of the hub grant key. Nothing signs with it yet. When set, it needs a certificate for the grant role, checked at start |
+| `WS_DIRECTORY_PROVIDERS_FILE` | unset: no provider | ws-api | A JSON file of the storage providers the directory answers for: `{"providers": [{"identity_key": "<base64url>", "addresses": ["https://..."]}]}`. A provider listed twice is refused |
+| `WS_API_AUDIENCE` | the root key's key id | ws-api | Optional. If set, it must be the key id of the hub root key, 64 lowercase hex digits, or the server does not start |
 | `WS_API_ADDR` | `127.0.0.1:8080` | ws-api | Address to listen on. Use `0.0.0.0:8080` in a container |
 | `WS_API_BODY_LIMIT_BYTES` | `1048576` | ws-api | Largest request body. A larger `Content-Length` gets 413 at once. Without `Content-Length`, reading past the limit fails: handlers that buffer the body answer 413, and a handler that streams the body itself gets the error and chooses the response. A handler that never reads its body is not stopped, because the limit only bounds what the server buffers |
 | `WS_API_REQUEST_TIMEOUT_SECS` | `30` | ws-api | Time limit per request. Slower ones get 503 |
@@ -274,7 +298,40 @@ The posts module in `crates/modules/posts` publishes, serves and deletes text po
 | `GET /posts/by-account/{account}` | no | A creator's posts, newest first, in pages |
 | `GET /posts/feed` | yes | The posts of the accounts the caller follows, newest first, in pages, with a mark that tells, on a later walk, which posts are new |
 
-The hub checks a post in the order of section 12.1, with its own receipt time and its own record of the signing key, and signs the publication record with the hub media key in the same transaction. Both lists are newest first in the hub's publication order, in which the publication time never decreases, and nothing is inserted. A feed page costs one bounded index read per followed account. No answer holds a count. The module serves no key standing: section 11 of the protocol requires signature-authenticated standing for the post's device key and the hub media key, so a viewer cannot complete it from this module's answers alone until the signed key directory exists. That is a follow-up. Posts with images are refused with `media_not_supported` until the hub side of the storage protocol exists. `crates/modules/posts/README.md` lists each decision and why.
+The hub checks a post in the order of section 12.1, with its own receipt time and its own record of the signing key, and signs the publication record with the hub media key in the same transaction. Both lists are newest first in the hub's publication order, in which the publication time never decreases, and nothing is inserted. A feed page costs one bounded index read per followed account. No answer holds a count. Every answer that serves posts carries, in `directory`, the signed key standings of the posts' device keys and the certificates of the media keys that signed the records and of the directory key, so a viewer that holds the hub root key and has pinned the account's root key verifies the posts from the answer alone. Posts with images are refused with `media_not_supported` until the hub side of the storage protocol exists. `crates/modules/posts/README.md` lists each decision and why.
+
+## Key directory
+
+The directory module in `crates/modules/directory` serves the signed answers of [the key directory protocol](docs/protocol/directory.md), in the Postgres schema `directory`. None needs a signature, and every answer is signed, by the offline hub root key or by the hub directory key, so no answer depends on TLS.
+
+| Route | Does |
+|---|---|
+| `GET /directory/hub-keys` | The hub key certificates the root key signed: retained ones in first-acceptance order, then newly configured ones in file order, each envelope once. Cached for an hour |
+| `GET /directory/key-standings/{key_id}` | The key standing of a device key: its certificate and, if the hub recorded one, its revocation with R |
+| `GET /directory/accounts/{account}/key-standings` | The key standings of every device key of an account |
+| `GET /directory/accounts/{account}/root-key` | The root key statement of an account, which a verifier pins on first use |
+| `GET /directory/providers/{provider_id}` | The provider entry of a storage provider in the hub's settings |
+
+On demand, the hub refreshes answers whose stated facts changed or whose age reached 21,600 seconds. A lookup can commit usable answers in chunks and return 503 `busy` if it reaches its work limit. Committed answers remain available to subsequent requests while they are fresh. The oldest answer and the remaining signing window determine `max-age` at the final clock reading. The signing window can reduce the lifetime below 21,600 seconds. A lookup signs at most 256 answers, a process runs at most 4 directory route requests at once, and post reads have signing permits of their own. A `busy` answer carries `Retry-After: 1`. `crates/modules/directory/README.md` gives the locking, the decisions and why.
+
+A successful activation at the start of a `ws-api` process records the fingerprint of its hub key configuration: the hub root key, every working key and its role, the directory key, the provider settings and the certificate set it loaded. Each fenced operation checks the active configuration. A process with a matching fingerprint can serve, and a mismatch at the check returns 503 `hub_key_unusable`. A response whose database transaction finished before cutover can arrive after cutover. Processes with the same working keys, provider settings and loaded certificate set can serve together. A newly committed renewal changes the retained certificate set. A process using the previous active fingerprint returns 503 `hub_key_unusable` at its next configuration check. To serve again, the process must restart with a configuration that loads the retained renewal and passes activation.
+
+A start that activates a different working key for a role records the key it replaced as superseded for that role. A later start that configures a superseded key for that role refuses. When the refusal commits, the stored hub clock is at least as late as the reading that decided it. The retained certificates can still make the active configuration unusable. So a restarted older deployment never signs with a key its successor replaced. Omitting a role deactivates it and preserves the identity of its last working key. Activating a different key for that role supersedes the previous key. Version 1 has no override: to go back after a mistaken cutover, certify and configure a new working key. Provider settings and other settings that are not keys follow the last successful start. A restart that is allowed to activate different settings can fence processes that were already serving. Disable automatic restarts of the old configuration before cutting over those settings.
+
+At startup, `ws-api` verifies the combined retained and configured certificate set with `VerifiedCertificates::verify` before checking the configured working keys with `HubKeys::with_working`. Startup verifies the entire combined certificate set before storing any new certificate. When a verification or working-key refusal commits, the stored hub clock is at least as late as the reading that decided the refusal. A working-key refusal that commits new certificates also marks a previously activated configuration unusable in the same transaction. Before the first successful activation, a committed refusal leaves the configuration row at its never-activated value, creating the row if needed. A refusal that commits no new certificate preserves the existing fingerprint and last working keys. No process matches a configuration marked unusable, so every running process answers 503 `hub_key_unusable` at its next check until a start activates. After successful activation, the configuration row holds the process's fingerprint, which covers the certificate set. So whenever a process passes the configuration check, the certificate set it loaded at start equals the set the database retains, and every fenced operation can rely on the process's loaded keyring as the retained set. A successful activation that commits a renewal records a fingerprint that covers it. A working-key refusal that commits a renewal marks a previously activated configuration unusable. In either case, a process still using the previous active fingerprint returns 503 `hub_key_unusable` at its next configuration check. A certificate that does not verify refuses the start, and the start stores no certificate.
+
+Version 1 does not support replacing the hub root in an existing deployment. Startup verifies retained certificates against the configured root and refuses a root under which they do not verify.
+
+### Hub keys
+
+The hub root key never goes on a server. The operator keeps it on an offline machine and uses `ws-rootkey` there:
+
+- `ws-rootkey generate <root-key-dir-out>` makes the root key in a new directory readable by its owner only, with the files `root.secret` and `root.public`. The secret file holds 64 hex digits of seed and is readable by its owner only. The command publishes the directory with one rename that never replaces a path, so both files appear together or not at all. `ws-rootkey generate` requires a filesystem that supports a no-replace rename and is implemented on Linux, Android and macOS. The public file goes to every hub server, as `WS_HUB_ROOT_KEY_FILE`, and to every verifier.
+- `ws-rootkey public-key <seed-file> <public-out>` gives the public key of a working key from its seed file, so only the public key travels to the offline machine.
+- `ws-rootkey certify <root-secret> <working-public> <certificate-out> --role grant|media|directory --valid-until <unix-seconds> [--issued-at <unix-seconds>] [--retired <since> | --revoked <since>]` signs a hub key certificate exactly as section 6 of the directory protocol defines it. Issued at defaults to the machine's clock. Valid until may be at most 90 days after it.
+- `ws-rootkey show <certificate> <root-public>` verifies a certificate and prints it.
+
+The tool never uses a network or a database, never replaces an existing path, and never removes a path it did not create. It refuses a working key made from the root seed, and `ws-api` refuses to start with a working seed whose ML-DSA-87 key is the hub root key. Copy the certificates to the hub's certificate directory and restart the hub: it reads them at start. Startup verifies the whole combined certificate set before storing any new certificate. A working-key refusal that commits new certificates also marks a previously activated configuration unusable. Every process then returns 503 `hub_key_unusable` at its next configuration check until a start activates. Startup loads the certificates already committed to the database when it reads them, then adds the configured files. Omitting a file from a sequential restart preserves its stored certificate. A successful activation with a new certificate changes the active fingerprint. A process using the previous fingerprint returns 503 `hub_key_unusable` at its next configuration check. A response based on a transaction that completed before cutover can arrive after cutover. Add a pre-issued certificate to the startup certificate set only when its issued-at time is no more than 300 seconds ahead of the hub clock. Renew each working key in use at least every 30 days. Before the last certificate of a retired media key expires, renew its retired certificate or replace every record the hub still serves under that key. This version does not sign stored records again, so renewing is the only option today. For routine directory rotation, stop every process that can sign with the old key and wait at least 87,000 seconds after the last such process stops signing before issuing its retirement certificate. The hub refuses to start with a retired directory key, whatever its since. To retire a media or grant key, certify it again with `--retired` and the time it stops signing. To revoke a key, use `--revoked`: verifiers stop trusting it at once.
 
 ## Storage provider
 

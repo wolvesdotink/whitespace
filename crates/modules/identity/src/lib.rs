@@ -80,6 +80,15 @@
 //! time after R for a key it saw unrevoked. The posts module relies on it
 //! for the receipt time of a post.
 //!
+//! The module refuses a new certificate dated more than the clock skew
+//! after the hub clock reading that records it, and a revocation or
+//! sign-out dated more than the skew after R. Records from before that
+//! check keep the times the hub recorded, and nothing rewrites them. Such
+//! a legacy device key can still sign requests and posts the module
+//! accepts, but the directory module verifies the recorded evidence before
+//! it signs a key standing and answers 500 when it does not verify. So a
+//! publish can succeed and a later read of that post fail.
+//!
 //! # Concurrency
 //!
 //! Every writing transaction runs at `READ COMMITTED`, whatever the
