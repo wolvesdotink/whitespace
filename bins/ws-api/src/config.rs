@@ -217,13 +217,16 @@ impl Config {
         let common = CommonConfig::from_vars(vars)?;
         let root_key = root_key(vars)?;
         let grant_key = grant_key(vars, &root_key)?;
+        let audience = audience(vars, &root_key)?;
+        let certificates = certificates(vars)?;
+        let media_key = media_key(vars, &root_key)?;
         Ok(Self {
             common,
-            audience: audience(vars, &root_key)?,
-            certificates: certificates(vars)?,
-            media_key: media_key(vars, &root_key)?,
+            audience,
+            certificates,
             directory_key: directory_key(vars, &root_key)?,
-            hosted: hosted(vars, grant_key.as_ref())?,
+            hosted: hosted(vars, grant_key.as_ref(), &media_key)?,
+            media_key,
             grant_key: grant_key.map(|key| key.verifying_key().clone()),
             providers: providers(vars)?,
             root_key,
@@ -286,16 +289,23 @@ const BASE_URL_RULE: &str = "Must be an HTTP or HTTPS base URL ending in `/hoste
                              without credentials, a query, a fragment or a trailing slash.";
 
 /// Reads the hosted storage settings with `grant_key`, the key of
-/// `WS_HUB_GRANT_KEY_SEED`: `None` when none of [`HOSTED`] is set, an
+/// `WS_HUB_GRANT_KEY_SEED`, and `media_key`, the key of
+/// `WS_HUB_MEDIA_KEY_SEED`: `None` when none of [`HOSTED`] is set, an
 /// error naming the missing ones when some are set and one that hosted
 /// storage needs is missing. A half-configured hub would otherwise start
 /// without the storage its operator meant to run, and apps would learn
 /// only from `hosted_storage_off` answers.
+///
+/// It reads no seed: whether `WS_HUB_GRANT_KEY_SEED` is set is whether
+/// `grant_key` is there, and the grant key and the media key are compared
+/// by key id. A leftover `WS_HUB_RETIRED_GRANT_KEY_SEED` is read into
+/// memory that is cleared, only to refuse it.
 fn hosted(
     vars: &Vars<'_>,
     grant_key: Option<&GrantKey>,
+    media_key: &HubMediaKey,
 ) -> Result<Option<HostedConfig>, ConfigError> {
-    if vars.get(RETIRED_GRANT_KEY_SEED).is_some() {
+    if secret(vars, RETIRED_GRANT_KEY_SEED).is_some() {
         return Err(ConfigError {
             var: RETIRED_GRANT_KEY_SEED,
             reason: format!(
@@ -313,7 +323,10 @@ fn hosted(
     }
     let missing: Vec<&str> = REQUIRED
         .into_iter()
-        .filter(|name| vars.get(name).is_none())
+        .filter(|name| match *name {
+            GRANT_KEY_SEED => grant_key.is_none(),
+            name => vars.get(name).is_none(),
+        })
         .collect();
     if let Some(first) = missing.first() {
         return Err(ConfigError {
@@ -348,7 +361,8 @@ fn hosted(
             reason: "is not set".to_owned(),
         });
     };
-    if vars.get(MEDIA_KEY_SEED) == vars.get(GRANT_KEY_SEED) {
+    // One seed gives one key, so equal key ids mean equal seeds.
+    if grant_key.key_id() == media_key.key_id() {
         return Err(ConfigError {
             var: GRANT_KEY_SEED,
             reason: format!("is the same seed as {MEDIA_KEY_SEED}. Use a key of its own"),
@@ -453,7 +467,7 @@ fn retired_grant_key(
 /// A [`ConfigError`] if the seed is missing or is not 64 lowercase hex
 /// digits. The error never shows the seed.
 pub fn grant_verifying_key(vars: &Vars<'_>) -> Result<String, ConfigError> {
-    let seed = vars.get(GRANT_KEY_SEED).ok_or_else(|| ConfigError {
+    let seed = secret(vars, GRANT_KEY_SEED).ok_or_else(|| ConfigError {
         var: GRANT_KEY_SEED,
         reason: "is not set".to_owned(),
     })?;
@@ -472,7 +486,9 @@ const AUDIENCE: &str = "WS_API_AUDIENCE";
 /// request, or accept requests meant for another service.
 fn audience(vars: &Vars<'_>, root_key: &VerifyingKey) -> Result<Audience, ConfigError> {
     let computed = Audience::from_bytes(*KeyId::of(root_key).as_bytes());
-    let Some(value) = vars.get(AUDIENCE) else {
+    // Read as a secret: a seed set here by mistake must not stay in
+    // memory either.
+    let Some(value) = secret(vars, AUDIENCE) else {
         return Ok(computed);
     };
     // The errors do not echo the value: a seed set here by mistake, which
@@ -537,28 +553,49 @@ const SEED_HINT: &str =
     "a secret seed of 64 lowercase hex digits, such as the output of `openssl rand -hex 32`";
 
 fn directory_key(vars: &Vars<'_>, root_key: &VerifyingKey) -> Result<DirectoryKey, ConfigError> {
-    let seed = working_seed(vars, DIRECTORY_KEY_SEED, root_key)?;
+    let seed = working_seed(
+        DIRECTORY_KEY_SEED,
+        required_secret(vars, DIRECTORY_KEY_SEED)?,
+        root_key,
+    )?;
     Ok(DirectoryKey::from_seed(&seed))
 }
 
 const GRANT_KEY_SEED: &str = "WS_HUB_GRANT_KEY_SEED";
 
-/// Reads `WS_HUB_GRANT_KEY_SEED`, once for the directory and hosted
-/// storage. The error never shows the value, and the seed's memory is
-/// cleared.
+/// Reads `WS_HUB_GRANT_KEY_SEED` once, for the directory and hosted
+/// storage, into memory that is cleared when it is dropped, and makes the
+/// key from it. Nothing else in this module reads the setting, except
+/// [`grant_verifying_key`] for `ws-api --print-grant-key`, which reads it
+/// the same way. No error shows the value.
 fn grant_key(vars: &Vars<'_>, root_key: &VerifyingKey) -> Result<Option<GrantKey>, ConfigError> {
-    if vars.get(GRANT_KEY_SEED).is_none() {
+    let Some(value) = secret(vars, GRANT_KEY_SEED) else {
         return Ok(None);
-    }
-    let seed = working_seed(vars, GRANT_KEY_SEED, root_key)?;
+    };
+    let seed = working_seed(GRANT_KEY_SEED, value, root_key)?;
     Ok(Some(GrantKey::from_seed(&seed)))
 }
 
-/// Reads the seed of a working key from `var`, which is required.
+/// The value of the secret setting `var`, in memory that is cleared when
+/// it is dropped, or `None` if it is not set. The process environment
+/// keeps its own copy, which this module cannot clear.
+fn secret(vars: &Vars<'_>, var: &str) -> Option<Zeroizing<String>> {
+    vars.get(var).map(Zeroizing::new)
+}
+
+/// As [`secret`], for a seed that is required.
+fn required_secret(vars: &Vars<'_>, var: &'static str) -> Result<Zeroizing<String>, ConfigError> {
+    secret(vars, var).ok_or_else(|| ConfigError {
+        var,
+        reason: format!("is not set. Set it to {SEED_HINT}"),
+    })
+}
+
+/// The seed of a working key from `value`, the value of the setting
+/// `var`, as [`secret`] read it.
 ///
-/// The value goes into cleared memory as soon as it is read, and is
-/// decoded in place into cleared memory, also when it is malformed. No
-/// error shows it.
+/// The value is decoded in place into cleared memory, also when it is
+/// malformed, and dropped with its memory cleared. No error shows it.
 ///
 /// The seed must not be the seed of the hub root key: the root key stays
 /// offline (section 6.3 of `docs/protocol/directory.md`), and a working
@@ -567,11 +604,10 @@ fn grant_key(vars: &Vars<'_>, root_key: &VerifyingKey) -> Result<Option<GrantKey
 /// two never match: the check derives the ML-DSA-87 key of the seed and
 /// compares it with `root_key`.
 fn working_seed(
-    vars: &Vars<'_>,
     var: &'static str,
+    value: Zeroizing<String>,
     root_key: &VerifyingKey,
 ) -> Result<Zeroizing<[u8; SIGNING_SEED_LEN]>, ConfigError> {
-    let value = Zeroizing::new(required(vars, var, SEED_HINT)?);
     let mut seed = Zeroizing::new([0u8; SIGNING_SEED_LEN]);
     if !decode_seed(value.as_bytes(), &mut seed) {
         return Err(ConfigError {
@@ -629,7 +665,11 @@ const MEDIA_KEY_SEED: &str = "WS_HUB_MEDIA_KEY_SEED";
 /// Reads `WS_HUB_MEDIA_KEY_SEED`, which has no default: a hub must not
 /// sign records with a key nobody chose. The error never shows the value.
 fn media_key(vars: &Vars<'_>, root_key: &VerifyingKey) -> Result<HubMediaKey, ConfigError> {
-    let seed = working_seed(vars, MEDIA_KEY_SEED, root_key)?;
+    let seed = working_seed(
+        MEDIA_KEY_SEED,
+        required_secret(vars, MEDIA_KEY_SEED)?,
+        root_key,
+    )?;
     Ok(HubMediaKey::from_seed(&seed))
 }
 
