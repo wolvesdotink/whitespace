@@ -6,7 +6,8 @@
 //! key, a hub media key and a hub directory key, certifies both working
 //! keys under the root from 60 seconds before the start until 30 days
 //! after it, starts the hub's keys as `ws-api` does, and serves the
-//! complete API on an ephemeral port of 127.0.0.1.
+//! complete API on an ephemeral port of 127.0.0.1 with the accept loop of
+//! `ws-api`. Hosted storage is off.
 //! The database is named by `WS_TEST_HUB_DATABASE` if
 //! that is set, and otherwise gets a random name; either way it is
 //! `ws_test_hub_` followed by 16 lowercase hex digits. `WS_TEST_HUB_OWNER`
@@ -306,17 +307,27 @@ async fn serve(base: &str, database: &str) -> Result<(), Error> {
     });
     println!("{line}");
 
-    let stdin_closed = async {
+    let shutdown = ws_core::CancellationToken::new();
+    let stdin_closed = shutdown.clone();
+    tokio::spawn(async move {
         // Reading stdin blocks, so it runs on a thread of its own.
         let _ = tokio::task::spawn_blocking(|| {
             let mut sink = Vec::new();
             let _ = std::io::stdin().read_to_end(&mut sink);
         })
         .await;
-    };
-    axum::serve(listener, app)
-        .with_graceful_shutdown(stdin_closed)
-        .await?;
+        stdin_closed.cancel();
+    });
+    // The accept loop of `ws-api`, with hosted storage off.
+    let limits = ws_storage_http::Limits::default();
+    ws_api::serve(
+        listener,
+        app,
+        ws_storage_http::ConnectionAdmission::new(&limits),
+        limits.header_read_timeout,
+        shutdown,
+    )
+    .await;
     pool.close().await;
     Ok(())
 }
