@@ -280,6 +280,11 @@ The identity module in `crates/modules/identity` is the hub's half of [docs/prot
 | `POST /identity/accounts/{account}/revocations` | nobody, the body holds a revocation signed by the root key | Revokes a device key |
 | `POST /identity/accounts/{account}/sign-outs` | nobody, the body holds a sign-out signed by the device key | Revokes the signing device key |
 | `GET /identity/accounts/{account}/keys` | a device key | Returns the root key and the stored certificates and revocations |
+| `POST /identity/accounts/{account}/deletion` | nobody, the body holds a deletion signed by the root key | Deletes the account at once |
+| `GET /identity/accounts/{account}/deletion` | nobody | Says whether the account is deleted and its cleanup complete |
+| `POST /identity/accounts/{account}/export` | a device key of the account | Returns the account's records, sealed for that device, under a header signed by the hub directory key |
+
+[docs/data-export-and-deletion.md](docs/data-export-and-deletion.md) says what an export holds, what a deletion removes and what stays. A deletion does not remove the account's media records yet: the hub stops serving and renewing them, and the provider removes the bytes once the last lease or upload hold ends.
 
 The hub assigns account ids, so an account is created in two steps: reserve an id, then send a certificate signed over that id. A new device key signs the request that brings its own certificate, so no one can claim a device key they saw in flight for another account. The answers to the unsigned routes name only what the request carried. The keys of an account come only from the signed `GET`. There is no email verification yet. The module docs (`cargo doc -p ws-identity --open`) give the reasons for each choice of signer, and `api/openapi.json` describes every request and response.
 
@@ -343,7 +348,7 @@ The hub checks a post in the order of section 12.1, with its own receipt time an
 
 ## Key directory
 
-The directory module in `crates/modules/directory` serves the signed answers of [the key directory protocol](docs/protocol/directory.md), in the Postgres schema `directory`. None needs a signature, and every answer is signed, by the offline hub root key or by the hub directory key, so no answer depends on TLS.
+The directory module in `crates/modules/directory` serves the signed answers of [the key directory protocol](docs/protocol/directory.md), in the Postgres schema `directory`. None needs a signature, and every answer is signed, by the offline hub root key or by the hub directory key, so no answer depends on TLS. The same directory key, with its certificates, signs the headers of account exports, under the same configuration fence, and a deletion removes the answers the directory stored about the account.
 
 | Route | Does |
 |---|---|
