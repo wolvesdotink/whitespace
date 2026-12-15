@@ -1420,9 +1420,9 @@ pub(crate) enum ExportLock {
 /// and keeps it when the setting changes to another positive value inside
 /// the transaction. So the export first clears the timer that `BEGIN`
 /// armed with the inherited value, in the same statement that sets the new
-/// values, and the server arms the export's timer when the next statement
-/// starts, before the export takes any lock. That timer is relative: it
-/// starts a round trip after the hub measured the time left, so the
+/// values, and the server arms the export's timer as that statement sets
+/// it, before the export takes any lock. That timer is relative, and the
+/// server runs the statement after the hub measured the time left, so the
 /// server-side deadline is approximate and falls slightly after
 /// `deadline`. When `statement_timeout` or
 /// `idle_in_transaction_session_timeout` is not shorter than

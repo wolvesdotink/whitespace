@@ -1,6 +1,6 @@
 //! The route that serves the sealed account export.
 
-use std::sync::Arc;
+use std::sync::{Arc, Once};
 
 use axum::Extension;
 use axum::body::{Body, Bytes};
@@ -90,10 +90,13 @@ fn malformed(detail: &'static str) -> Failure {
 /// generation, including waits for room in the output channel. Bytes
 /// already queued can reach the device later. If generation stops before
 /// the final chunk is queued, the response is incomplete. The database
-/// server also enforces the deadline, approximately, and ends the export's
-/// session about one second after the reader goes away. A shorter
-/// statement, idle or transaction timeout set for the database role or the
-/// database stays in force and can end an export earlier. A deletion of
+/// server also enforces the deadline, approximately, and, where the server
+/// checks the client connection, ends the export's session within about
+/// one second after the reader goes away. A shorter lock, statement, idle
+/// or transaction timeout that the session inherits from the server, the
+/// database or the role stays in force and can end an export earlier. A
+/// timeout of the server during preparation answers 429 `export_busy`, or
+/// 503 if the hub sees only a closed connection. A deletion of
 /// the account waits for a running export. If the export still holds the
 /// account lock after five seconds of waiting for that lock, the hub
 /// returns 409 `account_busy` and records no deletion.
@@ -161,7 +164,9 @@ fn malformed(detail: &'static str) -> Failure {
         (
             status = 503,
             description = "The hub returns 503 `export_unavailable` when it has no currently \
-                           usable directory signing key and certificate.",
+                           usable directory signing key and certificate. Without that code: \
+                           the database did not answer, or the hub waited five seconds for a \
+                           pool connection and got none.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -361,6 +366,16 @@ async fn prepare(
     if let Some(interval) = env.export.client_check_interval
         && let Err(err) = store::watch_client(&mut conn, interval).await
     {
+        // Once per process at a level an operator reads: from here on a
+        // reader that leaves during a statement frees the export only when
+        // the statement returns or the server-side deadline passes.
+        static REFUSED: Once = Once::new();
+        REFUSED.call_once(|| {
+            warn!(
+                error = %ws_core::loggable_database_error(&err),
+                "the server does not check an export's client connection"
+            );
+        });
         debug!(
             error = %ws_core::loggable_database_error(&err),
             "the server does not check an export's client connection"

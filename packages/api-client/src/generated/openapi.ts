@@ -180,10 +180,13 @@ export interface paths {
          *     generation, including waits for room in the output channel. Bytes
          *     already queued can reach the device later. If generation stops before
          *     the final chunk is queued, the response is incomplete. The database
-         *     server also enforces the deadline, approximately, and ends the export's
-         *     session about one second after the reader goes away. A shorter
-         *     statement, idle or transaction timeout set for the database role or the
-         *     database stays in force and can end an export earlier. A deletion of
+         *     server also enforces the deadline, approximately, and, where the server
+         *     checks the client connection, ends the export's session within about
+         *     one second after the reader goes away. A shorter lock, statement, idle
+         *     or transaction timeout that the session inherits from the server, the
+         *     database or the role stays in force and can end an export earlier. A
+         *     timeout of the server during preparation answers 429 `export_busy`, or
+         *     503 if the hub sees only a closed connection. A deletion of
          *     the account waits for a running export. If the export still holds the
          *     account lock after five seconds of waiting for that lock, the hub
          *     returns 409 `account_busy` and records no deletion.
@@ -1679,7 +1682,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The hub returns 503 `export_unavailable` when it has no currently usable directory signing key and certificate. */
+            /** @description The hub returns 503 `export_unavailable` when it has no currently usable directory signing key and certificate. Without that code: the database did not answer, or the hub waited five seconds for a pool connection and got none. */
             503: {
                 headers: {
                     [name: string]: unknown;
