@@ -1069,9 +1069,21 @@ export interface components {
             /** @description The account id, 32 lowercase hex digits. */
             account: string;
             /**
-             * @description Whether every module has removed its data about the account and the
-             *     outbox holds no event that names it. Until then the data is hidden
-             *     but still stored.
+             * @description Whether the erasure finished: every module's handler of the
+             *     account's deletion event has run to its end, and the outbox has
+             *     removed every event that names the account, with its deliveries.
+             *     Each handler removes its module's data about the account, except
+             *     what the hub keeps on purpose: the account id, the time of the
+             *     deletion, the ids of its device keys and of its upload grants
+             *     without the account, and a handle held for nobody. A handler that
+             *     stopped after its last retry keeps this false until an operator
+             *     restarts it. Until then the hub refuses the account's requests and
+             *     withholds its data from new reads, but some of the data may still
+             *     be stored, and the hub's storage provider serves the account's
+             *     objects to anyone who knows their content ids until the media
+             *     module's handler has run. A storage provider the hub does not run
+             *     is not covered: it keeps the account's objects until their leases
+             *     end.
              */
             complete: boolean;
             /**

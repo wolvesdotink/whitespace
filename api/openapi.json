@@ -3337,7 +3337,7 @@
           },
           "complete": {
             "type": "boolean",
-            "description": "Whether every module has removed its data about the account and the\noutbox holds no event that names it. Until then the data is hidden\nbut still stored."
+            "description": "Whether the erasure finished: every module's handler of the\naccount's deletion event has run to its end, and the outbox has\nremoved every event that names the account, with its deliveries.\nEach handler removes its module's data about the account, except\nwhat the hub keeps on purpose: the account id, the time of the\ndeletion, the ids of its device keys and of its upload grants\nwithout the account, and a handle held for nobody. A handler that\nstopped after its last retry keeps this false until an operator\nrestarts it. Until then the hub refuses the account's requests and\nwithholds its data from new reads, but some of the data may still\nbe stored, and the hub's storage provider serves the account's\nobjects to anyone who knows their content ids until the media\nmodule's handler has run. A storage provider the hub does not run\nis not covered: it keeps the account's objects until their leases\nend."
           },
           "deleted_at": {
             "type": "integer",
