@@ -2,7 +2,10 @@
 //! admission of the API's accept loop over real sockets, a graceful
 //! shutdown with an upload in progress, the rotation of the hub grant key
 //! on a manual provider clock, and the check of the grant keys against the
-//! hub key certificates before hosted storage starts.
+//! hub key certificates before hosted storage starts. The start of
+//! `ws-api` with hosted storage: a refused grant key check activates
+//! nothing, and an overlapping start fails at the claim before it
+//! activates.
 
 mod common;
 
@@ -808,4 +811,294 @@ fn a_retired_grant_key_must_be_certified_as_retired_at_the_rotation_time() {
         other_role.ends_with("is certified for another role than the grant role"),
         "{other_role}"
     );
+}
+
+// The start of `ws-api` with hosted storage: the grant key check runs
+// inside the directory's activation, and the claim comes before it.
+
+/// The rows of the directory's activation: the fingerprint, the last
+/// working keys and the superseded keys.
+#[derive(Debug, PartialEq, Eq)]
+struct Activation {
+    fingerprint: Vec<u8>,
+    working: Vec<(i16, Vec<u8>)>,
+    superseded: Vec<(i16, Vec<u8>)>,
+}
+
+async fn activation(pool: &PgPool) -> Activation {
+    Activation {
+        fingerprint: sqlx::query_scalar("SELECT fingerprint FROM directory.configuration")
+            .fetch_one(pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}")),
+        working: sqlx::query_as("SELECT role, key_id FROM directory.working_keys ORDER BY role")
+            .fetch_all(pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}")),
+        superseded: sqlx::query_as(
+            "SELECT role, key_id FROM directory.superseded_keys ORDER BY role, key_id",
+        )
+        .fetch_all(pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}")),
+    }
+}
+
+/// The key id of the key of `seed`, as the directory stores it.
+fn stored_id(seed: &[u8; 32]) -> Vec<u8> {
+    KeyId::of(signer(seed).verifying_key()).as_bytes().to_vec()
+}
+
+/// The role code of the grant role, as the directory stores it.
+fn grant_role() -> i16 {
+    i16::from(HubKeyRole::Grant.code())
+}
+
+/// The hub's own test certificates and an active grant certificate for
+/// each of `seeds`, valid around `now`.
+fn files(now: u64, seeds: &[&[u8; 32]]) -> Vec<ws_directory::CertificateFile> {
+    let mut files = common::hub::certificates(now);
+    for (i, seed) in seeds.iter().enumerate() {
+        files.push(ws_directory::CertificateFile {
+            name: format!("grant-{i}.cert"),
+            bytes: grant_certificate(seed, HubKeyRole::Grant, HubKeyState::Active, now),
+        });
+    }
+    files
+}
+
+/// Starts the hub as `ws-api` does, with grant key `seed`, the
+/// certificates `files` and hosted storage in `dir` with `retired`.
+async fn start_hub(
+    pool: &PgPool,
+    dir: &TempDir,
+    seed: &[u8; 32],
+    retired: Option<RetiredGrantKey>,
+    files: Vec<ws_directory::CertificateFile>,
+) -> Result<ws_api::Started, ws_api::RunError> {
+    let mut settings = common::hub::settings(files);
+    settings.grant_key = Some(signer(seed).verifying_key().clone());
+    let mut config = config(dir, retired);
+    config.grant_key = GrantKey::from_seed(seed);
+    ws_api::start_hub(
+        pool,
+        &ws_identity::IdentityDirectory::new(),
+        settings,
+        Some((&config, provider_pool(pool).await)),
+    )
+    .await
+}
+
+async fn migrate(pool: &PgPool) {
+    ws_app::registry()
+        .unwrap_or_else(|err| panic!("{err}"))
+        .migrate(pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+}
+
+/// Stops what `started` runs, as `run` does on shutdown.
+async fn stop(started: ws_api::Started) {
+    if let Some(hosted) = started.hosted {
+        hosted.shut_down(Duration::from_secs(5)).await;
+    }
+}
+
+/// The message of a start that refused with a key error.
+fn refusal(result: Result<ws_api::Started, ws_api::RunError>) -> String {
+    match result {
+        Ok(_) => panic!("the start did not refuse"),
+        Err(ws_api::RunError::Keys(err)) => err.to_string(),
+        Err(err) => panic!("not a key refusal: {err}"),
+    }
+}
+
+/// A rotation from grant key A to grant key B whose settings name A as
+/// retired without a certificate that retires A: the grant key check
+/// refuses inside the activation, so the fingerprint, the last working
+/// keys and the superseded keys stay as A's start left them, and the claim
+/// is released. Every certificate was stored by A's start, so the refusal
+/// stores none and marks nothing unusable.
+#[sqlx::test(migrations = false)]
+async fn a_refused_grant_key_check_leaves_the_activation_unchanged(pool: PgPool) {
+    migrate(&pool).await;
+    let now = common::devices::now().as_secs();
+    let dir = TempDir::new();
+    let files = files(now, &[&OLD_SEED, &NEW_SEED]);
+    let first = start_hub(&pool, &dir, &OLD_SEED, None, files.clone())
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    stop(first).await;
+    let before = activation(&pool).await;
+    assert!(
+        before
+            .working
+            .contains(&(grant_role(), stored_id(&OLD_SEED)))
+    );
+    assert!(before.superseded.is_empty());
+
+    let retired = RetiredGrantKey {
+        key: signer(&OLD_SEED).verifying_key().clone(),
+        rotated_at: UnixTime::from_secs(now - 60),
+    };
+    let message = refusal(start_hub(&pool, &dir, &NEW_SEED, Some(retired), files.clone()).await);
+    assert!(
+        message.starts_with("hosted storage: no certificate retires the key of"),
+        "{message}"
+    );
+    assert_eq!(activation(&pool).await, before);
+
+    // The claim was released, and A starts again.
+    let again = start_hub(&pool, &dir, &OLD_SEED, None, files)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    stop(again).await;
+    assert_eq!(activation(&pool).await, before);
+}
+
+/// The rotation of the test above, as an operator makes it: B's
+/// certificate comes with the rotation, so the refused start stores it
+/// and marks A's configuration unusable, as every working-key refusal that
+/// stores a certificate does. A is not superseded, so a start with the old
+/// settings works again. Once a certificate retires A at the rotation
+/// time, the rotation activates and supersedes A.
+#[sqlx::test(migrations = false)]
+async fn after_a_refused_rotation_the_old_settings_still_start(pool: PgPool) {
+    migrate(&pool).await;
+    let now = common::devices::now().as_secs();
+    let dir = TempDir::new();
+    let first = start_hub(&pool, &dir, &OLD_SEED, None, files(now, &[&OLD_SEED]))
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    stop(first).await;
+    let before = activation(&pool).await;
+
+    let rotated_at = now - 60;
+    let retired = || RetiredGrantKey {
+        key: signer(&OLD_SEED).verifying_key().clone(),
+        rotated_at: UnixTime::from_secs(rotated_at),
+    };
+    let message = refusal(
+        start_hub(
+            &pool,
+            &dir,
+            &NEW_SEED,
+            Some(retired()),
+            files(now, &[&NEW_SEED]),
+        )
+        .await,
+    );
+    assert!(
+        message.starts_with("hosted storage: no certificate retires the key of"),
+        "{message}"
+    );
+    let refused = activation(&pool).await;
+    assert_eq!(
+        (&refused.working, &refused.superseded),
+        (&before.working, &before.superseded)
+    );
+    assert_ne!(refused.fingerprint, before.fingerprint);
+
+    let old = start_hub(&pool, &dir, &OLD_SEED, None, files(now, &[&OLD_SEED]))
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    stop(old).await;
+    assert!(activation(&pool).await.superseded.is_empty());
+
+    let mut rotation = files(now, &[&NEW_SEED]);
+    rotation.push(ws_directory::CertificateFile {
+        name: "grant-retired.cert".to_owned(),
+        bytes: grant_certificate(
+            &OLD_SEED,
+            HubKeyRole::Grant,
+            HubKeyState::Retired(UnixTime::from_secs(rotated_at)),
+            now,
+        ),
+    });
+    let new = start_hub(&pool, &dir, &NEW_SEED, Some(retired()), rotation)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    stop(new).await;
+    assert_eq!(
+        activation(&pool).await.superseded,
+        vec![(grant_role(), stored_id(&OLD_SEED))]
+    );
+}
+
+/// Whether `directory` passes the configuration check of a fenced
+/// operation: its configuration is the active one.
+async fn configuration_holds(pool: &PgPool, directory: &ws_directory::SignedDirectory) -> bool {
+    use ws_core::HubDirectory;
+    let mut conn = pool.acquire().await.unwrap_or_else(|err| panic!("{err}"));
+    directory.check_configuration(&mut conn).await.is_ok()
+}
+
+/// A start with a changed hub key configuration while another process
+/// holds hosted storage fails at the backend's lock or at the claim on the
+/// provider state, before the directory's activation: the running process keeps its configuration
+/// and serves on. Once it stopped, the changed configuration starts.
+#[sqlx::test(migrations = false)]
+async fn an_overlapping_start_leaves_the_running_process_serving(pool: PgPool) {
+    migrate(&pool).await;
+    let now = common::devices::now().as_secs();
+    let dir = TempDir::new();
+    let running = start_hub(&pool, &dir, &OLD_SEED, None, files(now, &[&OLD_SEED]))
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let before = activation(&pool).await;
+    assert!(configuration_holds(&pool, &running.directory).await);
+
+    // A complete rotation to B, started while A runs.
+    let rotated_at = now - 60;
+    let retired = || RetiredGrantKey {
+        key: signer(&OLD_SEED).verifying_key().clone(),
+        rotated_at: UnixTime::from_secs(rotated_at),
+    };
+    let rotation = || {
+        let mut rotation = files(now, &[&NEW_SEED]);
+        rotation.push(ws_directory::CertificateFile {
+            name: "grant-retired.cert".to_owned(),
+            bytes: grant_certificate(
+                &OLD_SEED,
+                HubKeyRole::Grant,
+                HubKeyState::Retired(UnixTime::from_secs(rotated_at)),
+                now,
+            ),
+        });
+        rotation
+    };
+    // On the same machine the backend directory's lock refuses it, and
+    // with another directory the claim on the provider state does.
+    let other_dir = TempDir::new();
+    for (dir, refused) in [
+        (&dir, "another backend holds the backend root"),
+        (&other_dir, "another process holds this provider state"),
+    ] {
+        match start_hub(&pool, dir, &NEW_SEED, Some(retired()), rotation()).await {
+            Ok(_) => panic!("an overlapping start started"),
+            Err(err) => {
+                let message = err.to_string();
+                assert!(message.contains(refused), "{message}");
+            }
+        }
+    }
+    assert_eq!(activation(&pool).await, before);
+    assert!(configuration_holds(&pool, &running.directory).await);
+    assert!(running.hosted.as_ref().is_some_and(Hosted::holds_claim));
+
+    let directory_of_a = {
+        let ws_api::Started {
+            directory, hosted, ..
+        } = running;
+        if let Some(hosted) = hosted {
+            hosted.shut_down(Duration::from_secs(5)).await;
+        }
+        directory
+    };
+    let replacement = start_hub(&pool, &dir, &NEW_SEED, Some(retired()), rotation())
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert!(configuration_holds(&pool, &replacement.directory).await);
+    assert!(!configuration_holds(&pool, &directory_of_a).await);
+    stop(replacement).await;
 }

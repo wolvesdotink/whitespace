@@ -139,20 +139,13 @@ impl Setup {
             settings.grant_key = Some(key.clone());
         }
         let clock = ws_identity::IdentityDirectory::new();
-        let (media_key, directory) = ws_api::load_hub_keys(&pool, &clock, settings)
+        let ws_api::Started {
+            media_key,
+            directory,
+            hosted,
+        } = ws_api::start_hub(&pool, &clock, settings, hosted)
             .await
             .unwrap_or_else(|err| panic!("{err}"));
-        let hosted = match hosted {
-            Some((config, provider_pool)) => {
-                ws_api::hosted::check_hub_keys(config, directory.keys())
-                    .unwrap_or_else(|err| panic!("{err}"));
-                let started = ws_api::hosted::start_on(config, provider_pool)
-                    .await
-                    .unwrap_or_else(|err| panic!("{err}"));
-                Some(started)
-            }
-            None => None,
-        };
         let mut state = ws_api::state(pool, audience, media_key.clone(), directory);
         if let Some(hosted) = &hosted {
             state = ws_api::with_hosted_media(state, hosted.media.clone());

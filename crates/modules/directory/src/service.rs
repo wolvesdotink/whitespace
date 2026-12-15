@@ -38,6 +38,25 @@ pub struct SignedDirectory {
     env: Env,
 }
 
+/// A check of the hub's keys that the binary adds to a start, see
+/// [`StartSettings::check`].
+pub struct KeyCheck(Box<CheckFn>);
+
+type CheckFn = dyn Fn(&HubKeys) -> Result<(), KeyError> + Send + Sync;
+
+impl KeyCheck {
+    /// The check `check`.
+    pub fn new(check: impl Fn(&HubKeys) -> Result<(), KeyError> + Send + Sync + 'static) -> Self {
+        Self(Box::new(check))
+    }
+}
+
+impl std::fmt::Debug for KeyCheck {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("KeyCheck")
+    }
+}
+
 /// The hub key settings of a process, before they are checked.
 #[derive(Debug)]
 pub struct StartSettings {
@@ -53,6 +72,10 @@ pub struct StartSettings {
     pub directory_key: DirectoryKey,
     /// The providers the directory answers for.
     pub providers: Vec<ProviderSetting>,
+    /// A check of the checked keys that the start runs before it activates
+    /// the configuration, or `None`. A refusal is a working-key refusal of
+    /// step 7 of [`SignedDirectory::start`].
+    pub check: Option<KeyCheck>,
 }
 
 /// Why the directory did not start.
@@ -205,9 +228,10 @@ impl SignedDirectory {
     /// 6. It takes and stores a final reading, at least the peeked one,
     ///    and checks again that the hub may sign with each working key at
     ///    it. If not, it commits the reading and fails.
-    /// 7. It builds the directory and checks that its signer is a
-    ///    configured directory working key. If that check fails, it
-    ///    commits the final clock reading and refuses. Otherwise it
+    /// 7. It builds the directory, checks that its signer is a configured
+    ///    directory working key, and runs the check of the settings, if
+    ///    any. If either check fails, it commits the final clock reading
+    ///    and refuses. Otherwise it
     ///    updates the configuration fingerprint if it differs, records
     ///    each working key as the last working key for its role, marks any
     ///    replaced working key as superseded, deletes stored entries for
@@ -262,6 +286,7 @@ impl SignedDirectory {
             working,
             directory_key,
             providers,
+            check,
         } = settings;
         let mut tx = store::begin_activation(pool).await?;
         let mut certificates: Vec<CertificateFile> = store::stored_certificates(&mut tx)
@@ -314,6 +339,11 @@ impl SignedDirectory {
             Ok(directory) => directory,
             Err(err) => return Err(refuse(tx, stored_new, err).await),
         };
+        if let Some(KeyCheck(check)) = &check
+            && let Err(err) = check(&directory.keys)
+        {
+            return Err(refuse(tx, stored_new, err).await);
+        }
         let roles: Vec<(i16, KeyId)> = directory
             .keys
             .working_keys()

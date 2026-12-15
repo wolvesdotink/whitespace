@@ -110,7 +110,7 @@ pub use routes::{
     HUB_KEYS_MAX_AGE_SECS, HubKeysView, KeyStandingView, KeyStandingsView, NO_STORE, ProviderView,
     RootKeyView,
 };
-pub use service::{SignedDirectory, StartError, StartSettings};
+pub use service::{KeyCheck, SignedDirectory, StartError, StartSettings};
 pub use settings::{
     DirectoryKey, MAX_PROVIDERS_FILE_LEN, ProviderError, ProviderSetting, parse_providers,
     read_providers,

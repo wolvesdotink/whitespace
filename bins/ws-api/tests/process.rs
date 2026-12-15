@@ -800,7 +800,9 @@ fn hub_key_certificates(addr: SocketAddr) -> Vec<Vec<u8>> {
 
 /// Hosted storage signs with the grant key, so it does not start without
 /// a certificate for it: the directory's check refuses the start before
-/// hosted storage touches its directory.
+/// the provider recovers or serves. The claim before the check binds the
+/// empty directory to the empty storage database, and a later start uses
+/// that binding.
 #[sqlx::test(migrations = false)]
 async fn startup_refuses_hosted_storage_without_a_certified_grant_key(pool: PgPool) {
     let keys = KeyFiles::valid();
@@ -813,7 +815,7 @@ async fn startup_refuses_hosted_storage_without_a_certified_grant_key(pool: PgPo
         error.starts_with("hub keys: no hub key certificate names the grant key (key id "),
         "{error}"
     );
-    assert!(!dir.path().join("instance").exists());
+    assert!(dir.path().join("instance").exists());
 }
 
 /// A retired grant key in the hosted storage settings needs a certificate
@@ -834,9 +836,9 @@ async fn startup_refuses_a_retired_grant_key_that_no_certificate_retires(pool: P
     assert_eq!(code, Some(1));
     assert!(
         error.starts_with(
-            "hosted storage: no hub key certificate names the key of WS_HUB_RETIRED_GRANT_KEY"
+            "hub keys: hosted storage: no hub key certificate names the key of \
+             WS_HUB_RETIRED_GRANT_KEY"
         ),
         "{error}"
     );
-    assert!(!dir.path().join("instance").exists());
 }

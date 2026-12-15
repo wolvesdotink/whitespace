@@ -1,17 +1,25 @@
 //! Hosted storage: the hub's own storage provider, run in the API
 //! process, and the media module's view of it.
 //!
-//! [`check_hub_keys`] runs first, after the directory checked the hub
-//! keys: the grant key that signs grants and leases is the one the
-//! directory certifies and publishes under the grant role, and a retired
-//! grant key in the settings is one a certificate retires at the time the
-//! settings name. [`start`] opens the provider's state store on a pool of its own, opens
-//! the filesystem backend, claims the state for this process, runs restart
-//! recovery, and starts the provider's sweep. The provider serves nothing before recovery succeeded: the API
-//! binds its socket only after [`start`] returned.
+//! The start has two steps around the start of the key directory, which
+//! [`crate::start_hub`] runs in this order:
+//!
+//! 1. [`claim`] opens the provider's state store on a pool of its own,
+//!    migrates it, opens the filesystem backend and claims the state for
+//!    this process. It fails at once if another process holds the claim,
+//!    before the directory start could change the active hub key
+//!    configuration under a process that still serves.
+//! 2. The directory starts, and [`grant_key_check`] runs inside its
+//!    activation transaction: the grant key that signs grants and leases
+//!    is the one the directory certifies and publishes under the grant
+//!    role, and a retired grant key in the settings is one a certificate
+//!    retires at the time the settings name. A refusal leaves the active
+//!    configuration as it was.
+//! 3. [`Claimed::start`] runs restart recovery and starts the provider's
+//!    sweep. The provider serves nothing before recovery succeeded: the
+//!    API binds its socket only after it returned.
 //!
 //! # Why the sweep runs here and not in the worker
-//!
 //! The sweep deletes the bytes of objects that ended, through the backend
 //! of the provider that decided their end, under that backend's fences.
 //! A filesystem backend admits one provider per directory at a time
@@ -33,7 +41,7 @@ use std::sync::Arc;
 use axum::Router;
 use sqlx::PgPool;
 use tracing::info;
-use ws_app::config::CommonConfig;
+use ws_directory::{KeyCheck, KeyError};
 use ws_media::{HostedMedia, ProviderStorage};
 use ws_protocol::directory::{HubKeyRole, HubKeyState};
 use ws_protocol::{KeyId, UnixTime};
@@ -43,7 +51,7 @@ use ws_storage::{
 };
 use ws_storage_http::{Background, StorageHttp};
 
-use crate::config::HostedConfig;
+use crate::config::{HostedConfig, RetiredGrantKey};
 
 /// The running hosted provider.
 pub struct Hosted {
@@ -136,7 +144,8 @@ pub enum HostedError {
 }
 
 /// Checks the grant keys of `config` against `keys`, the hub keys the
-/// directory loaded and checked at start, before hosted storage starts:
+/// directory loaded and checked at start. [`grant_key_check`] runs it
+/// inside the directory's activation transaction:
 ///
 /// 1. The current grant key, `WS_HUB_GRANT_KEY_SEED`, is a working key of
 ///    the grant role, and no certificate retires or revokes it. The
@@ -161,8 +170,36 @@ pub fn check_hub_keys(
     config: &HostedConfig,
     keys: &ws_directory::HubKeys,
 ) -> Result<(), HostedError> {
-    let refuse = |reason: String| Err(HostedError::Keys(reason));
+    check_grant_keys(
+        config.grant_key.key_id(),
+        config.retired_grant_key.as_ref(),
+        keys,
+    )
+    .map_err(HostedError::Keys)
+}
+
+/// [`check_hub_keys`] as a check of the directory's start: a refusal is a
+/// working-key refusal of the directory, [`KeyError::Refused`], so it
+/// leaves the active configuration, the last working keys and the
+/// superseded keys as they were. The check holds no secret: only the key
+/// id of the grant key and the retired verification key.
+pub fn grant_key_check(config: &HostedConfig) -> KeyCheck {
     let current = config.grant_key.key_id();
+    let retired = config.retired_grant_key.clone();
+    KeyCheck::new(move |keys| {
+        check_grant_keys(current, retired.as_ref(), keys)
+            .map_err(|why| KeyError::Refused(format!("hosted storage: {why}")))
+    })
+}
+
+/// [`check_hub_keys`] for the grant key with key id `current` and the
+/// retired grant key `retired`. Returns the reason of a refusal.
+fn check_grant_keys(
+    current: KeyId,
+    retired: Option<&RetiredGrantKey>,
+    keys: &ws_directory::HubKeys,
+) -> Result<(), String> {
+    let refuse = |reason: String| Err(reason);
     if !keys.holds(HubKeyRole::Grant, &current) {
         return refuse(format!(
             "the grant key of WS_HUB_GRANT_KEY_SEED (key id {}) is not a working key of the \
@@ -188,7 +225,7 @@ pub fn check_hub_keys(
             ));
         }
     }
-    let Some(retired) = &config.retired_grant_key else {
+    let Some(retired) = retired else {
         return Ok(());
     };
     let id = KeyId::of(&retired.key);
@@ -234,37 +271,175 @@ fn hex(id: &KeyId) -> String {
     id.as_bytes().iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// Starts hosted storage by `config`: the provider pool, the migrations of
-/// the provider's schema, the backend, the claim on the state, restart
-/// recovery, and the sweep.
+/// Hosted storage after [`claim`]: the provider pool, the migrated state
+/// store, the backend and this process's claim on the state. Nothing of
+/// it serves yet.
+pub struct Claimed {
+    pool: PgPool,
+    state: PgStateStore,
+    backend: FsBackend,
+    claim: StateClaim,
+}
+
+impl std::fmt::Debug for Claimed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Claimed").finish_non_exhaustive()
+    }
+}
+
+/// Claims hosted storage by `config` for this process, with the provider's
+/// state on `pool`, which should be a pool of its own (see the module
+/// docs): the migrations of the provider's schema, the backend, and the
+/// claim on the state.
 ///
 /// The claim binds the state to the provider id and to the backend
-/// directory's instance id. Startup fails if another process holds the
-/// state, or if the state and the directory were not kept together.
-/// Startup automatically binds an empty database to an empty backend, and
-/// existing unbound storage requires validated adoption before recovery.
-/// [`adopt`] is that adoption, which `ws-api --adopt-storage` runs. A
-/// binding that an earlier start began and did not finish resumes here,
-/// and only in the directory whose binding intent file names the id the
-/// owner row records.
+/// directory's instance id. It fails at once if another process holds the
+/// state, or if the state and the directory were not kept together. It
+/// binds an empty database to an empty backend on its own, and existing
+/// unbound storage requires validated adoption first. [`adopt`] is that
+/// adoption, which `ws-api --adopt-storage` runs. A binding that an
+/// earlier start began and did not finish resumes here, and only in the
+/// directory whose binding intent file names the id the owner row
+/// records.
 ///
 /// # Errors
 ///
 /// A [`HostedError`] if any step fails. The caller does not serve then.
-pub async fn start(config: &HostedConfig, common: &CommonConfig) -> Result<Hosted, HostedError> {
-    let pool = ws_app::connect(common, "ws-api-storage").await?;
-    start_on(config, pool).await
+pub async fn claim(config: &HostedConfig, pool: PgPool) -> Result<Claimed, HostedError> {
+    let storage = |err: &dyn std::fmt::Display| HostedError::Storage(err.to_string());
+    let state = PgStateStore::new(pool.clone());
+    state.migrate().await.map_err(|err| storage(&err))?;
+    let backend = FsBackend::open(&config.dir)
+        .await
+        .map_err(|err| storage(&err))?;
+    // One process per state and directory: the claim refuses a second
+    // process and a directory that is not the state's, before recovery
+    // could touch what another process holds. It binds only empty storage
+    // on its own; anything else needs `adopt` first.
+    let (state, claim) = state
+        .claim(config.provider_id, &backend, ClaimMode::Bind)
+        .await
+        .map_err(|err| storage(&err))?;
+    Ok(Claimed {
+        pool,
+        state,
+        backend,
+        claim,
+    })
 }
 
-/// [`start`] with the provider's state on `pool`, which should be a pool
-/// of its own (see the module docs). Tests use it with a pool on their
-/// test database.
+impl Claimed {
+    /// Starts the provider on the claimed state: restart recovery, then
+    /// the sweep. The provider verifies with the grant keys of
+    /// [`hub_keys`], which [`grant_key_check`] checked in the directory's
+    /// start.
+    ///
+    /// # Errors
+    ///
+    /// A [`HostedError`] if any step fails. The caller does not serve then.
+    pub async fn start(self, config: &HostedConfig) -> Result<Hosted, HostedError> {
+        self.start_with_clock(config, OsClock).await
+    }
+
+    /// [`start`](Self::start) with the provider on `clock`. Tests use a
+    /// manual clock.
+    ///
+    /// # Errors
+    ///
+    /// A [`HostedError`] if any step fails.
+    pub async fn start_with_clock<C: SystemClock>(
+        self,
+        config: &HostedConfig,
+        clock: C,
+    ) -> Result<Hosted, HostedError> {
+        let storage = |err: &dyn std::fmt::Display| HostedError::Storage(err.to_string());
+        let Self {
+            pool,
+            state,
+            backend,
+            claim,
+        } = self;
+        let options = ProviderOptions {
+            uploads: UploadPolicy::new()
+                .max_stored_bytes(config.limits.max_stored_bytes)
+                .max_concurrent_uploads(config.limits.max_uploads),
+            ..ProviderOptions::default()
+        };
+        let provider = Provider::with_options(
+            config.provider_id,
+            backend,
+            state,
+            hub_keys(config)?,
+            clock,
+            options,
+        )
+        .map_err(|err| storage(&err))?;
+        let report = provider.recover().await.map_err(|err| storage(&err))?;
+        info!(?report, "hosted storage recovered");
+
+        let http_config = ws_storage_http::Config {
+            sweep_interval: config.sweep_interval,
+            ..ws_storage_http::Config::new()
+        };
+        let connection_limits = http_config.limits;
+        let http = StorageHttp::new(provider.clone(), http_config).map_err(|err| storage(&err))?;
+        // Recovery succeeded above, so the background task's recovery
+        // returns at once and the sweep starts.
+        let background = http.start();
+        let media = HostedMedia::new(
+            Arc::new(ProviderStorage::new(provider)),
+            config.grant_key.clone(),
+            &config.base_url,
+            config.limits,
+        )
+        .map_err(|err| storage(&err))?;
+        Ok(Hosted {
+            router: http.router(),
+            media,
+            connection_limits,
+            pool,
+            background,
+            claim,
+        })
+    }
+
+    /// Releases the claim and closes the provider's pool, waiting at most
+    /// `limit` for each, after a start that does not go on.
+    pub async fn release(self, limit: std::time::Duration) {
+        let Self { pool, claim, .. } = self;
+        if tokio::time::timeout(limit, claim.release()).await.is_err() {
+            tracing::warn!("releasing the hosted storage claim did not finish in time");
+        }
+        if tokio::time::timeout(limit, pool.close()).await.is_err() {
+            tracing::warn!("hosted storage database pool did not close in time");
+        }
+    }
+}
+
+/// [`claim`] and [`Claimed::start`] in one, with the provider's state on
+/// `pool`. Tests use it with a pool on their test database.
 ///
 /// # Errors
 ///
 /// A [`HostedError`] if any step fails.
 pub async fn start_on(config: &HostedConfig, pool: PgPool) -> Result<Hosted, HostedError> {
     start_with_clock(config, pool, OsClock).await
+}
+
+/// [`start_on`] with the provider on `clock`. Tests use a manual clock.
+///
+/// # Errors
+///
+/// A [`HostedError`] if any step fails.
+pub async fn start_with_clock<C: SystemClock>(
+    config: &HostedConfig,
+    pool: PgPool,
+    clock: C,
+) -> Result<Hosted, HostedError> {
+    claim(config, pool)
+        .await?
+        .start_with_clock(config, clock)
+        .await
 }
 
 /// The hub grant keys the provider verifies with: the current key, and the
@@ -288,74 +463,6 @@ pub fn hub_keys(config: &HostedConfig) -> Result<HubKeys, HostedError> {
             )
             .map_err(|err| HostedError::Storage(err.to_string())),
     }
-}
-
-/// [`start_on`] with the provider on `clock`. Tests use a manual clock.
-///
-/// # Errors
-///
-/// A [`HostedError`] if any step fails.
-pub async fn start_with_clock<C: SystemClock>(
-    config: &HostedConfig,
-    pool: PgPool,
-    clock: C,
-) -> Result<Hosted, HostedError> {
-    let storage = |err: &dyn std::fmt::Display| HostedError::Storage(err.to_string());
-    let state = PgStateStore::new(pool.clone());
-    state.migrate().await.map_err(|err| storage(&err))?;
-    let backend = FsBackend::open(&config.dir)
-        .await
-        .map_err(|err| storage(&err))?;
-    // One process per state and directory: the claim refuses a second
-    // process and a directory that is not the state's, before recovery
-    // could touch what another process holds. It binds only empty storage
-    // on its own; anything else needs `adopt` first.
-    let (state, claim) = state
-        .claim(config.provider_id, &backend, ClaimMode::Bind)
-        .await
-        .map_err(|err| storage(&err))?;
-    let options = ProviderOptions {
-        uploads: UploadPolicy::new()
-            .max_stored_bytes(config.limits.max_stored_bytes)
-            .max_concurrent_uploads(config.limits.max_uploads),
-        ..ProviderOptions::default()
-    };
-    let provider = Provider::with_options(
-        config.provider_id,
-        backend,
-        state,
-        hub_keys(config)?,
-        clock,
-        options,
-    )
-    .map_err(|err| storage(&err))?;
-    let report = provider.recover().await.map_err(|err| storage(&err))?;
-    info!(?report, "hosted storage recovered");
-
-    let http_config = ws_storage_http::Config {
-        sweep_interval: config.sweep_interval,
-        ..ws_storage_http::Config::new()
-    };
-    let connection_limits = http_config.limits;
-    let http = StorageHttp::new(provider.clone(), http_config).map_err(|err| storage(&err))?;
-    // Recovery succeeded above, so the background task's recovery returns
-    // at once and the sweep starts.
-    let background = http.start();
-    let media = HostedMedia::new(
-        Arc::new(ProviderStorage::new(provider)),
-        config.grant_key.clone(),
-        &config.base_url,
-        config.limits,
-    )
-    .map_err(|err| storage(&err))?;
-    Ok(Hosted {
-        router: http.router(),
-        media,
-        connection_limits,
-        pool,
-        background,
-        claim,
-    })
 }
 
 /// Adopts existing unbound storage: provider state and a backend directory

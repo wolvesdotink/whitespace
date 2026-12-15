@@ -52,11 +52,13 @@
 //! # Hosted storage
 //!
 //! With the hosted storage settings (see [`config`]), [`run`] starts the
-//! hub's own storage provider in this process after the hub keys and
-//! before it serves: see [`hosted`] for the order and why the sweep runs
-//! here. The provider verifies with the grant key the directory certifies,
-//! and the server refuses to start hosted storage unless the certificates
-//! agree with its settings, see [`hosted::check_hub_keys`]. It mounts the
+//! hub's own storage provider in this process with [`start_hub`]: it
+//! claims the provider state before the hub keys activate, and recovers
+//! and starts the sweep after them and before it serves. See [`hosted`]
+//! for the order and why the sweep runs here. The provider verifies with
+//! the grant key the directory certifies, and the directory's activation
+//! refuses the start unless the certificates agree with the hosted
+//! storage settings, see [`hosted::check_hub_keys`]. It mounts the
 //! provider's router under `/hosted-storage` with [`mount_storage`],
 //! outside the API's middleware and puts the media module's
 //! [`HostedMedia`] into the state. Without the settings the hub runs with
@@ -125,8 +127,8 @@ use ws_core::{
 };
 use ws_crypto::VerifyingKey;
 use ws_directory::{
-    CertificateFile, DirectoryKey, KeyError, ProviderSetting, SignedDirectory, StartError,
-    StartSettings,
+    CertificateFile, DirectoryKey, KeyCheck, KeyError, ProviderSetting, SignedDirectory,
+    StartError, StartSettings,
 };
 use ws_identity::{IdentityDirectory, IdentityVerifier};
 use ws_media::{HostedMedia, MediaRecords};
@@ -135,7 +137,7 @@ use ws_protocol::directory::HubKeyRole;
 use ws_protocol::identity::Audience;
 use ws_social::SocialGraph;
 
-use crate::config::{Config, Limits, STORAGE_PATH};
+use crate::config::{Config, HostedConfig, Limits, STORAGE_PATH};
 
 /// How long the pool may take to close after the server stopped.
 const POOL_CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -326,6 +328,17 @@ pub async fn load_hub_keys(
     clock: &dyn KeyDirectory,
     settings: HubKeySettings,
 ) -> Result<(HubMediaKey, SignedDirectory), RunError> {
+    load_checked_hub_keys(pool, clock, settings, None).await
+}
+
+/// [`load_hub_keys`] with `check`, which the directory runs inside its
+/// activation transaction, see [`StartSettings::check`].
+async fn load_checked_hub_keys(
+    pool: &PgPool,
+    clock: &dyn KeyDirectory,
+    settings: HubKeySettings,
+    check: Option<KeyCheck>,
+) -> Result<(HubMediaKey, SignedDirectory), RunError> {
     let HubKeySettings {
         root_key,
         certificates,
@@ -347,6 +360,7 @@ pub async fn load_hub_keys(
         working,
         directory_key,
         providers,
+        check,
     };
     let (directory, now) =
         SignedDirectory::start(pool, clock, start)
@@ -370,6 +384,72 @@ pub async fn load_hub_keys(
     let media_key = media_key.with_signing_window(window.from, window.until);
     info!(media_key_until = window.until.as_secs(), "hub keys checked");
     Ok((media_key, directory))
+}
+
+/// What [`start_hub`] started.
+#[derive(Debug)]
+pub struct Started {
+    /// The media key with its signing window.
+    pub media_key: HubMediaKey,
+    /// The signing directory.
+    pub directory: SignedDirectory,
+    /// Hosted storage, if it is configured.
+    pub hosted: Option<hosted::Hosted>,
+}
+
+/// Starts the hub's keys and, with `hosted`, hosted storage, in the order
+/// [`run`] needs before it serves:
+///
+/// 1. With `hosted`, it claims the provider state with [`hosted::claim`],
+///    on the provider pool `hosted` gives. If another process holds the
+///    claim, the start fails here, before it changes anything of the key
+///    directory, so the process that holds the claim keeps serving.
+/// 2. It checks the hub's keys and activates the configuration as
+///    [`load_hub_keys`] does. With `hosted`, the activation transaction
+///    also runs [`hosted::grant_key_check`] before it activates, so a
+///    refused grant key leaves the active configuration, the last working
+///    keys and the superseded keys as they were. On a refusal it releases
+///    the claim.
+/// 3. With `hosted`, it starts the provider with [`hosted::Claimed::start`]:
+///    restart recovery, then the sweep.
+///
+/// # Errors
+///
+/// What [`load_hub_keys`] fails with, and [`RunError::Hosted`] if hosted
+/// storage fails to claim or to start.
+pub async fn start_hub(
+    pool: &PgPool,
+    clock: &dyn KeyDirectory,
+    settings: HubKeySettings,
+    hosted: Option<(&HostedConfig, PgPool)>,
+) -> Result<Started, RunError> {
+    let claimed = match hosted {
+        None => None,
+        Some((config, provider_pool)) => {
+            Some((config, hosted::claim(config, provider_pool).await?))
+        }
+    };
+    let check = claimed
+        .as_ref()
+        .map(|(config, _)| hosted::grant_key_check(config));
+    let (media_key, directory) = match load_checked_hub_keys(pool, clock, settings, check).await {
+        Ok(checked) => checked,
+        Err(err) => {
+            if let Some((_, claimed)) = claimed {
+                claimed.release(POOL_CLOSE_TIMEOUT).await;
+            }
+            return Err(err);
+        }
+    };
+    let hosted = match claimed {
+        None => None,
+        Some((config, claimed)) => Some(claimed.start(config).await?),
+    };
+    Ok(Started {
+        media_key,
+        directory,
+        hosted,
+    })
 }
 
 /// `state` with hosted storage on.
@@ -608,9 +688,8 @@ pub async fn serve_until(
 /// Runs the API server until SIGTERM or Ctrl-C.
 ///
 /// Connects to the database, migrates it for the production registry,
-/// checks the hub's keys with [`load_hub_keys`], starts hosted storage
-/// when it is configured, after [`hosted::check_hub_keys`] found its grant
-/// keys certified, then serves. Logs `listening` with the bound address
+/// checks the hub's keys and starts hosted storage when it is configured,
+/// both with [`start_hub`], then serves. Logs `listening` with the bound address
 /// once it accepts connections.
 ///
 /// A shutdown signal during startup stops the startup work at once, even
@@ -664,46 +743,45 @@ pub async fn run(config: Config) -> Result<(), RunError> {
         grant_key: config.grant_key,
         providers: config.providers,
     };
-    let (media_key, directory) =
-        match load_hub_keys(&pool, &IdentityDirectory::new(), settings).await {
-            Ok(checked) => checked,
-            Err(err) => {
-                close_pool(&pool).await;
-                return Err(err);
+    // Hosted storage claims its state before the hub keys activate, and
+    // recovers before the socket is bound, so the provider serves nothing
+    // before its restart recovery. It starts only with grant keys that the
+    // certificates the directory loaded agree with.
+    let starting = async {
+        let hosted = match &config.hosted {
+            None => None,
+            Some(hosted_config) => {
+                let provider_pool = ws_app::connect(&config.common, "ws-api-storage")
+                    .await
+                    .map_err(hosted::HostedError::from)?;
+                Some((hosted_config, provider_pool))
             }
         };
-
-    // Hosted storage recovers before the socket is bound, so the provider
-    // serves nothing before its restart recovery. It starts only with
-    // grant keys that the certificates the directory loaded agree with.
-    let hosted = match &config.hosted {
-        None => {
-            info!("hosted storage is off");
-            None
+        start_hub(&pool, &IdentityDirectory::new(), settings, hosted).await
+    };
+    let started = tokio::select! {
+        () = shutdown.cancelled() => None,
+        started = starting => Some(started),
+    };
+    let Started {
+        media_key,
+        directory,
+        hosted,
+    } = match started {
+        Some(Ok(started)) => started,
+        Some(Err(err)) => {
+            close_pool(&pool).await;
+            return Err(err);
         }
-        Some(hosted_config) => {
-            if let Err(err) = hosted::check_hub_keys(hosted_config, directory.keys()) {
-                close_pool(&pool).await;
-                return Err(err.into());
-            }
-            let started = tokio::select! {
-                () = shutdown.cancelled() => None,
-                started = hosted::start(hosted_config, &config.common) => Some(started),
-            };
-            match started {
-                Some(Ok(hosted)) => Some(hosted),
-                Some(Err(err)) => {
-                    close_pool(&pool).await;
-                    return Err(err.into());
-                }
-                None => {
-                    close_pool(&pool).await;
-                    info!("stopped");
-                    return Ok(());
-                }
-            }
+        None => {
+            close_pool(&pool).await;
+            info!("stopped");
+            return Ok(());
         }
     };
+    if hosted.is_none() {
+        info!("hosted storage is off");
+    }
 
     let listener = TcpListener::bind(config.addr).await?;
     info!(addr = %listener.local_addr()?, "listening");
