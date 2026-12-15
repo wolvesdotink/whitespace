@@ -1673,7 +1673,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `export_busy`: the hub runs as many exports as it allows, or the export could not be prepared before its deadline. A lock timeout on the account row also gives 429 `export_busy`. Retry later, with a newly signed request. */
+            /** @description `export_busy`: the hub runs as many exports as it allows, or the export could not be prepared before its deadline or before a shorter timeout of the database server ended it. A lock timeout on the account row also gives 429 `export_busy`. Retry later, with a newly signed request. */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -1682,7 +1682,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The hub returns 503 `export_unavailable` when it has no currently usable directory signing key and certificate. Without that code: the database did not answer, or the hub waited five seconds for a pool connection and got none. */
+            /** @description The hub returns 503 `export_unavailable` when it has no currently usable directory signing key and certificate. Without that code: the database failed or did not answer, or the hub waited five seconds for a pool connection and got none. */
             503: {
                 headers: {
                     [name: string]: unknown;

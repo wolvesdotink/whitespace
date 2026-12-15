@@ -155,7 +155,8 @@ fn malformed(detail: &'static str) -> Failure {
         (
             status = 429,
             description = "`export_busy`: the hub runs as many exports as it allows, or the \
-                           export could not be prepared before its deadline. A lock timeout \
+                           export could not be prepared before its deadline or before a \
+                           shorter timeout of the database server ended it. A lock timeout \
                            on the account row also gives 429 `export_busy`. Retry later, with \
                            a newly signed request.",
             body = Problem,
@@ -165,8 +166,8 @@ fn malformed(detail: &'static str) -> Failure {
             status = 503,
             description = "The hub returns 503 `export_unavailable` when it has no currently \
                            usable directory signing key and certificate. Without that code: \
-                           the database did not answer, or the hub waited five seconds for a \
-                           pool connection and got none.",
+                           the database failed or did not answer, or the hub waited five \
+                           seconds for a pool connection and got none.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -366,19 +367,23 @@ async fn prepare(
     if let Some(interval) = env.export.client_check_interval
         && let Err(err) = store::watch_client(&mut conn, interval).await
     {
-        // Once per process at a level an operator reads: from here on a
-        // reader that leaves during a statement frees the export only when
-        // the statement returns or the server-side deadline passes.
+        // Once per process at a level an operator reads, and only when
+        // the server answered with an error: from here on a reader that
+        // leaves during a statement frees the export only when the
+        // statement returns or the server-side deadline passes. A lost
+        // connection or another transient error stays at `debug`.
         static REFUSED: Once = Once::new();
-        REFUSED.call_once(|| {
-            warn!(
-                error = %ws_core::loggable_database_error(&err),
-                "the server does not check an export's client connection"
-            );
-        });
+        if matches!(err, sqlx::Error::Database(_)) {
+            REFUSED.call_once(|| {
+                warn!(
+                    error = %ws_core::loggable_database_error(&err),
+                    "the server does not check an export's client connection"
+                );
+            });
+        }
         debug!(
             error = %ws_core::loggable_database_error(&err),
-            "the server does not check an export's client connection"
+            "an export runs without the client connection check"
         );
     }
     lock(&mut conn, account, env, deadline).await?;
