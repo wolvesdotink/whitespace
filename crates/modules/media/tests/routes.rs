@@ -277,11 +277,15 @@ async fn grant_issuance_has_a_limit_of_its_own(pool: PgPool) {
         .await
         .assert_refused(StatusCode::TOO_MANY_REQUESTS, "rate_limited");
     site.set_clock(ends).await;
-    let report = site.renew().await;
-    assert_eq!(report.grants_reclaimed, u64::from(limit) + 1);
     site.grant(account(1), ContentId::of(b"one more"), 1, 1, 1)
         .await
         .assert_status(StatusCode::OK);
+    // The rows stay one more skew, for a provider whose clock lags: the
+    // erasure of a deleted account revokes every grant it finds.
+    assert_eq!(site.renew().await.grants_reclaimed, 0);
+    site.set_clock(ends + 300).await;
+    let report = site.renew().await;
+    assert_eq!(report.grants_reclaimed, u64::from(limit) + 1);
 }
 
 #[sqlx::test(migrations = false)]

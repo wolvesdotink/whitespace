@@ -26,42 +26,49 @@
 //! 1. the transaction-scoped advisory lock of a manifest id, exclusive for
 //!    a registration, a deletion and a renewal, shared for
 //!    [`ws_core::ManifestRecords::lock_manifest`];
-//! 2. device key rows, through [`KeyDirectory::lock_device_key`], shared;
-//! 3. the hub clock row, through [`KeyDirectory::hub_clock`] and
+//! 2. the account row of the identity module, through
+//!    [`AccountStanding::lock_standing`], shared;
+//! 3. device key rows, through [`KeyDirectory::lock_device_key`], shared;
+//! 4. the hub clock row, through [`KeyDirectory::hub_clock`] and
 //!    [`KeyDirectory::hub_clock_at_least`], which lock it until the commit
 //!    when they move the stored clock forward;
-//! 4. the module's own rows and the rows of the event in the outbox,
+//! 5. the module's own rows and the rows of the event in the outbox,
 //!    which no transaction holds while it waits for a lock.
 //!
 //! The transactions, and the locks each takes, in this order:
 //!
-//! - A registration of a new manifest id: 1 (exclusive), then the lease
-//!   at the hosted provider, then 2, then 3, then 4. A refusal after the
-//!   lease takes 3 and nothing after.
-//! - A retry takes the exclusive manifest lock and the shared signing-key
-//!   lock, then verifies against the recorded receipt time. That is 1 and
-//!   2, and nothing after.
+//! - A registration of a new manifest id: 1 (exclusive), 2, then the
+//!   lease at the hosted provider, then 3, then 4, then 5. A refusal after
+//!   the lease takes 4 and nothing after.
+//! - A retry takes the exclusive manifest lock, the account row and the
+//!   shared signing-key lock, then verifies against the recorded receipt
+//!   time. That is 1, 2 and 3, and nothing after.
 //! - A deletion first checks without a lock that the caller's account
-//!   owns the manifest id, then takes 1 (exclusive), reads the row again,
-//!   then 3, 4. DELETE checks ownership before acquiring the manifest's
+//!   owns the manifest id, then takes 1 (exclusive), 2, reads the row
+//!   again, then 4, 5. DELETE checks ownership before acquiring the manifest's
 //!   advisory lock. A foreign or unknown manifest ID returns
 //!   `manifest_not_found` without acquiring that lock.
 //! - A renewal takes the exclusive manifest lock, delivers the lease if
 //!   due, then takes the hub clock lock before updating media rows. That
-//!   is 1, the lease at the hosted provider, 3, 4, on every branch,
+//!   is 1, the lease at the hosted provider, 4, 5, on every branch,
 //!   including one that stops renewal, one that defers it and one that
 //!   records a failed delivery. It reads the key standing with
 //!   [`KeyDirectory::device_keys`], which locks nothing.
 //! - Recording a renewal attempt that failed before it could record its
-//!   own outcome: 1 (exclusive), 3, 4.
+//!   own outcome: 1 (exclusive), 4, 5.
 //! - A grant: the transaction-scoped advisory lock of the account's grant
-//!   issuance, which only a grant takes, then 3, then 4.
-//! - The identity module takes reservation rows, then 2, shared or
-//!   exclusive, then 3, and nothing after 3 that another transaction holds
+//!   issuance, which only a grant takes, then 2, then 4, then 5.
+//! - The identity module takes reservation rows, then 3, shared or
+//!   exclusive, then 4, and nothing after 4 that another transaction holds
 //!   while it waits. A revocation takes its key's row exclusively, then
-//!   reads the clock for R. It never takes a manifest id lock.
+//!   reads the clock for R. An account deletion takes 2 exclusive, then
+//!   the account's rows of 3 exclusive. Neither takes a manifest id lock.
+//! - The erasure of a deleted account takes, for each of its manifests in
+//!   a transaction of its own, 1 (exclusive) and then 5. It then ends the
+//!   account at the hosted provider, see below, and removes its grant rows
+//!   (5) without a lock before them.
 //! - A caller of `lock_manifest`, such as the posts module later, takes 1
-//!   (shared) before 2 and 3, as the trait's docs require.
+//!   (shared) before 3 and 4, as the trait's docs require.
 //!
 //! Every transaction takes the locks it needs in that order and holds each
 //! until it commits. So a transaction waits only for a lock later in the
@@ -72,7 +79,9 @@
 //!
 //! The hosted provider is outside the order. Its state lives in the schema
 //! `storage`, on a pool of its own that the binary builds, and it never
-//! takes or waits for a lock of the hub's schemas. Registration and
+//! takes or waits for a lock of the hub's schemas. The erasure reaches the
+//! same state through [`ws_storage::end_account`] on the hub's pool, in
+//! transactions that hold no lock of the hub's schemas. Registration and
 //! renewal hold the exclusive manifest lock while awaiting the in-process
 //! provider. Both wait before taking the hub clock lock. Each also holds
 //! its one connection of the hub's pool meanwhile, and the provider never
@@ -241,10 +250,61 @@
 //! another live manifest names, of any account, stays, because that
 //! manifest's leases keep being renewed, and the provider charges it to
 //! the accounts whose leases or upload holds keep it.
+//!
+//! # Account deletion
+//!
+//! The handler of `identity.account_deleted` runs [`erase`]. It removes
+//! every row of the module that names the account:
+//!
+//! - `media.manifests`, the account's manifests, each with its rows in
+//!   `media.manifest_objects` and `media.leases`, under the manifest id's
+//!   exclusive lock;
+//! - `media.grants`, the account's grants, after the provider revoked
+//!   them.
+//!
+//! `media.checked_objects`, the record that the hub fetched and verified a
+//! content id and size, names no account and stays: other manifests may
+//! name the same bytes. The events the module published name the account,
+//! and the outbox removes them with the erasure.
+//!
+//! Between the two, [`ws_storage::end_account`] ends the account at the
+//! hosted provider: it revokes the account's grants, so no upload of
+//! them completes, ends every upload hold and lease hold of the account,
+//! removes the account from the provider's rows, and lowers the retain
+//! until of each object that no other account's hold keeps, so the
+//! provider stops serving it at once and its sweep removes the bytes. An
+//! object another account holds stays served and charged to that account.
+//! With no provider state in the database, as with hosted storage off from
+//! the start, there is nothing to end. The provider need not run: the step
+//! works on its rows in the database, and the provider's next sweep
+//! removes the bytes once it runs. The step waits for a claim of the
+//! provider state that is changing hands, so with the state being moved
+//! the erasure waits, and the dispatcher retries it.
+//!
+//! A grant, a registration and a deletion of a manifest each hold the
+//! account's standing, shared, from before their first write to their
+//! commit, and refuse a deleted account with `account_deleted`. The
+//! account deletion takes the standing exclusive, so each of them either
+//! commits first, and the erasure finds its rows, or writes nothing. A
+//! renewal holds no standing: it takes the manifest id's lock, as the
+//! erasure does, so it either renews before the erasure removes the lease
+//! or finds no lease. The renewal of a deleted account finds no keys and
+//! stops the lease, and the erasure ends its holds either way.
+//!
+//! A grant row stays until the hub clock is past its expires at plus twice
+//! the clock skew, see [`reclaim_grants`]: until then a provider may still
+//! accept the grant, and the erasure needs the row to revoke it.
+//!
+//! The hub runs only its own provider. A provider the hub does not run
+//! keeps the account's objects until their leases end, since the hub
+//! stops renewing them; it learns nothing else of the deletion.
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use tracing::{error, warn};
-use ws_core::{Caller, DeviceKeyRecord, KeyDirectory, ManifestReceipt, publish as publish_event};
+use ws_core::{
+    AccountStanding, Caller, DeviceKeyRecord, KeyDirectory, ManifestReceipt, Standing,
+    publish as publish_event,
+};
 use ws_protocol::limits::MAX_GRANT_LIFETIME_SECS;
 use ws_protocol::{
     AccountId, ContentId, GrantId, KeyId, Lease, LeaseAcknowledgement, Manifest, MediaType,
@@ -300,6 +360,9 @@ pub const MAX_OPEN_GRANTS: i64 = 64;
 
 /// How many expired grants one statement of [`reclaim_grants`] removes.
 const RECLAIM_BATCH: i64 = 1000;
+
+/// How many manifest ids one page of [`erase`] reads.
+const ERASE_PAGE: i64 = 100;
 
 /// The first key of the advisory lock that orders the grant issuance of
 /// one account, "mdgr" in ASCII.
@@ -377,6 +440,30 @@ fn db_time(value: UnixTime) -> Result<i64, Failure> {
     text::u64_to_db(value.as_secs())
 }
 
+fn account_deleted() -> Failure {
+    Failure::refuse(Code::AccountDeleted, "The hub deleted this account.")
+}
+
+/// Takes the shared lock on the standing of `account` until the end of the
+/// transaction on `conn`, and refuses a deleted account with
+/// `account_deleted`. An account deletion waits for the lock, so a write
+/// that holds it commits before the deletion and its rows reach the
+/// erasure, and a write that asks for it after the deletion writes
+/// nothing. See "Account deletion" in the module docs.
+async fn lock_standing(
+    conn: &mut PgConnection,
+    standing: &dyn AccountStanding,
+    account: &AccountId,
+) -> Result<(), Failure> {
+    let standings = standing
+        .lock_standing(conn, std::slice::from_ref(account))
+        .await?;
+    if standings.contains(&Standing::Deleted) {
+        return Err(account_deleted());
+    }
+    Ok(())
+}
+
 fn storage(failure: StorageFailure) -> Failure {
     match failure {
         StorageFailure::Unavailable => Failure::refuse(
@@ -436,6 +523,7 @@ pub fn grant_lifetime(size: u64) -> u64 {
 pub(crate) async fn grant(
     pool: &PgPool,
     directory: &dyn KeyDirectory,
+    accounts: &dyn AccountStanding,
     hosted: &HostedMedia,
     caller: &Caller,
     request: GrantRequest,
@@ -494,6 +582,10 @@ pub(crate) async fn grant(
         .bind(account_lock_key(&account))
         .execute(&mut *tx)
         .await?;
+    // A grant of a deleted account would let an upload through at the
+    // provider until it expired: the erasure revokes only the grants it
+    // finds, so none may be added after it.
+    lock_standing(&mut tx, accounts, &account).await?;
     let issued_at = directory.hub_clock(&mut tx).await?;
     let open: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM media.grants WHERE account = $1 AND expires_at > $2",
@@ -551,10 +643,13 @@ pub(crate) async fn grant(
     })
 }
 
-/// Removes the rows of grants that expired by the hub clock with the
-/// clock skew, when no provider accepts them any more (section 10.2), in
-/// statements of at most [`RECLAIM_BATCH`] rows. A grant in its validity
-/// window keeps its row. Returns how many rows it removed.
+/// Removes the rows of grants that expired by the hub clock with twice the
+/// clock skew, in statements of at most [`RECLAIM_BATCH`] rows. A provider
+/// accepts a grant until its expires at plus the skew by the provider's
+/// clock (section 10.2), and the two clocks may differ by up to the skew.
+/// So every grant that a provider may still accept keeps its row, and the
+/// erasure of a deleted account finds it and revokes it. Returns how many
+/// rows it removed.
 pub(crate) async fn reclaim_grants(
     pool: &PgPool,
     directory: &dyn KeyDirectory,
@@ -563,8 +658,9 @@ pub(crate) async fn reclaim_grants(
     loop {
         let mut tx = begin(pool).await?;
         let now = directory.hub_clock(&mut tx).await?;
-        // A grant is valid while now < expires_at + 300.
-        let bound = db_time(UnixTime::from_secs(now.as_secs().saturating_sub(SKEW)))?;
+        // A grant is valid while now < expires_at + 300 by the provider's
+        // clock, which may lag the hub clock by up to 300 seconds.
+        let bound = db_time(UnixTime::from_secs(now.as_secs().saturating_sub(2 * SKEW)))?;
         let done = sqlx::query(
             "DELETE FROM media.grants WHERE grant_id IN (
                  SELECT grant_id FROM media.grants WHERE expires_at <= $1
@@ -724,6 +820,7 @@ async fn standing(
 pub(crate) async fn register(
     pool: &PgPool,
     directory: &dyn KeyDirectory,
+    accounts: &dyn AccountStanding,
     hosted: &HostedMedia,
     caller: &Caller,
     signed: &SignedManifest,
@@ -764,15 +861,19 @@ pub(crate) async fn register(
         fetch_objects(pool, directory, hosted, manifest).await?;
     }
 
-    // Step 2.
+    // Step 2. The account's standing, shared, before the lease: a
+    // registration that delivers a lease commits before an account
+    // deletion, so the erasure sees its rows and ends its holds.
     let mut tx = begin(pool).await?;
     lock_manifest(&mut tx, &manifest_id).await?;
+    lock_standing(&mut tx, accounts, &account).await?;
     if let Some(earlier) = row(&mut tx, &manifest_id).await? {
         return retry(tx, directory, caller, signed, earlier).await;
     }
     let Some(manifest) = precheck else {
-        // The caller's row was there before the lock and is gone now. Rows
-        // are never removed, so this does not happen.
+        // The caller's row was there before the lock and is gone now. Only
+        // the erasure of a deleted account removes rows, and the standing
+        // lock held here rules that out, so this does not happen.
         return Err(Failure::Internal("a manifest row disappeared"));
     };
 
@@ -1187,6 +1288,7 @@ async fn record(
 pub(crate) async fn delete(
     pool: &PgPool,
     directory: &dyn KeyDirectory,
+    accounts: &dyn AccountStanding,
     account: &AccountId,
     manifest_id: &ContentId,
     env: &Env,
@@ -1199,13 +1301,17 @@ pub(crate) async fn delete(
     };
     let mut tx = begin(pool).await?;
     // Scoped to the caller's account, so a manifest of another account and
-    // an unknown id take the same lookup path, before any lock. Rows are
-    // never removed and their account never changes, so a row this finds
-    // is still there under the lock.
+    // an unknown id take the same lookup path, before any lock. Only the
+    // erasure of a deleted account removes rows, and a row's account never
+    // changes, so a row this finds is still there under the locks below,
+    // unless the account was deleted, which the standing lock refuses.
     if own_row(&mut tx, manifest_id, account).await?.is_none() {
         return Err(not_found());
     }
     lock_manifest(&mut tx, manifest_id).await?;
+    // The deletion publishes an event that names the account, so it holds
+    // the account's standing, shared, as every such write does.
+    lock_standing(&mut tx, accounts, account).await?;
     hook!(env, DeleteLocked);
     let Some(existing) = own_row(&mut tx, manifest_id, account).await? else {
         return Err(not_found());
@@ -1688,4 +1794,91 @@ async fn renew_one(
         );
         Ok(Renewal::Incomplete)
     }
+}
+
+// Account erasure.
+
+/// The handler of `identity.account_deleted`: removes every row of the
+/// module that names `account` or its keys, and ends the account's holds
+/// at the hosted provider. See "Account deletion" in the module docs.
+///
+/// 1. Each manifest of the account, in a transaction of its own under the
+///    manifest id's exclusive lock: its lease, its objects and its row.
+///    The lock orders it after a renewal under way, which then committed
+///    its lease, and before any later one, which finds no lease.
+/// 2. The holds at the hosted provider, with
+///    [`ws_storage::end_account`], given every grant row of the account.
+///    It revokes those grants, ends every hold of the account and removes
+///    the account from the provider's rows. With no provider state in the
+///    database it does nothing.
+/// 3. The account's grant rows.
+///
+/// Every step removes what is left, so a retry after a failure, or a
+/// second delivery, finishes the rest and changes nothing more. The grant
+/// rows go last, so a retry still finds the grants to revoke.
+pub(crate) async fn erase(
+    pool: &PgPool,
+    account: &AccountId,
+    clock: &dyn ws_storage::SystemClock,
+) -> Result<(), Failure> {
+    let id = &account.as_bytes()[..];
+    loop {
+        let page: Vec<Vec<u8>> = sqlx::query_scalar(
+            "SELECT manifest_id FROM media.manifests WHERE account = $1
+             ORDER BY manifest_id LIMIT $2",
+        )
+        .bind(id)
+        .bind(ERASE_PAGE)
+        .fetch_all(pool)
+        .await?;
+        for manifest in &page {
+            let manifest_id = text::content_id_from_db(manifest)?;
+            let mut tx = begin(pool).await?;
+            lock_manifest(&mut tx, &manifest_id).await?;
+            let ours: Option<i32> = sqlx::query_scalar(
+                "SELECT 1 FROM media.manifests WHERE manifest_id = $1 AND account = $2",
+            )
+            .bind(manifest)
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?;
+            if ours.is_some() {
+                for sql in [
+                    "DELETE FROM media.leases WHERE manifest_id = $1",
+                    "DELETE FROM media.manifest_objects WHERE manifest_id = $1",
+                    "DELETE FROM media.manifests WHERE manifest_id = $1",
+                ] {
+                    sqlx::query(sql).bind(manifest).execute(&mut *tx).await?;
+                }
+            }
+            tx.commit().await?;
+        }
+        if i64::try_from(page.len()).unwrap_or(i64::MAX) < ERASE_PAGE {
+            break;
+        }
+    }
+    let rows: Vec<(Vec<u8>, i64)> =
+        sqlx::query_as("SELECT grant_id, expires_at FROM media.grants WHERE account = $1")
+            .bind(id)
+            .fetch_all(pool)
+            .await?;
+    let grants = rows
+        .iter()
+        .map(|(grant_id, expires_at)| {
+            let grant_id = <[u8; 16]>::try_from(grant_id.as_slice())
+                .map_err(|_| Failure::Internal("a grant id of another length"))?;
+            Ok((GrantId::from_bytes(grant_id), time(*expires_at)?))
+        })
+        .collect::<Result<Vec<_>, Failure>>()?;
+    ws_storage::end_account(pool, *account, &grants, clock)
+        .await
+        .map_err(|error| match error {
+            ws_storage::StorageError::Database(error) => Failure::Database(error),
+            other => Failure::Storage(other.to_string()),
+        })?;
+    sqlx::query("DELETE FROM media.grants WHERE account = $1")
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(())
 }

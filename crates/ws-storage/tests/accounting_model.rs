@@ -27,7 +27,19 @@
 //!   its object attached with its file present at the recorded length,
 //!   before or after the step, so that the step admits the size;
 //! - I6: step 2 discards an upload as a copy of an attached object only if
-//!   the attached generation's file is present at its recorded length.
+//!   the attached generation's file is present at its recorded length;
+//! - I7: no hold outlasts its object: every hold's retain until is at most
+//!   the retain until of its object;
+//! - I8: once an account was ended (rule 6 of the state store), no hold,
+//!   grant record or object names it, its usage is zero, and no
+//!   reservation under one of its grants succeeds;
+//! - I9: ending an account leaves every object that a live hold with a
+//!   size of another account kept attached and live.
+//!
+//! An account ends in a step of its own, with the grants of its uploads
+//! and two grants it never used. After that, the sequence delivers no
+//! lease for it, as the hub delivers none for a deleted account, and every
+//! reservation for it uses one of the unused grants.
 //!
 //! The presence of files is a map in the test, which the missing check
 //! reads, as the provider's check reads the backend: a lost file is gone,
@@ -40,7 +52,7 @@
 //! failing seed can be turned into a named regression test with
 //! [`run_sequence`].
 
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -50,8 +62,8 @@ use ws_protocol::{AccountId, ContentId, GrantId, MediaType, UnixTime};
 use ws_storage::rules::is_live;
 use ws_storage::{
     AccountLimits, CompleteOutcome, Fencer, GenerationId, HeldFence, LeaseOutcome, LeaseRequest,
-    MissingCheck, PgStateStore, RemovalOutcome, Reservation, ServableOutcome, StagedObject,
-    StateStore, SystemClock, TryFencer, UploadId,
+    MissingCheck, PgStateStore, RemovalOutcome, Reservation, ReserveOutcome, ServableOutcome,
+    StagedObject, StateStore, SystemClock, TryFencer, UploadId, end_account,
 };
 
 /// The system time every sequence starts at.
@@ -220,6 +232,8 @@ enum Op {
         reads: usize,
         then: Option<Box<Op>>,
     },
+    /// The hub deleted the account and ends it at the provider.
+    EndAccount(u8),
 }
 
 /// A row of `storage.account_holds`: content id, account, retain until
@@ -250,6 +264,11 @@ struct Run {
     uploads: Vec<UploadRec>,
     /// The reading of the last hold sweep.
     swept_at: Option<UnixTime>,
+    /// The accounts that ended, each with the grants it never used, which
+    /// its later reservations use.
+    ended: BTreeMap<u8, Vec<(GrantId, UnixTime)>>,
+    /// Grant ids made for grants that were never used, counted.
+    unused_grants: u64,
     log: Vec<String>,
     seed: u64,
 }
@@ -333,8 +352,16 @@ impl Run {
             .max(UnixTime::from_secs(self.clock.base()))
     }
 
+    /// A random account that has not ended, or `None` if all ended.
+    fn live_account(&self, rng: &mut Rng) -> Option<u8> {
+        let live: Vec<u8> = (0..ACCOUNTS)
+            .filter(|a| !self.ended.contains_key(a))
+            .collect();
+        (!live.is_empty()).then(|| rng.pick(&live))
+    }
+
     fn generate(&self, rng: &mut Rng) -> Op {
-        let roll = rng.below(106);
+        let roll = rng.below(108);
         let open: Vec<usize> = (0..self.uploads.len()).collect();
         match roll {
             0..=24 => {
@@ -343,8 +370,11 @@ impl Run {
                 for _ in 0..count {
                     objects.insert(rng.below(SIZES.len()));
                 }
+                let Some(account) = self.live_account(rng) else {
+                    return Op::HoldSweep;
+                };
                 Op::Lease {
-                    account: u8::try_from(rng.below(usize::from(ACCOUNTS))).unwrap_or(0),
+                    account,
                     objects: objects.into_iter().collect(),
                     term: rng.pick(&[
                         Term::Short,
@@ -412,8 +442,11 @@ impl Run {
                     for _ in 0..rng.below(3) {
                         objects.insert(rng.below(SIZES.len()));
                     }
+                    let Some(account) = self.live_account(rng) else {
+                        return Op::HoldSweep;
+                    };
                     Op::Lease {
-                        account: u8::try_from(rng.below(usize::from(ACCOUNTS))).unwrap_or(0),
+                        account,
                         objects: objects.into_iter().collect(),
                         term: rng.pick(&[Term::Short, Term::Hold, Term::Long, Term::Never]),
                         conditional: false,
@@ -424,6 +457,9 @@ impl Run {
                     truncate: rng.below(3) == 0,
                     then: Box::new(then),
                 }
+            }
+            106..=107 => {
+                Op::EndAccount(u8::try_from(rng.below(usize::from(ACCOUNTS))).unwrap_or(0))
             }
             _ => Op::HoldSweep,
         }
@@ -490,13 +526,22 @@ impl Run {
                 let mut grant = [0u8; 16];
                 grant[..8].copy_from_slice(&self.seed.to_be_bytes());
                 grant[8..].copy_from_slice(&(self.uploads.len() as u64).to_be_bytes());
+                let mut grant_id = GrantId::from_bytes(grant);
+                let mut grant_expires_at = UnixTime::from_secs(now + GRANT_LIFETIME);
+                // The hub issues no grant to an ended account: an upload
+                // for it can only use a grant issued before it ended.
+                let unused = self.ended.get(a).and_then(|unused| unused.first().copied());
+                if let Some((id, expires_at)) = unused {
+                    grant_id = id;
+                    grant_expires_at = expires_at;
+                }
                 let staged = StagedObject {
-                    grant_id: GrantId::from_bytes(grant),
+                    grant_id,
                     generation: GenerationId::random().unwrap(),
                     content_id: content_id(*object),
                     size,
                     media_type: MediaType::Jpeg,
-                    grant_expires_at: UnixTime::from_secs(now + GRANT_LIFETIME),
+                    grant_expires_at,
                     account: Some(account(*a)),
                 };
                 let upload_id = UploadId::random().unwrap();
@@ -515,6 +560,10 @@ impl Run {
                     .reserve(&reservation, &|_| true, &self.clock)
                     .await
                     .unwrap();
+                // I8: a revoked grant reserves nothing.
+                if unused.is_some() && outcome == ReserveOutcome::Reserved {
+                    self.fail("I8: a grant of an ended account reserved an upload");
+                }
                 self.files
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
@@ -668,8 +717,10 @@ impl Run {
                         removed += 1;
                     }
                 }
+                let revocations = self.store.remove_revocations(&self.clock).await.unwrap();
                 format!(
-                    "at {}, decided {decided}, removed {removed} records",
+                    "at {}, decided {decided}, removed {removed} records and {revocations} \
+                     revocations",
                     clock.as_secs() - T0
                 )
             }
@@ -688,7 +739,101 @@ impl Run {
                 self.clock.spike(self.clock.base() + secs, *reads);
                 format!("next {reads} reads at {}", self.clock.base() + secs - T0)
             }
+            Op::EndAccount(a) => self.end(*a).await,
         }
+    }
+
+    /// Ends account `a` with the grants of its uploads and two it never
+    /// used, and checks I9 against the state before.
+    async fn end(&mut self, a: u8) -> String {
+        let before = self.provider_clock().await;
+        let key = account(a).as_bytes().to_vec();
+        // The objects that a live hold with a size of another account
+        // keeps, before the ending.
+        let kept: Vec<Vec<u8>> = sqlx::query_scalar(
+            "SELECT DISTINCT h.content_id FROM storage.account_holds h \
+             JOIN storage.objects o ON o.content_id = h.content_id \
+             WHERE h.account <> $1 AND h.size IS NOT NULL AND o.generation IS NOT NULL",
+        )
+        .bind(&key)
+        .fetch_all(self.store.pool())
+        .await
+        .unwrap();
+        let holds: Vec<(Vec<u8>, i64)> = sqlx::query_as(
+            "SELECT content_id, retain_until FROM storage.account_holds \
+             WHERE account <> $1 AND size IS NOT NULL",
+        )
+        .bind(&key)
+        .fetch_all(self.store.pool())
+        .await
+        .unwrap();
+        let kept: Vec<Vec<u8>> = kept
+            .into_iter()
+            .filter(|id| {
+                holds
+                    .iter()
+                    .any(|(hid, until)| hid == id && is_live(decode_time(*until), before))
+            })
+            .collect();
+        let mut grants: Vec<(GrantId, UnixTime)> = self
+            .uploads
+            .iter()
+            .filter(|u| u.staged.account == Some(account(a)))
+            .map(|u| (u.staged.grant_id, u.staged.grant_expires_at))
+            .collect();
+        let unused = match self.ended.get(&a) {
+            Some(unused) => unused.clone(),
+            None => {
+                let mut unused = Vec::new();
+                for _ in 0..2 {
+                    self.unused_grants += 1;
+                    // The high bit keeps these apart from the grant ids
+                    // of uploads, which count from 0.
+                    let mut grant = [0u8; 16];
+                    grant[..8].copy_from_slice(&self.seed.to_be_bytes());
+                    grant[8..].copy_from_slice(&(self.unused_grants | 1 << 63).to_be_bytes());
+                    let expires = UnixTime::from_secs(before.as_secs() + GRANT_LIFETIME);
+                    unused.push((GrantId::from_bytes(grant), expires));
+                }
+                unused
+            }
+        };
+        grants.extend(unused.iter().copied());
+        let ended = end_account(self.store.pool(), account(a), &grants, &self.clock)
+            .await
+            .unwrap();
+        self.ended.insert(a, unused);
+        // I9: what another account's live hold kept stays attached and
+        // live at the reading the ending stored, or later.
+        let now = self.provider_clock().await;
+        for id in kept {
+            let row: Option<(i64, Option<Vec<u8>>)> = sqlx::query_as(
+                "SELECT retain_until, generation FROM storage.objects WHERE content_id = $1",
+            )
+            .bind(&id)
+            .fetch_optional(self.store.pool())
+            .await
+            .unwrap();
+            let still_held: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM storage.account_holds \
+                 WHERE content_id = $1 AND account <> $2 AND size IS NOT NULL)",
+            )
+            .bind(&id)
+            .bind(&key)
+            .fetch_one(self.store.pool())
+            .await
+            .unwrap();
+            let live_hold = holds
+                .iter()
+                .any(|(hid, until)| *hid == id && is_live(decode_time(*until), now));
+            let served = row.is_some_and(|(until, generation)| {
+                generation.is_some() && is_live(decode_time(until), now)
+            });
+            if still_held && live_hold && !served {
+                self.fail("I9: ending an account ended an object another account's hold keeps");
+            }
+        }
+        format!("{ended:?}")
     }
 
     async fn check(&self) {
@@ -788,6 +933,39 @@ impl Run {
             }
         }
 
+        // I7: no hold outlasts its object.
+        for (id, _, until, _) in &holds {
+            let object = objects.iter().find(|(oid, _, _)| oid == id);
+            if object.is_none_or(|(_, ountil, _)| until > ountil) {
+                self.fail("I7: a hold outlasts its object");
+            }
+        }
+
+        // I8: nothing names an ended account, and it uses nothing.
+        for a in self.ended.keys() {
+            let key = account(*a).as_bytes().to_vec();
+            let named: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM storage.account_holds WHERE account = $1) \
+                 OR EXISTS (SELECT 1 FROM storage.grant_records WHERE account = $1) \
+                 OR EXISTS (SELECT 1 FROM storage.objects WHERE account = $1)",
+            )
+            .bind(&key)
+            .fetch_one(self.store.pool())
+            .await
+            .unwrap();
+            if named {
+                self.fail(&format!("I8: a row names the ended account {a}"));
+            }
+            let usage = self
+                .store
+                .account_usage(account(*a), &Fixed(now))
+                .await
+                .unwrap();
+            if usage != ws_storage::AccountUsage::default() {
+                self.fail(&format!("I8: the ended account {a} uses {usage:?}"));
+            }
+        }
+
         // I4.
         if let Some(swept) = self.swept_at {
             for (_, _, until, size) in &holds {
@@ -884,7 +1062,7 @@ fn outcome_name(outcome: &LeaseOutcome) -> String {
 async fn reset(pool: &PgPool) {
     sqlx::raw_sql(
         "TRUNCATE storage.account_holds, storage.objects, storage.grant_records, \
-         storage.generations_to_delete, storage.delisted",
+         storage.generations_to_delete, storage.delisted, storage.revoked_grants",
     )
     .execute(pool)
     .await
@@ -908,6 +1086,8 @@ async fn run_sequence(pool: &PgPool, seed: u64) {
         files: Arc::default(),
         uploads: Vec::new(),
         swept_at: None,
+        ended: BTreeMap::new(),
+        unused_grants: 0,
         log: Vec::new(),
         seed,
     };

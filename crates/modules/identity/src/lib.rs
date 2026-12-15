@@ -108,7 +108,11 @@
 //! removes the account's keys, revocations and replay records, keeps the
 //! account id and the bare key ids, and publishes
 //! [`ws_core::AccountDeleted`] through [`ws_core::erase_account`]. Every
-//! other module removes its data in its handler of that event.
+//! other module that stores data about an account (profiles, social,
+//! posts, directory and media) removes it in its handler of that event,
+//! apart from what the crate README lists as staying, and the dispatcher
+//! then removes the events that name the account. The media module's
+//! handler also ends the account at the hub's own storage provider.
 //! [`IdentityDirectory`] implements [`ws_core::AccountStanding`], through
 //! which every other module locks an account before it writes and asks
 //! whether it was deleted before it serves.

@@ -719,7 +719,7 @@ Decision: a provider keeps each object until a time that hub-signed leases set, 
 
 A provider stores bytes by content id, and one object can serve several manifests: a story's photo can also be a post. The provider sees grants and bytes, not manifests. So it needs to learn how long each object must stay, in a form it can check without the manifests.
 
-A lease is the hub's signed statement "provider P keeps these content ids until time T". For each content id, the provider keeps one retain until time: the latest of every lease it accepted for that content id and of the upload hold. It stops serving the object when its provider clock reaches that time plus the clock skew, and deletes the bytes within one hour of that point. A lease can only move that time later. Nothing in version 1 moves it earlier.
+A lease is the hub's signed statement "provider P keeps these content ids until time T". For each content id, the provider keeps one retain until time: the latest of every lease it accepted for that content id and of the upload hold. It stops serving the object when its provider clock reaches that time plus the clock skew, and deletes the bytes within one hour of that point. A lease can only move that time later. No message of version 1 moves it earlier. A provider that ends an account it stores for MAY move it earlier for an object that no hold of another account keeps, so that the provider stops serving the object at once; the hosted provider of the reference hub does so when the hub deletes the account (item 11 of section 13 of the HTTP binding). A provider the hub does not run learns nothing of a deletion in version 1 and keeps such objects until their leases end.
 
 Why:
 

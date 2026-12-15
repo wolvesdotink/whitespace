@@ -7,23 +7,32 @@
 //! post ids. It takes the tables and columns from `information_schema`, so
 //! a column a module adds later is searched too, without a list kept by
 //! hand. The only places it accepts are the ones the account deletion
-//! keeps on purpose, which `crates/modules/identity/README.md` lists.
+//! keeps on purpose, which `crates/modules/identity/README.md` lists. It
+//! runs with hosted storage on, so it searches the provider's state in
+//! the schema `storage` too.
 
 mod common;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 
-use axum::http::StatusCode;
+use axum::body::Body;
+use axum::http::{Request, StatusCode, header};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use common::devices::{Device, Setup, hex, now, request};
 use common::{Reply, get};
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use sqlx::postgres::PgPoolOptions;
+use ws_api::config::{HostedConfig, Limits, STORAGE_PATH};
+use ws_api::hosted::Hosted;
 use ws_core::{AppState, Dispatcher, DispatcherConfig};
+use ws_media::GrantKey;
+use ws_protocol::http::{GRANT_HEADER, encode_grant_header};
 use ws_protocol::identity::AccountDeletion;
 use ws_protocol::post::{Block, Post, TextBlock};
-use ws_protocol::{ContentId, KeyId};
+use ws_protocol::{ContentId, KeyId, Manifest, MediaType, ObjectEntry, ObjectRole, ProviderId};
 
 /// The handle of the deleted account. No other account's data contains it.
 const HANDLE: &str = "gone.account";
@@ -50,6 +59,109 @@ async fn publish(setup: &Setup, device: &Device, envelope: &[u8]) -> String {
 #[track_caller]
 fn assert_status(reply: &Reply, status: StatusCode) {
     assert_eq!(reply.status, status, "{:?}", reply.body);
+}
+
+/// The provider id of the test provider. A test value.
+const PROVIDER: [u8; 32] = [0x70; 32];
+/// The seed of the test hub grant key. A test value.
+const GRANT_SEED: [u8; 32] = [0x67; 32];
+
+/// A directory under the system temp directory, removed on drop.
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new() -> Self {
+        let name: [u8; 16] = ws_crypto::random_bytes().unwrap_or_else(|err| panic!("{err}"));
+        let path = std::env::temp_dir().join(format!("ws-api-deletion-{}", hex(&name)));
+        std::fs::create_dir_all(&path).unwrap_or_else(|err| panic!("{err}"));
+        Self(path)
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The app with hosted storage on, its state on a pool of its own, as
+/// `run` starts it.
+async fn start_hosted(pool: &PgPool) -> (Setup, Hosted, TempDir) {
+    let dir = TempDir::new();
+    let config = HostedConfig {
+        dir: dir.0.clone(),
+        provider_id: ProviderId::from_bytes(PROVIDER),
+        base_url: "https://hub.example/hosted-storage".to_owned(),
+        grant_key: GrantKey::from_seed(&GRANT_SEED),
+        retired_grant_key: None,
+        limits: ws_media::Limits::default(),
+        sweep_interval: std::time::Duration::from_secs(60),
+    };
+    let provider_pool = PgPoolOptions::new()
+        .max_connections(2)
+        .connect_with((*pool.connect_options()).clone())
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let (setup, hosted) =
+        Setup::start_hosted(pool.clone(), Limits::default(), &config, provider_pool).await;
+    (setup, hosted, dir)
+}
+
+/// Asks for a grant for `bytes` as `device`, and returns the grant's
+/// envelope in base64url and its id in hex.
+async fn grant(setup: &Setup, device: &Device, bytes: &[u8]) -> (String, String) {
+    let body = json!({
+        "content_id": ContentId::of(bytes).to_text(),
+        "size": bytes.len(),
+        "media_type": MediaType::Jpeg.code(),
+        "role": ObjectRole::Original.code(),
+    })
+    .to_string();
+    let reply = setup
+        .send(setup.signed(device, "POST", "/media/grants", &body))
+        .await;
+    assert_status(&reply, StatusCode::OK);
+    let json = reply.json();
+    (
+        json["grant"].as_str().unwrap_or_default().to_owned(),
+        json["grant_id"].as_str().unwrap_or_default().to_owned(),
+    )
+}
+
+/// Uploads `bytes` under `grant`, and registers a manifest of `device`'s
+/// account that names them. Returns the manifest id.
+async fn upload_and_register(setup: &Setup, device: &Device, grant: &str, bytes: &[u8]) -> String {
+    let envelope = URL_SAFE_NO_PAD
+        .decode(grant)
+        .unwrap_or_else(|err| panic!("{err}"));
+    let upload = Request::post(format!("{STORAGE_PATH}/v1/uploads"))
+        .header(
+            GRANT_HEADER,
+            encode_grant_header(&envelope).unwrap_or_else(|err| panic!("{err}")),
+        )
+        .header(header::CONTENT_TYPE, "application/octet-stream")
+        .header(header::CONTENT_LENGTH, bytes.len())
+        .body(Body::from(bytes.to_vec()))
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_status(&setup.send(upload).await, StatusCode::NO_CONTENT);
+    let entry = ObjectEntry::new(
+        ContentId::of(bytes),
+        u64::try_from(bytes.len()).unwrap_or(0),
+        MediaType::Jpeg,
+        ObjectRole::Original,
+        vec![ProviderId::from_bytes(PROVIDER)],
+    )
+    .unwrap_or_else(|err| panic!("{err}"));
+    let manifest = Manifest::new(device.account, now(), vec![entry])
+        .and_then(|manifest| manifest.sign(&device.key))
+        .unwrap_or_else(|err| panic!("{err}"));
+    let id = ContentId::of(manifest.as_bytes()).to_text();
+    let body = json!({ "manifest": URL_SAFE_NO_PAD.encode(manifest.as_bytes()) }).to_string();
+    let reply = setup
+        .send(setup.signed(device, "PUT", &format!("/media/manifests/{id}"), &body))
+        .await;
+    assert_status(&reply, StatusCode::CREATED);
+    id
 }
 
 /// What the deleted account leaves in every module before the deletion.
@@ -118,6 +230,17 @@ async fn fill(setup: &Setup) -> Filled {
     needles.insert("handle".to_owned(), HANDLE.to_owned());
     needles.insert("kept post id".to_owned(), kept.clone());
     needles.insert("deleted post id".to_owned(), deleted.clone());
+    if setup.state.extension::<ws_media::HostedMedia>().is_some() {
+        // A registered manifest with its object stored at the provider,
+        // and a grant the account has not used yet.
+        let bytes = b"a photo of the deleted account".to_vec();
+        let (used, used_id) = grant(setup, &gone, &bytes).await;
+        let manifest = upload_and_register(setup, &gone, &used, &bytes).await;
+        let (_, unused_id) = grant(setup, &gone, b"a photo never uploaded").await;
+        needles.insert("manifest id".to_owned(), manifest);
+        needles.insert("used grant id".to_owned(), used_id);
+        needles.insert("unused grant id".to_owned(), unused_id);
+    }
     Filled {
         gone,
         other,
@@ -319,7 +442,7 @@ async fn assert_retained(pool: &PgPool, gone: &Device, deleted_at: i64) {
 
 #[sqlx::test(migrations = false)]
 async fn a_deleted_account_leaves_only_what_the_deletion_keeps(pool: PgPool) {
-    let setup = Setup::start(pool.clone()).await;
+    let (setup, hosted, _dir) = start_hosted(&pool).await;
     let filled = fill(&setup).await;
     let Filled {
         gone,
@@ -405,6 +528,11 @@ async fn a_deleted_account_leaves_only_what_the_deletion_keeps(pool: PgPool) {
     let deleted_at = status.json()["deleted_at"].as_i64().unwrap_or(-1);
     assert_retained(&pool, gone, deleted_at).await;
 
+    // The provider keeps the ids of the account's grants, without the
+    // account, until each grant's expiry plus the clock skew: the
+    // revocations, so no upload under them completes, and the record of
+    // the used grant, as for any grant.
+    let grants: &[&str] = &["unused grant id", "used grant id"];
     let kept = places(&[
         ("identity.account_ids.account", &["account id"]),
         ("identity.deleted_accounts.account", &["account id"]),
@@ -413,8 +541,20 @@ async fn a_deleted_account_leaves_only_what_the_deletion_keeps(pool: PgPool) {
             &["first device key id", "second device key id"],
         ),
         ("profiles.handles.handle", &["handle"]),
+        ("storage.grant_records.grant_id", &["used grant id"]),
+        ("storage.revoked_grants.grant_id", grants),
     ]);
     assert_eq!(scan(&pool, needles).await, kept);
+    let usage = hosted
+        .media
+        .storage()
+        .account_usage(gone.account)
+        .await
+        .unwrap_or_else(|err| panic!("{err:?}"));
+    assert_eq!(
+        (usage.stored_bytes, usage.pending_bytes, usage.uploads),
+        (0, 0, 0)
+    );
     let account: Option<Vec<u8>> =
         sqlx::query_scalar("SELECT account FROM profiles.handles WHERE handle = $1")
             .bind(HANDLE)
@@ -446,8 +586,11 @@ async fn a_deleted_account_leaves_only_what_the_deletion_keeps(pool: PgPool) {
             "identity.retired_keys.key_id",
             &["first device key id", "second device key id"],
         ),
+        ("storage.grant_records.grant_id", &["used grant id"]),
+        ("storage.revoked_grants.grant_id", grants),
     ]);
     assert_eq!(scan(&pool, needles).await, kept);
+    assert!(!hosted.stopped());
 }
 
 /// The bundle of one account: a header naming every module, records of

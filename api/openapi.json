@@ -1289,6 +1289,16 @@
               }
             }
           },
+          "410": {
+            "description": "`account_deleted`: the hub deleted the caller's account while the request ran.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "413": {
             "description": "The body is larger than any body this module reads.",
             "content": {
@@ -1528,6 +1538,16 @@
               }
             }
           },
+          "410": {
+            "description": "`account_deleted`: the hub deleted the caller's account while the request ran.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "413": {
             "description": "The body is larger than the largest envelope in base64url.",
             "content": {
@@ -1617,6 +1637,16 @@
           },
           "404": {
             "description": "`manifest_not_found`: no manifest of the caller has this id.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted the caller's account while the request ran.",
             "content": {
               "application/problem+json": {
                 "schema": {

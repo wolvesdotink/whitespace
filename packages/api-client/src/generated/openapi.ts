@@ -2761,6 +2761,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description `account_deleted`: the hub deleted the caller's account while the request ran. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description The body is larger than any body this module reads. */
             413: {
                 headers: {
@@ -2935,6 +2944,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description `account_deleted`: the hub deleted the caller's account while the request ran. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description The body is larger than the largest envelope in base64url. */
             413: {
                 headers: {
@@ -3005,6 +3023,15 @@ export interface operations {
             };
             /** @description `manifest_not_found`: no manifest of the caller has this id. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted the caller's account while the request ran. */
+            410: {
                 headers: {
                     [name: string]: unknown;
                 };

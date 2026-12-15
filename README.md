@@ -284,7 +284,7 @@ The identity module in `crates/modules/identity` is the hub's half of [docs/prot
 | `GET /identity/accounts/{account}/deletion` | nobody | Says whether the account is deleted and its cleanup complete |
 | `POST /identity/accounts/{account}/export` | a device key of the account | Returns the account's records, sealed for that device, under a header signed by the hub directory key |
 
-[docs/data-export-and-deletion.md](docs/data-export-and-deletion.md) says what an export holds, what a deletion removes and what stays. A deletion does not remove the account's media records yet: the hub stops serving and renewing them, and the provider removes the bytes once the last lease or upload hold ends.
+[docs/data-export-and-deletion.md](docs/data-export-and-deletion.md) says what an export holds, what a deletion removes and what stays. A deletion removes the account's media records too, and the hub's own storage provider stops serving the account's objects at once and removes their bytes at its next sweep, unless another account holds the same bytes.
 
 The hub assigns account ids, so an account is created in two steps: reserve an id, then send a certificate signed over that id. A new device key signs the request that brings its own certificate, so no one can claim a device key they saw in flight for another account. The answers to the unsigned routes name only what the request carried. The keys of an account come only from the signed `GET`. There is no email verification yet. The module docs (`cargo doc -p ws-identity --open`) give the reasons for each choice of signer, and `api/openapi.json` describes every request and response.
 

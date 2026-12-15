@@ -252,6 +252,9 @@ where
             ReserveOutcome::KeyRetired => Some(ws_protocol::Error::WrongSigner.into()),
             ReserveOutcome::InUse => Some(Refusal::GrantInUse.into()),
             ReserveOutcome::Limited => Some(Refusal::RateLimited.into()),
+            // The hub ended the grant's account: the provider no longer
+            // stores for it.
+            ReserveOutcome::Revoked => Some(Refusal::AccountNotServed.into()),
         };
         if let Some(refusal) = refusal {
             // Nothing was reserved for this upload.
@@ -412,6 +415,7 @@ where
             // limit is a rate limit. Here another account's hold on the
             // same object may be the one that does not fit.
             ServableOutcome::Limited { .. } => Err(Refusal::RateLimited),
+            ServableOutcome::Revoked => Err(Refusal::AccountNotServed),
         };
         // Step 2 noted the outcome in the record. A refused or discarded
         // generation is on the list, or was deleted by whoever listed it.

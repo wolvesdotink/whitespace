@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
-use ws_core::{AppState, KeyDirectory, Problem, SignedRequest};
+use ws_core::{AccountStanding, AppState, KeyDirectory, Problem, SignedRequest};
 use ws_protocol::limits::MAX_ENVELOPE_LEN;
 use ws_protocol::{ContentId, SignedManifest};
 
@@ -215,6 +215,12 @@ fn directory(state: &AppState) -> Result<&dyn KeyDirectory, Failure> {
         .ok_or(Failure::Internal("the app has no key directory"))
 }
 
+fn standing(state: &AppState) -> Result<&dyn AccountStanding, Failure> {
+    state
+        .account_standing()
+        .ok_or(Failure::Internal("the app has no account standing"))
+}
+
 fn hosted(state: &AppState) -> Result<&HostedMedia, Failure> {
     state.extension::<HostedMedia>().ok_or_else(|| {
         Failure::refuse(
@@ -279,6 +285,13 @@ fn receipt_view(manifest_id: &ContentId, receipt: &Receipt) -> ReceiptView {
             content_type = "application/problem+json",
         ),
         (
+            status = 410,
+            description = "`account_deleted`: the hub deleted the caller's account while the \
+                           request ran.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
             status = 413,
             description = "The body is larger than any body this module reads.",
             body = Problem,
@@ -315,6 +328,7 @@ async fn post_grant(
     let issued = store::grant(
         state.pool(),
         directory(&state)?,
+        standing(&state)?,
         hosted,
         &signed.caller(),
         GrantRequest {
@@ -425,6 +439,13 @@ async fn post_grant(
             content_type = "application/problem+json",
         ),
         (
+            status = 410,
+            description = "`account_deleted`: the hub deleted the caller's account while the \
+                           request ran.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
             status = 413,
             description = "The body is larger than the largest envelope in base64url.",
             body = Problem,
@@ -473,6 +494,7 @@ async fn put_manifest(
     let outcome = store::register(
         state.pool(),
         directory(&state)?,
+        standing(&state)?,
         hosted(&state)?,
         &signed.caller(),
         &manifest,
@@ -662,6 +684,13 @@ async fn get_manifest(
             content_type = "application/problem+json",
         ),
         (
+            status = 410,
+            description = "`account_deleted`: the hub deleted the caller's account while the \
+                           request ran.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
             status = 413,
             description = "The body is larger than any body this module reads.",
             body = Problem,
@@ -688,6 +717,7 @@ async fn delete_manifest(
     store::delete(
         state.pool(),
         directory(&state)?,
+        standing(&state)?,
         &signed.caller().account(),
         &manifest_id,
         &shared.env,

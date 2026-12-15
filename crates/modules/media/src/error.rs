@@ -85,11 +85,14 @@ pub enum Code {
     /// `unavailable`: the hosted provider is not ready yet, such as before
     /// its restart recovery.
     Unavailable,
+    /// `account_deleted`: the hub deleted the caller's account while the
+    /// request ran.
+    AccountDeleted,
 }
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 24] = [
         Self::Malformed,
         Self::OverLimit,
         Self::UnknownVersion,
@@ -113,6 +116,7 @@ impl Code {
         Self::ManifestNotFound,
         Self::HostedStorageOff,
         Self::Unavailable,
+        Self::AccountDeleted,
     ];
 
     /// The code as it appears in the `code` member of a problem.
@@ -141,6 +145,7 @@ impl Code {
             Self::ManifestNotFound => "manifest_not_found",
             Self::HostedStorageOff => "hosted_storage_off",
             Self::Unavailable => "unavailable",
+            Self::AccountDeleted => "account_deleted",
         }
     }
 
@@ -153,8 +158,8 @@ impl Code {
     /// entries. Objects the provider does not hold, a full account and a
     /// deleted manifest id are 409: the hub's records rule them out until
     /// something changes. Too many uploads at once is 429, an unknown
-    /// manifest 404, and a hub without hosted storage or a provider that is
-    /// not ready 503.
+    /// manifest 404, a hub without hosted storage or a provider that is not
+    /// ready 503, and a deleted account 410.
     pub const fn status(self) -> StatusCode {
         match self {
             Self::Malformed
@@ -177,6 +182,7 @@ impl Code {
             Self::RateLimited => StatusCode::TOO_MANY_REQUESTS,
             Self::ManifestNotFound => StatusCode::NOT_FOUND,
             Self::HostedStorageOff | Self::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
+            Self::AccountDeleted => StatusCode::GONE,
         }
     }
 

@@ -609,7 +609,10 @@ async fn grants_issued_at_once_compete_at_upload_admission(pool: PgPool) {
 }
 
 /// The rows of expired grants are reclaimed by the renewal loop; a grant
-/// still in its validity window keeps its row and stays usable.
+/// still in its validity window keeps its row and stays usable. A row
+/// stays one clock skew longer than the grant's validity, for a provider
+/// whose clock lags the hub's, so that an account deletion still finds
+/// every grant a provider may accept.
 #[sqlx::test(migrations = false)]
 async fn expired_grants_are_reclaimed_and_open_ones_stay_usable(pool: PgPool) {
     let world = World::new(pool).await;
@@ -621,19 +624,22 @@ async fn expired_grants_are_reclaimed_and_open_ones_stay_usable(pool: PgPool) {
     let grant_b = world.grant(&quill, &b).await;
     assert_eq!(world.grant_rows().await, 2);
 
-    // One second before grant A's validity ends, nothing is reclaimed.
+    // At the end of grant A's validity the provider refuses it, and its
+    // row stays for one more skew.
     let a_ends = START + lifetime + MAX_CLOCK_SKEW_SECS;
-    world.set_clock(a_ends - 1).await;
-    assert_eq!(world.site.renew().await.grants_reclaimed, 0);
     world.set_clock(a_ends).await;
-    assert_eq!(world.site.renew().await.grants_reclaimed, 1);
-    assert_eq!(world.grant_rows().await, 1);
-    // Grant B still works; grant A is past its validity at the provider.
-    world.upload_with(&grant_b, &b).await;
     let expired = world.provider.start_upload(&grant_a, Some(2500)).await;
     assert!(expired.is_err());
+    let a_goes = a_ends + MAX_CLOCK_SKEW_SECS;
+    world.set_clock(a_goes - 1).await;
+    assert_eq!(world.site.renew().await.grants_reclaimed, 0);
+    world.set_clock(a_goes).await;
+    assert_eq!(world.site.renew().await.grants_reclaimed, 1);
+    assert_eq!(world.grant_rows().await, 1);
+    // Grant B still works.
+    world.upload_with(&grant_b, &b).await;
     world
-        .set_clock(START + 600 + lifetime + MAX_CLOCK_SKEW_SECS)
+        .set_clock(START + 600 + lifetime + 2 * MAX_CLOCK_SKEW_SECS)
         .await;
     assert_eq!(world.site.renew().await.grants_reclaimed, 1);
     assert_eq!(world.grant_rows().await, 0);
@@ -936,4 +942,134 @@ async fn holds_of_a_lease_the_hub_failed_to_record_end_with_the_lease(pool: PgPo
     world.set_clock(end).await;
     world.sweep().await;
     assert_eq!(world.usage(quill.account).await.stored_bytes, 0);
+}
+
+/// The rows of the media tables that name `account`.
+async fn media_rows(world: &World, account: ws_protocol::AccountId) -> i64 {
+    sqlx::query_scalar(
+        "SELECT (SELECT count(*) FROM media.manifests WHERE account = $1)
+              + (SELECT count(*) FROM media.grants WHERE account = $1)
+              + (SELECT count(*) FROM media.leases l JOIN media.manifests m
+                   ON m.manifest_id = l.manifest_id WHERE m.account = $1)",
+    )
+    .bind(&account.as_bytes()[..])
+    .fetch_one(&world.pool)
+    .await
+    .unwrap_or_else(|err| panic!("{err}"))
+}
+
+/// The rows of the provider's state that name `account`.
+async fn provider_rows(world: &World, account: ws_protocol::AccountId) -> i64 {
+    sqlx::query_scalar(
+        "SELECT (SELECT count(*) FROM storage.account_holds WHERE account = $1)
+              + (SELECT count(*) FROM storage.objects WHERE account = $1)
+              + (SELECT count(*) FROM storage.grant_records WHERE account = $1)",
+    )
+    .bind(&account.as_bytes()[..])
+    .fetch_one(&world.provider_pool)
+    .await
+    .unwrap_or_else(|err| panic!("{err}"))
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_deleted_accounts_media_leaves_and_another_accounts_copy_stays(pool: PgPool) {
+    let world = World::new(pool).await;
+    let quill = world.site.creator(account(1), 1).await;
+    let wren = world.site.creator(account(2), 2).await;
+    let only = object(1, 2000);
+    let shared = object(2, 3000);
+    let only_id = world.upload(&quill, &only).await;
+    let shared_id = world.upload(&quill, &shared).await;
+    let first = quill.manifest(&[&only, &shared]);
+    world
+        .site
+        .register(&quill, &first)
+        .await
+        .assert_status(StatusCode::CREATED);
+    let second = wren.manifest(&[&shared]);
+    world
+        .site
+        .register(&wren, &second)
+        .await
+        .assert_status(StatusCode::CREATED);
+    // A grant the account holds and has not used yet.
+    let unused = object(3, 1000);
+    let open_grant = world.grant(&quill, &unused).await;
+    assert_eq!(world.usage(quill.account).await.stored_bytes, 5000);
+    assert_eq!(world.usage(wren.account).await.stored_bytes, 3000);
+    let files = world.stored_files();
+
+    world.site.delete_account(quill.account).await;
+    // The account's standing refuses every write before the erasure ran.
+    world
+        .site
+        .grant(quill.account, ContentId::of(&unused), 1000, 1, 1)
+        .await
+        .assert_refused(StatusCode::GONE, "account_deleted");
+    world
+        .site
+        .delete(quill.account, &manifest_id(&first))
+        .await
+        .assert_refused(StatusCode::GONE, "account_deleted");
+    world.site.run_outbox().await;
+    assert!(!world.site.erasure_pending(quill.account).await);
+
+    // No row of the hub or of the provider names the account, and its
+    // usage is zero.
+    assert_eq!(media_rows(&world, quill.account).await, 0);
+    assert_eq!(provider_rows(&world, quill.account).await, 0);
+    let usage = world.usage(quill.account).await;
+    assert_eq!((usage.stored_bytes, usage.uploads), (0, 0));
+    // Its object is no longer served, at once; the other account's lease
+    // keeps the shared one served and charged.
+    assert!(!world.served(only_id).await);
+    assert!(world.served(shared_id).await);
+    assert_eq!(world.usage(wren.account).await.stored_bytes, 3000);
+    // The grant it still held lets nothing through.
+    let size = u64::try_from(unused.len()).unwrap_or(0);
+    match world.provider.start_upload(&open_grant, Some(size)).await {
+        Err(ProviderError::Refused(Refusal::AccountNotServed)) => {}
+        Err(err) => panic!("{err}"),
+        Ok(_) => panic!("the grant of a deleted account started an upload"),
+    }
+    // The sweep removes the bytes of its object, and only those.
+    world.sweep().await;
+    assert_eq!(world.stored_files(), files - 1);
+    assert!(world.served(shared_id).await);
+    // The renewal goes on for the other account's manifest.
+    world.set_clock(START + TERM).await;
+    world.site.renew().await;
+    world.sweep().await;
+    assert!(world.served(shared_id).await);
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_erasure_with_hosted_storage_off_still_completes(pool: PgPool) {
+    let site = Site::without_storage(pool).await;
+    let quill = site.creator(account(1), 1).await;
+    // A grant row left from a time when hosted storage was on. The
+    // provider's state was never created in this database.
+    sqlx::query(
+        "INSERT INTO media.grants (grant_id, account, device_key_id, provider_id,
+             content_id, size, media_type, issued_at, expires_at)
+         VALUES ($1, $2, $3, $4, $5, 10, 1, $6, $7)",
+    )
+    .bind(&[7u8; 16][..])
+    .bind(&quill.account.as_bytes()[..])
+    .bind(&quill.key_id().as_bytes()[..])
+    .bind(&PROVIDER.as_bytes()[..])
+    .bind(&ContentId::of(b"left").to_bytes()[..])
+    .bind(i64::try_from(START).unwrap_or(i64::MAX))
+    .bind(i64::try_from(START + 600).unwrap_or(i64::MAX))
+    .execute(&site.pool)
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
+    site.delete_account(quill.account).await;
+    site.run_outbox().await;
+    assert!(!site.erasure_pending(quill.account).await);
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM media.grants")
+        .fetch_one(&site.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(left, 0);
 }

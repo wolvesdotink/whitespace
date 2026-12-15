@@ -63,6 +63,19 @@
 //! lease and upload hold through its deadline plus clock skew, including a
 //! lease whose acknowledgement the hub failed to record.
 //!
+//! # Account deletion
+//!
+//! The module handles `identity.account_deleted`: the handler removes the
+//! account's manifests, their objects and leases, and its grants, and
+//! ends the account at the hosted provider with
+//! [`ws_storage::end_account`]. That revokes its grants, ends its holds,
+//! stops serving at once every object no other account holds, and leaves
+//! the bytes to the provider's sweep. A grant, a registration and a
+//! manifest deletion hold the account's standing until they commit and
+//! refuse a deleted account with `account_deleted`. The module docs of
+//! `store` say how, and why nothing outlasts the erasure. A provider the
+//! hub does not run keeps the objects until their leases end.
+//!
 //! # Not done yet
 //!
 //! - Scanning (step 3 of the publish gate). The hub fetches and verifies
@@ -71,6 +84,7 @@
 //! - Providers other than the hosted one. An entry that lists another
 //!   provider is refused with `unsupported_location`.
 //! - Delisting, derivations and usage metering.
+//! - Telling a provider the hub does not run that an account was deleted.
 //! - Application-layer confidentiality for unpublished media. An observer
 //!   who can read the application messages can learn content ids from
 //!   grant requests and uploads and the signed manifest envelope from
@@ -102,6 +116,7 @@
 
 mod check;
 mod env;
+mod erasure;
 mod error;
 pub mod events;
 mod hooks;
@@ -120,7 +135,7 @@ mod text;
 extern crate self as ws_media;
 
 use utoipa_axum::router::OpenApiRouter;
-use ws_core::{AppState, Migration, Module};
+use ws_core::{AppState, Migration, Module, Subscription};
 
 use crate::env::Env;
 
@@ -184,6 +199,10 @@ impl Module for Media {
 
     fn routes(&self) -> OpenApiRouter<AppState> {
         routes::router(self.env.clone())
+    }
+
+    fn subscriptions(&self) -> Vec<Subscription> {
+        vec![erasure::erase_on_deletion()]
     }
 }
 

@@ -120,7 +120,16 @@
 //! - serving: content id row in share mode, then the clock row only for a
 //!   refusal;
 //! - restart recovery: grant record rows, no advisory lock;
-//! - usage reads: no other lock.
+//! - usage reads: no other lock;
+//! - the ending of an account ([`end_account`]), which takes the
+//!   ownership fence in its own form, see there: for each grant, the grant
+//!   id lock, the revocation row it inserts, then the record row; for each
+//!   content id, the content id lock, then the clock. Each in a
+//!   transaction of its own, so it never holds two content id locks or a
+//!   grant id lock and a content id lock together;
+//! - removal of passed revocations: clock, then the revocation rows it
+//!   deletes. Only the ending writes a revocation row, and it never waits
+//!   for the clock row, so this adds no edge that comes back.
 //!
 //! A file check reads only metadata: whether a regular file exists under
 //! the generation's final name, and its length. It never reads the bytes,
@@ -187,6 +196,37 @@
 //!    that hold is live. A pending upload stored before accounts were
 //!    noted counts for no account. See
 //!    [`AccountUsage`](crate::AccountUsage).
+//! 6. Ending an account removes its holds and its name, and never extends
+//!    anything. [`end_account`] runs when the hub deleted the account. It
+//!    first puts the grant ids of the account's grants on the revocation
+//!    list, each in a step under its grant id lock that also clears the
+//!    account of the grant's record, so the record's pending upload counts
+//!    for no account. A reservation of a revoked grant id is refused, and
+//!    step 2 of an upload under one attaches nothing and starts no hold.
+//!    Then, for each content id that a hold of the account or the account
+//!    of the attached generation names, in a step under the content id
+//!    lock and the clock row, it removes the account's hold and clears
+//!    the object's account. If the removed hold had the object's retain
+//!    until, it lowers the retain until to the latest retain until of the
+//!    holds that remain, or, if none remains, to the latest time that has
+//!    passed with the skew at the step's reading. Every other hold keeps
+//!    its retain until and its size. So the account's usage is zero from
+//!    then on; an object that a live hold of another account keeps stays
+//!    live as long as that hold and is charged to that account only; and
+//!    an object that only the account's holds kept is no longer live at
+//!    once, and the sweep decides it and deletes its bytes. Rules 1 to 5
+//!    still hold: no hold gains a size or a later retain until, and a
+//!    retain until goes down only to that of a hold that remains, so no
+//!    hold outlasts its object and every live object with an attached
+//!    generation keeps a live hold with a size. A retain until recorded
+//!    before per-account holds that equals the removed hold's is lost with
+//!    it; one that is later stays.
+//!
+//!    Serving stops at once, not after the clock skew. The skew covers a
+//!    hub and a provider whose clocks differ, so that a provider never
+//!    ends an object before the time a lease promised by the hub's clock.
+//!    Here the hub's own provider ends holds that the hub itself gives up,
+//!    and nobody relies on them any more, so that reason does not apply.
 //!
 //! The provider clock row is the last lock. Every step that acts on a
 //! clock reading locks it after its other locks, with `SELECT ... FOR
@@ -325,6 +365,11 @@ pub const MIGRATIONS: &[Migration] = &[
         5,
         "provider_owner",
         include_str!("../../migrations/0005_provider_owner.sql"),
+    ),
+    Migration::new(
+        6,
+        "account_ending",
+        include_str!("../../migrations/0006_account_ending.sql"),
     ),
 ];
 
@@ -941,6 +986,21 @@ async fn settle(
     Ok(())
 }
 
+/// Whether `grant_id` is on the revocation list. Read inside a step that
+/// holds the grant id lock or the grant record row, see rule 6 of the
+/// module docs.
+async fn revoked_in(
+    tx: &mut Transaction<'static, Postgres>,
+    grant_id: GrantId,
+) -> Result<bool, StorageError> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM storage.revoked_grants WHERE grant_id = $1)",
+    )
+    .bind(grant_id.as_bytes().to_vec())
+    .fetch_one(&mut **tx)
+    .await?)
+}
+
 async fn delisted_in(
     tx: &mut Transaction<'static, Postgres>,
     content_id: ContentId,
@@ -1082,6 +1142,14 @@ impl StateStore for PgStateStore {
         if exists {
             tx.commit().await?;
             return Ok(ReserveOutcome::InUse);
+        }
+        // A revoked grant id is refused before any clock reading too. The
+        // revocation goes on the list under the grant id lock held here,
+        // so it either committed before this read or comes after this
+        // step, and then finds the record (rule 6 of the module docs).
+        if revoked_in(&mut tx, reservation.grant_id).await? {
+            tx.commit().await?;
+            return Ok(ReserveOutcome::Revoked);
         }
         if reservation.limits.any() {
             // Every reservation of this account, in every process, waits
@@ -1352,6 +1420,21 @@ impl StateStore for PgStateStore {
             } else {
                 ServableOutcome::Discarded
             });
+        }
+        // A revoked grant attaches nothing and starts no hold (rule 6 of
+        // the module docs). The revocation clears the account of the
+        // record under its row lock, which this step holds now, so a
+        // revocation either committed before this read or waits for this
+        // step to commit, and the ending of the account then removes the
+        // upload hold this step starts.
+        if revoked_in(&mut tx, staged.grant_id).await? {
+            if inserted {
+                delete_object_row(&mut tx, staged.content_id).await?;
+            }
+            list_for_deletion(&mut tx, staged.generation).await?;
+            settle(&mut tx, staged).await?;
+            tx.commit().await?;
+            return Ok(ServableOutcome::Revoked);
         }
         // One reading for every check of this step and for the admission.
         let clock = read_clock(&mut tx, system).await?;
@@ -1916,6 +1999,28 @@ impl StateStore for PgStateStore {
         Ok(served)
     }
 
+    async fn remove_revocations(&self, system: &dyn SystemClock) -> Result<u64, StorageError> {
+        let mut tx = self.begin().await?;
+        // The clock row first: the removal acts on the reading, and a
+        // reservation or step 2 that reads the list after this commit
+        // reads a clock at or after this reading and refuses the grant as
+        // expired. A revocation row is locked only by the insert of an
+        // ending, which never waits for the clock row.
+        let clock = read_clock(&mut tx, system).await?;
+        let Some(bound) = rules::passed_bound(clock) else {
+            tx.commit().await?;
+            return Ok(0);
+        };
+        let removed =
+            sqlx::query("DELETE FROM storage.revoked_grants WHERE grant_expires_at <= $1")
+                .bind(encode_time(bound))
+                .execute(&mut *tx)
+                .await?
+                .rows_affected();
+        tx.commit().await?;
+        Ok(removed)
+    }
+
     async fn deletion_candidates(
         &self,
         clock: UnixTime,
@@ -2255,6 +2360,254 @@ type RecordTuple = (
     i64,
     Option<Vec<u8>>,
 );
+
+/// A grant of an account to revoke when the account ends: its id and its
+/// expires at, as the hub issued it.
+pub type EndedGrant = (GrantId, UnixTime);
+
+/// What [`end_account`] did.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AccountEnded {
+    /// Whether the database holds provider state at all. Without it there
+    /// was nothing to end, and nothing else below counts.
+    pub state: bool,
+    /// Grant ids now on the revocation list, counting those that were on
+    /// it before.
+    pub grants_revoked: u64,
+    /// Holds of the account removed.
+    pub holds_ended: u64,
+    /// Objects whose retain until the ending lowered. Each is served for
+    /// as long as a hold of another account keeps it, or no longer.
+    pub objects_lowered: u64,
+}
+
+/// How often [`end_account`] goes over the account's rows before it gives
+/// up and reports that rows keep appearing.
+const END_ROUNDS: usize = 4;
+
+/// Ends every hold of `account` at the provider whose state is in the
+/// `storage` schema of `pool`, and removes the account from every row of
+/// it: rule 6 of the module docs. `grants` are the grants the hub issued
+/// to the account that a provider may still accept. The hub calls it when
+/// it deleted the account, after it stopped delivering leases for it.
+///
+/// It needs no claim, and runs in any process that can reach the
+/// database, such as the worker, while the claimed provider serves. It
+/// changes no file and no generation, and lists nothing for deletion: it
+/// lowers retain untils, and the sweep of the claimed process then
+/// decides the objects that ended and deletes their bytes. Each of its
+/// transactions takes the ownership fence in a form that waits for a
+/// claim and that a claim waits for, without checking an epoch: the
+/// shared-mode lock shared, then the owner row in share mode if one
+/// exists.
+///
+/// It is idempotent. A second call finds nothing left to do, apart from
+/// revocations, which it adds again without effect.
+///
+/// Returns [`AccountEnded::state`] false, and changes nothing, if the
+/// database has no provider state, which is so when hosted storage never
+/// ran on it. Otherwise it first applies the migrations of the `storage`
+/// schema, so that a provider state from an earlier release can take the
+/// revocations.
+///
+/// # Errors
+///
+/// [`StorageError::Database`] if the database fails, and
+/// [`StorageError::Corrupt`] if rows of the account keep appearing while
+/// it runs, which happens only if leases of the account still arrive. What
+/// finished stays done, and a later call finishes the rest.
+pub async fn end_account(
+    pool: &PgPool,
+    account: AccountId,
+    grants: &[EndedGrant],
+    system: &dyn SystemClock,
+) -> Result<AccountEnded, StorageError> {
+    let exists: bool =
+        sqlx::query_scalar("SELECT to_regclass('storage.provider_clock') IS NOT NULL")
+            .fetch_one(pool)
+            .await?;
+    if !exists {
+        return Ok(AccountEnded::default());
+    }
+    ws_core::migrate(pool, SCHEMA, MIGRATIONS).await?;
+    let mut ended = AccountEnded {
+        state: true,
+        ..AccountEnded::default()
+    };
+    let key = account.as_bytes().to_vec();
+    for round in 0..END_ROUNDS {
+        // First the grants, so that no upload admits a pending upload or an
+        // upload hold for the account once they are revoked. Then the
+        // holds and objects that name the account, read after every
+        // revocation committed.
+        let mut revoke: Vec<EndedGrant> = if round == 0 {
+            grants.to_vec()
+        } else {
+            Vec::new()
+        };
+        let records: Vec<(Vec<u8>, i64)> = sqlx::query_as(
+            "SELECT grant_id, grant_expires_at FROM storage.grant_records WHERE account = $1",
+        )
+        .bind(&key)
+        .fetch_all(pool)
+        .await?;
+        for (grant_id, expires_at) in records {
+            revoke.push((decode_grant_id(&grant_id)?, decode_time(expires_at)));
+        }
+        // A grant the caller names and whose record names the account is
+        // revoked once.
+        revoke.sort_by_key(|(grant_id, _)| *grant_id.as_bytes());
+        revoke.dedup_by_key(|(grant_id, _)| *grant_id.as_bytes());
+        for (grant_id, expires_at) in &revoke {
+            revoke_grant(pool, account, *grant_id, *expires_at).await?;
+            ended.grants_revoked += 1;
+        }
+        let content_ids: Vec<Vec<u8>> = sqlx::query_scalar(
+            "SELECT content_id FROM storage.account_holds WHERE account = $1 \
+             UNION SELECT content_id FROM storage.objects WHERE account = $1",
+        )
+        .bind(&key)
+        .fetch_all(pool)
+        .await?;
+        for content_id in &content_ids {
+            let (holds, lowered) =
+                end_holds(pool, account, decode_content_id(content_id)?, system).await?;
+            ended.holds_ended += holds;
+            ended.objects_lowered += u64::from(lowered);
+        }
+        let left: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM storage.account_holds WHERE account = $1) \
+             OR EXISTS (SELECT 1 FROM storage.grant_records WHERE account = $1) \
+             OR EXISTS (SELECT 1 FROM storage.objects WHERE account = $1)",
+        )
+        .bind(&key)
+        .fetch_one(pool)
+        .await?;
+        if !left {
+            return Ok(ended);
+        }
+    }
+    Err(StorageError::Corrupt(
+        "rows of an ended account keep appearing",
+    ))
+}
+
+/// Begins a transaction of [`end_account`] with the ownership fence it
+/// takes: the shared-mode lock shared, then the owner row in share mode if
+/// one exists. A claim takes the shared-mode lock exclusively and then the
+/// owner row, in a transaction that takes no other lock, so the two wait
+/// for each other in one order and for nothing else.
+async fn begin_ending(pool: &PgPool) -> Result<Transaction<'static, Postgres>, StorageError> {
+    let mut tx = pool.begin().await?;
+    sqlx::raw_sql(
+        "SET TRANSACTION ISOLATION LEVEL READ COMMITTED; SET LOCAL synchronous_commit TO on",
+    )
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("SELECT pg_advisory_xact_lock_shared($1, $2)")
+        .bind(CLAIM_LOCK_SPACE)
+        .bind(SHARED_MODE_KEY)
+        .execute(&mut *tx)
+        .await?;
+    let _: Option<i64> = sqlx::query_scalar("SELECT epoch FROM storage.provider_owner FOR SHARE")
+        .fetch_optional(&mut *tx)
+        .await?;
+    Ok(tx)
+}
+
+/// Puts `grant_id` on the revocation list and clears the account of its
+/// record, if the record names `account`, in one step under the grant id
+/// lock and then the record's row. Takes no other lock.
+async fn revoke_grant(
+    pool: &PgPool,
+    account: AccountId,
+    grant_id: GrantId,
+    expires_at: UnixTime,
+) -> Result<(), StorageError> {
+    let mut tx = begin_ending(pool).await?;
+    lock_grant(&mut tx, grant_id).await?;
+    sqlx::query(
+        "INSERT INTO storage.revoked_grants (grant_id, grant_expires_at) VALUES ($1, $2) \
+         ON CONFLICT (grant_id) DO NOTHING",
+    )
+    .bind(grant_id.as_bytes().to_vec())
+    .bind(encode_time(expires_at))
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "UPDATE storage.grant_records SET account = NULL WHERE grant_id = $1 AND account = $2",
+    )
+    .bind(grant_id.as_bytes().to_vec())
+    .bind(account.as_bytes().to_vec())
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// The part of rule 6 for one content id: under its lock and then the
+/// clock row, removes the hold of `account` and the account from the
+/// object, and lowers the retain until if the account's hold had it.
+/// Returns how many holds it removed and whether it lowered the retain
+/// until.
+async fn end_holds(
+    pool: &PgPool,
+    account: AccountId,
+    content_id: ContentId,
+    system: &dyn SystemClock,
+) -> Result<(u64, bool), StorageError> {
+    let mut tx = begin_ending(pool).await?;
+    let Some((row, _)) = lock_object(&mut tx, content_id, false).await? else {
+        // No object, so no holds: they went with the object's row.
+        tx.commit().await?;
+        return Ok((0, false));
+    };
+    // The step acts on the reading when it ends the object, so it reads
+    // the clock as every acting step does: last, under the clock row.
+    let clock = read_clock(&mut tx, system).await?;
+    let key = content_id.to_bytes().to_vec();
+    let own: Option<i64> = sqlx::query_scalar(
+        "DELETE FROM storage.account_holds WHERE content_id = $1 AND account = $2 \
+         RETURNING retain_until",
+    )
+    .bind(&key)
+    .bind(account.as_bytes().to_vec())
+    .fetch_optional(&mut *tx)
+    .await?;
+    sqlx::query("UPDATE storage.objects SET account = NULL WHERE content_id = $1 AND account = $2")
+        .bind(&key)
+        .bind(account.as_bytes().to_vec())
+        .execute(&mut *tx)
+        .await?;
+    let lowered = match (own, row.retain_until) {
+        // The account's hold had the object's retain until: no other hold
+        // keeps it later. The holds of the content id change only under
+        // its lock, which this step holds.
+        (Some(own), Some(current)) if own >= encode_time(current) => {
+            let rest: Option<i64> = sqlx::query_scalar(
+                "SELECT max(retain_until) FROM storage.account_holds WHERE content_id = $1",
+            )
+            .bind(&key)
+            .fetch_one(&mut *tx)
+            .await?;
+            let ended = encode_time(
+                rules::passed_bound(clock)
+                    .unwrap_or(UnixTime::from_secs(0))
+                    .min(current),
+            );
+            let to = rest.unwrap_or(ended);
+            sqlx::query("UPDATE storage.objects SET retain_until = $2 WHERE content_id = $1")
+                .bind(&key)
+                .bind(to)
+                .execute(&mut *tx)
+                .await?;
+            to < encode_time(current)
+        }
+        _ => false,
+    };
+    tx.commit().await?;
+    Ok((u64::from(own.is_some()), lowered))
+}
 
 fn staged_object(tuple: RecordTuple) -> Result<StagedObject, StorageError> {
     let (grant_id, generation, content_id, size, media_type, expires_at, account) = tuple;
