@@ -13,8 +13,9 @@
 //! and no hold that recovery or a renewal raises for the time before it.
 //! If it fails every try, the hub logs the error and starts anyway
 //! ([`start_without_first_step`]); the downtime is then charged by the
-//! next step that succeeds, after recovery changed holds, which costs at
-//! most one downtime of precision for the holds that changed.
+//! next step that succeeds, after recovery changed holds, which costs an
+//! error of at most the time from the last step before the downtime to
+//! the next step that succeeds, for each hold that changed.
 //! [`Meter`] then runs a step every `WS_STORAGE_METER_INTERVAL_SECS`, and
 //! one more at shutdown. A crash loses the served bytes counted since the
 //! last step that committed: one interval while steps succeed, more while
@@ -581,6 +582,7 @@ mod tests {
             StorageError::StateLost,
             StorageError::StateClaimed,
             StorageError::StateOwned,
+            StorageError::StateMismatch("the state belongs to another provider"),
         ] {
             assert!(stops_start(&error), "{error}");
         }

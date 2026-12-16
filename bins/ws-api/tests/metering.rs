@@ -705,10 +705,10 @@ async fn a_step_that_charges_the_tested_number_of_accounts_fits_its_limit(pool: 
     .execute(&pool)
     .await
     .unwrap_or_else(|err| panic!("{err}"));
-    // The worst a step writes per account: two kinds over two days. Each
-    // account uploaded an object of its own and is its only holder, so it
-    // is charged for stored bytes and for serving them, on both sides of
-    // the midnight inside the interval.
+    // The worst a step writes per account while every step succeeds: two
+    // kinds over two days. Each account uploaded an object of its own and
+    // is its only holder, so it is charged for stored bytes and for serving
+    // them, on both sides of the midnight inside the interval.
     let accounts: Vec<Vec<u8>> = sqlx::query_scalar("SELECT account FROM identity.accounts")
         .fetch_all(&pool)
         .await

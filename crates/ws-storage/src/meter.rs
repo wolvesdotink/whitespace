@@ -42,7 +42,8 @@
 //!   their bytes for the time since the cursor.
 //!   If that step fails every try, the hub starts without it, and the
 //!   next step that succeeds charges the downtime after recovery changed
-//!   holds: at most one downtime more of error for each hold that changed.
+//!   holds: an error of at most the time from the last step before the
+//!   downtime to the next step that succeeds, for each hold that changed.
 //!
 //! The first step of a state stores its reading and charges nothing.
 //!
@@ -74,8 +75,9 @@
 //! same bytes while the first upload is attached, the provider keeps the
 //! first and discards the second as a copy; the first uploader's charge
 //! for serving then stops while the second account holds the bytes, also
-//! if the first names the object in a new manifest later. The provider cannot tell for which post
-//! a download is, so it cannot charge the post's account instead.
+//! if the first names the object in a new manifest later. The provider
+//! cannot tell for which post a download is, so it cannot charge the
+//! post's account instead.
 //!
 //! What the rule costs:
 //!
