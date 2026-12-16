@@ -6,8 +6,8 @@
 -- (ws-imaging's derive), so they depend on the same four things as the
 -- verdict and name no account and no manifest, as the verdict does.
 --
--- The rows kept before hold no hints: the scanner of revision 1 did not
--- derive them. They are removed, and the scanner's revision is now 2, so
+-- The rows kept before hold no hints: the scanners of revisions 1 and 2
+-- did not derive them. They are removed, and the scanner's revision is now 3, so
 -- a registration scans those objects again. A manifest accepted before
 -- this migration keeps its acceptance, and its objects have no hints
 -- until the creator registers it, or another manifest that lists them,

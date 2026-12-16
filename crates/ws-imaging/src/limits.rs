@@ -33,10 +33,15 @@ pub struct Limits {
     /// The estimate leaves out the input, buffers of fixed size and the
     /// small image that derive scales to.
     pub max_decoded_bytes: u64,
-    /// Most frames. A still image has one, so 1 refuses every animation
-    /// and 0 refuses every image. Frames after the first are decoded to
-    /// check them but never reach the sink that the hub scans and derives
-    /// from, so raising this lets them through unscanned.
+    /// Most frames. 0 refuses every image. 1 accepts still images and
+    /// refuses every animation, a WebP with an `ANIM` chunk or a PNG with
+    /// an `acTL` chunk, whatever its number of frames, also 1: the walk
+    /// refuses it at that chunk, before a decoder reads a frame. 2 or more
+    /// accepts animations of up to that many frames. Frames after the
+    /// first are decoded to check them but never reach the sink that the
+    /// hub scans and derives from, so raising this lets them through
+    /// unscanned. With it raised, the walk refuses a WebP frame that
+    /// image-webp would blend with alpha, see the crate README.
     pub max_frames: u32,
     /// Most bytes of accepted metadata, as stored in the file: the EXIF
     /// block, the ICC profile, JPEG comments and PNG text chunks together.
@@ -103,6 +108,12 @@ impl Limit {
     }
 }
 
+/// The pixels of a `width` by `height` image. Two `u32` factors fit in a
+/// `u64`, so the product never saturates.
+pub(crate) const fn pixels(width: u32, height: u32) -> u64 {
+    (width as u64).saturating_mul(height as u64)
+}
+
 impl Limits {
     /// Checks the size of one frame and the memory its decoding needs.
     pub(crate) fn check_frame(
@@ -117,11 +128,20 @@ impl Limits {
         if height > self.max_height {
             return Err(Limit::Height);
         }
-        if u64::from(width) * u64::from(height) > self.max_pixels {
+        if pixels(width, height) > self.max_pixels {
             return Err(Limit::Pixels);
         }
         if decoded_bytes > self.max_decoded_bytes {
             return Err(Limit::DecodedBytes);
+        }
+        Ok(())
+    }
+
+    /// Checks that the limits allow an animation at all: one needs
+    /// `max_frames` of at least 2, whatever its number of frames.
+    pub(crate) fn check_animation(&self) -> Result<(), crate::Refusal> {
+        if self.max_frames < 2 {
+            return Err(crate::Refusal::OverLimit(Limit::Frames));
         }
         Ok(())
     }

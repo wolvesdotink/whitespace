@@ -72,8 +72,9 @@ pub const SCAN_SLOTS: usize = 2;
 /// input, so that verdicts kept by the earlier version are not reused.
 /// [`ImageScanner::version`] carries it together with the limits.
 ///
-/// Revision 2 keeps the display hints with every accepted verdict.
-pub const SCANNER_REVISION: u32 = 2;
+/// Revision 2 refuses every animation, also one of a single frame.
+/// Revision 3 keeps the display hints with every accepted verdict.
+pub const SCANNER_REVISION: u32 = 3;
 
 /// Scans the bytes of one object. The module runs it on a blocking thread.
 pub trait Scanner: Send + Sync + 'static {
@@ -182,11 +183,17 @@ pub(crate) enum Verdict {
 }
 
 impl Verdict {
-    /// The verdict for a scanner's answer.
-    pub(crate) fn of(answer: &Result<(), Refusal>) -> Self {
+    /// The verdict for a scanner's answer, or `Err` with the scanner's
+    /// detail when the answer is no verdict on the object:
+    /// [`Refusal::Defect`], and a failure of `derive` that is no refusal,
+    /// are defects of the scanner. The caller answers an internal error
+    /// and keeps nothing, as for a panic.
+    pub(crate) fn of(answer: &Result<DisplayHints, DeriveError>) -> Result<Self, String> {
         match answer {
-            Ok(()) => Self::Accepted,
-            Err(refusal) => Self::Refused(refusal_code(refusal)),
+            Ok(_) => Ok(Self::Accepted),
+            Err(DeriveError::Refused(Refusal::Defect(detail))) => Err((*detail).to_owned()),
+            Err(DeriveError::Refused(refusal)) => Ok(Self::Refused(refusal_code(refusal))),
+            Err(failure) => Err(failure.to_string()),
         }
     }
 
@@ -219,9 +226,9 @@ pub(crate) const fn detail(code: Code) -> &'static str {
             "These objects are not images of the media type their entries declare."
         }
         Code::ImageOverLimit => {
-            "These images are above the hub's limits: at most 64 MiB, 16384 pixels on a side, \
-             2^26 pixels, 64 KiB of metadata, one frame, and 512 MiB of decoding memory, \
-             which large lossless WebP images can pass."
+            "These images are above the hub's limits: still images only, no animation, and at \
+             most 64 MiB, 16384 pixels on a side, 2^26 pixels, 64 KiB of metadata and 512 MiB \
+             of decoding memory, which large lossless WebP images can pass."
         }
         Code::ImageTruncated => "These images end before their data does. Upload them whole.",
         Code::ImageTrailingData => "Bytes follow the end of these images. Remove them.",
@@ -259,10 +266,11 @@ const REFUSAL_CODES: [(&str, Code); 9] = [
     ("personal_metadata", Code::ImagePersonalMetadata),
 ];
 
-/// The problem code for a refusal of the scanner. `Refusal` may gain
-/// variants: the hub refuses an image for a code it does not know as
-/// malformed, never accepts it, and a test of the codes `ws-imaging`
-/// documents fails until the new code has its row.
+/// The problem code for a refusal of the scanner that is a verdict, which
+/// is every one but [`Refusal::Defect`], see [`Verdict::of`]. `Refusal`
+/// may gain variants: the hub refuses an image for a code it does not
+/// know as malformed, never accepts it, and a test of the codes
+/// `ws-imaging` documents fails until the new code has its row.
 fn refusal_code(refusal: &Refusal) -> Code {
     code_for(refusal.code())
 }
@@ -548,6 +556,13 @@ mod tests {
         documented.sort();
         returned.sort();
         assert_eq!(documented, returned, "ws-imaging's README and code differ");
+        // `defect` is no verdict and has no problem code of its own.
+        documented.retain(|code| code != "defect");
+        assert_eq!(documented.len() + 1, returned.len());
+        assert_eq!(
+            Verdict::of(&Err(DeriveError::Refused(Refusal::Defect("a detail")))),
+            Err("a detail".to_owned())
+        );
         let mut mapped: Vec<String> = REFUSAL_CODES
             .iter()
             .map(|(code, _)| (*code).to_owned())
@@ -595,7 +610,7 @@ mod tests {
     /// The numbers of `limits` as the detail of `image_over_limit` and
     /// the README write them: the input, the side, the pixels, the
     /// metadata and the decoding memory. Each must be a whole number of
-    /// the unit it is written in, and the texts say "one frame".
+    /// the unit it is written in, and the texts say "still images only".
     fn stated_limits(limits: &ImageLimits) -> [String; 5] {
         assert_eq!(limits.max_input_bytes % (1 << 20), 0);
         assert_eq!(limits.max_decoded_bytes % (1 << 20), 0);
@@ -603,7 +618,7 @@ mod tests {
         assert_eq!(limits.max_width, limits.max_height);
         assert!(limits.max_pixels.is_power_of_two());
         assert_eq!(limits.max_total_pixels, limits.max_pixels);
-        assert_eq!(limits.max_frames, 1, "the texts say one frame");
+        assert_eq!(limits.max_frames, 1, "the texts say still images only");
         [
             format!("{} MiB", limits.max_input_bytes >> 20),
             limits.max_width.to_string(),
@@ -619,9 +634,10 @@ mod tests {
         assert_eq!(
             detail(Code::ImageOverLimit),
             format!(
-                "These images are above the hub's limits: at most {input}, {side} pixels on a \
-                 side, {pixels} pixels, {metadata} of metadata, one frame, and {decoded} of \
-                 decoding memory, which large lossless WebP images can pass."
+                "These images are above the hub's limits: still images only, no animation, and \
+                 at most {input}, {side} pixels on a side, {pixels} pixels, {metadata} of \
+                 metadata and {decoded} of decoding memory, which large lossless WebP images \
+                 can pass."
             )
         );
     }
@@ -631,7 +647,7 @@ mod tests {
         let [input, side, pixels, metadata, decoded] = stated_limits(&ImageLimits::DEFAULT);
         let list = format!(
             "({input} of input, {side} pixels on a side, {pixels} pixels, {decoded} of decoder \
-             memory, one frame, {metadata} of metadata)"
+             memory, still images only, {metadata} of metadata)"
         );
         assert!(
             include_str!("../README.md").contains(&list),
@@ -642,7 +658,7 @@ mod tests {
     #[test]
     fn the_version_names_the_limits() {
         let scanner = ImageScanner::new();
-        assert!(scanner.version().starts_with("ws-imaging r2 "));
+        assert!(scanner.version().starts_with("ws-imaging r3 "));
         assert_eq!(scanner.version(), version_of(&ImageLimits::DEFAULT));
         assert_eq!(scanner.max_input_bytes(), 64 << 20);
     }

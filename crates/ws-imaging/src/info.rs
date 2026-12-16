@@ -103,16 +103,23 @@ impl Orientation {
     }
 
     /// Maps the stored pixel at `x`, `y` of an image stored as `width` by
-    /// `height` to where a viewer shows it.
+    /// `height` to where a viewer shows it. `None` for a position outside
+    /// the image, which no caller gives.
     pub(crate) const fn display_position(
         self,
         x: u32,
         y: u32,
         width: u32,
         height: u32,
-    ) -> (u32, u32) {
-        let (rx, ry) = (width - 1 - x, height - 1 - y);
-        match self {
+    ) -> Option<(u32, u32)> {
+        // The distances from the right and the bottom edge.
+        let (Some(rx), Some(ry)) = (width.checked_sub(x), height.checked_sub(y)) else {
+            return None;
+        };
+        let (Some(rx), Some(ry)) = (rx.checked_sub(1), ry.checked_sub(1)) else {
+            return None;
+        };
+        Some(match self {
             Self::Normal => (x, y),
             Self::FlipHorizontal => (rx, y),
             Self::Rotate180 => (rx, ry),
@@ -121,7 +128,7 @@ impl Orientation {
             Self::Rotate90 => (ry, x),
             Self::Transverse => (ry, rx),
             Self::Rotate270 => (y, rx),
-        }
+        })
     }
 }
 

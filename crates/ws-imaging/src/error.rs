@@ -6,7 +6,9 @@ use crate::{ImageType, Limit};
 ///
 /// [`Refusal::code`] gives a stable code for each variant. Callers may show
 /// it to the creator and match on it. The text of `Display` and the detail
-/// of [`Refusal::Malformed`] are for people and logs, and may change.
+/// of [`Refusal::Malformed`] and [`Refusal::Defect`] are for people and
+/// logs, and may change. Every variant but [`Refusal::Defect`] is a verdict
+/// on the image.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum Refusal {
@@ -45,6 +47,13 @@ pub enum Refusal {
     /// the hub does not read.
     #[error("the image carries personal metadata: {}", .0.name())]
     PersonalMetadata(PersonalMetadata),
+    /// A state no input should reach, such as a JPEG the decoder cannot
+    /// finish after its walk accepted it. This is a defect of this crate,
+    /// not a fault of the image, and no verdict on it: a caller should
+    /// answer with an internal error, log the detail and keep no verdict
+    /// for the image, as it would for a panic.
+    #[error("a defect of the image crate, not of the image: {0}")]
+    Defect(&'static str),
 }
 
 impl Refusal {
@@ -60,6 +69,7 @@ impl Refusal {
             Self::UnsupportedOrientation => "unsupported_orientation",
             Self::LocationMetadata => "location_metadata",
             Self::PersonalMetadata(_) => "personal_metadata",
+            Self::Defect(_) => "defect",
         }
     }
 }
@@ -119,8 +129,11 @@ pub enum DeriveError {
     /// The input is refused.
     #[error(transparent)]
     Refused(#[from] Refusal),
-    /// Encoding the preview failed. This is a bug in the crate, not a
-    /// property of the input.
+    /// Encoding the preview failed, or scaling the image or computing the
+    /// hints met a state no image reaches. For derive this is what
+    /// [`Refusal::Defect`] is for inspect: a defect of this crate, not a
+    /// fault of the image, and no verdict on it. A caller should answer
+    /// with an internal error and keep no verdict for the image.
     #[error("the preview could not be encoded: {0}")]
     Preview(String),
 }

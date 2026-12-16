@@ -45,10 +45,10 @@ fn fnv1a(bytes: &[u8]) -> u64 {
 /// The pixels of a frame with `channels` 3 (RGB) or 4 (RGBA).
 fn expand(frame: &Frame<'_>, channels: usize) -> Vec<u8> {
     frame
-        .pixels
-        .chunks_exact(frame.layout.channels())
+        .pixels()
+        .chunks_exact(frame.layout().channels())
         .flat_map(|px| {
-            let rgba = match frame.layout {
+            let rgba = match frame.layout() {
                 Layout::Grey => [px[0], px[0], px[0], 255],
                 Layout::GreyAlpha => [px[0], px[0], px[0], px[1]],
                 Layout::Rgb => [px[0], px[1], px[2], 255],
@@ -68,7 +68,7 @@ fn decode(bytes: &[u8], kind: ImageType, channels: usize) -> Result<(u32, u32, V
     });
     let mut out = None;
     processor.run(bytes, kind, &mut |frame, _| {
-        out = Some((frame.width, frame.height, expand(frame, channels)));
+        out = Some((frame.width(), frame.height(), expand(frame, channels)));
     })?;
     Ok(out.expect("a decoded frame"))
 }
@@ -100,12 +100,13 @@ fn pixels_match_the_reference_decoder() {
                 let refusal = decode(&input, kind, 4).err();
                 assert_eq!(refusal.map(|r| r.code()), Some(expected), "{name}");
                 // The walk refuses it before the decoder allocates. For
-                // JPEG the decoder refuses nothing the walk accepted, which
-                // `jpeg::decode` asserts in test builds, and the walk checks
-                // the decoded bytes at the frame header: under a limit no
-                // decode fits, a JPEG is refused for that limit there, or
-                // for the same reason before it. PNG and WebP keep their
-                // reason.
+                // JPEG the decoder refuses nothing the walk accepted
+                // (`jpeg::decode` would return a refusal of its own,
+                // `Refusal::Defect`, which the property tests check no case
+                // gets), and the walk checks the decoded bytes at the frame
+                // header: under a limit no decode fits, a JPEG is refused
+                // for that limit there, or for the same reason before it.
+                // PNG and WebP keep their reason.
                 let none = RustProcessor::new(Limits {
                     max_frames: 2,
                     max_decoded_bytes: 1,
@@ -140,15 +141,10 @@ fn orientations_match_the_reference() {
         ((2, 3), [2, 5, 1, 4, 0, 3]),
     ];
     let pixels = [0, 1, 2, 3, 4, 5];
-    let frame = Frame {
-        width: 3,
-        height: 2,
-        layout: Layout::Grey,
-        pixels: &pixels,
-    };
+    let frame = Frame::new(3, 2, Layout::Grey, &pixels).unwrap();
     for (value, (size, levels)) in (1..=8).zip(expected) {
         let orientation = Orientation::from_exif(value).unwrap();
-        let shown = crate::raster::downscale(&frame, orientation, 128);
+        let shown = crate::raster::downscale(&frame, orientation, 128).unwrap();
         assert_eq!((shown.width, shown.height), size, "{value}");
         let grey: Vec<u8> = shown.pixels.iter().map(|p| p[0]).collect();
         assert_eq!(grey, levels, "{value}");

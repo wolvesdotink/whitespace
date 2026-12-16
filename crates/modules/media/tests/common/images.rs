@@ -15,9 +15,15 @@ fn pixels(width: u32, height: u32, seed: u8) -> Vec<u8> {
         .collect()
 }
 
-/// An RGB PNG with the text chunks `texts`, and `frames` frames if more
-/// than one.
-fn png_with(width: u32, height: u32, seed: u8, texts: &[(&str, &str)], frames: u32) -> Vec<u8> {
+/// An RGB PNG with the text chunks `texts`; with `animation`, an APNG of
+/// that many frames.
+fn png_with(
+    width: u32,
+    height: u32,
+    seed: u8,
+    texts: &[(&str, &str)],
+    animation: Option<u32>,
+) -> Vec<u8> {
     let data = pixels(width, height, seed);
     let mut out = Vec::new();
     {
@@ -29,13 +35,13 @@ fn png_with(width: u32, height: u32, seed: u8, texts: &[(&str, &str)], frames: u
                 .add_text_chunk((*keyword).to_owned(), (*text).to_owned())
                 .unwrap_or_else(|err| panic!("{err}"));
         }
-        if frames > 1 {
+        if let Some(frames) = animation {
             encoder
                 .set_animated(frames, 0)
                 .unwrap_or_else(|err| panic!("{err}"));
         }
         let mut writer = encoder.write_header().unwrap_or_else(|err| panic!("{err}"));
-        for _ in 0..frames {
+        for _ in 0..animation.unwrap_or(1) {
             writer
                 .write_image_data(&data)
                 .unwrap_or_else(|err| panic!("{err}"));
@@ -70,22 +76,28 @@ pub fn png_with_orientation(orientation: u8) -> Vec<u8> {
 
 /// A small RGB PNG that the scan accepts. Each `seed` gives other bytes.
 pub fn png(seed: u8) -> Vec<u8> {
-    png_with(8, 6, seed, &[], 1)
+    png_with(8, 6, seed, &[], None)
 }
 
 /// A PNG one pixel wider than the scanner allows.
 pub fn png_too_wide() -> Vec<u8> {
-    png_with(16_385, 1, 0, &[], 1)
+    png_with(16_385, 1, 0, &[], None)
 }
 
-/// An animated PNG of two frames. The scanner allows one.
+/// An animated PNG of two frames. The scanner allows still images only.
 pub fn apng() -> Vec<u8> {
-    png_with(8, 6, 0, &[], 2)
+    png_with(8, 6, 0, &[], Some(2))
+}
+
+/// An animated PNG of one frame, which the scanner refuses as it refuses
+/// every animation.
+pub fn apng_of_one_frame() -> Vec<u8> {
+    png_with(8, 6, 0, &[], Some(1))
 }
 
 /// A PNG that names its author, which is personal metadata.
 pub fn png_with_author() -> Vec<u8> {
-    png_with(8, 6, 0, &[("Author", "someone")], 1)
+    png_with(8, 6, 0, &[("Author", "someone")], None)
 }
 
 /// A baseline JPEG that the scan accepts, with a comment that `seed`

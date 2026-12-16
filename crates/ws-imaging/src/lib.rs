@@ -45,6 +45,27 @@
 //! arithmetic in a fixed order, and the preview encoder is pure integer
 //! code.
 
+// Bytes from strangers reach this crate. In code outside tests, no index,
+// slice, arithmetic, cast or call in the lists of clippy.toml may panic or
+// wrap: use get, checked_*, try_from and iterators. See docs/engineering.md,
+// "Types that refuse wrong states".
+#![cfg_attr(
+    not(test),
+    warn(
+        clippy::indexing_slicing,
+        clippy::arithmetic_side_effects,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_possible_wrap,
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::string_slice,
+        clippy::disallowed_methods,
+        clippy::disallowed_macros
+    )
+)]
 #![forbid(unsafe_code)]
 
 mod baseline;
@@ -61,6 +82,7 @@ mod raster;
 #[cfg(test)]
 mod reference;
 mod srgb;
+mod table;
 mod types;
 mod webp;
 mod zlib;
@@ -168,15 +190,6 @@ impl RustProcessor {
                 });
             }
         }
-        // Every frame holds exactly its pixels; the property tests run
-        // with this check on.
-        let sink = &mut |frame: &Frame<'_>, orientation| {
-            debug_assert_eq!(
-                frame.pixels.len() as u64,
-                u64::from(frame.width) * u64::from(frame.height) * frame.layout.channels() as u64
-            );
-            sink(frame, orientation);
-        };
         match declared {
             ImageType::Jpeg => jpeg::decode(bytes, &self.limits, sink),
             ImageType::Png => png::decode(bytes, &self.limits, sink),
@@ -192,16 +205,17 @@ impl MediaProcessor for RustProcessor {
     }
 
     fn derive(&self, bytes: &[u8], declared: ImageType) -> Result<Derived, DeriveError> {
-        let mut working: Option<Working> = None;
+        let mut working: Option<Result<Working, DeriveError>> = None;
         let info = self.run(bytes, declared, &mut |frame, orientation| {
             working = Some(raster::downscale(frame, orientation, PREVIEW_MAX_SIDE));
         })?;
-        let working = working.ok_or_else(|| DeriveError::Preview("no frame was decoded".into()))?;
+        let working =
+            working.ok_or_else(|| DeriveError::Preview("no frame was decoded".into()))??;
         let (width, height) = info.display_size();
-        let (dominant_colour, luminance) = hints::colour_and_luminance(&working);
+        let (dominant_colour, luminance) = hints::colour_and_luminance(&working)?;
         let flat = raster::flatten(&working, dominant_colour);
         let (cx, cy) = hints::components(width, height);
-        let blurhash = hints::blurhash(&flat, working.width, working.height, cx, cy);
+        let blurhash = hints::blurhash(&flat, working.width, working.height, cx, cy)?;
         let preview = encode_preview(&flat, working.width, working.height)?;
         Ok(Derived {
             info,

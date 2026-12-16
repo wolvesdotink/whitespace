@@ -351,15 +351,27 @@ async fn a_scan_whose_request_went_away_keeps_its_verdict_and_its_slot(pool: PgP
     assert_eq!(scanner.seen().calls, 2);
 }
 
-/// A scanner that panics on its first scan and accepts every later one.
-#[derive(Default)]
-struct PanicsOnce {
+/// How the first scan of [`FailsOnce`] ends.
+#[derive(Clone, Copy)]
+enum FirstScan {
+    /// It panics.
+    Panics,
+    /// It reports a defect of the scanner, which is no verdict.
+    Defect,
+    /// It fails to derive the hints, which is no verdict either.
+    NoHints,
+}
+
+/// A scanner whose first scan fails without a verdict and which accepts
+/// every later one.
+struct FailsOnce {
+    first: FirstScan,
     calls: Mutex<usize>,
 }
 
-impl Scanner for PanicsOnce {
+impl Scanner for FailsOnce {
     fn version(&self) -> &str {
-        "test: panics once"
+        "test: fails once"
     }
 
     fn max_input_bytes(&self) -> u64 {
@@ -369,17 +381,29 @@ impl Scanner for PanicsOnce {
     fn scan(&self, _: &[u8], _: ImageType) -> Result<DisplayHints, DeriveError> {
         let mut calls = self.calls.lock().unwrap_or_else(PoisonError::into_inner);
         *calls += 1;
-        if *calls == 1 {
-            drop(calls);
-            panic!("the test scanner panics on purpose");
+        if *calls > 1 {
+            return Ok(test_hints());
         }
-        Ok(test_hints())
+        drop(calls);
+        match self.first {
+            FirstScan::Panics => panic!("the test scanner panics on purpose"),
+            FirstScan::Defect => Err(DeriveError::Refused(Refusal::Defect(
+                "the test scanner reports a defect",
+            ))),
+            FirstScan::NoHints => Err(DeriveError::Preview(
+                "the test scanner derives no hints".to_owned(),
+            )),
+        }
     }
 }
 
-#[sqlx::test(migrations = false)]
-async fn a_scanner_panic_keeps_no_verdict_and_the_retry_scans_again(pool: PgPool) {
-    let scanner = Arc::new(PanicsOnce::default());
+/// A scan that ends without a verdict answers 500, keeps nothing and frees
+/// the gate, and the retry scans again.
+async fn a_scan_without_a_verdict_keeps_nothing(pool: PgPool, first: FirstScan) {
+    let scanner = Arc::new(FailsOnce {
+        first,
+        calls: Mutex::new(0),
+    });
     let storage = Arc::new(FakeStorage::new());
     let hosted = HostedMedia::new(
         storage.clone(),
@@ -413,6 +437,21 @@ async fn a_scanner_panic_keeps_no_verdict_and_the_retry_scans_again(pool: PgPool
     assert_eq!(hosted.scans.tasks(), 0);
     assert_eq!(hosted.scans.free_slots(), 1);
     assert_eq!(hosted.scans.accounts(), 0);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_scanner_panic_keeps_no_verdict_and_the_retry_scans_again(pool: PgPool) {
+    a_scan_without_a_verdict_keeps_nothing(pool, FirstScan::Panics).await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_scanner_defect_keeps_no_verdict_and_the_retry_scans_again(pool: PgPool) {
+    a_scan_without_a_verdict_keeps_nothing(pool, FirstScan::Defect).await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_scan_that_derives_no_hints_keeps_no_verdict_and_the_retry_scans_again(pool: PgPool) {
+    a_scan_without_a_verdict_keeps_nothing(pool, FirstScan::NoHints).await;
 }
 
 /// A scanner that refuses the bytes it was told to with
@@ -1051,6 +1090,12 @@ fn the_image_scanner_gives_the_pinned_verdicts() {
             ImageType::Png,
             "image_over_limit",
         ),
+        (
+            "an animated PNG of one frame",
+            images::apng_of_one_frame(),
+            ImageType::Png,
+            "image_over_limit",
+        ),
         ("a PNG cut in half", cut, ImageType::Png, "image_truncated"),
         (
             "a PNG with bytes after it",
@@ -1085,11 +1130,8 @@ fn the_image_scanner_gives_the_pinned_verdicts() {
     ];
     let scanner = ImageScanner::new();
     for (name, bytes, declared, pinned) in &table {
-        let verdict = match scanner.scan(bytes, *declared) {
-            Ok(_) => Verdict::Accepted,
-            Err(DeriveError::Refused(refusal)) => Verdict::of(&Err(refusal)),
-            Err(err) => panic!("{name}: {err}"),
-        };
+        let verdict = Verdict::of(&scanner.scan(bytes, *declared))
+            .unwrap_or_else(|detail| panic!("the scanner met a defect on {name}: {detail}"));
         assert_eq!(
             verdict.as_str(),
             *pinned,
