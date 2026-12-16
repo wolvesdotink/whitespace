@@ -16,12 +16,20 @@ export const HUB_ROOT_KEY = fromHex(fixture.hub_root_key);
 export const AUTHOR = fixture.account;
 /** The hub's statement of the author's root key, as the directory serves it. */
 export const ROOT_KEY_STATEMENT = b64(fixture.root_key_statement);
+/** The id of the fixture's post signed by a revoked device key. */
+export const REVOKED_POST_ID = fixture.revoked.post_id;
 /** The text of the fixture's post. */
 export const TEXT = "Hello from the fixture.";
 
+/**
+ * The fixture's posts: `active` is signed by a device key in good
+ * standing, `revoked` by one whose revocation the standing records.
+ */
+export type Entry = "active" | "revoked";
+
 /** The post envelope, with the account it claims replaced by `account` if given. */
-function envelope(account?: string): string {
-  const bytes = fromHex(fixture.active.post);
+function envelope(entry: Entry, account?: string): string {
+  const bytes = fromHex(fixture[entry].post);
   // The account field follows the 42 bytes of the envelope header and the
   // version byte (posts protocol section 7).
   if (account !== undefined) bytes.set(fromHex(account), 43);
@@ -29,21 +37,28 @@ function envelope(account?: string): string {
 }
 
 /**
- * A page with the fixture's post, as `GET /posts/feed` or
- * `GET /posts/by-account/{account}` serves it. `claim` makes the envelope
- * name another author; `standings` replaces the key standings.
+ * A page with the fixture's posts, as `GET /posts/feed` or
+ * `GET /posts/by-account/{account}` serves it: by default the active one.
+ * `claim` makes each envelope name another author; `standings` replaces
+ * the key standings, which are otherwise those of the entries.
  */
-export function signedPage({ claim, standings }: { claim?: string; standings?: string[] } = {}) {
+export function signedPage({
+  claim,
+  standings,
+  entries = ["active"],
+}: {
+  claim?: string;
+  standings?: string[];
+  entries?: readonly Entry[];
+} = {}) {
   return {
-    posts: [
-      {
-        post: envelope(claim),
-        post_id: fixture.active.post_id,
-        publication: b64(fixture.active.record),
-      },
-    ],
+    posts: entries.map((entry) => ({
+      post: envelope(entry, claim),
+      post_id: fixture[entry].post_id,
+      publication: b64(fixture[entry].record),
+    })),
     directory: {
-      key_standings: standings ?? [b64(fixture.active.standing)],
+      key_standings: standings ?? entries.map((entry) => b64(fixture[entry].standing)),
       hub_key_certificates: fixture.hub_key_certificates.map(b64),
     },
     rule: "newest_first" as const,

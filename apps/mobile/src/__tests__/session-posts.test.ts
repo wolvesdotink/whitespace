@@ -13,6 +13,7 @@ import { environmentFor, newDevice, startedController } from "../testing/session
 import {
   AUTHOR,
   HUB_ROOT_KEY,
+  REVOKED_POST_ID,
   ROOT_KEY_STATEMENT,
   SIGNED_AT,
   signedPage,
@@ -70,6 +71,22 @@ describe("posts of other accounts", () => {
     });
     expect(await api.readPostsOf(AUTHOR, null)).toEqual(feed);
     expect(rootKeyRequests(hub, AUTHOR)).toBe(1);
+  });
+
+  it("show a post signed by a revoked device key as unverified, in its place", async () => {
+    const { hub, api } = await signedIn();
+    hub.rootKeys.set(AUTHOR, ROOT_KEY_STATEMENT);
+    hub.pages.set("feed", signedPage({ entries: ["revoked", "active"] }));
+    expect(await api.readFeed(null)).toEqual({
+      ok: true,
+      value: {
+        posts: [
+          { kind: "unverified", id: REVOKED_POST_ID },
+          expect.objectContaining({ kind: "text", author: AUTHOR, text: TEXT }),
+        ],
+        nextCursor: null,
+      },
+    });
   });
 
   it("keep the root key pinned when the hub states another one later in the session", async () => {
