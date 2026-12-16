@@ -20,14 +20,13 @@ jobs:
     runs-on: ubuntu-latest
     # The job's commands took 4.6 minutes with a warm cache and 10 minutes
     # cold on a 4-core imitation of the hosted runner on a busy machine.
-    # The runner ran the old job's steps 1.1 to 1.5 times slower than
-    # that imitation, and checkout, toolchain, cache and service take
-    # another minute or two, so expect about 8 minutes warm and 15 cold.
-    # The limit is twice the warm time plus a margin, and still lets a
-    # cold run finish: a run cancelled on main saves no cache, and every
-    # run after it would then build cold. See "Test speed in CI" in
-    # CONTRIBUTING.md.
-    timeout-minutes: 20
+    # The runner ran the old job's steps 1.1 to 1.5 times slower than that
+    # imitation, and setup takes another minute or two, so expect 6 to 9
+    # minutes warm and 12 to 17 cold. The limit leaves room for a cold run
+    # on a slow day: a run cancelled on main saves no cache, every run after
+    # it builds cold, and a cold run that does not fit would be cancelled
+    # again. See "Test speed in CI" in CONTRIBUTING.md.
+    timeout-minutes: 30
     services:
       postgres:
         # Keep the image in step with compose.yaml.
@@ -80,8 +79,9 @@ jobs:
           # On its first start the image runs a temporary server on the
           # Unix socket only, which can pass the health check. Wait for
           # the real server, which also listens on TCP.
-          for _ in $(seq 1 30); do
-            docker exec "$POSTGRES_CONTAINER" pg_isready -q -h 127.0.0.1 -U whitespace -d whitespace && break
+          for i in $(seq 1 30); do
+            if docker exec "$POSTGRES_CONTAINER" pg_isready -q -h 127.0.0.1 -U whitespace -d whitespace; then break; fi
+            if [ "$i" = 30 ]; then echo "::error::Postgres did not listen on TCP within 30 seconds"; exit 1; fi
             sleep 1
           done
           docker exec "$POSTGRES_CONTAINER" psql -h 127.0.0.1 -U whitespace -d whitespace -v ON_ERROR_STOP=1 \
@@ -107,6 +107,20 @@ jobs:
       # a few slow binaries left most cores idle.
       - name: Test the workspace
         run: cargo nextest run --workspace --locked --profile ci
+      # sqlx::test names a test's database after the test file and the
+      # function. Two packages can each have a tests/outbox.rs, and two
+      # tests of the same name in them would share a database and fail
+      # at random when they run at the same time.
+      - name: Check that test names do not repeat across same-named test files
+        run: |
+          dup=$(cargo nextest list --workspace --locked --message-format json \
+            | jq -r '."rust-suites"[] | select(.kind=="test" or .kind=="example")
+                     | ."binary-name" as $b | .testcases | keys[] | "\($b)::\(.)"' \
+            | sort | uniq -d)
+          if [ -n "$dup" ]; then
+            echo "::error::Tests in same-named test files share a name, so their sqlx::test databases would collide: $dup"
+            exit 1
+          fi
       # Nextest does not run doc tests.
       - name: Run the doc tests
         run: cargo test --workspace --doc --locked

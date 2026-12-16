@@ -390,7 +390,7 @@ fn a_retired_directory_key_stops_the_start_whatever_its_since() {
 }
 
 #[test]
-fn every_route_is_described() {
+fn every_directory_route_is_described() {
     let mut registry = ws_core::ModuleRegistry::new();
     registry
         .register(ws_directory::Directory::new())

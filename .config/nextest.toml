@@ -16,9 +16,11 @@ nextest-version = { recommended = "0.9.152" }
 fail-fast = false
 # Show each failure as it happens and again at the end of the log.
 failure-output = "immediate-final"
-# A test that runs longer than this is reported as slow. Nothing is
-# terminated: like cargo test, CI sets no time limit per test.
-slow-timeout = "60s"
+# A test that runs longer than this is reported as slow. A test still
+# running after five periods is ended and fails, so a hung test cannot
+# hold the job until its limit, where a cancelled run saves no cache.
+# The slowest tests take under two minutes on a busy machine.
+slow-timeout = { period = "60s", terminate-after = 5 }
 
 # The longest tests, at 30 to 40 seconds each where most take well under
 # one. Starting them first keeps them from holding up the end of a run.
