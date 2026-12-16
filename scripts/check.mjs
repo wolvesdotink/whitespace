@@ -11,6 +11,7 @@ import {
   FILE_RULES,
   hostileLints,
   isText,
+  listedRoutes,
   operations,
   ratchet,
   routeTables,
@@ -58,8 +59,14 @@ findings.push(...hostile.findings);
 // Route tables restate the API; api/openapi.json is generated from the code
 // and a test keeps it current.
 const ops = operations(JSON.parse(read("api/openapi.json")));
-for (const path of files) {
-  if (path.endsWith(".md")) findings.push(...routeTables(path, read(path), ops));
+const markdown = [...files].filter((path) => path.endsWith(".md"));
+const routesOf = new Map(markdown.map((path) => [path, listedRoutes(path, read(path), ops)]));
+for (const path of markdown) {
+  // The routes the other files list, for a table that lists a part.
+  const elsewhere = new Set(
+    [...routesOf].filter(([other]) => other !== path).flatMap(([, routes]) => [...routes]),
+  );
+  findings.push(...routeTables(path, read(path), ops, elsewhere));
 }
 
 // Type assertions Biome cannot prove safe, in code outside tests, test

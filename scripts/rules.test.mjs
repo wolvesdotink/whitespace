@@ -15,6 +15,7 @@ import {
   homePath,
   hostileLints,
   jsTestClock,
+  listedRoutes,
   operations,
   ratchet,
   routeTables,
@@ -637,4 +638,56 @@ test("route tables must match the OpenAPI document", () => {
   // A mount prefix stated in the file.
   const mounted = `Mounted under \`/directory\`.\n\n${table(["| `GET /hub-keys` | 200 |"])}`;
   assert.deepEqual(routeTables("a.md", mounted, ops), []);
+});
+
+test("route tables are found by their routes, checked for every prefix, and a partial one must be covered elsewhere", () => {
+  const ops = operations({
+    paths: {
+      "/social/me": { get: { responses: { 200: {}, 401: {} } } },
+      "/social/following": { get: { responses: { 200: {} } } },
+      "/posts/feed": { get: { responses: { 200: {}, 401: {} } } },
+      "/posts/{id}": { get: { responses: { 200: {}, 404: {} } } },
+    },
+  });
+  const found = (text, elsewhere) =>
+    routeTables("a.md", text, ops, elsewhere).map(({ line, message }) => `${line}: ${message}`);
+  // The past mistakes: a table of two prefixes missed a route, a table
+  // whose route column has another header went unchecked, and a status
+  // column not named "Answers" was never compared.
+  const two = [
+    "| Does | Endpoint | Statuses |",
+    "|---|---|---|",
+    "| Reads me | `GET /social/me` | 200, 401 |",
+    "| Reads the feed | `GET /posts/feed` | 200 |",
+    "| Reads one | `GET /posts/{id}` | 200, 404 |",
+  ].join("\n");
+  assert.deepEqual(found(two), [
+    "4: GET /posts/feed answers 200, 401 in api/openapi.json, the table says 200",
+    "1: the table lists routes under /social but not GET /social/following, which api/openapi.json has",
+  ]);
+  // A marked table that lists a part: what it leaves out must be listed in
+  // another file.
+  const part = [
+    "<!-- check-allow(route-table): only the routes of the feed -->",
+    "| Route | Does |",
+    "|---|---|",
+    "| `GET /posts/feed` | The feed |",
+  ].join("\n");
+  assert.deepEqual(found(part, new Set(["GET /posts/{id}"])), []);
+  assert.deepEqual(found(part, new Set()), [
+    "2: the table lists part of /posts on purpose, but no other route table lists GET /posts/{id}, which api/openapi.json has",
+  ]);
+  // A table that refers to routes, several to a cell or with a wildcard,
+  // is checked for routes that do not exist, not for the ones it leaves out.
+  const refer = [
+    "| Class | Routes |",
+    "|---|---|",
+    "| `read` | `GET /posts/{id}`, `GET /posts/gone` |",
+    "| `directory` | every `GET /directory/...` |",
+    "| `other` | prose that names `GET /social/me` in passing |",
+  ].join("\n");
+  assert.deepEqual(found(refer), [
+    "3: GET /posts/gone is not an operation of api/openapi.json: fix the route or remove the row",
+  ]);
+  assert.deepEqual([...listedRoutes("a.md", refer, ops)], ["GET /posts/{id}", "GET /posts/gone"]);
 });
