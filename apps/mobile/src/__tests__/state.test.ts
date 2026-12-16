@@ -30,11 +30,12 @@ const page = (
   value: { items: ids.map((id) => ({ id })), nextCursor },
 });
 
-/** A list over scripted answers, with the cursors it asked for. */
+/** A list over scripted answers, with the cursors it asked for. An `Error` is thrown. */
 function scripted(
   ...answers: (
     | Outcome<{ items: Item[]; nextCursor: string | null }>
     | Promise<Outcome<{ items: Item[]; nextCursor: string | null }>>
+    | Error
   )[]
 ) {
   const cursors: (string | null)[] = [];
@@ -42,6 +43,7 @@ function scripted(
     cursors.push(cursor);
     const next = answers.shift();
     if (next === undefined) throw new Error("no answer left");
+    if (next instanceof Error) throw next;
     return next;
   });
   return { list, cursors };
@@ -116,6 +118,28 @@ describe("PagedList", () => {
     await list.load();
     expect(cursors).toEqual([null, null]);
     expect(ids(list)).toEqual(["b", "a"]);
+  });
+
+  it("turns a reader that throws into a problem it can try again", async () => {
+    const unexpected = { kind: "unexpected" } as const;
+    const { list } = scripted(
+      new Error("malformed"),
+      page(["b"], "1"),
+      new Error("malformed"),
+      new Error("malformed"),
+    );
+    await expect(list.load()).resolves.toBeUndefined();
+    expect(list.getSnapshot().first).toEqual({ kind: "error", problem: unexpected });
+    await list.retry();
+    expect(ids(list)).toEqual(["b"]);
+    await expect(list.loadMore()).resolves.toBeUndefined();
+    expect(list.getSnapshot().more).toEqual({ kind: "error", cursor: "1", problem: unexpected });
+    await expect(list.refresh()).resolves.toBeUndefined();
+    expect(list.getSnapshot()).toMatchObject({
+      first: { kind: "error", problem: unexpected },
+      items: [{ id: "b" }],
+      refreshing: false,
+    });
   });
 
   it("filters without asking the hub", async () => {

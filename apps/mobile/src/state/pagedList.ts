@@ -66,6 +66,18 @@ export class PagedList<T extends { readonly id: string }> {
     return () => this.#listeners.delete(listener);
   };
 
+  /**
+   * Reads a page. A reader that throws, as on an answer the app cannot
+   * read, gives a problem like any other, so the list never stays loading.
+   */
+  async #page(cursor: string | null): Promise<Outcome<Page<T>>> {
+    try {
+      return await this.#read(cursor);
+    } catch {
+      return { ok: false, problem: { kind: "unexpected" } };
+    }
+  }
+
   #set(next: ListSnapshot<T>): void {
     this.#snapshot = next;
     for (const listener of this.#listeners) listener();
@@ -98,7 +110,7 @@ export class PagedList<T extends { readonly id: string }> {
         ? { ...current, refreshing: true, stale: false }
         : { ...INITIAL, first: { kind: "loading" } },
     );
-    const answer = await this.#read(null);
+    const answer = await this.#page(null);
     if (walk !== this.#walk) return;
     if (answer.ok) {
       this.#set({
@@ -128,7 +140,7 @@ export class PagedList<T extends { readonly id: string }> {
     const walk = this.#walk;
     const cursor = more.cursor;
     this.#set({ ...this.#snapshot, more: { kind: "loading" } });
-    const answer = await this.#read(cursor);
+    const answer = await this.#page(cursor);
     if (walk !== this.#walk) return;
     const current = this.#snapshot;
     this.#set(
