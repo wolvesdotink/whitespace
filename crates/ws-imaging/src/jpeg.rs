@@ -183,6 +183,8 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
     let mut frame: Option<FrameHeader> = None;
     let mut scans = 0u32;
     let mut first_scan_components = 0u8;
+    // Which frame components a sequential scan has coded.
+    let mut scanned: Vec<bool> = Vec::new();
     // Bytes of entropy-coded data in all progressive scans, without
     // restart markers.
     let mut entropy_bytes = 0u64;
@@ -294,6 +296,7 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
                 if height > limits.max_height {
                     return Err(Refusal::OverLimit(Limit::Height));
                 }
+                scanned = vec![false; ids.len()];
                 frame = Some(FrameHeader {
                     width,
                     height,
@@ -338,6 +341,18 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
                         .iter()
                         .position(|&id| id == spec[0])
                         .ok_or(Refusal::Malformed("a JPEG scan of an unknown component"))?;
+                    // Each component in exactly one sequential scan: the
+                    // decoder would take a second scan's data over the
+                    // first's.
+                    let seen = scanned
+                        .get_mut(index)
+                        .ok_or(Refusal::Malformed("a bad JPEG scan header"))?;
+                    if *seen {
+                        return Err(Refusal::Malformed(
+                            "a JPEG component in more than one sequential scan",
+                        ));
+                    }
+                    *seen = true;
                     let missing = Refusal::Malformed("a JPEG scan without its Huffman table");
                     let (dc, ac) = (usize::from(spec[1] >> 4), usize::from(spec[1] & 0x0F));
                     let (h, v) = frame.sampling[index];
@@ -418,6 +433,12 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
     // a cut file, which the decoder would pad with zeros. A sequential scan
     // was read code by code above.
     if frame.progressive && entropy_bytes * 8 < frame.covering_blocks() {
+        return Err(Refusal::Truncated);
+    }
+    // A sequential JPEG whose scans leave out a component, such as a file
+    // of one scan per component cut after the first: the decoder fills the
+    // missing component with zeros.
+    if !frame.progressive && scanned.contains(&false) {
         return Err(Refusal::Truncated);
     }
     let icc_profile = !icc_pieces.is_empty();

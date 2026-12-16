@@ -2068,3 +2068,55 @@ fn exif_structures_hold_no_slack() {
     );
     assert_eq!(check(false, &[Ifd::new(&[make(b"")])]), count);
 }
+
+/// A sequential JPEG with one scan per component must code each component
+/// in exactly one scan. zune-jpeg fills a missing component with zeros.
+#[test]
+fn sequential_scans_cover_each_component_once() {
+    let jpeg = non_interleaved_jpeg(64, 48, 3);
+    assert!(inspect(&jpeg, ImageType::Jpeg).is_ok());
+    let blocks = 64 * 48 / 64;
+    let scan = |component| Scan {
+        components: vec![component],
+        spectral: (0, 63),
+        data: blocks * 2 / 8,
+    };
+    let with_scans = |scans: &[Scan]| crafted_jpeg(0xC0, 64, 48, &[(1, 1); 3], scans);
+    // The file cut after its first scan, with an end marker added. The
+    // scan data is all zeros, so 0xFF 0xDA only starts a scan header.
+    let second = jpeg
+        .windows(2)
+        .enumerate()
+        .filter(|(_, w)| w == &[0xFF, 0xDA])
+        .nth(1)
+        .unwrap()
+        .0;
+    let mut cut = jpeg[..second].to_vec();
+    cut.extend_from_slice(&[0xFF, 0xD9]);
+    assert_eq!(inspect(&cut, ImageType::Jpeg), Err(Refusal::Truncated));
+    // Two of three components; the first twice.
+    assert_eq!(
+        inspect(&with_scans(&[scan(0), scan(1)]), ImageType::Jpeg),
+        Err(Refusal::Truncated)
+    );
+    let repeated = Err(Refusal::Malformed(
+        "a JPEG component in more than one sequential scan",
+    ));
+    assert_eq!(
+        inspect(
+            &with_scans(&[scan(0), scan(1), scan(2), scan(0)]),
+            ImageType::Jpeg
+        ),
+        repeated
+    );
+    // One component twice in one scan.
+    let twice = Scan {
+        components: vec![0, 0],
+        spectral: (0, 63),
+        data: blocks * 2 * 2 / 8,
+    };
+    assert_eq!(
+        inspect(&with_scans(&[twice, scan(1), scan(2)]), ImageType::Jpeg),
+        repeated
+    );
+}
