@@ -1,6 +1,6 @@
 # Notices for code that follows libjpeg-turbo
 
-`src/baseline.rs` of this crate decodes baseline JPEG with the arithmetic of libjpeg-turbo 2.1.5, so that the hub sees the pixels viewers see. Its routines were written in Rust from the C source files listed below. Those files are part of the Independent JPEG Group's software with libjpeg-turbo's modifications, and they are distributed under the IJG licence, whose conditions also apply to software based on the IJG code. `README.ijg` in this folder is the IJG README file of libjpeg-turbo 2.1.5, unaltered, with the copyright and no-warranty notice.
+`src/baseline.rs` of this crate decodes baseline JPEG with the arithmetic of libjpeg-turbo 2.1.5, so that the hub scans exactly the pixels that libjpeg-turbo's default path gives. Its routines were written in Rust from the C source files listed below. Those files are part of the Independent JPEG Group's software with libjpeg-turbo's modifications, and they are distributed under the IJG licence, whose conditions also apply to software based on the IJG code. `README.ijg` in this folder is the IJG README file of libjpeg-turbo 2.1.5, unaltered, with the copyright and no-warranty notice.
 
 This software is based in part on the work of the Independent JPEG Group.
 
