@@ -61,7 +61,7 @@ Example: `a_route_without_a_class_stops_the_start` in `bins/ws-api/tests/rate_li
 
 ## Prove it on the real thing
 
-Mocks agree with your assumptions. The integration tests run against a real Postgres, the client tests in `packages/crypto` run against a real hub process (`bins/ws-api/examples/test_hub.rs`, CI job `client-e2e`), and the WebAssembly module in `packages/crypto` is rebuilt from source in CI and compared byte for byte (`crypto-wasm-build`).
+Mocks agree with your assumptions. The integration tests run against a real Postgres, the client tests in `packages/crypto` run against a real hub process (`bins/ws-api/examples/test_hub.rs`, CI job `client-e2e`), the browser suite in `apps/mobile/e2e` runs the exported web build in Chromium against the same hub, and the WebAssembly module in `packages/crypto` is rebuilt from source in CI and compared byte for byte (`crypto-wasm-build`).
 
 ## Explain a measured number
 

@@ -62,12 +62,14 @@ export async function appReady(page: Page): Promise<void> {
 async function pageState(page: Page): Promise<string> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<null>((resolve) => {
+    // check-allow(test-clock): bounds a read of a page that may hang, for the failure message.
     timer = setTimeout(() => resolve(null), 2_000);
   });
   try {
     const state = await Promise.race([
       page.evaluate(() => ({
         children: document.getElementById("root")?.childElementCount ?? null,
+        // check-allow(test-clock): the page's own running time, for the failure message.
         now: performance.now(),
       })),
       late,

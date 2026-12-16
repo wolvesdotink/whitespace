@@ -629,7 +629,7 @@ export function rustTestClock(path, text) {
 export function isJsTestFile(path) {
   return (
     /\.(?:ts|tsx|js|mjs|cjs)$/.test(path) &&
-    /(^|\/)(__tests__|test|tests|testing)\/|\.test\.[cm]?[jt]sx?$|jest\.[\w.]*setup\.[jt]s$/.test(
+    /(^|\/)(__tests__|test|tests|testing|e2e)\/|\.test\.[cm]?[jt]sx?$|jest\.[\w.]*setup\.[jt]s$/.test(
       path,
     )
   );

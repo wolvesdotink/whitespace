@@ -68,6 +68,7 @@ test("a lock whose owner stopped before it wrote its id is taken over once it is
   mkdirSync(path);
   // Just made: the owner may be about to write its id.
   expect(tryLock(path)).toEqual({ owner: null });
+  // check-allow(test-clock): the lock compares the folder's age with the system clock.
   const then = new Date(Date.now() - 60_000);
   utimesSync(path, then, then);
   expect("release" in tryLock(path), "the lock was taken over").toBe(true);

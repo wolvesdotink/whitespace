@@ -57,11 +57,14 @@ export function secondRun(owner: number | null): Error {
 
 /** Takes the lock at `path`, waiting while another process holds it. */
 export async function lock(path: string): Promise<() => void> {
-  for (let wait = 50; ; wait = Math.min(wait * 2, 1000)) {
-    const taken = tryLock(path);
-    if ("release" in taken) return taken.release;
+  let taken = tryLock(path);
+  let wait = 50;
+  while (!("release" in taken)) {
     await new Promise((resolve) => setTimeout(resolve, wait));
+    wait = Math.min(wait * 2, 1000);
+    taken = tryLock(path);
   }
+  return taken.release;
 }
 
 /**
@@ -99,6 +102,7 @@ function ownerOf(path: string): number | null | "gone" {
   }
   if (!Number.isInteger(pid) || pid <= 0) {
     try {
+      // check-allow(test-clock): a folder's age is measured against the system clock.
       return Date.now() - statSync(path).mtimeMs > ID_WRITE_MS ? "gone" : null;
     } catch {
       return "gone";
