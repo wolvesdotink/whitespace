@@ -463,6 +463,30 @@ test("JS clocks and waits are caught in every spelling", () => {
     "test-clock:11",
     "test-clock:14",
   ]);
+  // A substitution's braces are code around it too, a closed substitution
+  // leaves none open, and a `$` without a brace opens none. A comment and an
+  // empty string end where they say.
+  const blocks = [
+    "while (!done()) {",
+    "  log(`$" + "{n}`);",
+    "  await new Promise((r) => setTimeout(r, 10));",
+    "}",
+    "function f() {",
+    "  return new RegExp(`^$" + "{n}$`);",
+    "}",
+    `const t = ${now};`,
+    `/* a */${now};`,
+    `/* a *//* b */ const x = ${now};`,
+    `const empty = ""; const e = ${now};`,
+    `/*/ ${now} */ const y = 1;`,
+    `const s = "a"/* ${now} */;`,
+  ].join("\n");
+  assert.deepEqual(found(blocks), [
+    "test-clock:8",
+    "test-clock:9",
+    "test-clock:10",
+    "test-clock:11",
+  ]);
 });
 
 test("in a Rust source only the #[cfg(test)] items count as tests", () => {
