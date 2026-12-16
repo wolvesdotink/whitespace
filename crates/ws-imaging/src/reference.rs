@@ -121,7 +121,7 @@ fn pixels_match_the_reference_decoder() {
         }
         cases += 1;
     }
-    assert_eq!(cases, 233);
+    assert_eq!(cases, 235);
 }
 
 /// The orientation maps against Pillow's `ImageOps.exif_transpose`, which

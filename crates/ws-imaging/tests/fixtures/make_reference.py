@@ -538,6 +538,21 @@ def pillow_picture(width, height):
     return image
 
 
+def renumber_restarts(data, number):
+    """The JPEG with its k-th restart marker, from 0, made 0xFF, 0xD0 +
+    number(k)."""
+    out = bytearray(data)
+    start = out.index(b"\xFF\xDA")
+    i = start + 2 + struct.unpack(">H", out[start + 2:start + 4])[0]
+    k = 0
+    while i < len(out) - 1:
+        if out[i] == 0xFF and 0xD0 <= out[i + 1] <= 0xD7:
+            out[i + 1] = 0xD0 + number(k)
+            k += 1
+        i += 2 if out[i] == 0xFF else 1
+    return bytes(out)
+
+
 def exif_orientation(value):
     tiff = b"II*\0" + struct.pack("<IH", 8, 1) + struct.pack("<HHII", 0x112, 3, 1, value) + struct.pack("<I", 0)
     return segment(0xE1, b"Exif\0\0" + tiff)
@@ -570,6 +585,14 @@ def main():
     jpeg("420-restart-row", colour_jpeg(37, 29, s420, restart=3))
     jpeg("420-restart-longer-than-scan", colour_jpeg(37, 29, s420, restart=100))
     jpeg("420-restart-fill-bytes", colour_jpeg(37, 29, s420, restart=2, fill=3))
+    # 37 by 29 pixels at 4:4:4 are 20 MCUs: 20 intervals of one, whose
+    # markers run from RST0 to RST7 twice, then RST0 to RST2. Numbered on
+    # past RST7 instead, the ninth marker is 0xFFD8, start of image, and
+    # the walk refuses it as a restart marker out of place.
+    s444 = [(1, 1)] * 3
+    jpeg("444-restart-1-wraps", colour_jpeg(37, 29, s444, restart=1))
+    unwrapped = renumber_restarts(colour_jpeg(37, 29, s444, restart=1), lambda k: k % 16)
+    refused("jpeg", "444-restart-numbered-past-rst7", unwrapped, "malformed", (37, 29))
     # The stored pixels with each EXIF orientation, at odd and even sizes;
     # the crate turns them as the orientation test pins.
     for orientation in range(1, 9):

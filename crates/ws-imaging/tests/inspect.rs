@@ -1753,6 +1753,23 @@ fn damaged_sequential_scans_are_refused() {
         )),
         after
     );
+    // Intervals of 2 blocks, 4 bits padded to a byte: 32 intervals, whose
+    // 31 markers run from RST0 to RST7 and wrap to RST0 after each RST7.
+    // Numbered on past RST7, the ninth marker is 0xFFD8, start of image,
+    // which the walk refuses as a restart marker out of place; so is the
+    // ninth marker alone made 0xFFD8.
+    let numbered = |number: &dyn Fn(u8) -> u8| {
+        let pieces: Vec<(&[u8], Option<u8>)> = (0..32u8)
+            .map(|k| (&[0x0F][..], (k < 31).then(|| 0xD0 + number(k))))
+            .collect();
+        file(Some(2), &pieces)
+    };
+    assert_eq!(check(numbered(&|k| k % 8)), Ok(()));
+    assert_eq!(check(numbered(&|k| k % 16)), out_of_place);
+    assert_eq!(
+        check(numbered(&|k| if k == 8 { 8 } else { k % 8 })),
+        out_of_place
+    );
     // Data after the last block, and after the last block of an interval.
     assert_eq!(check(file(None, &[(&[0; 17], None)])), after);
     assert_eq!(
