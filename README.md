@@ -26,6 +26,7 @@ crates/       Rust library crates
   ws-crypto   ML-KEM, ML-DSA, XChaCha20-Poly1305 and BLAKE3, the only code that touches algorithms
   ws-mls      Spike: MLS with the pure post-quantum suite through OpenMLS
   ws-protocol Storage, identity, posts and key directory protocol formats: manifests, grants, leases, device certificates, signed requests, posts, directory answers
+  ws-imaging  Inspects untrusted images for the hub: limits, metadata checks, display hints and previews
   ws-storage  Storage provider side of the storage protocol: uploads under grants, leases, expiry and restart recovery
   modules/    Feature modules, one crate each. No module depends on another
     identity  Accounts, device keys, revocations and the check of signed requests
@@ -539,3 +540,5 @@ One directory belongs to one provider process, and opening a directory that anot
 ## Licence
 
 Whitespace is licensed under the GNU Affero General Public License, version 3 only. See [LICENSE](LICENSE).
+
+This software is based in part on the work of the Independent JPEG Group. The JPEG decoder in `crates/ws-imaging` follows libjpeg-turbo's routines under the IJG licence; [crates/ws-imaging/licenses/libjpeg-turbo](crates/ws-imaging/licenses/libjpeg-turbo) holds its README and notices.

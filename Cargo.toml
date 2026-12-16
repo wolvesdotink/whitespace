@@ -29,6 +29,9 @@ getrandom = "0.4.4"
 # Display names and bios: Unicode properties for the character rules. Already
 # in the tree through url and idna, so it adds no crate.
 icu_properties = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
+# ws-imaging decodes WebP and encodes its previews with it. Pure Rust,
+# no unsafe code. See docs/decisions/0003-image-library.md.
+image-webp = { version = "0.2.5", default-features = false }
 # The WebAssembly adapter of ws-ffi. Already in the tree through
 # getrandom's wasm_js backend.
 js-sys = "0.3.107"
@@ -43,6 +46,11 @@ openmls_traits = { version = "=0.7.0-rc.2", default-features = false, features =
 # Without "fork" and "timeout". Our tests use neither, and their
 # subprocess code does not build for wasm32-wasip1, where CI runs the
 # ws-crypto tests.
+# ws-imaging checks that each zlib stream of a PNG ends where its chunks
+# end. Already in the tree through png. Forbids unsafe code.
+miniz_oxide = { version = "0.8.9", default-features = false }
+# ws-imaging decodes PNG and APNG with it. Pure Rust, no unsafe code.
+png = { version = "0.18.1", default-features = false }
 proptest = { version = "1.12.0", default-features = false, features = ["std", "bit-set"] }
 # Directory-relative file operations without unsafe code, for the
 # filesystem backend of ws-storage.
