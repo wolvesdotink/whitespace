@@ -611,16 +611,17 @@ pub(crate) async fn publish(
 
     // The serialized section: the counter row, held until the commit, and
     // the publication time read after it, stored, and never before the
-    // receipt time of the post or of its manifest (section 12.2).
+    // receipt time. Nor before the manifest's (section 12.2): the media
+    // module stored that reading of the same hub clock, which never goes
+    // back, before this transaction read the manifest's receipt.
     let last: i64 = sqlx::query_scalar("SELECT value FROM posts.publication_counter FOR UPDATE")
         .fetch_one(&mut *tx)
         .await?;
+    let now = directory.hub_clock_at_least(&mut tx, received_at).await?;
     let manifest_received = match &media {
         Media::Held { id, receipt, .. } => Some((*id, receipt.received_at)),
         Media::None | Media::Missing(_) => None,
     };
-    let floor = manifest_received.map_or(received_at, |(_, at)| at.max(received_at));
-    let now = directory.hub_clock_at_least(&mut tx, floor).await?;
     hook!(env, PublishLocked);
     if check::timed(
         &post,

@@ -531,6 +531,11 @@ async fn the_manifest_signer_is_checked_at_the_manifest_receipt_time(pool: PgPoo
         .assert_status(StatusCode::CREATED);
     let read = site.read(&post_id(&envelope)).await;
     site.verify_read(&read, &media_key(), START + 10).await;
+    // A retry is checked with the manifest's receipt time too, and gets
+    // the record.
+    site.publish(&quill, &envelope)
+        .await
+        .assert_status(StatusCode::OK);
 
     // Revoked at the manifest's receipt time: refused, and a post that
     // names it is withheld.
@@ -613,4 +618,42 @@ async fn a_deleted_post_keeps_no_manifest_id(pool: PgPool) {
         .assert_status(StatusCode::NO_CONTENT);
     assert_eq!(named().await, None);
     let _: AccountId = quill.account;
+}
+
+/// A post whose manifest the hub no longer holds is withheld from every
+/// route. Only an account's erasure gets there: the media module's handler
+/// may remove the manifests before this module's handler removes the
+/// posts.
+#[sqlx::test(migrations = false)]
+async fn a_post_whose_manifest_is_gone_is_withheld(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let quill = site.creator(account(1), 1).await;
+    let reader = account(2);
+    site.follow(reader, quill.account).await;
+    let images = [photo(1)];
+    let manifest = quill.manifest(&images);
+    let manifest_id = site.accept_manifest(&quill, &manifest, &images).await;
+    let envelope = quill.image_post(
+        &manifest,
+        vec![images[0].block(AspectRatio::Portrait4x5, "")],
+    );
+    site.publish(&quill, &envelope)
+        .await
+        .assert_status(StatusCode::CREATED);
+    sqlx::query("UPDATE test_media.manifests SET envelope = NULL WHERE manifest_id = $1")
+        .bind(&manifest_id.to_bytes()[..])
+        .execute(&site.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+
+    site.read(&post_id(&envelope))
+        .await
+        .assert_refused(StatusCode::NOT_FOUND, "post_not_found");
+    assert!(
+        site.account_page(quill.account, "")
+            .await
+            .post_ids()
+            .is_empty()
+    );
+    assert!(site.feed(reader, "").await.post_ids().is_empty());
 }

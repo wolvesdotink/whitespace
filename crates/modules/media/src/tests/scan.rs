@@ -12,7 +12,7 @@ use axum::http::StatusCode;
 use sqlx::PgPool;
 use ws_core::{ImageHints, ManifestRecords, Migration, Module, ObjectHints};
 use ws_imaging::{DeriveError, DisplayHints, ImageType, MediaProcessor, Refusal, RustProcessor};
-use ws_protocol::{AccountId, ContentId, MediaType};
+use ws_protocol::{AccountId, ContentId, MediaType, ObjectRole};
 
 use super::common::{
     BASE_URL, Creator, FakeStorage, GRANT_SEED, Item, START, Site, TERM, WAIT_LIMIT, account,
@@ -1203,6 +1203,89 @@ async fn the_hints_of_each_accepted_image_are_kept_and_read_back(pool: PgPool) {
     assert_eq!(hints, expected);
     // The JPEG is 16 by 12 pixels and turned a quarter.
     assert_eq!((hints[1].hints.width, hints[1].hints.height), (12, 16));
+}
+
+/// A post names originals only, so a preview's hints are kept with its
+/// verdict but not read for the manifest.
+#[sqlx::test(migrations = false)]
+async fn only_the_hints_of_originals_are_read(pool: PgPool) {
+    let (site, _) = site_with(pool, Arc::new(ImageScanner::new()), 1).await;
+    let quill = site.creator(account(1), 1).await;
+    let original = images::png(1);
+    let preview = images::jpeg(1);
+    let items = [
+        Item {
+            media_type: MediaType::Png,
+            ..Item::of(&original)
+        },
+        Item {
+            role: ObjectRole::Preview,
+            ..Item::of(&preview)
+        },
+    ];
+    let envelope = quill.manifest_with(&items, START, None);
+    site.storage.put(&original);
+    site.storage.put(&preview);
+    site.register(&quill, &envelope)
+        .await
+        .assert_status(StatusCode::CREATED);
+    let id = ContentId::of(&envelope);
+    let hints = hints_of(&site.pool, &[id]).await;
+    assert_eq!(
+        hints,
+        [ObjectHints {
+            manifest_id: id,
+            content_id: ContentId::of(&original),
+            hints: derived(&original, ImageType::Png),
+        }]
+    );
+}
+
+/// The posts module locks a manifest shared: two publications naming it
+/// hold the lock at once, while a deletion waits for both.
+#[sqlx::test(migrations = false)]
+async fn the_lock_posts_take_on_a_manifest_is_shared(pool: PgPool) {
+    let (site, _) = site_with(pool, Arc::new(ImageScanner::new()), 1).await;
+    let id = ContentId::of(b"a manifest");
+    let mut first = site
+        .pool
+        .begin()
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    crate::MediaRecords
+        .lock_manifest(&mut first, &id)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let mut second = site
+        .pool
+        .begin()
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    // An exclusive lock would make this wait, and fail at the timeout.
+    sqlx::query("SET LOCAL lock_timeout = '10s'")
+        .execute(&mut *second)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    crate::MediaRecords
+        .lock_manifest(&mut second, &id)
+        .await
+        .unwrap_or_else(|err| panic!("the second shared lock waited: {err}"));
+    // The deletion's exclusive lock does not get it while they hold it.
+    let mut deletion = site
+        .pool
+        .begin()
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let taken: bool = sqlx::query_scalar("SELECT pg_try_advisory_xact_lock($1, $2)")
+        .bind(crate::store::MANIFEST_LOCK_CLASS)
+        .bind(crate::store::manifest_lock_key(&id))
+        .fetch_one(&mut *deletion)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert!(!taken);
+    for tx in [first, second, deletion] {
+        tx.rollback().await.unwrap_or_else(|err| panic!("{err}"));
+    }
 }
 
 /// Verdicts kept before migration 4 hold no hints. The migration removes
