@@ -44,3 +44,118 @@ export async function holdCore(page: Page, coreChunk: string): Promise<HeldCore>
   );
   return { requested: () => asked, release };
 }
+
+/**
+ * The account id the hub gives `handle`, read straight from the hub, not
+ * through a page: `GET /profiles/{handle}` needs no signature.
+ */
+export async function hubAccountOf(hubUrl: string, handle: string): Promise<string> {
+  const answer = await fetch(new URL(`/profiles/${handle}`, hubUrl));
+  if (!answer.ok)
+    throw new Error(`The hub answered ${answer.status} for the profile of @${handle}`);
+  const body: unknown = await answer.json();
+  if (typeof body !== "object" || body === null || !("account" in body)) {
+    throw new Error(`The hub's profile of @${handle} has no account`);
+  }
+  return String(body.account);
+}
+
+/**
+ * The ids of the posts the hub holds for `account` and serves to anyone,
+ * newest first: the first page of `GET /posts/by-account/{account}`, which
+ * needs no signature.
+ */
+export async function hubPostIds(hubUrl: string, account: string): Promise<string[]> {
+  const answer = await fetch(new URL(`/posts/by-account/${account}?limit=50`, hubUrl));
+  if (!answer.ok) throw new Error(`The hub answered ${answer.status} for the posts of ${account}`);
+  const body: unknown = await answer.json();
+  if (
+    typeof body !== "object" ||
+    body === null ||
+    !("posts" in body) ||
+    !Array.isArray(body.posts)
+  ) {
+    throw new Error(`The hub's page of posts of ${account} has no list`);
+  }
+  return body.posts.map((post: unknown) =>
+    typeof post === "object" && post !== null && "post_id" in post ? String(post.post_id) : "",
+  );
+}
+
+/** Whether `request` publishes a post: `PUT /posts/{post_id}`. */
+function isPublication(url: URL, method: string): boolean {
+  return method === "PUT" && /^\/posts\/[0-9a-f]+$/.test(url.pathname) && isHubRequest(url);
+}
+
+export interface LostAnswers {
+  /** How many publications the page sent since this started. */
+  sent(): number;
+  /** Lets publications through again. */
+  stop(): Promise<void>;
+}
+
+/**
+ * Loses the hub's answer to every post `page` publishes: with `delivered`,
+ * the hub gets the post and stores it, and the page sees the connection
+ * break before the answer; without, the post never reaches the hub.
+ */
+export async function loseAnswers(page: Page, delivered: boolean): Promise<LostAnswers> {
+  let sent = 0;
+  const handler = async (route: Route) => {
+    const request = route.request();
+    if (!isPublication(new URL(request.url()), request.method())) {
+      await route.fallback();
+      return;
+    }
+    sent += 1;
+    if (delivered) {
+      const answer = await route.fetch();
+      if (!answer.ok()) throw new Error(`The hub refused the post: ${answer.status()}`);
+    }
+    await route.abort("connectionreset");
+  };
+  await page.route(isHubRequest, handler);
+  return { sent: () => sent, stop: () => page.unroute(isHubRequest, handler) };
+}
+
+export interface HeldPublication {
+  /** Resolves once the page sent a publication, which stays unanswered. */
+  readonly sent: Promise<void>;
+  /**
+   * Lets publications through again, and ends the held ones the page has not
+   * given up on yet: `answer` sends them on to the hub, whose answer reaches
+   * the page; `drop` breaks their connection before they reach it.
+   */
+  release(how: "answer" | "drop"): Promise<void>;
+}
+
+/** Holds every post `page` publishes without an answer, as a hub that hangs. */
+export async function holdPublications(page: Page): Promise<HeldPublication> {
+  const held: Route[] = [];
+  let arrived = () => {};
+  const sent = new Promise<void>((resolve) => {
+    arrived = resolve;
+  });
+  const handler = async (route: Route) => {
+    const request = route.request();
+    if (!isPublication(new URL(request.url()), request.method())) {
+      await route.fallback();
+      return;
+    }
+    held.push(route);
+    arrived();
+  };
+  await page.route(isHubRequest, handler);
+  return {
+    sent,
+    release: async (how) => {
+      await page.unroute(isHubRequest, handler);
+      // A request the page aborted is gone already, and Playwright refuses to end it again.
+      await Promise.all(
+        held.map((route) =>
+          (how === "answer" ? route.continue() : route.abort("connectionreset")).catch(() => {}),
+        ),
+      );
+    },
+  };
+}
