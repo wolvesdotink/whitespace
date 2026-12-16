@@ -27,8 +27,8 @@ use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{
-    AccountStanding, AnsweredStanding, AppState, FollowGraph, HubDirectory, KeyDirectory, Problem,
-    SignedRequest,
+    AccountStanding, AnsweredStanding, AppState, FollowGraph, HubDirectory, KeyDirectory,
+    LimitClass, Problem, SignedRequest, limited,
 };
 use ws_protocol::identity::CanonicalQuery;
 use ws_protocol::limits::MAX_ENVELOPE_LEN;
@@ -66,9 +66,14 @@ struct Shared {
 /// The routes.
 pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
     OpenApiRouter::default()
-        .routes(routes!(put_post, get_post, delete_post))
-        .routes(routes!(list_account_posts))
-        .routes(routes!(get_feed))
+        // Rate limit classes, see the README.
+        .routes(limited(
+            LimitClass::PostWrite,
+            routes!(put_post, delete_post),
+        ))
+        .routes(limited(LimitClass::PostRead, routes!(get_post)))
+        .routes(limited(LimitClass::PostRead, routes!(list_account_posts)))
+        .routes(limited(LimitClass::Feed, routes!(get_feed)))
         .layer(DefaultBodyLimit::max(BODY_LIMIT_BYTES))
         .layer(map_response(no_store))
         .layer(Extension(Shared { env }))

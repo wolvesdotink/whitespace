@@ -90,13 +90,24 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         },
         "security": [
           {
             "whitespace_signature": []
           }
-        ]
+        ],
+        "x-whitespace-limit-class": "account_read"
       }
     },
     "/directory/accounts/{account}/key-standings": {
@@ -149,6 +160,16 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `key_directory`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "500": {
             "description": "Internal error. The hub also answers 500 when a recorded device certificate, revocation or sign-out of a key does not verify at the time the hub recorded it: it signs no key standing for that key and logs the evidence failure.",
             "content": {
@@ -179,7 +200,8 @@
               }
             }
           }
-        }
+        },
+        "x-whitespace-limit-class": "key_directory"
       }
     },
     "/directory/accounts/{account}/root-key": {
@@ -232,6 +254,16 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `key_directory`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "503": {
             "description": "`hub_key_unusable`: the process cannot serve with its current directory configuration or key. `busy`: the lookup reached its work limit. Retry after the number of seconds in `Retry-After`. A database failure can also return 503.",
             "headers": {
@@ -252,7 +284,8 @@
               }
             }
           }
-        }
+        },
+        "x-whitespace-limit-class": "key_directory"
       }
     },
     "/directory/hub-keys": {
@@ -284,6 +317,16 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `key_directory`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "503": {
             "description": "`hub_key_unusable`: the process cannot serve with its current directory configuration or key. `busy`: the lookup reached its work limit. Retry after the number of seconds in `Retry-After`. A database failure can also return 503.",
             "headers": {
@@ -304,7 +347,8 @@
               }
             }
           }
-        }
+        },
+        "x-whitespace-limit-class": "key_directory"
       }
     },
     "/directory/key-standings/{key_id}": {
@@ -357,6 +401,16 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `key_directory`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "500": {
             "description": "Internal error. The hub also answers 500 when a recorded device certificate, revocation or sign-out of a key does not verify at the time the hub recorded it: it signs no key standing for that key and logs the evidence failure.",
             "content": {
@@ -387,7 +441,8 @@
               }
             }
           }
-        }
+        },
+        "x-whitespace-limit-class": "key_directory"
       }
     },
     "/directory/providers/{provider_id}": {
@@ -440,6 +495,16 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `key_directory`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "503": {
             "description": "`hub_key_unusable`: the process cannot serve with its current directory configuration or key. `busy`: the lookup reached its work limit. Retry after the number of seconds in `Retry-After`. A database failure can also return 503.",
             "headers": {
@@ -460,7 +525,8 @@
               }
             }
           }
-        }
+        },
+        "x-whitespace-limit-class": "key_directory"
       }
     },
     "/healthz": {
@@ -481,8 +547,19 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `health`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
-        }
+        },
+        "x-whitespace-limit-class": "health"
       }
     },
     "/identity/accounts": {
@@ -583,13 +660,24 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_creation`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         },
         "security": [
           {
             "whitespace_signature": []
           }
-        ]
+        ],
+        "x-whitespace-limit-class": "account_creation"
       }
     },
     "/identity/accounts/{account}/certificates": {
@@ -711,13 +799,24 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `device_keys`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         },
         "security": [
           {
             "whitespace_signature": []
           }
-        ]
+        ],
+        "x-whitespace-limit-class": "device_keys"
       }
     },
     "/identity/accounts/{account}/deletion": {
@@ -769,8 +868,19 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_deletion`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
-        }
+        },
+        "x-whitespace-limit-class": "account_deletion"
       },
       "post": {
         "tags": [
@@ -870,8 +980,19 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_deletion`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
-        }
+        },
+        "x-whitespace-limit-class": "account_deletion"
       }
     },
     "/identity/accounts/{account}/export": {
@@ -880,7 +1001,7 @@
           "identity"
         ],
         "summary": "Export the records of an account, sealed for the requesting device.",
-        "description": "After validating the signed request and obtaining an export slot, the\nhub streams the records in the export inventory. The hub does not store\na completed export file. The request names a fresh ML-KEM-1024\nencapsulation key. The requesting device retains the corresponding\ndecapsulation key. The request signature covers that key. The answer is\na sealed export as section 10.9 of the identity protocol defines it: an\nexport header signed by the hub directory key with the hub key\ncertificates of that key, then the bundle in sealed chunks. The hub has\naccess to the plaintext it exports. The requesting device decrypts the\nsealed records with its decapsulation key. It verifies each supplied\ncertificate individually against its trusted hub root and the header\nagainst its hub keyring before it decrypts anything, and accepts the\nexport only if the stream ends exactly after the chunk marked last.\nSection 10.9 authenticates the signed export header and the encrypted\nchunk sequence, not the HTTP response metadata.\n\nInside, the bundle is JSON Lines: a header line, one line per record,\nsections in module order, and an end line with the number of records.\nThe format is described in the README of the identity crate. It is the\nsnapshot of its successful export transaction.\n\nSigned by any device key of the account, for this account. The hub\nallows four export transactions across all processes and one per\naccount. The 15-minute deadline covers export preparation and bundle\ngeneration, including waits for room in the output channel. Bytes\nalready queued can reach the device later. If generation stops before\nthe final chunk is queued, the response is incomplete. The database\nserver also enforces the deadline, approximately, and, where the server\nchecks the client connection, ends the export's session within about\none second after the reader goes away. A shorter lock, statement, idle\nor transaction timeout that the session inherits from the server, the\ndatabase or the role stays in force and can end an export earlier. A\ntimeout of the server during preparation answers 429 `export_busy`, or\n503 if the hub sees only a closed connection. A deletion of\nthe account waits for a running export. If the export still holds the\naccount lock after five seconds of waiting for that lock, the hub\nreturns 409 `account_busy` and records no deletion.",
+        "description": "After validating the signed request and obtaining an export slot, the\nhub streams the records in the export inventory. The hub does not store\na completed export file. The request names a fresh ML-KEM-1024\nencapsulation key. The requesting device retains the corresponding\ndecapsulation key. The request signature covers that key. The answer is\na sealed export as section 10.9 of the identity protocol defines it: an\nexport header signed by the hub directory key with the hub key\ncertificates of that key, then the bundle in sealed chunks. The hub has\naccess to the plaintext it exports. The requesting device decrypts the\nsealed records with its decapsulation key. It verifies each supplied\ncertificate individually against its trusted hub root and the header\nagainst its hub keyring before it decrypts anything, and accepts the\nexport only if the stream ends exactly after the chunk marked last.\nSection 10.9 authenticates the signed export header and the encrypted\nchunk sequence, not the HTTP response metadata.\n\nInside, the bundle is JSON Lines: a header line, one line per record,\nsections in module order, and an end line with the number of records.\nThe format is described in the README of the identity crate. It is the\nsnapshot of its successful export transaction.\n\nSigned by any device key of the account, for this account. The hub\nallows four export transactions across all processes and one per\naccount. An export spends the account's rate limit budget only once it\nholds its slot, so a 409, 429 `export_busy` or 503 costs nothing of\nit. The 15-minute deadline covers export preparation and bundle\ngeneration, including waits for room in the output channel. Bytes\nalready queued can reach the device later. If generation stops before\nthe final chunk is queued, the response is incomplete. The database\nserver also enforces the deadline, approximately, and, where the server\nchecks the client connection, ends the export's session within about\none second after the reader goes away. A shorter lock, statement, idle\nor transaction timeout that the session inherits from the server, the\ndatabase or the role stays in force and can end an export earlier. A\ntimeout of the server during preparation answers 429 `export_busy`, or\n503 if the hub sees only a closed connection. A deletion of\nthe account waits for a running export. If the export still holds the\naccount lock after five seconds of waiting for that lock, the hub\nreturns 409 `account_busy` and records no deletion.",
         "operationId": "export",
         "parameters": [
           {
@@ -965,7 +1086,7 @@
             }
           },
           "429": {
-            "description": "`export_busy`: the hub runs as many exports as it allows, or the export could not be prepared before its deadline or before a shorter timeout of the database server ended it. A lock timeout on the account row also gives 429 `export_busy`. Retry later, with a newly signed request.",
+            "description": "`export_busy`: the hub runs as many exports as it allows, or the export could not be prepared before its deadline or before a shorter timeout of the database server ended it. A lock timeout on the account row also gives 429 `export_busy`. Retry later, with a newly signed request. Or `rate_limited`: the client sent too many requests of the rate limit class `account_export`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -989,7 +1110,8 @@
           {
             "whitespace_signature": []
           }
-        ]
+        ],
+        "x-whitespace-limit-class": "account_export"
       }
     },
     "/identity/accounts/{account}/keys": {
@@ -1061,13 +1183,24 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         },
         "security": [
           {
             "whitespace_signature": []
           }
-        ]
+        ],
+        "x-whitespace-limit-class": "account_read"
       }
     },
     "/identity/accounts/{account}/revocations": {
@@ -1169,8 +1302,19 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `device_keys`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
-        }
+        },
+        "x-whitespace-limit-class": "device_keys"
       }
     },
     "/identity/accounts/{account}/sign-outs": {
@@ -1272,8 +1416,19 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `device_keys`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
-        }
+        },
+        "x-whitespace-limit-class": "device_keys"
       }
     },
     "/identity/reservations": {
@@ -1314,8 +1469,19 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_creation`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
-        }
+        },
+        "x-whitespace-limit-class": "account_creation"
       }
     },
     "/media/grants": {
@@ -1399,7 +1565,7 @@
             }
           },
           "429": {
-            "description": "`rate_limited`: the account is at its concurrent-upload limit or its unexpired-grant limit. The response includes `Retry-After`.",
+            "description": "`rate_limited`: the account is at its concurrent-upload limit or its unexpired-grant limit. The response includes `Retry-After`. Or `rate_limited`: the client sent too many requests of the rate limit class `media_grant`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
             "headers": {
               "Retry-After": {
                 "schema": {
@@ -1439,7 +1605,8 @@
           {
             "whitespace_signature": []
           }
-        ]
+        ],
+        "x-whitespace-limit-class": "media_grant"
       }
     },
     "/media/manifests/{manifest_id}": {
@@ -1512,6 +1679,16 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "503": {
             "description": "`hosted_storage_off`: the hub runs without hosted storage.",
             "content": {
@@ -1527,7 +1704,8 @@
           {
             "whitespace_signature": []
           }
-        ]
+        ],
+        "x-whitespace-limit-class": "account_read"
       },
       "put": {
         "tags": [
@@ -1657,6 +1835,16 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `media_manifest`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "503": {
             "description": "`hosted_storage_off`: the hub runs without hosted storage. `unavailable`: the hosted provider is not ready, with `Retry-After`.",
             "headers": {
@@ -1680,7 +1868,8 @@
           {
             "whitespace_signature": []
           }
-        ]
+        ],
+        "x-whitespace-limit-class": "media_manifest"
       },
       "delete": {
         "tags": [
@@ -1754,6 +1943,16 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `media_manifest`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "503": {
             "description": "`hosted_storage_off`: the hub runs without hosted storage.",
             "content": {
@@ -1769,7 +1968,8 @@
           {
             "whitespace_signature": []
           }
-        ]
+        ],
+        "x-whitespace-limit-class": "media_manifest"
       }
     },
     "/posts/by-account/{account}": {
@@ -1833,6 +2033,16 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `post_read`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "500": {
             "description": "Internal error. The hub also answers 500 when a recorded device certificate, revocation or sign-out of a signing key does not verify at the time the hub recorded it: it signs no key standing for that key and logs the evidence failure.",
             "content": {
@@ -1863,7 +2073,8 @@
               }
             }
           }
-        }
+        },
+        "x-whitespace-limit-class": "post_read"
       }
     },
     "/posts/feed": {
@@ -1957,6 +2168,16 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `feed`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "500": {
             "description": "Internal error. The hub also answers 500 when a recorded device certificate, revocation or sign-out of a signing key does not verify at the time the hub recorded it: it signs no key standing for that key and logs the evidence failure.",
             "content": {
@@ -1992,7 +2213,8 @@
           {
             "whitespace_signature": []
           }
-        ]
+        ],
+        "x-whitespace-limit-class": "feed"
       }
     },
     "/posts/{post_id}": {
@@ -2045,6 +2267,16 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `post_read`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "500": {
             "description": "Internal error. The hub also answers 500 when a recorded device certificate, revocation or sign-out of a signing key does not verify at the time the hub recorded it: it signs no key standing for that key and logs the evidence failure.",
             "content": {
@@ -2075,7 +2307,8 @@
               }
             }
           }
-        }
+        },
+        "x-whitespace-limit-class": "post_read"
       },
       "put": {
         "tags": [
@@ -2195,6 +2428,16 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `post_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "503": {
             "description": "`hub_key_unusable`: the hub media key cannot sign at the publication time. The hub stores the clock reading and creates no publication. A retry of a post published before gets it if the stored record's media signer is revoked or no longer usable, until a verifiable record is available. A configuration mismatch returns 503 `hub_key_unusable` before the publication transaction changes any post or publication record. Signed-request acceptance has already recorded the request's nonce, so a retry needs a fresh signed request. A database failure can also return 503.",
             "content": {
@@ -2210,7 +2453,8 @@
           {
             "whitespace_signature": []
           }
-        ]
+        ],
+        "x-whitespace-limit-class": "post_write"
       },
       "delete": {
         "tags": [
@@ -2283,13 +2527,24 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `post_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         },
         "security": [
           {
             "whitespace_signature": []
           }
-        ]
+        ],
+        "x-whitespace-limit-class": "post_write"
       }
     },
     "/profiles/by-account/{account}": {
@@ -2365,8 +2620,19 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `handle_lookup`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
-        }
+        },
+        "x-whitespace-limit-class": "handle_lookup"
       }
     },
     "/profiles/me": {
@@ -2417,13 +2683,24 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         },
         "security": [
           {
             "whitespace_signature": []
           }
-        ]
+        ],
+        "x-whitespace-limit-class": "account_read"
       },
       "put": {
         "tags": [
@@ -2538,13 +2815,24 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `profile_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         },
         "security": [
           {
             "whitespace_signature": []
           }
-        ]
+        ],
+        "x-whitespace-limit-class": "profile_write"
       },
       "delete": {
         "tags": [
@@ -2596,13 +2884,24 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `profile_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         },
         "security": [
           {
             "whitespace_signature": []
           }
-        ]
+        ],
+        "x-whitespace-limit-class": "profile_write"
       }
     },
     "/profiles/{handle}": {
@@ -2660,30 +2959,9 @@
                 }
               }
             }
-          }
-        }
-      }
-    },
-    "/readyz": {
-      "get": {
-        "tags": [
-          "health"
-        ],
-        "summary": "Readiness: the process can serve requests because the database answers.",
-        "operationId": "readyz",
-        "responses": {
-          "200": {
-            "description": "The database answers.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Health"
-                }
-              }
-            }
           },
-          "503": {
-            "description": "The database does not answer.",
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `handle_lookup`. The response includes `Retry-After` in seconds.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2692,7 +2970,51 @@
               }
             }
           }
-        }
+        },
+        "x-whitespace-limit-class": "handle_lookup"
+      }
+    },
+    "/readyz": {
+      "get": {
+        "tags": [
+          "health"
+        ],
+        "summary": "Readiness: the process can serve requests because the database answers.",
+        "description": "The answer comes from a check that ended at most one second ago. At\nmost one `SELECT 1` runs at a time, probes that arrive meanwhile share\nits result, and a probe that goes away does not cancel it, so a flood\nof probes costs at most one `SELECT 1` at a time, about one a second.",
+        "operationId": "readyz",
+        "responses": {
+          "200": {
+            "description": "The database answered the last check, which ended at most one second ago.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `health`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database did not answer the last check, which ended at most one second ago.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-whitespace-limit-class": "health"
       }
     },
     "/social/followers": {
@@ -2776,13 +3098,24 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         },
         "security": [
           {
             "whitespace_signature": []
           }
-        ]
+        ],
+        "x-whitespace-limit-class": "account_read"
       }
     },
     "/social/followers/{account}": {
@@ -2847,13 +3180,24 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `follow`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         },
         "security": [
           {
             "whitespace_signature": []
           }
-        ]
+        ],
+        "x-whitespace-limit-class": "follow"
       }
     },
     "/social/following": {
@@ -2937,13 +3281,24 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         },
         "security": [
           {
             "whitespace_signature": []
           }
-        ]
+        ],
+        "x-whitespace-limit-class": "account_read"
       }
     },
     "/social/following/{account}": {
@@ -3015,13 +3370,24 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         },
         "security": [
           {
             "whitespace_signature": []
           }
-        ]
+        ],
+        "x-whitespace-limit-class": "account_read"
       },
       "put": {
         "tags": [
@@ -3129,13 +3495,24 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `follow`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         },
         "security": [
           {
             "whitespace_signature": []
           }
-        ]
+        ],
+        "x-whitespace-limit-class": "follow"
       },
       "delete": {
         "tags": [
@@ -3198,13 +3575,24 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `follow`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         },
         "security": [
           {
             "whitespace_signature": []
           }
-        ]
+        ],
+        "x-whitespace-limit-class": "follow"
       }
     },
     "/social/me": {
@@ -3265,13 +3653,24 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         },
         "security": [
           {
             "whitespace_signature": []
           }
-        ]
+        ],
+        "x-whitespace-limit-class": "account_read"
       }
     }
   },

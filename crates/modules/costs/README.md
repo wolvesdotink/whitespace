@@ -12,6 +12,8 @@ The crate docs (`cargo doc -p ws-costs --open`) hold the full rules. This file i
 
 The route is signed and takes no account id, so the only usage an account can read is its own. Every answer carries `Cache-Control: no-store`. No route takes a body: a body of one byte or more gets 413.
 
+Rate limit class of `ws-api`: the route is `account_read`, limited per client and per account. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
+
 Query: `before=YYYY-MM-DD` gives the days before that day, and `limit` the number of days per page, 1 to 366, 31 by default. A day without usage is left out. The current UTC day, by the hub's system time, and any later day are never served: a `before` after today counts as today. A finished day can still grow: usage metered for it arrives with the next metering step and its delivery, later after a failed step or a downtime.
 
 Body: `{"days": [{"day": "YYYY-MM-DD", "stored_byte_seconds": "…", "served_bytes": "…", "transcode_milliseconds": "…"}, ...], "next_before": "YYYY-MM-DD"|null}`. Pass `next_before` as `before` for the next page. Amounts are whole numbers in decimal digits, as strings.

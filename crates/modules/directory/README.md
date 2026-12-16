@@ -20,6 +20,8 @@ The oldest answer and the remaining signing window determine `max-age` at the fi
 
 A route that would have to sign or serve an answer while the hub may not sign with its directory key answers 503 `hub_key_unusable`, see "When a certificate runs out". An unknown key and an account without keys need no answer signed, so they get their 404 or empty list also then. An admitted directory lookup, a post read that needs directory answers, a publication transaction and an account export each check the active hub key configuration, see "Configuration".
 
+Every route is in the rate limit class `key_directory` of `ws-api`, limited per client. The work limits below cap what runs at once; the class caps the rate of each client on top. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
+
 The work limits of one process:
 
 - At most 4 route requests run at once (`ROUTE_LOOKUPS`). Another one gets 503 `busy` with `Retry-After: 1` before it reads anything. Lookups for post reads do not count here.

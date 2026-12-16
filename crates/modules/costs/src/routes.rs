@@ -17,7 +17,7 @@ use time::Date;
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
-use ws_core::{AccountStanding, AppState, Problem, SignedRequest};
+use ws_core::{AccountStanding, AppState, LimitClass, Problem, SignedRequest, limited};
 
 use crate::clock::Clock;
 use crate::error::{Code, Failure};
@@ -44,7 +44,8 @@ struct RouteClock(Arc<dyn Clock>);
 /// The routes, with the clock the handlers read.
 pub(crate) fn router(clock: Arc<dyn Clock>) -> OpenApiRouter<AppState> {
     OpenApiRouter::default()
-        .routes(routes!(get_usage))
+        // The rate limit class, see the README.
+        .routes(limited(LimitClass::AccountRead, routes!(get_usage)))
         .layer(Extension(RouteClock(clock)))
         .layer(DefaultBodyLimit::max(BODY_LIMIT_BYTES))
         .layer(map_response(no_store))

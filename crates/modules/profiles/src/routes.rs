@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
-use ws_core::{AccountStanding, AppState, Problem, SignedRequest};
+use ws_core::{AccountStanding, AppState, LimitClass, Problem, SignedRequest, limited};
 
 use crate::env::Env;
 use crate::error::{Code, Failure, Refused};
@@ -50,12 +50,17 @@ struct Shared {
 /// The routes, with the clock the handlers read.
 pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
     let own = OpenApiRouter::default()
-        .routes(routes!(put_own, get_own, delete_own))
+        // Rate limit classes, see the README.
+        .routes(limited(
+            LimitClass::ProfileWrite,
+            routes!(put_own, delete_own),
+        ))
+        .routes(limited(LimitClass::AccountRead, routes!(get_own)))
         .layer(DefaultBodyLimit::max(BODY_LIMIT_BYTES))
         .layer(map_response(private_cache));
     let public = OpenApiRouter::default()
-        .routes(routes!(by_handle))
-        .routes(routes!(by_account))
+        .routes(limited(LimitClass::HandleLookup, routes!(by_handle)))
+        .routes(limited(LimitClass::HandleLookup, routes!(by_account)))
         .layer(map_response(public_cache));
     own.merge(public).layer(Extension(Shared { env }))
 }
