@@ -42,6 +42,8 @@ struct Coding {
     lossless: bool,
     /// An `ALPH` chunk before a `VP8 ` one.
     alpha: bool,
+    /// Bytes of the `VP8 ` chunk.
+    lossy_bytes: u64,
     /// Bytes of the largest chunk coded with the lossless format: the
     /// `VP8L` chunk, or an `ALPH` chunk that uses it.
     lossless_bytes: u64,
@@ -63,7 +65,10 @@ impl Coding {
                 self.lossless = true;
                 self.lossless_bytes = self.lossless_bytes.max(data.len() as u64);
             }
-            b"VP8 " => self.image = true,
+            b"VP8 " => {
+                self.image = true;
+                self.lossy_bytes = data.len() as u64;
+            }
             b"ALPH" => {
                 if self.alpha {
                     return Err(Refusal::Malformed("more than one WebP alpha chunk"));
@@ -287,9 +292,14 @@ fn lossy_planes(width: u32, height: u32) -> u64 {
 /// animation keeps an RGBA canvas next to the output, and decodes each
 /// frame into a buffer of its own: RGBA for a lossless frame or one with
 /// alpha, RGB for a lossy one. On top come the Huffman tables, bounded by
-/// the largest chunk in the lossless format.
+/// the largest chunk in the lossless format, and 3 bytes per byte of the
+/// largest `VP8 ` chunk: the decoder copies each partition of the chunk
+/// into a buffer of its own, and reads the last one, usually nearly all of
+/// the data, with `read_to_end` into a vector that can grow to twice its
+/// size before it is copied (`lossy/mod.rs`, `init_partitions`).
 fn decoded_bytes(walk: &Walk<'_>, width: u32, height: u32, out: u64) -> u64 {
     let pixels = u64::from(width) * u64::from(height);
+    let lossy_data = walk.images.iter().map(|c| c.lossy_bytes).max().unwrap_or(0) * 3;
     let huffman = walk
         .images
         .iter()
@@ -323,7 +333,7 @@ fn decoded_bytes(walk: &Walk<'_>, width: u32, height: u32, out: u64) -> u64 {
             lossy_planes(width, height) + pixels * out + alpha
         }
     };
-    image + huffman
+    image + huffman + lossy_data
 }
 
 pub(crate) fn decode(

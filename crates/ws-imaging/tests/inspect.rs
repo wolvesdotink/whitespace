@@ -569,6 +569,33 @@ fn webp_estimate_covers_the_decoder() {
         assert!(with_limits(below(u64::MAX), bytes, ImageType::Webp).is_ok());
     }
 
+    // A lossy image of noise: the decoder holds up to three copies of the
+    // VP8 data next to its planes and the output, and noise makes that data
+    // large. Measured at 8192 by 8192 pixels and quality 100: a peak of
+    // 767 MB from 197 MB of data, 2.3 bytes per byte above the planes and
+    // the output.
+    let mut state = 1u64;
+    let noise: Vec<u8> = (0..256 * 256 * 3)
+        .map(|_| {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            (state >> 56) as u8
+        })
+        .collect();
+    let lossy = webp_with(256, 256, &noise, true, false, |e| {
+        let mut params = image_webp::EncoderParams::default();
+        params.use_lossy = true;
+        params.lossy_quality = 100;
+        e.set_params(params);
+    });
+    let data = webp_chunks(&lossy)[0].1.len() as u64;
+    assert!(data > 256 * 256, "{data}");
+    let planes = 16 * 16 * 448;
+    let exact = planes + 256 * 256 * 3 + 3 * data;
+    assert_eq!(with_limits(below(exact), &lossy, ImageType::Webp), refused);
+    assert!(with_limits(below(exact + 1), &lossy, ImageType::Webp).is_ok());
+
     // A 1 by 1 image that names 64 groups of Huffman codes makes the
     // decoder build 320 tables of 2048 bytes.
     let groups = webp_huffman_groups(64);
