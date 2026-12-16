@@ -38,7 +38,7 @@ pnpm test:e2e --repeat-each 5                # look for a test that passes only 
 
 A run leaves no process behind, also when a test fails or you press Ctrl-C: the hub and the server stop in the global teardown, and if the runner dies without one, the hub sees its stdin close, stops and drops its database.
 
-One run at a time per checkout: a run takes a lock in `e2e/output/run.lock` and deletes the last run's builds and screenshots. A second run in the same checkout stops at once and names the process that holds the lock. A lock whose process is gone is taken over. To run two suites at once, use two checkouts.
+One run at a time per checkout: a run takes a lock in `e2e/output/run.lock` and deletes the last run's builds and screenshots. A second run in the same checkout stops at once and names the process that holds the lock. A lock whose process is gone is taken over. Playwright itself empties `results/` and writes `report/` before the lock is checked, so a second run still replaces those two. To run two suites at once, use two checkouts.
 
 ## What it writes
 
