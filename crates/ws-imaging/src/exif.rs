@@ -16,8 +16,9 @@
 //! directory. So the block carries nothing the reader did not check.
 //! Every offset is checked against the block, no directory is read twice,
 //! at most [`MAX_DIRECTORIES`] are read, and the entry count is bounded by
-//! the block size, so the work is linear in the block, apart from sorting
-//! the tags of each directory once.
+//! the block size, so the work is linear in the block. The entries are
+//! read in place: what the reader holds grows with the accepted values,
+//! one range each, and not with the entry counts.
 
 use crate::{Orientation, PersonalMetadata, Refusal};
 
@@ -239,28 +240,34 @@ impl Reader<'_> {
         })
     }
 
-    /// The entries of the directory at `offset`, the offset of the next
-    /// directory, 0 for none, and the end of the directory.
-    fn directory(&self, offset: u32) -> Result<(Vec<Entry>, u32, usize), Refusal> {
+    /// The entry count of the directory at `offset`, the offset of the
+    /// next directory, 0 for none, and the end of the directory. The
+    /// entries are read in place with [`Reader::entry`], so nothing is
+    /// allocated by the count.
+    fn directory(&self, offset: u32) -> Result<(usize, u32, usize), Refusal> {
         let start = usize::try_from(offset).map_err(|_| BAD)?;
         let count = usize::from(self.u16_at(start)?);
         // Reading the count checked that `start + 2` lies within the block.
         if (self.data.len() - start - 2) / 12 < count {
             return Err(BAD);
         }
-        let mut entries = Vec::with_capacity(count);
-        for i in 0..count {
-            let at = start + 2 + i * 12;
-            entries.push(Entry {
-                tag: self.u16_at(at)?,
-                kind: self.u16_at(at + 2)?,
-                count: self.u32_at(at + 4)?,
-                field: at + 8,
-            });
-        }
         let end = start + 2 + count * 12;
         let next = self.u32_at(end)?;
-        Ok((entries, next, end + 4))
+        Ok((count, next, end + 4))
+    }
+
+    /// The entry `i` of the directory at `offset`.
+    fn entry(&self, offset: u32, i: usize) -> Result<Entry, Refusal> {
+        let at = usize::try_from(offset)
+            .ok()
+            .and_then(|start| start.checked_add(2 + i.checked_mul(12)?))
+            .ok_or(BAD)?;
+        Ok(Entry {
+            tag: self.u16_at(at)?,
+            kind: self.u16_at(at + 2)?,
+            count: self.u32_at(at + 4)?,
+            field: at + 8,
+        })
     }
 
     /// The bytes of an entry's value: in its field when they fit in 4
@@ -335,7 +342,7 @@ pub(crate) fn read(block: &[u8]) -> Result<Exif, Refusal> {
             return Err(Refusal::Malformed("too many EXIF directories"));
         }
         read.push(offset);
-        let (entries, next, end) = reader.directory(offset)?;
+        let (count, next, end) = reader.directory(offset)?;
         used.push((offset as usize, end));
         if next != 0 {
             // Only the first directory starts a chain. Readers do not
@@ -348,14 +355,21 @@ pub(crate) fn read(block: &[u8]) -> Result<Exif, Refusal> {
             pending.push((next, Directory::Next));
         }
         // Readers differ on which of two entries with one tag they take.
-        let mut tags: Vec<u16> = entries.iter().map(|e| e.tag).collect();
-        tags.sort_unstable();
-        if tags.windows(2).any(|pair| pair[0] == pair[1]) {
-            return Err(Refusal::Malformed(
-                "an EXIF tag occurs twice in a directory",
-            ));
+        // One bit for each tag value.
+        let mut seen = [0u64; 1024];
+        for i in 0..count {
+            let tag = reader.entry(offset, i)?.tag;
+            let word = seen.get_mut(usize::from(tag / 64)).ok_or(BAD)?;
+            let bit = 1u64 << (tag % 64);
+            if *word & bit != 0 {
+                return Err(Refusal::Malformed(
+                    "an EXIF tag occurs twice in a directory",
+                ));
+            }
+            *word |= bit;
         }
-        for entry in entries {
+        for i in 0..count {
+            let entry = reader.entry(offset, i)?;
             if kind == Directory::Gps {
                 // A GPS directory with only the version is no location.
                 if entry.tag != TAG_GPS_VERSION_ID {

@@ -81,13 +81,20 @@ pub(crate) fn check(profile: &[u8]) -> Result<(), Refusal> {
         return Err(BAD);
     }
     let table_end = 132 + count * 12;
-    let mut used: Vec<(usize, usize)> = Vec::with_capacity(count);
-    let mut signatures: Vec<&[u8]> = Vec::with_capacity(count);
+    // A table of more tags than the specification has repeats one or holds
+    // one outside it, and is refused either way after the checks of each
+    // tag. The lists are kept only for a table that can pass, so they stay
+    // short however large the count.
+    let listed = count <= TAGS.len();
+    let mut used: Vec<(usize, usize)> = Vec::with_capacity(if listed { count } else { 0 });
+    let mut signatures: Vec<&[u8]> = Vec::with_capacity(if listed { count } else { 0 });
     let mut unchecked = false;
     for i in 0..count {
         let at = 132 + i * 12;
         let signature = &profile[at..at + 4];
-        signatures.push(signature);
+        if listed {
+            signatures.push(signature);
+        }
         let offset = u32_at(profile, at + 4)? as usize;
         let size = u32_at(profile, at + 8)? as usize;
         let end = offset.checked_add(size).ok_or(BAD)?;
@@ -105,7 +112,17 @@ pub(crate) fn check(profile: &[u8]) -> Result<(), Refusal> {
         if TEXT_TAGS.iter().any(|t| &t[..] == signature) && size > MAX_TEXT_TAG {
             return Err(Refusal::Malformed("an ICC text tag above 4096 bytes"));
         }
-        used.push((offset, end));
+        if listed {
+            used.push((offset, end));
+        }
+    }
+    if !listed {
+        // With every tag known, one of them repeats.
+        return Err(if unchecked {
+            Refusal::PersonalMetadata(PersonalMetadata::Unchecked)
+        } else {
+            Refusal::Malformed("an ICC tag occurs twice")
+        });
     }
     // A reader takes one of two copies of a tag, and the check of the
     // other would not cover what it shows. The 52 system profiles of a
@@ -330,6 +347,36 @@ mod tests {
         assert_eq!(check(&p), Ok(()));
         p[132 + 12..132 + 12 + 4].copy_from_slice(b"rTRC");
         assert_eq!(check(&p), twice);
+    }
+
+    /// A tag table longer than the list of tags is refused for what it
+    /// holds, without a list as long as the table: with every tag known,
+    /// one repeats; with an unknown one, as unchecked, also when one
+    /// repeats besides.
+    #[test]
+    fn long_tag_tables_are_refused_for_what_they_hold() {
+        let xyz: &[u8] = b"XYZ \0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
+        let known: Vec<(&[u8; 4], &[u8])> = TAGS
+            .iter()
+            .filter(|t| !TRANSFORM_TAGS.contains(t))
+            .map(|&t| (t, xyz))
+            .collect();
+        let twice = Err(Refusal::Malformed("an ICC tag occurs twice"));
+        let unchecked = Err(Refusal::PersonalMetadata(PersonalMetadata::Unchecked));
+        assert_eq!(check(&profile(&known)), Ok(()));
+        let mut long = known.clone();
+        while long.len() <= TAGS.len() {
+            long.push((b"wtpt", xyz));
+        }
+        assert_eq!(check(&profile(&long)), twice);
+        long.push((b"mmod", xyz));
+        assert_eq!(check(&profile(&long)), unchecked);
+        // The checks of each tag still come first.
+        long.push((b"A2B0", xyz));
+        assert_eq!(
+            check(&profile(&long)),
+            Err(Refusal::Malformed("an ICC profile with a lookup table"))
+        );
     }
 
     /// A lookup table can map any colour to any other, so only matrix
