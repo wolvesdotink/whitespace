@@ -64,9 +64,9 @@ fn seeds() -> &'static [(ImageType, Vec<u8>)] {
             ),
             (ImageType::Webp, animated_webp(8, 8, &frames)),
             // An extended still image with a raw alpha plane, and an
-            // animation of a lossy and a lossless frame inside the canvas,
-            // so mutations reach the bitstream headers, the alpha header
-            // and the frame headers.
+            // animation of a lossy frame, blended, and a lossless frame
+            // inside the canvas, so mutations reach the bitstream headers,
+            // the alpha header and the frame headers.
             (ImageType::Webp, {
                 let mut alph = vec![0u8];
                 alph.extend(std::iter::repeat_n(180, 8 * 6));
@@ -82,7 +82,7 @@ fn seeds() -> &'static [(ImageType, Vec<u8>)] {
                 riff(&[
                     (b"VP8X", vp8x(10, 8, 0x02)),
                     (b"ANIM", vec![0; 6]),
-                    (b"ANMF", anmf(2, 4, 6, 4, &[(&lossy_kind, lossy)])),
+                    (b"ANMF", blended(anmf(2, 4, 6, 4, &[(&lossy_kind, lossy)]))),
                     (b"ANMF", anmf(6, 2, 4, 6, &[(&lossless_kind, lossless)])),
                 ])
             }),
@@ -92,14 +92,35 @@ fn seeds() -> &'static [(ImageType, Vec<u8>)] {
 
 /// The seeds, and images the walk refuses that mutations may turn into
 /// others: a progressive JPEG, whose frame marker one bit away is a
-/// baseline one with the scan headers of a progressive file; and the JPEG
-/// cases of the reference test, among them every accepted sampling and
-/// blocks just inside and just outside each bound of the decoder.
+/// baseline one with the scan headers of a progressive file; animations of
+/// one and two frames of white with alpha 1 and blending on, which
+/// image-webp 0.2.5 cannot blend over the empty canvas; and the JPEG cases
+/// of the reference test, among them every accepted sampling and blocks
+/// just inside and just outside each bound of the decoder.
 fn mutation_seeds() -> &'static [(ImageType, Vec<u8>)] {
     static SEEDS: OnceLock<Vec<(ImageType, Vec<u8>)>> = OnceLock::new();
     SEEDS.get_or_init(|| {
         let mut all = seeds().to_vec();
         all.push((ImageType::Jpeg, fixture("progressive.jpg")));
+        let white = |width: u32, height: u32| {
+            let rgb = vec![255; (width * height * 3) as usize];
+            let (_, vp8) = webp_chunks(&webp_encode(width, height, &rgb, true, false)).remove(0);
+            let mut alpha = vec![0u8];
+            alpha.extend(std::iter::repeat_n(1, (width * height) as usize));
+            blended(anmf(
+                0,
+                0,
+                width,
+                height,
+                &[(b"ALPH", alpha), (b"VP8 ", vp8)],
+            ))
+        };
+        for frames in [vec![white(5, 9)], vec![white(5, 9), white(1, 15)]] {
+            let mut chunks: Vec<(&[u8; 4], Vec<u8>)> =
+                vec![(b"VP8X", vp8x(5, 15, 0x12)), (b"ANIM", vec![0; 6])];
+            chunks.extend(frames.into_iter().map(|f| (b"ANMF", f)));
+            all.push((ImageType::Webp, riff(&chunks)));
+        }
         let cases = include_str!("fixtures/reference.txt");
         for line in cases.lines().filter(|l| l.starts_with("jpeg ")) {
             let hex = line.rsplit(' ').next().unwrap();
@@ -282,6 +303,15 @@ fn seeds_pass_unchanged() {
     let processor = RustProcessor::new(LIMITS);
     for (kind, bytes) in seeds() {
         processor.derive(bytes, *kind).unwrap();
+    }
+}
+
+/// Every mutation seed holds the properties unchanged, also those the
+/// walk refuses.
+#[test]
+fn mutation_seeds_hold_unchanged() {
+    for (kind, bytes) in mutation_seeds() {
+        check(bytes, *kind);
     }
 }
 

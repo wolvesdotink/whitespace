@@ -60,7 +60,7 @@ pub const SCAN_SLOTS: usize = 2;
 /// Raise this when a change to `ws-imaging` changes a verdict for any
 /// input, so that verdicts kept by the earlier version are not reused.
 /// [`ImageScanner::version`] carries it together with the limits.
-pub const SCANNER_REVISION: u32 = 1;
+pub const SCANNER_REVISION: u32 = 2;
 
 /// Scans the bytes of one object. The module runs it on a blocking thread.
 pub trait Scanner: Send + Sync + 'static {
@@ -203,9 +203,9 @@ pub(crate) const fn detail(code: Code) -> &'static str {
             "These objects are not images of the media type their entries declare."
         }
         Code::ImageOverLimit => {
-            "These images are above the hub's limits: at most 64 MiB, 16384 pixels on a side, \
-             2^26 pixels, 64 KiB of metadata, one frame, and 512 MiB of decoding memory, \
-             which large lossless WebP images can pass."
+            "These images are above the hub's limits: still images only, no animation, and at \
+             most 64 MiB, 16384 pixels on a side, 2^26 pixels, 64 KiB of metadata and 512 MiB \
+             of decoding memory, which large lossless WebP images can pass."
         }
         Code::ImageTruncated => "These images end before their data does. Upload them whole.",
         Code::ImageTrailingData => "Bytes follow the end of these images. Remove them.",
@@ -587,7 +587,7 @@ mod tests {
     /// The numbers of `limits` as the detail of `image_over_limit` and
     /// the README write them: the input, the side, the pixels, the
     /// metadata and the decoding memory. Each must be a whole number of
-    /// the unit it is written in, and the texts say "one frame".
+    /// the unit it is written in, and the texts say "still images only".
     fn stated_limits(limits: &ImageLimits) -> [String; 5] {
         assert_eq!(limits.max_input_bytes % (1 << 20), 0);
         assert_eq!(limits.max_decoded_bytes % (1 << 20), 0);
@@ -595,7 +595,7 @@ mod tests {
         assert_eq!(limits.max_width, limits.max_height);
         assert!(limits.max_pixels.is_power_of_two());
         assert_eq!(limits.max_total_pixels, limits.max_pixels);
-        assert_eq!(limits.max_frames, 1, "the texts say one frame");
+        assert_eq!(limits.max_frames, 1, "the texts say still images only");
         [
             format!("{} MiB", limits.max_input_bytes >> 20),
             limits.max_width.to_string(),
@@ -611,9 +611,10 @@ mod tests {
         assert_eq!(
             detail(Code::ImageOverLimit),
             format!(
-                "These images are above the hub's limits: at most {input}, {side} pixels on a \
-                 side, {pixels} pixels, {metadata} of metadata, one frame, and {decoded} of \
-                 decoding memory, which large lossless WebP images can pass."
+                "These images are above the hub's limits: still images only, no animation, and \
+                 at most {input}, {side} pixels on a side, {pixels} pixels, {metadata} of \
+                 metadata and {decoded} of decoding memory, which large lossless WebP images \
+                 can pass."
             )
         );
     }
@@ -623,7 +624,7 @@ mod tests {
         let [input, side, pixels, metadata, decoded] = stated_limits(&ImageLimits::DEFAULT);
         let list = format!(
             "({input} of input, {side} pixels on a side, {pixels} pixels, {decoded} of decoder \
-             memory, one frame, {metadata} of metadata)"
+             memory, still images only, {metadata} of metadata)"
         );
         assert!(
             include_str!("../README.md").contains(&list),
@@ -634,7 +635,7 @@ mod tests {
     #[test]
     fn the_version_names_the_limits() {
         let scanner = ImageScanner::new();
-        assert!(scanner.version().starts_with("ws-imaging r1 "));
+        assert!(scanner.version().starts_with("ws-imaging r2 "));
         assert_eq!(scanner.version(), version_of(&ImageLimits::DEFAULT));
         assert_eq!(scanner.max_input_bytes(), 64 << 20);
     }

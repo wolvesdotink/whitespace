@@ -336,6 +336,7 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
                 if animated || still.image || still.alpha || data.len() != 6 {
                     return Err(Refusal::Malformed("a bad WebP animation header"));
                 }
+                limits.check_animation()?;
                 animated = true;
             }
             b"ANMF" => {
@@ -459,6 +460,7 @@ fn frame_coding(frame: &[u8]) -> Result<Coding, Refusal> {
     if bits & 0xFC != 0 {
         return Err(Refusal::Malformed("a bad WebP frame header"));
     }
+    // Blending is on when bit 1 is 0.
     // The offsets are coded halved, in 24 bits, so doubled they fit.
     let offset = |b: [u8; 3]| u32::from_le_bytes([b[0], b[1], b[2], 0]).saturating_mul(2);
     let mut coding = Coding {
@@ -475,7 +477,21 @@ fn frame_coding(frame: &[u8]) -> Result<Coding, Refusal> {
             ImageChunk::of(&kind).ok_or(Refusal::PersonalMetadata(PersonalMetadata::Unchecked))?;
         coding.add(kind, data)?;
     }
-    coding.finish()
+    let coding = coding.finish()?;
+    // image-webp 0.2.5 blends a frame over the canvas when blending is on
+    // and the frame has alpha, which for it means a `VP8L` chunk or an
+    // `ALPH` chunk (`read_frame` in `decoder.rs`, `composite_frame` in
+    // `extended.rs`). Its blend (`alpha_blending.rs`) fails a debug
+    // assertion for a pixel of alpha 1 with a channel of 255 over a canvas
+    // pixel of alpha 0, which panics in a build with debug assertions. The
+    // walk does not decode pixels, so it refuses every frame that reaches
+    // the blend.
+    if bits & 0x02 == 0 && (coding.lossless || coding.alpha) {
+        return Err(Refusal::Malformed(
+            "a WebP animation frame that blends with alpha, which image-webp 0.2.5 does not composite",
+        ));
+    }
+    Ok(coding)
 }
 
 /// A side coded as itself minus 1 in 24 bits, as the extended and frame

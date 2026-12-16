@@ -308,6 +308,7 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
                 let (false, &[f0, f1, f2, f3, _, _, _, _]) = (idat_seen, data) else {
                     return Err(Refusal::Malformed("a bad PNG animation control"));
                 };
+                limits.check_animation()?;
                 let frames = u32::from_be_bytes([f0, f1, f2, f3]);
                 if frames == 0 {
                     return Err(Refusal::Malformed("a PNG animation of 0 frames"));

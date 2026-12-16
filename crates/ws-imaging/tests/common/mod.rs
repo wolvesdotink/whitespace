@@ -226,8 +226,9 @@ pub fn vp8x(width: u32, height: u32, flags: u8) -> Vec<u8> {
     out
 }
 
-/// The data of an `ANMF` chunk: the frame's offset and size, 100 ms, no
-/// flags, then its chunks.
+/// The data of an `ANMF` chunk: the frame's offset and size, 100 ms,
+/// blending off and no disposal, as libwebp writes a key frame, then its
+/// chunks.
 pub fn anmf(x: u32, y: u32, width: u32, height: u32, chunks: &[(&[u8; 4], Vec<u8>)]) -> Vec<u8> {
     let mut out = Vec::new();
     out.extend_from_slice(&u24(x / 2));
@@ -235,7 +236,7 @@ pub fn anmf(x: u32, y: u32, width: u32, height: u32, chunks: &[(&[u8; 4], Vec<u8
     out.extend_from_slice(&u24(width - 1));
     out.extend_from_slice(&u24(height - 1));
     out.extend_from_slice(&u24(100));
-    out.push(0);
+    out.push(0x02);
     for (kind, data) in chunks {
         out.extend_from_slice(*kind);
         out.extend_from_slice(&(data.len() as u32).to_le_bytes());
@@ -245,6 +246,13 @@ pub fn anmf(x: u32, y: u32, width: u32, height: u32, chunks: &[(&[u8; 4], Vec<u8
         }
     }
     out
+}
+
+/// The data of an `ANMF` chunk with blending on: the frame is blended
+/// over the canvas instead of replacing it.
+pub fn blended(mut anmf: Vec<u8>) -> Vec<u8> {
+    anmf[15] &= !0x02;
+    anmf
 }
 
 /// Sets the width and height in the frame header of `VP8 ` data, keeping
@@ -259,7 +267,7 @@ pub fn vp8_set_size(data: &mut [u8], width: u16, height: u16) {
 }
 
 /// An animated WebP whose frames are lossless RGB images of the full
-/// canvas, each shown for 100 ms.
+/// canvas, each shown for 100 ms with blending off.
 pub fn animated_webp(width: u32, height: u32, frames: &[Vec<u8>]) -> Vec<u8> {
     let mut vp8x = vec![0x02, 0, 0, 0];
     vp8x.extend_from_slice(&u24(width - 1));
@@ -275,7 +283,7 @@ pub fn animated_webp(width: u32, height: u32, frames: &[Vec<u8>]) -> Vec<u8> {
         anmf.extend_from_slice(&u24(width - 1));
         anmf.extend_from_slice(&u24(height - 1));
         anmf.extend_from_slice(&u24(100));
-        anmf.push(0);
+        anmf.push(0x02);
         anmf.extend_from_slice(b"VP8L");
         anmf.extend_from_slice(&(data.len() as u32).to_le_bytes());
         anmf.extend_from_slice(&data);

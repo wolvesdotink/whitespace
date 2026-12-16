@@ -1076,6 +1076,12 @@ fn the_image_scanner_gives_the_pinned_verdicts() {
             ImageType::Png,
             "image_over_limit",
         ),
+        (
+            "an animated PNG of one frame",
+            images::apng_of_one_frame(),
+            ImageType::Png,
+            "image_over_limit",
+        ),
         ("a PNG cut in half", cut, ImageType::Png, "image_truncated"),
         (
             "a PNG with bytes after it",

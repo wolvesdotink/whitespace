@@ -834,12 +834,14 @@ fn webp_estimate_covers_the_decoder() {
     );
 }
 
-/// An animation of two frames with alpha that image-webp 0.2.5 cannot
-/// blend: white pixels of alpha 1 over a canvas of alpha 0 fail the debug
-/// assertion at `alpha_blending.rs:23` in a build with debug assertions,
-/// and wrap in one without. The default limits refuse it for its frames in
-/// the walk, before image-webp decodes a frame; the README says what
-/// raising `max_frames` lets through.
+/// Animations of one and two frames with alpha that image-webp 0.2.5
+/// cannot blend: lossy white pixels with an alpha plane of 1, blended over
+/// a canvas of alpha 0, fail the debug assertion at `alpha_blending.rs:23`
+/// in a build with debug assertions. The default limits refuse them at the
+/// `ANIM` chunk, before image-webp decodes a frame. Under a raised
+/// `max_frames` the walk refuses every frame that blends with alpha, a
+/// `VP8L` frame or one with an `ALPH` chunk, and passes the same frames
+/// with blending off.
 #[test]
 fn an_animation_image_webp_cannot_blend_is_refused_by_default() {
     let frame = |width: u32, height: u32| {
@@ -849,16 +851,85 @@ fn an_animation_image_webp_cannot_blend_is_refused_by_default() {
         alpha.extend(std::iter::repeat_n(1, (width * height) as usize));
         anmf(0, 0, width, height, &[(b"ALPH", alpha), (b"VP8 ", vp8)])
     };
-    let bytes = riff(&[
-        (b"VP8X", vp8x(5, 15, 0x12)),
-        (b"ANIM", vec![0; 6]),
-        (b"ANMF", frame(5, 9)),
-        (b"ANMF", frame(1, 15)),
-    ]);
+    let lossless = |width: u32, height: u32| {
+        let (kind, data) = webp_bitstream(width, height, false);
+        anmf(0, 0, width, height, &[(&kind, data)])
+    };
+    let animation = |frames: Vec<Vec<u8>>| {
+        let mut chunks: Vec<(&[u8; 4], Vec<u8>)> =
+            vec![(b"VP8X", vp8x(5, 15, 0x12)), (b"ANIM", vec![0; 6])];
+        chunks.extend(frames.into_iter().map(|f| (b"ANMF", f)));
+        riff(&chunks)
+    };
+    let one = animation(vec![blended(frame(5, 9))]);
+    let two = animation(vec![blended(frame(5, 9)), blended(frame(1, 15))]);
+    for bytes in [&one, &two] {
+        assert_eq!(
+            inspect(bytes, ImageType::Webp),
+            Err(Refusal::OverLimit(Limit::Frames))
+        );
+    }
+    let raised = Limits {
+        max_frames: 2,
+        ..Limits::DEFAULT
+    };
+    let blends = Err(Refusal::Malformed(
+        "a WebP animation frame that blends with alpha, which image-webp 0.2.5 does not composite",
+    ));
+    for bytes in [
+        &one,
+        &two,
+        &animation(vec![frame(5, 9), blended(frame(1, 15))]),
+        &animation(vec![blended(lossless(5, 9))]),
+    ] {
+        assert_eq!(with_limits(raised, bytes, ImageType::Webp), blends);
+    }
+    for (bytes, frames) in [
+        (animation(vec![frame(5, 9)]), 1),
+        (animation(vec![frame(5, 9), frame(1, 15)]), 2),
+        (animation(vec![lossless(5, 9), lossless(1, 15)]), 2),
+    ] {
+        let info = with_limits(raised, &bytes, ImageType::Webp).unwrap();
+        assert_eq!((info.frames, info.width, info.height), (frames, 5, 15));
+    }
+    // A lossy frame without alpha does not blend, so blending on passes.
+    let (kind, vp8) = webp_bitstream(5, 9, true);
+    let opaque = animation(vec![blended(anmf(0, 0, 5, 9, &[(&kind, vp8)]))]);
     assert_eq!(
-        inspect(&bytes, ImageType::Webp),
-        Err(Refusal::OverLimit(Limit::Frames))
+        with_limits(raised, &opaque, ImageType::Webp)
+            .unwrap()
+            .frames,
+        1
     );
+}
+
+/// An animation needs `max_frames` of at least 2, also with one frame: the
+/// default of 1 refuses every animation, a WebP with an `ANIM` chunk and an
+/// APNG, at that chunk.
+#[test]
+fn an_animation_of_one_frame_is_refused_by_default() {
+    let frame = vec![solid(4, 4, &[200, 30, 30])];
+    let still = Limits {
+        max_frames: 1,
+        ..Limits::DEFAULT
+    };
+    assert_eq!(still, Limits::DEFAULT);
+    let raised = Limits {
+        max_frames: 2,
+        ..Limits::DEFAULT
+    };
+    for (kind, bytes) in [
+        (ImageType::Png, apng(4, 4, &frame)),
+        (ImageType::Webp, animated_webp(4, 4, &frame)),
+    ] {
+        assert_eq!(
+            inspect(&bytes, kind),
+            Err(Refusal::OverLimit(Limit::Frames)),
+            "{kind}"
+        );
+        let info = with_limits(raised, &bytes, kind).unwrap();
+        assert_eq!((info.frames, info.width, info.height), (1, 4, 4), "{kind}");
+    }
 }
 
 #[test]
@@ -1448,14 +1519,18 @@ fn only_listed_metadata_blocks_pass() {
         inspect(&riff(&with_c2pa), ImageType::Webp),
         personal(Unchecked)
     );
+    let animation = Limits {
+        max_frames: 2,
+        ..Limits::DEFAULT
+    };
     let animated = animated_webp(2, 2, &[solid(2, 2, &[9, 9, 9])]);
-    assert!(inspect(&animated, ImageType::Webp).is_ok());
+    assert!(with_limits(animation, &animated, ImageType::Webp).is_ok());
     let mut chunks = webp_chunks(&animated);
     let anmf = chunks.iter_mut().find(|(k, _)| k == b"ANMF").unwrap();
     anmf.1.extend_from_slice(b"XYZW\x02\0\0\0hi");
     let hidden: Vec<(&[u8; 4], Vec<u8>)> = chunks.iter().map(|(k, d)| (k, d.clone())).collect();
     assert_eq!(
-        inspect(&riff(&hidden), ImageType::Webp),
+        with_limits(animation, &riff(&hidden), ImageType::Webp),
         personal(Unchecked)
     );
 }
@@ -3460,7 +3535,7 @@ fn apng_image_data_is_its_first_frame() {
         i += 12 + len;
     }
     assert_eq!(
-        inspect(&hidden, ImageType::Png),
+        with_limits(limits, &hidden, ImageType::Png),
         Err(Refusal::Malformed(
             "a PNG animation whose image data is not its first frame"
         ))
