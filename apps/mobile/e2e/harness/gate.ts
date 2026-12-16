@@ -15,6 +15,8 @@ export interface Gate {
    * asks for.
    */
   takeRefused(): string[];
+  /** Whether the gate refused `url` since the last `takeRefused`. */
+  refused(url: string): boolean;
   close(): Promise<void>;
 }
 
@@ -124,6 +126,7 @@ export async function openGate(origins: readonly string[]): Promise<Gate> {
       refused.clear();
       return taken;
     },
+    refused: (url) => refused.has(url),
     close: () =>
       new Promise((resolve) => {
         for (const socket of sockets) socket.destroy();

@@ -23,6 +23,7 @@ import {
 import { type Gate, openGate } from "./harness/gate";
 import { screensDir } from "./harness/paths";
 import { type HubOrigin, type Stack, startStack } from "./harness/stack";
+import { isHubRequest } from "./support/hub";
 import { showScheme } from "./support/scheme";
 
 /** What the guard found in the browser profiles it watches. */
@@ -31,7 +32,7 @@ export interface Findings {
   readonly foreign: string[];
   /** Errors thrown in a page and not caught. */
   readonly scriptErrors: string[];
-  /** `console.error` lines of a page, apart from Chromium's network log. */
+  /** `console.error` lines of a page, apart from the network log lines `expectedFailure` allows. */
   readonly consoleErrors: string[];
 }
 
@@ -92,20 +93,32 @@ function sharedStack(): Stack {
 }
 
 /**
- * A guard over the profiles that send through `gate`. A network log line
- * does not fail the test: the hub's 404 for `GET /profiles/me` before the
- * account has a profile, its 409 for a taken handle, its 429, a refused
- * connection in hub-down. The specs assert what the person sees, and the
- * gate reports what it refused.
+ * A guard over the profiles that send through `gate`, which lets through
+ * only `origins`. A network log line does not fail the test when it is about
+ * a hub request on those origins (the hub's 404 for `GET /profiles/me`
+ * before the account has a profile, its 409 for a taken handle, its 429, a
+ * refused connection in hub-down), since the specs assert what the person
+ * sees, or about a request the gate refused, which the guard reports
+ * itself. Any other, such as for a file of the app that is missing, does.
  */
-export function guardFor(gate: Gate, requests: string[]): Guard {
+export function guardFor(gate: Gate, origins: readonly string[], requests: string[]): Guard {
+  const allowed = new Set(origins);
   const contexts: BrowserContext[] = [];
   let scriptErrors: string[] = [];
   let consoleErrors: string[] = [];
+  const expectedFailure = (location: string) => {
+    if (gate.refused(location)) return true;
+    try {
+      const url = new URL(location);
+      return allowed.has(url.origin) && isHubRequest(url);
+    } catch {
+      return false;
+    }
+  };
   const onConsole = (message: ConsoleMessage) => {
     if (message.type() !== "error") return;
     const line = message.text();
-    if (NETWORK_LOG.test(line)) return;
+    if (NETWORK_LOG.test(line) && expectedFailure(message.location().url)) return;
     consoleErrors.push(line);
   };
   return {
@@ -156,8 +169,8 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
     }
   },
   proxy: async ({ gate }, use) => use({ server: gate.url }),
-  guard: async ({ gate, requests }, use) => {
-    await use(guardFor(gate, requests));
+  guard: async ({ stack, gate, requests }, use) => {
+    await use(guardFor(gate, allowedOrigins(stack), requests));
   },
   newContext: async (
     {

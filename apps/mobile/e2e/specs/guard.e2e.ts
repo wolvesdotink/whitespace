@@ -242,6 +242,21 @@ test("closes every page before it reports, so a request after the test cannot le
   expect(hits).toBe(0);
 });
 
+test("fails on a missing file of the app", async ({ page, guard, stack }) => {
+  await openPage(page);
+  const url = `${stack.url}/missing.png`;
+  const logged = page.waitForEvent("console", (message) => message.type() === "error");
+  await page.evaluate((target) => {
+    const img = new Image();
+    img.src = target;
+  }, url);
+  await logged;
+  expect(await guard.settle()).toEqual({
+    ...clean,
+    consoleErrors: [expect.stringMatching(/^Failed to load resource: .*404/)],
+  });
+});
+
 test("reports a script error and a console error", async ({ page, guard }) => {
   await openPage(page);
   const thrown = page.waitForEvent("pageerror");
