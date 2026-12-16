@@ -12,8 +12,9 @@
 //! # Running it
 //!
 //! Everything here is synchronous, does no I/O and keeps no state between
-//! calls. Decoding a large image takes up to about a second of CPU time and
-//! up to [`Limits::max_decoded_bytes`] of memory. Callers on an async
+//! calls. Decoding a 12-megapixel photo takes a few hundred milliseconds of
+//! CPU time, an image at the largest allowed size over a second, and up to
+//! [`Limits::max_decoded_bytes`] of memory. Callers on an async
 //! runtime run it on a blocking thread, for example with
 //! `tokio::task::spawn_blocking`, and bound how many run at once.
 //!

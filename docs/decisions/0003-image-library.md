@@ -1,0 +1,61 @@
+# 0003: Library for decoding images on the hub
+
+Status: proposed, 2026-12-16. Applies to `crates/ws-imaging`.
+
+## Decision
+
+We decode images with pure Rust crates: `zune-jpeg` 0.5.15 for JPEG, `png` 0.18.1 for PNG and APNG, and `image-webp` 0.2.5 for WebP, which also encodes the previews. Each of the three decoders forbids unsafe code in the configuration we build. `ws-imaging` puts them behind the `MediaProcessor` trait of the plan, so a swap touches one crate.
+
+The plan names libvips. We do not use it now: it is C code that parses bytes from strangers inside the hub, the CI image lacks it, and its output depends on the library versions each host installs.
+
+The cost: AVIF and HEIC, two of the five image types of storage section 7.1, have no memory-safe decoder today. `ws-imaging` refuses them with `unsupported_type`. Because the hub must decode an original before it publishes a post (posts section 12.1, step 6), posts with AVIF or HEIC originals cannot be published until that changes. The composer crops and re-encodes every photo before upload (posts section 10.5), so it can write JPEG.
+
+## Criteria
+
+1. Memory safety on hostile input. The code runs inside the hub on bytes anyone can upload.
+2. The image types of the protocol: `image/jpeg`, `image/png`, `image/webp`, `image/avif` and `image/heic` (storage section 7.1, posts section 10.2).
+3. Licences that pass `cargo deny check` under `deny.toml`.
+4. No system library the CI image lacks, unless we add it to CI with a reason.
+5. Determinism: the same input gives the same output bytes on every run and platform, because the hub stores and serves what it derives and tests pin it.
+6. Speed: decoding a phone photo must not dominate the publish path.
+
+## Comparison
+
+| | Pure Rust: zune-jpeg, png, image-webp | `image` 0.25 (pure Rust umbrella) | libvips 8 through Rust bindings |
+|---|---|---|---|
+| 1. Memory safety | The three decoders forbid unsafe code, zune-jpeg only with its `x86` and `neon` features off, as we build it (M, from source). Unsafe remains in SIMD checksum helpers (`crc32fast`, `simd-adler32`) and in `flate2`, which png uses only to compress, never to decompress (M) | Its JPEG feature turns on zune-jpeg's default features, which add unsafe SIMD code that we cannot turn off through `image` (M, from its manifest) | C. Its loaders are C libraries too: libjpeg-turbo, libpng, libwebp, libheif with libde265 and dav1d. libwebp had CVE-2023-4863, a heap overflow in lossless decoding that was exploited in the wild (R) |
+| 2. Types | JPEG, PNG, WebP. No AVIF, no HEIC | JPEG, PNG, WebP. AVIF only through the C library dav1d. No HEIC | All five, AVIF and HEIC through libheif (R) |
+| 3. Licences | MIT, Apache-2.0, Zlib, 0BSD, Unlicense options; `cargo deny check` passes (M) | Same family, plus `moxcms` and `pxfm` (R) | libvips is LGPL-2.1-or-later, libheif and libde265 LGPL-3.0 (R). Compatible with AGPL-3.0, but outside what `cargo deny` sees, since the bindings crate is MIT |
+| 4. CI | Nothing to install (M) | Nothing to install | `libvips-dev` and its loaders on every CI job and developer machine; the CI image does not have them (M, `.github/workflows/ci.yml`) |
+| 5. Determinism | Without SIMD, the decoders run the same integer code on every CPU. Versions are pinned by `Cargo.lock` (M, pinned fingerprints in `tests/hints.rs`) | zune-jpeg picks SIMD or scalar code at run time by CPU | Output depends on the libvips and loader versions the host OS ships, which the lock file does not pin (R) |
+| 6. Speed, 4000 by 3000, release build, one core of a Ryzen 7 5800X | inspect: baseline JPEG 79 ms, progressive JPEG 170 ms, PNG 81 ms, lossy WebP 267 ms; derive adds about 45 ms (M) | Not measured | Not measured here, libvips is not installed. As a stand-in, Pillow with the same C loaders decoded the same files in 74, 129, 144 and 251 ms (M) |
+
+M: measured in this repository on 2026-12-16. R: read in upstream docs, source or advisories, not checked here.
+
+## Dependencies this adds
+
+Twelve crates, none with a network or filesystem feature:
+
+- `zune-jpeg` and `zune-core`: JPEG decoding, with default features off, so no SIMD and no unsafe code in the decoder.
+- `png`, with `fdeflate`, `flate2`, `miniz_oxide`, `crc32fast`, `simd-adler32` and `adler2`: PNG decoding and the checksums. `flate2` 1.1.9 is pinned in the lock file because 1.1.11 pulls a second `miniz_oxide` and `zlib-rs`.
+- `image-webp`, with `byteorder-lite` and `quick-error`: WebP decoding and the lossy WebP encoder for previews.
+
+`zune-jpeg` 0.5.17 and `zune-core` 0.5.5 came out the day before this record. The lock file holds 0.5.15 and 0.5.4, the releases before them.
+
+## Why pure Rust
+
+libvips fails criteria 1 and 4 and meets 2 only by adding more C parsers. It also weakens 5. Its one clear advantage is AVIF and HEIC. We prefer refusing two types for now over parsing every upload with C code in the hub's process. The `image` crate would add nothing over its parts except unsafe SIMD code we cannot turn off and a colour management library we do not use yet.
+
+## Gaps we accept
+
+- No AVIF and no HEIC. Posts with such originals cannot be published.
+- No independent audit of the three decoders. They are fuzzed upstream; we add our own property tests and a cargo-fuzz target.
+- Unsafe code in the checksum helpers, which compute CRC-32 and Adler-32 with SIMD instructions. Their results do not depend on the path taken.
+- No colour management: an image with a Display P3 profile gets hints and a preview computed as if it were sRGB. They are placeholders, so slightly wrong colours do no harm.
+- The decoders run in the hub's process. A decoder bug that loops or exhausts memory despite the limits affects the worker that runs it. Process isolation is listed as not done in the crate README.
+
+## Revisit when
+
+- A memory-safe AV1 or HEVC decoder is mature enough to decode untrusted files, or we isolate decoders in a separate process with a sandbox, which would make a C decoder acceptable for AVIF and HEIC.
+- An advisory hits zune-jpeg, png or image-webp that a patch release does not fix.
+- Full-size renditions need encoders or speed that pure Rust cannot give, such as AVIF encoding at scale. Renditions are a separate task and may use a separate library behind the same trait.

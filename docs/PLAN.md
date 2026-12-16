@@ -29,11 +29,11 @@ crates/
   ws-crypto       ML-KEM, ML-DSA, AEAD, hashing behind one interface
   ws-protocol     storage, identity and posts protocols: manifests, grants, device certificates, signed requests, posts
   ws-mls          spike: MLS with the pure post-quantum suite
-  ws-media        image and video processing
+  ws-imaging      image inspection, display hints and previews (the package ws-media is the media module)
   ws-storage      StorageBackend trait, filesystem and S3 backends
   ws-ffi          UniFFI bindings for the app
   modules/
-    identity  profiles  posts  stories  feed  social  comments
+    identity  profiles  media  posts  stories  feed  social  comments
     notifications  messaging  brands  collabs  payments  moderation  costs
 bins/
   ws-api          hosted hub
@@ -55,7 +55,7 @@ docs/
 | Jobs and events | Postgres outbox and queue. No Redis or Kafka until load demands it |
 | App | Expo with dev builds, expo-router, typed client generated from the OpenAPI spec |
 | Crypto | One Rust crate used by the server and, through UniFFI, by the app |
-| Media | libvips and ffmpeg behind `ws-media`. AVIF and WebP renditions, HLS for video |
+| Media | Pure Rust image decoders behind `ws-imaging`, see [decision 0003](decisions/0003-image-library.md). ffmpeg for video. AVIF and WebP renditions, HLS for video |
 | Search | Postgres full-text first, behind a trait |
 | Payments | Stripe Connect behind a trait |
 
