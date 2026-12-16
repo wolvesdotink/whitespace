@@ -10,21 +10,21 @@ import { expect, type Page } from "@playwright/test";
 export const AXE_EXCLUSIONS: readonly { rule: string; reason: string }[] = [];
 
 /**
- * Violations of the app that a spec marked as an expected failure. Each
- * names the rule, the element (an axe selector) and the expected failure
- * that tracks it, so the other screens stay checked meanwhile. When that
- * spec starts to pass, delete its entry here.
+ * Violations of the app that a test pins as today's behaviour. Each names
+ * the rule, the element (an axe selector) and the test that pins it, so the
+ * other screens stay checked meanwhile. When that test starts to fail
+ * because the defect is gone, delete it and its entry here.
  */
 export const KNOWN_DEFECTS: readonly { rule: string; target: string; tracked: string }[] = [
   {
     rule: "autocomplete-valid",
     target: '[data-testid="profile-handle"]',
-    tracked: "accessibility.e2e.ts: the handle field's autocomplete token is valid on the web",
+    tracked: "accessibility.e2e.ts: the handle field sets autocomplete username-new",
   },
   {
     rule: "aria-required-children",
     target: '[role="list"]:has([data-testid="story-own"])',
-    tracked: "accessibility.e2e.ts: the stories row holds list items",
+    tracked: "accessibility.e2e.ts: the stories row is a list without list items",
   },
 ];
 
