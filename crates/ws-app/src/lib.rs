@@ -26,7 +26,7 @@ use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use tracing::info;
 use tracing_subscriber::EnvFilter;
-use ws_core::{CancellationToken, ModuleRegistry};
+use ws_core::{AppState, CancellationToken, ModuleRegistry};
 
 use crate::config::{CommonConfig, LogFormat};
 
@@ -54,6 +54,13 @@ pub fn registry() -> Result<ModuleRegistry, ws_core::Error> {
     registry.register(ws_costs::Costs::new())?;
 
     Ok(registry)
+}
+
+/// The state the dispatcher runs event handlers with: the pool and the
+/// identity module's account standing, which a handler that writes data
+/// about an account locks first (see `ws_core::erase_account`).
+pub fn handler_state(pool: PgPool) -> AppState {
+    AppState::new(pool).with_account_standing(ws_identity::IdentityDirectory::new())
 }
 
 /// Sets up the global `tracing` subscriber that writes to standard output.

@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
-use ws_core::{AppState, Dispatcher, DispatcherConfig, Migration};
+use ws_core::{Dispatcher, DispatcherConfig, Migration};
 use ws_protocol::AccountId;
 
 const GONE: AccountId = AccountId::from_bytes([0xa1; 16]);
@@ -152,7 +152,7 @@ async fn recorded_accounts(pool: &PgPool) -> BTreeMap<Uuid, BTreeSet<Vec<u8>>> {
 async fn run_outbox(pool: &PgPool) {
     let registry = ws_app::registry().unwrap_or_else(|err| panic!("{err}"));
     Dispatcher::new(
-        AppState::new(pool.clone()),
+        ws_app::handler_state(pool.clone()),
         &registry,
         DispatcherConfig::default(),
     )

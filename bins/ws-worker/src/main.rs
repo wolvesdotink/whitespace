@@ -22,7 +22,7 @@ use std::time::Duration;
 
 use tracing::{info, warn};
 use ws_app::config::{CommonConfig, Vars};
-use ws_core::{AppState, Dispatcher, DispatcherConfig};
+use ws_core::{Dispatcher, DispatcherConfig};
 
 /// How long the pool may take to close after the dispatcher stopped.
 const POOL_CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -91,8 +91,11 @@ async fn run(config: CommonConfig) -> Result<(), Box<dyn std::error::Error>> {
         let grace = dispatcher_config
             .handler_timeout
             .saturating_add(SHUTDOWN_MARGIN);
-        let dispatcher =
-            Dispatcher::new(AppState::new(pool.clone()), &registry, dispatcher_config)?;
+        let dispatcher = Dispatcher::new(
+            ws_app::handler_state(pool.clone()),
+            &registry,
+            dispatcher_config,
+        )?;
         let deadline = async {
             shutdown.cancelled().await;
             tokio::time::sleep(grace).await;
