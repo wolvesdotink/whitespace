@@ -54,6 +54,13 @@ export class PagedList<T extends { readonly id: string }> {
   readonly #read: PageReader<T>;
   /** Counts the walks: a new first page starts one, and drops answers of the last. */
   #walk = 0;
+  /**
+   * The filters given while reads ran, in order, so an answer that was in
+   * flight when an item was filtered out does not bring it back. Emptied
+   * when no read runs.
+   */
+  #filters: ((item: T) => boolean)[] = [];
+  #reading = 0;
 
   constructor(read: PageReader<T>) {
     this.#read = read;
@@ -71,11 +78,20 @@ export class PagedList<T extends { readonly id: string }> {
    * read, gives a problem like any other, so the list never stays loading.
    */
   async #page(cursor: string | null): Promise<Outcome<Page<T>>> {
+    const from = this.#filters.length;
+    this.#reading += 1;
+    let answer: Outcome<Page<T>>;
     try {
-      return await this.#read(cursor);
+      answer = await this.#read(cursor);
     } catch {
-      return { ok: false, problem: { kind: "unexpected" } };
+      answer = { ok: false, problem: { kind: "unexpected" } };
     }
+    const filters = this.#filters.slice(from);
+    this.#reading -= 1;
+    if (this.#reading === 0) this.#filters = [];
+    if (!answer.ok || filters.length === 0) return answer;
+    const items = answer.value.items.filter((item) => filters.every((keep) => keep(item)));
+    return { ok: true, value: { ...answer.value, items } };
   }
 
   #set(next: ListSnapshot<T>): void {
@@ -156,8 +172,12 @@ export class PagedList<T extends { readonly id: string }> {
     );
   }
 
-  /** Keeps only the items `keep` accepts, without asking the hub. */
+  /**
+   * Keeps only the items `keep` accepts, without asking the hub, also in
+   * the answers of reads that run now.
+   */
   filter(keep: (item: T) => boolean): void {
+    if (this.#reading > 0) this.#filters.push(keep);
     const current = this.#snapshot;
     const items = current.items.filter(keep);
     if (items.length !== current.items.length) this.#set({ ...current, items });

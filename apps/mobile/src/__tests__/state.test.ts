@@ -2,7 +2,7 @@
 // store, the draft, and how they keep each other right. They run against
 // the account API in memory, and each test checks what the hub received.
 
-import type { Outcome } from "../session/controller";
+import type { Outcome, Post } from "../session/controller";
 import type { Problem } from "../session/problems";
 import { authorOf, inBatches, storesFor } from "../state/accountStores";
 import { DraftStore } from "../state/draft";
@@ -140,6 +140,23 @@ describe("PagedList", () => {
       items: [{ id: "b" }],
       refreshing: false,
     });
+  });
+
+  it("keeps an item out that was filtered while a page was read", async () => {
+    const next = deferred<Outcome<{ items: Item[]; nextCursor: string | null }>>();
+    const fresh = deferred<Outcome<{ items: Item[]; nextCursor: string | null }>>();
+    const { list } = scripted(page(["c", "b"], "1"), next.promise, fresh.promise);
+    await list.load();
+    const more = list.loadMore();
+    list.filter((item) => item.id !== "a");
+    next.resolve(page(["a", "z"], null));
+    await more;
+    expect(ids(list)).toEqual(["c", "b", "z"]);
+    const refresh = list.refresh();
+    list.filter((item) => item.id !== "c");
+    fresh.resolve(page(["c", "b"], null));
+    await refresh;
+    expect(ids(list)).toEqual(["b"]);
   });
 
   it("filters without asking the hub", async () => {
@@ -412,6 +429,25 @@ describe("the stores of one account", () => {
     await followStore.change(B, false);
     expect(feed.getSnapshot().items.map((entry) => entry.id)).toEqual(["c1"]);
     expect(memory.count("GET /posts/feed")).toBe(1);
+    stop();
+  });
+
+  it("keep an account unfollowed while older posts load out of the next page", async () => {
+    const memory = memoryApi(world(), { pageSize: 1 });
+    const { feed, followStore } = storesFor(memory.api);
+    await feed.load();
+    const stop = followStore.watch(C);
+    await flush();
+    const older = deferred<Outcome<{ posts: Post[]; nextCursor: string | null }>>();
+    memory.queue("readFeed", older.promise);
+    const more = feed.loadMore();
+    await followStore.change(C, false);
+    older.resolve({
+      ok: true,
+      value: { posts: [textPost("c1", C, "From Cem", 1_800_000_050)], nextCursor: null },
+    });
+    await more;
+    expect(feed.getSnapshot().items.map((entry) => entry.id)).toEqual(["b1"]);
     stop();
   });
 

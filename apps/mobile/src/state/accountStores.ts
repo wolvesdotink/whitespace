@@ -123,12 +123,11 @@ export async function inBatches<T>(
   size: number,
   run: (value: T) => Promise<void>,
 ): Promise<void> {
-  let next = 0;
+  // One iterator shared by the workers: each value is taken once.
+  const queue = values[Symbol.iterator]();
   const worker = async () => {
-    while (next < values.length) {
-      const value = values[next] as T;
-      next += 1;
-      await run(value);
+    for (let step = queue.next(); step.done !== true; step = queue.next()) {
+      await run(step.value);
     }
   };
   await Promise.all(Array.from({ length: Math.min(size, values.length) }, worker));
