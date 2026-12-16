@@ -1552,6 +1552,281 @@ fn damaged_sequential_scans_are_refused() {
 }
 
 /// Segments the walk accepts must be as long as their fields.
+/// A JPEG segment: the marker, the length and the body.
+fn segment(marker: u8, body: &[u8]) -> Vec<u8> {
+    let mut out = vec![0xFF, marker];
+    out.extend_from_slice(&((body.len() + 2) as u16).to_be_bytes());
+    out.extend_from_slice(body);
+    out
+}
+
+/// Each check of the JPEG walk refuses its own case with its own reason,
+/// so a check that is removed fails here even where the decoder would
+/// refuse the file too. The parts make an 8 by 8 grey baseline JPEG whose
+/// one block costs two bits.
+#[test]
+fn each_jpeg_header_check_gives_its_reason() {
+    let soi = vec![0xFF, 0xD8];
+    let dqt = segment(0xDB, &[0; 65]);
+    let mut dht = Vec::new();
+    for class in [0x00, 0x10] {
+        let mut body = vec![class, 1];
+        body.extend_from_slice(&[0; 15]);
+        body.push(0);
+        dht.extend(segment(0xC4, &body));
+    }
+    let frame_body = [8, 0, 8, 0, 8, 1, 1, 0x11, 0];
+    let sof = segment(0xC0, &frame_body);
+    let sos = segment(0xDA, &[1, 1, 0x00, 0, 63, 0]);
+    let data = vec![0x3F];
+    let eoi = vec![0xFF, 0xD9];
+    let build = |parts: &[&[u8]]| parts.concat();
+    let check = |parts: &[&[u8]]| inspect(&build(parts), ImageType::Jpeg).map(|_| ());
+    let malformed = |reason| Err(Refusal::Malformed(reason));
+
+    assert_eq!(check(&[&soi, &dqt, &dht, &sof, &sos, &data, &eoi]), Ok(()));
+
+    // Segments that are too short or hold other values than they may.
+    assert_eq!(
+        check(&[
+            &soi,
+            &segment(0xE0, b"JFIF\0\x01\x02"),
+            &dqt,
+            &dht,
+            &sof,
+            &sos,
+            &data,
+            &eoi
+        ]),
+        malformed("a JFIF header of the wrong length")
+    );
+    assert_eq!(
+        check(&[
+            &soi,
+            &dqt,
+            &segment(0xC4, &[0x00, 1, 0, 0]),
+            &dht,
+            &sof,
+            &sos,
+            &data,
+            &eoi
+        ]),
+        malformed("a bad JPEG Huffman table segment")
+    );
+    let mut dqt_12_bit = vec![0x20];
+    dqt_12_bit.extend_from_slice(&[0; 192]);
+    let mut dqt_id_4 = vec![0x04];
+    dqt_id_4.extend_from_slice(&[0; 64]);
+    for body in [dqt_12_bit, dqt_id_4] {
+        assert_eq!(
+            check(&[&soi, &segment(0xDB, &body), &dht, &sof, &sos, &data, &eoi]),
+            malformed("a bad JPEG quantisation table segment")
+        );
+    }
+    assert_eq!(
+        check(&[
+            &soi,
+            &dqt,
+            &dht,
+            &segment(0xDD, &[0]),
+            &sof,
+            &sos,
+            &data,
+            &eoi
+        ]),
+        malformed("a bad JPEG restart interval")
+    );
+
+    // Bytes and markers out of place.
+    assert_eq!(
+        check(&[&soi, &dqt, &[0x00], &dht, &sof, &sos, &data, &eoi]),
+        malformed("expected a JPEG marker")
+    );
+    for marker in [0x00, 0xD8, 0xD0, 0xD7] {
+        assert_eq!(
+            check(&[
+                &soi,
+                &dqt,
+                &[0xFF, marker, 0, 2],
+                &dht,
+                &sof,
+                &sos,
+                &data,
+                &eoi
+            ]),
+            malformed("a JPEG marker in the wrong place"),
+            "marker {marker:#04x}"
+        );
+    }
+    // TEM, which has no length.
+    assert_eq!(
+        check(&[&soi, &dqt, &[0xFF, 0x01], &dht, &sof, &sos, &data, &eoi]),
+        malformed("a JPEG marker the hub does not read")
+    );
+    for length in [0u8, 1] {
+        assert_eq!(
+            check(&[
+                &soi,
+                &dqt,
+                &[0xFF, 0xFE, 0, length],
+                &dht,
+                &sof,
+                &sos,
+                &data,
+                &eoi
+            ]),
+            malformed("a JPEG segment length below 2")
+        );
+    }
+    for marker in [0xDC, 0xDE, 0xDF, 0xF0, 0xCC] {
+        assert_eq!(
+            check(&[
+                &soi,
+                &dqt,
+                &segment(marker, &[0, 0]),
+                &dht,
+                &sof,
+                &sos,
+                &data,
+                &eoi
+            ]),
+            malformed("a JPEG marker the hub does not read"),
+            "marker {marker:#04x}"
+        );
+    }
+
+    // Frame headers.
+    assert_eq!(
+        check(&[&soi, &dqt, &dht, &sof, &sof, &sos, &data, &eoi]),
+        malformed("more than one JPEG frame header")
+    );
+    for marker in [0xC3, 0xC5, 0xC9, 0xCB, 0xCF] {
+        assert_eq!(
+            check(&[
+                &soi,
+                &dqt,
+                &dht,
+                &segment(marker, &frame_body),
+                &sos,
+                &data,
+                &eoi
+            ]),
+            malformed("an arithmetic-coded, lossless or hierarchical JPEG"),
+            "marker {marker:#04x}"
+        );
+    }
+    let frame = |change: &dyn Fn(&mut Vec<u8>)| {
+        let mut body = frame_body.to_vec();
+        change(&mut body);
+        build(&[&soi, &dqt, &dht, &segment(0xC0, &body), &sos, &data, &eoi])
+    };
+    let frame_cases: [(&dyn Fn(&mut Vec<u8>), &str); 11] = [
+        (&|b| b.truncate(5), "a short JPEG frame header"),
+        (&|b| b.push(0), "a JPEG frame header of the wrong length"),
+        (
+            &|b| b.truncate(8),
+            "a JPEG frame header of the wrong length",
+        ),
+        (&|b| b[7] = 0x01, "a JPEG sampling factor outside 1 to 4"),
+        (&|b| b[7] = 0x15, "a JPEG sampling factor outside 1 to 4"),
+        (&|b| b[0] = 12, "a JPEG of other than 8 bits"),
+        (
+            &|b| b[1..3].copy_from_slice(&[0, 0]),
+            "a JPEG with width or height 0",
+        ),
+        (
+            &|b| b[3..5].copy_from_slice(&[0, 0]),
+            "a JPEG with width or height 0",
+        ),
+        (
+            &|b| {
+                b[5] = 2;
+                b.extend_from_slice(&[2, 0x11, 0]);
+            },
+            "a JPEG with other than 1 or 3 components",
+        ),
+        (
+            &|b| {
+                b[5] = 3;
+                b.extend_from_slice(&[2, 0x11, 0, 1, 0x11, 0]);
+            },
+            "two JPEG components with one identifier",
+        ),
+        (
+            &|b| {
+                b[5] = 3;
+                b.extend_from_slice(&[2, 0x11, 0, 2, 0x11, 0]);
+            },
+            "two JPEG components with one identifier",
+        ),
+    ];
+    for (k, (change, reason)) in frame_cases.iter().enumerate() {
+        assert_eq!(
+            inspect(&frame(*change), ImageType::Jpeg).map(|_| ()),
+            malformed(reason),
+            "frame case {k}"
+        );
+    }
+
+    // Scans.
+    assert_eq!(
+        check(&[&soi, &dqt, &dht, &sos, &data, &sof, &eoi]),
+        malformed("a JPEG scan before the frame header")
+    );
+    for body in [
+        &[0, 0, 63, 0][..],
+        &[1, 1, 0x00, 0, 63],
+        &[1, 1, 0x00, 0, 63, 0, 0],
+    ] {
+        assert_eq!(
+            check(&[&soi, &dqt, &dht, &sof, &segment(0xDA, body), &data, &eoi]),
+            malformed("a bad JPEG scan header")
+        );
+    }
+    assert_eq!(
+        check(&[
+            &soi,
+            &dqt,
+            &dht,
+            &sof,
+            &segment(0xDA, &[1, 9, 0x00, 0, 63, 0]),
+            &data,
+            &eoi
+        ]),
+        malformed("a JPEG scan of an unknown component")
+    );
+    // Two complete scans of every component.
+    assert_eq!(
+        check(&[&soi, &dqt, &dht, &sof, &sos, &data, &sos, &data, &eoi]),
+        malformed("a sequential JPEG of more than one scan")
+    );
+    for tables in [0x10, 0x01, 0x40, 0x04] {
+        assert_eq!(
+            check(&[
+                &soi,
+                &dqt,
+                &dht,
+                &sof,
+                &segment(0xDA, &[1, 1, tables, 0, 63, 0]),
+                &data,
+                &eoi
+            ]),
+            malformed("a JPEG scan without its Huffman table"),
+            "tables {tables:#04x}"
+        );
+    }
+
+    // Files without a frame or a scan.
+    assert_eq!(
+        check(&[&soi, &dqt, &dht, &eoi]),
+        malformed("a JPEG without a frame header")
+    );
+    assert_eq!(
+        check(&[&soi, &dqt, &dht, &sof, &eoi]),
+        malformed("a JPEG without a scan")
+    );
+}
+
 #[test]
 fn jpeg_segments_carry_only_their_fields() {
     let base = fixture("baseline.jpg");

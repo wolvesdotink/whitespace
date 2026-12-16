@@ -193,8 +193,8 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
             0x00 | 0xD8 | 0xD0..=0xD7 => {
                 return Err(Refusal::Malformed("a JPEG marker in the wrong place"));
             }
-            // TEM has no length.
-            0x01 => continue,
+            // TEM has no length, and zune-jpeg refuses it.
+            0x01 => return Err(Refusal::Malformed("a JPEG marker the hub does not read")),
             _ => {}
         }
         if i + 2 > len {

@@ -366,4 +366,63 @@ mod tests {
         // The rest of the byte is padding, then a whole byte of data.
         assert!(bits.end().is_err());
     }
+
+    fn bits(data: &[u8]) -> Bits<'_> {
+        Bits {
+            bytes: data,
+            at: 0,
+            acc: 0,
+            n: 0,
+            marker: false,
+        }
+    }
+
+    /// A table of one 1-bit code, `0`, for the symbol.
+    fn one_code(symbol: u8) -> Table {
+        let mut counts = [0u8; 16];
+        counts[0] = 1;
+        Table::new(&counts, &[symbol]).unwrap()
+    }
+
+    /// Bits that match no code are refused as malformed while data
+    /// remains, not as truncated.
+    #[test]
+    fn a_code_no_table_holds_is_malformed() {
+        let data = [0xFF, 0x00, 0xFF, 0x00, 0xFF, 0x00, 0xFF, 0xD9];
+        assert_eq!(
+            bits(&data).symbol(&one_code(0)),
+            Err(Refusal::Malformed(
+                "a JPEG Huffman code that no table holds"
+            ))
+        );
+    }
+
+    /// Symbols that no baseline encoder writes: a DC difference of more
+    /// than 11 bits, an AC value of more than 10 bits, and a run past the
+    /// last coefficient. Each code is one bit, so zeros read as the symbol.
+    #[test]
+    fn blocks_refuse_symbols_past_the_baseline_ranges() {
+        let data = [[0u8; 256].as_slice(), &[0xFF, 0xD9]].concat();
+        let bad = Err(Refusal::Malformed("a JPEG block does not decode"));
+        let check = |dc: u8, ac: u8| {
+            let (dc, ac) = (one_code(dc), one_code(ac));
+            let component = ScanComponent {
+                h: 1,
+                v: 1,
+                dc: &dc,
+                ac: &ac,
+            };
+            block(&mut bits(&data), &component)
+        };
+        assert_eq!(check(0, 0), Ok(()));
+        assert_eq!(check(11, 0), Ok(()));
+        assert_eq!(check(12, 0), bad);
+        // Run 0, size 10 and 11.
+        assert_eq!(check(0, 0x0A), Ok(()));
+        assert_eq!(check(0, 0x0B), bad);
+        // Run 15, size 1: coefficients 16, 32, 48, then 64, past the last.
+        assert_eq!(check(0, 0xF1), bad);
+        // Run 14, size 1: coefficients 15, 30, 45 and 60, then 75.
+        assert_eq!(check(0, 0xE1), bad);
+    }
 }
