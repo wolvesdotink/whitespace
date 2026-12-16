@@ -106,7 +106,7 @@ Rules:
 - Call `shoot` and `walkScreen` on every screen the spec reaches.
 - Where a spec shows a defect in the app, do not bend the spec that tests the promise, and do not use `test.fail`: it counts any failure as expected, so a request to another origin or a script error in that test would pass. Write a test that asserts today's behaviour directly, such as `expect(await page.title()).toBe("Whitespace")`, with a comment that names the entry in the app README's Known gaps. When the app is fixed, that test fails; then turn it into the test of the promise.
 
-For the screens that come next (the following feed, writing a post, other accounts' pages, following), add helpers to `support/app.ts` beside the ones above, such as `openAccountPage(page, handle)` or `follow(page, handle)`, and use `secondAccount` for the other person.
+For the screens that have no spec yet (writing a post, other accounts' pages, following, the lists), add helpers to `support/app.ts` beside the ones above, such as `openAccountPage(page, handle)` or `follow(page, handle)`, and use `secondAccount` for the other person.
 
 ## Feature map
 
@@ -125,10 +125,12 @@ For the screens that come next (the following feed, writing a post, other accoun
 | A hub that does not answer | `hub-down` | Creating says "Whitespace did not answer…" and works once the hub is back; the profile tab says it in the header and the timeline, keeps the gear, and "Try again" brings the header and the timeline back |
 | The hub's rate limit | `rate-limit` | With one profile write per account every 10 minutes, the second save says "Try again in 10 minutes." |
 | Keyboard only | `keyboard`, and `walkScreen` in `hub-down`, `slow-core`, `rate-limit`; the walk itself in `walk` | On welcome, recovery (before and after the tick), the profile step, home, profile, edit, device, its question and signed out, and on the hub-down, still-loading and rate-limited screens: Tab reaches every enabled control the accessibility tree reports until focus wraps, and every stop gains a drawn outline or a box shadow with focus. Space ticks the box; End moves in the tab bar; the confirm question takes focus, and "Cancel" gives it back to the button. `walk` proves on pages it builds that the walk fails on a control Tab cannot reach and on focus that shows only as a faint background or a transparent outline |
-| Accessibility | `accessibility` | axe finds no serious or critical WCAG 2.2 A or AA violation on welcome, recovery, the profile step, home, profile, edit, device, its question and signed out, in light and dark, apart from the two defects below |
+| Accessibility | `accessibility` | axe finds no serious or critical WCAG 2.2 A or AA violation on welcome, recovery, the profile step, home, profile, edit, device, its question and signed out, in light and dark, apart from the defect below |
 | German and a right-to-left name | `languages` | Onboarding in German and a profile with an Arabic name, with no horizontal overflow at 360 wide |
 | Each screen names the browser tab | `titles` | Not yet: the test asserts today's title, see below |
-| The suite's server | `harness` | A path that is not valid percent-encoding gets 400, a missing `index.html` 500, a missing file with an extension 404, and the server keeps serving |
+| The suite's server and run lock | `harness` | A path that is not valid percent-encoding gets 400, a missing `index.html` 500, a missing file with an extension 404, and the server keeps serving; a run lock names a running owner and is taken over when its process id names a process with another start time |
+
+The home tab in these specs is the following feed of a new account, which follows nobody: its title, its refresh button and the empty state with its way to Explore. Not covered by any browser spec yet: a feed with posts, the composer on the create tab and its 35 second limit for a post, other accounts' pages (`/u/<handle>`) with following and unfollowing, the own followers and following lists, the handle field on the Explore tab, and the announcement region. `pnpm test:hub` covers following, a post on an account's page and in the feed, and unfollowing, through the screens in Jest.
 
 ### Today's defects, asserted
 
@@ -136,9 +138,8 @@ Each is a defect in the app, listed in the app README's Known gaps. A test asser
 
 - `titles.e2e.ts`: the browser tab says "Whitespace" on every screen, although `app/_layout.tsx` says each screen's title names it.
 - `accessibility.e2e.ts`, the handle field: it has `autocomplete="username-new"`, an Android autofill hint, which is no valid token on the web, and axe reports exactly `autocomplete-valid` for it.
-- `accessibility.e2e.ts`, the stories row: the row is a `role="list"` whose stories are buttons with no `listitem` between, and axe reports exactly `aria-required-children` for it.
 
-The axe check of every screen skips exactly these two elements for these two rules (`KNOWN_DEFECTS` in `support/checks.ts`), so the other screens stay checked meanwhile. Delete an entry when the test that asserts its defect starts to fail.
+The axe check of every screen skips exactly that element for that rule (`KNOWN_DEFECTS` in `support/checks.ts`), so the other screens stay checked meanwhile. Delete an entry when the test that asserts its defect starts to fail.
 
 ### What axe checks
 

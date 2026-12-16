@@ -21,11 +21,6 @@ export const KNOWN_DEFECTS: readonly { rule: string; target: string; tracked: st
     target: '[data-testid="profile-handle"]',
     tracked: "accessibility.e2e.ts: the handle field sets autocomplete username-new",
   },
-  {
-    rule: "aria-required-children",
-    target: '[role="list"]:has([data-testid="story-own"])',
-    tracked: "accessibility.e2e.ts: the stories row is a list without list items",
-  },
 ];
 
 export interface Violation {

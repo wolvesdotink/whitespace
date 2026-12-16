@@ -41,8 +41,7 @@ test("every screen from onboarding to signing out works with the keyboard alone,
   await page.keyboard.press("Enter");
   await expectTabs(page);
 
-  // The stories row and the empty feed come from the hub after the tabs show.
-  await expect(page.getByTestId("story-own")).toBeVisible();
+  // The empty feed comes from the hub after the tabs show.
   await expect(page.getByRole("button", { name: text("feed.emptyAction") })).toBeVisible();
   await walkScreen(page, "home");
   // The tab bar is one stop; the arrow keys and End move within it.

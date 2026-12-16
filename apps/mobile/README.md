@@ -160,7 +160,7 @@ The viewer state, which the client core keeps to verify the account's own posts,
 - The edit screen's failed state has no cancel button. The back gesture leaves it.
 - The browser tab's title: it says "Whitespace" on every screen, because the screens' `title` option does not reach `document.title` in the exported build. The browser suite asserts today's title (`e2e/specs/titles.e2e.ts`), so a fix fails that test until it expects each screen's title.
 - On the web the handle field writes `autocomplete="username-new"`, an Android autofill hint and no valid token there. The browser suite asserts it (`accessibility.e2e.ts`).
-- The stories row on the home tab is a list whose stories are not list items, so screen readers announce a list with no items. The browser suite asserts it (`accessibility.e2e.ts`).
+- `StoryRow` in `packages/ui` is a list whose stories are not list items, so screen readers would announce a list with no items. No screen shows it since the home tab became the following feed, so the browser suite no longer checks it.
 - When the hub does not answer, the profile tab shows the same sentence twice, in the header and in the timeline, with three controls that retry: a "Try again" in each and "Refresh" in the header.
 - The back chevron of the device screen (`app/account.tsx`) sits at the top centre, not at the start of the row.
 - In the device screen's confirmation, "Cancel" and "Sign out of this device" are both outlined, so neither reads as the main action, and at 360 wide the row of buttons ends about 27 px short of the panel's right edge.

@@ -8,7 +8,6 @@ import {
   openDevice,
   openEditProfile,
   openProfile,
-  signedInAccount,
   signOut,
 } from "../support/app";
 import { expectAccessible, seriousViolations } from "../support/checks";
@@ -49,7 +48,7 @@ test("every screen of the account flow passes axe in light and dark @desktop", a
   await check("signed out");
 });
 
-// The two tests below pin a defect of today (the app README, Known gaps), so
+// The test below pins a defect of today (the app README, Known gaps), so
 // that any other failure stays a failure. When the defect is fixed, the
 // test fails: then delete it and its entry in KNOWN_DEFECTS.
 
@@ -66,13 +65,4 @@ test("the handle field sets autocomplete username-new, which axe refuses", async
   await expect(handle).toHaveAttribute("autocomplete", "username-new");
   const found = await seriousViolations(page, '[data-testid="profile-handle"]');
   expect(found.map(({ rule }) => rule)).toEqual(["autocomplete-valid"]);
-});
-
-test("the stories row is a list without list items, which axe refuses", async ({ page }) => {
-  // StoryRow in packages/ui gives its FlatList role list, but each story is
-  // a button in a plain cell, with no listitem between. Screen readers then
-  // announce a list with no items.
-  await signedInAccount(page);
-  const found = await seriousViolations(page, '[role="list"]:has([data-testid="story-own"])');
-  expect(found.map(({ rule }) => rule)).toEqual(["aria-required-children"]);
 });
