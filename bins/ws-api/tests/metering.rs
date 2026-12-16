@@ -315,7 +315,7 @@ async fn usage_reaches_its_owner_and_never_names_the_reader(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn naming_another_accounts_object_shows_nothing_of_its_reads(pool: PgPool) {
+async fn an_object_two_accounts_hold_shows_neither_of_them_its_reads(pool: PgPool) {
     let hub = start(&pool).await;
     let Hub {
         setup,
@@ -344,8 +344,11 @@ async fn naming_another_accounts_object_shows_nothing_of_its_reads(pool: PgPool)
         .await
         .unwrap_or_else(|err| panic!("{err}"));
     run_outbox(&pool).await;
-    let (_, _, served) = usage(setup, &owner).await;
-    assert_eq!(served, 150_000, "the uploader sees the reads");
+    // The reads may be reads of the watcher's post, so the uploader sees
+    // none of them while the watcher holds the bytes.
+    let (_, stored, served) = usage(setup, &owner).await;
+    assert_eq!(served, 0, "the uploader sees no reads of a shared object");
+    assert_eq!(stored, 50_000 * 60);
     let (_, stored, served) = usage(setup, &watcher).await;
     assert_eq!(
         served, 0,

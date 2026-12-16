@@ -51,35 +51,64 @@
 //! before it ended. Counting starts with the first metering step of the
 //! provider, so a provider that never meters counts nothing.
 //!
-//! A step takes the counts and charges them to one account: the account
-//! of the attached generation, the uploader whose bytes the provider
-//! serves, if that account has a live hold with a size on the object at
-//! T. Nobody else: an account that only leases the object is never
-//! charged for serving it. So no account can learn how often someone
-//! else's object is read by naming it in a manifest. Bytes served of an
-//! object whose uploader has no such hold at T count for the platform
-//! only. That covers:
+//! A step takes the counts and charges each object's bytes to one account
+//! at most: the account of the attached generation, the uploader whose
+//! bytes the provider serves, and only if
+//!
+//! - that account has a live hold with a size on the object at T, and
+//! - no other account had a hold on the object, with a size or without,
+//!   at any reading from the cursor to T.
+//!
+//! Otherwise the bytes count for the platform only. An account that only
+//! leases the object is never charged for serving it, so no account can
+//! learn how often someone else's object is read by naming it in a
+//! manifest. An uploader is charged only while it is the only holder, so
+//! it never learns how often another account's post of the same bytes is
+//! read either. When a second account uploads the same bytes while the
+//! first upload is attached, the provider keeps the first and discards the
+//! second as a copy; the first uploader's charge for serving then stops
+//! while the second account holds the bytes, also if the first names the
+//! object in a new manifest later. The provider cannot tell for which post
+//! a download is, so it cannot charge the post's account instead.
+//!
+//! What the rule costs:
+//!
+//! - The uploader learns that another account holds its bytes: its served
+//!   count stops. The quota already leaks the same kind of fact for holds
+//!   without a size.
+//! - Any account can switch the uploader's charge for serving off by
+//!   leasing the object. That under-charges the uploader, and shows the
+//!   leasing account nothing about readers.
+//!
+//! What is not exact: the step reads the hold rows as they stand at T. A
+//! second account's hold that ended, and that the sweep or the ending of
+//! its account removed before the step, does not switch the charge off for
+//! the interval it was removed in. The uploader is then charged for that
+//! interval's reads, which may include reads of the other account's posts
+//! while it still held the bytes: at most one interval of them. And the
+//! counts know the day of a read, not its moment, so one other hold at any
+//! moment of an interval switches the charge off for all of its reads.
+//!
+//! Bytes served count for the platform only also for:
 //!
 //! - an uploader whose account the hub deleted: the ending of the account
-//!   clears the object's account;
+//!   clears the object's account. It stays cleared while the bytes stay
+//!   attached: a later upload of the same bytes is discarded as a copy and
+//!   does not make its account the uploader, so nobody is charged for
+//!   serving them;
 //! - an uploader whose own hold ended while another account's hold keeps
 //!   the object;
 //! - objects from before per-account accounting, which have no account.
 //!
-//! When a second account uploads the same bytes while the first upload is
-//! attached, the provider keeps the first and discards the second as a
-//! copy. The first uploader is then charged for every read of those
-//! bytes, also through the second account's posts, while its own hold
-//! lasts. It learns that bytes it uploaded itself are read, never by whom.
-//! The provider cannot tell for which post a download is.
-//!
 //! Counts stay in memory until a step commits them. A step that fails or
 //! races puts them back. A crash loses the served bytes counted since the
 //! last step that committed: one interval while steps succeed, more while
-//! they fail. The memory is bounded: past
-//! [`MAX_SERVED_KEYS`] content ids and days, the bytes of further objects
-//! count for the platform only until the next step. A read by the hub
-//! itself, such as the media module's check of an upload, uses
+//! they fail. The counts keep at most 16,384 pairs of day and content id
+//! in each of 16 shards, chosen by the first digest byte, 262,144 in all
+//! ([`MAX_SERVED_KEYS`]); bytes of an object whose shard is full count for
+//! the platform only, and are never charged to an account, until a step
+//! commits and empties the counts. A read by the hub itself, such as the
+//! media module's check of an upload, uses
 //! [`Download::unmetered`](crate::Download::unmetered) and counts for
 //! nobody.
 //!
@@ -87,8 +116,10 @@
 //!
 //! The provider charges each holder the full size of the object for its
 //! quota, so metering does the same for stored bytes. Served bytes go to
-//! the uploader only, see above. The platform totals count each object
-//! and each served byte once.
+//! the uploader only, and only while it is the only holder, see above. The
+//! platform totals count each object with a live hold with a size, and
+//! each served byte, once. Objects from before per-account accounting have
+//! no holds, so the platform's stored totals miss their bytes.
 //!
 //! # Which clock
 //!
@@ -123,8 +154,11 @@ use crate::StorageError;
 pub const METERING_SOURCE: &str = "hosted_storage";
 
 /// How many pairs of day and content id the served counts keep in memory
-/// at most, 262,144, about 30 MB. Bytes of further objects count for the
-/// platform only until a step takes the counts.
+/// at most, 262,144, about 30 MB. The counts keep at most 16,384 pairs of
+/// day and content id in each of 16 shards, chosen by the first digest
+/// byte, 262,144 in all; bytes of an object whose shard is full count for
+/// the platform only, and are never charged to an account, until a step
+/// commits and empties the counts.
 pub const MAX_SERVED_KEYS: usize = 1 << 18;
 
 /// The counts are split over this many locks, by content id, so that

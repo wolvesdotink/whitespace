@@ -189,12 +189,10 @@ async fn served_bytes_go_to_the_uploader_only_and_never_to_the_reader(pool: PgPo
     assert_eq!(metered.served_bytes, 701_010);
     let report = sink.last();
     let day = day_of(t(T0));
-    assert_eq!(
-        amount(&report, UPLOADER, day, UsageKind::ServedBytes),
-        701_010
-    );
-    // The second account only leases the object: it never learns how
-    // often the uploader's object is read.
+    // The uploader holds `alone` alone and is charged for serving it. It
+    // shares the other object with the second account, so neither of them
+    // learns how often that one is read.
+    assert_eq!(amount(&report, UPLOADER, day, UsageKind::ServedBytes), 10);
     assert_eq!(amount(&report, SECOND, day, UsageKind::ServedBytes), 0);
     assert_eq!(platform(&report, day, UsageKind::ServedBytes), 701_010);
 
@@ -271,23 +269,114 @@ async fn a_deleted_uploader_is_not_charged_and_nobody_else_is(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn the_first_uploader_is_charged_for_a_copy_another_account_uploaded(pool: PgPool) {
+async fn the_first_uploader_sees_no_reads_of_a_copy_another_account_holds(pool: PgPool) {
     let f = Fixture::new(pool).await;
     let sink = Arc::new(Recorder::default());
     let bytes = object(12, 3_000);
     let id = f.put(&bytes).await;
     // The second upload of the same bytes is discarded as a copy; the
-    // provider keeps serving the first.
+    // provider keeps serving the first. The second account keeps the
+    // bytes for a day.
     let copy = f.grant_with(GrantSpec::new(&f, &bytes).account(SECOND));
     f.upload(&copy, &bytes).await.unwrap();
+    let lease = f.lease_for(
+        SECOND,
+        f.now(),
+        &[id],
+        f.now().saturating_add(86_400),
+        f.provider_id,
+        &f.hub,
+    );
+    f.accept(&lease).await.unwrap();
     meter(&f, &sink).await;
+    let served = |report: &UsageReport, who| {
+        report
+            .accounts
+            .iter()
+            .filter(|(a, _, k, _)| *a == account(who) && *k == UsageKind::ServedBytes)
+            .map(|(_, _, _, amount)| *amount)
+            .sum::<u128>()
+    };
+    let platform_served = |report: &UsageReport| {
+        report
+            .platform
+            .iter()
+            .filter(|(_, k, _)| *k == UsageKind::ServedBytes)
+            .map(|(_, _, amount)| *amount)
+            .sum::<u128>()
+    };
+
+    // Reads of the bytes, which may be reads of the second account's post:
+    // the first uploader sees none of them.
     f.read(id).await.unwrap();
     meter(&f, &sink).await;
     let report = sink.last();
-    let day = day_of(t(T0));
+    assert_eq!(served(&report, UPLOADER), 0);
+    assert_eq!(served(&report, SECOND), 0);
+    assert_eq!(platform_served(&report), 3_000);
+
+    // Its own hold ends, then it names the object in a new manifest: the
+    // second account still holds the bytes, so it sees nothing again.
+    f.clock
+        .advance(ws_protocol::limits::UPLOAD_HOLD_SECS + ws_protocol::limits::MAX_CLOCK_SKEW_SECS);
+    meter(&f, &sink).await;
+    f.accept(&f.lease(&[id], f.now().saturating_add(86_400)))
+        .await
+        .unwrap();
+    meter(&f, &sink).await;
+    f.read(id).await.unwrap();
+    f.clock.advance(60);
+    meter(&f, &sink).await;
+    let report = sink.last();
+    assert_eq!(served(&report, UPLOADER), 0);
+    assert_eq!(platform_served(&report), 3_000);
+    assert!(
+        sink.reports()
+            .iter()
+            .all(|report| served(report, UPLOADER) == 0 && served(report, SECOND) == 0),
+        "no account was ever charged for serving the shared bytes"
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn another_hold_at_any_moment_of_an_interval_switches_the_charge_off(pool: PgPool) {
+    let f = Fixture::new(pool).await;
+    let sink = Arc::new(Recorder::default());
+    let bytes = object(15, 2_000);
+    let id = f.put(&bytes).await;
+    f.accept(&f.lease(&[id], f.now().saturating_add(2 * 86_400)))
+        .await
+        .unwrap();
+    // The second account holds the bytes for 1,000 seconds plus the skew.
+    let lease = f.lease_for(
+        SECOND,
+        f.now(),
+        &[id],
+        f.now().saturating_add(1_000),
+        f.provider_id,
+        &f.hub,
+    );
+    f.accept(&lease).await.unwrap();
+    meter(&f, &sink).await;
+
+    // The second hold ends inside this interval, and its row is still
+    // there at the step: the interval's reads go to the platform only.
+    f.clock.advance(2_000);
+    f.read(id).await.unwrap();
+    meter(&f, &sink).await;
+    let day = day_of(f.now());
+    let report = sink.last();
+    assert_eq!(amount(&report, UPLOADER, day, UsageKind::ServedBytes), 0);
+    assert_eq!(platform(&report, day, UsageKind::ServedBytes), 2_000);
+
+    // The next interval has no other holder: the sole uploader is charged.
+    f.read(id).await.unwrap();
+    f.clock.advance(60);
+    meter(&f, &sink).await;
+    let report = sink.last();
     assert_eq!(
         amount(&report, UPLOADER, day, UsageKind::ServedBytes),
-        3_000
+        2_000
     );
     assert_eq!(amount(&report, SECOND, day, UsageKind::ServedBytes), 0);
 }

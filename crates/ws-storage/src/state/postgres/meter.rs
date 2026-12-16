@@ -12,7 +12,8 @@
 //!    holds with a size that were live at the cursor, grouped by account
 //!    and by the reading at which they ended, the platform's bytes grouped
 //!    the same way, and the uploader of each object served since the last
-//!    step if it has a live hold with a size at T. So the account totals,
+//!    step if it has a live hold with a size at T and no other account
+//!    held the object between the cursor and T. So the account totals,
 //!    the platform totals and the served bytes of a step all see the same
 //!    holds.
 //! 3. The sink, which may lock account standings and writes the outbox.
@@ -191,7 +192,8 @@ struct HoldRead {
     /// The platform's bytes per end, see the module docs.
     platform: Vec<(Option<UnixTime>, u128)>,
     /// The uploader of each served object that has a live hold with a size
-    /// on it at T.
+    /// on it at T, if no other account held the object between the cursor
+    /// and T.
     uploaders: BTreeMap<ContentId, AccountId>,
 }
 
@@ -207,6 +209,14 @@ type HoldRow = (
 /// Reads the holds with a size that are live at `from`, and the uploaders
 /// of `ids`, in one statement. A hold's retain until is reported as its
 /// end if it is no longer live at `clock`.
+///
+/// An object of `ids` gets an uploader only if its attached generation's
+/// account has a live hold with a size on it at `clock`, and no other
+/// account has a hold on it, with a size or without, that was live at any
+/// reading from `from` to `clock`: a row whose retain until has not passed
+/// at `from`. That covers holds that started, ended or were raised inside
+/// the interval, as long as their row is still there; see `crate::meter`
+/// for the rows that are not.
 ///
 /// `$1` is the passed bound at `from`, `$2` the encoding of no end, `$3`
 /// the passed bound at `clock`. The predicates are the accounting's rule
@@ -241,11 +251,17 @@ async fn read_holds(
              FROM d GROUP BY ended HAVING SUM(delta) > 0 \
          UNION ALL \
          SELECT 'u', o.account, o.content_id, NULL::bigint, NULL::text \
-             FROM storage.objects o JOIN storage.account_holds k \
-                 ON k.content_id = o.content_id AND k.account = o.account \
+             FROM storage.objects o \
              WHERE o.content_id = ANY($4::bytea[]) AND o.generation IS NOT NULL \
-                 AND k.size IS NOT NULL \
-                 AND (k.retain_until = $2 OR $3::bigint IS NULL OR k.retain_until > $3)",
+                 AND EXISTS (SELECT 1 FROM storage.account_holds k \
+                     WHERE k.content_id = o.content_id AND k.account = o.account \
+                         AND k.size IS NOT NULL \
+                         AND (k.retain_until = $2 OR $3::bigint IS NULL \
+                             OR k.retain_until > $3)) \
+                 AND NOT EXISTS (SELECT 1 FROM storage.account_holds x \
+                     WHERE x.content_id = o.content_id AND x.account <> o.account \
+                         AND (x.retain_until = $2 OR $1::bigint IS NULL \
+                             OR x.retain_until > $1))",
     )
     .bind(rules::passed_bound(from).map(encode_time))
     .bind(encode_time(UnixTime::NEVER))
