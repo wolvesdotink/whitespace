@@ -13,10 +13,11 @@
 //! entry, apart from up to 3 bytes of padding after each; text holds only
 //! NULs after its first NUL, the bytes an inline value leaves in its entry
 //! are 0, and only the first directory and its chain may name a next
-//! directory. So the block carries nothing the reader did not check. Every offset is checked against the block, no directory is read
-//! twice, at most [`MAX_DIRECTORIES`] are read, and the entry count is
-//! bounded by the block size, so the work is linear in the block, apart
-//! from sorting the tags of each directory once.
+//! directory. So the block carries nothing the reader did not check.
+//! Every offset is checked against the block, no directory is read twice,
+//! at most [`MAX_DIRECTORIES`] are read, and the entry count is bounded by
+//! the block size, so the work is linear in the block, apart from sorting
+//! the tags of each directory once.
 
 use crate::{Orientation, PersonalMetadata, Refusal};
 

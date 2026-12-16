@@ -2,11 +2,11 @@
 
 /// Limits that every input must stay within.
 ///
-/// The structure walk checks width, height, the frames of an animation and
-/// the scans as it reads them; for WebP, whose width and height sit inside
-/// the image data, they are checked once image-webp has read its headers.
-/// Pixels, total pixels, decoded bytes and the single frame of a still
-/// image are checked after that, before any pixel is decoded.
+/// The structure walk checks width, height, the frames of an animation, the
+/// scans and the metadata as it reads them; a WebP's width and height come
+/// from its extended header or, in a simple WebP, from its bitstream
+/// header. Pixels, total pixels, decoded bytes and the single frame of a
+/// still image are checked after that, before any pixel is decoded.
 /// The crate README gives the reason for each default.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
