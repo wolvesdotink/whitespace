@@ -698,7 +698,7 @@ export class SessionController {
 
   #markBusy(): void {
     const state = this.#state;
-    if ("busy" in state) this.#set({ ...state, busy: true, problem: null } as SessionState);
+    if ("busy" in state) this.#set({ ...state, busy: true, problem: null });
   }
 
   #advance(from: OnboardingStep, to: OnboardingStep): void {
@@ -1510,7 +1510,8 @@ function isWrongHub(error: unknown): boolean {
   return (
     error instanceof Error &&
     error.name === "CryptoError" &&
-    (error as Error & { code?: unknown }).code === "wrong_hub"
+    "code" in error &&
+    error.code === "wrong_hub"
   );
 }
 

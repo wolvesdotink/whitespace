@@ -3,7 +3,7 @@
 //! Shared by the integration tests in `tests/acvp.rs` and the unit tests in
 //! `src/acvp_tests.rs`. Each field that a test file lacks stays `None`.
 
-#![allow(dead_code)]
+#![allow(dead_code, reason = "each test target uses part of these helpers")]
 
 use serde::Deserialize;
 

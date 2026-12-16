@@ -57,6 +57,7 @@ export function memoryChannels() {
         post() {
           for (const other of endpoints) {
             const onChange = other.onChange;
+            // check-allow(test-clock): delivers the change on a later turn, as a real channel does.
             if (other !== endpoint && onChange !== undefined) setTimeout(onChange, 0);
           }
         },

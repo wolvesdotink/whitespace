@@ -45,6 +45,12 @@
 //! DATABASE_URL=postgres://... cargo run -p ws-api --example test_hub -- --drop ws_test_hub_0123456789abcdef 0123456789abcdef
 //! ```
 
+#![expect(
+    clippy::print_stdout,
+    clippy::print_stderr,
+    reason = "the test hub tells the test that starts it its address on stdout and its errors on stderr"
+)]
+
 use std::io::Read;
 use std::process::ExitCode;
 
@@ -269,6 +275,7 @@ async fn serve(base: &str, database: &str) -> Result<(), Error> {
     let audience = Audience::of(hub_root.verifying_key());
     let media_key = HubMediaKey::generate()?;
     let directory_key = DirectoryKey::generate()?;
+    // check-allow(test-clock): the hub this starts checks its certificates against the system clock.
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)?
         .as_secs();

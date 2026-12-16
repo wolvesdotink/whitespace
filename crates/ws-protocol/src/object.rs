@@ -223,7 +223,7 @@ pub(crate) fn normalize_extensions(mut list: Vec<Extension>) -> Result<Vec<Exten
         return Err(Error::OverLimit);
     }
     list.sort_by_key(Extension::kind);
-    if list.windows(2).any(|pair| pair[0].kind == pair[1].kind) {
+    if list.array_windows().any(|[a, b]| a.kind == b.kind) {
         return Err(Error::Malformed);
     }
     Ok(list)
@@ -231,7 +231,10 @@ pub(crate) fn normalize_extensions(mut list: Vec<Extension>) -> Result<Vec<Exten
 
 pub(crate) fn read_extensions(r: &mut Reader<'_>) -> Result<Vec<Extension>, Error> {
     let (list, critical) = read_extension_list(r, true)?;
-    debug_assert!(!critical, "strict reading stops at a critical extension");
+    // Strict reading stops at a critical extension, so this never fails.
+    if critical {
+        return Err(Error::UnknownCriticalExtension);
+    }
     Ok(list)
 }
 
@@ -440,7 +443,7 @@ fn check_locations(locations: &[ProviderId]) -> Result<(), Error> {
         return Err(Error::OverLimit);
     }
     for (i, location) in locations.iter().enumerate() {
-        if locations[..i].contains(location) {
+        if locations.iter().take(i).any(|other| other == location) {
             return Err(Error::Malformed);
         }
     }
@@ -463,7 +466,7 @@ pub(crate) fn read_entries(r: &mut Reader<'_>, count: usize) -> Result<Vec<Objec
 /// Rejects a content id that appears twice, for constructors.
 pub(crate) fn check_unique(entries: &[ObjectEntry]) -> Result<(), Error> {
     for (i, entry) in entries.iter().enumerate() {
-        if entries[..i].iter().any(|e| e.id == entry.id) {
+        if entries.iter().take(i).any(|e| e.id == entry.id) {
             return Err(Error::Malformed);
         }
     }

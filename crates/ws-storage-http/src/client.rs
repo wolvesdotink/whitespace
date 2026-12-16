@@ -162,12 +162,13 @@ impl<T> Drop for AbortOnDrop<T> {
 
 fn hex(bytes: &[u8]) -> String {
     use std::fmt::Write;
-    bytes
-        .iter()
-        .fold(String::with_capacity(bytes.len() * 2), |mut out, byte| {
+    bytes.iter().fold(
+        String::with_capacity(bytes.len().saturating_mul(2)),
+        |mut out, byte| {
             let _ = write!(out, "{byte:02x}");
             out
-        })
+        },
+    )
 }
 
 #[cfg(test)]

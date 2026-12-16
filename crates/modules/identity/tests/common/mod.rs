@@ -5,7 +5,7 @@
 //! both include this file. In the second case it is part of the crate,
 //! which names itself `ws_identity` for that reason.
 
-#![allow(dead_code)]
+#![allow(dead_code, reason = "each test target uses part of these helpers")]
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -654,7 +654,10 @@ impl Hub {
 }
 
 /// The `Whitespace-Signature` value for a request.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one per part of the request under test"
+)]
 pub fn sign(
     device: &SigningKey,
     account: AccountId,

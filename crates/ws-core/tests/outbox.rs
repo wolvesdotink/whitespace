@@ -351,6 +351,7 @@ async fn a_handler_that_times_out_counts_as_failed(pool: PgPool) {
                     overlap.store(true, Ordering::SeqCst);
                 }
                 let _guard = DropGuard(dropped);
+                // check-allow(test-clock): a handler that never ends; the dispatcher's timeout cancels it.
                 tokio::time::sleep(Duration::from_secs(3600)).await;
                 Ok(())
             }

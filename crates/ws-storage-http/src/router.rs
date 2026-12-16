@@ -55,7 +55,10 @@ impl<'a> Route<'a> {
             return Self::NotFound;
         };
         let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
-        let (version, rest) = rest.split_at(digits);
+        // The digits are ASCII, so they end on a character boundary.
+        let Some((version, rest)) = rest.split_at_checked(digits) else {
+            return Self::NotFound;
+        };
         if version.is_empty() || !(rest.is_empty() || rest.starts_with('/')) {
             return Self::NotFound;
         }
@@ -298,11 +301,13 @@ where
         // Storage section 10.3: an upload completes only before its
         // completion deadline, so receiving stops there.
         let now = clock.now();
-        if now >= deadline {
-            upload.abort().await;
-            return refuse("expired");
-        }
-        let until_deadline = Duration::from_secs(deadline.as_secs() - now.as_secs());
+        let until_deadline = match deadline.as_secs().checked_sub(now.as_secs()) {
+            None | Some(0) => {
+                upload.abort().await;
+                return refuse("expired");
+            }
+            Some(left) => Duration::from_secs(left),
+        };
         let frame = tokio::select! {
             frame = tokio::time::timeout(idle, body.frame()) => frame,
             () = tokio::time::sleep(until_deadline) => continue,
@@ -508,18 +513,26 @@ where
     } else {
         StatusCode::OK
     };
+    // A resolved range never ends before it starts.
+    let Some(length) = range.end.checked_sub(range.start) else {
+        return shared.problem(&method, "provider_failure");
+    };
     let mut builder = Response::builder()
         .status(status)
-        .header(header::CONTENT_LENGTH, range.end - range.start)
+        .header(header::CONTENT_LENGTH, length)
         .header(
             header::CONTENT_TYPE,
             download.media_type().mime().unwrap_or(OCTET_STREAM),
         )
         .header(header::ACCEPT_RANGES, "bytes");
+    // A resolved range is never empty, so it has a last byte.
     if status == StatusCode::PARTIAL_CONTENT {
+        let Some(last) = range.end.checked_sub(1) else {
+            return shared.problem(&method, "provider_failure");
+        };
         builder = builder.header(
             header::CONTENT_RANGE,
-            format!("bytes {}-{}/{size}", range.start, range.end - 1),
+            format!("bytes {}-{last}/{size}", range.start),
         );
     }
     let body = if method == Method::HEAD {

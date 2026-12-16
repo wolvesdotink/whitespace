@@ -180,7 +180,8 @@ fn check_head(after: u64, next: u64, more: bool, count: usize) -> Result<(), Err
     let moves_on = if count == 0 {
         next == after
     } else {
-        next >= after && next - after >= count as u64
+        next.checked_sub(after)
+            .is_some_and(|gap| gap >= count as u64)
     };
     if moves_on {
         Ok(())

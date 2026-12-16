@@ -173,7 +173,9 @@ impl UsageRecorded {
             entries: Vec::new(),
             platform: Vec::new(),
         };
-        let full = |event: &Self| event.entries.len() + event.platform.len() >= MAX_USAGE_ENTRIES;
+        let full = |event: &Self| {
+            event.entries.len().saturating_add(event.platform.len()) >= MAX_USAGE_ENTRIES
+        };
         for entry in platform {
             if full(&current) {
                 let next = current.empty_like();
@@ -246,19 +248,14 @@ pub fn format_day(day: Date) -> String {
 /// A day written as `YYYY-MM-DD`, with a year from 0000 to 9999, or `None`.
 pub fn parse_day(text: &str) -> Option<Date> {
     let bytes = text.as_bytes();
-    if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
+    if bytes.len() != 10 || bytes.get(4) != Some(&b'-') || bytes.get(7) != Some(&b'-') {
         return None;
     }
     let number = |range: std::ops::Range<usize>| -> Option<u32> {
-        let digits = &bytes[range];
-        if !digits.iter().all(u8::is_ascii_digit) {
-            return None;
-        }
-        Some(
-            digits
-                .iter()
-                .fold(0, |n, digit| n * 10 + u32::from(digit - b'0')),
-        )
+        bytes.get(range)?.iter().try_fold(0u32, |n, &digit| {
+            let value = char::from(digit).to_digit(10)?;
+            n.checked_mul(10)?.checked_add(value)
+        })
     };
     let year = i32::try_from(number(0..4)?).ok()?;
     let month = Month::try_from(u8::try_from(number(5..7)?).ok()?).ok()?;
@@ -279,14 +276,16 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn parse_account(text: &str) -> Option<AccountId> {
+/// An account id written as 32 lowercase hex digits, or `None`.
+pub(crate) fn parse_account(text: &str) -> Option<AccountId> {
     let bytes = text.as_bytes();
     if bytes.len() != 32 {
         return None;
     }
     let digit = |c: u8| match c {
-        b'0'..=b'9' => Some(c - b'0'),
-        b'a'..=b'f' => Some(c - b'a' + 10),
+        b'0'..=b'9' | b'a'..=b'f' => char::from(c)
+            .to_digit(16)
+            .and_then(|d| u8::try_from(d).ok()),
         _ => None,
     };
     let mut out = [0u8; 16];

@@ -56,7 +56,7 @@ async fn a_conditional_lease_reports_its_committed_decision(pool: PgPool) {
         crate::Conditional::Applied(ack) => {
             assert_eq!(states(&ack), vec![ObjectState::Present]);
         }
-        other => panic!("not applied: {other:?}"),
+        other @ crate::Conditional::NotApplied { .. } => panic!("not applied: {other:?}"),
     }
     assert_eq!(f.retain_until(id).await, Some(T0 + 86_400));
     f.hooks.clear(HookPoint::LeaseApplied);

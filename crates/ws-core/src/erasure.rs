@@ -82,21 +82,7 @@ impl AccountDeleted {
 
     /// The deleted account, or `None` if the payload does not hold one.
     pub fn account_id(&self) -> Option<AccountId> {
-        let text = self.account.as_bytes();
-        if text.len() != 32 {
-            return None;
-        }
-        let mut bytes = [0u8; 16];
-        let (pairs, _) = text.as_chunks::<2>();
-        for (byte, [high, low]) in bytes.iter_mut().zip(pairs) {
-            let digit = |c: u8| match c {
-                b'0'..=b'9' => Some(c - b'0'),
-                b'a'..=b'f' => Some(c - b'a' + 10),
-                _ => None,
-            };
-            *byte = digit(*high)? << 4 | digit(*low)?;
-        }
-        Some(AccountId::from_bytes(bytes))
+        crate::usage::parse_account(&self.account)
     }
 }
 

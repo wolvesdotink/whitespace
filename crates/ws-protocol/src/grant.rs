@@ -158,10 +158,12 @@ fn check_media_type(media_type: MediaType) -> Result<(), Error> {
 /// extension's type and length, is at most [`MAX_GRANT_EXTENSION_LIST_LEN`]
 /// bytes.
 fn check_extension_list_len(extensions: &[Extension]) -> Result<(), Error> {
-    let len = 1 + extensions
+    let len = extensions
         .iter()
-        .map(|e| 4 + e.value().len())
-        .sum::<usize>();
+        .try_fold(1usize, |len, e| {
+            len.checked_add(4)?.checked_add(e.value().len())
+        })
+        .unwrap_or(usize::MAX);
     if len > MAX_GRANT_EXTENSION_LIST_LEN {
         Err(Error::OverLimit)
     } else {
@@ -170,13 +172,11 @@ fn check_extension_list_len(extensions: &[Extension]) -> Result<(), Error> {
 }
 
 fn check_period(issued_at: UnixTime, expires_at: UnixTime) -> Result<(), Error> {
-    if expires_at <= issued_at {
-        return Err(Error::Malformed);
+    match expires_at.as_secs().checked_sub(issued_at.as_secs()) {
+        None | Some(0) => Err(Error::Malformed),
+        Some(lifetime) if lifetime > MAX_GRANT_LIFETIME_SECS => Err(Error::OverLimit),
+        Some(_) => Ok(()),
     }
-    if expires_at.as_secs() - issued_at.as_secs() > MAX_GRANT_LIFETIME_SECS {
-        return Err(Error::OverLimit);
-    }
-    Ok(())
 }
 
 impl Sealed for UploadGrant {}
@@ -277,5 +277,21 @@ impl Signed<UploadGrant> {
             return Err(Error::Expired);
         }
         Ok(Verified::new(self.clone(), grant))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_grant_period_must_be_positive_and_at_most_the_longest_lifetime() {
+        let t = UnixTime::from_secs;
+        let max = MAX_GRANT_LIFETIME_SECS;
+        assert_eq!(check_period(t(100), t(100)), Err(Error::Malformed));
+        assert_eq!(check_period(t(100), t(99)), Err(Error::Malformed));
+        assert_eq!(check_period(t(100), t(101)), Ok(()));
+        assert_eq!(check_period(t(100), t(100 + max)), Ok(()));
+        assert_eq!(check_period(t(100), t(101 + max)), Err(Error::OverLimit));
     }
 }

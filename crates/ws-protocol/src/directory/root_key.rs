@@ -148,7 +148,7 @@ impl Codec for RootKeyStatement {
         }
         let account = AccountId::from_bytes(r.array()?);
         let key_bytes = r.bytes(ROOT_KEY_LEN)?;
-        if key_bytes[0] != ML_DSA_87_VERIFYING_KEY_TAG {
+        if key_bytes.first() != Some(&ML_DSA_87_VERIFYING_KEY_TAG) {
             return Err(Error::UnsupportedAlgorithm);
         }
         // Every byte string of this length after the tag is an ML-DSA-87

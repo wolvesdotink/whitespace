@@ -123,11 +123,11 @@ const FINAL_CREATION_REFUSALS: readonly { status: number; code: string }[] = [
 export type ProblemContext = "signed" | "creation" | "post";
 
 function isFieldCode(code: string): code is FieldCode {
-  return (FIELD_CODES as readonly string[]).includes(code);
+  return FIELD_CODES.some((known) => known === code);
 }
 
 function isPostTextCode(code: string): code is PostTextCode {
-  return (POST_TEXT_CODES as readonly string[]).includes(code);
+  return POST_TEXT_CODES.some((known) => known === code);
 }
 
 /** What an error from the API client means for the person. */

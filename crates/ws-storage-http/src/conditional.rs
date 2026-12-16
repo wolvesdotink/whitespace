@@ -95,14 +95,14 @@ fn listed(headers: &HeaderMap, name: header::HeaderName, etag: &str, how: Compar
 }
 
 /// `value` without the spaces and tabs around it.
-fn trim_ows(value: &[u8]) -> &[u8] {
-    let is_ows = |byte: &u8| *byte == b' ' || *byte == b'\t';
-    let start = value.iter().position(|b| !is_ows(b)).unwrap_or(value.len());
-    let end = value
-        .iter()
-        .rposition(|b| !is_ows(b))
-        .map_or(start, |end| end + 1);
-    &value[start..end]
+fn trim_ows(mut value: &[u8]) -> &[u8] {
+    while let [b' ' | b'\t', rest @ ..] = value {
+        value = rest;
+    }
+    while let [rest @ .., b' ' | b'\t'] = value {
+        value = rest;
+    }
+    value
 }
 
 /// One member of an entity-tag list.
@@ -132,11 +132,9 @@ impl Member<'_> {
 fn members(value: &[u8]) -> impl Iterator<Item = Member<'_>> {
     let mut rest = value;
     std::iter::from_fn(move || {
-        let skip = rest
-            .iter()
-            .position(|b| !matches!(b, b' ' | b'\t' | b','))
-            .unwrap_or(rest.len());
-        rest = &rest[skip..];
+        while let [b' ' | b'\t' | b',', tail @ ..] = rest {
+            rest = tail;
+        }
         if rest.is_empty() {
             return None;
         }
@@ -146,9 +144,9 @@ fn members(value: &[u8]) -> impl Iterator<Item = Member<'_>> {
         };
         if let Some(inner) = body.strip_prefix(b"\"")
             && let Some(end) = inner.iter().position(|b| *b == b'"')
+            && let Some((quoted, after)) = end.checked_add(2).and_then(|n| body.split_at_checked(n))
         {
-            let quoted = &body[..end + 2];
-            rest = &body[end + 2..];
+            rest = after;
             // Only a separator may follow a tag.
             let next = trim_ows(rest);
             if next.is_empty() || next.starts_with(b",") {
@@ -156,8 +154,11 @@ fn members(value: &[u8]) -> impl Iterator<Item = Member<'_>> {
             }
         }
         // Skip to the next comma.
-        let end = rest.iter().position(|b| *b == b',').unwrap_or(rest.len());
-        rest = &rest[end..];
+        while let [first, tail @ ..] = rest
+            && *first != b','
+        {
+            rest = tail;
+        }
         Some(Member::Other)
     })
 }

@@ -1,0 +1,17 @@
+{
+  "apps/mobile/src/i18n/I18nProvider.tsx": 1,
+  "apps/mobile/src/testing/fakeHub.ts": 3,
+  "apps/mobile/src/testing/memoryApi.ts": 3,
+  "apps/mobile/src/testing/nodeFetch.ts": 1,
+  "apps/mobile/src/testing/opening.ts": 3,
+  "packages/api-client/scripts/render.ts": 2,
+  "packages/api-client/src/client.ts": 2,
+  "packages/api-client/src/errors.ts": 5,
+  "packages/crypto/src/account.ts": 5,
+  "packages/crypto/src/core.ts": 3,
+  "packages/ui/scripts/icons.ts": 3,
+  "packages/ui/src/color.ts": 3,
+  "packages/ui/src/overlay.ts": 1,
+  "packages/ui/src/test-utils.tsx": 2,
+  "packages/ui/src/tokens/media.ts": 1
+}

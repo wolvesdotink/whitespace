@@ -113,50 +113,64 @@ fn is_well_formed(tag: &str) -> bool {
     // Every subtag after "x" is a private use subtag of 1 to 8
     // characters, which every subtag already is. At least one must follow.
     let private_use = |rest: &[&str]| !rest.is_empty();
-    let n = subtags.len();
-    if subtags[0] == "x" {
-        return private_use(&subtags[1..]);
+    let Some((&language, mut rest)) = subtags.split_first() else {
+        return false;
+    };
+    if language == "x" {
+        return private_use(rest);
     }
-    let language = subtags[0];
     if !(language.len() >= 2 && alpha(language)) {
         return false;
     }
-    let mut i = 1;
     if language.len() <= 3 {
-        let mut extlangs = 0;
-        while extlangs < 3 && i < n && subtags[i].len() == 3 && alpha(subtags[i]) {
-            extlangs += 1;
-            i += 1;
+        // Up to three extended language subtags.
+        for _ in 0..3 {
+            match rest {
+                [s, tail @ ..] if s.len() == 3 && alpha(s) => rest = tail,
+                _ => break,
+            }
         }
     }
-    if i < n && subtags[i].len() == 4 && alpha(subtags[i]) {
-        i += 1;
-    }
-    if i < n
-        && ((subtags[i].len() == 2 && alpha(subtags[i]))
-            || (subtags[i].len() == 3 && digits(subtags[i])))
+    if let [s, tail @ ..] = rest
+        && s.len() == 4
+        && alpha(s)
     {
-        i += 1;
+        rest = tail;
     }
-    let is_variant =
-        |s: &str| (5..=8).contains(&s.len()) || (s.len() == 4 && s.as_bytes()[0].is_ascii_digit());
-    while i < n && is_variant(subtags[i]) {
-        i += 1;
+    if let [s, tail @ ..] = rest
+        && ((s.len() == 2 && alpha(s)) || (s.len() == 3 && digits(s)))
+    {
+        rest = tail;
     }
-    while i < n && subtags[i].len() == 1 && subtags[i] != "x" {
-        i += 1;
-        let first = i;
-        while i < n && subtags[i].len() >= 2 {
-            i += 1;
+    let is_variant = |s: &str| {
+        (5..=8).contains(&s.len())
+            || (s.len() == 4 && s.as_bytes().first().is_some_and(u8::is_ascii_digit))
+    };
+    while let [s, tail @ ..] = rest
+        && is_variant(s)
+    {
+        rest = tail;
+    }
+    while let [singleton, tail @ ..] = rest
+        && singleton.len() == 1
+        && *singleton != "x"
+    {
+        rest = tail;
+        let before = rest.len();
+        while let [s, tail @ ..] = rest
+            && s.len() >= 2
+        {
+            rest = tail;
         }
-        if i == first {
+        if rest.len() == before {
             return false;
         }
     }
-    if i < n && subtags[i] == "x" {
-        return private_use(&subtags[i + 1..]);
+    match rest {
+        [] => true,
+        ["x", tail @ ..] => private_use(tail),
+        _ => false,
     }
-    i == n
 }
 
 /// A post: an ordered list of typed blocks, signed by one device key of
@@ -295,7 +309,8 @@ impl Post {
     ) -> Result<Self, Error> {
         check_count(blocks.len())?;
         for (i, block) in blocks.iter().enumerate() {
-            check_block(&blocks[..i], block, manifest.is_some())?;
+            let (before, _) = blocks.split_at_checked(i).ok_or(Error::Malformed)?;
+            check_block(before, block, manifest.is_some())?;
         }
         Ok(Self {
             account,

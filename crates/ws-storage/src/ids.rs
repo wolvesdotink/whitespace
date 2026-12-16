@@ -1,6 +1,6 @@
 //! Identifiers the provider picks for itself.
 
-use core::fmt;
+use core::{fmt, fmt::Write as _};
 
 use crate::error::StorageError;
 
@@ -94,8 +94,8 @@ impl GenerationId {
             return None;
         }
         let mut out = [0u8; ID_LEN];
-        for (i, pair) in bytes.as_chunks::<2>().0.iter().enumerate() {
-            out[i] = (digit(pair[0])? << 4) | digit(pair[1])?;
+        for (byte, &[high, low]) in out.iter_mut().zip(bytes.as_chunks::<2>().0) {
+            *byte = (digit(high)? << 4) | digit(low)?;
         }
         Some(Self(out))
     }
@@ -109,18 +109,18 @@ impl fmt::Display for GenerationId {
 
 fn digit(c: u8) -> Option<u8> {
     match c {
-        b'0'..=b'9' => Some(c - b'0'),
-        b'a'..=b'f' => Some(c - b'a' + 10),
+        b'0'..=b'9' | b'a'..=b'f' => char::from(c)
+            .to_digit(16)
+            .and_then(|d| u8::try_from(d).ok()),
         _ => None,
     }
 }
 
 fn hex(bytes: &[u8]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::with_capacity(2 * bytes.len());
+    let mut out = String::with_capacity(bytes.len().saturating_mul(2));
     for byte in bytes {
-        out.push(char::from(DIGITS[usize::from(byte >> 4)]));
-        out.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
+        // Writing to a String cannot fail.
+        let _ = write!(out, "{byte:02x}");
     }
     out
 }
@@ -140,7 +140,12 @@ mod tests {
     #[test]
     fn text_form_rejects_everything_else() {
         let good = "00112233445566778899aabbccddeeff";
-        assert!(GenerationId::from_text(good).is_some());
+        assert_eq!(
+            GenerationId::from_text(good)
+                .map(|id| id.to_text())
+                .as_deref(),
+            Some(good)
+        );
         for bad in [
             "",
             "00112233445566778899AABBCCDDEEFF",

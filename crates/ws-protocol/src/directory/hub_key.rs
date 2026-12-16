@@ -239,11 +239,12 @@ impl HubKeyCertificate {
 }
 
 fn check_validity(issued_at: UnixTime, valid_until: UnixTime) -> Result<(), Error> {
-    if valid_until <= issued_at {
-        return Err(Error::Malformed);
-    }
-    if valid_until.as_secs() - issued_at.as_secs() > MAX_HUB_KEY_CERTIFICATE_LIFETIME_SECS {
-        return Err(Error::OverLimit);
+    match valid_until.as_secs().checked_sub(issued_at.as_secs()) {
+        None | Some(0) => return Err(Error::Malformed),
+        Some(lifetime) if lifetime > MAX_HUB_KEY_CERTIFICATE_LIFETIME_SECS => {
+            return Err(Error::OverLimit);
+        }
+        Some(_) => {}
     }
     Ok(())
 }
@@ -309,7 +310,7 @@ impl Codec for HubKeyCertificate {
 /// bytes run out, [`Error::UnsupportedAlgorithm`] for another tag.
 pub(crate) fn read_working_key(r: &mut Reader<'_>) -> Result<VerifyingKey, Error> {
     let bytes = r.bytes(WORKING_KEY_LEN)?;
-    if bytes[0] != ML_DSA_65_VERIFYING_KEY_TAG {
+    if bytes.first() != Some(&ML_DSA_65_VERIFYING_KEY_TAG) {
         return Err(Error::UnsupportedAlgorithm);
     }
     // Every byte string of this length after the tag is an ML-DSA-65 key.
@@ -589,6 +590,16 @@ mod tests {
 
     fn t(secs: u64) -> UnixTime {
         UnixTime::from_secs(secs)
+    }
+
+    #[test]
+    fn a_validity_must_be_positive_and_at_most_the_longest_lifetime() {
+        let max = MAX_HUB_KEY_CERTIFICATE_LIFETIME_SECS;
+        assert_eq!(check_validity(t(100), t(100)), Err(Error::Malformed));
+        assert_eq!(check_validity(t(100), t(99)), Err(Error::Malformed));
+        assert_eq!(check_validity(t(100), t(101)), Ok(()));
+        assert_eq!(check_validity(t(100), t(100 + max)), Ok(()));
+        assert_eq!(check_validity(t(100), t(101 + max)), Err(Error::OverLimit));
     }
 
     #[test]

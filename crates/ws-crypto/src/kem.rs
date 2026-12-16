@@ -37,17 +37,19 @@ pub enum KemAlgorithm {
 impl KemAlgorithm {
     /// Length in bytes of an encoded [`EncapsulationKey`], tag included.
     pub const fn encapsulation_key_len(self) -> usize {
-        1 + match self {
-            Self::MlKem768 => 1184,
-            Self::MlKem1024 => 1568,
+        // The tag byte, then the key.
+        match self {
+            Self::MlKem768 => 1 + 1184,
+            Self::MlKem1024 => 1 + 1568,
         }
     }
 
     /// Length in bytes of an encoded [`KemCiphertext`], tag included.
     pub const fn ciphertext_len(self) -> usize {
-        1 + match self {
-            Self::MlKem768 => 1088,
-            Self::MlKem1024 => 1568,
+        // The tag byte, then the ciphertext.
+        match self {
+            Self::MlKem768 => 1 + 1088,
+            Self::MlKem1024 => 1 + 1568,
         }
     }
 }

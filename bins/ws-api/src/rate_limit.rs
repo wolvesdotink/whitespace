@@ -116,11 +116,15 @@ pub fn gcra(tat: Option<u64>, now: u64, quota: &Quota) -> Result<u64, u64> {
     let interval = quota.interval_nanos();
     let tolerance = quota.tolerance_nanos();
     let next = tat.unwrap_or(now).max(now).saturating_add(interval);
-    let debt = next - now;
-    if debt <= tolerance {
-        Ok(next)
-    } else {
-        Err(debt - tolerance)
+    // `next` is at least `now`. A debt within the tolerance is admitted.
+    match next
+        .checked_sub(now)
+        .map(|debt| debt.checked_sub(tolerance))
+    {
+        Some(None | Some(0)) => Ok(next),
+        Some(Some(wait)) => Err(wait),
+        // Cannot happen; refusing is the safe answer.
+        None => Err(interval),
     }
 }
 
@@ -310,7 +314,9 @@ impl<K: Copy + Ord + Hash> Shards<K> {
     /// share a group, so they share a shard.
     pub fn lock(&self, group: &impl Hash) -> MutexGuard<'_, Table<K>> {
         let hash = self.hasher.hash_one(group);
-        let index = usize::try_from(hash % self.tables.len() as u64).unwrap_or(0);
+        // `new` makes 1 to MAX_SHARDS shards, so the count is not 0 and the
+        // remainder is the index of a shard.
+        let index = (hash % self.tables.len() as u64) as usize;
         self.tables[index]
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -321,7 +327,7 @@ impl<K: Copy + Ord + Hash> Shards<K> {
         self.tables
             .iter()
             .map(|table| table.lock().unwrap_or_else(PoisonError::into_inner).len())
-            .sum()
+            .fold(0, usize::saturating_add)
     }
 
     /// Whether no shard holds a key.
@@ -454,14 +460,13 @@ impl ClientKey {
 /// without the header, or whose selected entry is not an address, gets
 /// [`ClientKey::Unparsed`], never the peer's key: the peer is the proxy.
 pub fn client_key(peer: Option<IpAddr>, headers: &HeaderMap, trusted_hops: u8) -> ClientKey {
-    if trusted_hops == 0 {
-        return peer.map_or(ClientKey::Unknown, ClientKey::of);
-    }
     // The chain is the entries followed by the peer. Its last
     // `trusted_hops` places belong to the proxies, so the client is entry
     // `trusted_hops - 1` counted from the right, or the leftmost entry of
-    // a shorter chain.
-    let from_right = usize::from(trusted_hops) - 1;
+    // a shorter chain. With no trusted proxy, the peer is the client.
+    let Some(from_right) = usize::from(trusted_hops).checked_sub(1) else {
+        return peer.map_or(ClientKey::Unknown, ClientKey::of);
+    };
     let mut selected = None;
     let entries = headers
         .get_all("x-forwarded-for")

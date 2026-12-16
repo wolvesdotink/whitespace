@@ -306,7 +306,7 @@ impl ViewerState {
     /// wrong length, then the errors of posts section 11 in its order. A
     /// signer without standing that counts fails with
     /// [`WrongSigner`](ErrorCode::WrongSigner).
-    #[allow(clippy::too_many_arguments)] // The inputs of posts section 11.
+    #[expect(clippy::too_many_arguments, reason = "the inputs of posts section 11")]
     pub fn verify_post(
         &self,
         record: &[u8],
@@ -372,9 +372,9 @@ fn block_view(block: &Block) -> PostBlock {
             aspect_ratio: Some(image.aspect_ratio().code()),
             alt_text: image.alt_text().map(str::to_owned),
         },
-        // An unknown block, or a known one this version cannot show: the
-        // app draws a neutral fallback card (posts section 7).
-        _ => PostBlock {
+        // An unknown block: the app draws a neutral fallback card (posts
+        // section 7).
+        Block::Unsupported(_) => PostBlock {
             kind: BlockKind::Unsupported,
             type_code: block.kind(),
             text: None,

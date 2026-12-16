@@ -142,7 +142,7 @@ test("times must be whole seconds up to the year 9999", () => {
   const session = crypto.generateSession(account, hub);
   const root = crypto.generateRootKey();
   const input = { method: "GET", path: "/profiles/me", rawQuery: "", body: new Uint8Array() };
-  const millis = Date.now();
+  const millis = 1_700_000_000_000;
   // Values that are not numbers, which an untyped caller can pass. The
   // generated glue would coerce "1700000000" and `true` to numbers.
   const notNumbers: unknown[] = ["1700000000", true, null, undefined, 1_700_000_000n, [1], {}];

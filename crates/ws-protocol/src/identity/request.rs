@@ -187,7 +187,10 @@ impl CanonicalQuery {
                 return Err(Error::OverLimit);
             }
             let (name, value) = match piece.iter().position(|&b| b == b'=') {
-                Some(i) => (&piece[..i], &piece[i + 1..]),
+                Some(i) => match piece.split_at_checked(i) {
+                    Some((name, [_, value @ ..])) => (name, value),
+                    _ => return Err(Error::Malformed),
+                },
                 None => (piece, &[][..]),
             };
             pairs.push((form_decode(name)?, form_decode(value)?));
@@ -222,12 +225,9 @@ const fn is_visible(b: u8) -> bool {
 /// is a space and `%` starts a two-digit hex escape in either case.
 fn form_decode(bytes: &[u8]) -> Result<Vec<u8>, Error> {
     fn digit(b: u8) -> Option<u8> {
-        match b {
-            b'0'..=b'9' => Some(b - b'0'),
-            b'a'..=b'f' => Some(b - b'a' + 10),
-            b'A'..=b'F' => Some(b - b'A' + 10),
-            _ => None,
-        }
+        char::from(b)
+            .to_digit(16)
+            .and_then(|d| u8::try_from(d).ok())
     }
     let mut out = Vec::with_capacity(bytes.len());
     let mut rest = bytes;
@@ -236,14 +236,14 @@ fn form_decode(bytes: &[u8]) -> Result<Vec<u8>, Error> {
         match b {
             b'+' => out.push(b' '),
             b'%' => {
-                let [high, low, ..] = *rest else {
+                let [high, low, tail @ ..] = rest else {
                     return Err(Error::Malformed);
                 };
-                let (Some(high), Some(low)) = (digit(high), digit(low)) else {
+                let (Some(high), Some(low)) = (digit(*high), digit(*low)) else {
                     return Err(Error::Malformed);
                 };
                 out.push((high << 4) | low);
-                rest = &rest[2..];
+                rest = tail;
             }
             other => out.push(other),
         }
@@ -334,6 +334,10 @@ pub fn canonical_request(
 #[derive(Clone, PartialEq, Eq)]
 pub struct RequestSignature {
     block: Box<[u8]>,
+    account: AccountId,
+    signer: KeyId,
+    time: UnixTime,
+    nonce: RequestNonce,
     signature: Signature,
 }
 
@@ -443,10 +447,15 @@ impl RequestSignature {
         if block.len() < SIGNATURE_BLOCK_HEADER_LEN {
             return Err(Error::Malformed);
         }
-        if block[0] != REQUEST_VERSION {
+        let mut r = Reader::new(block);
+        if r.u8()? != REQUEST_VERSION {
             return Err(Error::UnknownVersion);
         }
-        let signature_bytes = &block[SIGNATURE_BLOCK_HEADER_LEN..];
+        let account = AccountId::from_bytes(r.array()?);
+        let signer = KeyId::from_bytes(r.array()?);
+        let time = UnixTime::from_secs(r.u64()?);
+        let nonce = RequestNonce::from_bytes(r.array()?);
+        let signature_bytes = r.remaining();
         let signature = match signature_bytes.first() {
             None => return Err(Error::Malformed),
             Some(&ML_DSA_65_SIGNATURE_TAG | &ML_DSA_87_SIGNATURE_TAG) => {
@@ -456,6 +465,10 @@ impl RequestSignature {
         };
         Ok(Self {
             block: block.into(),
+            account,
+            signer,
+            time,
+            nonce,
             signature,
         })
     }
@@ -473,17 +486,13 @@ impl RequestSignature {
     /// The account the block claims. Unverified: use it only to look up
     /// the device key, then call [`verify`](Self::verify).
     pub fn claimed_account(&self) -> AccountId {
-        let mut id = [0u8; 16];
-        id.copy_from_slice(&self.block[1..17]);
-        AccountId::from_bytes(id)
+        self.account
     }
 
     /// The key id the block claims as signer. Unverified: use it only to
     /// look up the device key, then call [`verify`](Self::verify).
     pub fn signer_key_id(&self) -> KeyId {
-        let mut id = [0u8; 32];
-        id.copy_from_slice(&self.block[17..49]);
-        KeyId::from_bytes(id)
+        self.signer
     }
 
     /// The time the block claims, by the signing device's clock.
@@ -491,9 +500,7 @@ impl RequestSignature {
     /// again later with this time as `now`, so that the time window of
     /// [`verify`](Self::verify) holds as it did when it accepted it.
     pub fn claimed_time(&self) -> UnixTime {
-        let mut time = [0u8; 8];
-        time.copy_from_slice(&self.block[49..57]);
-        UnixTime::from_secs(u64::from_be_bytes(time))
+        self.time
     }
 
     /// Verifies the signature of `request` with the device key
@@ -540,9 +547,7 @@ impl RequestSignature {
         if self.claimed_account() != *account {
             return Err(Error::WrongAccount);
         }
-        let mut r = Reader::new(&self.block[49..SIGNATURE_BLOCK_HEADER_LEN]);
-        let time = UnixTime::from_secs(r.u64()?);
-        let nonce = RequestNonce::from_bytes(r.array()?);
+        let (time, nonce) = (self.time, self.nonce);
         let message = canonical_request(audience, account, &key_id, time, &nonce, request)?;
         device_key
             .verify(&REQUEST_CONTEXT, &message, &self.signature)

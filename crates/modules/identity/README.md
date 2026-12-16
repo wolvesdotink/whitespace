@@ -6,6 +6,7 @@ The crate docs (`cargo doc -p ws-identity --open`) hold the full rules, the erro
 
 ## Routes for deletion and export
 
+<!-- check-allow(route-table): only the deletion and export routes; the root README lists the others. -->
 | Route | Signed | Answers |
 |---|---|---|
 | `POST /identity/accounts/{account}/deletion` | no, the body holds a deletion signed by the root key | 202 recorded, 200 deleted before, 400, 403, 404, 409, 422 |

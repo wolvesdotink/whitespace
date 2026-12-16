@@ -793,6 +793,10 @@ fn run_sequence(ops: &[Op], stats: &Stats) -> Result<(), TestCaseError> {
     Ok(())
 }
 
+#[expect(
+    clippy::print_stderr,
+    reason = "reports how much of the model the run reached"
+)]
 fn run(cases: u32, max_len: usize) {
     let stats = Stats::default();
     let config = Config {

@@ -65,7 +65,7 @@ export function ProfileForm({
     if (found.length > 0) {
       setErrors(
         Object.fromEntries(
-          found.map(({ field, code }) => [field, { kind: "field", field, code } as Problem]),
+          found.map(({ field, code }) => [field, { kind: "field", field, code } satisfies Problem]),
         ),
       );
       return;
