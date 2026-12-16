@@ -203,7 +203,7 @@ fn previews_carry_no_metadata() {
     let base = fixture("baseline.jpg");
     let jpeg = jpeg_with_exif(
         &jpeg_insert(&base, 0xE2, b"ICC_PROFILE\0\x01\x01not a real profile"),
-        &exif(&[(0x0112, 3)], &[0x9003], &[0]),
+        &exif(&[(0x0112, 3)], &[0xA001], &[0]),
     );
     let jpeg = jpeg_insert(&jpeg, 0xFE, b"a comment");
     let derived = derive(&jpeg, ImageType::Jpeg);

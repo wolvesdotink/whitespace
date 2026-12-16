@@ -69,8 +69,8 @@ impl Refusal {
 #[non_exhaustive]
 pub enum PersonalMetadata {
     /// An EXIF or PNG text field that names a person: EXIF `Artist`,
-    /// `CameraOwnerName`, `XPAuthor` or `XPComment`, or a PNG `Author` text
-    /// chunk.
+    /// `CameraOwnerName`, `Photographer`, `ImageEditor`, `XPAuthor` or
+    /// `XPComment`, or a PNG `Author` text chunk.
     Owner,
     /// An EXIF field that identifies a device or a picture across files:
     /// the serial number of the camera body or the lens, or the image's
@@ -79,19 +79,20 @@ pub enum PersonalMetadata {
     /// An EXIF maker note: a block in the camera maker's own format, which
     /// often holds serial numbers and sometimes a location.
     MakerNote,
-    /// An XMP packet: open-ended XML that often holds a location, names and
-    /// an edit history.
+    /// An XMP packet, in its own block or inside EXIF: open-ended XML that
+    /// often holds a location, names and an edit history.
     Xmp,
-    /// IPTC data or another Photoshop resource block, which hold names,
-    /// places and contact details.
+    /// IPTC data or another Photoshop resource block, in its own block or
+    /// inside EXIF, which hold names, places and contact details.
     Iptc,
     /// A second, smaller image inside the metadata: an EXIF thumbnail or a
     /// JFIF thumbnail. The hub does not decode it, and for a cropped photo
     /// it can still show the whole original.
     Thumbnail,
-    /// A block the hub does not read, such as an EXIF block written as hex
-    /// text into a PNG text chunk, a C2PA manifest, or any segment or chunk
-    /// outside the list the crate README gives. The hub cannot tell whether
+    /// A block or field the hub does not read, such as an EXIF block
+    /// written as hex text into a PNG text chunk, a C2PA manifest, an EXIF
+    /// tag, an ICC tag, or any segment or chunk outside the lists the crate
+    /// README gives. The hub cannot tell whether
     /// it holds a location or a name, so it refuses it.
     Unchecked,
 }

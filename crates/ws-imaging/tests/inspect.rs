@@ -705,14 +705,15 @@ fn personal_metadata_is_refused() {
         ),
         personal(MakerNote)
     );
-    // Other EXIF fields pass, such as the time the photo was taken.
-    assert!(
-        inspect(
-            &jpeg_with_exif(&base, &exif(&[], &[0x9003], &[])),
-            ImageType::Jpeg
-        )
-        .is_ok()
+    // Accepted EXIF fields pass, such as the time the photo was taken.
+    let taken = tiff(
+        false,
+        &[
+            Ifd::new(&[(0x8769, Value::Dir(1))]),
+            Ifd::new(&[(0x9003, Value::ascii("2026:12:16 10:00:00"))]),
+        ],
     );
+    assert!(inspect(&jpeg_with_exif(&base, &taken), ImageType::Jpeg).is_ok());
 
     // XMP and IPTC.
     let xmp = jpeg_insert(&base, 0xE1, b"http://ns.adobe.com/xap/1.0/\0<x:xmpmeta/>");
@@ -759,8 +760,8 @@ fn exif_placements_are_all_checked() {
     let base = fixture("baseline.jpg");
     let check = |dirs: &[Ifd]| inspect(&jpeg_with_exif(&base, &tiff(false, dirs)), ImageType::Jpeg);
     let personal = |kind| Err(Refusal::PersonalMetadata(kind));
-    let gps_position = || Ifd::new(&[(0, Long(0)), (1, Long(0)), (2, Long(0))]);
-    let gps_version = || Ifd::new(&[(0, Long(0))]);
+    let gps_position = || Ifd::new(&[(0, gps_version()), (1, Long(0)), (2, Long(0))]);
+    let gps_version = || Ifd::new(&[(0, common::gps_version())]);
     let ifd0_then = |entries: &[(u16, Value)]| {
         let mut ifd0 = Ifd::new(&[]);
         ifd0.next = Some(1);
@@ -840,10 +841,125 @@ fn exif_placements_are_all_checked() {
     assert_eq!(check(&thumbnail), personal(Thumbnail));
     assert_eq!(check(&ifd0_then(&[(0x0111, Long(0))])), personal(Thumbnail));
     // IFD1 without image data passes.
-    assert!(check(&ifd0_then(&[(0x011A, Long(72))])).is_ok());
+    let dpi = Raw(5, 1, [72u32.to_le_bytes(), 1u32.to_le_bytes()].concat());
+    assert!(check(&ifd0_then(&[(0x011A, dpi)])).is_ok());
 
     // Copyright is the owner's choice, and passes.
-    assert!(check(&[Ifd::new(&[(0x8298, Long(0))])]).is_ok());
+    assert!(check(&[Ifd::new(&[(0x8298, Value::ascii("someone"))])]).is_ok());
+}
+
+/// The EXIF reader accepts tags from a list and refuses every other one,
+/// so XMP, IPTC and names inside EXIF do not pass.
+#[test]
+fn exif_accepts_only_listed_tags() {
+    use PersonalMetadata::*;
+    let base = fixture("baseline.jpg");
+    let check = |dirs: &[Ifd]| inspect(&jpeg_with_exif(&base, &tiff(false, dirs)), ImageType::Jpeg);
+    let personal = |kind| Err(Refusal::PersonalMetadata(kind));
+    let xmp = br#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:exif="http://ns.adobe.com/exif/1.0/" xmlns:dc="http://purl.org/dc/elements/1.1/" exif:GPSLatitude="52,31.0N"><dc:creator><rdf:Seq><rdf:li>A. Person</rdf:li></rdf:Seq></dc:creator></rdf:Description></rdf:RDF></x:xmpmeta>"#;
+    let cases = [
+        // XMLPacket: XMP with a position and a creator.
+        (0x02BC, Value::Raw(1, xmp.len() as u32, xmp.to_vec()), Xmp),
+        // IPTC-NAA: a by-line record.
+        (
+            0x83BB,
+            Value::undefined(b"\x1c\x02\x50\x00\x08A.Person"),
+            Iptc,
+        ),
+        // Photoshop image resources holding IPTC.
+        (
+            0x8649,
+            Value::undefined(
+                b"8BIM\x04\x04\x00\x00\x00\x00\x00\x0d\x1c\x02\x50\x00\x08A.Person\x00",
+            ),
+            Iptc,
+        ),
+        (0xA437, Value::ascii("A. Person"), Owner), // Photographer
+        (0xA438, Value::ascii("A. Person"), Owner), // ImageEditor
+        // XPSubject, UCS-2 text.
+        (0x9C9F, Value::Raw(1, 6, b"A\0P\0\0\0".to_vec()), Unchecked),
+        (0x013C, Value::ascii("a-persons-laptop"), Unchecked), // HostComputer
+        // A private tag holding a name.
+        (0xFDE8, Value::ascii("A. Person"), Unchecked),
+        // A tag outside the list: CompositeImage.
+        (0xA460, Value::Short(2), Unchecked),
+    ];
+    for (tag, value, kind) in cases {
+        assert_eq!(
+            check(&[Ifd::new(&[(tag, value.clone())])]),
+            personal(kind),
+            "{tag:#x} in IFD0"
+        );
+        assert_eq!(
+            check(&[
+                Ifd::new(&[(0x8769, Value::Dir(1))]),
+                Ifd::new(&[(tag, value)])
+            ]),
+            personal(kind),
+            "{tag:#x} in the EXIF directory"
+        );
+    }
+    // A SubIFD pointer, which the reader does not follow, to a directory
+    // that names the artist.
+    assert_eq!(
+        check(&[
+            Ifd::new(&[(0x014A, Value::Dir(1))]),
+            Ifd::new(&[(0x013B, Value::ascii("A. Person"))]),
+        ]),
+        personal(Unchecked)
+    );
+
+    // What a phone camera writes passes.
+    let phone = tiff(
+        false,
+        &[
+            Ifd::new(&[
+                (0x010F, Value::ascii("Maker")),
+                (0x0110, Value::ascii("Phone 1")),
+                (0x0112, Value::Short(1)),
+                (0x0131, Value::ascii("1.0")),
+                (0x0132, Value::ascii("2026:12:16 10:00:00")),
+                (0x8769, Value::Dir(1)),
+            ]),
+            Ifd::new(&[
+                (
+                    0x829A,
+                    Value::Raw(5, 1, [1u32.to_le_bytes(), 120u32.to_le_bytes()].concat()),
+                ),
+                (0x8827, Value::Short(100)),
+                (0x9000, Value::undefined(b"0232")),
+                (0x9010, Value::ascii("+01:00")),
+                (0x9209, Value::Short(16)),
+                (0xA001, Value::Short(1)),
+                (0xA005, Value::Dir(2)),
+                (0xA434, Value::ascii("Phone 1 back camera")),
+            ]),
+            Ifd::new(&[
+                (0x0001, Value::ascii("R98")),
+                (0x0002, Value::undefined(b"0100")),
+            ]),
+        ],
+    );
+    assert!(inspect(&jpeg_with_exif(&base, &phone), ImageType::Jpeg).is_ok());
+    // An accepted tag with too many values.
+    assert_eq!(
+        check(&[Ifd::new(&[(
+            0x0132,
+            Value::ascii("2026:12:16 10:00:00 and more")
+        )])])
+        .unwrap_err()
+        .code(),
+        "malformed"
+    );
+    // Bytes after the values that nothing refers to, such as a hidden file.
+    let mut padded = tiff(false, &[Ifd::new(&[(0x0112, Value::Short(1))])]);
+    padded.extend_from_slice(b"\x89PNG\r\n\x1a\n");
+    assert_eq!(
+        inspect(&jpeg_with_exif(&base, &padded), ImageType::Jpeg)
+            .unwrap_err()
+            .code(),
+        "malformed"
+    );
 }
 
 /// A big-endian block, as some cameras write, reads the same.
@@ -856,7 +972,7 @@ fn big_endian_exif() {
     assert_eq!(
         check(&[
             Ifd::new(&[(0x8825, Value::Dir(1))]),
-            Ifd::new(&[(0, Value::Long(0)), (2, Value::Long(0))]),
+            Ifd::new(&[(0, gps_version()), (2, Value::Long(0))]),
         ]),
         Err(Refusal::LocationMetadata)
     );

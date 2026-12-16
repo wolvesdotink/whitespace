@@ -270,12 +270,30 @@ pub fn jpeg_set_size(jpeg: &[u8], width: u16, height: u16) -> Vec<u8> {
 }
 
 /// The value of an EXIF entry for [`tiff`].
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub enum Value {
     Short(u16),
     Long(u32),
     /// The offset of another directory of the block, by its index.
     Dir(usize),
+    /// A value of any TIFF type: the type, the count and the bytes, in the
+    /// block's byte order. Bytes that do not fit in the entry go after the
+    /// directories.
+    Raw(u16, u32, Vec<u8>),
+}
+
+impl Value {
+    /// An ASCII value with its closing NUL.
+    pub fn ascii(text: &str) -> Value {
+        let mut bytes = text.as_bytes().to_vec();
+        bytes.push(0);
+        Value::Raw(2, bytes.len() as u32, bytes)
+    }
+
+    /// Bytes of type UNDEFINED.
+    pub fn undefined(bytes: &[u8]) -> Value {
+        Value::Raw(7, bytes.len() as u32, bytes.to_vec())
+    }
 }
 
 /// A directory for [`tiff`]: its entries, and the index of the next
@@ -295,7 +313,8 @@ impl Ifd {
 }
 
 /// A TIFF structure as EXIF uses it. The first directory is IFD0; the
-/// others follow in order. Every value sits in its entry.
+/// others follow in order, then the values too large for their entries,
+/// each on an even offset.
 pub fn tiff(big_endian: bool, dirs: &[Ifd]) -> Vec<u8> {
     let u16b = |v: u16| {
         if big_endian {
@@ -317,6 +336,7 @@ pub fn tiff(big_endian: bool, dirs: &[Ifd]) -> Vec<u8> {
         offsets.push(at as u32);
         at += 2 + dir.entries.len() * 12 + 4;
     }
+    let mut values: Vec<u8> = Vec::new();
     let mut out = if big_endian {
         b"MM\x00\x2a".to_vec()
     } else {
@@ -325,42 +345,68 @@ pub fn tiff(big_endian: bool, dirs: &[Ifd]) -> Vec<u8> {
     out.extend_from_slice(&u32b(8));
     for dir in dirs {
         out.extend_from_slice(&u16b(dir.entries.len() as u16));
-        for &(tag, value) in &dir.entries {
-            out.extend_from_slice(&u16b(tag));
-            let (kind, field) = match value {
+        for (tag, value) in &dir.entries {
+            out.extend_from_slice(&u16b(*tag));
+            let (kind, count, field) = match value {
                 // A SHORT sits in the first two bytes of the field.
                 Value::Short(v) => {
-                    let mut f = u16b(v).to_vec();
+                    let mut f = u16b(*v).to_vec();
                     f.extend_from_slice(&[0, 0]);
-                    (3, f)
+                    (3, 1, f)
                 }
-                Value::Long(v) => (4, u32b(v).to_vec()),
-                Value::Dir(i) => (4, u32b(offsets[i]).to_vec()),
+                Value::Long(v) => (4, 1, u32b(*v).to_vec()),
+                Value::Dir(i) => (4, 1, u32b(offsets[*i]).to_vec()),
+                Value::Raw(kind, count, bytes) if bytes.len() <= 4 => {
+                    let mut f = bytes.clone();
+                    f.resize(4, 0);
+                    (*kind, *count, f)
+                }
+                Value::Raw(kind, count, bytes) => {
+                    let offset = (at + values.len()) as u32;
+                    values.extend_from_slice(bytes);
+                    if values.len() % 2 == 1 {
+                        values.push(0);
+                    }
+                    (*kind, *count, u32b(offset).to_vec())
+                }
             };
             out.extend_from_slice(&u16b(kind));
-            out.extend_from_slice(&u32b(1));
+            out.extend_from_slice(&u32b(count));
             out.extend_from_slice(&field);
         }
         out.extend_from_slice(&u32b(dir.next.map_or(0, |i| offsets[i])));
     }
+    out.extend_from_slice(&values);
     out
 }
 
 /// A little-endian EXIF block. `first` holds SHORT entries of the first
 /// directory; `exif_tags` and `gps_tags` become entries of the EXIF and GPS
-/// directories, each with a LONG value of 0.
+/// directories, each with a SHORT value of 1, except the GPS version, which
+/// is 2.3.0.0 as the standard writes it.
 pub fn exif(first: &[(u16, u16)], exif_tags: &[u16], gps_tags: &[u16]) -> Vec<u8> {
     let mut ifd0: Vec<(u16, Value)> = first.iter().map(|&(t, v)| (t, Value::Short(v))).collect();
     let mut dirs = vec![];
     for (pointer, tags) in [(0x8769, exif_tags), (0x8825, gps_tags)] {
         if !tags.is_empty() {
             ifd0.push((pointer, Value::Dir(dirs.len() + 1)));
-            let entries: Vec<_> = tags.iter().map(|&t| (t, Value::Long(0))).collect();
+            let entries: Vec<_> = tags
+                .iter()
+                .map(|&t| match (pointer, t) {
+                    (0x8825, 0) => (t, gps_version()),
+                    _ => (t, Value::Short(1)),
+                })
+                .collect();
             dirs.push(Ifd::new(&entries));
         }
     }
     dirs.insert(0, Ifd::new(&ifd0));
     tiff(false, &dirs)
+}
+
+/// The value of a GPS version entry: four bytes, 2.3.0.0.
+pub fn gps_version() -> Value {
+    Value::Raw(1, 4, vec![2, 3, 0, 0])
 }
 
 pub fn exif_orientation(value: u16) -> Vec<u8> {
