@@ -96,6 +96,7 @@ test.describe("the feed screens in German", () => {
       page.getByText(text("compose.language", { language: "Deutsch" }, de)),
     ).toBeVisible();
     await page.getByTestId("compose-text").fill("Ein Beitrag auf Deutsch, mit Umlauten: äöüß.");
+    await expectNoHorizontalOverflow(page, "composer");
     await page
       .getByTestId("compose")
       .getByRole("button", { name: text("compose.post", undefined, de), exact: true })
