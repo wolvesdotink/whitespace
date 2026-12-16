@@ -1,4 +1,4 @@
-import { Pressable, View } from "react-native";
+import { Platform, Pressable, type PressableProps, View } from "react-native";
 import { Icon } from "../icons/Icon";
 import { useSurface } from "../theme/surface";
 import { useTheme } from "../theme/ThemeProvider";
@@ -21,6 +21,14 @@ export type CheckboxProps = {
 export function Checkbox({ label, checked, onChange, testID }: CheckboxProps) {
   const theme = useTheme();
   const surface = useSurface();
+  // react-native-web presses a pressable on Enter, but on Space only for
+  // buttons, and Space is the key a checkbox answers to.
+  const onKeyDown = (event: KeyEvent) => {
+    const { key } = event.nativeEvent;
+    if (key !== " " && key !== "Spacebar") return;
+    event.preventDefault();
+    onChange(!checked);
+  };
   return (
     <Pressable
       testID={testID}
@@ -28,6 +36,7 @@ export function Checkbox({ label, checked, onChange, testID }: CheckboxProps) {
       aria-checked={checked}
       aria-label={label}
       onPress={() => onChange(!checked)}
+      {...(Platform.OS === "web" && { onKeyDown })}
       style={({ pressed }) => ({
         minHeight: theme.touch.min,
         flexDirection: "row",
@@ -46,3 +55,5 @@ export function Checkbox({ label, checked, onChange, testID }: CheckboxProps) {
     </Pressable>
   );
 }
+
+type KeyEvent = Parameters<NonNullable<PressableProps["onKeyDown"]>>[0];
