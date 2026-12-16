@@ -77,6 +77,8 @@ cargo test --workspace --locked
 
 The integration tests need `DATABASE_URL`. Each test creates its own database on that server and drops it when it passes, so tests do not interfere with each other or with data you keep there.
 
+CI runs the tests with [cargo-nextest](https://nexte.st) and the doc tests with `cargo test --workspace --doc --locked`. `cargo test --workspace --locked` runs the same tests one binary after another. [CONTRIBUTING.md](CONTRIBUTING.md) gives the nextest commands and explains why the dev profile optimises dependencies: the first build takes longer, and the tests run much faster.
+
 JavaScript:
 
 ```sh

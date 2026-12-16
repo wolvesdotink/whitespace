@@ -18,9 +18,16 @@ env:
 jobs:
   rust:
     runs-on: ubuntu-latest
-    # The workspace tests alone took 19 minutes on a hosted runner when the
-    # limit was 20, and runs on main were cancelled at the limit.
-    timeout-minutes: 45
+    # The job's commands took 4.6 minutes with a warm cache and 10 minutes
+    # cold on a 4-core imitation of the hosted runner on a busy machine.
+    # The runner ran the old job's steps 1.1 to 1.5 times slower than
+    # that imitation, and checkout, toolchain, cache and service take
+    # another minute or two, so expect about 8 minutes warm and 15 cold.
+    # The limit is twice the warm time plus a margin, and still lets a
+    # cold run finish: a run cancelled on main saves no cache, and every
+    # run after it would then build cold. See "Test speed in CI" in
+    # CONTRIBUTING.md.
+    timeout-minutes: 20
     services:
       postgres:
         # Keep the image in step with compose.yaml.

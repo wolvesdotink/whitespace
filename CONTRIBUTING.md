@@ -16,8 +16,11 @@ Rust:
 ```sh
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo test --workspace --locked
+cargo nextest run --workspace --locked
+cargo test --workspace --doc --locked
 ```
+
+CI runs the tests with [cargo-nextest](https://nexte.st), which runs the test binaries side by side. Install it with `cargo install cargo-nextest --locked`, or take the release that `.github/workflows/ci.yml` names. Without it, `cargo test --workspace --locked` runs the same tests, doc tests included, one binary after another. It takes longer, and its result is the same.
 
 JavaScript:
 
@@ -37,7 +40,19 @@ Add Expo packages with `npx expo install` in `apps/mobile`, so their versions ma
 
 Tests must be deterministic. Do not sleep for a fixed time and then assert. Wait for the state you expect with a timeout instead, as the tests in `crates/ws-core/tests` do.
 
+Tests must not depend on the order in which they run or on having the database server to themselves. Nextest runs tests of different test binaries at the same time. `sqlx::test` names each test's database after the test's path, which for an integration test is the file name and the function name, such as `outbox::events_reach_a_subscriber`. Two packages can both have a `tests/outbox.rs`, so give a test a name that no test in a file of the same name in another package uses.
+
 Never commit secrets, keys or `.env` files.
+
+## Test speed in CI
+
+The `rust` job of `.github/workflows/ci.yml` runs on a hosted runner with 4 cores. Its tests took 17 minutes there, and the job was cancelled at its limit of 20. These choices bring it to an expected 8 minutes with a warm cache and 15 without one, estimated from runs on a 4-core imitation of the runner. The job's limit is 20 minutes: twice the warm time with a margin, and enough for a cold run, because a run cancelled on `main` saves no cache and leaves the next runs cold. Each choice lists what we tried instead.
+
+- **Dependencies are optimised in the dev profile.** `Cargo.toml` sets `opt-level = 1` for every package outside the workspace. Our crates stay unoptimised, so they build fast and debug well. The tests spend most of their time in dependency code: the protocol tests in ML-DSA and ML-KEM from libcrux, the database tests in other dependencies. Optimised, the `ws-protocol` tests went from 253 s to 10 s on 4 cores, and a whole `cargo test` run from 933 s to 571 s. The cost is a slower first build, also for you: a cold `cargo clippy` plus test build took 253 s on 4 cores instead of 133 s. Later builds rebuild only our crates and take about as long as before. Cargo applies the setting to proc macros and build scripts too, and offers no way to exempt them. Rejected: `opt-level = 2`, which halved the `ws-protocol` time again but added another 70 s to a cold build; optimising only the libcrux crates, which left the other dependencies slow: with CI's other settings the tests then took 432 s instead of 167 s.
+- **CI builds with line tables instead of full debug information.** The job sets `CARGO_PROFILE_DEV_DEBUG=line-tables-only`. Backtraces of a failing test still show function names, files and lines. On 4 cores the test build took 71 s instead of 98 s, and the target directory shrank from 15 GB to 7 GB. Rejected: the same setting in `Cargo.toml`, which would take variable information from your debugger; `debug = 0`, which drops file and line from backtraces.
+- **Nextest runs the tests.** `cargo test` runs one test binary after another, and a few binaries with long tests left most cores idle. Nextest runs every test in a process of its own across all binaries, and `.config/nextest.toml` starts the longest tests first. On 4 cores the tests took 167 s instead of 259 s. It does not run doc tests, so CI runs them with `cargo test --workspace --doc --locked`. Rejected: splitting the job into several jobs by package. Each would build the workspace again and keep its own cache, which costs more runner minutes than it saves. Also rejected for now: more test threads than cores. Eight threads took 145 s instead of 167 s on 4 cores, but the runner shares those cores with Postgres, and six tests then took over a minute each.
+- **The test database does not write durably.** CI turns off `fsync`, `full_page_writes` and `synchronous_commit` on its throwaway Postgres. Every `sqlx::test` creates and drops a database, and dropping one forces a checkpoint that writes to disk. A create and drop took 35 ms instead of 270 ms, and the whole `cargo test` run on 4 cores 259 s instead of 571 s. Code that sets `synchronous_commit` for its transactions still gets the setting, and no test depends on data reaching the disk. Your local database from `compose.yaml` keeps the defaults.
+- **The cache stays as it was.** `Swatinem/rust-cache` saves the compiled dependencies, not our crates, under a key that includes `Cargo.lock`, `Cargo.toml`, the toolchain and the `CARGO_` environment variables of the job. It saves only when the job succeeds and only when no entry with the exact key exists, so a pull request that does not change dependencies reads the entry of `main` and saves nothing. A cancelled or failed job on `main` saves nothing either, and pull requests then restore the last older entry and rebuild what changed. That is why the cancellations at the old time limit hurt twice. Rejected: `save-if` limited to `main`, which would make a pull request that changes dependencies rebuild them on every push; a shared key across jobs, which would mix builds for different targets and settings.
 
 ## API description
 
