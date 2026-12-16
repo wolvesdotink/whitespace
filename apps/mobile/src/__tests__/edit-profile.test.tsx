@@ -81,4 +81,12 @@ describe("the edit screen", () => {
     expect(await screen.findByRole("button", { name: en["common.tryAgain"] })).toBeOnTheScreen();
     expect(screen.queryByRole("button", { name: en["editProfile.save"] })).toBeNull();
   });
+
+  it("offers Cancel after a failed read, which leaves the screen", async () => {
+    const api = fakeApi([async () => ({ ok: false, problem: { kind: "unexpected" } })]);
+    await renderEdit(api);
+    await screen.findByRole("button", { name: en["common.tryAgain"] });
+    await fireEvent.press(screen.getByRole("button", { name: en["common.cancel"] }));
+    expect(await screen.findByText("profile screen")).toBeOnTheScreen();
+  });
 });

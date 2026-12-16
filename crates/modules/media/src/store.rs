@@ -90,13 +90,15 @@
 //! long, and nothing else.
 //!
 //! Each request holds one connection of the hub's pool at a time. A
-//! registration uses one connection to fetch and verify the objects and
-//! returns it before it begins its transaction.
+//! registration fetches, verifies and scans its objects before it begins
+//! its transaction, and takes a connection only for each read or write
+//! of a verdict, so it holds none while it waits for a scan turn or a
+//! scan runs.
 //!
 //! # The receipt time
 //!
-//! For a new registration, the hub verifies objects it has no recorded
-//! verification for. It then sends one lease for the intended retention.
+//! For a new registration, the hub fetches, verifies and scans the objects
+//! it has no kept verdict for. It then sends one lease for the intended retention.
 //! The in-process provider applies the lease only when every listed
 //! object is present at the atomic lease decision. An `objects_missing`
 //! refusal from this decision leaves existing holds unchanged and creates
@@ -111,10 +113,11 @@
 //!
 //! 1. Without a transaction: reads the signing key's standing without a
 //!    lock and peeks at the hub clock, verifies the manifest by
-//!    [`check::verify`] at that reading, checks the locations, and fetches
-//!    and verifies every object that `checked_objects` does not hold yet
-//!    (gate steps 1 and 2). This fails early and holds no lock while it
-//!    reads objects.
+//!    [`check::verify`] at that reading, checks the locations, asks the
+//!    provider for every object's size, then fetches, verifies and scans
+//!    every object that `scanned_objects` holds no verdict for (gate
+//!    steps 1 to 3, see [`crate::scan`]). This fails early and holds no
+//!    lock while it reads and scans objects.
 //! 2. Begins the transaction and takes the manifest id's lock. If the id
 //!    has a row now, it is a retry, below.
 //! 3. Peeks at the hub clock for the lease's issued at and checks the age
@@ -262,8 +265,8 @@
 //! - `media.grants`, the account's grants, after the provider revoked
 //!   them.
 //!
-//! `media.checked_objects`, the record that the hub fetched and verified a
-//! content id and size, names no account and stays: other manifests may
+//! `media.scanned_objects`, the verdicts of the scans of content ids, sizes
+//! and media types, names no account and stays: other manifests may
 //! name the same bytes. The events the module published name the account,
 //! and the outbox removes them with the erasure.
 //!
@@ -299,16 +302,19 @@
 //! keeps the account's objects until their leases end, since the hub
 //! stops renewing them; it learns nothing else of the deletion.
 
+use std::sync::Arc;
+
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use tracing::{error, warn};
 use ws_core::{
     AccountStanding, Caller, DeviceKeyRecord, KeyDirectory, ManifestReceipt, Standing,
     publish as publish_event,
 };
+use ws_imaging::ImageType;
 use ws_protocol::limits::MAX_GRANT_LIFETIME_SECS;
 use ws_protocol::{
     AccountId, ContentId, GrantId, KeyId, Lease, LeaseAcknowledgement, Manifest, MediaType,
-    ObjectRole, SignedLease, SignedManifest, UnixTime, UploadGrant, UploadGrantFields,
+    ObjectEntry, ObjectRole, SignedLease, SignedManifest, UnixTime, UploadGrant, UploadGrantFields,
 };
 
 use crate::check;
@@ -317,8 +323,9 @@ use crate::error::{Code, Failure};
 use crate::events::{ManifestDeleted, ManifestRegistered};
 use crate::hooks::hook;
 use crate::hosted::{
-    Apply, HostedMedia, LeaseAnswer, MAX_GRANT_OBJECT_SIZE, ObjectCheck, SKEW, StorageFailure,
+    Apply, Fetched, HostedMedia, LeaseAnswer, MAX_GRANT_OBJECT_SIZE, SKEW, ScanSize, StorageFailure,
 };
+use crate::scan::{self, Verdict};
 use crate::text;
 
 /// The first key of every advisory lock of this module, "mdia" in ASCII.
@@ -858,7 +865,7 @@ pub(crate) async fn register(
     };
     if let Some(manifest) = &precheck {
         check::locations(manifest, &hosted.storage.provider_id())?;
-        fetch_objects(pool, directory, hosted, manifest).await?;
+        scan_objects(pool, hosted, account, manifest).await?;
     }
 
     // Step 2. The account's standing, shared, before the lease: a
@@ -1094,91 +1101,276 @@ async fn deliver(
     Ok(absent)
 }
 
-/// Gate steps 1 and 2 for every object of `manifest` that the hub has not
-/// verified before: fetch it from the hosted provider and verify it by
-/// section 5.3. Records the objects that pass.
-async fn fetch_objects(
+/// What gate steps 1 to 3 found for one object.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Scanned {
+    /// The object was fetched, verified and scanned, now or before.
+    Verdict(Verdict),
+    /// The hosted provider does not serve it.
+    Absent,
+    /// The hosted provider serves it with another size.
+    SizeMismatch,
+    /// The bytes the hosted provider serves do not hash to its content id.
+    HashMismatch,
+}
+
+/// Gate steps 1 to 3 for every object of `manifest`, as [`crate::scan`]
+/// says. Refuses, in this order: entries of a type the hub does not scan,
+/// before the provider is asked anything; objects the provider does not
+/// serve now; objects it serves with another size; and only then, for
+/// objects it serves at their size, objects whose bytes do not hash to
+/// their id and objects the scan refuses, now or by a kept verdict, with
+/// the code of the first such object in the manifest's order and every
+/// object refused with that code. So a kept verdict is answered only for
+/// an object that anyone who knows its content id can fetch at this
+/// moment. An object that goes away between the first question and its
+/// fetch is answered as absent too.
+async fn scan_objects(
     pool: &PgPool,
-    directory: &dyn KeyDirectory,
     hosted: &HostedMedia,
+    account: AccountId,
     manifest: &Manifest,
 ) -> Result<(), Failure> {
-    let mut unchecked = Vec::new();
+    let mut images = Vec::new();
+    let mut unsupported = Vec::new();
     for entry in manifest.objects() {
-        let known: Option<i32> = sqlx::query_scalar(
-            "SELECT 1 FROM media.checked_objects WHERE content_id = $1 AND size = $2",
-        )
-        .bind(&entry.id().to_bytes()[..])
-        .bind(text::u64_to_db(entry.size())?)
-        .fetch_optional(pool)
-        .await?;
-        if known.is_none() {
-            unchecked.push((entry.id(), entry.size()));
+        match scan::scanned_type(entry.media_type()) {
+            Some(image) => images.push((entry, image)),
+            None => unsupported.push(entry.id()),
         }
     }
-    if unchecked.is_empty() {
-        return Ok(());
+    if !unsupported.is_empty() {
+        let code = Code::MediaTypeNotSupported;
+        return Err(Failure::about(code, scan::detail(code), unsupported));
     }
-    let (mut absent, mut size, mut hash, mut verified) =
-        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-    for (id, object_size) in unchecked {
+    // Whether the provider serves each object at its size, without its
+    // bytes, before any verdict is looked up.
+    let mut unserved = Unserved::default();
+    for (entry, _) in &images {
         match hosted
             .storage
-            .check_object(id, object_size)
+            .object_size(entry.id())
             .await
             .map_err(storage)?
         {
-            ObjectCheck::Verified => verified.push((id, object_size)),
-            ObjectCheck::Absent => absent.push(id),
-            ObjectCheck::SizeMismatch => size.push(id),
-            ObjectCheck::HashMismatch => hash.push(id),
+            None => unserved.absent.push(entry.id()),
+            Some(served) if served != entry.size() => unserved.size.push(entry.id()),
+            Some(_) => {}
         }
     }
-    if !verified.is_empty() {
-        let mut tx = begin(pool).await?;
-        let now = directory.hub_clock(&mut tx).await?;
-        for (id, object_size) in verified {
-            sqlx::query(
-                "INSERT INTO media.checked_objects (content_id, size, checked_at)
-                 VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
-            )
-            .bind(&id.to_bytes()[..])
-            .bind(text::u64_to_db(object_size)?)
-            .bind(db_time(now)?)
-            .execute(&mut *tx)
-            .await?;
+    unserved.refuse()?;
+    let mut refused = Vec::new();
+    for (entry, image) in images {
+        match scan_object(pool, hosted, account, entry, image).await? {
+            Scanned::Verdict(Verdict::Accepted) => {}
+            Scanned::Verdict(Verdict::Refused(code)) => refused.push((code, entry.id())),
+            Scanned::Absent => unserved.absent.push(entry.id()),
+            Scanned::SizeMismatch => unserved.size.push(entry.id()),
+            Scanned::HashMismatch => unserved.hash.push(entry.id()),
         }
-        tx.commit().await?;
     }
-    if !absent.is_empty() {
-        return Err(Failure::about(
-            Code::ObjectsMissing,
-            "The hosted provider does not hold these objects. Upload them again under new grants.",
-            absent,
-        ));
+    unserved.refuse()?;
+    if let Some(&(code, _)) = refused.first() {
+        let objects = refused
+            .iter()
+            .filter(|(other, _)| *other == code)
+            .map(|(_, id)| *id)
+            .collect();
+        return Err(Failure::about(code, scan::detail(code), objects));
     }
-    if !size.is_empty() {
-        error!(
-            objects = size.len(),
-            "media: the hosted provider serves objects with another size"
-        );
-        return Err(Failure::about(
-            Code::SizeMismatch,
-            "The hosted provider holds these objects with another size than the manifest names.",
-            size,
-        ));
+    Ok(())
+}
+
+/// The objects of a manifest that the provider does not serve as their
+/// entries name them, by gate steps 1 and 2.
+#[derive(Default)]
+struct Unserved {
+    absent: Vec<ContentId>,
+    size: Vec<ContentId>,
+    hash: Vec<ContentId>,
+}
+
+impl Unserved {
+    /// Refuses absent objects first, then another size, then other bytes.
+    fn refuse(&mut self) -> Result<(), Failure> {
+        if !self.absent.is_empty() {
+            return Err(Failure::about(
+                Code::ObjectsMissing,
+                "The hosted provider does not hold these objects. Upload them again under new grants.",
+                std::mem::take(&mut self.absent),
+            ));
+        }
+        if !self.size.is_empty() {
+            error!(
+                objects = self.size.len(),
+                "media: the hosted provider serves objects with another size"
+            );
+            return Err(Failure::about(
+                Code::SizeMismatch,
+                "The hosted provider holds these objects with another size than the manifest names.",
+                std::mem::take(&mut self.size),
+            ));
+        }
+        if !self.hash.is_empty() {
+            error!(
+                objects = self.hash.len(),
+                "media: the hosted provider serves bytes that do not hash to their content id"
+            );
+            return Err(Failure::about(
+                Code::HashMismatch,
+                "The bytes the hosted provider serves for these objects do not match them.",
+                std::mem::take(&mut self.hash),
+            ));
+        }
+        Ok(())
     }
-    if !hash.is_empty() {
-        error!(
-            objects = hash.len(),
-            "media: the hosted provider serves bytes that do not hash to their content id"
-        );
-        return Err(Failure::about(
-            Code::HashMismatch,
-            "The bytes the hosted provider serves for these objects do not match them.",
-            hash,
-        ));
+}
+
+/// Gate steps 1 to 3 for one object that the provider served at its size
+/// a moment ago: the scanner's refusal of its size, its kept verdict, or
+/// else a scan in a task of its own, see [`scan_in_turn`].
+///
+/// The registration waits for its account's turn here, inside the
+/// request: a request that ends while it waits gives up nothing but that
+/// wait, since what it waits for is its account's own earlier scan. Once
+/// it has the turn, the rest runs in the task, which goes on when the
+/// request ends, such as at the request timeout. So the account keeps its
+/// place at the slots, and a retry finds either the verdict or its
+/// account's scan still in line, and waits for that.
+async fn scan_object(
+    pool: &PgPool,
+    hosted: &HostedMedia,
+    account: AccountId,
+    entry: &ObjectEntry,
+    image: ImageType,
+) -> Result<Scanned, Failure> {
+    // Never fetched above the scanner's input limit: the scanner would
+    // refuse it unread, and the bytes are held in memory. Its hash is
+    // therefore not checked.
+    let Some(size) = ScanSize::new(entry.size(), &*hosted.scanner) else {
+        return Ok(Scanned::Verdict(Verdict::Refused(Code::ImageOverLimit)));
+    };
+    let key = VerdictKey {
+        id: entry.id(),
+        size: text::u64_to_db(size.get())?,
+        media_type: i32::from(entry.media_type().code()),
+        scanner: hosted.scanner.version().to_owned(),
+    };
+    if let Some(verdict) = kept_verdict(pool, &key).await? {
+        return Ok(Scanned::Verdict(verdict));
     }
+    let turn = hosted.scans.account_turn(account).await;
+    let job = ScanJob {
+        pool: pool.clone(),
+        hosted: hosted.clone(),
+        key,
+        size,
+        image,
+    };
+    let task = tokio::spawn(scan_in_turn(job, turn, hosted.scans.task()));
+    task.await
+        .map_err(|_| Failure::Internal("the scan task failed"))?
+}
+
+/// What a scan task needs, owned, since it outlives the request.
+struct ScanJob {
+    pool: PgPool,
+    hosted: HostedMedia,
+    key: VerdictKey,
+    size: ScanSize,
+    image: ImageType,
+}
+
+/// The scan of one object in its account's turn, in a task of its own.
+/// It looks for a verdict again, since a registration of the same bytes
+/// may have kept one meanwhile, then waits for a slot, and only with the
+/// slot fetches, verifies and scans the object and keeps the verdict. So
+/// while it waits for a slot it holds no bytes of the object and no
+/// connection of the pool, and never more than [`scan::SCAN_SLOTS`] scans
+/// run. The turn, the slot and the task's count are freed when the task
+/// ends, however it ends: with a verdict, an object that went away while
+/// it waited (answered as absent, and nothing kept), a failed fetch, a
+/// scanner panic, a closed pool or a failed write of the verdict. At the
+/// hub's shutdown the runtime drops the task where it waits, and keeps
+/// nothing; a scan that already runs on its blocking thread runs to its
+/// end, and its verdict is kept only if the task still runs then.
+async fn scan_in_turn(
+    job: ScanJob,
+    turn: scan::AccountTurn,
+    task: scan::ScanTask,
+) -> Result<Scanned, Failure> {
+    let _held = (turn, task);
+    if let Some(verdict) = kept_verdict(&job.pool, &job.key).await? {
+        return Ok(Scanned::Verdict(verdict));
+    }
+    let _slot = job.hosted.scans.slot().await?;
+    let bytes = match job
+        .hosted
+        .storage
+        .fetch_object(job.key.id, job.size)
+        .await
+        .map_err(storage)?
+    {
+        Fetched::Verified(bytes) => bytes,
+        Fetched::Absent => return Ok(Scanned::Absent),
+        Fetched::SizeMismatch => return Ok(Scanned::SizeMismatch),
+        Fetched::HashMismatch => return Ok(Scanned::HashMismatch),
+    };
+    let scanner = Arc::clone(&job.hosted.scanner);
+    let image = job.image;
+    let answer = tokio::task::spawn_blocking(move || scanner.scan(&bytes, image))
+        .await
+        .map_err(|_| Failure::Internal("the scanner panicked"))?;
+    let verdict = Verdict::of(&answer);
+    keep_verdict(&job.pool, &job.key, verdict).await?;
+    Ok(Scanned::Verdict(verdict))
+}
+
+/// What a kept verdict is kept under, see [`crate::scan`].
+pub(crate) struct VerdictKey {
+    pub(crate) id: ContentId,
+    pub(crate) size: i64,
+    pub(crate) media_type: i32,
+    pub(crate) scanner: String,
+}
+
+pub(crate) async fn kept_verdict(
+    pool: &PgPool,
+    key: &VerdictKey,
+) -> Result<Option<Verdict>, Failure> {
+    let text: Option<String> = sqlx::query_scalar(
+        "SELECT verdict FROM media.scanned_objects
+         WHERE content_id = $1 AND size = $2 AND media_type = $3 AND scanner = $4",
+    )
+    .bind(&key.id.to_bytes()[..])
+    .bind(key.size)
+    .bind(key.media_type)
+    .bind(&key.scanner)
+    .fetch_optional(pool)
+    .await?;
+    text.map(|text| Verdict::parse(&text).ok_or(Failure::Internal("a kept verdict does not parse")))
+        .transpose()
+}
+
+/// Keeps `verdict`. The verdict is a function of the key, so a second
+/// writer of the same key writes the same verdict, and the first one
+/// stays.
+pub(crate) async fn keep_verdict(
+    pool: &PgPool,
+    key: &VerdictKey,
+    verdict: Verdict,
+) -> Result<(), Failure> {
+    sqlx::query(
+        "INSERT INTO media.scanned_objects (content_id, size, media_type, scanner, verdict)
+         VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING",
+    )
+    .bind(&key.id.to_bytes()[..])
+    .bind(key.size)
+    .bind(key.media_type)
+    .bind(&key.scanner)
+    .bind(verdict.as_str())
+    .execute(pool)
+    .await?;
     Ok(())
 }
 

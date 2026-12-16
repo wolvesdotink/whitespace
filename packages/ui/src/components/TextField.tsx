@@ -34,6 +34,31 @@ export type TextFieldProps = Pick<
   testID?: string;
 };
 
+type AutoComplete = NonNullable<TextInputProps["autoComplete"]>;
+
+/**
+ * Android's autofill hints that are no token of the web's `autocomplete`
+ * attribute, and the web's token for each. react-native-web writes the prop
+ * into the attribute as it is, where an Android hint is invalid. Hints with
+ * no token here, such as `gender`, have none in React Native's list.
+ */
+const WEB_AUTOCOMPLETE: Partial<Record<AutoComplete, AutoComplete>> = {
+  "username-new": "username",
+  "password-new": "new-password",
+  "name-family": "family-name",
+  "name-given": "given-name",
+  "name-middle": "additional-name",
+  "name-prefix": "honorific-prefix",
+  "name-suffix": "honorific-suffix",
+  "sms-otp": "one-time-code",
+  "tel-device": "tel",
+};
+
+/** The `autoComplete` a platform understands: on the web, the web's token for an Android hint. */
+export function autoCompleteFor(platform: string, hint: AutoComplete): AutoComplete {
+  return platform === "web" ? (WEB_AUTOCOMPLETE[hint] ?? hint) : hint;
+}
+
 /**
  * A labelled text input. It draws an outline and no fill, so on a panel it
  * stays one surface. The outline uses the surface's muted colour, which
@@ -50,6 +75,7 @@ export function TextField({
   multiline = false,
   disabled = false,
   testID,
+  autoComplete,
   ...input
 }: TextFieldProps) {
   const theme = useTheme();
@@ -80,6 +106,9 @@ export function TextField({
       <Text variant="label">{label}</Text>
       <TextInput
         {...input}
+        {...(autoComplete !== undefined && {
+          autoComplete: autoCompleteFor(Platform.OS, autoComplete),
+        })}
         testID={testID}
         aria-label={label}
         {...description}

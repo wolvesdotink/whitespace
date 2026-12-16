@@ -489,6 +489,7 @@ describe("the profile step", () => {
     hub.queue("GET /profiles/me", problem(401, "wrong_signer"));
     await fireEvent.press(await button(en["recovery.continue"]));
     expect(await screen.findByText(en["problem.deviceNotAccepted"])).toBeOnTheScreen();
+    expect(screen.getByRole("heading", { name: en["profileSetup.title"] })).toBeOnTheScreen();
     expect(screen.queryByLabelText(en["profileForm.handle"])).toBeNull();
     await fireEvent.press(await button(en["account.signOut"]));
     expect(await heading(en["account.title"])).toBeOnTheScreen();
@@ -504,8 +505,9 @@ describe("the profile step", () => {
     await toProfileStep();
     existingProfile(hub, lastAccount(hub));
     await fireEvent.press(await button(en["recovery.continue"]));
-    // The frame and the line show before the hub answers.
+    // The frame, the step's heading and the line show before the hub answers.
     expect(await screen.findByText(en["profileSetup.checking"])).toBeOnTheScreen();
+    expect(screen.getByRole("heading", { name: en["profileSetup.title"] })).toBeOnTheScreen();
     expect(screen.getByTestId("profile-setup")).toBeOnTheScreen();
     expect(screen.queryByLabelText(en["profileForm.handle"])).toBeNull();
     expect(screen.queryByRole("button", { name: en["profileSetup.save"] })).toBeNull();

@@ -3,8 +3,8 @@
 //!
 //! The module talks to the provider only through [`HostedStorage`]: it
 //! reads an account's usage as it would be with a proposed upload,
-//! fetches and verifies an object (steps 1 and 2 of the publish gate of
-//! section 8 of `docs/protocol/storage.md`), and delivers a lease and gets
+//! fetches and verifies an object for the scan (steps 1 to 3 of the
+//! publish gate of section 8 of `docs/protocol/storage.md`), and delivers a lease and gets
 //! its acknowledgement back as bytes (step 4 and section 10.5). A
 //! registration delivers its lease on the condition that every listed
 //! object is present, an operation of the in-process provider that the
@@ -13,8 +13,10 @@
 //! checks every acknowledgement itself, as it would one from a provider
 //! across the network.
 
+use std::collections::TryReserveError;
 use std::fmt;
 use std::future::Future;
+use std::num::NonZeroUsize;
 use std::pin::Pin;
 use std::sync::Arc;
 
@@ -26,6 +28,7 @@ use ws_storage::{
 };
 
 use crate::keys::GrantKey;
+use crate::scan::{ImageScanner, SCAN_SLOTS, ScanGate, Scanner};
 
 /// A future of a [`HostedStorage`] method.
 pub type StorageFuture<'a, T> =
@@ -42,17 +45,48 @@ pub enum StorageFailure {
 }
 
 /// What fetching an object from the hosted provider found.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ObjectCheck {
-    /// The provider serves the object, and its bytes have the size and the
-    /// content id asked for (section 5.3).
-    Verified,
+#[derive(Clone, PartialEq, Eq)]
+pub enum Fetched {
+    /// The provider serves the object, and these bytes have the size and
+    /// the content id asked for (section 5.3).
+    Verified(Vec<u8>),
     /// The provider does not serve the object.
     Absent,
     /// The provider serves the content id with another size.
     SizeMismatch,
     /// The bytes the provider serves do not hash to the content id.
     HashMismatch,
+}
+
+impl fmt::Debug for Fetched {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            // The bytes are a creator's upload: never in a log.
+            Self::Verified(bytes) => write!(f, "Verified({} bytes)", bytes.len()),
+            Self::Absent => f.write_str("Absent"),
+            Self::SizeMismatch => f.write_str("SizeMismatch"),
+            Self::HashMismatch => f.write_str("HashMismatch"),
+        }
+    }
+}
+
+/// The size of an object the hub fetches to scan: at most the input
+/// limit of the scanner, checked when it is made, so a fetch never holds
+/// or reserves more bytes than the scanner reads, whatever size an entry
+/// names. Only the scan makes one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScanSize(u64);
+
+impl ScanSize {
+    /// `size`, if `scanner` reads that many bytes.
+    pub(crate) fn new(size: u64, scanner: &dyn Scanner) -> Option<Self> {
+        (size <= scanner.max_input_bytes()).then_some(Self(size))
+    }
+
+    /// The size in bytes.
+    pub fn get(self) -> u64 {
+        self.0
+    }
 }
 
 /// What the hosted provider answered to a lease.
@@ -101,8 +135,16 @@ pub trait HostedStorage: Send + Sync + 'static {
         size: u64,
     ) -> StorageFuture<'_, AccountUsage>;
 
+    /// The size at which the provider serves the object `id` now, or
+    /// `None` if it does not serve it, without reading its bytes.
+    fn object_size(&self, id: ContentId) -> StorageFuture<'_, Option<u64>>;
+
     /// Fetches the object `id` and verifies it against `id` and `size`.
-    fn check_object(&self, id: ContentId, size: u64) -> StorageFuture<'_, ObjectCheck>;
+    /// Reads at most `size` bytes: a provider that serves more is answered
+    /// [`Fetched::SizeMismatch`] once the bytes pass `size`. The bytes are
+    /// held in memory, so `size` is a [`ScanSize`], which is at most the
+    /// scanner's input limit.
+    fn fetch_object(&self, id: ContentId, size: ScanSize) -> StorageFuture<'_, Fetched>;
 
     /// Delivers the lease envelope `envelope`, applied as `apply` says.
     fn deliver_lease(&self, envelope: Vec<u8>, apply: Apply) -> StorageFuture<'_, LeaseAnswer>;
@@ -156,39 +198,46 @@ where
         })
     }
 
-    fn check_object(&self, id: ContentId, size: u64) -> StorageFuture<'_, ObjectCheck> {
+    fn object_size(&self, id: ContentId) -> StorageFuture<'_, Option<u64>> {
+        Box::pin(async move {
+            // Opening reads the provider's state and checks the file, and
+            // sends nothing; the download is dropped unread.
+            match self.provider.open(id, None).await {
+                Ok(download) => Ok(Some(download.unmetered().object_size())),
+                Err(ProviderError::Refused(Refusal::NotFound)) => Ok(None),
+                Err(other) => Err(failure(other)),
+            }
+        })
+    }
+
+    fn fetch_object(&self, id: ContentId, size: ScanSize) -> StorageFuture<'_, Fetched> {
         Box::pin(async move {
             // The hub's own read: no served bytes for anybody.
             let mut download = match self.provider.open(id, None).await {
                 Ok(download) => download.unmetered(),
-                Err(ProviderError::Refused(Refusal::NotFound)) => return Ok(ObjectCheck::Absent),
+                Err(ProviderError::Refused(Refusal::NotFound)) => return Ok(Fetched::Absent),
                 Err(other) => return Err(failure(other)),
             };
-            if download.object_size() != size {
-                return Ok(ObjectCheck::SizeMismatch);
+            if download.object_size() != size.get() {
+                return Ok(Fetched::SizeMismatch);
             }
-            let mut verifier = ObjectVerifier::new(id, size);
+            let mut collected = Collected::new(id, size).map_err(|_| {
+                StorageFailure::Failed("no memory for the bytes of an object".to_owned())
+            })?;
             loop {
                 match download.next_chunk().await {
                     Ok(Some(chunk)) => {
-                        if verifier.update(&chunk).is_err() {
-                            return Ok(ObjectCheck::SizeMismatch);
+                        if !collected.push(&chunk) {
+                            return Ok(Fetched::SizeMismatch);
                         }
                     }
-                    Ok(None) => break,
+                    Ok(None) => return Ok(collected.finish()),
                     // The object ended or was delisted while the hub read
                     // it: the provider no longer serves it.
-                    Err(ProviderError::Refused(Refusal::NotFound)) => {
-                        return Ok(ObjectCheck::Absent);
-                    }
+                    Err(ProviderError::Refused(Refusal::NotFound)) => return Ok(Fetched::Absent),
                     Err(other) => return Err(failure(other)),
                 }
             }
-            Ok(match verifier.finish() {
-                Ok(()) => ObjectCheck::Verified,
-                Err(ws_protocol::Error::SizeMismatch) => ObjectCheck::SizeMismatch,
-                Err(_) => ObjectCheck::HashMismatch,
-            })
         })
     }
 
@@ -212,6 +261,45 @@ where
                 Err(other) => Err(failure(other)),
             }
         })
+    }
+}
+
+/// The bytes of an object as they arrive, verified against its content
+/// id and size by section 5.3.
+struct Collected {
+    verifier: ObjectVerifier,
+    bytes: Vec<u8>,
+}
+
+impl Collected {
+    /// Reserves `size` bytes once, so the bytes never grow and copy as
+    /// they arrive. A failed reservation is an error, not an abort.
+    fn new(id: ContentId, size: ScanSize) -> Result<Self, TryReserveError> {
+        let mut bytes = Vec::new();
+        // A size that does not fit in memory fails the same way.
+        bytes.try_reserve_exact(usize::try_from(size.get()).unwrap_or(usize::MAX))?;
+        Ok(Self {
+            verifier: ObjectVerifier::new(id, size.get()),
+            bytes,
+        })
+    }
+
+    /// Adds `chunk`, or returns `false` and keeps nothing of it if it
+    /// takes the bytes past the size. The reader then stops.
+    fn push(&mut self, chunk: &[u8]) -> bool {
+        if self.verifier.update(chunk).is_err() {
+            return false;
+        }
+        self.bytes.extend_from_slice(chunk);
+        true
+    }
+
+    fn finish(self) -> Fetched {
+        match self.verifier.finish() {
+            Ok(()) => Fetched::Verified(self.bytes),
+            Err(ws_protocol::Error::SizeMismatch) => Fetched::SizeMismatch,
+            Err(_) => Fetched::HashMismatch,
+        }
     }
 }
 
@@ -300,11 +388,14 @@ pub struct HostedMedia {
     pub(crate) grant_key: GrantKey,
     pub(crate) base_url: String,
     pub(crate) limits: Limits,
+    pub(crate) scanner: Arc<dyn Scanner>,
+    pub(crate) scans: Arc<ScanGate>,
 }
 
 impl HostedMedia {
     /// Hosted storage over `storage`, at `base_url`, with grants and leases
-    /// signed by `grant_key`.
+    /// signed by `grant_key`, scanning with [`ImageScanner`] in
+    /// [`SCAN_SLOTS`] slots.
     ///
     /// # Errors
     ///
@@ -332,7 +423,17 @@ impl HostedMedia {
             grant_key,
             base_url: base_url.to_owned(),
             limits,
+            scanner: Arc::new(ImageScanner::new()),
+            scans: ScanGate::new(NonZeroUsize::new(SCAN_SLOTS).unwrap_or(NonZeroUsize::MIN)),
         })
+    }
+
+    /// The same hosted storage, scanning with `scanner` in `slots` slots.
+    #[must_use]
+    pub fn with_scanner(mut self, scanner: Arc<dyn Scanner>, slots: NonZeroUsize) -> Self {
+        self.scanner = scanner;
+        self.scans = ScanGate::new(slots);
+        self
     }
 
     /// The hosted provider's id.
@@ -368,6 +469,8 @@ impl fmt::Debug for HostedMedia {
             .field("grant_key", &self.grant_key)
             .field("base_url", &self.base_url)
             .field("limits", &self.limits)
+            .field("scanner", &self.scanner)
+            .field("scans", &self.scans)
             .finish()
     }
 }
@@ -400,12 +503,67 @@ mod tests {
         ) -> StorageFuture<'_, AccountUsage> {
             Box::pin(async { Err(StorageFailure::Unavailable) })
         }
-        fn check_object(&self, _: ContentId, _: u64) -> StorageFuture<'_, ObjectCheck> {
+        fn object_size(&self, _: ContentId) -> StorageFuture<'_, Option<u64>> {
+            Box::pin(async { Err(StorageFailure::Unavailable) })
+        }
+        fn fetch_object(&self, _: ContentId, _: ScanSize) -> StorageFuture<'_, Fetched> {
             Box::pin(async { Err(StorageFailure::Unavailable) })
         }
         fn deliver_lease(&self, _: Vec<u8>, _: Apply) -> StorageFuture<'_, LeaseAnswer> {
             Box::pin(async { Err(StorageFailure::Unavailable) })
         }
+    }
+
+    /// Chunks of 1000 bytes stop being taken once they pass the size asked
+    /// for, so a provider that serves more is read no further.
+    #[test]
+    fn bytes_past_the_size_are_refused_at_once() {
+        let mut collected = Collected::new(ContentId::of(b"anything"), ScanSize(2500))
+            .unwrap_or_else(|err| panic!("{err}"));
+        let taken = std::iter::repeat_n([0_u8; 1000], 10)
+            .take_while(|chunk| collected.push(chunk))
+            .count();
+        assert_eq!(taken, 2, "the third chunk passes 2500 bytes");
+        assert_eq!(collected.bytes.len(), 2000);
+    }
+
+    /// The bytes are reserved once, at the size, and never grow.
+    #[test]
+    fn the_size_is_reserved_once() {
+        let bytes = vec![7_u8; 2500];
+        let mut collected = Collected::new(ContentId::of(&bytes), ScanSize(2500))
+            .unwrap_or_else(|err| panic!("{err}"));
+        let reserved = collected.bytes.as_ptr();
+        assert_eq!(collected.bytes.capacity(), 2500);
+        assert!(bytes.chunks(1000).all(|chunk| collected.push(chunk)));
+        assert_eq!(collected.bytes.as_ptr(), reserved, "the bytes moved");
+        assert_eq!(collected.bytes.capacity(), 2500);
+        // A size no memory holds is an error, not an abort.
+        assert!(Collected::new(ContentId::of(&bytes), ScanSize(u64::MAX)).is_err());
+    }
+
+    #[test]
+    fn a_scan_size_is_at_most_the_scanners_input_limit() {
+        let scanner = ImageScanner::new();
+        let limit = scanner.max_input_bytes();
+        assert_eq!(ScanSize::new(limit, &scanner), Some(ScanSize(limit)));
+        assert_eq!(ScanSize::new(limit + 1, &scanner), None);
+    }
+
+    #[test]
+    fn collected_bytes_are_verified() {
+        let bytes = vec![7_u8; 2500];
+        let id = ContentId::of(&bytes);
+        let mut collected =
+            Collected::new(id, ScanSize(2500)).unwrap_or_else(|err| panic!("{err}"));
+        assert!(bytes.chunks(1000).all(|chunk| collected.push(chunk)));
+        assert_eq!(collected.finish(), Fetched::Verified(bytes.clone()));
+        let mut other = Collected::new(id, ScanSize(2500)).unwrap_or_else(|err| panic!("{err}"));
+        assert!(other.push(&[8_u8; 2500]));
+        assert_eq!(other.finish(), Fetched::HashMismatch);
+        let mut short = Collected::new(id, ScanSize(2500)).unwrap_or_else(|err| panic!("{err}"));
+        assert!(short.push(&bytes[..2499]));
+        assert_eq!(short.finish(), Fetched::SizeMismatch);
     }
 
     fn build(base_url: &str, limits: Limits) -> Result<HostedMedia, SettingsError> {

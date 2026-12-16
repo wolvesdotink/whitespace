@@ -1,0 +1,162 @@
+// The following feed with the posts of two accounts: their order, the next
+// page, a refresh, and a post its author deleted.
+
+import { expect, test } from "../fixtures";
+import {
+  deleteNewestPost,
+  expectAccountPage,
+  feedPost,
+  follow,
+  isolated,
+  newProfile,
+  openAccountPage,
+  openApp,
+  openFeed,
+  secondAccount,
+  signedInAccount,
+  writePost,
+  writePosts,
+} from "../support/app";
+import { recordHubRequests } from "../support/hub";
+import { walkScreen } from "../support/keyboard";
+import { text } from "../support/messages";
+
+/** How many posts the hub serves on one page of the feed, by default. */
+const PAGE = 20;
+
+test("the feed shows two accounts' posts newest first, the next page on request, and a refresh @desktop", async ({
+  page,
+  newContext,
+  shoot,
+}) => {
+  const ada = await secondAccount(newContext, newProfile("Ada Author"));
+  const ben = await secondAccount(newContext, newProfile("Ben Writer"));
+  await signedInAccount(page);
+  for (const author of [ada, ben]) {
+    await openAccountPage(page, author.profile.handle);
+    await follow(page, author.profile);
+  }
+
+  await writePost(ada.page, "The oldest post, from Ada.");
+  // More than a page between the oldest post and the newest two.
+  const fillers = PAGE - 1;
+  await Promise.all([
+    writePosts(
+      ada.page,
+      Array.from({ length: Math.ceil(fillers / 2) }, (_, i) => `Ada, post ${i + 1}.`),
+    ),
+    writePosts(
+      ben.page,
+      Array.from({ length: Math.floor(fillers / 2) }, (_, i) => `Ben, post ${i + 1}.`),
+    ),
+  ]);
+  await writePost(ben.page, "Ben, second newest.");
+  await writePost(ada.page, "Ada, newest.");
+
+  const sent = recordHubRequests(page);
+  await openApp(page);
+  await openFeed(page);
+  const feed = page.getByTestId("home-feed");
+  await expect(feedPost(page, "Ada, newest.")).toBeVisible();
+  await expect(feed.getByText(/^(Ada|Ben), (newest|second newest)\.$/)).toHaveText([
+    "Ada, newest.",
+    "Ben, second newest.",
+  ]);
+  // Each post names its author, which leads to the author's page.
+  await expect(
+    feed
+      .getByRole("link", {
+        name: text("feed.openAuthor", {
+          name: isolated(ada.profile.name),
+          handle: isolated(ada.profile.handle),
+        }),
+      })
+      .first(),
+  ).toBeVisible();
+  const feedReads = () => sent.filter(({ path }) => path.startsWith("/posts/feed"));
+  expect(feedReads().map(({ path }) => path)).toEqual(["/posts/feed"]);
+
+  // The list reads the next page when it scrolls near its end, so the
+  // button is pressed where it is, without scrolling to it first.
+  const older = feed.getByRole("button", { name: text("timeline.loadMore") });
+  await older.evaluate((button) => {
+    if (button instanceof HTMLElement) button.click();
+  });
+  await expect(feedPost(page, "The oldest post, from Ada.")).toBeVisible();
+  expect(feedReads().map(({ path }) => path)).toEqual([
+    "/posts/feed",
+    expect.stringMatching(/^\/posts\/feed\?cursor=/),
+  ]);
+  await expect(older).toHaveCount(0);
+  await shoot(page, "feed with two authors");
+  await walkScreen(page, "feed");
+
+  // A new post shows after a refresh.
+  await writePost(ben.page, "Ben, after the refresh.");
+  await expect(feedPost(page, "Ben, after the refresh.")).toHaveCount(0);
+  await page.getByRole("button", { name: text("feed.refresh") }).click();
+  await expect(feedPost(page, "Ben, after the refresh.")).toBeVisible();
+  await expect(feed.getByText(/^(Ada|Ben), (newest|after the refresh)\.$/)).toHaveText([
+    "Ben, after the refresh.",
+    "Ada, newest.",
+  ]);
+});
+
+test("a post its author deleted stays until the feed reads again, then is gone", async ({
+  page,
+  newContext,
+  shoot,
+}) => {
+  const ada = await secondAccount(newContext, newProfile("Ada Author"));
+  await signedInAccount(page);
+  await openAccountPage(page, ada.profile.handle);
+  await follow(page, ada.profile);
+  await writePost(ada.page, "A post that stays.");
+  await writePost(ada.page, "A post its author deletes.");
+  await openApp(page);
+  await openFeed(page);
+  await expect(feedPost(page, "A post its author deletes.")).toBeVisible();
+
+  await deleteNewestPost(ada.page, "A post its author deletes.");
+  // The app README, Known gaps: a post deleted elsewhere stays until the next read.
+  await expect(feedPost(page, "A post its author deletes.")).toBeVisible();
+  await page.getByRole("button", { name: text("feed.refresh") }).click();
+  await expect(feedPost(page, "A post its author deletes.")).toHaveCount(0);
+  await expect(feedPost(page, "A post that stays.")).toBeVisible();
+  await shoot(page, "feed after the deletion");
+});
+
+test("a tap on a byline's initials opens the author's page, and Tab stops at the byline once", async ({
+  page,
+  newContext,
+}) => {
+  const ada = await secondAccount(newContext, newProfile("Ada Author"));
+  await signedInAccount(page);
+  await openAccountPage(page, ada.profile.handle);
+  await follow(page, ada.profile);
+  await writePost(ada.page, "A post under Ada's initials.");
+  await openApp(page);
+  await openFeed(page);
+  await expect(feedPost(page, "A post under Ada's initials.")).toBeVisible();
+
+  // The initials are no second control: Tab passes the byline's link once.
+  const link = page.getByTestId("home-feed").getByRole("link", {
+    name: text("feed.openAuthor", {
+      name: isolated(ada.profile.name),
+      handle: isolated(ada.profile.handle),
+    }),
+  });
+  await expect(link).toHaveCount(1);
+  const name = await link.getAttribute("aria-label");
+  const stops = await walkScreen(page, "feed with one byline");
+  expect(stops.filter((stop) => stop === `link "${name}"`)).toHaveLength(1);
+  // Nor are they a stop of their own, which a screen reader could not name:
+  // the link is the next stop after the control before the list.
+  await page.getByRole("button", { name: text("feed.refresh") }).focus();
+  await page.keyboard.press("Tab");
+  await expect(link).toBeFocused();
+
+  // A finger aims at the initials first.
+  await page.getByTestId("byline-avatar").tap();
+  await expectAccountPage(page, ada.profile.handle);
+});

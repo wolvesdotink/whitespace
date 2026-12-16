@@ -1,0 +1,179 @@
+// Another account's page: by its address and through the Explore tab,
+// following and unfollowing, an unknown handle, and the own handle.
+
+import { expect, test } from "../fixtures";
+import {
+  expectAccountPage,
+  feedPost,
+  findByHandle,
+  follow,
+  isolated,
+  newProfile,
+  openAccountPage,
+  openApp,
+  openFeed,
+  openTab,
+  secondAccount,
+  signedInAccount,
+  unfollow,
+  writePost,
+} from "../support/app";
+import { expectNoDigits } from "../support/checks";
+import { hubAccountOf, recordHubRequests } from "../support/hub";
+import { walkScreen } from "../support/keyboard";
+import { expectAnnounced } from "../support/live";
+import { text } from "../support/messages";
+
+test("following an account found on the Explore tab brings its posts into the feed, and unfollowing takes them out @desktop", async ({
+  page,
+  stack,
+  newContext,
+  shoot,
+}) => {
+  const author = await secondAccount(newContext, newProfile("Ada Author"));
+  await writePost(author.page, "A post from before the follow.");
+  const account = await hubAccountOf(stack.hubUrl, author.profile.handle);
+  await signedInAccount(page);
+  await openFeed(page);
+  await expect(page.getByRole("button", { name: text("feed.emptyAction") })).toBeVisible();
+
+  // Typing a handle sends nothing; opening the page sends the reads it shows.
+  const sent = recordHubRequests(page);
+  await openTab(page, "tabs.explore");
+  await page.getByTestId("find-handle").fill(`@${author.profile.handle}`);
+  await shoot(page, "explore with a handle");
+  await walkScreen(page, "explore");
+  expect(sent, "typing a handle sent a request").toEqual([]);
+  await page.getByRole("link", { name: text("find.open") }).click();
+  await expectAccountPage(page, author.profile.handle);
+  const pagePosts = page.getByTestId("account-timeline");
+  await expect(
+    pagePosts.getByText("A post from before the follow.", { exact: true }),
+  ).toBeVisible();
+  // Each read once: a request sent twice fails here too.
+  expect(
+    sent
+      .map(({ method, path, signed }) => `${method} ${path} ${signed ? "signed" : "unsigned"}`)
+      .sort(),
+  ).toEqual(
+    [
+      `GET /profiles/${author.profile.handle} unsigned`,
+      `GET /posts/by-account/${account} unsigned`,
+      `GET /directory/accounts/${account}/root-key unsigned`,
+      // Whether this account follows that one is the viewer's own state.
+      `GET /social/following/${account} signed`,
+    ].sort(),
+  );
+
+  // No number of followers or follows shows to anyone but its owner: once
+  // the handle (its hex digits), the name, the post and its date are out, no
+  // digit is left in the page's text or in any accessible name on it. The
+  // date line holds a date and nothing else, so no number hides beside it.
+  const dates = await page.getByTestId("account-page").getByTestId("post-date").allTextContents();
+  expect(dates).toHaveLength(1);
+  for (const date of dates) expect(date).toMatch(/^\p{L}{3,4} \d{1,2}, \d{4}$/u);
+  const shown = [
+    author.profile.handle,
+    author.profile.name,
+    "A post from before the follow.",
+    ...dates,
+  ];
+  await expect(page.getByTestId("profile-own-numbers")).toHaveCount(0);
+  await expect(page.getByText(text("ownProfile.numbersPrivate"))).toHaveCount(0);
+  await expectNoDigits(page.getByTestId("account-page"), "the account page", shown);
+  await shoot(page, "account page");
+  await walkScreen(page, "account page");
+
+  await follow(page, author.profile);
+  await expectAnnounced(
+    page,
+    "follow-line",
+    text("follow.youFollow", { name: isolated(author.profile.name) }),
+  );
+  await shoot(page, "account page followed");
+  // The owner's numbers still do not show here after the follow.
+  await expectNoDigits(page.getByTestId("account-page"), "the followed account page", shown);
+
+  // The feed reads again when the home tab comes back after a follow.
+  await page
+    .getByTestId("account-actions")
+    .getByRole("button", { name: text("common.back") })
+    .click();
+  await openFeed(page);
+  await expect(feedPost(page, "A post from before the follow.")).toBeVisible();
+  // Nor does a byline of the feed show a number.
+  await expectNoDigits(page.getByTestId("home-feed").getByTestId("byline"), "a feed byline", [
+    author.profile.handle,
+    author.profile.name,
+  ]);
+  // A new post shows after a refresh, not by itself.
+  await writePost(author.page, "A post from after the follow.");
+  await expect(feedPost(page, "A post from after the follow.")).toHaveCount(0);
+  await page.getByRole("button", { name: text("feed.refresh") }).click();
+  await expect(feedPost(page, "A post from after the follow.")).toBeVisible();
+  await expect(
+    page.getByTestId("home-feed").getByText(/A post from (before|after) the follow\./),
+  ).toHaveText(["A post from after the follow.", "A post from before the follow."]);
+
+  // Unfollowing from the author's byline takes the posts out at once.
+  await page
+    .getByTestId("home-feed")
+    .getByRole("link", {
+      name: text("feed.openAuthor", {
+        name: isolated(author.profile.name),
+        handle: isolated(author.profile.handle),
+      }),
+    })
+    .first()
+    .click();
+  await expectAccountPage(page, author.profile.handle);
+  await unfollow(page, author.profile);
+  await expectAnnounced(
+    page,
+    "follow-line",
+    text("follow.youUnfollowed", { name: isolated(author.profile.name) }),
+  );
+  await page
+    .getByTestId("account-actions")
+    .getByRole("button", { name: text("common.back") })
+    .click();
+  await expect(page.getByRole("button", { name: text("feed.emptyAction") })).toBeVisible();
+  await expect(feedPost(page, "A post from before the follow.")).toHaveCount(0);
+
+  // The hub holds the unfollow: a new page load reads it again.
+  await openAccountPage(page, author.profile.handle);
+  await expect(
+    page.getByRole("button", { name: text("follow.follow"), exact: true }),
+  ).toBeEnabled();
+});
+
+test("a page opened by its address shows the account, an unknown handle says so, and the own handle opens the profile tab", async ({
+  page,
+  newContext,
+  shoot,
+}) => {
+  const other = await secondAccount(newContext);
+  const own = await signedInAccount(page);
+  await openAccountPage(page, other.profile.handle);
+  await expect(
+    page.getByTestId("account-header").getByText(other.profile.name, { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText(text("timeline.emptyTitle"))).toBeVisible();
+
+  await openApp(page, "/u/e2e_nobody_has_this");
+  await expect(page.getByRole("heading", { name: text("accountPage.missingTitle") })).toBeVisible();
+  await expect(
+    page.getByText(text("accountPage.missingBody", { handle: isolated("e2e_nobody_has_this") })),
+  ).toBeVisible();
+  await shoot(page, "unknown handle");
+  await walkScreen(page, "unknown handle");
+
+  await openApp(page, `/u/${own.handle}`);
+  await expect(page).toHaveURL(/\/profile$/);
+  await expect(page.getByTestId("profile-header").getByText(`@${own.handle}`)).toBeVisible();
+
+  // Through the Explore tab, a handle that breaks the rules says so at the field.
+  await findByHandle(page, "no spaces allowed");
+  await expect(page.getByTestId("find-handle")).toHaveAttribute("aria-invalid", "true");
+  await shoot(page, "explore with an invalid handle");
+});

@@ -8,7 +8,7 @@ import { constructText } from "../session/controller";
 /** The most grapheme clusters the text blocks of a post may hold together (section 9.5). */
 export const POST_MAX = 5000;
 
-/** From how many clusters left the composer says how much room is left. */
+/** Below how many clusters left the composer says how much room is left. */
 export const ROOM_SHOWN_BELOW = 500;
 
 export type Room =
@@ -25,7 +25,7 @@ export function roomOf(text: string): Room {
   if (constructed === "") return { kind: "empty" };
   const used = graphemes(constructed).length;
   if (used > POST_MAX) return { kind: "over", over: used - POST_MAX };
-  if (POST_MAX - used > ROOM_SHOWN_BELOW) return { kind: "plenty" };
+  if (POST_MAX - used >= ROOM_SHOWN_BELOW) return { kind: "plenty" };
   return { kind: "left", left: POST_MAX - used };
 }
 

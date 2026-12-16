@@ -50,9 +50,26 @@ export function heldByAnother(path: string): number | null | false {
 export function secondRun(owner: number | null): Error {
   return new Error(
     `Another run of the browser suite${owner === null ? "" : ` (process ${owner})`} ` +
-      "uses e2e/output in this checkout, and this run would delete its builds, traces and screenshots. " +
-      "Wait for it to end, or run the second suite from another checkout.",
+      "uses e2e/output in this checkout (a run from a terminal, UI mode or an editor's test panel, " +
+      "which keeps it from its first run until it closes), " +
+      "and this run would delete its builds, traces and screenshots. " +
+      "Wait for it to end or close it, or run the second suite from another checkout.",
   );
+}
+
+/**
+ * Takes the lock at `path` for the rest of this process's life, or keeps it
+ * if this process holds it already. It is released when the process exits:
+ * after Playwright's reporters wrote the report in a run from the terminal,
+ * and when UI mode or an editor's test server ends, which may run global
+ * setup and teardown many times in one process. Throws `secondRun` if
+ * another process holds it.
+ */
+export function holdUntilExit(path: string): void {
+  if (ownerOf(path) === process.pid) return;
+  const taken = tryLock(path);
+  if (!("release" in taken)) throw secondRun(taken.owner);
+  process.once("exit", taken.release);
 }
 
 /** Takes the lock at `path`, waiting while another process holds it. */

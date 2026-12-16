@@ -229,3 +229,128 @@ export async function openEditProfile(page: Page): Promise<void> {
   await page.getByRole("button", { name: text("ownProfile.edit") }).click();
   await expect(page.getByTestId("profile-handle")).toBeVisible();
 }
+
+/** The tabs of the tab bar, by the message of their label. */
+export type TabLabel =
+  | "tabs.home"
+  | "tabs.explore"
+  | "tabs.create"
+  | "tabs.messages"
+  | "tabs.profile";
+
+/** Opens a tab of the tab bar. */
+export async function openTab(page: Page, tab: TabLabel, locale: Locale = "en"): Promise<void> {
+  await page.getByRole("tab", { name: new RegExp(`^${text(tab, undefined, locale)}`) }).click();
+}
+
+/** Opens the create tab and waits for the composer's field. */
+export async function openComposer(page: Page): Promise<void> {
+  await openTab(page, "tabs.create");
+  await expect(page.getByTestId("compose-text")).toBeVisible();
+}
+
+/** The composer's Post button, by its label in each state that is not "Send again". */
+export function postButton(page: Page, label: "compose.post" | "compose.posting" = "compose.post") {
+  return page.getByTestId("compose").getByRole("button", { name: text(label), exact: true });
+}
+
+/**
+ * Writes `body` on the create tab and posts it. The profile tab opens with
+ * the post first, once the hub took it.
+ */
+export async function writePost(page: Page, body: string): Promise<void> {
+  await openComposer(page);
+  await page.getByTestId("compose-text").fill(body);
+  await postButton(page).click();
+  await expect(ownPost(page, body), "the post did not show on the profile tab").toBeVisible({
+    timeout: 20_000,
+  });
+}
+
+/** A post of the own profile's timeline, by its whole text. */
+export function ownPost(page: Page, body: string) {
+  return page.getByTestId("own-timeline").getByText(body, { exact: true });
+}
+
+/** Opens `/u/<handle>` by its address, as a typed or shared link does, and waits for the page. */
+export async function openAccountPage(page: Page, handle: string): Promise<void> {
+  await openApp(page, `/u/${handle}`);
+  await expectAccountPage(page, handle);
+}
+
+/** On the Explore tab: types `handle` into the field and opens the page. */
+export async function findByHandle(page: Page, handle: string): Promise<void> {
+  await openTab(page, "tabs.explore");
+  await page.getByTestId("find-handle").fill(handle);
+  await page.getByRole("link", { name: text("find.open") }).click();
+}
+
+/** Another account's page shows its header with `@handle`, and its follow control is ready. */
+export async function expectAccountPage(page: Page, handle: string): Promise<void> {
+  const header = page.getByTestId("account-header");
+  await expect(header.getByText(`@${handle}`, { exact: true })).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByTestId("follow-control")).toBeVisible();
+}
+
+/** On another account's page: follows it and waits until the hub took it. */
+export async function follow(page: Page, profile: Profile): Promise<void> {
+  await page.getByRole("button", { name: text("follow.follow"), exact: true }).click();
+  await expect(page.getByTestId("follow-line")).toHaveText(
+    text("follow.youFollow", { name: isolated(profile.name) }),
+  );
+  await expect(
+    page.getByRole("button", { name: text("follow.unfollow"), exact: true }),
+  ).toBeEnabled();
+}
+
+/** On another account's page: stops following it and waits until the hub took it. */
+export async function unfollow(page: Page, profile: Profile): Promise<void> {
+  await page.getByRole("button", { name: text("follow.unfollow"), exact: true }).click();
+  await expect(page.getByTestId("follow-line")).toHaveText(
+    text("follow.youUnfollowed", { name: isolated(profile.name) }),
+  );
+  await expect(
+    page.getByRole("button", { name: text("follow.follow"), exact: true }),
+  ).toBeEnabled();
+}
+
+/** A name or handle as the app puts it inside a sentence: between U+2068 and U+2069. */
+export function isolated(value: string): string {
+  return `⁨${value}⁩`;
+}
+
+/** Opens the home tab and waits until its first page is read. */
+export async function openFeed(page: Page): Promise<void> {
+  await openTab(page, "tabs.home");
+  await expect(page.getByTestId("home-feed")).toBeVisible();
+}
+
+/** A post of the home feed, by its whole text. */
+export function feedPost(page: Page, body: string) {
+  return page.getByTestId("home-feed").getByText(body, { exact: true });
+}
+
+/** Writes each of `bodies` in turn, as `writePost` does. */
+export async function writePosts(page: Page, bodies: readonly string[]): Promise<void> {
+  for (const body of bodies) await writePost(page, body);
+}
+
+/**
+ * Deletes the newest own post on the profile tab, after its question, and
+ * checks first that it is `body`.
+ */
+export async function deleteNewestPost(page: Page, body: string): Promise<void> {
+  await openProfile(page);
+  const timeline = page.getByTestId("own-timeline");
+  await expect(ownPost(page, body)).toBeVisible();
+  // The newest post's menu comes first, before any other post's text.
+  const first = timeline.getByRole("button", { name: text("postMenu.label") }).first();
+  await first.click();
+  await page.getByRole("button", { name: text("postMenu.delete") }).click();
+  await expect(page.getByTestId("confirm-question")).toBeFocused();
+  await page
+    .getByTestId("confirm")
+    .getByRole("button", { name: text("postMenu.delete") })
+    .click();
+  await expect(ownPost(page, body)).toHaveCount(0);
+}

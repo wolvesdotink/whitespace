@@ -556,25 +556,37 @@ export interface paths {
          *        bounds before continuing.
          *     6. Every entry lists no location or only the hosted provider:
          *        `unsupported_location`.
-         *     7. The publish gate. For a new registration, the hub verifies objects
-         *        it has no recorded verification for (`objects_missing`,
-         *        `size_mismatch`, `hash_mismatch`). It then sends one lease for the
-         *        intended retention. The in-process provider applies the lease only
-         *        when every listed object is present at the atomic lease decision.
-         *        An `objects_missing` refusal from this decision leaves existing
-         *        holds unchanged and creates no holds. A subsequent loss can make an
-         *        object unavailable after that decision. `storage_full` means the
-         *        provider refused the lease for the account's byte limit and changed
-         *        nothing. If the provider applies a lease and the hub later refuses
-         *        or fails to record the registration, the resulting holds can remain
+         *     7. The publish gate, gate steps 1 to 3. An entry of a type other than
+         *        JPEG, PNG and WebP is refused with `media_type_not_supported`
+         *        before anything is fetched. The hub then asks the provider, without
+         *        reading the bytes, whether it serves every object at its entry's
+         *        size. It refuses objects it does not serve with `objects_missing`,
+         *        then objects it serves with another size with `size_mismatch`. Only
+         *        then does it use each object's kept verdict, or fetch the object,
+         *        verify it (`hash_mismatch`), scan it and keep the verdict, one
+         *        object after the other. A scan's refusal has a code that starts
+         *        with `image_` and names the objects refused for that reason. The
+         *        request stays open while the hub scans: a 12-megapixel photo takes
+         *        about 0.3 seconds, and other accounts' scans can make it wait for a
+         *        slot. A scan that has started goes on when the request ends, such
+         *        as at the request timeout, and keeps its verdict, so a retry goes
+         *        on from there.
+         *     8. Gate step 4. The hub sends one lease for the intended retention.
+         *        The in-process provider applies the lease only when every listed
+         *        object is present at the atomic lease decision. An
+         *        `objects_missing` refusal from this decision leaves existing holds
+         *        unchanged and creates no holds. A subsequent loss can make an object
+         *        unavailable after that decision. `storage_full` means the provider
+         *        refused the lease for the account's byte limit and changed nothing.
+         *        If the provider applies a lease and the hub later refuses or fails
+         *        to record the registration, the resulting holds can remain
          *        chargeable through the applied lease's deadline plus provider clock
-         *        skew. Missing-object, size-mismatch, and hash-mismatch responses
-         *        list the affected content ids in `objects`.
-         *     8. The hub reads its clock for the receipt time and checks step 5 again
+         *        skew. Refusals about objects list the affected content ids in
+         *        `objects`.
+         *     9. The hub reads its clock for the receipt time and checks step 5 again
          *        at it.
          *
-         *     The hub does not scan objects yet, which section 8 requires before it
-         *     publishes a manifest. See the module README.
+         *     See the module README for the scan, its bounds and its refusals.
          */
         put: operations["put_manifest"];
         post?: never;
@@ -3266,7 +3278,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `not_yet_valid`: created at is more than 300 seconds after the hub clock. `expired`: a story whose expiry time has passed, or whose created at lies 300 seconds or more before the hub clock. `unsupported_location`: the entries in `objects` list another provider. `size_mismatch`, `hash_mismatch`: the hosted provider serves other bytes for the objects in `objects`. */
+            /** @description `not_yet_valid`: created at is more than 300 seconds after the hub clock. `expired`: a story whose expiry time has passed, or whose created at lies 300 seconds or more before the hub clock. `unsupported_location`: the entries in `objects` list another provider. `size_mismatch`, `hash_mismatch`: the hosted provider serves other bytes for the objects in `objects`. `media_type_not_supported`: the entries in `objects` have a type the hub does not scan yet; it scans JPEG, PNG and WebP. The scan refused the objects in `objects`: `image_type_mismatch`, they are not images of their declared type; `image_over_limit`, above a limit of the scanner or animated; `image_truncated`; `image_trailing_data`; `image_malformed`, such as a progressive JPEG; `image_unsupported_orientation`, a PNG or WebP with an EXIF orientation; `image_location_metadata`; `image_personal_metadata`. */
             422: {
                 headers: {
                     [name: string]: unknown;

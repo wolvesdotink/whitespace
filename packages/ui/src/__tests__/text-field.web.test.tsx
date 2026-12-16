@@ -1,13 +1,17 @@
-// Runs with react-native-web in a DOM: the web build is the one with forms
-// today, and react-native-web drops `accessibilityHint`, so the field must
-// point at its hint and its error itself.
+// Runs with react-native-web in a DOM: what the browser's autofill reads
+// from a field is its `autocomplete` attribute.
 
 import { act, type ReactNode } from "react";
+import { SafeAreaProvider } from "react-native-safe-area-context";
 import { TextField } from "../components/TextField";
+import { PHONE_METRICS } from "../test-utils";
 import { ThemeProvider } from "../theme/ThemeProvider";
 
+// The icons are covered by the native tests. Their SVG package needs an asset
+// registry that the web preset does not map.
 jest.mock("../icons/Icon", () => ({ Icon: () => null }));
 
+// The package has no @types/react-dom, so this names the two calls it uses.
 type Root = { render: (node: ReactNode) => void; unmount: () => void };
 const { createRoot } = jest.requireActual("react-dom/client") as {
   createRoot: (container: Element) => Root;
@@ -25,42 +29,32 @@ afterEach(async () => {
   container = null;
 });
 
-async function show(props: { hint?: string; error?: string }) {
+async function autocompleteOf(
+  hint: "username-new" | "password-new" | "name",
+): Promise<string | null> {
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
   await act(async () =>
     root?.render(
-      <ThemeProvider direction="ltr">
-        <TextField label="Handle" value="" onChangeText={() => {}} testID="field" {...props} />
-      </ThemeProvider>,
+      <SafeAreaProvider initialMetrics={PHONE_METRICS}>
+        <ThemeProvider>
+          <TextField label="Handle" value="" onChangeText={() => {}} autoComplete={hint} />
+        </ThemeProvider>
+      </SafeAreaProvider>,
     ),
   );
-  const input = document.querySelector<HTMLElement>('[data-testid="field"]');
-  if (input === null) throw new Error("no input");
-  return input;
+  return container.querySelector("input")?.getAttribute("autocomplete") ?? null;
 }
 
-/** The text of the elements an input's `aria-describedby` names, in order. */
-function description(input: HTMLElement): string[] {
-  const ids = input.getAttribute("aria-describedby")?.split(" ") ?? [];
-  return ids.map((id) => document.getElementById(id)?.textContent ?? `missing ${id}`);
-}
+it("gives the web the web's token for Android's autofill hint of a new username", async () => {
+  expect(await autocompleteOf("username-new")).toBe("username");
+});
 
-describe("a text field on the web", () => {
-  it("points at its hint", async () => {
-    const input = await show({ hint: "3 to 30 characters." });
-    expect(description(input)).toEqual(["3 to 30 characters."]);
-  });
+it("gives the web the web's token for Android's autofill hint of a new password", async () => {
+  expect(await autocompleteOf("password-new")).toBe("new-password");
+});
 
-  it("points at its error first, then its hint", async () => {
-    const input = await show({ hint: "3 to 30 characters.", error: "Someone has it." });
-    expect(input.getAttribute("aria-invalid")).toBe("true");
-    expect(description(input)).toEqual(["Someone has it.", "3 to 30 characters."]);
-  });
-
-  it("names nothing without a hint or an error", async () => {
-    const input = await show({});
-    expect(input.hasAttribute("aria-describedby")).toBe(false);
-  });
+it("passes a token that both platforms share as it is", async () => {
+  expect(await autocompleteOf("name")).toBe("name");
 });

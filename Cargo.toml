@@ -106,6 +106,7 @@ ws-costs = { path = "crates/modules/costs" }
 ws-crypto = { path = "crates/ws-crypto" }
 ws-ffi = { path = "crates/ws-ffi" }
 ws-identity = { path = "crates/modules/identity" }
+ws-imaging = { path = "crates/ws-imaging" }
 ws-media = { path = "crates/modules/media" }
 ws-profiles = { path = "crates/modules/profiles" }
 ws-social = { path = "crates/modules/social" }

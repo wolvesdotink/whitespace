@@ -147,7 +147,7 @@ async fn upload(setup: &Setup, device: &Device, bytes: &[u8]) {
     let body = json!({
         "content_id": ContentId::of(bytes).to_text(),
         "size": bytes.len(),
-        "media_type": MediaType::Jpeg.code(),
+        "media_type": MediaType::Png.code(),
         "role": ObjectRole::Original.code(),
     })
     .to_string();
@@ -176,7 +176,7 @@ async fn register(setup: &Setup, device: &Device, bytes: &[u8]) {
     let entry = ObjectEntry::new(
         ContentId::of(bytes),
         u64::try_from(bytes.len()).unwrap_or(0),
-        MediaType::Jpeg,
+        MediaType::Png,
         ObjectRole::Original,
         vec![ProviderId::from_bytes(PROVIDER)],
     )
@@ -261,7 +261,7 @@ async fn usage_reaches_its_owner_and_never_names_the_reader(pool: PgPool) {
     let owner = setup.device().await;
     let reader = setup.device().await;
     let stranger = setup.device().await;
-    let bytes = vec![0x5a; 300_000];
+    let bytes = common::images::png(300_000, 0x5a);
     let id = store(setup, &owner, &bytes).await;
 
     // What the database holds about the reader before it reads: its
@@ -335,7 +335,7 @@ async fn an_object_two_accounts_hold_shows_neither_of_them_its_reads(pool: PgPoo
     let owner = setup.device().await;
     let watcher = setup.device().await;
     let reader = setup.device().await;
-    let bytes = vec![0x3c; 50_000];
+    let bytes = common::images::png(50_000, 0x3c);
     let id = store(setup, &owner, &bytes).await;
     // The watcher names the owner's photo in a manifest of its own, which
     // gives it a hold on the object.
@@ -375,7 +375,7 @@ async fn the_start_meters_the_downtime_before_recovery_changes_a_hold(pool: PgPo
         _dir: dir,
     } = start(&pool).await;
     let owner = setup.device().await;
-    let bytes = vec![0x42; 10_000];
+    let bytes = common::images::png(10_000, 0x42);
     upload(&setup, &owner, &bytes).await;
     let id = ContentId::of(&bytes);
     hosted.shut_down(WAIT_LIMIT).await;
@@ -461,7 +461,7 @@ async fn a_start_whose_first_step_fails_every_try_still_serves(pool: PgPool) {
         _dir: dir,
     } = start_in(&pool, TempDir::new(), ManualClock::new(now()), lock_timeout).await;
     let owner = setup.device().await;
-    let bytes = vec![0x37; 5_000];
+    let bytes = common::images::png(5_000, 0x37);
     let id = store(&setup, &owner, &bytes).await;
     let cursor = clock.now();
     hosted.shut_down(WAIT_LIMIT).await;
@@ -550,7 +550,7 @@ async fn a_step_that_holds_the_standings_too_long_commits_nothing(pool: PgPool) 
     )
     .await;
     let owner = setup.device().await;
-    let bytes = vec![0x21; 7_000];
+    let bytes = common::images::png(7_000, 0x21);
     let id = store(&setup, &owner, &bytes).await;
     assert_eq!(download(&setup, &owner, id).await, bytes);
     clock.advance(60);
@@ -778,7 +778,7 @@ async fn a_step_that_charges_the_tested_number_of_accounts_fits_its_limit(pool: 
 async fn a_clean_shutdown_hands_over_the_last_served_bytes(pool: PgPool) {
     let hub = start(&pool).await;
     let owner = hub.setup.device().await;
-    let bytes = vec![0x11; 4_000];
+    let bytes = common::images::png(4_000, 0x11);
     let id = store(&hub.setup, &owner, &bytes).await;
     download(&hub.setup, &owner, id).await;
     let Hub { setup, hosted, .. } = hub;

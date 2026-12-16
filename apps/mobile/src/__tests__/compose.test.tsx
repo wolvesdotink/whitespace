@@ -99,10 +99,12 @@ it("can leave the language out", async () => {
   expect(signText).toHaveBeenCalledWith("No language", null);
 });
 
-it("says nothing about room until little is left, then how much", async () => {
+it("says nothing about room until fewer than 500 characters are left, then how much", async () => {
   await renderCompose(memoryApi().api);
-  await fireEvent.changeText(field(), "a".repeat(POST_MAX - 501));
+  await fireEvent.changeText(field(), "a".repeat(POST_MAX - 500));
   expect(screen.queryByText(/Room for/)).toBeNull();
+  await fireEvent.changeText(field(), "a".repeat(POST_MAX - 499));
+  expect(screen.getByText("Room for 499 more characters")).toBeOnTheScreen();
   await fireEvent.changeText(field(), "a".repeat(POST_MAX - 1));
   expect(screen.getByText("Room for 1 more character")).toBeOnTheScreen();
   await fireEvent.changeText(field(), LONGEST_POST);

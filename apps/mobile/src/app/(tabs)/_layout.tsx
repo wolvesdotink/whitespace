@@ -4,6 +4,7 @@ import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react
 import { useIntl } from "react-intl";
 import { AppState, Platform, View } from "react-native";
 import { AppTabBar } from "../../navigation/AppTabBar";
+import { DocumentTitle } from "../../navigation/DocumentTitle";
 import { createTabBarMinimizer, type TabBarMinimizer } from "../../navigation/tabBarMinimizer";
 import { panelIdOf, TABS, tabIdOf } from "../../navigation/tabs";
 import { TabBarMinimizerContext, TabScreenContext } from "../../navigation/useTabBarScroll";
@@ -78,23 +79,29 @@ function useFullBarOnReturn(minimizer: TabBarMinimizer) {
 
 type ScreenLayoutProps = {
   route: { name: string };
+  options: { title?: string };
   navigation: { isFocused: () => boolean };
   children: ReactNode;
 };
 
 /**
  * Names the screen's tab for `useTabBarScroll`, and tells it whether the
- * screen is on screen. Native screens get no view.
+ * screen is on screen. On the web its title names the browser tab. Native
+ * screens get no view.
  */
-function TabScreen({ route, navigation, children }: ScreenLayoutProps) {
+function TabScreen({ route, navigation, options, children }: ScreenLayoutProps) {
   const screen = useMemo(
     () => ({ name: route.name, isFocused: () => navigation.isFocused() }),
     [route.name, navigation],
   );
-  return <TabScreenContext value={screen}>{children}</TabScreenContext>;
+  return (
+    <TabScreenContext value={screen}>
+      <DocumentTitle title={options.title}>{children}</DocumentTitle>
+    </TabScreenContext>
+  );
 }
 
-function TabPanel({ route, navigation, children }: ScreenLayoutProps) {
+function TabPanel({ route, navigation, options, children }: ScreenLayoutProps) {
   return (
     <View
       role="tabpanel"
@@ -103,7 +110,7 @@ function TabPanel({ route, navigation, children }: ScreenLayoutProps) {
       tabIndex={0}
       style={{ flex: 1 }}
     >
-      <TabScreen route={route} navigation={navigation}>
+      <TabScreen route={route} navigation={navigation} options={options}>
         {children}
       </TabScreen>
     </View>
