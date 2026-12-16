@@ -1876,7 +1876,7 @@
           "media"
         ],
         "summary": "Delete a media manifest.",
-        "description": "The caller deletes one of its own manifests. The request is signed by a\ndevice key of the account and binds the manifest id in its path.\nIdempotent: 204 also when the manifest was deleted before. The hub\nstops serving the manifest at once and never accepts its id again.\nDeletion stops renewal for this manifest. A healthy, running provider\nstops serving the bytes when every applied lease and upload hold that\nkeeps them has ended, plus clock skew, and must remove them within\none hour of that point. The hub records the greatest lease deadline\nwhose acknowledgement it successfully stored. The provider continues\nto honor every applied lease and upload hold through its deadline\nplus clock skew, including a lease whose acknowledgement the hub\nfailed to record (section 10.4 of docs/protocol/storage.md). A\nmanifest id the hub never accepted and a manifest of another account\nget the same 404.",
+        "description": "The caller deletes one of its own manifests. The request is signed by a\ndevice key of the account and binds the manifest id in its path.\nIdempotent: 204 also when the manifest was deleted before. The hub\nstops serving the manifest at once and never accepts its id again.\nDeletion stops renewal for this manifest. A healthy, running provider\nstops serving the bytes when every applied lease and upload hold that\nkeeps them has ended, plus clock skew, and must remove them within\none hour of that point. The hub records the greatest lease deadline\nwhose acknowledgement it successfully stored. The provider continues\nto honor every applied lease and upload hold through its deadline\nplus clock skew, including a lease whose acknowledgement the hub\nfailed to record (section 10.4 of docs/protocol/storage.md). A\nmanifest id the hub never accepted and a manifest of another account\nget the same 404. The hub keeps a manifest that a post it serves\nnames: the caller deletes the post first.",
         "operationId": "delete_manifest",
         "parameters": [
           {
@@ -1915,6 +1915,16 @@
           },
           "404": {
             "description": "`manifest_not_found`: no manifest of the caller has this id.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`manifest_in_use`: a post the hub serves names this manifest. Delete the post first.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2315,7 +2325,7 @@
           "posts"
         ],
         "summary": "Publish a post.",
-        "description": "The body carries the post envelope the creator's device key signed. The\nrequest must be signed by a device key of the post's account, any one,\nand binds the post id in its path. The hub runs the checks of section\n12.1 of docs/protocol/posts.md in this order, and the first that fails\ndecides the answer:\n\n1. The path, the query (none) and the body.\n2. The post id in the path against the content id of the envelope's\n   raw bytes: `post_id_mismatch`.\n3. The envelope layout.\n4. Steps 4 to 11 of section 11 with the hub's own receipt time, its\n   record of the signing key's standing and the hub clock:\n   `wrong_signer`, `wrong_structure_type`, `unsupported_algorithm`,\n   `bad_signature`, the payload's parse errors, `wrong_account`, then\n   `media_not_supported` for a post that names a media manifest, then\n   `not_yet_valid`.\n5. A post id that was deleted: `post_deleted`. One that was published:\n   200 with the first record, whose times never change.\n6. The publish rule for every text block, in block order, with the\n   block's index in `block`, then `too_long` for all text together.\n\nThe hub then records the receipt time, read when the checks before the\npublication counter passed, and the publication time, read under the\ncounter, both from the hub clock, and signs the publication record with\nthe hub media key in the same step.\n\nPosts with images are refused with `media_not_supported` for now: the\nhub does not scan media yet, and the posts module does not read\nmanifests yet.",
+        "description": "The body carries the post envelope the creator's device key signed. The\nrequest must be signed by a device key of the post's account, any one,\nand binds the post id in its path. The hub runs the checks of section\n12.1 of docs/protocol/posts.md in this order, and the first that fails\ndecides the answer:\n\n1. The path, the query (none) and the body.\n2. The post id in the path against the content id of the envelope's\n   raw bytes: `post_id_mismatch`.\n3. The envelope layout.\n4. Steps 4 to 11 of section 11 with the hub's own receipt times for\n   the post and its manifest, its record of each signing key's\n   standing and the hub clock: `wrong_signer`, `wrong_structure_type`,\n   `unsupported_algorithm`, `bad_signature`, the payload's parse\n   errors, `wrong_account`, `not_yet_valid`, then the manifest the post\n   names: `manifest_mismatch` if the hub holds none of that id, then\n   the manifest's own signer, signature and account, `expired`,\n   `expiring_manifest` for a story's manifest, `unknown_source` and\n   `media_mismatch` for an image block.\n5. A post id that was deleted: `post_deleted`. One that was published:\n   200 with the first record, whose times never change.\n6. The publish rule, in block order, with the block's index in\n   `block`: `unsupported_block` and the text rules for each block, then\n   `too_long` for all text together, then `unused_media` for an\n   original no image block names, then for each image block in order\n   `media_not_scanned` if the hub holds no pixel size for it and\n   `aspect_mismatch` if its pixel size does not match the block's\n   ratio (section 10.5).\n\nThe hub then records the receipt time, read when the checks before the\npublication counter passed, and the publication time, read under the\ncounter, both from the hub clock, and signs the publication record with\nthe hub media key in the same step. The record names the manifest with\nthe time the hub received it.",
         "operationId": "put_post",
         "parameters": [
           {
@@ -2389,7 +2399,7 @@
             }
           },
           "403": {
-            "description": "`wrong_signer`: the hub has no record of the post's signing key, the key is not a device key of the request's account, its revocation is recorded at or before the receipt time, or a hub key certificate the hub retained names the key. `bad_signature`: the post's signature does not verify. `wrong_account`: the post names another account than the request.",
+            "description": "`wrong_signer`: the hub has no record of the post's signing key, the key is not a device key of the request's account, its revocation is recorded at or before the receipt time, or a hub key certificate the hub retained names the key; the same for the manifest's signing key, against the time the hub received the manifest. `bad_signature`: the post's or the manifest's signature does not verify. `wrong_account`: the post names another account than the request, or the manifest another account than the post.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2399,7 +2409,7 @@
             }
           },
           "409": {
-            "description": "`post_deleted`: the post id was deleted and is never published again.",
+            "description": "`post_deleted`: the post id was deleted and is never published again. `manifest_mismatch`: the hub holds no manifest of the id the post names: it never accepted one, or its account deleted it. `media_not_scanned`: the hub accepted the manifest before it kept pixel sizes; registering the manifest again scans its objects.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2419,7 +2429,7 @@
             }
           },
           "422": {
-            "description": "`not_yet_valid`: created at is more than 300 seconds after the hub clock. `media_not_supported`: the post names a media manifest, which the hub does not publish yet. `unsupported_block`, `invalid_characters`, `not_normalized`, `invalid_format`, `cluster_too_long`: a text block breaks the publish rule, with the block's index from 0 in `block`. `too_long`: the text blocks together have more than 5000 grapheme clusters.",
+            "description": "`not_yet_valid`: created at is more than 300 seconds after the hub clock. `expired`: the manifest's expiry has passed. `expiring_manifest`: the manifest is a story's, with an expiry. `unknown_source`: an image block names no original of the manifest. `media_mismatch`: an image block names an original that is not an image. `unsupported_block`, `invalid_characters`, `not_normalized`, `invalid_format`, `cluster_too_long`: a text block breaks the publish rule, with the block's index from 0 in `block`. `too_long`: the text blocks together have more than 5000 grapheme clusters, or an alt text more than 1500. `unused_media`: no image block names an original of the manifest. `aspect_mismatch`: an image's pixel size does not match its block's aspect ratio, with the block's index in `block`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3891,7 +3901,52 @@
             "items": {
               "type": "string"
             },
-            "description": "A key standing envelope (structure type 49 of\ndocs/protocol/directory.md), signed by the hub directory key, for\neach device key that signed one of the posts, in ascending order of\nkey id, each in base64url without padding. Each is at most 43200\nseconds old when the hub sends it."
+            "description": "A key standing envelope (structure type 49 of\ndocs/protocol/directory.md), signed by the hub directory key, for\neach device key that signed one of the posts or their manifests, in\nascending order of\nkey id, each in base64url without padding. Each is at most 43200\nseconds old when the hub sends it."
+          }
+        }
+      },
+      "DisplayHints": {
+        "type": "object",
+        "description": "The hub's display hints for one image (section 10.4 of\ndocs/protocol/posts.md). Hub data: the creator did not sign them.",
+        "required": [
+          "original",
+          "width",
+          "height",
+          "blurhash",
+          "dominant_colour",
+          "luminance"
+        ],
+        "properties": {
+          "blurhash": {
+            "type": "string",
+            "description": "The blurhash of the image, 4 components along the longer side and 3\nalong the shorter, 4 by 4 for a square."
+          },
+          "dominant_colour": {
+            "type": "string",
+            "description": "The dominant colour, `#rrggbb` in lowercase hex."
+          },
+          "height": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Height in pixels as the image is shown, after its EXIF orientation.",
+            "minimum": 1
+          },
+          "luminance": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The mean relative luminance in thousandths: 0 is black, 1000 white.",
+            "maximum": 1000,
+            "minimum": 0
+          },
+          "original": {
+            "type": "string",
+            "description": "The content id of the original, 66 lowercase hex digits, as the\nimage block names it."
+          },
+          "width": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Width in pixels as the image is shown, after its EXIF orientation.",
+            "minimum": 1
           }
         }
       },
@@ -4412,32 +4467,25 @@
         }
       },
       "PostAnswer": {
-        "type": "object",
-        "description": "One post with its record and the directory answers that verify it.",
-        "required": [
-          "post_id",
-          "post",
-          "publication",
-          "directory"
-        ],
-        "properties": {
-          "directory": {
-            "$ref": "#/components/schemas/DirectoryAnswers",
-            "description": "The directory answers for the post's signing key and the record's\nmedia key."
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/PostView",
+            "description": "The post, as every route serves posts."
           },
-          "post": {
-            "type": "string",
-            "description": "The post envelope, in base64url without padding."
-          },
-          "post_id": {
-            "type": "string",
-            "description": "The post id, 66 lowercase hex digits."
-          },
-          "publication": {
-            "type": "string",
-            "description": "The publication record, in base64url without padding."
+          {
+            "type": "object",
+            "required": [
+              "directory"
+            ],
+            "properties": {
+              "directory": {
+                "$ref": "#/components/schemas/DirectoryAnswers",
+                "description": "The directory answers for the post's and its manifest's signing\nkeys and the record's media key."
+              }
+            }
           }
-        }
+        ],
+        "description": "One post with its record and the directory answers that verify it."
       },
       "PostPage": {
         "type": "object",
@@ -4474,13 +4522,28 @@
       },
       "PostView": {
         "type": "object",
-        "description": "One post as a viewer verifies it: the envelope and the record, exactly\nas the hub stores them.",
+        "description": "One post as a viewer verifies it: the envelope and the record, exactly\nas the hub stores them, and for a post with images the manifest\nenvelope and the hub's display hints. Every route that serves posts\nserves them in this shape.",
         "required": [
           "post_id",
           "post",
-          "publication"
+          "publication",
+          "display_hints"
         ],
         "properties": {
+          "display_hints": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DisplayHints"
+            },
+            "description": "Hub data, outside every signature (section 10.4): the display hints\nof each original of the manifest, one for each image block, in the\nmanifest's order. A viewer finds a block's hints by its original,\nuses them only to draw a placeholder until it has verified the\nimage, and never for what the post says or shows. Empty for a post\nwithout media."
+          },
+          "manifest": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The media manifest envelope the post names (structure type 16 of\ndocs/protocol/storage.md), exactly as the hub accepted it, in\nbase64url without padding, or null for a post without media. A\nviewer verifies it with the post (section 11, step 11), at the\nmanifest receipt time of the publication record."
+          },
           "post": {
             "type": "string",
             "description": "The post envelope, in base64url without padding."
@@ -4911,7 +4974,7 @@
     },
     {
       "name": "posts",
-      "description": "Text posts: publishing, reading, deleting, a creator's posts and the following feed. See docs/protocol/posts.md. How this is sorted: every list is newest first by the hub's publication time, and among posts of the same second the one the hub published later first. Nothing else counts and nothing is inserted. Each page names this rule in `rule` as `newest_first`. Posts with images are refused with `media_not_supported` for now."
+      "description": "Posts with text and images: publishing, reading, deleting, a creator's posts and the following feed. See docs/protocol/posts.md. How this is sorted: every list is newest first by the hub's publication time, and among posts of the same second the one the hub published later first. Nothing else counts and nothing is inserted. Each page names this rule in `rule` as `newest_first`. A post with images is served with the manifest it names and the display hints of its originals."
     },
     {
       "name": "costs",

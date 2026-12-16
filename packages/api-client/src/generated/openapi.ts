@@ -605,7 +605,8 @@ export interface paths {
          *     plus clock skew, including a lease whose acknowledgement the hub
          *     failed to record (section 10.4 of docs/protocol/storage.md). A
          *     manifest id the hub never accepted and a manifest of another account
-         *     get the same 404.
+         *     get the same 404. The hub keeps a manifest that a post it serves
+         *     names: the caller deletes the post first.
          */
         delete: operations["delete_manifest"];
         options?: never;
@@ -728,25 +729,30 @@ export interface paths {
          *     2. The post id in the path against the content id of the envelope's
          *        raw bytes: `post_id_mismatch`.
          *     3. The envelope layout.
-         *     4. Steps 4 to 11 of section 11 with the hub's own receipt time, its
-         *        record of the signing key's standing and the hub clock:
-         *        `wrong_signer`, `wrong_structure_type`, `unsupported_algorithm`,
-         *        `bad_signature`, the payload's parse errors, `wrong_account`, then
-         *        `media_not_supported` for a post that names a media manifest, then
-         *        `not_yet_valid`.
+         *     4. Steps 4 to 11 of section 11 with the hub's own receipt times for
+         *        the post and its manifest, its record of each signing key's
+         *        standing and the hub clock: `wrong_signer`, `wrong_structure_type`,
+         *        `unsupported_algorithm`, `bad_signature`, the payload's parse
+         *        errors, `wrong_account`, `not_yet_valid`, then the manifest the post
+         *        names: `manifest_mismatch` if the hub holds none of that id, then
+         *        the manifest's own signer, signature and account, `expired`,
+         *        `expiring_manifest` for a story's manifest, `unknown_source` and
+         *        `media_mismatch` for an image block.
          *     5. A post id that was deleted: `post_deleted`. One that was published:
          *        200 with the first record, whose times never change.
-         *     6. The publish rule for every text block, in block order, with the
-         *        block's index in `block`, then `too_long` for all text together.
+         *     6. The publish rule, in block order, with the block's index in
+         *        `block`: `unsupported_block` and the text rules for each block, then
+         *        `too_long` for all text together, then `unused_media` for an
+         *        original no image block names, then for each image block in order
+         *        `media_not_scanned` if the hub holds no pixel size for it and
+         *        `aspect_mismatch` if its pixel size does not match the block's
+         *        ratio (section 10.5).
          *
          *     The hub then records the receipt time, read when the checks before the
          *     publication counter passed, and the publication time, read under the
          *     counter, both from the hub clock, and signs the publication record with
-         *     the hub media key in the same step.
-         *
-         *     Posts with images are refused with `media_not_supported` for now: the
-         *     hub does not scan media yet, and the posts module does not read
-         *     manifests yet.
+         *     the hub media key in the same step. The record names the manifest with
+         *     the time the hub received it.
          */
         put: operations["put_post"];
         post?: never;
@@ -1186,11 +1192,45 @@ export interface components {
             /**
              * @description A key standing envelope (structure type 49 of
              *     docs/protocol/directory.md), signed by the hub directory key, for
-             *     each device key that signed one of the posts, in ascending order of
+             *     each device key that signed one of the posts or their manifests, in
+             *     ascending order of
              *     key id, each in base64url without padding. Each is at most 43200
              *     seconds old when the hub sends it.
              */
             key_standings: string[];
+        };
+        /**
+         * @description The hub's display hints for one image (section 10.4 of
+         *     docs/protocol/posts.md). Hub data: the creator did not sign them.
+         */
+        DisplayHints: {
+            /**
+             * @description The blurhash of the image, 4 components along the longer side and 3
+             *     along the shorter, 4 by 4 for a square.
+             */
+            blurhash: string;
+            /** @description The dominant colour, `#rrggbb` in lowercase hex. */
+            dominant_colour: string;
+            /**
+             * Format: int32
+             * @description Height in pixels as the image is shown, after its EXIF orientation.
+             */
+            height: number;
+            /**
+             * Format: int32
+             * @description The mean relative luminance in thousandths: 0 is black, 1000 white.
+             */
+            luminance: number;
+            /**
+             * @description The content id of the original, 66 lowercase hex digits, as the
+             *     image block names it.
+             */
+            original: string;
+            /**
+             * Format: int32
+             * @description Width in pixels as the image is shown, after its EXIF orientation.
+             */
+            width: number;
         };
         /** @description One page of the following feed. */
         FeedPage: {
@@ -1532,18 +1572,12 @@ export interface components {
             updated_at: number;
         };
         /** @description One post with its record and the directory answers that verify it. */
-        PostAnswer: {
+        PostAnswer: components["schemas"]["PostView"] & {
             /**
-             * @description The directory answers for the post's signing key and the record's
-             *     media key.
+             * @description The directory answers for the post's and its manifest's signing
+             *     keys and the record's media key.
              */
             directory: components["schemas"]["DirectoryAnswers"];
-            /** @description The post envelope, in base64url without padding. */
-            post: string;
-            /** @description The post id, 66 lowercase hex digits. */
-            post_id: string;
-            /** @description The publication record, in base64url without padding. */
-            publication: string;
         };
         /** @description One page of a creator's posts. */
         PostPage: {
@@ -1561,9 +1595,28 @@ export interface components {
         };
         /**
          * @description One post as a viewer verifies it: the envelope and the record, exactly
-         *     as the hub stores them.
+         *     as the hub stores them, and for a post with images the manifest
+         *     envelope and the hub's display hints. Every route that serves posts
+         *     serves them in this shape.
          */
         PostView: {
+            /**
+             * @description Hub data, outside every signature (section 10.4): the display hints
+             *     of each original of the manifest, one for each image block, in the
+             *     manifest's order. A viewer finds a block's hints by its original,
+             *     uses them only to draw a placeholder until it has verified the
+             *     image, and never for what the post says or shows. Empty for a post
+             *     without media.
+             */
+            display_hints: components["schemas"]["DisplayHints"][];
+            /**
+             * @description The media manifest envelope the post names (structure type 16 of
+             *     docs/protocol/storage.md), exactly as the hub accepted it, in
+             *     base64url without padding, or null for a post without media. A
+             *     viewer verifies it with the post (section 11, step 11), at the
+             *     manifest receipt time of the publication record.
+             */
+            manifest?: string | null;
             /** @description The post envelope, in base64url without padding. */
             post: string;
             /** @description The post id, 66 lowercase hex digits. */
@@ -3355,6 +3408,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description `manifest_in_use`: a post the hub serves names this manifest. Delete the post first. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description `account_deleted`: the hub deleted the caller's account while the request ran. */
             410: {
                 headers: {
@@ -3676,7 +3738,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `wrong_signer`: the hub has no record of the post's signing key, the key is not a device key of the request's account, its revocation is recorded at or before the receipt time, or a hub key certificate the hub retained names the key. `bad_signature`: the post's signature does not verify. `wrong_account`: the post names another account than the request. */
+            /** @description `wrong_signer`: the hub has no record of the post's signing key, the key is not a device key of the request's account, its revocation is recorded at or before the receipt time, or a hub key certificate the hub retained names the key; the same for the manifest's signing key, against the time the hub received the manifest. `bad_signature`: the post's or the manifest's signature does not verify. `wrong_account`: the post names another account than the request, or the manifest another account than the post. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -3685,7 +3747,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `post_deleted`: the post id was deleted and is never published again. */
+            /** @description `post_deleted`: the post id was deleted and is never published again. `manifest_mismatch`: the hub holds no manifest of the id the post names: it never accepted one, or its account deleted it. `media_not_scanned`: the hub accepted the manifest before it kept pixel sizes; registering the manifest again scans its objects. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -3703,7 +3765,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `not_yet_valid`: created at is more than 300 seconds after the hub clock. `media_not_supported`: the post names a media manifest, which the hub does not publish yet. `unsupported_block`, `invalid_characters`, `not_normalized`, `invalid_format`, `cluster_too_long`: a text block breaks the publish rule, with the block's index from 0 in `block`. `too_long`: the text blocks together have more than 5000 grapheme clusters. */
+            /** @description `not_yet_valid`: created at is more than 300 seconds after the hub clock. `expired`: the manifest's expiry has passed. `expiring_manifest`: the manifest is a story's, with an expiry. `unknown_source`: an image block names no original of the manifest. `media_mismatch`: an image block names an original that is not an image. `unsupported_block`, `invalid_characters`, `not_normalized`, `invalid_format`, `cluster_too_long`: a text block breaks the publish rule, with the block's index from 0 in `block`. `too_long`: the text blocks together have more than 5000 grapheme clusters, or an alt text more than 1500. `unused_media`: no image block names an original of the manifest. `aspect_mismatch`: an image's pixel size does not match its block's aspect ratio, with the block's index in `block`. */
             422: {
                 headers: {
                     [name: string]: unknown;

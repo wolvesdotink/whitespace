@@ -17,8 +17,9 @@
 //! directory, the key records and the account standing, the social
 //! module's [`SocialGraph`], the account export sections of every module,
 //! the directory module's [`SignedDirectory`] and its directory key as the
-//! signer of export headers, the hub media key, and the media module's
-//! [`MediaRecords`]. This is the one place that connects the
+//! signer of export headers, the hub media key, the media module's
+//! [`MediaRecords`], and the posts module's answer to the media module,
+//! [`ws_posts::PostsManifests`]. This is the one place that connects the
 //! interfaces in ws-core with their implementations, so no module depends
 //! on another.
 //!
@@ -224,13 +225,13 @@ const ACCEPT_ERROR_PAUSE: Duration = Duration::from_millis(100);
         ),
         (
             name = "posts",
-            description = "Text posts: publishing, reading, deleting, a creator's posts and the \
+            description = "Posts with text and images: publishing, reading, deleting, a creator's posts and the \
                            following feed. See docs/protocol/posts.md. How this is sorted: every \
                            list is newest first by the hub's publication time, and among posts of \
                            the same second the one the hub published later first. Nothing else \
                            counts and nothing is inserted. Each page names this rule in `rule` as \
-                           `newest_first`. Posts with images are refused with \
-                           `media_not_supported` for now.",
+                           `newest_first`. A post with images is served with the manifest it \
+                           names and the display hints of its originals.",
         ),
         (
             name = "costs",
@@ -360,6 +361,7 @@ pub fn state(
         .with_hub_directory(directory)
         .with_export_signer(export_signer)
         .with_manifest_records(MediaRecords)
+        .with_manifest_users(ws_posts::PostsManifests)
         .with_extension(media_key)
 }
 

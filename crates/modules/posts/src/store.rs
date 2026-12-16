@@ -1,8 +1,8 @@
 //! The module's records: published posts, deleted post ids and the hub
 //! media keys that signed records. Every query of the module's schema
 //! lives here. Another module's records are read only through the
-//! [`KeyDirectory`] and the [`FollowGraph`] of `ws-core`, on the same
-//! connection.
+//! [`KeyDirectory`], the [`FollowGraph`] and the [`ManifestRecords`] of
+//! `ws-core`, on the same connection.
 //!
 //! # Isolation
 //!
@@ -26,9 +26,17 @@
 //!    unless this process's hub key configuration is the active one, and a
 //!    start that activates another configuration waits for the publication
 //!    to commit;
-//! 2. the shared lock on the post's signing key, through
-//!    [`KeyDirectory::lock_device_key`], which a revocation of that key
-//!    waits for. The publication then uses
+//! 2. for a post that names a manifest, the manifest's lock, shared,
+//!    through [`ManifestRecords::lock_manifest`], which a deletion of the
+//!    manifest takes exclusively and waits for. The publication reads the
+//!    manifest's receipt under it. The manifest id comes from the post's
+//!    payload, read before its signature is checked: a forged id only
+//!    makes the publication lock another manifest, and the checks then
+//!    refuse it;
+//! 3. the shared lock on the post's signing key and the manifest's, in
+//!    ascending key id order, through [`KeyDirectory::lock_device_key`],
+//!    which a revocation of either key waits for. An account deletion
+//!    locks its keys in the same order. The publication then uses
 //!    [`HubDirectory::certified_hub_keys`] to check whether a retained hub
 //!    certificate names the signing key. Once the publication passes the
 //!    configuration check, the process's loaded certificates match the
@@ -36,15 +44,15 @@
 //!    configuration row exclusively and either activates its fingerprint,
 //!    marks a previously activated configuration unusable, or preserves
 //!    the never-activated fingerprint;
-//! 3. no lock: it reads the receipt time with
+//! 4. no lock: it reads the receipt time with
 //!    [`KeyDirectory::peek_hub_clock`], a plain read of the stored clock
 //!    that takes no lock, waits for none and stores nothing;
-//! 4. the publication counter, the one row of `publication_counter`,
+//! 5. the publication counter, the one row of `publication_counter`,
 //!    with `SELECT ... FOR UPDATE`, held until the commit;
-//! 5. the hub clock row, through [`KeyDirectory::hub_clock_at_least`],
+//! 6. the hub clock row, through [`KeyDirectory::hub_clock_at_least`],
 //!    which locks the row until the commit when it moves the stored clock
 //!    forward, and waits for another transaction that holds it;
-//! 6. the row of the hub media key in `media_keys` if it inserts it, and
+//! 7. the row of the hub media key in `media_keys` if it inserts it, and
 //!    the rows of the event in the outbox, which no other transaction
 //!    holds: the counter lets one publication at a time get this far.
 //!
@@ -59,6 +67,11 @@
 //! - A deletion of a post takes the post id lock, then the shared lock on
 //!   its account's standing through [`AccountStanding::lock_standing`],
 //!   which an account deletion waits for.
+//! - The media module takes a manifest's lock first, exclusive to register
+//!   or delete it, then account rows, device key rows and the clock row.
+//!   A deletion asks [`names_manifest`] under the lock, a plain read of
+//!   this module's rows. It never takes a post id lock, the configuration
+//!   row or the counter.
 //! - The identity module takes reservation rows and account rows, then
 //!   device key rows,
 //!   shared or exclusive, then the clock row, and nothing after the clock
@@ -71,8 +84,8 @@
 //!   before the clock row. It never takes a post id lock or the counter.
 //!
 //! So there is one order for every lock: reservation rows and post id
-//! locks, then the configuration row, then account rows, then device key
-//! rows, then the counter, then the clock row, then the media key row and
+//! locks, then the configuration row, then manifest locks, then account
+//! rows, then device key rows, then the counter, then the clock row, then the media key row and
 //! the outbox. Every transaction takes the locks it
 //! needs in that order and holds each until it commits. So a transaction
 //! waits only for a lock later in the order than every lock it holds. In
@@ -85,9 +98,10 @@
 //! reading locks the clock row when it moves the clock forward, and a
 //! publication would hold the clock row while it waits for the counter.
 //! Another publication that holds the counter and reads its publication
-//! time waits for the clock row: a cycle. The peek in step 3 holds
+//! time waits for the clock row: a cycle. The peek in step 4 holds
 //! nothing, so the publication waits for the counter holding only its post
-//! id lock, the configuration row shared and its key's shared lock. A revocation of that key waits for
+//! id lock, the configuration row shared, the manifest's lock shared and
+//! its keys' shared locks. A revocation of that key waits for
 //! the key and holds no clock row, the publication that holds the counter
 //! may take the clock row, and a transaction that holds the clock row
 //! waits for nothing a publication holds. `tests::concurrency` drives two
@@ -108,7 +122,7 @@
 //!
 //! | Transaction | Locks, in order |
 //! |---|---|
-//! | [`publish`] | post id lock; the directory's configuration row, shared; signing key, shared; counter; clock row; media key row and outbox |
+//! | [`publish`] | post id lock; the directory's configuration row, shared; the manifest's lock, shared; signing keys, shared; counter; clock row; media key row and outbox |
 //! | [`delete`] | post id lock; the account's standing, shared |
 //! | An account deletion | the account's row, exclusive; its device key rows, exclusive; then only the identity module's own rows and the outbox |
 //! | [`erase`], one batch | the rows it deletes, nothing else |
@@ -133,18 +147,18 @@
 //!   sees every row committed before it.
 //!
 //! Reads serve a post only while the key directory has a record of its
-//! signing key (below), and the deletion removes every key of the account
-//! in its transaction. So from its commit, no read serves the account's
+//! signing key and of its manifest's (below), and the deletion removes
+//! every key of the account in its transaction. So from its commit, no read serves the account's
 //! posts, also before [`erase`] has run. The feed of a deleted reader is
 //! refused with `account_deleted`.
 //!
 //! # The receipt time and the publication time
 //!
-//! The receipt time is the reading of step 3, taken once the key's lock is
+//! The receipt time is the reading of step 4, taken once the key's lock is
 //! held and before the wait for the counter. It is when the hub received
 //! the envelope (sections 12.2 and 12.4), however long the publication
-//! then waits. The publication time is the reading of step 5, taken while
-//! the publication holds the counter. The reading of step 5 has the
+//! then waits. The publication time is the reading of step 6, taken while
+//! the publication holds the counter. The reading of step 6 has the
 //! receipt time as its floor, so the publication time is never before the
 //! receipt time, as the record requires, also when the system time went
 //! back between the two readings. It stores the later of the two, so the
@@ -254,14 +268,14 @@
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{
-    AccountStanding, Caller, DeviceKeyRecord, FollowGraph, HubDirectory, KeyDirectory, SignedParts,
-    Standing, publish as publish_event,
+    AccountStanding, Caller, DeviceKeyRecord, FollowGraph, HubDirectory, ImageHints, KeyDirectory,
+    ManifestReceipt, ManifestRecords, SignedParts, Standing, publish as publish_event,
 };
 use ws_crypto::ContentHash;
 use ws_protocol::post::{Publication, Receipts, SignedPost, SignedPublication};
 use ws_protocol::{AccountId, ContentId, KeyId, UnixTime};
 
-use crate::check;
+use crate::check::{self, Media};
 use crate::env::Env;
 use crate::error::{Code, Failure};
 use crate::events::{PostDeleted, PostPublished};
@@ -289,9 +303,11 @@ pub(crate) enum Outcome {
 }
 
 /// A post the store may serve: its envelope and record, exactly as stored,
-/// its sequence number, its place in every list, and the keys a viewer
-/// needs directory answers for: the device key that signed the post and
-/// the hub media key that signed the record.
+/// its sequence number, its place in every list, the keys a viewer needs
+/// directory answers for: the device key that signed the post, the one
+/// that signed its manifest, and the hub media key that signed the record,
+/// and for a post with media its manifest and the display hints of its
+/// originals.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ServedPost {
     pub(crate) post_id: ContentId,
@@ -302,15 +318,47 @@ pub(crate) struct ServedPost {
     pub(crate) media_key_id: KeyId,
     pub(crate) account: AccountId,
     pub(crate) received_at: UnixTime,
+    pub(crate) manifest: Option<ServedManifest>,
+    /// The display hints of the manifest's originals, in the manifest's
+    /// order. Empty for a post without media.
+    pub(crate) hints: Vec<(ContentId, ImageHints)>,
+}
+
+/// The manifest of a post the store may serve.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ServedManifest {
+    pub(crate) id: ContentId,
+    /// The envelope exactly as the hub accepted it.
+    pub(crate) envelope: Vec<u8>,
+    pub(crate) signer_key_id: KeyId,
+    pub(crate) received_at: UnixTime,
 }
 
 /// What decides whether the hub may serve a post: its account, the key
-/// that signed it, and its receipt time (section 15).
+/// that signed it and its receipt time, and for a post with media the
+/// key that signed its manifest and the manifest's receipt time (section
+/// 15 of the posts protocol, section 12 of the storage protocol).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Eligibility {
     pub(crate) account: AccountId,
     pub(crate) signer_key_id: KeyId,
     pub(crate) received_at: UnixTime,
+    pub(crate) manifest: Option<(KeyId, UnixTime)>,
+}
+
+impl ServedPost {
+    /// What decides whether the hub may serve the post.
+    pub(crate) fn eligibility(&self) -> Eligibility {
+        Eligibility {
+            account: self.account,
+            signer_key_id: self.signer_key_id,
+            received_at: self.received_at,
+            manifest: self
+                .manifest
+                .as_ref()
+                .map(|manifest| (manifest.signer_key_id, manifest.received_at)),
+        }
+    }
 }
 
 /// Posts to serve.
@@ -420,8 +468,10 @@ async fn earlier(conn: &mut PgConnection, post_id: &ContentId) -> Result<Option<
 /// the publication request, or returns the record of an earlier
 /// publication of the same post id. Section 12.1, in its order:
 ///
-/// 1. Take the post id's lock, read what the store has for the id, and
-///    lock the signing key's standing.
+/// 1. Take the post id's lock, read what the store has for the id, lock
+///    the manifest the post names, shared, and read its receipt, then lock
+///    the standings of the post's signing key and the manifest's, and read
+///    the display hints of the manifest's originals.
 /// 2. For a new post id, the checks that need no time
 ///    ([`check::untimed`], [`check::publishable`]).
 /// 3. Read the receipt time from the hub clock without locking it.
@@ -454,12 +504,13 @@ async fn earlier(conn: &mut PgConnection, post_id: &ContentId) -> Result<Option<
 /// content id and parsed the envelope before.
 #[expect(
     clippy::too_many_arguments,
-    reason = "one per collaborator: pool, records, keys, request, post"
+    reason = "one per collaborator: pool, records, manifests, keys, request, post"
 )]
 pub(crate) async fn publish(
     pool: &PgPool,
     directory: &dyn KeyDirectory,
     hub: &dyn HubDirectory,
+    records: &dyn ManifestRecords,
     media_key: &HubMediaKey,
     caller: &Caller,
     request: &SignedParts<'_>,
@@ -475,27 +526,59 @@ pub(crate) async fn publish(
     // keys or certificates, such as a revocation of this media key.
     hub.check_configuration(&mut tx).await?;
     let earlier = earlier(&mut tx, &post_id).await?;
-    let standing = directory
-        .lock_device_key(&mut tx, &signed.signer_key_id())
-        .await?;
-    // A device key that a retained hub key certificate also names is left
-    // out by a verifier (section 10.3 of docs/protocol/directory.md, step
-    // 5), so the hub treats it as a key it has no record of.
-    let standing = signer_standing(hub, &signed.signer_key_id(), standing);
+    // The manifest the post names, locked before any key: the media module
+    // takes a manifest's lock first, then the keys, then the clock. Its
+    // id comes from the payload before the signature is checked, only to
+    // choose the lock: verification compares the verified post's manifest
+    // with this receipt. A payload that does not parse names none here,
+    // and verification refuses it.
+    let manifest_id = signed.unverified_manifest().ok().flatten();
+    let receipt = match &manifest_id {
+        Some(id) => records.lock_manifest(&mut tx, id).await?,
+        None => None,
+    };
+    hook!(env, ManifestLocked);
+    // Each signing key's shared lock, in ascending order of key id, as an
+    // account deletion of the identity module takes them exclusively.
+    let mut standings = Vec::new();
+    for key in check::signers(signed.signer_key_id(), receipt.as_ref()) {
+        let standing = directory.lock_device_key(&mut tx, &key).await?;
+        // A device key that a retained hub key certificate also names is
+        // left out by a verifier (section 10.3 of
+        // docs/protocol/directory.md, step 5), so the hub treats it as a
+        // key it has no record of.
+        standings.push((key, signer_standing(hub, &key, standing)));
+    }
+    let standing_of = |key: KeyId| {
+        standings
+            .iter()
+            .find(|(id, _)| *id == key)
+            .and_then(|(_, standing)| standing.clone())
+    };
+    let standing = standing_of(signed.signer_key_id());
+    let manifest_standing = receipt.as_ref().and_then(|r| standing_of(r.signer));
+    let media = Media::of(manifest_id, receipt, manifest_standing);
+    let hints = hints_of(&mut tx, records, &media).await?;
     let checked = match &earlier {
-        None => check::untimed(signed, standing.as_ref(), &account)
-            .and_then(|post| check::publishable(&post).map(|()| post))
+        None => check::untimed(signed, standing.as_ref(), &media, &account)
+            .and_then(|(post, manifest)| {
+                check::publishable(&post, manifest.as_ref(), &hints).map(|()| (post, manifest))
+            })
             .ok(),
         Some(_) => None,
     };
-    let Some(post) = checked else {
+    let Some((post, manifest)) = checked else {
         // No new record: the clock decides the answer only.
         let now = directory.hub_clock(&mut tx).await?;
         hook!(env, PublishLocked);
         let received_at = earlier.as_ref().map_or(now, |e| e.received_at);
         let decision = decide(
             signed,
-            standing.as_ref(),
+            Checked {
+                standing: standing.as_ref(),
+                media: &media,
+                hints: &hints,
+            },
             &account,
             received_at,
             now,
@@ -520,21 +603,45 @@ pub(crate) async fn publish(
             )),
         };
     };
-    // The receipt time: read after the key's lock is held, and before the
-    // wait for the counter, by a reading that holds no lock of the clock.
-    // See the module docs.
+    // The receipt time: read after the keys' locks are held, and before
+    // the wait for the counter, by a reading that holds no lock of the
+    // clock. See the module docs.
     let received_at = directory.peek_hub_clock(&mut tx).await?;
     hook!(env, PublishChecked);
 
     // The serialized section: the counter row, held until the commit, and
     // the publication time read after it, stored, and never before the
-    // receipt time.
+    // receipt time of the post or of its manifest (section 12.2).
     let last: i64 = sqlx::query_scalar("SELECT value FROM posts.publication_counter FOR UPDATE")
         .fetch_one(&mut *tx)
         .await?;
-    let now = directory.hub_clock_at_least(&mut tx, received_at).await?;
+    let manifest_received = match &media {
+        Media::Held { id, receipt, .. } => Some((*id, receipt.received_at)),
+        Media::None | Media::Missing(_) => None,
+    };
+    let floor = manifest_received.map_or(received_at, |(_, at)| at.max(received_at));
+    let now = directory.hub_clock_at_least(&mut tx, floor).await?;
     hook!(env, PublishLocked);
-    if let Err(failure) = check::timed(&post, standing.as_ref(), received_at, now) {
+    if check::timed(
+        &post,
+        manifest.as_ref(),
+        standing.as_ref(),
+        &media,
+        received_at,
+        now,
+    ) {
+        // The full check in the protocol's order names the first fault.
+        let failure = match check::verify(
+            signed,
+            standing.as_ref(),
+            &media,
+            &account,
+            received_at,
+            now,
+        ) {
+            Err(failure) => failure,
+            Ok(_) => Failure::Internal("a post the timed checks refused passed them all"),
+        };
         tx.commit().await?;
         return Err(failure);
     }
@@ -549,9 +656,14 @@ pub(crate) async fn publish(
         return Err(Failure::HubKeyUnusable(why));
     }
 
-    let record = Publication::new(post_id, account, Receipts::new(received_at, None), now)
-        .and_then(|record| record.sign(media_key.signing_key()))
-        .map_err(|_| Failure::Internal("signing a publication record failed"))?;
+    let record = Publication::new(
+        post_id,
+        account,
+        Receipts::new(received_at, manifest_received),
+        now,
+    )
+    .and_then(|record| record.sign(media_key.signing_key()))
+    .map_err(|_| Failure::Internal("signing a publication record failed"))?;
     let received = text::time_to_db(received_at.as_secs())?;
     let at = text::time_to_db(now.as_secs())?;
     sqlx::query(
@@ -582,8 +694,8 @@ pub(crate) async fn publish(
         "INSERT INTO posts.posts (post_id, account, received_at, published_at, seq, envelope,
                                   signer_key_id, record, media_key_id, request_key_id,
                                   request_signature, request_method, request_path,
-                                  request_query, request_body_hash, request_body)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)",
+                                  request_query, request_body_hash, request_body, manifest_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)",
     )
     .bind(&post_id.to_bytes()[..])
     .bind(&account.as_bytes()[..])
@@ -601,11 +713,31 @@ pub(crate) async fn publish(
     .bind(request.query)
     .bind(&ContentHash::of(request.body).as_bytes()[..])
     .bind(request.body)
+    .bind(post.contents().manifest().map(|id| id.to_bytes().to_vec()))
     .execute(&mut *tx)
     .await?;
     hook!(env, PublishRecorded);
     tx.commit().await?;
     Ok(Outcome::Published(record.as_bytes().to_vec()))
+}
+
+/// The display hints of the originals of the manifest in `media`, if the
+/// hub holds it.
+async fn hints_of(
+    conn: &mut PgConnection,
+    records: &dyn ManifestRecords,
+    media: &Media,
+) -> Result<Vec<(ContentId, ImageHints)>, Failure> {
+    let Media::Held { id, .. } = media else {
+        return Ok(Vec::new());
+    };
+    Ok(records
+        .image_hints(conn, std::slice::from_ref(id))
+        .await?
+        .into_iter()
+        .filter(|object| object.manifest_id == *id)
+        .map(|object| (object.content_id, object.hints))
+        .collect())
 }
 
 /// The identity module's record `standing` of the device key `signer`,
@@ -648,16 +780,32 @@ enum Decision {
     Publish,
 }
 
+/// What [`decide`] checks a post with besides the time: the standing of
+/// its signing key, its manifest and the hints of the manifest's
+/// originals.
+struct Checked<'a> {
+    standing: Option<&'a DeviceKeyRecord>,
+    media: &'a Media,
+    hints: &'a [(ContentId, ImageHints)],
+}
+
 fn decide(
     signed: &SignedPost,
-    standing: Option<&DeviceKeyRecord>,
+    checked: Checked<'_>,
     account: &AccountId,
     received_at: UnixTime,
     now: UnixTime,
     earlier: Option<Earlier>,
 ) -> Decision {
-    let post = match check::verify(signed, standing, account, received_at, now) {
-        Ok(post) => post,
+    let (post, manifest) = match check::verify(
+        signed,
+        checked.standing,
+        checked.media,
+        account,
+        received_at,
+        now,
+    ) {
+        Ok(verified) => verified,
         Err(failure) => return Decision::Refuse(failure),
     };
     match earlier {
@@ -672,7 +820,7 @@ fn decide(
         Some(Earlier { record: None, .. }) => {
             Decision::Refuse(Failure::Internal("a published post without a record"))
         }
-        None => match check::publishable(&post) {
+        None => match check::publishable(&post, manifest.as_ref(), checked.hints) {
             Ok(()) => Decision::Publish,
             Err(failure) => Decision::Refuse(failure),
         },
@@ -732,7 +880,7 @@ pub(crate) async fn delete(
     sqlx::query(
         "UPDATE posts.posts
          SET deleted = true, envelope = NULL, signer_key_id = NULL, record = NULL,
-             media_key_id = NULL, request_body = NULL
+             media_key_id = NULL, request_body = NULL, manifest_id = NULL
          WHERE post_id = $1",
     )
     .bind(&post_id.to_bytes()[..])
@@ -749,7 +897,8 @@ pub(crate) async fn delete(
     Ok(true)
 }
 
-/// A stored post that is not deleted, as a page or a read selects it.
+/// A stored post that is not deleted, as a page or a read selects it,
+/// and once [`servable`] passed it, its manifest.
 struct Row {
     post_id: ContentId,
     account: AccountId,
@@ -759,6 +908,8 @@ struct Row {
     envelope: Vec<u8>,
     signer_key_id: KeyId,
     record: Vec<u8>,
+    manifest_id: Option<ContentId>,
+    manifest: Option<ServedManifest>,
 }
 
 type DbRow = (
@@ -770,19 +921,20 @@ type DbRow = (
     Option<Vec<u8>>,
     Option<Vec<u8>>,
     Option<Vec<u8>>,
+    Option<Vec<u8>>,
 );
 
 /// The columns of a [`DbRow`], as a literal for `concat!`.
 macro_rules! select_posts {
     () => {
         "SELECT post_id, account, received_at, published_at, seq, envelope,
-                signer_key_id, record
+                signer_key_id, record, manifest_id
          FROM posts.posts"
     };
 }
 
 fn row(db: DbRow) -> Result<Row, Failure> {
-    let (post_id, account, received_at, published_at, seq, envelope, signer, record) = db;
+    let (post_id, account, received_at, published_at, seq, envelope, signer, record, manifest) = db;
     let missing = || Failure::Internal("a published post without its envelope or record");
     Ok(Row {
         post_id: text::post_id_from_db(&post_id)?,
@@ -793,6 +945,8 @@ fn row(db: DbRow) -> Result<Row, Failure> {
         envelope: envelope.ok_or_else(missing)?,
         signer_key_id: text::key_id_from_db(&signer.ok_or_else(missing)?)?,
         record: record.ok_or_else(missing)?,
+        manifest_id: manifest.map(|id| text::post_id_from_db(&id)).transpose()?,
+        manifest: None,
     })
 }
 
@@ -814,17 +968,43 @@ pub(crate) fn may_serve(
 /// signed each acts for its account and has no revocation recorded at or
 /// before its receipt time (section 15), and no hub key certificate this
 /// process loaded names it (section 10.3 of `docs/protocol/directory.md`,
-/// step 5). The directory answers decide again after the snapshot, under
-/// the configuration check, where the loaded certificates are the
-/// retained ones. Leaving such rows out here keeps the page and its
-/// lookahead the same across read attempts.
+/// step 5). For a post with media the same holds for the key that signed
+/// its manifest, at the manifest's receipt time, and the hub holds the
+/// manifest's envelope. The directory answers decide again after the
+/// snapshot, under the configuration check, where the loaded certificates
+/// are the retained ones. Leaving such rows out here keeps the page and
+/// its lookahead the same across read attempts.
+///
+/// A post whose manifest the hub no longer holds is withheld: no viewer
+/// could verify it. The media module refuses to delete a manifest a post
+/// names, so only an account's erasure can get there, and the account's
+/// keys are gone by then too.
 async fn servable(
     conn: &mut PgConnection,
     directory: &dyn KeyDirectory,
     hub: &dyn HubDirectory,
+    records: &dyn ManifestRecords,
     rows: Vec<Row>,
 ) -> Result<Vec<Row>, Failure> {
-    let mut signers: Vec<KeyId> = rows.iter().map(|row| row.signer_key_id).collect();
+    let mut manifest_ids: Vec<ContentId> = rows.iter().filter_map(|row| row.manifest_id).collect();
+    manifest_ids.sort_unstable();
+    manifest_ids.dedup();
+    let receipts: Vec<(ContentId, ManifestReceipt)> = if manifest_ids.is_empty() {
+        Vec::new()
+    } else {
+        records.manifests(conn, &manifest_ids).await?
+    };
+    let receipt_of = |id: &ContentId| {
+        receipts
+            .iter()
+            .find(|(manifest_id, _)| manifest_id == id)
+            .map(|(_, receipt)| receipt)
+    };
+    let mut signers: Vec<KeyId> = rows
+        .iter()
+        .map(|row| row.signer_key_id)
+        .chain(receipts.iter().map(|(_, receipt)| receipt.signer))
+        .collect();
     signers.sort_unstable();
     signers.dedup();
     let standings = directory.device_keys(conn, &signers).await?;
@@ -835,19 +1015,66 @@ async fn servable(
             .find(|(key, _)| key == id && !hub_keys.contains(id))
             .map(|(_, record)| record)
     };
-    Ok(rows
-        .into_iter()
-        .filter(|row| may_serve(standing(&row.signer_key_id), &row.account, row.received_at))
-        .collect())
+    let mut kept = Vec::with_capacity(rows.len());
+    for mut row in rows {
+        if !may_serve(standing(&row.signer_key_id), &row.account, row.received_at) {
+            continue;
+        }
+        if let Some(id) = row.manifest_id {
+            let Some(receipt) = receipt_of(&id) else {
+                continue;
+            };
+            let Some(envelope) = receipt.envelope.clone() else {
+                continue;
+            };
+            if !may_serve(
+                standing(&receipt.signer),
+                &receipt.account,
+                receipt.received_at,
+            ) {
+                continue;
+            }
+            row.manifest = Some(ServedManifest {
+                id,
+                envelope,
+                signer_key_id: receipt.signer,
+                received_at: receipt.received_at,
+            });
+        }
+        kept.push(row);
+    }
+    Ok(kept)
 }
 
-fn served(rows: Vec<Row>) -> Result<Served, Failure> {
+/// The display hints of the originals of the manifests of `rows`, by
+/// manifest id, read in the caller's snapshot.
+async fn hints(
+    conn: &mut PgConnection,
+    records: &dyn ManifestRecords,
+    rows: &[Row],
+) -> Result<Vec<ws_core::ObjectHints>, Failure> {
+    let mut ids: Vec<ContentId> = rows
+        .iter()
+        .filter_map(|row| row.manifest.as_ref().map(|manifest| manifest.id))
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(records.image_hints(conn, &ids).await?)
+}
+
+/// The posts of `rows`, which [`servable`] passed, with the display hints
+/// of their manifests' originals from `hints`.
+fn served(rows: Vec<Row>, hints: &[ws_core::ObjectHints]) -> Result<Served, Failure> {
     let posts = rows
         .into_iter()
         .map(|row| {
             let media_key_id = SignedPublication::from_bytes(&row.record)
                 .map_err(|_| Failure::Internal("a stored publication record does not parse"))?
                 .signer_key_id();
+            let own = row.manifest.as_ref().map(|manifest| manifest.id);
             Ok(ServedPost {
                 post_id: row.post_id,
                 envelope: row.envelope,
@@ -857,6 +1084,12 @@ fn served(rows: Vec<Row>) -> Result<Served, Failure> {
                 media_key_id,
                 account: row.account,
                 received_at: row.received_at,
+                manifest: row.manifest,
+                hints: hints
+                    .iter()
+                    .filter(|object| Some(object.manifest_id) == own)
+                    .map(|object| (object.content_id, object.hints.clone()))
+                    .collect(),
             })
         })
         .collect::<Result<_, Failure>>()?;
@@ -872,6 +1105,7 @@ pub(crate) async fn read(
     pool: &PgPool,
     directory: &dyn KeyDirectory,
     hub: &dyn HubDirectory,
+    records: &dyn ManifestRecords,
     standing: &dyn AccountStanding,
     post_id: &ContentId,
 ) -> Result<Option<Served>, Failure> {
@@ -893,12 +1127,13 @@ pub(crate) async fn read(
     if !deleted.is_empty() {
         return Ok(None);
     }
-    let rows = servable(&mut tx, directory, hub, vec![found]).await?;
+    let rows = servable(&mut tx, directory, hub, records, vec![found]).await?;
+    let hints = hints(&mut tx, records, &rows).await?;
     tx.commit().await?;
     if rows.is_empty() {
         return Ok(None);
     }
-    served(rows).map(Some)
+    served(rows, &hints).map(Some)
 }
 
 /// The query of a page of a creator's posts or of the feed. For each
@@ -914,7 +1149,7 @@ pub(crate) async fn read(
 /// the largest `bigint`, which no sequence number reaches.
 pub(crate) const PAGE_SQL: &str =
     "SELECT p.post_id, p.account, p.received_at, p.published_at, p.seq,
-                p.envelope, p.signer_key_id, p.record
+                p.envelope, p.signer_key_id, p.record, p.manifest_id
          FROM unnest($1::bytea[]) AS f(account)
          CROSS JOIN LATERAL (
              SELECT q.* FROM posts.posts q
@@ -961,10 +1196,15 @@ const MAX_BATCH: i64 = 1024;
 /// can make a run, and only of that account's posts: it publishes posts and
 /// revokes the key that signed them within one second, once per key. The
 /// pages of the account's list and of its followers' feeds pay for it.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one per collaborator: connection, records, page"
+)]
 async fn page(
     conn: &mut PgConnection,
     directory: &dyn KeyDirectory,
     hub: &dyn HubDirectory,
+    records: &dyn ManifestRecords,
     accounts: &[AccountId],
     follows: Option<Vec<AccountId>>,
     before: Option<u64>,
@@ -987,7 +1227,7 @@ async fn page(
         if let Some(last) = selected.last() {
             below = last.seq;
         }
-        rows.extend(servable(conn, directory, hub, selected).await?);
+        rows.extend(servable(conn, directory, hub, records, selected).await?);
         if rows.len() > take || ended {
             break;
         }
@@ -998,8 +1238,13 @@ async fn page(
         account: row.account,
         signer_key_id: row.signer_key_id,
         received_at: row.received_at,
+        manifest: row
+            .manifest
+            .as_ref()
+            .map(|manifest| (manifest.signer_key_id, manifest.received_at)),
     });
     rows.truncate(take);
+    let hints = hints(conn, records, &rows).await?;
 
     // The rule's function decides the order of what was selected.
     let ordered = RULE.order(OrderingInput {
@@ -1025,7 +1270,7 @@ async fn page(
         }
     }
     Ok(Page {
-        served: served(sorted)?,
+        served: served(sorted, &hints)?,
         following,
         following_post,
     })
@@ -1034,10 +1279,15 @@ async fn page(
 /// One page of the posts of `account`, newest first, below the sequence
 /// number `before`. Empty, as for an account without posts, when the hub
 /// deleted the account, in the page's snapshot.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one per collaborator: pool, records, page"
+)]
 pub(crate) async fn account_page(
     pool: &PgPool,
     directory: &dyn KeyDirectory,
     hub: &dyn HubDirectory,
+    records: &dyn ManifestRecords,
     standing: &dyn AccountStanding,
     account: &AccountId,
     before: Option<u64>,
@@ -1055,7 +1305,17 @@ pub(crate) async fn account_page(
             following_post: None,
         });
     }
-    let page = page(&mut tx, directory, hub, &[*account], None, before, limit).await?;
+    let page = page(
+        &mut tx,
+        directory,
+        hub,
+        records,
+        &[*account],
+        None,
+        before,
+        limit,
+    )
+    .await?;
     tx.commit().await?;
     Ok(page)
 }
@@ -1078,6 +1338,7 @@ pub(crate) async fn feed_page(
     pool: &PgPool,
     directory: &dyn KeyDirectory,
     hub: &dyn HubDirectory,
+    records: &dyn ManifestRecords,
     graph: &dyn FollowGraph,
     standing: &dyn AccountStanding,
     reader: &AccountId,
@@ -1108,6 +1369,7 @@ pub(crate) async fn feed_page(
         &mut tx,
         directory,
         hub,
+        records,
         &follows,
         Some(follows.clone()),
         before,
@@ -1116,6 +1378,20 @@ pub(crate) async fn feed_page(
     .await?;
     tx.commit().await?;
     Ok((page, mark))
+}
+
+/// Whether a post that is not deleted names `manifest_id`. Locks nothing,
+/// see [`ws_core::ManifestUsers`] for why that suffices.
+pub(crate) async fn names_manifest(
+    conn: &mut PgConnection,
+    manifest_id: &ContentId,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM posts.posts WHERE manifest_id = $1 AND NOT deleted)",
+    )
+    .bind(&manifest_id.to_bytes()[..])
+    .fetch_one(&mut *conn)
+    .await
 }
 
 // Account deletion.

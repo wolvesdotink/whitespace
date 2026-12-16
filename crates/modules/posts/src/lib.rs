@@ -1,5 +1,5 @@
-//! The posts module: publishing, reading and deleting text posts, a
-//! creator's posts and the following feed.
+//! The posts module: publishing, reading and deleting posts with text and
+//! images, a creator's posts and the following feed.
 //!
 //! A post is the signed envelope of section 5 of `docs/protocol/posts.md`.
 //! The hub publishes it by section 12.1, signs a publication record with
@@ -10,9 +10,12 @@
 //! The module reads key standings and the hub clock through
 //! [`ws_core::KeyDirectory`], which the identity module implements, and
 //! the follow graph through [`ws_core::FollowGraph`], which the social
-//! module implements. It reads no other module's tables and depends on no
-//! other module crate. The app puts both, and the [`HubMediaKey`], into the
-//! [`ws_core::AppState`].
+//! module implements, and the manifests posts name, with the display hints
+//! of their images, through [`ws_core::ManifestRecords`], which the media
+//! module implements. It answers the media module through
+//! [`PostsManifests`] whether a post names a manifest. It reads no other
+//! module's tables and depends on no other module crate. The app puts
+//! these, and the [`HubMediaKey`], into the [`ws_core::AppState`].
 //!
 //! # Routes
 //!
@@ -41,14 +44,17 @@
 //! its own table, for later signing and serving decisions. Nothing public
 //! reads it yet.
 //!
-//! # Text only, for now
+//! # Posts with images
 //!
-//! The hub does not scan media yet, and this module does not read the
-//! media module's manifests yet, so a post that names a manifest, which
-//! every post with an image block does, is refused with
-//! `media_not_supported` (422).
-//! This code is the module's own, not one of section 18, and goes away
-//! once the hub publishes posts with media.
+//! A post with an image block names a manifest the media module accepted
+//! through its publish gate. The hub checks the post with that manifest by
+//! section 11, then the publish rule of section 12.1, then each image's
+//! pixel size against its block's aspect ratio (section 10.5), using the
+//! size the media module's scan found. The record names the manifest with
+//! the time the hub received it. Every route serves the manifest envelope
+//! beside the post, and the display hints of each original, which are the
+//! hub's own data and signed by nobody. See the README for the order of
+//! the checks, the locks and the shape.
 //!
 //! # Times
 //!
@@ -194,7 +200,12 @@ extern crate self as ws_posts;
 use std::sync::Arc;
 use utoipa_axum::router::OpenApiRouter;
 
-use ws_core::{AccountExport, AppState, Migration, Module, Subscription};
+use sqlx::PgConnection;
+use ws_core::{
+    AccountExport, AppState, LookupError, LookupFuture, ManifestUsers, Migration, Module,
+    Subscription,
+};
+use ws_protocol::ContentId;
 
 use crate::env::Env;
 
@@ -243,6 +254,11 @@ impl Module for Posts {
                 "account deletion",
                 include_str!("../migrations/0002_deletion.sql"),
             ),
+            Migration::new(
+                3,
+                "the manifest a post names",
+                include_str!("../migrations/0003_manifests.sql"),
+            ),
         ]
     }
 
@@ -256,5 +272,25 @@ impl Module for Posts {
 
     fn account_export(&self) -> Option<Arc<dyn AccountExport>> {
         Some(Arc::new(export::PostsExport))
+    }
+}
+
+/// The module's answer to the media module: whether a post the hub serves
+/// names a manifest. The app puts it into the [`AppState`] with
+/// [`AppState::with_manifest_users`].
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PostsManifests;
+
+impl ManifestUsers for PostsManifests {
+    fn names_manifest<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        manifest_id: &'a ContentId,
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async move {
+            store::names_manifest(conn, manifest_id)
+                .await
+                .map_err(LookupError::Database)
+        })
     }
 }

@@ -3926,6 +3926,7 @@ dependencies = [
  "ws-directory",
  "ws-ffi",
  "ws-identity",
+ "ws-imaging",
  "ws-media",
  "ws-posts",
  "ws-profiles",

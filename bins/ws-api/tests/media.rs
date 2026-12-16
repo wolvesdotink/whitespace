@@ -23,6 +23,7 @@ use axum::http::{Request, StatusCode, header};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use common::devices::{Device, Setup, hex, now, request};
+use common::hub::Viewer;
 use common::{Reply, get};
 use serde_json::json;
 use sqlx::PgPool;
@@ -30,9 +31,11 @@ use sqlx::postgres::PgPoolOptions;
 use ws_api::config::{HostedConfig, Limits, STORAGE_PATH};
 use ws_api::hosted::Hosted;
 use ws_core::{Dispatcher, DispatcherConfig};
+use ws_imaging::MediaProcessor;
 use ws_media::GrantKey;
 use ws_protocol::http::{GRANT_HEADER, encode_grant_header};
 use ws_protocol::identity::AccountDeletion;
+use ws_protocol::post::{AspectRatio, Block, ImageBlock, Post};
 use ws_protocol::{AccountId, ContentId, Manifest, MediaType, ObjectEntry, ObjectRole, ProviderId};
 
 /// The provider id of the test provider. A test value.
@@ -535,4 +538,201 @@ async fn a_deletion_while_hosted_storage_is_down_completes_and_the_next_start_sw
         StatusCode::NOT_FOUND
     );
     world.wait_for_files(0).await;
+}
+
+/// The length of a PNG of [`common::images::png`] that is 64 by 64
+/// pixels: 64 rows of 193 bytes in one stored block, and the fixed parts.
+const SQUARE_PNG: usize = 83 + 64 * 193 + 5;
+
+/// A post of `device`'s account, created now, naming `manifest` and
+/// holding `blocks`, as envelope bytes.
+fn image_post(device: &Device, manifest: &[u8], blocks: Vec<Block>) -> Vec<u8> {
+    Post::new(device.account, now(), Some(ContentId::of(manifest)), blocks)
+        .and_then(|post| post.sign(&device.key))
+        .unwrap_or_else(|err| panic!("{err}"))
+        .as_bytes()
+        .to_vec()
+}
+
+fn image_block(original: &[u8], ratio: AspectRatio) -> Block {
+    Block::Image(
+        ImageBlock::new(ContentId::of(original), ratio, "A test pattern.")
+            .unwrap_or_else(|err| panic!("{err}")),
+    )
+}
+
+async fn publish(world: &World, device: &Device, envelope: &[u8]) -> Reply {
+    let id = ContentId::of(envelope).to_text();
+    let body = json!({ "post": URL_SAFE_NO_PAD.encode(envelope) }).to_string();
+    world
+        .setup
+        .send(
+            world
+                .setup
+                .signed(device, "PUT", &format!("/posts/{id}"), &body),
+        )
+        .await
+}
+
+/// Grants and uploads `bytes` for `device`.
+async fn store(world: &World, device: &Device, bytes: &[u8]) {
+    let reply = world.grant(device, bytes).await;
+    assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.body);
+    let upload = world
+        .upload(reply.json()["grant"].as_str().unwrap_or_default(), bytes)
+        .await;
+    assert_eq!(upload.status, StatusCode::NO_CONTENT, "{:?}", upload.body);
+}
+
+/// An image goes through the whole path: upload, registration with the
+/// real scan, publication with the real checks, and a read on every route
+/// that serves posts, verified by a viewer with the manifest. The hints
+/// served are those `ws-imaging` derives from the bytes.
+#[sqlx::test(migrations = false)]
+async fn an_image_post_is_published_and_served_with_the_hints_the_scan_derives(pool: PgPool) {
+    let world = World::start(pool, Limits::default()).await;
+    let quill = world.setup.device().await;
+    let wren = world.setup.device().await;
+    let bytes = common::images::png(SQUARE_PNG, 1);
+    store(&world, &quill, &bytes).await;
+    let manifest = manifest(&quill, &bytes);
+    let manifest_id = ContentId::of(&manifest).to_text();
+
+    // Before the registration the hub holds no manifest of that id.
+    let square = image_post(
+        &quill,
+        &manifest,
+        vec![image_block(&bytes, AspectRatio::Square)],
+    );
+    assert_refused(
+        &publish(&world, &quill, &square).await,
+        StatusCode::CONFLICT,
+        "manifest_mismatch",
+    );
+    let reply = world.register(&quill, &manifest).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
+
+    // The image is 64 by 64: a 16:9 block is refused, a square one taken.
+    let wide = image_post(
+        &quill,
+        &manifest,
+        vec![image_block(&bytes, AspectRatio::Landscape16x9)],
+    );
+    let refused = publish(&world, &quill, &wide).await;
+    assert_refused(
+        &refused,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "aspect_mismatch",
+    );
+    assert_eq!(refused.json()["block"], 0);
+    let reply = publish(&world, &quill, &square).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
+
+    // The read, verified as a viewer does, with the manifest it serves.
+    let post_id = ContentId::of(&square).to_text();
+    let read = world.setup.send(get(&format!("/posts/{post_id}"))).await;
+    assert_eq!(read.status, StatusCode::OK, "{:?}", read.body);
+    let body = read.json();
+    assert_eq!(body["manifest"], json!(URL_SAFE_NO_PAD.encode(&manifest)));
+    let account = hex(quill.account.as_bytes());
+    let statement = world
+        .setup
+        .send(get(&format!("/directory/accounts/{account}/root-key")))
+        .await;
+    let mut viewer = Viewer::of_test_root();
+    viewer
+        .learn(
+            &world.setup.send(get("/directory/hub-keys")).await.json(),
+            now(),
+        )
+        .unwrap_or_else(|err| panic!("{err}"));
+    viewer
+        .pin(&quill.account, &statement.json(), now())
+        .unwrap_or_else(|err| panic!("{err}"));
+    let verified = viewer
+        .verify(&body, now())
+        .unwrap_or_else(|err| panic!("the image post does not verify: {err}"));
+    assert!(verified.manifest().is_some());
+
+    // The hints are what ws-imaging derives from the bytes.
+    let derived = ws_imaging::RustProcessor::new(ws_imaging::Limits::DEFAULT)
+        .derive(&bytes, ws_imaging::ImageType::Png)
+        .unwrap_or_else(|err| panic!("{err:?}"))
+        .hints;
+    let [r, g, b] = derived.dominant_colour;
+    assert_eq!(
+        body["display_hints"],
+        json!([{
+            "original": ContentId::of(&bytes).to_text(),
+            "width": derived.width,
+            "height": derived.height,
+            "blurhash": derived.blurhash,
+            "dominant_colour": format!("#{r:02x}{g:02x}{b:02x}"),
+            "luminance": derived.luminance,
+        }])
+    );
+    assert_eq!((derived.width, derived.height), (64, 64));
+
+    // Every list serves the post in the same shape.
+    let mut view = body.clone();
+    if let Some(object) = view.as_object_mut() {
+        object.remove("directory");
+    }
+    let list = world
+        .setup
+        .send(get(&format!("/posts/by-account/{account}")))
+        .await;
+    assert_eq!(list.status, StatusCode::OK, "{:?}", list.body);
+    assert_eq!(list.json()["posts"][0], view);
+    let follow = world
+        .setup
+        .call(&wren, "PUT", &format!("/social/following/{account}"))
+        .await;
+    assert_eq!(follow.status, StatusCode::CREATED, "{:?}", follow.body);
+    let feed = world.setup.call(&wren, "GET", "/posts/feed").await;
+    assert_eq!(feed.status, StatusCode::OK, "{:?}", feed.body);
+    assert_eq!(feed.json()["posts"][0], view);
+
+    // The manifest stays while the post names it, and goes after it.
+    let path = format!("/media/manifests/{manifest_id}");
+    assert_refused(
+        &world.setup.call(&quill, "DELETE", &path).await,
+        StatusCode::CONFLICT,
+        "manifest_in_use",
+    );
+    let deleted = world
+        .setup
+        .call(&quill, "DELETE", &format!("/posts/{post_id}"))
+        .await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{:?}", deleted.body);
+    let deleted = world.setup.call(&quill, "DELETE", &path).await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{:?}", deleted.body);
+}
+
+/// A manifest the scan refused is not held, so a post naming it is
+/// refused as for a manifest the hub never saw.
+#[sqlx::test(migrations = false)]
+async fn a_post_naming_a_refused_manifest_is_refused(pool: PgPool) {
+    let world = World::start(pool, Limits::default()).await;
+    let quill = world.setup.device().await;
+    let bytes = vec![0x42; 500];
+    store(&world, &quill, &bytes).await;
+    let manifest = manifest(&quill, &bytes);
+    let reply = world.register(&quill, &manifest).await;
+    assert_eq!(
+        reply.status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{:?}",
+        reply.body
+    );
+    let post = image_post(
+        &quill,
+        &manifest,
+        vec![image_block(&bytes, AspectRatio::Square)],
+    );
+    assert_refused(
+        &publish(&world, &quill, &post).await,
+        StatusCode::CONFLICT,
+        "manifest_mismatch",
+    );
 }

@@ -38,8 +38,23 @@ pub enum Code {
     /// after the hub clock.
     NotYetValid,
     /// `wrong_account`: the post names another account than the one the
-    /// request acts for.
+    /// request acts for, or its manifest names another account than the
+    /// post.
     WrongAccount,
+    /// `manifest_mismatch`: the post names a media manifest the hub never
+    /// accepted, or one its account deleted.
+    ManifestMismatch,
+    /// `expired`: the post's manifest has an expiry time that has passed.
+    Expired,
+    /// `expiring_manifest`: the post's manifest has an expiry time: it is
+    /// a story's manifest.
+    ExpiringManifest,
+    /// `unknown_source`: an image block names an object that is not an
+    /// original of the manifest.
+    UnknownSource,
+    /// `media_mismatch`: an image block names an original of a known media
+    /// type that is not an image.
+    MediaMismatch,
     /// `unsupported_block`: a block the hub cannot show.
     UnsupportedBlock,
     /// `invalid_characters`: a text with a character the publish rule
@@ -52,11 +67,19 @@ pub enum Code {
     InvalidFormat,
     /// `cluster_too_long`: a grapheme cluster of more than 16 code points.
     ClusterTooLong,
-    /// `too_long`: the text blocks together above 5000 grapheme clusters.
+    /// `too_long`: the text blocks together above 5000 grapheme clusters,
+    /// or an alt text above 1500.
     TooLong,
-    /// `media_not_supported`: the post names a media manifest. Temporary,
-    /// until the hub scans media and this module reads manifests.
-    MediaNotSupported,
+    /// `unused_media`: an original of the manifest that no image block
+    /// names.
+    UnusedMedia,
+    /// `aspect_mismatch`: an image whose pixel size does not match its
+    /// block's aspect ratio (section 10.5).
+    AspectMismatch,
+    /// `media_not_scanned`: the hub holds no pixel size for the original of
+    /// an image block, because it accepted the manifest before it kept
+    /// one. Registering the manifest again scans it. The module's own code.
+    MediaNotScanned,
     /// `post_id_mismatch`: the post id in the path is not the content id
     /// of the envelope in the body.
     PostIdMismatch,
@@ -79,7 +102,7 @@ pub enum Code {
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 30] = [
         Self::Malformed,
         Self::OverLimit,
         Self::UnknownVersion,
@@ -90,13 +113,20 @@ impl Code {
         Self::BadSignature,
         Self::NotYetValid,
         Self::WrongAccount,
+        Self::ManifestMismatch,
+        Self::Expired,
+        Self::ExpiringManifest,
+        Self::UnknownSource,
+        Self::MediaMismatch,
         Self::UnsupportedBlock,
         Self::InvalidCharacters,
         Self::NotNormalized,
         Self::InvalidFormat,
         Self::ClusterTooLong,
         Self::TooLong,
-        Self::MediaNotSupported,
+        Self::UnusedMedia,
+        Self::AspectMismatch,
+        Self::MediaNotScanned,
         Self::PostIdMismatch,
         Self::PostDeleted,
         Self::PostNotFound,
@@ -118,13 +148,20 @@ impl Code {
             Self::BadSignature => "bad_signature",
             Self::NotYetValid => "not_yet_valid",
             Self::WrongAccount => "wrong_account",
+            Self::ManifestMismatch => "manifest_mismatch",
+            Self::Expired => "expired",
+            Self::ExpiringManifest => "expiring_manifest",
+            Self::UnknownSource => "unknown_source",
+            Self::MediaMismatch => "media_mismatch",
             Self::UnsupportedBlock => "unsupported_block",
             Self::InvalidCharacters => "invalid_characters",
             Self::NotNormalized => "not_normalized",
             Self::InvalidFormat => "invalid_format",
             Self::ClusterTooLong => "cluster_too_long",
             Self::TooLong => "too_long",
-            Self::MediaNotSupported => "media_not_supported",
+            Self::UnusedMedia => "unused_media",
+            Self::AspectMismatch => "aspect_mismatch",
+            Self::MediaNotScanned => "media_not_scanned",
             Self::PostIdMismatch => "post_id_mismatch",
             Self::PostDeleted => "post_deleted",
             Self::PostNotFound => "post_not_found",
@@ -140,9 +177,14 @@ impl Code {
     /// whose signer, signature or account does not hold up is 403. A post
     /// that parses and verifies but breaks a rule of publishing is 422,
     /// and so is a creation time ahead of the hub clock, which the client
-    /// fixes by its clock and not by its bytes. A deleted post id is 409:
-    /// the hub's records rule it out. An unknown post is 404. A request
-    /// for a deleted account is 410.
+    /// fixes by its clock and not by its bytes. So is a post whose media
+    /// break a rule: the manifest's expiry, an image block that names no
+    /// original of it or the wrong kind, an unused original, an image of
+    /// the wrong shape. A deleted post id is 409: the hub's records rule it
+    /// out. So is a manifest the hub does not hold and an image it holds
+    /// no pixel size for: the client registers the manifest, and the same
+    /// post then passes. An unknown post is 404. A request for a deleted
+    /// account is 410.
     pub const fn status(self) -> StatusCode {
         match self {
             Self::Malformed
@@ -162,15 +204,22 @@ impl Code {
             | Self::InvalidFormat
             | Self::ClusterTooLong
             | Self::TooLong
-            | Self::MediaNotSupported => StatusCode::UNPROCESSABLE_ENTITY,
-            Self::PostDeleted => StatusCode::CONFLICT,
+            | Self::Expired
+            | Self::ExpiringManifest
+            | Self::UnknownSource
+            | Self::MediaMismatch
+            | Self::UnusedMedia
+            | Self::AspectMismatch => StatusCode::UNPROCESSABLE_ENTITY,
+            Self::PostDeleted | Self::ManifestMismatch | Self::MediaNotScanned => {
+                StatusCode::CONFLICT
+            }
             Self::PostNotFound => StatusCode::NOT_FOUND,
             Self::AccountDeleted => StatusCode::GONE,
         }
     }
 
     /// The code of a protocol error the hub can meet when it parses and
-    /// verifies a post, or `None` for one it cannot meet without media.
+    /// verifies a post and its manifest, or `None` for one it cannot meet.
     pub(crate) const fn from_protocol(error: ws_protocol::Error) -> Option<Self> {
         use ws_protocol::Error as E;
         Some(match error {
@@ -184,12 +233,17 @@ impl Code {
             E::BadSignature => Self::BadSignature,
             E::NotYetValid => Self::NotYetValid,
             E::WrongAccount => Self::WrongAccount,
+            E::ManifestMismatch => Self::ManifestMismatch,
+            E::Expired => Self::Expired,
+            E::ExpiringManifest => Self::ExpiringManifest,
+            E::UnknownSource => Self::UnknownSource,
+            E::MediaMismatch => Self::MediaMismatch,
             _ => return None,
         })
     }
 
     /// The code of a refusal of the publish rule, or `None` for one this
-    /// hub cannot meet without media and collaborations.
+    /// hub cannot meet without collaborations.
     pub(crate) const fn from_publish(code: PublishCode) -> Option<Self> {
         Some(match code {
             PublishCode::UnsupportedBlock => Self::UnsupportedBlock,
@@ -198,6 +252,8 @@ impl Code {
             PublishCode::InvalidFormat => Self::InvalidFormat,
             PublishCode::ClusterTooLong => Self::ClusterTooLong,
             PublishCode::TooLong => Self::TooLong,
+            PublishCode::UnusedMedia => Self::UnusedMedia,
+            PublishCode::AspectMismatch => Self::AspectMismatch,
             _ => return None,
         })
     }
@@ -365,18 +421,31 @@ mod tests {
             ws_protocol::Error::WrongSigner,
             ws_protocol::Error::NotYetValid,
             ws_protocol::Error::WrongAccount,
+            ws_protocol::Error::ManifestMismatch,
+            ws_protocol::Error::Expired,
+            ws_protocol::Error::ExpiringManifest,
+            ws_protocol::Error::UnknownSource,
+            ws_protocol::Error::MediaMismatch,
         ] {
             assert_eq!(
                 Code::from_protocol(error).map(Code::as_str),
                 Some(error.code())
             );
         }
-        for code in [PublishCode::TooLong, PublishCode::InvalidFormat] {
+        for code in [
+            PublishCode::TooLong,
+            PublishCode::InvalidFormat,
+            PublishCode::UnusedMedia,
+            PublishCode::AspectMismatch,
+        ] {
             assert_eq!(
                 Code::from_publish(code).map(Code::as_str),
                 Some(code.code())
             );
         }
-        assert_eq!(Code::from_publish(PublishCode::UnusedMedia), None);
+        assert_eq!(
+            Code::from_publish(PublishCode::MissingPartnershipLabel),
+            None
+        );
     }
 }

@@ -36,6 +36,11 @@ mod points {
     /// A named point in the code.
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
     pub(crate) enum Point {
+        /// A publication holds the lock of its post id, the configuration
+        /// row and, for a post that names a manifest, the manifest's
+        /// shared lock, and has read the manifest's receipt. It has locked
+        /// no key.
+        ManifestLocked,
         /// A publication of a new post id passed the checks that need no
         /// time and read its receipt time. It holds the lock of its post
         /// id and the shared lock on the post's signing key. It has not

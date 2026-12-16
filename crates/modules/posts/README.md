@@ -1,6 +1,6 @@
 # ws-posts
 
-The posts module: publishing, reading and deleting text posts, a creator's posts and the following feed, in the Postgres schema `posts`. A post is the signed envelope of [the post protocol](../../../docs/protocol/posts.md). The hub publishes it by section 12.1, signs a publication record with its media key, and serves both exactly as stored. The module depends on no other module crate and reads no other module's tables. It reads key standing and the hub clock through the `KeyDirectory` of ws-core, which the identity module implements, the follow graph through the `FollowGraph`, which the social module implements, and the signed directory answers it serves next to posts through the `HubDirectory`, which the directory module implements.
+The posts module: publishing, reading and deleting posts with text and images, a creator's posts and the following feed, in the Postgres schema `posts`. A post is the signed envelope of [the post protocol](../../../docs/protocol/posts.md). The hub publishes it by section 12.1, signs a publication record with its media key, and serves both exactly as stored. The module depends on no other module crate and reads no other module's tables. It reads key standing and the hub clock through the `KeyDirectory` of ws-core, which the identity module implements, the follow graph through the `FollowGraph`, which the social module implements, the manifests posts name and the display hints of their images through the `ManifestRecords`, which the media module implements, and the signed directory answers it serves next to posts through the `HubDirectory`, which the directory module implements.
 
 The crate docs (`cargo doc -p ws-posts --open`) hold the full rules. This file is the short version.
 
@@ -21,8 +21,9 @@ Rate limit classes of `ws-api`: `PUT` and `DELETE /posts/{post_id}` are `post_wr
 Bodies. Envelopes are base64url without padding, post ids 66 lowercase hex digits, account ids 32 and key ids 64:
 
 - `PUT /posts/{post_id}` takes `{"post": "<envelope>"}` and answers `{"post_id": "…", "publication": "<record>"}`. A 201 also has `Location: /posts/{post_id}`.
-- `GET /posts/{post_id}`: `{"post_id", "post", "publication"}`.
-- A creator's posts: `{"posts": [{"post_id", "post", "publication"}], "next_cursor": "…"|null, "rule": "newest_first"}`.
+- `GET /posts/{post_id}`: `{"post_id", "post", "publication", "manifest", "display_hints", "directory"}`.
+- A creator's posts: `{"posts": [{"post_id", "post", "publication", "manifest", "display_hints"}], "next_cursor": "…"|null, "rule": "newest_first"}`.
+- `manifest` is the envelope of the manifest the post names, exactly as the media module accepted it, or null. `display_hints` holds one entry for each original of that manifest, in the manifest's order: `{"original", "width", "height", "blurhash", "dominant_colour": "#rrggbb", "luminance"}`. See "Posts with images".
 - The feed: the same, plus `"mark": "…"|null`, `"new_posts": 0..50|null` and `"caught_up": true|false|null`.
 - Cursors and marks are 18 lowercase hex digits: a kind byte (01 a creator's cursor, 02 a feed cursor, 03 a mark) and a publication sequence number as 8 bytes, big-endian. Clients pass them back unchanged.
 
@@ -39,13 +40,20 @@ Every refusal is a problem detail with a `code`. When one block is at fault, the
 | `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type` | 400 | The envelope or the post, as section 18 says |
 | `invalid_cursor` | 400 | A cursor or mark is malformed or of another kind |
 | `invalid_limit` | 400 | `limit` is not a whole number from 1 to 50 |
-| `wrong_signer` | 403 | The hub has no record of the post's key, the key acts for another account than the request, or its revocation is recorded at or before the receipt time |
-| `bad_signature` | 403 | The post's signature does not verify |
-| `wrong_account` | 403 | The post names another account than the request |
-| `not_yet_valid` | 422 | Created at is more than 300 seconds after the hub clock |
-| `media_not_supported` | 422 | The post names a media manifest. Temporary, see below |
-| `unsupported_block`, `invalid_characters`, `not_normalized`, `invalid_format`, `cluster_too_long` | 422 | A text block breaks the publish rule, with `block` |
-| `too_long` | 422 | The text blocks together have more than 5000 grapheme clusters |
+| `wrong_signer` | 403 | The hub has no record of the post's key, the key acts for another account than the request, or its revocation is recorded at or before the receipt time. The same for the manifest's key, against the manifest's receipt time |
+| `bad_signature` | 403 | The post's or the manifest's signature does not verify |
+| `wrong_account` | 403 | The post names another account than the request, or the manifest another account than the post |
+| `not_yet_valid` | 422 | The post's or the manifest's created at is more than 300 seconds after the hub clock |
+| `manifest_mismatch` | 409 | The hub holds no manifest of the id the post names: it never accepted one, or its account deleted it |
+| `expired` | 422 | The manifest's expiry, plus 300 seconds, has passed |
+| `expiring_manifest` | 422 | The manifest is a story's, with an expiry |
+| `unknown_source` | 422 | An image block names no original of the manifest |
+| `media_mismatch` | 422 | An image block names an original that is not an image |
+| `unsupported_block`, `invalid_characters`, `not_normalized`, `invalid_format`, `cluster_too_long` | 422 | A block breaks the publish rule, with `block`. `unsupported_block` also answers an image block whose original has a media type this version does not know |
+| `too_long` | 422 | The text blocks together have more than 5000 grapheme clusters, or an alt text more than 1500, with `block` for the alt text |
+| `unused_media` | 422 | No image block names an original of the manifest |
+| `media_not_scanned` | 409 | The hub holds no pixel size for an image, with `block`: the media module accepted the manifest before it kept them. Registering the manifest again scans it. The module's own code, not one of section 18 |
+| `aspect_mismatch` | 422 | An image's pixel size does not match its block's aspect ratio (section 10.5), with `block` |
 | `post_deleted` | 409 | The post id was deleted and is never published again |
 | `post_not_found` | 404 | No post the hub serves has this id, or, for a deletion, no post of the caller |
 | `account_deleted` | 410 | The hub deleted the caller's account: a deletion of a post or the feed |
@@ -61,9 +69,9 @@ The checks run in the order of section 12.1. The first one that fails decides th
 1. The path, the query (none is taken) and the body.
 2. The path's post id against the content id of the envelope's raw bytes.
 3. The envelope layout.
-4. Steps 4 to 11 of section 11, with the hub's receipt time, its record of the signing key and the hub clock. Step 9 is where `media_not_supported` comes.
+4. Steps 4 to 11 of section 11, with the hub's receipt times of the post and of its manifest, its records of both signing keys and the hub clock. The manifest comes last, at step 11, after `not_yet_valid` of the post.
 5. A deleted post id gets `post_deleted`. A published one gets 200 with the first record.
-6. The publish rule for each text block in order, then `too_long`.
+6. Steps 3 to 6 of section 12.1: the publish rule for each block in order, then `too_long`, then `unused_media`, then for each image block in order `media_not_scanned` or `aspect_mismatch`.
 
 Then the hub records the receipt time and the publication time, two readings of the hub clock, signs the publication record with the hub media key, and stores the envelope, the record, the publication request and the event, in one transaction.
 
@@ -85,9 +93,49 @@ A revocation of the signing key locks the key's row first. So it either commits 
 
 A copy that reaches the publication transaction while the first holds the post id lock waits for that lock. If the retry passes verification against the original receipt time and the post is still published, the hub returns the original record with both timestamps intact. A revocation recorded at the original receipt time makes the retry fail with `wrong_signer`. A retry leaves the original record's timestamps unchanged. A refused envelope leaves nothing behind, not even a receipt time.
 
+## Posts with images
+
+A post with an image block names a manifest (section 10): the media module's record of the objects the creator uploaded. The media module accepted it only through its publish gate, which scanned every object with `ws-imaging`. This module reads the manifest through the `ManifestRecords` of ws-core and never calls `ws-imaging` itself.
+
+### The order of the checks
+
+Section 11 with the manifest, then section 12.1, with `ws-protocol` doing every check it defines:
+
+1. `SignedPost::verify_detailed` with the envelope the media module holds, the receipt times of the post and of the manifest, and the standings of both signing keys: the post's checks, `not_yet_valid`, then the manifest at step 11 (`manifest_mismatch`, its signer, signature and account, `expired`, `expiring_manifest`, `unknown_source`, `media_mismatch`). A manifest the hub never accepted and one its account deleted both give `manifest_mismatch`: the hub holds no envelope to check, as for a viewer who has none.
+2. Step 2 of section 12.1 holds by construction: the hub holds a manifest only after its gate.
+3. `Post::check_publishable` with the manifest: each block, the text together, the alt text (1500 grapheme clusters, `too_long`), then `unused_media`.
+4. Step 6: for each image block in order, the pixel size of its original as the scan found it, after the EXIF orientation, against the block's ratio by `AspectRatio::matches` (section 10.5): `aspect_mismatch`. An original without a pixel size gives `media_not_scanned` at the same place.
+
+`media_not_supported` is gone, together with every place that read it.
+
+### Locks
+
+A publication of a post with a manifest takes the post id lock, the directory's configuration row, then the manifest's lock, shared, then the shared locks of the post's and the manifest's signing keys in ascending key id order, then the counter and the clock as before. The media module takes a manifest's lock first in every transaction, exclusively to register or delete it, so the order holds across both modules, see `src/store.rs`. The manifest id comes from the post's payload before its signature is checked (`SignedPost::unverified_manifest`): a forged id only makes the publication lock another manifest, and the checks then refuse it.
+
+What converges, each tested in `src/tests/media.rs`:
+
+- Two copies of one publication: the second waits for the post id lock and gets the first record.
+- Two posts naming one manifest: both hold its lock shared, and neither waits for the other.
+- A deletion of the manifest while a publication holds its lock: the deletion waits, then finds the post and is refused with `manifest_in_use`. A publication that waits for a deletion finds no envelope and gets `manifest_mismatch`.
+- A revocation of the manifest's signing key: as for the post's key, with the manifest's receipt time. A revocation that waits for a publication reads R after it; if R equals the manifest's receipt time, the post was published and the hub withholds it from then on, otherwise it stays served. A publication that waits for a revocation at or before the manifest's receipt time is refused with `wrong_signer`.
+
+A manifest that a post names is not deleted. The media module asks this module, through `ManifestUsers` of ws-core, whether a post the hub keeps names the manifest, under the manifest's exclusive lock, and refuses the deletion with 409 `manifest_in_use`. The account deletes the post first. A deleted post keeps no manifest id, so the manifest can go after it.
+
+### Pixel size and display hints
+
+The media module owns them: its scan computes them with `ws-imaging`'s `derive`, on a blocking thread and within the scan's bounds, and keeps them per object with the verdict. They name no account. This module reads them, for the originals of one manifest, through `ManifestRecords::image_hints` in the publication transaction and in each read. Objects the media module scanned before it kept hints have none: their verdicts were removed, and registering the manifest again scans them. A post naming such a manifest gets `media_not_scanned` until then. See the media module's README for the cost of `derive`.
+
+### What a read serves
+
+Every route that serves posts serves each one in one shape, `PostView`: the post id, the post envelope and the publication record as stored, the manifest envelope as the media module holds it (or null), and `display_hints`, one entry per original in the manifest's order. The hints are the hub's own data: nobody signed them, and the publication record does not cover them. A viewer can check the width and height against the original once it fetched it, and uses the rest only to draw a placeholder. The directory answers of a page also hold the standing of each manifest's signing key, so a viewer can run section 11 with the manifest.
+
+What this adds to an answer: a manifest with one image is about 3.4 KB, 4.6 KB in base64, and each further image about 60 bytes more. Each original's hints are about 200 bytes of JSON with the blurhash `ws-imaging` makes (4 by 3 components). So a post with one image adds about 4.8 KB, and a page of 20 such posts about 96 KB, about as much again as the posts and records themselves. A manifest signed by another device key than the post adds that key's standing once per page. No answer holds a count.
+
+A post whose manifest the hub no longer holds, or whose manifest's signing key may not serve it, is withheld like a post whose own key may not.
+
 ## Order
 
-Both lists use one rule, `newest_first`: newest first by publication time, and among posts of the same second the one the hub published later first. Both come from one number. Every published post gets a hub-wide publication sequence number from a single counter row. A publication locks that row, then reads the publication time from the hub clock, and holds the row until it commits. So publications commit in the order of their numbers, no lower number becomes visible after a higher one, and the publication time never decreases as the number grows. Sorting by the number, highest first, is the rule. The order is total, and the creator controls neither the number nor the time. `src/store.rs` gives the lock order (post id, signer key, counter, hub clock) and why it cannot deadlock with the identity module, which takes a key and then the clock and never the counter. The receipt reading comes before the counter and takes no lock, so it has no place in the order.
+Both lists use one rule, `newest_first`: newest first by publication time, and among posts of the same second the one the hub published later first. Both come from one number. Every published post gets a hub-wide publication sequence number from a single counter row. A publication locks that row, then reads the publication time from the hub clock, and holds the row until it commits. So publications commit in the order of their numbers, no lower number becomes visible after a higher one, and the publication time never decreases as the number grows. Sorting by the number, highest first, is the rule. The order is total, and the creator controls neither the number nor the time. `src/store.rs` gives the lock order (post id, manifest, signing keys, counter, hub clock) and why it cannot deadlock with the identity module, which takes a key and then the clock and never the counter. The receipt reading comes before the counter and takes no lock, so it has no place in the order.
 
 The cost: publications commit one after another through a section that reads the clock, runs the two checks that need it, signs the record with ML-DSA-65, writes the rows and commits. The signature check of the post and the publish rule come before it.
 
@@ -145,8 +193,13 @@ These are the choices of the first version. The project owner may change any of 
 | Decision | Chosen | Rejected, and why |
 |---|---|---|
 | Reading other modules' records | Interfaces in ws-core (`KeyDirectory`, `FollowGraph`) that identity and social implement, wired in by `ws-api` | Events: a revocation must be seen inside the publishing transaction, under a lock |
-| Media | Refused with `media_not_supported` (422), the module's own code | Accepting posts with media now: this module does not read manifests yet. The media module scans images before it accepts a manifest, see its README |
-| Read shape | The envelope, the record and the directory's signed answers for them | |
+| Reading manifests | Through `ManifestRecords` of ws-core, which the media module implements, in the publication transaction | Calling `ws-imaging` or the provider from this module: it would fetch and decode every image again, on the publication request |
+| Order of the media checks | Section 11 with the manifest, then section 12.1, all in `ws-protocol`, then the aspect ratio | A check of the manifest before `not_yet_valid` of the post: section 11 puts the manifest last |
+| A manifest the hub does not hold | `manifest_mismatch` (409), at step 11 | A code of its own: a viewer without the envelope fails the same step the same way |
+| An image without a pixel size | `media_not_scanned` (409), the module's own code, at step 6 | Publishing without the aspect check: the protocol requires it. Scanning in this module: see the first row |
+| Deleting a manifest a post names | Refused by the media module with `manifest_in_use` while the post is kept | Deleting it and withholding the post: the post would be served by nobody but stay published. Deleting the post with it: a module would delete another's records |
+| Lock of the manifest | Shared, after the configuration row and before the keys, from the unverified payload | Exclusive: two posts of one manifest would wait for each other. Locking after the signature check: the keys would come before the manifest, against the media module's order |
+| Read shape | The envelope, the record, the manifest envelope and the hints, in one `PostView` for every route, and the directory's signed answers for them | The hints inside the record: the record is signed and the hints are not the creator's. A route of its own for manifests: a viewer would need two requests for one post |
 | Key standings | The directory's signed answers. Each read attempt asks the directory for one batch covering the page and its lookahead, and sends the standing and certificate material for the posts on the returned page | Unsigned standings: a viewer that trusted them would depend on TLS, which sections 11 and 15 rule out. One set per post: a list would ask and send the same answer many times |
 | A media key outside its window | 503 `hub_key_unusable`, nothing stored but the clock reading | Signing anyway: no verifier would accept the record, and nobody would notice |
 | A post withheld by the directory's standings after the read | Read again, up to 3 times, then 503 `busy` | Serving the post with a standing that withholds it: a viewer would refuse it, and the hub would serve what it withholds |
@@ -188,7 +241,7 @@ A retry, a second deletion, and a refused or failed request publish nothing. The
 
 ## Account deletion
 
-A post read whose snapshot begins after account deletion commits withholds the account's posts. A read already using an earlier snapshot can still finish delivery. A publication of the account is refused with `wrong_signer`, because its key is gone, and a deletion of one of its posts and its feed with `account_deleted`.
+A post read whose snapshot begins after account deletion commits withholds the account's posts. The media module's handler removes the account's manifests on its own; a post whose manifest is gone before this module's handler runs is withheld too. A read already using an earlier snapshot can still finish delivery. A publication of the account is refused with `wrong_signer`, because its key is gone, and a deletion of one of its posts and its feed with `account_deleted`.
 
 The handler `posts.erase_account` removes every row of the account: its posts with their envelopes, publication records and publication requests, and its deleted post ids. It deletes in batches of 100 rows, each its own transaction, so it is idempotent and goes on after a crash with the rows that are left. It keeps the hub media keys, which belong to the hub, not to the account.
 
@@ -205,10 +258,14 @@ The module adds the section `posts` to the account export of the identity module
 | `post` | `post_id`, `seq` (the hub's publication sequence number), `received_at`, `published_at`, `envelope` (as received), `signer_key_id`, `record` (the publication record envelope), `media_key_id` (the hub media key that signed the record), `request` |
 | `deleted_post` | `post_id`, `seq`, `received_at`, `published_at`, `request` without `body` |
 
+A post's envelope names its manifest. The manifest itself is in the media module's section of the export.
+
 `request` is the publication request as the first accepted request carried it: `key_id` (the device key that signed it), `signature` (the value of its `Whitespace-Signature` header, base64url), `method`, `path`, `query`, `body_hash` (BLAKE3, hex) and `body` (base64url). A post that the hub withholds because its key was revoked is in the export too: the hub still holds it.
 
 ## Tests
 
+- `tests/images.rs`: an image post published and served on every route, verified with its manifest; every refusal of a post with media, each alone and in pairs at its place in the order; aspect ratios at each edge, also for a rotated photo; alt text of 1500 and 1501 grapheme clusters; the manifest's signer revoked after and at the manifest's receipt; a manifest kept while a post names it and deleted after the post.
+- `src/tests/media.rs`: with test hooks, two copies of an image post, two posts naming one manifest, a publication against a deletion of its manifest both ways, and a publication against a revocation of the manifest's signing key both ways, with R at the manifest's receipt time and later.
 - `tests/publish.rs`: every refusal code of a publication, the order of checks when two things are wrong, also when one of them is checked again under the counter, retries, and a post that verifies with `PublishedPost::verify_bytes`. The post and the record come from the read route, and the directory answers from the hub's own records and the configured hub media key, as a stand-in for the signed key directory.
 - `tests/routes.rs`: reading, deleting, rotating the hub media key, the outbox, the API description, and that no answer holds a count or unsigned key standing.
 - `tests/directory.rs`: the directory answers of a read and of both lists, one call per answer with each key once, every media key of a page after a rotation, nothing asked for an empty page, and the media key's signing window pinned at its first and last second and one second either side.
@@ -228,5 +285,7 @@ The tests here use stand-ins for the verifier, the key directory, the follow gra
 
 ## Not here yet
 
-- Image and video posts. The media module stores, scans and serves manifests of images, but this module does not read manifests yet, and the hub scans no video yet.
+- Video posts. The hub scans no video yet, so the media module refuses manifests with video.
+- Previews (section 10.4). `derive` encodes one and the media module drops it: serving it needs storage for derived objects and a route. A viewer draws the blurhash until the original arrives.
+- A composer and rendering of images in the app. The app shows an image block as a placeholder with its alt text.
 - Signing stored records again. This version does not sign stored publication records again under a current media key, which section 6.4 of the directory protocol allows in place of renewing a retired media key's certificate. Until then a record of a revoked or expired media key is not served.

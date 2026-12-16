@@ -343,7 +343,17 @@ async fn the_first_publication_request_is_stored_and_verifies_later(pool: PgPool
         .as_object()
         .map(|map| map.keys().cloned().collect())
         .unwrap_or_default();
-    assert_eq!(names, ["directory", "post", "post_id", "publication"]);
+    assert_eq!(
+        names,
+        [
+            "directory",
+            "display_hints",
+            "manifest",
+            "post",
+            "post_id",
+            "publication"
+        ]
+    );
     let first_text = String::from_utf8_lossy(&first_header).into_owned();
     for answer in [&reply, &again, &read] {
         assert!(!answer.json().to_string().contains(&first_text));
