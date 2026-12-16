@@ -50,8 +50,10 @@ export function heldByAnother(path: string): number | null | false {
 export function secondRun(owner: number | null): Error {
   return new Error(
     `Another run of the browser suite${owner === null ? "" : ` (process ${owner})`} ` +
-      "uses e2e/output in this checkout, and this run would delete its builds, traces and screenshots. " +
-      "Wait for it to end, or run the second suite from another checkout.",
+      "uses e2e/output in this checkout (a run from a terminal, UI mode or an editor's test panel, " +
+      "which keeps it from its first run until it closes), " +
+      "and this run would delete its builds, traces and screenshots. " +
+      "Wait for it to end or close it, or run the second suite from another checkout.",
   );
 }
 

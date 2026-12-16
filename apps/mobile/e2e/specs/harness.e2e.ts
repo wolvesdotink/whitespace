@@ -103,7 +103,10 @@ test("a second run in this checkout stops before Playwright empties the first ru
     ],
     { cwd: appDir, env, encoding: "utf8", timeout: 30_000 },
   );
-  expect(`${second.stdout}${second.stderr}`).toContain("Another run of the browser suite");
+  const said = `${second.stdout}${second.stderr}`;
+  expect(said).toContain("Another run of the browser suite");
+  // A person who left UI mode or an editor's test panel open learns that it holds the lock.
+  expect(said).toContain("UI mode or an editor's test panel");
   expect(second.status).not.toBe(0);
 });
 
@@ -183,6 +186,16 @@ async function connect(url: string) {
     if (message.error !== undefined) call?.reject(new Error(message.error));
     else call?.resolve(message.result);
   });
+  // A server that closes the connection or exits answers no call: say so
+  // at once rather than after the test's timeout.
+  const fail = () => {
+    for (const call of waiting.values()) {
+      call.reject(new Error("The test server closed the connection before it answered"));
+    }
+    waiting.clear();
+  };
+  socket.addEventListener("close", fail);
+  socket.addEventListener("error", fail);
   await new Promise((resolve, reject) => {
     socket.addEventListener("open", resolve, { once: true });
     socket.addEventListener("error", reject, { once: true });
@@ -191,6 +204,9 @@ async function connect(url: string) {
   return {
     events,
     call(method: string, params: object = {}): Promise<unknown> {
+      if (socket.readyState !== WebSocket.OPEN) {
+        return Promise.reject(new Error("The test server closed the connection"));
+      }
       last += 1;
       const id = last;
       socket.send(JSON.stringify({ id, method, params }));
