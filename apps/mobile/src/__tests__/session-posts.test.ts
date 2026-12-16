@@ -154,6 +154,14 @@ describe("reading one of the own posts by its id", () => {
     ]);
   });
 
+  it("takes a 404 with another code for a problem, not for an answer that the hub has none", async () => {
+    // A 404 from a proxy or from a hub that does not know the route says
+    // nothing about the post.
+    const { hub, api } = await signedIn({ own: AUTHOR });
+    hub.queue(`GET /posts/{post_id}`, problem(404, "not_found"));
+    expect(await api.readOwnPost(id())).toEqual({ ok: false, problem: { kind: "refused" } });
+  });
+
   it("takes a post that does not verify against the own key for a problem, not for the post", async () => {
     // The hub serves the fixture's post under the own account id, signed
     // by a root key that is not this device's.
