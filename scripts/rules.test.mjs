@@ -32,6 +32,47 @@ test("em dashes are caught, en dashes and hyphens pass", () => {
   assert.deepEqual(lines(emDash("a.md", `ok - fine\nnot ${EM} this\n1\u20132`)), ["em-dash:2"]);
 });
 
+test("em dashes are caught in HTML entities and string escapes too", () => {
+  const amp = "&";
+  const text = [
+    `a ${amp}mdash; b`,
+    `c ${amp}#8212; d`,
+    `e ${amp}#x2014; f`,
+    `"\\u${"2014"}"`,
+    `"\\u{${"2014"}}"`,
+    `${amp}ndash; and \\u2013 pass`,
+  ].join("\n");
+  assert.deepEqual(lines(emDash("a.md", text)), [
+    "em-dash:1",
+    "em-dash:2",
+    "em-dash:3",
+    "em-dash:4",
+    "em-dash:5",
+  ]);
+});
+
+test("quoted upstream texts under licenses or third_party are not ours to rewrite", () => {
+  // Another branch adds upstream notices with authors' names and an address.
+  const notice = [
+    `# The Independent JPEG Group ${EM} Notice`,
+    `Write to ${"someone"}@${"gmail"}.com, or see /${"home"}/someone/src.`,
+  ].join("\n");
+  for (const path of [
+    "crates/ws-imaging/licenses/libjpeg-turbo/README.ijg",
+    "crates/ws-imaging/licenses/libjpeg-turbo/NOTICE.md",
+    "vendor/third_party/zlib/README.md",
+  ]) {
+    for (const rule of [email, headingCase, emDash, homePath]) {
+      assert.deepEqual(rule(path, notice), [], `${rule.name} ${path}`);
+    }
+  }
+  // The same text anywhere else is ours.
+  assert.deepEqual(
+    [email, headingCase, emDash, homePath].map((rule) => rule("docs/NOTICE.md", notice).length),
+    [1, 1, 1, 1],
+  );
+});
+
 test("home directories are caught, relative paths and the CI runner pass", () => {
   const text = [
     `export TARGET=/${"home"}/someone/target`,
@@ -64,6 +105,40 @@ test("headings in title case are caught, sentence case and names pass", () => {
   const text = "# Build and test\n```\n# Not A Heading\n```\n## Hosted Storage\n";
   assert.deepEqual(lines(headingCase("README.md", text)), ["heading-case:5"]);
   assert.deepEqual(headingCase("src/a.rs", "## Hosted Storage"), []);
+});
+
+test("setext and HTML headings are checked too", () => {
+  const text = [
+    "Run The App",
+    "===========",
+    "",
+    "Build The Hub",
+    "---",
+    "",
+    "<h2>Hosted <em>Storage</em></h2>",
+    "",
+    "A paragraph line",
+    "- a list item",
+    "---",
+  ].join("\n");
+  assert.deepEqual(lines(headingCase("a.md", text)), [
+    "heading-case:1",
+    "heading-case:4",
+    "heading-case:7",
+  ]);
+});
+
+test("names and German headings keep their capitals", () => {
+  for (const heading of [
+    "Whitespace Hub on macOS and Windows",
+    "Über die Datenbank",
+    "Die Datenbank und ihre Tabellen",
+  ]) {
+    assert.equal(titleCaseWord(heading), undefined, heading);
+  }
+  assert.deepEqual(headingCase("docs/setup.de.md", "# Die Datenbank Einrichten"), []);
+  // English with the same capital is still caught.
+  assert.equal(titleCaseWord("The Database Tables"), "Database");
 });
 
 test("a marker with a reason keeps a finding, a marker without one does not", () => {

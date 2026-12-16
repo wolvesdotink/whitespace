@@ -49,6 +49,9 @@ function scanLines(rule, path, text, pattern, message, keep = () => true) {
 
 // Files whose text is not ours to write: licence texts are copied verbatim.
 const LICENCE = /(^|\/)LICEN[CS]E(\.[a-z]+)?$/;
+// Folders of quoted upstream texts: licences and notices of code we ship,
+// with their authors' names and addresses, which must stay as written.
+const QUOTED = /(^|\/)(?:licenses|third_party)\//;
 // Lock files and generated code repeat what tools wrote.
 const GENERATED =
   /(^|\/)(generated\/|pnpm-lock\.yaml$|Cargo\.lock$)|\.gen\.ts$|^api\/openapi\.json$/;
@@ -62,19 +65,34 @@ export function isText(path) {
 // ---------------------------------------------------------------------------
 // Writing rules
 
-/** No em dashes anywhere. */
+// The em dash, and the ways to write it in HTML and in a string escape. The
+// pattern is built from parts so this file holds none of them.
+const EM_DASH = new RegExp(
+  [
+    String.fromCodePoint(0x2014),
+    "&" + "mdash;",
+    "&#0*8212;",
+    "&#[xX]0*2014;",
+    "\\\\u\\{?0*" + "2014\\}?",
+  ].join("|"),
+  "g",
+);
+
+/** No em dashes anywhere, in any spelling. */
 export function emDash(path, text) {
+  if (QUOTED.test(path)) return [];
   return scanLines(
     "em-dash",
     path,
     text,
-    /\u2014/g,
+    EM_DASH,
     () => "em dash: use a comma, a colon, parentheses or two sentences instead",
   );
 }
 
 /** No absolute paths into someone's home directory. */
 export function homePath(path, text) {
+  if (QUOTED.test(path)) return [];
   return scanLines(
     "home-path",
     path,
@@ -96,7 +114,7 @@ const EMAIL_ALLOWED = [
 
 /** No email addresses, except documentation examples and no-reply senders. */
 export function email(path, text) {
-  if (LICENCE.test(path) || GENERATED.test(path)) return [];
+  if (LICENCE.test(path) || QUOTED.test(path) || GENERATED.test(path)) return [];
   return scanLines(
     "email",
     path,
@@ -116,13 +134,22 @@ const PROPER = new Set(
     "Europe European German Germany GitHub Google Gradle HLS HTTP HTTPS iOS JavaScript JSON " +
     "Kyber Linux MLS ML-DSA ML-KEM NEON Node OpenAPI OpenMLS Postgres PostgreSQL React " +
     "Redis RFC Rust S3 SDK Stripe SQL TypeScript UniFFI Unicode URL WebAssembly WebP " +
-    "Whitespace XChaCha20-Poly1305 Maestro Biome UTC UUID MIT"
+    "Whitespace XChaCha20-Poly1305 Maestro Biome UTC UUID MIT Windows macOS"
   ).split(" "),
 );
 
+// Names of more than one word: the project's own products.
+const PROPER_PHRASES = ["Whitespace Hub"];
+
+// Words that mark a heading as German, which capitalises every noun: its
+// articles, conjunctions and prepositions, or a letter English lacks.
+const GERMAN =
+  /[äöüÄÖÜß]|\b(?:der|die|das|den|dem|des|ein|eine|einen|einem|einer|eines|und|oder|mit|für|über|von|zum|zur|auf|aus|bei|nach|ist|sind|nicht|wird|werden)\b/;
+
 /** The first word whose capital breaks sentence case, or undefined. */
 export function titleCaseWord(heading) {
-  const tokens = heading
+  if (GERMAN.test(heading)) return undefined;
+  const tokens = PROPER_PHRASES.reduce((h, phrase) => h.replaceAll(phrase, "name"), heading)
     .replace(/`[^`]*`/g, "code")
     .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
     // A section number such as "10.2" is not the first word.
@@ -142,24 +169,52 @@ export function titleCaseWord(heading) {
   return undefined;
 }
 
-/** Markdown headings in sentence case. */
+/**
+ * The text of the heading on line `index`, or undefined: an ATX heading
+ * (`## Text`), a setext heading (a line underlined with `===` or `---`), or
+ * an HTML heading (`<h2>Text</h2>`).
+ */
+function headingAt(lines, index) {
+  const line = lines[index];
+  const atx = line.match(/^ {0,3}#{1,6}\s+(.*?)\s*#*\s*$/);
+  if (atx) return atx[1];
+  const html = line.match(/<h([1-6])\b[^>]*>(.*?)<\/h\1>/i);
+  if (html) return html[2].replace(/<[^>]*>/g, "").trim();
+  const under = lines[index + 1];
+  if (
+    under !== undefined &&
+    /^ {0,3}(?:=+|-+)\s*$/.test(under) &&
+    /\S/.test(line) &&
+    !/^\s*(?:[-*+>|]|\d+[.)]\s|<)/.test(line) &&
+    (index === 0 || !/\S/.test(lines[index - 1]))
+  ) {
+    return line.trim();
+  }
+  return undefined;
+}
+
+/**
+ * Markdown headings in sentence case. A heading in German is skipped, and
+ * so is a whole file whose name ends in `.de.md`: German capitalises nouns.
+ */
 export function headingCase(path, text) {
-  if (!path.endsWith(".md") || LICENCE.test(path)) return [];
+  if (!path.endsWith(".md") || LICENCE.test(path) || QUOTED.test(path)) return [];
+  if (path.endsWith(".de.md")) return [];
   const lines = text.split("\n");
   const findings = [];
   let fence = false;
   lines.forEach((line, index) => {
     if (/^\s*(```|~~~)/.test(line)) fence = !fence;
     if (fence) return;
-    const heading = line.match(/^#{1,6}\s+(.*?)\s*#*\s*$/);
-    if (!heading) return;
-    const word = titleCaseWord(heading[1]);
+    const heading = headingAt(lines, index);
+    if (heading === undefined) return;
+    const word = titleCaseWord(heading);
     if (word === undefined || allowed(lines, index, "heading-case")) return;
     findings.push({
       rule: "heading-case",
       path,
       line: index + 1,
-      message: `heading "${heading[1]}" is not in sentence case at "${word}": capitalise only the first word and names (a name missing from the list goes into PROPER in scripts/rules.mjs)`,
+      message: `heading "${heading}" is not in sentence case at "${word}": capitalise only the first word and names (a name missing from the list goes into PROPER in scripts/rules.mjs)`,
     });
   });
   return findings;
