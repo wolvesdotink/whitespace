@@ -29,9 +29,6 @@ struct Walk<'a> {
     frames: u32,
     /// Whether the file has an animation control chunk.
     animated: bool,
-    /// Whether the `IDAT` image is the first frame of the animation. If not,
-    /// it is a still image for viewers without APNG support.
-    idat_in_animation: bool,
     /// Pixels of all frames the decoder decodes.
     total_pixels: u64,
     /// The image data: the `IDAT` stream at the image size, then the
@@ -256,6 +253,13 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
                         parts: Vec::new(),
                     });
                 } else {
+                    // The image data is the first frame, and so the whole
+                    // image, as the APNG specification requires.
+                    if (w, h, x, y) != (width, height, 0, 0) {
+                        return Err(Refusal::Malformed(
+                            "a PNG animation whose first frame is not the whole image",
+                        ));
+                    }
                     idat_in_animation = true;
                 }
             }
@@ -324,12 +328,18 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
     if frame_streams.iter().any(|s| s.parts.is_empty()) {
         return Err(Refusal::Malformed("a PNG frame without data"));
     }
-    let image_pixels = u64::from(width) * u64::from(height);
+    // Viewers that read APNG skip image data that is no frame of the
+    // animation and show the frames after it, while the decoder gives the
+    // image data first, so the hub would derive from a picture no viewer
+    // shows.
+    if animation_frames.is_some() && !idat_in_animation {
+        return Err(Refusal::Malformed(
+            "a PNG animation whose image data is not its first frame",
+        ));
+    }
     let total_pixels = match animation_frames {
-        None => image_pixels,
-        // The image data is decoded too when it is no frame of its own.
-        Some(_) if idat_in_animation => frame_pixels,
-        Some(_) => frame_pixels.saturating_add(image_pixels),
+        None => u64::from(width) * u64::from(height),
+        Some(_) => frame_pixels,
     };
     let mut streams = vec![Stream {
         width,
@@ -347,7 +357,6 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
         has_transparency,
         frames,
         animated: animation_frames.is_some(),
-        idat_in_animation,
         streams,
         exif,
         icc_profile,
@@ -518,11 +527,7 @@ pub(crate) fn decode(
     );
     // The rest of the animation. Each frame is decoded to check it, into
     // the same buffer, which holds any frame since frames fit the image.
-    let rest = if walk.animated {
-        walk.frames - u32::from(walk.idat_in_animation)
-    } else {
-        0
-    };
+    let rest = if walk.animated { walk.frames - 1 } else { 0 };
     for _ in 0..rest {
         reader.next_frame(&mut pixels).map_err(bad)?;
     }

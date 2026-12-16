@@ -2594,3 +2594,54 @@ fn webp_padding_and_flags_match_the_chunks() {
         ))
     );
 }
+
+/// An APNG whose image data is not the first frame of its animation: APNG
+/// viewers show the frames and skip the image data, while the decoder gives
+/// the image data first. And the first frame must cover the whole image.
+#[test]
+fn apng_image_data_is_its_first_frame() {
+    let frames = vec![solid(4, 4, &[200, 30, 30]), solid(4, 4, &[30, 30, 200])];
+    let two = apng(4, 4, &frames);
+    let limits = Limits {
+        max_frames: 2,
+        ..Limits::DEFAULT
+    };
+    assert!(with_limits(limits, &two, ImageType::Png).is_ok());
+    // Drop the first frame control, so the image data is no frame, and
+    // say the animation has one frame: the second.
+    let mut hidden = two[..8].to_vec();
+    let mut i = 8;
+    let mut first = true;
+    while i < two.len() {
+        let len = u32::from_be_bytes([two[i], two[i + 1], two[i + 2], two[i + 3]]) as usize;
+        let kind = &two[i + 4..i + 8];
+        if kind == b"fcTL" && first {
+            first = false;
+        } else if kind == b"acTL" {
+            hidden.extend_from_slice(&png_chunk(b"acTL", &[0, 0, 0, 1, 0, 0, 0, 0]));
+        } else {
+            hidden.extend_from_slice(&two[i..i + 12 + len]);
+        }
+        i += 12 + len;
+    }
+    assert_eq!(
+        inspect(&hidden, ImageType::Png),
+        Err(Refusal::Malformed(
+            "a PNG animation whose image data is not its first frame"
+        ))
+    );
+    // The first frame narrower than the image.
+    let mut seen = false;
+    let narrow = png_patch_chunks(&two, b"fcTL", |data| {
+        if !seen {
+            data[4..8].copy_from_slice(&3u32.to_be_bytes());
+            seen = true;
+        }
+    });
+    assert_eq!(
+        with_limits(limits, &narrow, ImageType::Png),
+        Err(Refusal::Malformed(
+            "a PNG animation whose first frame is not the whole image"
+        ))
+    );
+}
