@@ -213,21 +213,24 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
 }
 
 /// The bytes the png crate 0.18.1 holds for the image, read from its source
-/// and measured. The output has at most 4 bytes per pixel: the decoder
-/// expands every pixel to 8-bit grey or RGB, with alpha when the image has
-/// it, and decodes every frame of an animation into the same buffer. Its
-/// buffer of filtered rows keeps a few rows and grows in steps of 128 KiB
-/// (`decoder/unfiltering_buffer.rs`); measured, it and the inflate state
-/// took 13 raw rows at most, so the estimate counts 32 raw rows and 256 KiB.
+/// and measured. The output: the decoder expands every pixel to 8-bit grey
+/// or RGB, with alpha when the image has an alpha channel or a `tRNS`
+/// chunk, and decodes every frame of an animation into the same buffer.
+/// Its buffer of filtered rows keeps a few rows and grows in steps of
+/// 128 KiB (`decoder/unfiltering_buffer.rs`); measured, it and the inflate
+/// state took 13 raw rows at most, so the estimate counts 32 raw rows and
+/// 256 KiB.
 fn decoded_bytes(walk: &Walk<'_>) -> u64 {
-    let channels = match walk.colour_type {
-        2 => 3,
-        4 => 2,
-        6 => 4,
-        _ => 1,
+    let (stored, output) = match walk.colour_type {
+        2 => (3, 3),
+        3 => (1, 3),
+        4 => (2, 2),
+        6 => (4, 4),
+        _ => (1, 1),
     };
-    let raw_row = (u64::from(walk.width) * channels * u64::from(walk.bit_depth)).div_ceil(8) + 1;
-    u64::from(walk.width) * u64::from(walk.height) * 4 + raw_row * 32 + (256 << 10)
+    let output = output + u64::from(walk.has_transparency && matches!(walk.colour_type, 0 | 2 | 3));
+    let raw_row = (u64::from(walk.width) * stored * u64::from(walk.bit_depth)).div_ceil(8) + 1;
+    u64::from(walk.width) * u64::from(walk.height) * output + raw_row * 32 + (256 << 10)
 }
 
 pub(crate) fn decode(

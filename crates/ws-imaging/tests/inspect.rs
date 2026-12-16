@@ -394,10 +394,10 @@ fn png_bombs() {
         inspect(&png_set_size(&png, 16384, 16384), ImageType::Png),
         Err(Refusal::OverLimit(Limit::Pixels))
     );
-    // The output, 32 raw rows of 4 by 3 bytes and a filter byte, and 256 KiB
-    // for the decoder's buffers.
+    // The RGB output, 32 raw rows of 4 by 3 bytes and a filter byte, and
+    // 256 KiB for the decoder's buffers.
     let small = Limits {
-        max_decoded_bytes: 4 * 4 * 4 + 32 * 13 + (256 << 10) - 1,
+        max_decoded_bytes: 4 * 4 * 3 + 32 * 13 + (256 << 10) - 1,
         ..Limits::DEFAULT
     };
     assert_eq!(
