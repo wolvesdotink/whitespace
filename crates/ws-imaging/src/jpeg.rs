@@ -84,7 +84,48 @@ const XMP_IDS: [&[u8]; 2] = [
     b"http://ns.adobe.com/xmp/extension/\0",
 ];
 const ICC_ID: &[u8] = b"ICC_PROFILE\0";
-const PHOTOSHOP_ID: &[u8] = b"Photoshop 3.0\0";
+const PHOTOSHOP_IDS: [&[u8]; 2] = [b"Photoshop 3.0\0", b"Adobe_Photoshop2.5:"];
+
+/// An application segment the hub accepts.
+enum Application<'a> {
+    Exif(&'a [u8]),
+    IccProfile,
+    Other,
+}
+
+/// Checks an application segment against the few the hub reads, and
+/// refuses every other one: the hub cannot tell what an unknown segment
+/// holds. The accepted ones are a JFIF header without a thumbnail, EXIF
+/// (exactly `Exif\0\0`), an ICC profile and the Adobe segment that tells
+/// the colour transform. XMP and IPTC are refused with their own reason.
+fn application(marker: u8, body: &[u8]) -> Result<Application<'_>, Refusal> {
+    use PersonalMetadata::{Iptc, Thumbnail, Unchecked, Xmp};
+    let refuse = |kind| Err(Refusal::PersonalMetadata(kind));
+    match marker {
+        // After the identifier: the version, the units and the two
+        // densities, then the width and height of the thumbnail.
+        0xE0 if body.starts_with(b"JFIF\0") => match body.get(12..14) {
+            Some([0, 0]) => Ok(Application::Other),
+            Some(_) => refuse(Thumbnail),
+            None => Err(Refusal::Malformed("a short JFIF header")),
+        },
+        // The JFIF extension segment holds nothing but a thumbnail.
+        0xE0 if body.starts_with(b"JFXX\0") => refuse(Thumbnail),
+        0xE1 => {
+            if let Some(block) = body.strip_prefix(EXIF_ID) {
+                Ok(Application::Exif(block))
+            } else if XMP_IDS.iter().any(|id| body.starts_with(id)) {
+                refuse(Xmp)
+            } else {
+                refuse(Unchecked)
+            }
+        }
+        0xE2 if body.starts_with(ICC_ID) => Ok(Application::IccProfile),
+        0xED if PHOTOSHOP_IDS.iter().any(|id| body.starts_with(id)) => refuse(Iptc),
+        0xEE if body.starts_with(b"Adobe") => Ok(Application::Other),
+        _ => refuse(Unchecked),
+    }
+}
 
 fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
     let len = bytes.len();
@@ -216,22 +257,21 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
                 i = end;
                 entropy_bytes += data;
             }
-            0xE1 => {
-                if let Some(block) = body.strip_prefix(EXIF_ID) {
+            // Huffman and quantisation tables, and the restart interval.
+            0xC4 | 0xDB | 0xDD => {}
+            0xE0..=0xEF => match application(marker, body)? {
+                Application::Exif(block) => {
                     if exif.is_some() {
                         return Err(Refusal::Malformed("more than one EXIF block"));
                     }
                     exif = Some(block);
-                } else if XMP_IDS.iter().any(|id| body.starts_with(id)) {
-                    return Err(Refusal::PersonalMetadata(PersonalMetadata::Xmp));
                 }
-            }
-            0xE2 if body.starts_with(ICC_ID) => icc_profile = true,
-            0xED if body.starts_with(PHOTOSHOP_ID) => {
-                return Err(Refusal::PersonalMetadata(PersonalMetadata::Iptc));
-            }
+                Application::IccProfile => icc_profile = true,
+                Application::Other => {}
+            },
             0xFE => text = true,
-            _ => {}
+            // DNL, DAC, the hierarchical markers and the reserved ones.
+            _ => return Err(Refusal::Malformed("a JPEG marker the hub does not read")),
         }
     }
     let Some(frame) = frame else {

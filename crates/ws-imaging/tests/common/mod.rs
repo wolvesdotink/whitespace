@@ -147,7 +147,7 @@ pub fn webp_chunks(webp: &[u8]) -> Vec<([u8; 4], Vec<u8>)> {
     out
 }
 
-fn riff(chunks: &[(&[u8; 4], Vec<u8>)]) -> Vec<u8> {
+pub fn riff(chunks: &[(&[u8; 4], Vec<u8>)]) -> Vec<u8> {
     let mut body = b"WEBP".to_vec();
     for (kind, data) in chunks {
         body.extend_from_slice(*kind);

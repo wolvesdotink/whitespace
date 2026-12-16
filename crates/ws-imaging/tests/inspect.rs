@@ -778,6 +778,127 @@ fn big_endian_exif() {
     assert!(inspect(&png, ImageType::Png).unwrap().metadata.exif);
 }
 
+/// Each walk accepts a short list of metadata blocks and refuses every
+/// other one. Recognised blocks keep their own reason.
+#[test]
+fn only_listed_metadata_blocks_pass() {
+    use PersonalMetadata::*;
+    let base = fixture("baseline.jpg");
+    let jpeg = |marker, body: &[u8]| inspect(&jpeg_insert(&base, marker, body), ImageType::Jpeg);
+    let personal = |kind| Err(Refusal::PersonalMetadata(kind));
+
+    // EXIF only behind exactly `Exif\0\0`. Some readers take any byte after
+    // `Exif\0`, so a GPS directory behind another one must not pass.
+    let gps = exif_gps();
+    for id in [&b"Exif\0\xff"[..], b"Exif\0", b"exif\0\0", b"EXIF\0\0"] {
+        let mut body = id.to_vec();
+        body.extend_from_slice(&gps);
+        assert_eq!(jpeg(0xE1, &body), personal(Unchecked), "{id:?}");
+    }
+    let mut body = b"Exif\0\0".to_vec();
+    body.extend_from_slice(&gps);
+    assert_eq!(jpeg(0xE1, &body), Err(Refusal::LocationMetadata));
+    // Behind `Exif\0\0` the TIFF header must follow at once.
+    let mut body = b"Exif\0\0\0".to_vec();
+    body.extend_from_slice(&gps);
+    assert_eq!(jpeg(0xE1, &body).unwrap_err().code(), "malformed");
+
+    // XMP, its extension segments, and other APP1 blocks.
+    assert_eq!(
+        jpeg(0xE1, b"http://ns.adobe.com/xap/1.0/\0<x:xmpmeta/>"),
+        personal(Xmp)
+    );
+    assert_eq!(
+        jpeg(
+            0xE1,
+            b"http://ns.adobe.com/xmp/extension/\x000123456789ABCDEF0123456789ABCDEF\0\0\0\x10\0\0\0\0<rdf:RDF/>"
+        ),
+        personal(Xmp)
+    );
+    assert_eq!(jpeg(0xE1, b"XMP\0<x:xmpmeta/>"), personal(Unchecked));
+    // IPTC under both Photoshop identifiers, and other APP13 blocks.
+    assert_eq!(
+        jpeg(0xED, b"Photoshop 3.0\08BIM\x04\x04\0\0\0\0\0\0"),
+        personal(Iptc)
+    );
+    assert_eq!(
+        jpeg(0xED, b"Adobe_Photoshop2.5:\x1c\x02\x50\0\x04name"),
+        personal(Iptc)
+    );
+    assert_eq!(jpeg(0xED, b"something else"), personal(Unchecked));
+    // A C2PA manifest in JUMBF boxes, and multi-picture data.
+    assert_eq!(
+        jpeg(0xEB, b"JP\0\0\0\0\0\x01\0\0\0\x20jumbc2pa"),
+        personal(Unchecked)
+    );
+    assert_eq!(jpeg(0xE2, b"MPF\0II*\0"), personal(Unchecked));
+    // Thumbnails in JFIF headers and the JFIF extension.
+    assert_eq!(
+        jpeg(0xE0, b"JFIF\0\x01\x01\0\0\x01\0\x01\x01\x01\0\0\0"),
+        personal(Thumbnail)
+    );
+    assert_eq!(
+        jpeg(0xE0, b"JFXX\0\x10\xff\xd8\xff\xd9"),
+        personal(Thumbnail)
+    );
+    assert_eq!(jpeg(0xE0, b"AVI1\0\0\0\0"), personal(Unchecked));
+    // Accepted: a JFIF header without thumbnail, an ICC profile, the Adobe
+    // segment and a comment.
+    assert!(jpeg(0xE0, b"JFIF\0\x01\x02\0\0\x01\0\x01\0\0").is_ok());
+    assert!(jpeg(0xE2, b"ICC_PROFILE\0\x01\x01profile").is_ok());
+    assert!(jpeg(0xEE, b"Adobe\0\x64\0\0\0\0\x01").is_ok());
+    assert!(jpeg(0xFE, b"a comment").is_ok());
+    // A reserved marker with a length.
+    assert_eq!(jpeg(0xF0, b"data").unwrap_err().code(), "malformed");
+
+    // PNG: chunks outside the list, and text keywords in any case.
+    let png = png_rgb(2, 2, &solid(2, 2, &[9, 9, 9]));
+    let chunk = |kind, data: &[u8]| inspect(&png_insert(&png, kind, data), ImageType::Png);
+    assert_eq!(chunk(b"caBX", b"jumbc2pa"), personal(Unchecked));
+    assert_eq!(
+        chunk(b"tIME", b"\x07\xea\x0c\x10\0\0\0"),
+        personal(Unchecked)
+    );
+    assert_eq!(chunk(b"tEXt", b"author\0someone"), personal(Owner));
+    assert_eq!(chunk(b"iTXt", b"AUTHOR\0\0\0\0\0someone"), personal(Owner));
+    assert_eq!(
+        chunk(b"zTXt", b"XML:com.adobe.xmp\0\0x\x9c\x03\0\0\0\0\x01"),
+        personal(Xmp)
+    );
+    assert_eq!(
+        chunk(b"tEXt", b"raw profile type IPTC\0\niptc\n  4\n00000000\n"),
+        personal(Iptc)
+    );
+    for (kind, data) in [
+        (b"sRGB", &b"\0"[..]),
+        (b"gAMA", b"\0\0\xb1\x8f"),
+        (b"pHYs", b"\0\0\x0b\x13\0\0\x0b\x13\x01"),
+        (b"bKGD", b"\0\0\0\0\0\0"),
+    ] {
+        assert!(chunk(kind, data).is_ok(), "{kind:?}");
+    }
+
+    // WebP: chunks outside the list, at the top and inside a frame.
+    let webp = webp_encode(2, 2, &solid(2, 2, &[9, 9, 9]), true, false);
+    let mut chunks = webp_chunks(&webp);
+    chunks.push((*b"C2PA", b"jumbc2pa".to_vec()));
+    let with_c2pa: Vec<(&[u8; 4], Vec<u8>)> = chunks.iter().map(|(k, d)| (k, d.clone())).collect();
+    assert_eq!(
+        inspect(&riff(&with_c2pa), ImageType::Webp),
+        personal(Unchecked)
+    );
+    let animated = animated_webp(2, 2, &[solid(2, 2, &[9, 9, 9])]);
+    assert!(inspect(&animated, ImageType::Webp).is_ok());
+    let mut chunks = webp_chunks(&animated);
+    let anmf = chunks.iter_mut().find(|(k, _)| k == b"ANMF").unwrap();
+    anmf.1.extend_from_slice(b"XYZW\x02\0\0\0hi");
+    let hidden: Vec<(&[u8; 4], Vec<u8>)> = chunks.iter().map(|(k, d)| (k, d.clone())).collect();
+    assert_eq!(
+        inspect(&riff(&hidden), ImageType::Webp),
+        personal(Unchecked)
+    );
+}
+
 #[test]
 fn icc_profiles_are_reported() {
     let jpeg = jpeg_insert(

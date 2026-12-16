@@ -67,6 +67,7 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
                 if frames > limits.max_frames {
                     return Err(Refusal::OverLimit(Limit::Frames));
                 }
+                check_frame_chunks(data)?;
             }
             b"ICCP" => icc_profile = true,
             b"EXIF" => {
@@ -76,7 +77,9 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
                 exif = Some(data);
             }
             b"XMP " => return Err(Refusal::PersonalMetadata(PersonalMetadata::Xmp)),
-            _ => {}
+            b"VP8 " | b"VP8L" | b"VP8X" | b"ALPH" => {}
+            // The hub cannot tell what another chunk holds.
+            _ => return Err(Refusal::PersonalMetadata(PersonalMetadata::Unchecked)),
         }
     }
     if first {
@@ -91,6 +94,29 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
         exif,
         icc_profile,
     })
+}
+
+/// Checks the chunks inside an animation frame, after its 16-byte header:
+/// only image data is accepted there.
+fn check_frame_chunks(frame: &[u8]) -> Result<(), Refusal> {
+    let bad = Refusal::Malformed("a WebP frame chunk runs past the end");
+    let mut i = 16;
+    if frame.len() < i {
+        return Err(Refusal::Malformed("a short WebP frame"));
+    }
+    while i < frame.len() {
+        let header = frame.get(i..i + 8).ok_or(bad.clone())?;
+        let size = u32::from_le_bytes([header[4], header[5], header[6], header[7]]) as usize;
+        if !matches!(&header[..4], b"VP8 " | b"VP8L" | b"ALPH") {
+            return Err(Refusal::PersonalMetadata(PersonalMetadata::Unchecked));
+        }
+        let end = (i + 8).saturating_add(size).saturating_add(size & 1);
+        if end > frame.len() {
+            return Err(bad);
+        }
+        i = end;
+    }
+    Ok(())
 }
 
 pub(crate) fn decode(

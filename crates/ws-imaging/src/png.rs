@@ -37,6 +37,38 @@ const SIGNATURE_LEN: usize = 8;
 const XMP_KEYWORD: &[u8] = b"XML:com.adobe.xmp";
 const RAW_PROFILE: &[u8] = b"Raw profile type ";
 
+/// Chunks the walk accepts without reading them: the palette, the colour
+/// chunks and the APNG frame data. The walk reads `IHDR`, `IDAT`, `IEND`,
+/// `tRNS`, `iCCP`, `eXIf`, the text chunks, `acTL` and `fcTL`, and refuses
+/// every other chunk, since the hub cannot tell what it holds.
+const PLAIN_CHUNKS: [&[u8; 4]; 9] = [
+    b"PLTE", b"sRGB", b"gAMA", b"cHRM", b"cICP", b"pHYs", b"sBIT", b"bKGD", b"fdAT",
+];
+
+/// Refuses a text chunk whose keyword marks metadata the hub refuses.
+/// Keywords are compared without regard to case.
+fn check_keyword(keyword: &[u8]) -> Result<(), Refusal> {
+    use PersonalMetadata::{Iptc, Owner, Unchecked, Xmp};
+    if keyword.eq_ignore_ascii_case(XMP_KEYWORD) {
+        return Err(Refusal::PersonalMetadata(Xmp));
+    }
+    if keyword.eq_ignore_ascii_case(b"Author") {
+        return Err(Refusal::PersonalMetadata(Owner));
+    }
+    if let Some(prefix) = keyword.get(..RAW_PROFILE.len())
+        && prefix.eq_ignore_ascii_case(RAW_PROFILE)
+    {
+        // Metadata blocks written as hex text by some tools.
+        let profile = keyword[RAW_PROFILE.len()..].to_ascii_lowercase();
+        return Err(Refusal::PersonalMetadata(match &profile[..] {
+            b"xmp" => Xmp,
+            b"iptc" | b"8bim" => Iptc,
+            _ => Unchecked,
+        }));
+    }
+    Ok(())
+}
+
 fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
     let len = bytes.len();
     let mut i = SIGNATURE_LEN;
@@ -122,21 +154,7 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
                 exif = Some(data);
             }
             b"tEXt" | b"zTXt" | b"iTXt" => {
-                let keyword = data.split(|&b| b == 0).next().unwrap_or_default();
-                if keyword == XMP_KEYWORD {
-                    return Err(Refusal::PersonalMetadata(PersonalMetadata::Xmp));
-                }
-                if keyword == b"Author" {
-                    return Err(Refusal::PersonalMetadata(PersonalMetadata::Owner));
-                }
-                if let Some(profile) = keyword.strip_prefix(RAW_PROFILE) {
-                    // Metadata blocks written as hex text by some tools.
-                    return Err(Refusal::PersonalMetadata(match profile {
-                        b"xmp" => PersonalMetadata::Xmp,
-                        b"iptc" | b"8bim" => PersonalMetadata::Iptc,
-                        _ => PersonalMetadata::Unchecked,
-                    }));
-                }
+                check_keyword(data.split(|&b| b == 0).next().unwrap_or_default())?;
                 text = true;
             }
             b"IEND" => {
@@ -145,7 +163,8 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
                 }
                 break;
             }
-            _ => {}
+            other if PLAIN_CHUNKS.contains(&other) => {}
+            _ => return Err(Refusal::PersonalMetadata(PersonalMetadata::Unchecked)),
         }
     }
     let Some((width, height, bit_depth, colour_type)) = header else {
