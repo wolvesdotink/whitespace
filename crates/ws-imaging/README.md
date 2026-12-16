@@ -113,7 +113,21 @@ Bringing the crate under the panic lints rewrote every module, and was to change
 | Those with random bytes changed, 20 each | 756,060 | 75,386 | 75,386 | 680,674 | 0 |
 | All | 9,849,614 | 1,045,937 | 1,045,937 | 8,803,677 | 0 |
 
-The generator writes every sampling, accepted and refused, at sizes from 1 by 1 up and around multiples of the MCU; restart intervals with fill bytes; tables of every shape it allows, optimal and near the standard ones, 8 and 16 bits; coefficients at and just inside the DC range, the dequantised bound, the 16-bit sums and the output span, and one in seven files hostile; JFIF and Adobe segments, SOF1 frames and EXIF orientations. The other files are those `tests/fixtures/sweep.py` and `make_reference.py` write, and PNGs and WebPs of each kind "Other kinds of file" lists. No file panicked, and none got either refusal that marks a defect of the crate. Pillow 12.1.1 decoded one accepted JPEG in four of the run, 259,841 files, to the same pixels as the crate, with no failure.
+The generator writes every sampling, accepted and refused, at sizes from 1 by 1 up and around multiples of the MCU; restart intervals with fill bytes; tables of every shape it allows, optimal and near the standard ones, 8 and 16 bits; coefficients at and just inside the DC range, the dequantised bound, the 16-bit sums and the output span, and one in seven files hostile; JFIF and Adobe segments, SOF1 frames and EXIF orientations. The other files are those `tests/fixtures/sweep.py` and `make_reference.py` write, and PNGs and WebPs of each kind "Other kinds of file" lists. No file panicked, and none got either refusal that then marked a defect of the crate. Pillow 12.1.1 decoded one accepted JPEG in four of the run, 259,841 files, to the same pixels as the crate, with no failure.
+
+Review round 1 of the rewrite ran its own generator over 95 million files with 0 differences. Its fixes changed the decoder's kernels for speed and gave defects a refusal of their own, `defect`. On 2026-12-16 a second harness compared the code before the rewrite (a5e80c9) with the code after the fixes, once in a release build and once with overflow checks and debug assertions on, each with seeds of its own. It compared the same as above, and counted a `defect` refusal as a difference:
+
+| Files | Release build | Accepted | Differences | Checked build | Accepted | Differences |
+|---|---|---|---|---|---|---|
+| JPEGs from a generator | 999,996 | 218,291 | 0 | 999,996 | 218,118 | 0 |
+| Those cut at a random offset, twice each | 1,999,992 | 0 | 0 | 1,999,992 | 0 | 0 |
+| Those with 1 to 3 random bytes changed, twice each | 1,999,992 | 84,292 | 0 | 1,999,992 | 83,970 | 0 |
+| JPEG, PNG and WebP files of the sweep and the reference test, PNGs of every colour type, bit depth and interlacing, and WebPs of each kind, with `max_frames` 1 and 4 | 3,368 | 3,156 | 0 | 3,368 | 3,156 | 0 |
+| Those cut at a random offset, 200 times each | 673,600 | 0 | 0 | 673,600 | 0 | 0 |
+| Those with 1 to 3 random bytes changed, 200 times each | 673,600 | 58,694 | 0 | 673,600 | 58,789 | 0 |
+| All | 6,350,548 | 364,433 | 0 | 6,350,548 | 364,033 | 0 |
+
+This generator writes every sampling, accepted and refused, at sizes from 1 by 1 to 24 by 24, around multiples of the MCU up to 770, from 25 by 25 to 400 by 400, and strips of 1 to 4 pixels by 100 to 1,500, which reach every remainder of the preview's boxes; restart intervals; Huffman tables built for the data and skewed ones, so that codes of 1 to 16 bits take both the table lookup and the longer path; blocks of DC terms only, of low frequencies, sparse and noise, and blocks on both sides of each bound; and padding blocks that are hostile in one file in seven. No file panicked. Pillow 12.1.1 then decoded 25,000 JPEGs that the code after the fixes accepted, 9,946 grey and 15,054 in colour, to the same pixels as the crate.
 
 ### Other kinds of file
 
