@@ -388,6 +388,15 @@ mod tests {
         assert_eq!(scanner.max_input_bytes(), 64 << 20);
     }
 
+    /// Waits until a turn waits, for at most ten seconds.
+    async fn wait_for_a_waiter(gate: &ScanGate) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while gate.waiting() == 0 {
+            assert!(std::time::Instant::now() < deadline, "no turn waits");
+            tokio::task::yield_now().await;
+        }
+    }
+
     #[tokio::test]
     async fn one_account_scans_one_object_at_a_time() {
         let gate = ScanGate::new(NonZeroUsize::new(2).unwrap_or(NonZeroUsize::MIN));
@@ -398,9 +407,7 @@ mod tests {
             let gate = Arc::clone(&gate);
             async move { gate.turn(a).await.map(drop) }
         });
-        while gate.waiting() == 0 {
-            tokio::task::yield_now().await;
-        }
+        wait_for_a_waiter(&gate).await;
         // Another account gets the second slot while the first waits.
         let other = gate.turn(b).await.unwrap_or_else(|err| panic!("{err:?}"));
         assert_eq!(gate.waiting(), 1);
@@ -423,9 +430,7 @@ mod tests {
             let gate = Arc::clone(&gate);
             async move { gate.turn(a).await.map(drop) }
         });
-        while gate.waiting() == 0 {
-            tokio::task::yield_now().await;
-        }
+        wait_for_a_waiter(&gate).await;
         waiter.abort();
         let _ = waiter.await;
         assert_eq!(gate.waiting(), 0);
