@@ -41,7 +41,8 @@ export function storesFor(api: AccountApi): AccountStores {
       ? { ok: true, value: { items: answer.value.posts, nextCursor: answer.value.nextCursor } }
       : answer;
   });
-  const followStore = new FollowStore(api, (account, on) => {
+  const followStore = new FollowStore(api);
+  followStore.onChange((account, on) => {
     // An unfollowed account's posts leave the feed at once. A followed
     // account's posts come with the next walk, which the hub starts on a
     // first page (posts README, "New posts in the feed").

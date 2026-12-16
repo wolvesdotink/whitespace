@@ -28,19 +28,25 @@ const LOADING: FollowState = { kind: "loading" };
  * it runs: the store keeps no list of the pages a person opened, and a
  * page opened again reads the hub again.
  *
- * `onChange` hears of each change the hub took, so the feed can follow.
+ * `onChange` tells of each change the hub took, so the lists that hold
+ * followed accounts, such as the feed, can follow it.
  */
 export class FollowStore {
   readonly #api: AccountApi;
   readonly #entries = new Map<string, FollowState>();
   readonly #watchers = new Map<string, number>();
   readonly #listeners = new Set<() => void>();
-  readonly #onChange: (account: string, on: boolean) => void;
+  readonly #changes = new Set<(account: string, on: boolean) => void>();
 
-  constructor(api: AccountApi, onChange: (account: string, on: boolean) => void) {
+  constructor(api: AccountApi) {
     this.#api = api;
-    this.#onChange = onChange;
   }
+
+  /** Calls `listener` with each change the hub took, until the returned function is called. */
+  onChange = (listener: (account: string, on: boolean) => void): (() => void) => {
+    this.#changes.add(listener);
+    return () => this.#changes.delete(listener);
+  };
 
   subscribe = (listener: () => void): (() => void) => {
     this.#listeners.add(listener);
@@ -100,7 +106,7 @@ export class FollowStore {
     const answer = await this.#api.setFollow(account, on);
     if (answer.ok) {
       this.#set(account, { kind: "ready", on, busy: false, problem: null });
-      this.#onChange(account, on);
+      for (const listener of this.#changes) listener(account, on);
     } else {
       this.#set(account, { ...current, busy: false, problem: answer.problem });
     }

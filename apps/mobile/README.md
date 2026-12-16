@@ -29,7 +29,7 @@ Every piece of state has one owner. Screens read the owner's snapshot (`useSyncE
 | Whether this account follows another | `FollowState`: `loading`, `error`, or `ready` with `on`, `busy` and the last refusal | `storesFor(api).followStore`, an entry per account only while a page shows it |
 | The post being written | `Draft`: text, language (`undefined` until chosen), and `Sending`: `idle` with the last refusal, `sending` with the signed post, `unknown` with the signed post kept after a lost answer, or `resending` with that kept post. Only the hub taking the post, the hub's 409 `post_deleted`, or the person's "Edit the post" leaves `unknown` | `storesFor(api).draft` |
 | Another account's page | `PageTarget`: `found`, `own`, `moved`, `deleted`, `missing`, `error` | `AccountPage`, for as long as it is open, with a `PagedList<Post>` of its own |
-| The own lists | `PagedList<Person>` of account ids with bylines | `PeopleList`, for as long as it is open |
+| The own lists | `PagedList<Person>` of account ids with bylines | `PeopleList`, for as long as it is open. The list of followed accounts holds no follow state of its own: it hears each change of `followStore`, drops an unfollowed account at once and reads again after a follow |
 | Root keys of other accounts | Pins in a viewer state of the client core | The session controller, in memory only (see "Decisions") |
 
 `PagedList` reads only when asked: `load` reads the first page once (again only after `markStale`), `refresh` reads it again, `loadMore` reads the next page. An answer to a read that a newer read replaced is dropped, an item that moved pages shows once, and a failed refresh keeps the items on screen with the problem above them.
@@ -48,7 +48,7 @@ The app never polls and never reads again on a timer.
 | `GET /posts/by-account/{account}` | An account page opens, its refresh, its next page. For the own account: the profile tab opens, its refresh, its next page, and after this device publishes a post. A deleted post leaves the list without a request |
 | `GET /social/following/{account}` | An account page opens; "Try again" on the follow control |
 | `PUT` / `DELETE /social/following/{account}` | Follow and Unfollow. Ignored while one runs |
-| `GET /social/followers`, `GET /social/following` | The list opens, its refresh, its next page |
+| `GET /social/followers`, `GET /social/following` | The list opens, its refresh, its next page; the list of followed accounts also when it shows again after a follow on a page opened from it. An unfollow takes the account out without a request |
 | `DELETE /social/followers/{account}` | Remove, after the question |
 | `PUT /posts/{post_id}` | Post, or Send again after a lost answer (the same bytes) |
 | `DELETE /posts/{post_id}` | Delete, after the question |

@@ -154,7 +154,7 @@ describe("PagedList", () => {
 describe("FollowStore", () => {
   it("reads once per watched account and forgets it when no page shows it", async () => {
     const memory = memoryApi({ following: [B] });
-    const store = new FollowStore(memory.api, () => {});
+    const store = new FollowStore(memory.api);
     const stopOne = store.watch(B);
     const stopTwo = store.watch(B);
     await Promise.resolve();
@@ -170,7 +170,8 @@ describe("FollowStore", () => {
   it("is busy while a change runs, ignores a second press, and tells the feed", async () => {
     const memory = memoryApi();
     const changes: [string, boolean][] = [];
-    const store = new FollowStore(memory.api, (account, on) => changes.push([account, on]));
+    const store = new FollowStore(memory.api);
+    store.onChange((account, on) => changes.push([account, on]));
     store.watch(B);
     await flush();
     const answer = deferred<Outcome<null>>();
@@ -191,7 +192,8 @@ describe("FollowStore", () => {
   ])("keeps the old state after %s and says why", async (_, problem) => {
     const memory = memoryApi();
     const changes: unknown[] = [];
-    const store = new FollowStore(memory.api, (...change) => changes.push(change));
+    const store = new FollowStore(memory.api);
+    store.onChange((...change) => changes.push(change));
     store.watch(B);
     await flush();
     memory.queue("setFollow", refused(problem));
@@ -203,7 +205,7 @@ describe("FollowStore", () => {
   it("says why it could not read and reads again on retry", async () => {
     const memory = memoryApi({ following: [B] });
     memory.queue("readFollow", refused({ kind: "unreachable" }));
-    const store = new FollowStore(memory.api, () => {});
+    const store = new FollowStore(memory.api);
     store.watch(B);
     await flush();
     expect(store.get(B)).toEqual({ kind: "error", problem: { kind: "unreachable" } });

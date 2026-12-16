@@ -2,6 +2,7 @@
 // field on the Explore tab that opens a page by handle.
 
 import { MESSAGES } from "@whitespace/i18n";
+import { Stack } from "expo-router";
 import { fireEvent, screen, within } from "expo-router/testing-library";
 import { FindByHandle } from "../people/FindByHandle";
 import { PeopleList } from "../people/PeopleList";
@@ -26,6 +27,7 @@ function world(): Partial<World> {
   };
 }
 
+/** The list in a stack, as in the app: a page opened from it goes on top, and Back returns to it. */
 async function renderList(
   memory: ReturnType<typeof memoryApi>,
   list: "followers" | "following",
@@ -33,7 +35,10 @@ async function renderList(
 ) {
   await renderScreens(
     memory.api,
-    { index: () => <PeopleList api={memory.api} list={list} /> },
+    {
+      _layout: () => <Stack screenOptions={{ headerShown: false }} />,
+      index: () => <PeopleList api={memory.api} list={list} />,
+    },
     "/",
     look,
   );
@@ -141,6 +146,37 @@ describe("the following list", () => {
     expect(await screen.findByText(RTL_NAME)).toBeOnTheScreen();
     expect(screen.queryByRole("button", { name: en["people.remove"] })).toBeNull();
     expect(memory.requests[0]).toBe("GET /social/following");
+  });
+
+  const listReads = (memory: ReturnType<typeof memoryApi>) =>
+    memory.requests.filter((request) => request === "GET /social/following").length;
+
+  it("leaves out an account unfollowed on its page, without asking the hub", async () => {
+    const memory = memoryApi(world());
+    await renderList(memory, "following");
+    await fireEvent.press(
+      await screen.findByRole("link", { name: `${RTL_NAME}, @noa, open their page` }),
+    );
+    await fireEvent.press(await screen.findByRole("button", { name: en["follow.unfollow"] }));
+    await screen.findByRole("button", { name: en["follow.follow"] });
+    await fireEvent.press(screen.getByRole("button", { name: en["common.back"] }));
+    expect(await screen.findByText(en["people.emptyTitle"])).toBeOnTheScreen();
+    expect(screen.queryByText(RTL_NAME)).toBeNull();
+    expect(listReads(memory)).toBe(1);
+  });
+
+  it("reads the list again after a follow on a page opened from it", async () => {
+    const memory = memoryApi(world());
+    await renderList(memory, "following");
+    await fireEvent.press(
+      await screen.findByRole("link", { name: `${RTL_NAME}, @noa, open their page` }),
+    );
+    await fireEvent.press(await screen.findByRole("button", { name: en["follow.unfollow"] }));
+    await fireEvent.press(await screen.findByRole("button", { name: en["follow.follow"] }));
+    await screen.findByRole("button", { name: en["follow.unfollow"] });
+    await fireEvent.press(screen.getByRole("button", { name: en["common.back"] }));
+    expect(await screen.findByText(RTL_NAME)).toBeOnTheScreen();
+    expect(listReads(memory)).toBe(2);
   });
 });
 

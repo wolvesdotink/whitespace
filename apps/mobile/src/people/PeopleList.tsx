@@ -1,6 +1,6 @@
 import { Panel, PillButton, Text, useTheme } from "@whitespace/ui";
-import { useRouter } from "expo-router";
-import { useEffect, useMemo, useState } from "react";
+import { useFocusEffect, useRouter } from "expo-router";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { type IntlShape, useIntl } from "react-intl";
 import { View } from "react-native";
 import { BottomBar } from "../components/BottomBar";
@@ -10,7 +10,7 @@ import { listMore, listStatus } from "../page/lists";
 import { BylineView, Timeline, type TimelineByline } from "../page/Timeline";
 import type { AccountApi, PeopleList as ListKind } from "../session/controller";
 import type { Problem } from "../session/problems";
-import { type Byline, inBatches, useSnapshot } from "../state/accountStores";
+import { type Byline, inBatches, storesFor, useSnapshot } from "../state/accountStores";
 import { PagedList } from "../state/pagedList";
 import { pageHref } from "./routes";
 import { useLeave } from "./useLeave";
@@ -27,7 +27,10 @@ const LABELS = {
  * One of the account's own lists: the accounts that follow it, or the ones
  * it follows, newest follow first, in pages. Only the account may read
  * them, so only its own profile leads here. Each row leads to that
- * account's page; a follower can be removed.
+ * account's page; a follower can be removed. Whether the account follows
+ * someone belongs to the follow store: the list of followed accounts
+ * follows its changes, so a page opened from the list and left again
+ * cannot leave the list behind.
  */
 export function PeopleList({ api, list: kind }: { api: AccountApi; list: ListKind }) {
   const intl = useIntl();
@@ -60,9 +63,21 @@ export function PeopleList({ api, list: kind }: { api: AccountApi; list: ListKin
       }),
   );
   const snapshot = useSnapshot(list);
+  const { followStore } = storesFor(api);
   useEffect(() => {
-    void list.load();
-  }, [list]);
+    if (kind !== "following") return;
+    // An unfollowed account leaves at once. A followed one comes with the
+    // next read, when the list shows again.
+    return followStore.onChange((account, on) => {
+      if (on) list.markStale();
+      else list.filter((person) => person.id !== account);
+    });
+  }, [followStore, kind, list]);
+  useFocusEffect(
+    useCallback(() => {
+      void list.load();
+    }, [list]),
+  );
 
   const items = useMemo(
     () =>
