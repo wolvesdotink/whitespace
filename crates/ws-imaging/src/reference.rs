@@ -25,7 +25,7 @@
 //! numbers. [`sweep`] is the crate's side of it.
 
 use crate::raster::{Frame, Layout};
-use crate::{ImageType, Limits, Orientation, Refusal, RustProcessor};
+use crate::{ImageType, Limits, MediaProcessor, Orientation, Refusal, RustProcessor};
 
 const CASES: &str = include_str!("../tests/fixtures/reference.txt");
 
@@ -98,6 +98,15 @@ fn pixels_match_the_reference_decoder() {
             }
             "refused" => {
                 let refusal = decode(&input, kind, 4).err();
+                assert_eq!(refusal.map(|r| r.code()), Some(expected), "{name}");
+                // The walk refuses it before the decoder allocates: a
+                // limit no decode fits under does not change the reason.
+                let none = RustProcessor::new(Limits {
+                    max_frames: 2,
+                    max_decoded_bytes: 1,
+                    ..Limits::DEFAULT
+                });
+                let refusal = none.inspect(&input, kind).err();
                 assert_eq!(refusal.map(|r| r.code()), Some(expected), "{name}");
             }
             _ => panic!("an unknown check in {name}"),

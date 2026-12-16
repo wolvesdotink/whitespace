@@ -259,13 +259,12 @@ fn sample(value: i64) -> u8 {
     (value + 128).clamp(0, 255) as u8
 }
 
-/// The sum of the magnitudes of the dequantised coefficients below which a
-/// block cannot leave any bound of [`transform`]. The transform's gain from
-/// that sum is at most 1/4 for the output, 4 sqrt(2) for the first pass and
-/// 8 sqrt(2) for a sum of two of its outputs; the integer arithmetic adds
-/// a few units of rounding. So a sum of 1536 keeps the output within about
-/// 384 + 4, the first pass within 8,700 and its sums within 17,400, far
-/// inside the bounds. A test checks it on random blocks at the threshold.
+/// The sum of the magnitudes of the dequantised coefficients up to which a
+/// block cannot leave any bound of [`transform`]. Each bounded value is a
+/// linear function of the coefficients plus a few units of rounding, so its
+/// largest magnitude over blocks of this sum is at a block of a single
+/// coefficient: there the output reaches 369 of 511 and a 16-bit lane 8,522
+/// of 32,767, as a test measures. Below it the walk skips the transform.
 const SMALL: i64 = 1536;
 
 /// Checks a block against the bounds of [`transform`] without keeping its
@@ -683,5 +682,294 @@ impl Blocks for Decoder<'_> {
             self.emit(previous);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Records every value the transform bounds, in order, and refuses none.
+    #[derive(Default)]
+    struct Record {
+        dequantised: Vec<i64>,
+        lanes: Vec<i64>,
+        outputs: Vec<i64>,
+    }
+
+    impl Watch for Record {
+        fn dequantised(&mut self, value: i64) -> Result<(), Refusal> {
+            self.dequantised.push(value);
+            Ok(())
+        }
+
+        fn lane(&mut self, value: i64) -> Result<(), Refusal> {
+            self.lanes.push(value);
+            Ok(())
+        }
+
+        fn output(&mut self, value: i64) -> Result<(), Refusal> {
+            self.outputs.push(value);
+            Ok(())
+        }
+    }
+
+    /// The `FIX` macros of `jidctint.c` and `jdcolor.c`: the value times
+    /// 2^bits, rounded.
+    fn fix(value: f64, bits: u32) -> i64 {
+        (value * f64::from(1u32 << bits) + 0.5) as i64
+    }
+
+    #[test]
+    fn constants_are_their_names_in_fixed_point() {
+        assert_eq!((CONST_BITS, PASS1_BITS), (13, 2));
+        for (constant, value) in [
+            (FIX_0_298631336, 0.298631336),
+            (FIX_0_390180644, 0.390180644),
+            (FIX_0_541196100, 0.541196100),
+            (FIX_0_765366865, 0.765366865),
+            (FIX_0_899976223, 0.899976223),
+            (FIX_1_175875602, 1.175875602),
+            (FIX_1_501321110, 1.501321110),
+            (FIX_1_847759065, 1.847759065),
+            (FIX_1_961570560, 1.961570560),
+            (FIX_2_053119869, 2.053119869),
+            (FIX_2_562915447, 2.562915447),
+            (FIX_3_072711026, 3.072711026),
+        ] {
+            assert_eq!(constant, fix(value, CONST_BITS), "{value}");
+        }
+        assert_eq!((SCALEBITS, ONE_HALF), (16, 32768));
+        for (constant, value) in [
+            (FIX_1_40200, 1.40200),
+            (FIX_1_77200, 1.77200),
+            (FIX_0_71414, 0.71414),
+            (FIX_0_34414, 0.34414),
+        ] {
+            assert_eq!(i64::from(constant), fix(value, SCALEBITS), "{value}");
+        }
+    }
+
+    /// `DESCALE` rounds half up, also for negative values.
+    #[test]
+    fn descale_rounds_half_up() {
+        assert_eq!(descale(15, 5), 0);
+        assert_eq!(descale(16, 5), 1);
+        assert_eq!(descale(-16, 5), 0);
+        assert_eq!(descale(-17, 5), -1);
+    }
+
+    /// The table `prepare_range_limit_table` builds, as `jpeg_idct_islow`
+    /// indexes it: entry `x & RANGE_MASK` for a second-pass output `x`.
+    fn range_limit_table() -> [u8; 1024] {
+        let mut table = [0u8; 1024];
+        for (i, entry) in table.iter_mut().enumerate() {
+            *entry = match i {
+                0..128 => (i + 128) as u8,
+                128..512 => 255,
+                512..896 => 0,
+                _ => (i - 896) as u8,
+            };
+        }
+        table
+    }
+
+    /// [`CLAMPED`] is the span around 0 on which the table clamps, and
+    /// [`sample`] gives the table's value there.
+    #[test]
+    fn the_output_bound_is_where_the_table_clamps() {
+        let table = range_limit_table();
+        let shown = |x: i64| table[(x & 1023) as usize];
+        for x in CLAMPED {
+            assert_eq!(shown(x), sample(x), "{x}");
+        }
+        assert_ne!(shown(CLAMPED.end() + 1), sample(CLAMPED.end() + 1));
+        assert_ne!(shown(CLAMPED.start() - 1), sample(CLAMPED.start() - 1));
+    }
+
+    #[test]
+    fn each_bound_refuses_just_outside() {
+        let mut refuse = Refuse;
+        for (value, ok) in [
+            (32767, true),
+            (32768, false),
+            (-32768, true),
+            (-32769, false),
+        ] {
+            let lane = if ok { Ok(()) } else { Err(WIDE) };
+            assert_eq!(refuse.lane(value), lane, "{value}");
+            let dequantised = if ok { Ok(()) } else { Err(DEQUANTISED) };
+            assert_eq!(refuse.dequantised(value), dequantised, "{value}");
+        }
+        for (value, ok) in [(511, true), (512, false), (-512, true), (-513, false)] {
+            let output = if ok { Ok(()) } else { Err(WRAPS) };
+            assert_eq!(refuse.output(value), output, "{value}");
+        }
+    }
+
+    /// The transform hands every 16-bit value of libjpeg-turbo's SIMD
+    /// routine to the watcher: the four sums of each column and row, and
+    /// each output of the first pass; and every output of the second.
+    #[test]
+    fn the_transform_watches_every_bounded_value() {
+        let mut coefficients = [0i16; 64];
+        for (k, c) in coefficients.iter_mut().enumerate() {
+            *c = (k as i16 % 7) - 3;
+        }
+        let quantisation = [5u16; 64];
+        let mut record = Record::default();
+        islow(&coefficients, &quantisation, &mut [0; 64], &mut record).unwrap();
+        let expected: Vec<i64> = coefficients.iter().map(|&c| i64::from(c) * 5).collect();
+        assert_eq!(record.dequantised, expected);
+        // Per column: in0 + in4, in0 - in4, in7 + in3, in5 + in1, then
+        // eight outputs; per row the four sums.
+        assert_eq!(record.lanes.len(), 8 * (4 + 8) + 8 * 4);
+        let column = |k: usize| expected[k];
+        assert_eq!(
+            record.lanes[..4],
+            [
+                column(0) + column(32),
+                column(0) - column(32),
+                column(56) + column(24),
+                column(40) + column(8),
+            ]
+        );
+        assert_eq!(record.outputs.len(), 64);
+
+        // A block with only a DC term takes both shortcuts: each column
+        // gives one value, each row one output.
+        let mut dc = [0i16; 64];
+        dc[0] = 100;
+        let mut record = Record::default();
+        let mut out = [0; 64];
+        islow(&dc, &quantisation, &mut out, &mut record).unwrap();
+        assert_eq!(record.lanes, [2000, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(record.outputs, [63; 8]);
+        assert_eq!(out, [191; 64]);
+    }
+
+    /// Each shortcut gives what the full computation gives.
+    #[test]
+    fn the_shortcuts_change_nothing() {
+        let full = |coefficients: &Coefficients| {
+            let mut dequantised = [0i64; 8];
+            dequantised[0] = i64::from(coefficients[0]);
+            let column = pass(dequantised, &mut Refuse).unwrap();
+            let w0 = descale(column[0], CONST_BITS - PASS1_BITS);
+            let row = pass([w0, 0, 0, 0, 0, 0, 0, 0], &mut Refuse).unwrap();
+            descale(row[0], CONST_BITS + PASS1_BITS + 3)
+        };
+        for value in [
+            -1024i16, -1023, -513, -100, -9, -1, 0, 1, 4, 7, 100, 511, 1023,
+        ] {
+            let mut block = [0i16; 64];
+            block[0] = value;
+            let mut record = Record::default();
+            islow(&block, &[1; 64], &mut [0; 64], &mut record).unwrap();
+            assert_eq!(record.outputs[0], full(&block), "{value}");
+        }
+    }
+
+    /// A block whose dequantised magnitudes sum to at most [`SMALL`] stays
+    /// inside every bound with the margins the constant's doc states. Each
+    /// bounded value is a linear function of the coefficients, so its
+    /// largest magnitude over such blocks is at a block of one coefficient.
+    #[test]
+    fn small_blocks_stay_inside_every_bound() {
+        let (mut output, mut lane) = (0i64, 0i64);
+        for k in 0..64 {
+            for value in [SMALL, -SMALL] {
+                let mut block = [0i16; 64];
+                block[k] = value as i16;
+                let mut record = Record::default();
+                islow(&block, &[1; 64], &mut [0; 64], &mut record).unwrap();
+                output = output.max(record.outputs.iter().map(|v| v.abs()).max().unwrap());
+                lane = lane.max(record.lanes.iter().map(|v| v.abs()).max().unwrap());
+            }
+        }
+        assert_eq!((output, lane), (369, 8522));
+        assert!(output < *CLAMPED.end() && lane < *LANE.end());
+        // And on random blocks at the threshold.
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        for _ in 0..2000 {
+            let mut block = [0i16; 64];
+            let mut left = SMALL;
+            while left > 0 {
+                let k = (next() % 64) as usize;
+                let step = (next() % 200) as i64 % left + 1;
+                let sign = if next() % 2 == 0 { 1 } else { -1 };
+                let value = i64::from(block[k]) + sign * step;
+                block[k] = value as i16;
+                left -= step;
+            }
+            assert_eq!(transform(&block, &[1; 64], &mut [0; 64]), Ok(()));
+        }
+    }
+
+    /// Above [`SMALL`], [`check`] runs the transform.
+    #[test]
+    fn check_refuses_what_the_transform_refuses() {
+        let mut block = [0i16; 64];
+        block[0] = 512;
+        assert_eq!(check(&block, &[8; 64]), Err(WRAPS));
+        block[0] = 511;
+        assert_eq!(check(&block, &[8; 64]), Ok(()));
+    }
+
+    #[test]
+    fn upsamplers_round_as_libjpeg_does() {
+        let near = [26, 80, 57, 190, 240];
+        let far = [48, 187, 29, 109, 19];
+        let mut out = [0; 10];
+        h2v1_fancy(&near, &mut out);
+        assert_eq!(out, [26, 40, 66, 74, 63, 90, 157, 203, 227, 240]);
+        // An odd output width ends after the first output of the last
+        // sample.
+        let mut odd = [0; 9];
+        h2v1_fancy(&near, &mut odd);
+        assert_eq!(odd, out[..9]);
+        h2v2_fancy(&near, &far, &mut out);
+        assert_eq!(out, [32, 50, 88, 93, 64, 80, 140, 173, 181, 185]);
+        // One sample gives itself.
+        let mut one = [0; 2];
+        h2v1_fancy(&[42], &mut one);
+        assert_eq!(one, [42, 42]);
+        h2v2_fancy(&[42], &[42], &mut one);
+        assert_eq!(one, [42, 42]);
+        // h1v2: bias 1 towards the row above, 2 towards the row below.
+        let mut column = [0; 3];
+        h1v2_fancy(&[0, 1, 255], &[2, 0, 254], false, &mut column);
+        assert_eq!(column, [0, 1, 255]);
+        h1v2_fancy(&[0, 1, 255], &[2, 0, 254], true, &mut column);
+        assert_eq!(column, [1, 1, 255]);
+        let mut boxed = [0; 3];
+        h2_box(&[7, 9], &mut boxed);
+        assert_eq!(boxed, [7, 7, 9]);
+    }
+
+    /// Values from `ycc_rgb_convert`'s formula, computed outside the crate.
+    #[test]
+    fn colours_convert_as_libjpeg_does() {
+        let colours = Colours::new();
+        for ((y, cb, cr), rgb) in [
+            ((0, 0, 0), [0, 135, 0]),
+            ((255, 255, 255), [255, 121, 255]),
+            ((128, 128, 128), [128, 128, 128]),
+            ((16, 128, 240), [173, 0, 16]),
+            ((235, 240, 16), [78, 255, 255]),
+            ((81, 90, 240), [238, 14, 14]),
+            ((145, 54, 34), [13, 238, 14]),
+            ((41, 240, 110), [16, 15, 239]),
+            ((100, 1, 254), [255, 54, 0]),
+            ((200, 200, 57), [100, 226, 255]),
+        ] {
+            assert_eq!(colours.rgb(y, cb, cr), rgb, "{y} {cb} {cr}");
+        }
     }
 }

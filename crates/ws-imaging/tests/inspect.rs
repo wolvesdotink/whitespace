@@ -1948,10 +1948,12 @@ fn each_jpeg_header_check_gives_its_reason() {
     );
 }
 
-/// Two samplings that libjpeg decodes with routines of its own: a luma
-/// factor of 3 across over chroma of 1, which its generic upsampler
-/// repeats, is refused; Y 1x4 with chroma 1x2 is 4:4:0 with taller MCUs,
-/// which it upsamples as 4:4:0, and passes.
+/// Samplings by the libjpeg routine they need: a luma factor of 3 across
+/// over chroma of 1, which its generic upsampler repeats, is refused; so are
+/// chroma factors that do not divide luma's, such as Y 3x1 or 1x3 over
+/// chroma of 2, which libjpeg refuses as well (`jinit_upsampler`); Y 1x4
+/// with chroma 1x2 is 4:4:0 with taller MCUs, which it upsamples as 4:4:0,
+/// and passes.
 #[test]
 fn samplings_by_libjpeg_routine() {
     let one_scan = |blocks: usize| {
@@ -1972,6 +1974,23 @@ fn samplings_by_libjpeg_routine() {
             "a JPEG chroma sampling other than 4:4:4, 4:2:2, 4:2:0 and 4:4:0"
         ))
     );
+    // One MCU of 3 + 2 + 2 blocks, across and down.
+    for (width, height, sampling) in [
+        (24, 8, [(3, 1), (2, 1), (2, 1)]),
+        (8, 24, [(1, 3), (1, 2), (1, 2)]),
+    ] {
+        assert_eq!(
+            inspect(
+                &crafted_jpeg(0xC0, width, height, &sampling, &one_scan(7)),
+                ImageType::Jpeg
+            )
+            .map(|_| ()),
+            Err(Refusal::Malformed(
+                "a JPEG chroma sampling other than 4:4:4, 4:2:2, 4:2:0 and 4:4:0"
+            )),
+            "{sampling:?}"
+        );
+    }
     // 8 by 32 is one MCU of 4 + 2 + 2 blocks.
     assert_eq!(
         inspect(
