@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   cfgTestRanges,
+  countsAssertions,
   credentialUrl,
   email,
   emDash,
@@ -20,6 +21,7 @@ import {
   rustTestClock,
   SECRET_PATTERNS,
   secretLiteral,
+  suppressedAssertions,
   titleCaseWord,
   tsSuppression,
 } from "./rules.mjs";
@@ -473,6 +475,21 @@ test("@ts-ignore and a reasonless @ts-expect-error are caught", () => {
     "ts-suppression:1",
     "ts-suppression:2",
   ]);
+});
+
+test("type assertions in test support count, in tests they do not, and a suppression still counts", () => {
+  assert.equal(countsAssertions("apps/mobile/src/testing/fakeHub.ts"), true);
+  assert.equal(countsAssertions("packages/ui/src/test-utils.tsx"), true);
+  assert.equal(countsAssertions("apps/mobile/src/__tests__/a.test.ts"), false);
+  assert.equal(countsAssertions("packages/crypto/test/hub.ts"), false);
+  assert.equal(countsAssertions("README.md"), false);
+  const hidden = [
+    "// biome-ignore lint/nursery/noUnsafeTypeAssertion: the server sends this shape",
+    "const a = value as Shape;",
+    "/** biome-ignore-all lint/nursery/noUnsafeTypeAssertion: generated */",
+    "// biome-ignore lint/style/noNonNullAssertion: another rule",
+  ].join("\n");
+  assert.equal(suppressedAssertions(hidden), 2);
 });
 
 test("a counted baseline refuses a new place and asks to lower the count when one goes", () => {

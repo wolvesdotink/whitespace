@@ -630,6 +630,31 @@ export function isJsTestFile(path) {
 }
 
 /**
+ * Whether the type assertions of a JS or TS file are counted: every file
+ * but the tests themselves, which cast on purpose to feed wrong types. Test
+ * support (`testing/`, `test-utils`) is counted, since its casts reach every
+ * test that uses it.
+ */
+export function countsAssertions(path) {
+  return (
+    /\.(?:ts|tsx|js|mjs|cjs)$/.test(path) &&
+    !/(^|\/)(__tests__|test|tests)\/|\.test\.[cm]?[jt]sx?$|jest\.[\w.]*setup\.[jt]s$/.test(path)
+  );
+}
+
+/**
+ * The type assertions a file hides from Biome with a suppression comment.
+ * They still count: a suppression would take a place out of the count for
+ * good.
+ */
+export function suppressedAssertions(text) {
+  return (
+    text.match(/biome-ignore(?:-all|-start)?\s+lint\/nursery\/noUnsafeTypeAssertion\b/g)?.length ??
+    0
+  );
+}
+
+/**
  * A JS or TS source with comments blanked and the contents of string and
  * template literals blanked. Every character keeps its offset and line.
  */

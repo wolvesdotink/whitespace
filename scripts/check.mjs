@@ -7,13 +7,14 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  countsAssertions,
   FILE_RULES,
   hostileLints,
-  isJsTestFile,
   isText,
   operations,
   ratchet,
   routeTables,
+  suppressedAssertions,
 } from "./rules.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -61,8 +62,9 @@ for (const path of files) {
   if (path.endsWith(".md")) findings.push(...routeTables(path, read(path), ops));
 }
 
-// Type assertions Biome cannot prove safe, in code outside tests. Tests
-// cast on purpose to feed wrong types, so they are not counted.
+// Type assertions Biome cannot prove safe, in code outside tests, test
+// support included. Tests cast on purpose to feed wrong types, so they are
+// not counted. A place hidden with a biome-ignore comment still counts.
 const ASSERTIONS_BASELINE = "scripts/baseline/type-assertions.json";
 const biome = spawnSync(
   "pnpm",
@@ -81,8 +83,13 @@ const biome = spawnSync(
 if (biome.status !== 0 && biome.status !== 1) throw new Error(`biome failed: ${biome.status}`);
 const counts = {};
 for (const { location } of JSON.parse(biome.stdout).diagnostics) {
-  if (isJsTestFile(location.path)) continue;
+  if (!countsAssertions(location.path)) continue;
   counts[location.path] = (counts[location.path] ?? 0) + 1;
+}
+for (const path of files) {
+  if (!countsAssertions(path)) continue;
+  const hidden = suppressedAssertions(read(path));
+  if (hidden > 0) counts[path] = (counts[path] ?? 0) + hidden;
 }
 findings.push(
   ...ratchet(
@@ -90,7 +97,7 @@ findings.push(
     ASSERTIONS_BASELINE,
     JSON.parse(read(ASSERTIONS_BASELINE)),
     counts,
-    "check the value first (a type guard, or one parse function at the boundary) so no `as` is needed, or put `// biome-ignore lint/nursery/noUnsafeTypeAssertion: <reason>` on the line",
+    "check the value first (a type guard, or one parse function at the boundary) so no `as` is needed. A biome-ignore comment does not take a place out of the count",
   ),
 );
 
