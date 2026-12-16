@@ -14,7 +14,14 @@ import {
   RTL_NAME,
   RTL_TEXT,
 } from "../testing/fixtures";
-import { memoryApi, profileOf, refused, textPost, type World } from "../testing/memoryApi";
+import {
+  deferred,
+  memoryApi,
+  profileOf,
+  refused,
+  textPost,
+  type World,
+} from "../testing/memoryApi";
 import { type Look, renderScreens } from "../testing/screens";
 
 const en = MESSAGES.en;
@@ -129,6 +136,34 @@ it("says how to find someone when the feed is empty, and leads to Explore", asyn
   expect(screen.getByText(en["feed.emptyBody"])).toBeOnTheScreen();
   await fireEvent.press(screen.getByRole("button", { name: en["feed.emptyAction"] }));
   expect(screen).toHavePathname("/explore");
+});
+
+it.each([
+  ["Show older posts", false],
+  ["Try again after a failed next page", true],
+])("offers %s only once a refresh has ended", async (_, failed) => {
+  const memory = memoryApi(world(), { pageSize: 2 });
+  await renderFeed(memory.api);
+  await screen.findByText("Morning light on the harbour.");
+  const name = failed ? en["common.tryAgain"] : en["timeline.loadMore"];
+  if (failed) {
+    memory.queue("readFeed", refused({ kind: "server" }));
+    await fireEvent.press(screen.getByRole("button", { name: en["timeline.loadMore"] }));
+    await screen.findByText(en["problem.server"]);
+  }
+  const older = () => memory.requests.filter((r) => r === "GET /posts/feed?cursor=2").length;
+  const before = older();
+  const refreshed = deferred<Awaited<ReturnType<AccountApi["readFeed"]>>>();
+  memory.queue("readFeed", refreshed.promise);
+  await fireEvent.press(screen.getByRole("button", { name: en["feed.refresh"] }));
+  expect(screen.getByRole("button", { name })).toBeDisabled();
+  await fireEvent.press(screen.getByRole("button", { name }));
+  expect(older()).toBe(before);
+  await act(async () => refreshed.resolve(await memory.api.readFeed(null)));
+  expect(screen.getByRole("button", { name: en["timeline.loadMore"] })).toBeEnabled();
+  await fireEvent.press(screen.getByRole("button", { name: en["timeline.loadMore"] }));
+  expect(await screen.findByText("A post by an account without a name.")).toBeOnTheScreen();
+  expect(older()).toBe(before + 1);
 });
 
 it("speaks German", async () => {

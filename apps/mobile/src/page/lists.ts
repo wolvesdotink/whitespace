@@ -65,6 +65,7 @@ export function listMore<T extends { readonly id: string }>(
         retry: {
           label: intl.formatMessage({ id: "common.tryAgain" }),
           onPress: () => void list.loadMore(),
+          disabled: snapshot.refreshing,
         },
       };
     }
@@ -74,6 +75,8 @@ export function listMore<T extends { readonly id: string }>(
         load: {
           label: intl.formatMessage({ id: labels.loadMore }),
           onPress: () => void list.loadMore(),
+          // The refresh replaces the cursor, so the next page waits for it.
+          disabled: snapshot.refreshing,
         },
       };
   }

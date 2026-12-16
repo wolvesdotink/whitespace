@@ -60,7 +60,12 @@ export type TimelineMore =
   | { readonly kind: "loading"; readonly label: string }
   | { readonly kind: "error"; readonly message: string; readonly retry: Action };
 
-type Action = { readonly label: string; readonly onPress: () => void };
+type Action = {
+  readonly label: string;
+  readonly onPress: () => void;
+  /** Shown but not taking taps, such as the next page while a refresh runs. */
+  readonly disabled?: boolean;
+};
 
 /** What a timeline without posts says, and what to do next. */
 export type TimelineEmpty = {
