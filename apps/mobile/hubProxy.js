@@ -1,7 +1,8 @@
-// What the dev server forwards to a hub on this machine, and to whom. Kept
-// apart from metro.config.js so the tests can check it against the API
-// document.
+// What the dev server forwards to a hub on this machine, to whom, and how.
+// Kept apart from metro.config.js so the tests can check it against the API
+// document, and so the browser tests' server forwards by the same rules.
 
+const http = require("node:http");
 const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
 
@@ -48,4 +49,61 @@ function forThisMachine(host) {
   return match !== null && LOCAL_NAMES.has(match[1]);
 }
 
-module.exports = { forThisMachine, fromThisMachine, hubRoutes, hubSegments };
+/** The hub to forward to, if `value` is a cleartext address on this machine. */
+function hubTarget(value) {
+  if (value === undefined || value === "") return null;
+  const url = new URL(value);
+  if (url.protocol !== "http:" || !["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)) {
+    throw new Error(
+      "WS_HUB_PROXY must be an http address on this machine, such as http://127.0.0.1:8080",
+    );
+  }
+  return url;
+}
+
+/**
+ * A Connect-style middleware that forwards the hub's routes to `target`,
+ * a URL from `hubTarget`, keeping the path, which each signature covers.
+ * Other requests go to `next`. A hub request from another machine, or one
+ * that does not name this machine in its `Host` header, gets 403. A hub
+ * that does not answer gets 502.
+ */
+function forwardToHub(target, routes = hubRoutes()) {
+  return (request, response, next) => {
+    if (!routes.test(request.url ?? "")) return next();
+    if (!fromThisMachine(request.socket.remoteAddress) || !forThisMachine(request.headers.host)) {
+      response.writeHead(403, { "Content-Type": "text/plain" });
+      response.end("The dev server forwards hub requests only from this machine, to localhost.\n");
+      return;
+    }
+    const headers = { ...request.headers, host: target.host };
+    const forwarded = http.request(
+      {
+        protocol: target.protocol,
+        hostname: target.hostname.replace(/^\[|\]$/g, ""),
+        port: target.port,
+        method: request.method,
+        path: request.url,
+        headers,
+      },
+      (answer) => {
+        response.writeHead(answer.statusCode ?? 502, answer.headers);
+        answer.pipe(response);
+      },
+    );
+    forwarded.on("error", () => {
+      if (!response.headersSent) response.writeHead(502);
+      response.end();
+    });
+    request.pipe(forwarded);
+  };
+}
+
+module.exports = {
+  forThisMachine,
+  forwardToHub,
+  fromThisMachine,
+  hubRoutes,
+  hubSegments,
+  hubTarget,
+};
