@@ -161,6 +161,19 @@ fn corrupt_data_is_malformed() {
         "malformed"
     );
 
+    // A lossy WebP whose frame header gives width 0. The VP8 data starts at
+    // byte 20 with a 3-byte frame tag and the start code 9d 01 2a, then the
+    // width and the height, 14 bits each.
+    let mut webp = webp_encode(4, 4, &gradient_rgb(4, 4), true, false);
+    assert_eq!(&webp[12..16], b"VP8 ");
+    assert_eq!(&webp[23..26], &[0x9d, 0x01, 0x2a]);
+    webp[26] = 0;
+    webp[27] = 0;
+    assert_eq!(
+        inspect(&webp, ImageType::Webp).unwrap_err().code(),
+        "malformed"
+    );
+
     // A JPEG frame header with 2 components.
     let mut jpeg = fixture("grey.jpg");
     let at = jpeg_sof(&jpeg) + 9;

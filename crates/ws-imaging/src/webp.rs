@@ -113,6 +113,9 @@ pub(crate) fn decode(
     let mut decoder = WebPDecoder::new(Cursor::new(bytes)).map_err(bad)?;
     decoder.set_memory_limit(limits.decoded_bytes_usize());
     let (width, height) = decoder.dimensions();
+    if width == 0 || height == 0 {
+        return Err(Refusal::Malformed("a WebP with width or height 0"));
+    }
     if decoder.is_animated() != walk.animated
         || (walk.animated && decoder.num_frames() != walk.frames)
     {
