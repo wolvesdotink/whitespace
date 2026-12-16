@@ -200,7 +200,8 @@ pub(crate) const fn detail(code: Code) -> &'static str {
         }
         Code::ImageOverLimit => {
             "These images are above the hub's limits: at most 64 MiB, 16384 pixels on a side, \
-             2^26 pixels and 64 KiB of metadata, and one frame."
+             2^26 pixels, 64 KiB of metadata, one frame, and 512 MiB of decoding memory, \
+             which large lossless WebP images can pass."
         }
         Code::ImageTruncated => "These images end before their data does. Upload them whole.",
         Code::ImageTrailingData => "Bytes follow the end of these images. Remove them.",
@@ -450,6 +451,53 @@ mod tests {
             };
             assert_eq!(scanned_type(media_type), expected, "{code}");
         }
+    }
+
+    /// The numbers of `limits` as the detail of `image_over_limit` and
+    /// the README write them: the input, the side, the pixels, the
+    /// metadata and the decoding memory. Each must be a whole number of
+    /// the unit it is written in, and the texts say "one frame".
+    fn stated_limits(limits: &ImageLimits) -> [String; 5] {
+        assert_eq!(limits.max_input_bytes % (1 << 20), 0);
+        assert_eq!(limits.max_decoded_bytes % (1 << 20), 0);
+        assert_eq!(limits.max_metadata_bytes % (1 << 10), 0);
+        assert_eq!(limits.max_width, limits.max_height);
+        assert!(limits.max_pixels.is_power_of_two());
+        assert_eq!(limits.max_total_pixels, limits.max_pixels);
+        assert_eq!(limits.max_frames, 1, "the texts say one frame");
+        [
+            format!("{} MiB", limits.max_input_bytes >> 20),
+            limits.max_width.to_string(),
+            format!("2^{}", limits.max_pixels.trailing_zeros()),
+            format!("{} KiB", limits.max_metadata_bytes >> 10),
+            format!("{} MiB", limits.max_decoded_bytes >> 20),
+        ]
+    }
+
+    #[test]
+    fn the_over_limit_detail_states_the_scanners_limits() {
+        let [input, side, pixels, metadata, decoded] = stated_limits(&ImageLimits::DEFAULT);
+        assert_eq!(
+            detail(Code::ImageOverLimit),
+            format!(
+                "These images are above the hub's limits: at most {input}, {side} pixels on a \
+                 side, {pixels} pixels, {metadata} of metadata, one frame, and {decoded} of \
+                 decoding memory, which large lossless WebP images can pass."
+            )
+        );
+    }
+
+    #[test]
+    fn the_readme_states_the_scanners_limits() {
+        let [input, side, pixels, metadata, decoded] = stated_limits(&ImageLimits::DEFAULT);
+        let list = format!(
+            "({input} of input, {side} pixels on a side, {pixels} pixels, {decoded} of decoder \
+             memory, one frame, {metadata} of metadata)"
+        );
+        assert!(
+            include_str!("../README.md").contains(&list),
+            "the README does not list {list}"
+        );
     }
 
     #[test]
