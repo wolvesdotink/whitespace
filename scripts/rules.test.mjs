@@ -12,6 +12,7 @@ import {
   headingCase,
   homePath,
   jsTestClock,
+  ratchet,
   rustTestClock,
   secretLiteral,
   titleCaseWord,
@@ -172,4 +173,22 @@ test("@ts-ignore and a reasonless @ts-expect-error are caught", () => {
     "ts-suppression:1",
     "ts-suppression:2",
   ]);
+});
+
+test("a counted baseline refuses a new place and asks to lower the count when one goes", () => {
+  const baseline = { "a.ts": 2, "gone.ts": 1 };
+  const counts = { "a.ts": 3, "new.ts": 1 };
+  const found = ratchet("type-assertion", "b.json", baseline, counts, "help");
+  assert.deepEqual(
+    found.map(({ path, message }) => `${path}: ${message.split(":")[0]}`),
+    [
+      "a.ts: 3 place(s) where the baseline allows 2",
+      "gone.ts: 0 place(s) left of 1",
+      "new.ts: 1 place(s) where the baseline allows 0",
+    ],
+  );
+  assert.deepEqual(
+    ratchet("type-assertion", "b.json", baseline, { "a.ts": 2, "gone.ts": 1 }, ""),
+    [],
+  );
 });

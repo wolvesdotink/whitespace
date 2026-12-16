@@ -6,7 +6,7 @@
 //! module README), so the tests play the hub's directory role here with
 //! keys they generate.
 
-#![allow(dead_code)] // Each test target uses part of it.
+#![allow(dead_code, reason = "each test target uses part of these helpers")]
 
 use serde_json::{Value, json};
 use ws_crypto::{SignatureAlgorithm, SigningKey};

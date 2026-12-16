@@ -17,6 +17,12 @@
 //! seconds), and exits with status 0. So the worker exits at most 45
 //! seconds after the signal.
 
+#![allow(
+    clippy::print_stdout,
+    clippy::print_stderr,
+    reason = "a command-line program: startup errors go to stderr before logging is set up"
+)]
+
 use std::process::ExitCode;
 use std::time::Duration;
 

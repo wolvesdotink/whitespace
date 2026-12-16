@@ -44,7 +44,9 @@ pub(crate) const SEALED_EXPORT: &str = "application/vnd.whitespace.sealed-export
 /// decapsulation key.
 #[derive(ToSchema)]
 #[schema(value_type = String, format = Binary)]
-pub struct SealedExportBytes(#[allow(dead_code)] Vec<u8>);
+pub struct SealedExportBytes(
+    #[allow(dead_code, reason = "never built: the type only describes the body")] Vec<u8>,
+);
 
 /// The body of an export request.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -547,8 +549,7 @@ fn describe(error: &ExportError) -> String {
 /// that holds the export transaction.
 struct Writer {
     conn: Dedicated,
-    /// Only the test hooks read it.
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg_attr(not(test), allow(dead_code, reason = "only the test hooks read it"))]
     env: Env,
     account: AccountId,
     header: BundleHeader,

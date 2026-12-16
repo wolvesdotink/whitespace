@@ -24,7 +24,7 @@
 //! acknowledgement. `tests/provider.rs` and the tests in `bins/ws-api` use
 //! a real provider instead.
 
-#![allow(dead_code)]
+#![allow(dead_code, reason = "each test target uses part of these helpers")]
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};

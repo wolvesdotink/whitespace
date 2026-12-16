@@ -20,7 +20,7 @@
 //! The tests in `bins/ws-api` run the same routes with the real identity
 //! module.
 
-#![allow(dead_code)]
+#![allow(dead_code, reason = "each test target uses part of these helpers")]
 
 use std::time::{Duration, Instant};
 

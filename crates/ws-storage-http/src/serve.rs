@@ -640,7 +640,9 @@ pub struct ConnectionAdmission {
 /// A connection's place under [`ConnectionAdmission`]. Dropping it frees
 /// the place.
 #[derive(Debug)]
-pub struct ConnectionPermit(#[allow(dead_code)] tokio::sync::OwnedSemaphorePermit);
+pub struct ConnectionPermit {
+    _permit: tokio::sync::OwnedSemaphorePermit,
+}
 
 impl ConnectionAdmission {
     /// The admission of [`Limits::max_connections`] connections, refused
@@ -658,7 +660,7 @@ impl ConnectionAdmission {
     /// refusals run, and returns `None`.
     pub fn admit(&self, stream: TcpStream) -> Option<(TcpStream, ConnectionPermit)> {
         match Arc::clone(&self.connections).try_acquire_owned() {
-            Ok(permit) => Some((stream, ConnectionPermit(permit))),
+            Ok(permit) => Some((stream, ConnectionPermit { _permit: permit })),
             Err(_) => {
                 if let Ok(permit) = Arc::clone(&self.refusals).try_acquire_owned() {
                     let retry_after = self.retry_after;

@@ -354,3 +354,36 @@ export const FILE_RULES = [
   jsTestClock,
   tsSuppression,
 ];
+
+// ---------------------------------------------------------------------------
+// Counted baselines: a lint the existing code breaks in many places applies
+// to new code by a count per file that may only shrink.
+
+/**
+ * Compares the count per file with the committed baseline. A count above
+ * the baseline is a new place; a count below it means the baseline file
+ * must be lowered, so the count cannot creep back up.
+ */
+export function ratchet(name, baselinePath, baseline, counts, help) {
+  const findings = [];
+  for (const path of new Set([...Object.keys(baseline), ...Object.keys(counts)])) {
+    const allowedCount = baseline[path] ?? 0;
+    const count = counts[path] ?? 0;
+    if (count > allowedCount) {
+      findings.push({
+        rule: name,
+        path,
+        line: 1,
+        message: `${count} place(s) where the baseline allows ${allowedCount}: ${help}`,
+      });
+    } else if (count < allowedCount) {
+      findings.push({
+        rule: name,
+        path,
+        line: 1,
+        message: `${count} place(s) left of ${allowedCount}: lower its count in ${baselinePath} to ${count}${count === 0 ? " (remove the entry)" : ""}`,
+      });
+    }
+  }
+  return findings;
+}

@@ -12,7 +12,7 @@
 //! only from the verified caller. The tests in `bins/ws-api` run the same
 //! routes with real signatures.
 
-#![allow(dead_code)]
+#![allow(dead_code, reason = "each test target uses part of these helpers")]
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};

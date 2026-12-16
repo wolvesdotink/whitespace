@@ -2,11 +2,11 @@
 // track, and prints each finding as path:line with what to do instead.
 // Exits 1 on any finding. scripts/check.sh runs it with the other checks.
 
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { FILE_RULES, isText } from "./rules.mjs";
+import { FILE_RULES, isJsTestFile, isText, ratchet } from "./rules.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -41,6 +41,39 @@ for (const path of files) {
   const text = read(path);
   for (const rule of FILE_RULES) findings.push(...rule(path, text));
 }
+
+// Type assertions Biome cannot prove safe, in code outside tests. Tests
+// cast on purpose to feed wrong types, so they are not counted.
+const ASSERTIONS_BASELINE = "scripts/baseline/type-assertions.json";
+const biome = spawnSync(
+  "pnpm",
+  [
+    "exec",
+    "biome",
+    "lint",
+    "--only=nursery/noUnsafeTypeAssertion",
+    "--reporter=json",
+    "--max-diagnostics=none",
+    ".",
+  ],
+  // Biome exits 1 when it finds anything; the JSON on stdout is what counts.
+  { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 1 << 26 },
+);
+if (biome.status !== 0 && biome.status !== 1) throw new Error(`biome failed: ${biome.status}`);
+const counts = {};
+for (const { location } of JSON.parse(biome.stdout).diagnostics) {
+  if (isJsTestFile(location.path)) continue;
+  counts[location.path] = (counts[location.path] ?? 0) + 1;
+}
+findings.push(
+  ...ratchet(
+    "type-assertion",
+    ASSERTIONS_BASELINE,
+    JSON.parse(read(ASSERTIONS_BASELINE)),
+    counts,
+    "check the value first (a type guard, or one parse function at the boundary) so no `as` is needed, or put `// biome-ignore lint/nursery/noUnsafeTypeAssertion: <reason>` on the line",
+  ),
+);
 
 for (const { rule, path, line, message } of findings) {
   console.error(`${path}:${line}: [${rule}] ${message}`);

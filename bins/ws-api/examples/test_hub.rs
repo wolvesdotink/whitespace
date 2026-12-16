@@ -45,6 +45,12 @@
 //! DATABASE_URL=postgres://... cargo run -p ws-api --example test_hub -- --drop ws_test_hub_0123456789abcdef 0123456789abcdef
 //! ```
 
+#![allow(
+    clippy::print_stdout,
+    clippy::print_stderr,
+    reason = "the test hub tells the test that starts it its address on stdout and its errors on stderr"
+)]
+
 use std::io::Read;
 use std::process::ExitCode;
 

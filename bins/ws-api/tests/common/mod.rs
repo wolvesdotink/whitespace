@@ -1,6 +1,6 @@
 //! Helpers shared by the ws-api integration tests.
 
-#![allow(dead_code)]
+#![allow(dead_code, reason = "each test target uses part of these helpers")]
 
 pub mod devices;
 pub mod hub;

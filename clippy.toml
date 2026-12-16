@@ -1,0 +1,2 @@
+# Tests may print what they measured (see bins/ws-api/tests/metering.rs).
+allow-print-in-tests = true

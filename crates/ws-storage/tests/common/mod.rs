@@ -7,7 +7,7 @@
 //! the test hooks, which exist only in the unit test build; `src/tests`
 //! adds them through [`Setup`].
 
-#![allow(dead_code)]
+#![allow(dead_code, reason = "each test target uses part of these helpers")]
 
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
@@ -283,7 +283,10 @@ impl Fixture {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "one per field of the page it signs"
+    )]
     pub fn page_with(
         &self,
         provider: ProviderId,
