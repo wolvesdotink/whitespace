@@ -77,6 +77,7 @@ pub fn manual_registry(clock: &Arc<ManualClock>) -> ModuleRegistry {
         .and_then(|r| r.register(ws_posts::Posts::new()))
         .and_then(|r| r.register(ws_media::Media::new()))
         .and_then(|r| r.register(ws_directory::Directory::new()))
+        .and_then(|r| r.register(ws_costs::Costs::new()))
         .unwrap_or_else(|err| panic!("{err}"));
     registry
 }
@@ -117,13 +118,54 @@ impl Setup {
         )
     }
 
+    /// As [`start_hosted`](Self::start_hosted), with the provider on
+    /// `clock` and the costs module on `costs_clock`: the hub keys start
+    /// without hosted storage, then hosted storage starts on the keys they
+    /// checked, with its system time from `clock`. The grant key check of
+    /// the directory's start is left out.
+    pub async fn start_hosted_with_clock(
+        pool: PgPool,
+        limits: Limits,
+        config: &HostedConfig,
+        provider_pool: PgPool,
+        clock: ws_storage::ManualClock,
+        costs_clock: Arc<ws_costs::ManualClock>,
+    ) -> (Self, Hosted) {
+        let (setup, hosted) = Self::build_with(
+            pool,
+            limits,
+            Some((config, provider_pool)),
+            None,
+            Some((clock, costs_clock)),
+        )
+        .await;
+        (
+            setup,
+            hosted.unwrap_or_else(|| panic!("hosted storage did not start")),
+        )
+    }
+
     async fn build(
         pool: PgPool,
         limits: Limits,
         hosted: Option<(&HostedConfig, PgPool)>,
         limit_clock: Option<Arc<dyn ws_api::rate_limit::Clock>>,
     ) -> (Self, Option<Hosted>) {
-        let registry = ws_app::registry().unwrap_or_else(|err| panic!("{err}"));
+        Self::build_with(pool, limits, hosted, limit_clock, None).await
+    }
+
+    async fn build_with(
+        pool: PgPool,
+        limits: Limits,
+        hosted: Option<(&HostedConfig, PgPool)>,
+        limit_clock: Option<Arc<dyn ws_api::rate_limit::Clock>>,
+        clocks: Option<(ws_storage::ManualClock, Arc<ws_costs::ManualClock>)>,
+    ) -> (Self, Option<Hosted>) {
+        let (provider_clock, costs) = match clocks {
+            Some((provider, costs)) => (Some(provider), ws_costs::Costs::with_clock(costs)),
+            None => (None, ws_costs::Costs::new()),
+        };
+        let registry = ws_app::registry_with_costs(costs).unwrap_or_else(|err| panic!("{err}"));
         registry
             .migrate(&pool)
             .await
@@ -149,6 +191,10 @@ impl Setup {
             settings.grant_key = Some(key.clone());
         }
         let clock = ws_identity::IdentityDirectory::new();
+        let (hosted, manual) = match provider_clock {
+            Some(provider_clock) => (None, hosted.map(|h| (h, provider_clock))),
+            None => (hosted, None),
+        };
         let ws_api::Started {
             media_key,
             directory,
@@ -156,6 +202,23 @@ impl Setup {
         } = ws_api::start_hub(&pool, &clock, settings, hosted)
             .await
             .unwrap_or_else(|err| panic!("{err}"));
+        let hosted = match manual {
+            None => hosted,
+            Some(((config, provider_pool), provider_clock)) => Some(
+                // A short pause between the tries of the first metering
+                // step, so a start whose step fails every try is quick.
+                ws_api::hosted::claim(config, provider_pool)
+                    .await
+                    .unwrap_or_else(|err| panic!("{err}"))
+                    .first_step_pause(std::time::Duration::from_millis(10))
+                    .start_with_clock(config, directory.keys(), provider_clock)
+                    .await
+                    .unwrap_or_else(|err| panic!("{err}")),
+            ),
+        };
+        if hosted.is_some() {
+            metering_started(&pool).await;
+        }
         let mut state = ws_api::state(&registry, pool, audience, media_key.clone(), directory);
         if let Some(hosted) = &hosted {
             state = ws_api::with_hosted_media(state, hosted.media.clone());
@@ -447,4 +510,15 @@ pub fn request(method: &str, path: &str, body: String, signature: Option<&str>) 
     builder
         .body(Body::from(body))
         .unwrap_or_else(|err| panic!("{err}"))
+}
+
+/// Checks that hosted storage ran its first metering step before its
+/// start returned: the cursor row is there, so a test's own steps never
+/// run beside the start's and nothing served before it is lost.
+async fn metering_started(pool: &PgPool) {
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM storage.metering")
+        .fetch_one(pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(rows, 1, "the start returned before its metering step");
 }

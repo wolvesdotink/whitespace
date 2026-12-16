@@ -133,6 +133,71 @@ pub async fn publish<E: Event>(
     Ok(envelope.id)
 }
 
+/// Writes every event of `events` to the outbox inside `tx`, in one
+/// statement, and returns their ids in order.
+///
+/// It does what [`publish`] does for each event, so the events, their
+/// accounts and their deliveries commit together or not at all. One
+/// statement keeps the time a caller spends writing them, and so the time
+/// it holds its locks, short however many events there are.
+pub async fn publish_all<E: Event>(
+    tx: &mut Transaction<'_, Postgres>,
+    events: &[E],
+) -> Result<Vec<Uuid>, Error> {
+    let mut ids = Vec::with_capacity(events.len());
+    let mut topics = Vec::with_capacity(events.len());
+    let mut payloads = Vec::with_capacity(events.len());
+    let mut times = Vec::with_capacity(events.len());
+    let mut named_events = Vec::new();
+    let mut named_accounts: Vec<Vec<u8>> = Vec::new();
+    for event in events {
+        let envelope = EventEnvelope::new(event)?;
+        let mut accounts: Vec<Vec<u8>> = event
+            .accounts()
+            .iter()
+            .map(|a| a.as_bytes().to_vec())
+            .collect();
+        accounts.sort_unstable();
+        accounts.dedup();
+        for account in accounts {
+            named_events.push(envelope.id);
+            named_accounts.push(account);
+        }
+        ids.push(envelope.id);
+        topics.push(envelope.topic);
+        payloads.push(envelope.payload);
+        times.push(envelope.occurred_at);
+    }
+    if ids.is_empty() {
+        return Ok(ids);
+    }
+    sqlx::query(
+        "WITH event AS ( \
+             INSERT INTO ws_core.events (id, topic, payload, occurred_at, accounts_recorded) \
+             SELECT i, t, p, o, true \
+             FROM unnest($1::uuid[], $2::text[], $3::jsonb[], $4::timestamptz[]) \
+                 WITH ORDINALITY AS u (i, t, p, o, n) \
+             ORDER BY n \
+             RETURNING id, topic \
+         ), named AS ( \
+             INSERT INTO ws_core.event_accounts (event_id, account) \
+             SELECT e, a FROM unnest($5::uuid[], $6::bytea[]) AS u (e, a) \
+         ) \
+         INSERT INTO ws_core.deliveries (event_id, handler) \
+         SELECT event.id, s.handler \
+         FROM event JOIN ws_core.subscriptions s ON s.topic = event.topic",
+    )
+    .bind(&ids)
+    .bind(&topics)
+    .bind(&payloads)
+    .bind(&times)
+    .bind(&named_events)
+    .bind(&named_accounts)
+    .execute(&mut **tx)
+    .await?;
+    Ok(ids)
+}
+
 #[cfg(test)]
 mod tests {
     use serde::Deserialize;

@@ -175,6 +175,7 @@ use crate::env::Env;
 
 pub use clock::{Clock, ManualClock, SystemClock};
 pub use directory::IdentityDirectory;
+pub use env::DELETION_LOCK_TIMEOUT;
 pub use error::{Code, Place, Refusal, status};
 pub use export_route::{NewExport, SealedExportBytes};
 pub use routes::{

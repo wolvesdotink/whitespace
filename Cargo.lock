@@ -3921,6 +3921,7 @@ dependencies = [
  "uuid",
  "ws-app",
  "ws-core",
+ "ws-costs",
  "ws-crypto",
  "ws-directory",
  "ws-ffi",
@@ -3946,6 +3947,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "ws-core",
+ "ws-costs",
  "ws-directory",
  "ws-identity",
  "ws-media",
@@ -3972,6 +3974,26 @@ dependencies = [
  "utoipa",
  "utoipa-axum",
  "uuid",
+ "ws-protocol",
+]
+
+[[package]]
+name = "ws-costs"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "proptest",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "time",
+ "tokio",
+ "tower",
+ "tracing",
+ "utoipa",
+ "utoipa-axum",
+ "uuid",
+ "ws-core",
  "ws-protocol",
 ]
 
@@ -4185,6 +4207,7 @@ dependencies = [
  "rustix",
  "sqlx",
  "thiserror",
+ "time",
  "tokio",
  "tracing",
  "ws-core",

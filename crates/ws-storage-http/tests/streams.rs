@@ -802,6 +802,7 @@ mod storage_stalls {
             ProviderOptions {
                 uploads: UploadPolicy::new(),
                 watch: WATCH,
+                ..ProviderOptions::default()
             },
         )
         .unwrap();

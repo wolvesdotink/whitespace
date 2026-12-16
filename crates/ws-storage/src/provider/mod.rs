@@ -7,6 +7,7 @@ mod delist;
 mod download;
 mod end;
 mod lease;
+mod meter;
 mod recovery;
 mod sweep;
 mod upload;
@@ -53,6 +54,8 @@ pub(crate) const BATCH: u32 = 256;
 ///   piece and [`Upload::finish`] or [`Upload::abort`] (section 10.3);
 /// - [`accept_lease`](Self::accept_lease) (sections 10.4 and 10.5);
 /// - [`open`](Self::open), then [`Download::next_chunk`] (section 11);
+/// - [`meter`](Self::meter) regularly, with a state store on Postgres,
+///   to hand the usage of stored and served bytes to a sink;
 /// - [`sweep`](Self::sweep) regularly, at least every few minutes, so that
 ///   bytes are deleted within the hour section 10.4 allows;
 /// - [`delist_status`](Self::delist_status) for the cursor to ask the
@@ -109,6 +112,9 @@ struct Inner<B, S, K, C> {
     /// when it detaches their generation: a delisting or a deletion
     /// decision.
     downloads: end::Downloads,
+    /// Bytes handed out by downloads since the last metering step, by UTC
+    /// day and content id. See [`crate::meter`].
+    served: crate::meter::ServedCounts,
     #[cfg(test)]
     hooks: Hooks,
     /// The claim on the backend. The last field, so that it is released
@@ -355,6 +361,7 @@ where
                 abandoned: Mutex::new(VecDeque::new()),
                 draining: tokio::sync::Mutex::new(()),
                 downloads: end::Downloads::default(),
+                served: crate::meter::ServedCounts::default(),
                 #[cfg(test)]
                 hooks,
                 claim,

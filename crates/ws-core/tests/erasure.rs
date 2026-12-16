@@ -140,6 +140,46 @@ async fn publish_records_each_named_account_once(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
+async fn publish_all_writes_each_event_its_accounts_and_deliveries(pool: PgPool) {
+    let fail = Arc::new(AtomicBool::new(false));
+    module(&fail).migrate(&pool).await.unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    let ids = ws_core::publish_all(
+        &mut tx,
+        &[Mention::of(&[X, Y, X]), Mention::of(&[]), Mention::of(&[Y])],
+    )
+    .await
+    .unwrap();
+    assert!(
+        ws_core::publish_all::<Mention>(&mut tx, &[])
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    tx.commit().await.unwrap();
+    assert_eq!(ids.len(), 3);
+    let named: std::collections::BTreeSet<(uuid::Uuid, Vec<u8>)> =
+        sqlx::query_as("SELECT event_id, account FROM ws_core.event_accounts")
+            .fetch_all(&pool)
+            .await
+            .unwrap()
+            .into_iter()
+            .collect();
+    let expected = [
+        (ids[0], X.as_bytes().to_vec()),
+        (ids[0], Y.as_bytes().to_vec()),
+        (ids[2], Y.as_bytes().to_vec()),
+    ];
+    assert_eq!(named, expected.into_iter().collect());
+    assert_eq!(count(&pool, "SELECT count(*) FROM ws_core.events").await, 3);
+    assert_eq!(
+        count(&pool, "SELECT count(*) FROM ws_core.deliveries").await,
+        3,
+        "one delivery per event for the one handler of the topic"
+    );
+}
+
+#[sqlx::test(migrations = false)]
 async fn an_erasure_finishes_only_when_every_handler_is_done(pool: PgPool) {
     let fail = Arc::new(AtomicBool::new(true));
     let registry = module(&fail);

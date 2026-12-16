@@ -21,13 +21,14 @@ use axum::http::{Request, StatusCode, header};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use common::devices::{Device, Setup, hex, now, request};
+use common::scan::{places, scan};
 use common::{Reply, get};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use ws_api::config::{HostedConfig, Limits, STORAGE_PATH};
 use ws_api::hosted::Hosted;
-use ws_core::{AppState, Dispatcher, DispatcherConfig};
+use ws_core::{Dispatcher, DispatcherConfig};
 use ws_media::GrantKey;
 use ws_protocol::http::{GRANT_HEADER, encode_grant_header};
 use ws_protocol::identity::AccountDeletion;
@@ -96,6 +97,9 @@ async fn start_hosted(pool: &PgPool) -> (Setup, Hosted, TempDir) {
         retired_grant_key: None,
         limits: ws_media::Limits::default(),
         sweep_interval: std::time::Duration::from_secs(60),
+        meter_interval: std::time::Duration::from_secs(3600),
+        meter_lock_timeout: ws_api::config::DEFAULT_METER_LOCK_TIMEOUT,
+        meter_read_timeout: ws_storage::DEFAULT_METER_READ_TIMEOUT,
     };
     let provider_pool = PgPoolOptions::new()
         .max_connections(2)
@@ -162,6 +166,37 @@ async fn upload_and_register(setup: &Setup, device: &Device, grant: &str, bytes:
         .await;
     assert_status(&reply, StatusCode::CREATED);
     id
+}
+
+/// The object the deleted account stores at the hub's provider.
+const PHOTO: &[u8] = b"a photo of the deleted account";
+
+/// The rows of served bytes in the costs module: for any account, and for
+/// the platform.
+async fn costs_rows(pool: &PgPool) -> (i64, i64) {
+    let accounts: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM costs.account_days WHERE kind = 'served_bytes'")
+            .fetch_one(pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+    let platform: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM costs.platform_days WHERE kind = 'served_bytes'")
+            .fetch_one(pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+    (accounts, platform)
+}
+
+/// How many usage events in the outbox name `device`'s account.
+async fn usage_events_naming(pool: &PgPool, device: &Device) -> i64 {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM ws_core.events \
+         WHERE topic = 'usage.recorded' AND payload::text LIKE '%' || $1 || '%'",
+    )
+    .bind(hex(device.account.as_bytes()))
+    .fetch_one(pool)
+    .await
+    .unwrap_or_else(|err| panic!("{err}"))
 }
 
 /// What the deleted account leaves in every module before the deletion.
@@ -233,7 +268,7 @@ async fn fill(setup: &Setup) -> Filled {
     if setup.state.extension::<ws_media::HostedMedia>().is_some() {
         // A registered manifest with its object stored at the provider,
         // and a grant the account has not used yet.
-        let bytes = b"a photo of the deleted account".to_vec();
+        let bytes = PHOTO.to_vec();
         let (used, used_id) = grant(setup, &gone, &bytes).await;
         let manifest = upload_and_register(setup, &gone, &used, &bytes).await;
         let (_, unused_id) = grant(setup, &gone, b"a photo never uploaded").await;
@@ -266,7 +301,7 @@ fn deletion_path(device: &Device) -> String {
 async fn run_outbox(pool: &PgPool) {
     let registry = ws_app::registry().unwrap_or_else(|err| panic!("{err}"));
     let dispatcher = Dispatcher::new(
-        AppState::new(pool.clone()),
+        ws_app::handler_state(pool.clone()),
         &registry,
         DispatcherConfig::default(),
     )
@@ -275,115 +310,6 @@ async fn run_outbox(pool: &PgPool) {
         .run_until_idle()
         .await
         .unwrap_or_else(|err| panic!("{err}"));
-}
-
-/// Every column of every table outside the system schemas, as a quoted
-/// table name and a quoted column name.
-async fn every_column(pool: &PgPool) -> Vec<(String, String, String)> {
-    sqlx::query_as(
-        "SELECT c.table_schema || '.' || c.table_name,
-                quote_ident(c.table_schema) || '.' || quote_ident(c.table_name),
-                quote_ident(c.column_name)
-         FROM information_schema.columns c
-         JOIN information_schema.tables t
-           ON t.table_schema = c.table_schema AND t.table_name = c.table_name
-         WHERE t.table_type = 'BASE TABLE'
-           AND c.table_schema NOT IN ('pg_catalog', 'information_schema')
-           AND c.table_schema NOT LIKE 'pg\\_%'
-         ORDER BY 1, c.ordinal_position",
-    )
-    .fetch_all(pool)
-    .await
-    .unwrap_or_else(|err| panic!("{err}"))
-}
-
-/// The parts of the base64url form of `bytes` that do not depend on what
-/// comes before or after them, for each of the three offsets `bytes` can
-/// start at in a longer encoded value.
-fn base64_forms(bytes: &[u8]) -> Vec<String> {
-    (0..3)
-        .map(|offset| {
-            let mut padded = vec![0u8; offset];
-            padded.extend_from_slice(bytes);
-            let encoded = URL_SAFE_NO_PAD.encode(&padded);
-            let first = (offset * 8).div_ceil(6);
-            let end = padded.len() * 8 / 6;
-            encoded[first..end].to_owned()
-        })
-        .collect()
-}
-
-fn unhex(text: &str) -> Option<Vec<u8>> {
-    if !text.len().is_multiple_of(2) {
-        return None;
-    }
-    (0..text.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(text.get(i..i + 2)?, 16).ok())
-        .collect()
-}
-
-/// Where each needle occurs: for every column, the names of the needles
-/// some row of it holds in its text form. A `bytea` column reads as hex
-/// in its text form, so a needle in hex finds bytes anywhere in it, also
-/// inside an envelope. A needle of bytes is also searched in base64url, at
-/// each of the three offsets, as in a request header. Text stored as
-/// bytes, such as that header in a `bytea` column, reads as the hex of its
-/// characters, so every form is also searched as that hex.
-async fn scan(
-    pool: &PgPool,
-    needles: &BTreeMap<String, String>,
-) -> BTreeMap<String, BTreeSet<String>> {
-    let columns = every_column(pool).await;
-    assert!(
-        columns.iter().any(|(name, _, _)| name == "posts.posts"),
-        "the scan sees the module schemas"
-    );
-    let mut names = Vec::new();
-    let mut values = Vec::new();
-    for (name, value) in needles {
-        let mut forms = vec![value.clone()];
-        if let Some(bytes) = unhex(value) {
-            forms.extend(base64_forms(&bytes));
-        }
-        for form in forms {
-            names.extend([name.clone(), name.clone()]);
-            values.extend([hex(form.as_bytes()), form]);
-        }
-    }
-    let mut found = BTreeMap::new();
-    for (name, table, column) in columns {
-        let sql = format!(
-            "SELECT coalesce(array_agg(DISTINCT n.name ORDER BY n.name), '{{}}')
-             FROM unnest($1::text[], $2::text[]) AS n (name, value)
-             WHERE EXISTS (SELECT 1 FROM {table} WHERE position(n.value IN {column}::text) > 0)"
-        );
-        let hits: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
-            .bind(&names)
-            .bind(&values)
-            .fetch_one(pool)
-            .await
-            .unwrap_or_else(|err| panic!("{name}.{column}: {err}"));
-        if !hits.is_empty() {
-            found.insert(
-                format!("{name}.{}", column.trim_matches('"')),
-                hits.into_iter().collect(),
-            );
-        }
-    }
-    found
-}
-
-fn places(entries: &[(&str, &[&str])]) -> BTreeMap<String, BTreeSet<String>> {
-    entries
-        .iter()
-        .map(|(place, names)| {
-            (
-                (*place).to_owned(),
-                names.iter().map(|name| (*name).to_owned()).collect(),
-            )
-        })
-        .collect()
 }
 
 /// How many key standing answers and root key statements the directory
@@ -450,8 +376,26 @@ async fn a_deleted_account_leaves_only_what_the_deletion_keeps(pool: PgPool) {
         needles,
         post_ids,
     } = &filled;
+    // The other account reads the deleted account's photo, and a metering
+    // step charges the bytes to the deleted account, its only holder.
+    let photo = ContentId::of(PHOTO).to_text();
+    let read = setup
+        .send(get(&format!("{STORAGE_PATH}/v1/objects/{photo}")))
+        .await;
+    assert_status(&read, StatusCode::OK);
+    let metered = hosted
+        .meter_now()
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(metered.served_bytes, PHOTO.len() as u128);
+    run_outbox(&pool).await;
+    assert_eq!(costs_rows(&pool).await, (1, 1));
     // The scan finds the data before the deletion: it is not blind.
     let before = scan(&pool, needles).await;
+    assert!(
+        before.contains_key("costs.account_days.account"),
+        "{before:#?}"
+    );
     for needle in needles.keys() {
         assert!(
             before.values().any(|names| names.contains(needle)),
@@ -521,6 +465,26 @@ async fn a_deleted_account_leaves_only_what_the_deletion_keeps(pool: PgPool) {
         assert_status(&setup.send(get(&path)).await, StatusCode::NOT_FOUND);
     }
 
+    // A metering step after the hub accepted the deletion and before the
+    // provider ended the account: its report still charges the account,
+    // for the bytes read now, and the sink must leave it out. An event
+    // that named it could outlive the erasure in the outbox.
+    let before_step = usage_events_naming(&pool, gone).await;
+    let read = setup
+        .send(get(&format!("{STORAGE_PATH}/v1/objects/{photo}")))
+        .await;
+    assert_status(&read, StatusCode::OK);
+    let metered = hosted
+        .meter_now()
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(metered.served_bytes, PHOTO.len() as u128);
+    assert_eq!(
+        usage_events_naming(&pool, gone).await,
+        before_step,
+        "a usage event after the deletion names the deleted account"
+    );
+
     run_outbox(&pool).await;
     assert_eq!(directory_answers(&pool, gone).await, (0, 0));
     let status = setup.send(get(&deletion_path(gone))).await;
@@ -548,6 +512,8 @@ async fn a_deleted_account_leaves_only_what_the_deletion_keeps(pool: PgPool) {
         ("storage.revoked_grants.grant_id", grants),
     ]);
     assert_eq!(scan(&pool, needles).await, kept);
+    // The costs module keeps the platform's total, which names nobody.
+    assert_eq!(costs_rows(&pool).await, (0, 1));
     let usage = hosted
         .media
         .storage()
@@ -604,6 +570,24 @@ async fn the_export_bundles_every_module(pool: PgPool) {
     let setup = Setup::start(pool.clone()).await;
     let filled = fill(&setup).await;
     let gone = &filled.gone;
+    // A day of usage, as hosted storage would report it. Yesterday's: the
+    // export leaves out the current day until it is over.
+    let usage = ws_core::UsageRecorded {
+        source: "test".to_owned(),
+        entries: vec![ws_core::UsageEntry::new(
+            &gone.account,
+            ws_core::day_of(ws_protocol::UnixTime::from_secs(now().as_secs() - 86_400)),
+            ws_core::UsageKind::ServedBytes,
+            1_000,
+        )],
+        platform: Vec::new(),
+    };
+    let mut tx = pool.begin().await.unwrap_or_else(|err| panic!("{err}"));
+    ws_core::publish(&mut tx, &usage)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    tx.commit().await.unwrap_or_else(|err| panic!("{err}"));
+    run_outbox(&pool).await;
     let (reply, bundle) = setup.export(gone).await;
     assert_status(&reply, StatusCode::OK);
     assert_eq!(
@@ -629,7 +613,7 @@ async fn the_export_bundles_every_module(pool: PgPool) {
     assert_eq!(header["hub"], json!(hex(setup.audience.as_bytes())));
     assert_eq!(
         header["sections"],
-        json!(["identity", "profiles", "social", "posts"])
+        json!(["identity", "profiles", "social", "posts", "costs"])
     );
     let end = &lines[lines.len() - 1];
     assert_eq!(end["type"], "end");
@@ -655,6 +639,7 @@ async fn the_export_bundles_every_module(pool: PgPool) {
         ("social", "follower"),
         ("posts", "post"),
         ("posts", "deleted_post"),
+        ("costs", "usage"),
     ]
     .into_iter()
     .map(|(section, kind)| (section.to_owned(), kind.to_owned()))
@@ -667,7 +652,7 @@ async fn the_export_bundles_every_module(pool: PgPool) {
         .collect();
     let mut sorted = order.clone();
     let rank = |section: &str| {
-        ["identity", "profiles", "social", "posts"]
+        ["identity", "profiles", "social", "posts", "costs"]
             .iter()
             .position(|s| *s == section)
     };

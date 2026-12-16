@@ -85,6 +85,7 @@ uuid = { version = "1.29.3", features = ["serde", "v7"] }
 wasm-bindgen = "=0.2.130"
 ws-app = { path = "crates/ws-app" }
 ws-core = { path = "crates/ws-core" }
+ws-costs = { path = "crates/modules/costs" }
 ws-crypto = { path = "crates/ws-crypto" }
 ws-ffi = { path = "crates/ws-ffi" }
 ws-identity = { path = "crates/modules/identity" }
