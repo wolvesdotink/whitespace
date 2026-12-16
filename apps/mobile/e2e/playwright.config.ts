@@ -13,8 +13,9 @@ export default defineConfig({
   testMatch: "**/*.e2e.ts",
   outputDir: resultsDir,
   globalSetup: "./global-setup.ts",
-  // Starting the hub and building the export.
-  globalTimeout: ci ? 15 * 60_000 : 0,
+  // Shorter than the CI step's 10 minutes, so Playwright stops the run and
+  // writes its report before the step is killed.
+  globalTimeout: ci ? 8 * 60_000 : 0,
   fullyParallel: true,
   forbidOnly: ci,
   // A spec that passes only on a second try is a failure.

@@ -5,13 +5,13 @@ import type { Page } from "@playwright/test";
 export interface Stored {
   /** The keys of every IndexedDB object store of the origin, as `database/store/key`. */
   readonly keys: string[];
-  /** The onboarding entry in local storage (`whitespace.onboarding`), parsed, or `null`. */
-  readonly onboarding: { account?: string; step?: string; gone?: string } | null;
+  /** The `step` of the onboarding entry in local storage (`whitespace.onboarding`), or `null`. */
+  readonly onboardingStep: string | null;
 }
 
 /** Reads the origin's IndexedDB keys and the onboarding entry. */
 export async function stored(page: Page): Promise<Stored> {
-  return page.evaluate(async () => {
+  const { keys, onboarding } = await page.evaluate(async () => {
     const keys: string[] = [];
     for (const info of await indexedDB.databases()) {
       const name = info.name ?? "";
@@ -30,7 +30,12 @@ export async function stored(page: Page): Promise<Stored> {
       }
       db.close();
     }
-    const raw = localStorage.getItem("whitespace.onboarding");
-    return { keys: keys.sort(), onboarding: raw === null ? null : JSON.parse(raw) };
+    return { keys: keys.sort(), onboarding: localStorage.getItem("whitespace.onboarding") };
   });
+  const entry: unknown = onboarding === null ? null : JSON.parse(onboarding);
+  const step =
+    typeof entry === "object" && entry !== null && "step" in entry && typeof entry.step === "string"
+      ? entry.step
+      : null;
+  return { keys, onboardingStep: step };
 }

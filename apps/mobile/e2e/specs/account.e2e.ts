@@ -40,7 +40,7 @@ test("creating an account leads through recovery and the profile step to the tab
 
   const saved = await stored(page);
   expect(saved.keys, "the account record in IndexedDB").toContain("whitespace/secrets/account");
-  expect(saved.onboarding?.step, "the onboarding step").toBe("done");
+  expect(saved.onboardingStep, "the onboarding step").toBe("done");
 
   await page.reload();
   await appReady(page);
