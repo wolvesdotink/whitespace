@@ -2529,3 +2529,68 @@ fn progressive_scans_code_every_coefficient_once() {
         );
     }
 }
+
+/// libwebp writes a zero after an odd-sized chunk and sets the flags of the
+/// extended header exactly when the chunks they name are present. Anything
+/// else is slack the decoder ignores, or a header readers act on.
+#[test]
+fn webp_padding_and_flags_match_the_chunks() {
+    let (kind, data) = webp_bitstream(16, 12, true);
+    let block = exif(&[(0x0128, 2)], &[], &[]);
+    let profile = icc_profile();
+    let file = |flags: u8, chunks: Vec<(&[u8; 4], Vec<u8>)>| {
+        let mut all: Vec<(&[u8; 4], Vec<u8>)> = vec![(b"VP8X", vp8x(16, 12, flags))];
+        all.extend(chunks);
+        riff(&all)
+    };
+    let image = || (&kind, data.clone());
+    assert!(inspect(&file(0, vec![image()]), ImageType::Webp).is_ok());
+    let both = file(
+        0x28,
+        vec![
+            (b"ICCP", profile.clone()),
+            image(),
+            (b"EXIF", block.clone()),
+        ],
+    );
+    assert!(inspect(&both, ImageType::Webp).is_ok());
+    let flags = Err(Refusal::Malformed(
+        "a WebP extended header whose flags differ from its chunks",
+    ));
+    for (bits, chunks) in [
+        (0x20, vec![image()]),
+        (0x00, vec![(b"ICCP", profile.clone()), image()]),
+        (0x08, vec![image()]),
+        (0x00, vec![image(), (b"EXIF", block.clone())]),
+        (0x04, vec![image()]),
+        (0x02, vec![image()]),
+    ] {
+        assert_eq!(
+            inspect(&file(bits, chunks), ImageType::Webp),
+            flags,
+            "{bits:#x}"
+        );
+    }
+
+    // A raw alpha plane of 241 bytes, then a pad byte that is not 0.
+    let (lossy, lossy_data) = webp_bitstream(16, 15, true);
+    let mut alpha = vec![0u8];
+    alpha.extend_from_slice(&[0xFF; 16 * 15]);
+    assert_eq!(alpha.len(), 241);
+    let padded = riff(&[
+        (b"VP8X", vp8x(16, 15, 0x10)),
+        (b"ALPH", alpha),
+        (&lossy, lossy_data),
+    ]);
+    assert!(inspect(&padded, ImageType::Webp).is_ok());
+    let pad = 12 + 18 + 8 + 241;
+    assert_eq!(padded[pad], 0);
+    let mut slack = padded.clone();
+    slack[pad] = 0x5A;
+    assert_eq!(
+        inspect(&slack, ImageType::Webp),
+        Err(Refusal::Malformed(
+            "a WebP chunk padding byte that is not 0"
+        ))
+    );
+}

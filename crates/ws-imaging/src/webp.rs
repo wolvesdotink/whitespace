@@ -187,13 +187,20 @@ fn chunks(
         let kind = [header[0], header[1], header[2], header[3]];
         let size = u32::from_le_bytes([header[4], header[5], header[6], header[7]]) as usize;
         let data_start = at + 8;
-        // Chunks are padded to an even length.
+        // Chunks are padded to an even length, with a zero byte, which is
+        // all libwebp writes there.
         let next = data_start.saturating_add(size).saturating_add(size & 1);
         if next > end {
             at = end;
             return Some(Err(Refusal::Malformed("a WebP chunk runs past the end")));
         }
         at = next;
+        if size & 1 == 1 && bytes[next - 1] != 0 {
+            at = end;
+            return Some(Err(Refusal::Malformed(
+                "a WebP chunk padding byte that is not 0",
+            )));
+        }
         Some(Ok((kind, &bytes[data_start..data_start + size])))
     })
 }
@@ -323,6 +330,19 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
             // The hub cannot tell what another chunk holds.
             _ => return Err(Refusal::PersonalMetadata(PersonalMetadata::Unchecked)),
         }
+    }
+    // The flags of the extended header announce the profile, the EXIF and
+    // XMP blocks and the animation, and readers go by them. libwebp sets
+    // each exactly when the chunk is present.
+    let announced = |flag: u8| flags & flag != 0;
+    if announced(0x20) != icc_profile
+        || announced(0x08) != exif.is_some()
+        || announced(0x04)
+        || announced(0x02) != animated
+    {
+        return Err(Refusal::Malformed(
+            "a WebP extended header whose flags differ from its chunks",
+        ));
     }
     if animated {
         if frames == 0 {
