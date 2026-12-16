@@ -142,6 +142,16 @@ impl Quota {
         self.interval_nanos() * u64::from(self.requests)
     }
 
+    /// This quota with `factor` times the requests in the same period: a
+    /// burst `factor` times as large, refilled `factor` times as fast.
+    #[must_use]
+    pub fn times(self, factor: u32) -> Self {
+        Self {
+            requests: self.requests.saturating_mul(factor),
+            per_secs: self.per_secs,
+        }
+    }
+
     const fn of(requests: u32, per_secs: u32) -> Self {
         Self { requests, per_secs }
     }

@@ -2,15 +2,16 @@
 //!
 //! Every route belongs to a [`LimitClass`] that its module declares with
 //! [`ws_core::limited`]. Each class has a budget per client and, for
-//! signed routes, one per account, with the numbers of
-//! [`RateLimits`].
+//! classes whose routes verify a signature for an account, one per
+//! account, with the numbers of [`RateLimits`].
 //!
 //! - The client budget is checked by [`limit`], the middleware, before the
 //!   body is read and before any signature is verified, so that a flood of
 //!   requests that do not verify is refused for the price of a table
 //!   lookup. The client is the address of [`client_key`]: the peer of the
-//!   connection, or the address the trusted proxies name, with IPv6
-//!   addresses grouped by their /64 prefix.
+//!   connection, or the address the trusted proxies name. An IPv6 client
+//!   counts against its /64, its /56 and its /48, each with a budget of
+//!   its own, see [`ClientKey::with_groups`].
 //! - The account budget is checked by [`ws_core::SignedRequest`] once the
 //!   signature verified, through the [`AccountLimit`] the middleware puts
 //!   into the request. A request that does not verify spends nothing of
@@ -18,16 +19,17 @@
 //!
 //! Each budget is a GCRA bucket (the generic cell rate algorithm, a token
 //! bucket that stores one time per key), see [`Quota`]. The state lives in
-//! memory only, in two tables of at most
-//! [`RateLimits::max_keys`] keys
-//! each, see [`Table`]. No key is ever logged, stored or counted
-//! elsewhere: an address or an account id used for limiting never leaves
-//! the table. The limits are per process.
+//! memory only, in two tables of about [`RateLimits::max_keys`] keys each,
+//! each split into shards, see [`Shards`] and [`Table`]. No key is ever
+//! logged, stored or counted elsewhere: an address or an account id used
+//! for limiting never leaves the table. The limits are per process.
 
+use std::collections::hash_map::RandomState;
 use std::collections::{BTreeSet, HashMap};
+use std::hash::{BuildHasher, Hash};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use axum::extract::{ConnectInfo, MatchedPath, Request, State};
@@ -119,12 +121,18 @@ pub fn gcra(tat: Option<u64>, now: u64, quota: &Quota) -> Result<u64, u64> {
     }
 }
 
+/// The most entries with a full bucket one call drops, so that the work
+/// under the lock stays small after an idle period. Entries left over are
+/// dropped by later calls, and until then they change no answer.
+pub const MAX_DROPS_PER_CALL: usize = 64;
+
 /// The state of one budget table: for each key, the theoretical arrival
 /// time of its next request, at most `capacity` keys.
 ///
 /// A key whose time has passed holds a full bucket, the same as no entry,
-/// so every call first drops those entries, oldest first, from an index
-/// ordered by time. Dropping them changes no answer.
+/// so every call first drops up to [`MAX_DROPS_PER_CALL`] of those
+/// entries, oldest first, from an index ordered by time. Dropping them
+/// changes no answer.
 ///
 /// When the table is full of keys that still owe time, a new key evicts
 /// the key that owes the least, the one closest to a full bucket. That
@@ -140,7 +148,7 @@ pub struct Table<K> {
     by_time: BTreeSet<(u64, K)>,
 }
 
-impl<K: Copy + Ord + std::hash::Hash> Table<K> {
+impl<K: Copy + Ord + Hash> Table<K> {
     /// An empty table of at most `capacity` keys, at least 1.
     pub fn new(capacity: usize) -> Self {
         Self {
@@ -163,32 +171,55 @@ impl<K: Copy + Ord + std::hash::Hash> Table<K> {
     /// Spends one request of `key`'s budget under `quota` at `now`, in
     /// nanoseconds, or returns how long to wait.
     pub fn admit(&mut self, key: K, now: u64, quota: &Quota) -> Result<(), u64> {
+        self.admit_all(&[(key, *quota)], now)
+    }
+
+    /// Spends one request of every key of `keys`, each under its own
+    /// quota, at `now`, or none of them. A refusal returns the longest
+    /// wait of the keys that refused, after which every key admits the
+    /// request, and leaves every key as it was.
+    pub fn admit_all(&mut self, keys: &[(K, Quota)], now: u64) -> Result<(), u64> {
         self.drop_full(now);
-        let tat = self.times.get(&key).copied();
-        let next = gcra(tat, now, quota)?;
-        match tat {
-            Some(old) => {
-                self.by_time.remove(&(old, key));
-            }
-            None => {
-                if self.times.len() >= self.capacity {
-                    self.evict_one();
-                }
+        let mut wait = 0;
+        let mut admitted = Vec::with_capacity(keys.len());
+        for (key, quota) in keys {
+            let tat = self.times.get(key).copied();
+            match gcra(tat, now, quota) {
+                Ok(next) => admitted.push((*key, tat, next)),
+                Err(more) => wait = wait.max(more),
             }
         }
-        self.times.insert(key, next);
-        self.by_time.insert((next, key));
+        if wait > 0 {
+            return Err(wait);
+        }
+        for (key, tat, next) in admitted {
+            match tat {
+                Some(old) => {
+                    self.by_time.remove(&(old, key));
+                }
+                None => {
+                    if self.times.len() >= self.capacity {
+                        self.evict_one();
+                    }
+                }
+            }
+            self.times.insert(key, next);
+            self.by_time.insert((next, key));
+        }
         Ok(())
     }
 
-    /// Drops every key whose bucket is full again at `now`.
+    /// Drops up to [`MAX_DROPS_PER_CALL`] keys whose bucket is full again
+    /// at `now`.
     fn drop_full(&mut self, now: u64) {
-        while let Some(&(time, key)) = self.by_time.first() {
-            if time > now {
-                break;
+        for _ in 0..MAX_DROPS_PER_CALL {
+            match self.by_time.first() {
+                Some(&(time, key)) if time <= now => {
+                    self.by_time.pop_first();
+                    self.times.remove(&key);
+                }
+                _ => break,
             }
-            self.by_time.pop_first();
-            self.times.remove(&key);
         }
     }
 
@@ -200,6 +231,79 @@ impl<K: Copy + Ord + std::hash::Hash> Table<K> {
     }
 }
 
+/// The most shards of one table.
+pub const MAX_SHARDS: usize = 32;
+
+/// A table gets one shard for this many keys of its cap, at least one and
+/// at most [`MAX_SHARDS`].
+pub const KEYS_PER_SHARD: usize = 1024;
+
+/// One budget table split into shards, each a [`Table`] behind its own
+/// lock, so that requests of different clients rarely wait for each
+/// other.
+///
+/// The shard of a key is picked by a hash with a key chosen at random when
+/// the process starts, so a client cannot aim its keys at one shard. Each
+/// shard holds an even share of the cap, `max_keys` divided by the number
+/// of shards and rounded up, and applies the eviction rule of [`Table`]
+/// among its own keys. So a shard can start evicting a little before the
+/// whole table holds `max_keys` keys, and the table holds at most
+/// `max_keys` rounded up to a multiple of the number of shards.
+#[derive(Debug)]
+pub struct Shards<K> {
+    tables: Box<[Mutex<Table<K>>]>,
+    hasher: RandomState,
+}
+
+impl<K: Copy + Ord + Hash> Shards<K> {
+    /// A table of about `max_keys` keys: one shard per
+    /// [`KEYS_PER_SHARD`] keys, from 1 to [`MAX_SHARDS`].
+    pub fn new(max_keys: usize) -> Self {
+        let count = (max_keys / KEYS_PER_SHARD).clamp(1, MAX_SHARDS);
+        let capacity = max_keys.max(1).div_ceil(count);
+        Self {
+            tables: (0..count)
+                .map(|_| Mutex::new(Table::new(capacity)))
+                .collect(),
+            hasher: RandomState::new(),
+        }
+    }
+
+    /// How many shards the table has.
+    pub fn count(&self) -> usize {
+        self.tables.len()
+    }
+
+    /// The shard of `group`, locked. Keys that must be admitted together
+    /// share a group, so they share a shard.
+    pub fn lock(&self, group: &impl Hash) -> MutexGuard<'_, Table<K>> {
+        let hash = self.hasher.hash_one(group);
+        let index = usize::try_from(hash % self.tables.len() as u64).unwrap_or(0);
+        self.tables[index]
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// How many keys the shards hold together.
+    pub fn len(&self) -> usize {
+        self.tables
+            .iter()
+            .map(|table| table.lock().unwrap_or_else(PoisonError::into_inner).len())
+            .sum()
+    }
+
+    /// Whether no shard holds a key.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+/// How many times the class budget an IPv6 /56 gets.
+pub const V6_56_FACTOR: u32 = 4;
+
+/// How many times the class budget an IPv6 /48 gets.
+pub const V6_48_FACTOR: u32 = 16;
+
 /// Who a client is, for its budget.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum ClientKey {
@@ -207,22 +311,59 @@ pub enum ClientKey {
     V4(u32),
     /// The /64 prefix of an IPv6 address. One subscriber usually gets a
     /// whole /64, so its addresses count as one client.
-    V6(u64),
-    /// A request without a known address. The server always knows the
-    /// peer, so only requests that bypass it, such as in tests, share
-    /// this key.
+    V6Net64(u64),
+    /// The /56 prefix of an IPv6 address, the top 56 bits.
+    V6Net56(u64),
+    /// The /48 prefix of an IPv6 address, the top 48 bits.
+    V6Net48(u64),
+    /// With trusted proxies, a request whose `X-Forwarded-For` is missing
+    /// or whose client entry is not an address. All such requests share
+    /// this key, which is never the proxy's own.
+    Unparsed,
+    /// A request without a known peer. The server always knows the peer,
+    /// so only requests that bypass it, such as in tests, share this key.
     Unknown,
 }
 
 impl ClientKey {
-    /// The key of `address`.
+    /// The key of `address`: the address for IPv4, the /64 for IPv6.
     pub fn of(address: IpAddr) -> Self {
         match address {
             IpAddr::V4(v4) => Self::V4(u32::from(v4)),
             IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
                 Some(v4) => Self::V4(u32::from(v4)),
-                None => Self::V6((u128::from(v6) >> 64) as u64),
+                None => Self::V6Net64((u128::from(v6) >> 64) as u64),
             },
+        }
+    }
+
+    /// Every key a request of this client counts against, each with how
+    /// many times the class budget it gets.
+    ///
+    /// An IPv6 /64 also counts against its /56, at [`V6_56_FACTOR`] times
+    /// the budget, and its /48, at [`V6_48_FACTOR`] times. A /48 costs
+    /// little to get and holds 65536 /64s, so without the wider keys one
+    /// /48 would get 65536 times every budget. Every other key counts
+    /// alone.
+    pub fn with_groups(self) -> impl Iterator<Item = (ClientKey, u32)> {
+        let groups = match self {
+            Self::V6Net64(prefix) => [
+                Some((Self::V6Net56(prefix >> 8), V6_56_FACTOR)),
+                Some((Self::V6Net48(prefix >> 16), V6_48_FACTOR)),
+            ],
+            _ => [None, None],
+        };
+        std::iter::once((self, 1)).chain(groups.into_iter().flatten())
+    }
+
+    /// The widest key this key belongs to: the /48 of an IPv6 prefix, the
+    /// key itself otherwise. The keys of [`ClientKey::with_groups`] share
+    /// it, so they land in one shard.
+    pub fn widest(self) -> Self {
+        match self {
+            Self::V6Net64(prefix) => Self::V6Net48(prefix >> 16),
+            Self::V6Net56(prefix) => Self::V6Net48(prefix >> 8),
+            other => other,
         }
     }
 }
@@ -236,35 +377,63 @@ impl ClientKey {
 /// `X-Forwarded-For` entries then peer, counted from the end, came from
 /// them, and the one before is the client. Entries further left came from
 /// the client and are never read. A chain shorter than that uses its
-/// first entry. An entry that is not an IP address, with or without a
-/// port, makes the peer the client.
+/// first entry.
+///
+/// The header lines are split on the comma byte, so no byte a client
+/// writes can merge or hide entries and change the count from the right.
+/// Only the selected entry is decoded. With `trusted_hops` above 0, a
+/// request without the header, or whose selected entry is not an address,
+/// gets [`ClientKey::Unparsed`], never the peer's key: the peer is the
+/// proxy.
 pub fn client_key(peer: Option<IpAddr>, headers: &HeaderMap, trusted_hops: u8) -> ClientKey {
-    let peer_key = peer.map_or(ClientKey::Unknown, ClientKey::of);
     if trusted_hops == 0 {
-        return peer_key;
+        return peer.map_or(ClientKey::Unknown, ClientKey::of);
     }
-    let entries: Vec<&str> = headers
+    let entries: Vec<&[u8]> = headers
         .get_all("x-forwarded-for")
         .iter()
-        .flat_map(|value| value.to_str().unwrap_or("").split(','))
-        .map(str::trim)
+        .flat_map(|value| value.as_bytes().split(|byte| *byte == b','))
         .collect();
     if entries.is_empty() {
-        return peer_key;
+        return ClientKey::Unparsed;
     }
     // The chain is the entries followed by the peer. Its last
     // `trusted_hops` places belong to the proxies.
     let index = entries.len().saturating_sub(usize::from(trusted_hops));
-    parse_forwarded(entries[index]).map_or(peer_key, ClientKey::of)
+    parse_forwarded(entries[index]).map_or(ClientKey::Unparsed, ClientKey::of)
 }
 
-/// An address as an `X-Forwarded-For` entry writes it: `192.0.2.1`,
-/// `192.0.2.1:443`, `2001:db8::1` or `[2001:db8::1]:443`.
-fn parse_forwarded(entry: &str) -> Option<IpAddr> {
-    entry
-        .parse::<IpAddr>()
-        .ok()
-        .or_else(|| entry.parse::<SocketAddr>().ok().map(|addr| addr.ip()))
+/// An address as an `X-Forwarded-For` entry writes it, with spaces or tabs
+/// around it: `192.0.2.1`, `192.0.2.1:443`, `2001:db8::1`, `[2001:db8::1]`
+/// or `[2001:db8::1]:443`. An IPv6 address may carry a zone, as in
+/// `fe80::1%eth0`, which is dropped.
+fn parse_forwarded(entry: &[u8]) -> Option<IpAddr> {
+    let text = std::str::from_utf8(entry).ok()?.trim_matches([' ', '\t']);
+    if let Ok(address) = text.parse::<IpAddr>() {
+        return Some(address);
+    }
+    if let Ok(address) = text.parse::<SocketAddr>() {
+        return Some(address.ip());
+    }
+    let host = match text.strip_prefix('[') {
+        Some(bracketed) => {
+            let (host, rest) = bracketed.split_once(']')?;
+            let port_ok = rest.is_empty()
+                || rest
+                    .strip_prefix(':')
+                    .is_some_and(|port| port.parse::<u16>().is_ok());
+            if !port_ok {
+                return None;
+            }
+            host
+        }
+        None => text,
+    };
+    let (address, zone) = host.split_once('%').unwrap_or((host, ""));
+    if !zone.is_empty() && !address.contains(':') {
+        return None;
+    }
+    address.parse::<std::net::Ipv6Addr>().ok().map(IpAddr::V6)
 }
 
 /// The limiter of one process: the numbers, the class of each route, the
@@ -272,8 +441,8 @@ fn parse_forwarded(entry: &str) -> Option<IpAddr> {
 pub struct RateLimiter {
     limits: RateLimits,
     routes: HashMap<(Method, String), LimitClass>,
-    clients: Mutex<Table<(LimitClass, ClientKey)>>,
-    accounts: Mutex<Table<(LimitClass, AccountId)>>,
+    clients: Shards<(LimitClass, ClientKey)>,
+    accounts: Shards<(LimitClass, AccountId)>,
     clock: Arc<dyn Clock>,
 }
 
@@ -331,8 +500,8 @@ impl RateLimiter {
         clock: Arc<dyn Clock>,
     ) -> Self {
         Self {
-            clients: Mutex::new(Table::new(limits.max_keys)),
-            accounts: Mutex::new(Table::new(limits.max_keys)),
+            clients: Shards::new(limits.max_keys),
+            accounts: Shards::new(limits.max_keys),
             limits,
             routes,
             clock,
@@ -361,20 +530,24 @@ impl RateLimiter {
         u64::try_from(self.clock.now().as_nanos()).unwrap_or(u64::MAX)
     }
 
-    /// Spends one request of `client`'s budget in `class`.
+    /// Spends one request of `client`'s budget in `class`: of every key
+    /// of [`ClientKey::with_groups`], or of none.
     ///
     /// # Errors
     ///
-    /// [`RateLimited`] when none is left.
+    /// [`RateLimited`] when one of the keys has none left.
     pub fn admit_client(&self, class: LimitClass, client: ClientKey) -> Result<(), RateLimited> {
         let Some(quota) = self.limits.class(class).client else {
             return Ok(());
         };
+        let keys: Vec<_> = client
+            .with_groups()
+            .map(|(key, factor)| ((class, key), quota.times(factor)))
+            .collect();
         let now = self.now();
         self.clients
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .admit((class, client), now, &quota)
+            .lock(&(class, client.widest()))
+            .admit_all(&keys, now)
             .map_err(|wait| refuse(class, "client", wait))
     }
 
@@ -389,25 +562,14 @@ impl RateLimiter {
         };
         let now = self.now();
         self.accounts
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+            .lock(&(class, account))
             .admit((class, account), now, &quota)
             .map_err(|wait| refuse(class, "account", wait))
     }
 
     /// How many keys each table holds: clients, then accounts.
     pub fn tracked(&self) -> (usize, usize) {
-        let clients = self
-            .clients
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .len();
-        let accounts = self
-            .accounts
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .len();
-        (clients, accounts)
+        (self.clients.len(), self.accounts.len())
     }
 }
 
@@ -504,6 +666,24 @@ mod tests {
     }
 
     #[test]
+    fn one_call_drops_a_bounded_number_of_full_buckets() {
+        let quota = quota(1, 1);
+        let count = 3 * MAX_DROPS_PER_CALL as u32;
+        let mut table = Table::new(10_000);
+        for key in 0..count {
+            assert_eq!(table.admit(key, 0, &quota), Ok(()));
+        }
+        // Every bucket is full again, and each call drops at most its
+        // share. The answers stay right meanwhile.
+        let later = 10 * SEC;
+        assert_eq!(table.admit(0, later, &quota), Ok(()));
+        assert_eq!(table.len(), count as usize - MAX_DROPS_PER_CALL + 1);
+        assert_eq!(table.admit(count - 1, later, &quota), Ok(()));
+        assert_eq!(table.len(), count as usize - 2 * MAX_DROPS_PER_CALL + 1);
+        assert_eq!(table.admit(0, later, &quota), Err(SEC));
+    }
+
+    #[test]
     fn a_full_table_evicts_the_key_closest_to_a_full_bucket() {
         let quota = quota(2, 20);
         let mut table = Table::new(2);
@@ -521,21 +701,58 @@ mod tests {
     }
 
     #[test]
+    fn admitting_several_keys_spends_all_or_none() {
+        let one = quota(1, 60);
+        let two = quota(2, 60);
+        let mut table = Table::new(10);
+        assert_eq!(table.admit_all(&[("a", one), ("wide", two)], 0), Ok(()));
+        // "a" refuses, so "wide" keeps its second request.
+        assert_eq!(
+            table.admit_all(&[("a", one), ("wide", two)], 0),
+            Err(60 * SEC)
+        );
+        assert_eq!(table.admit_all(&[("b", one), ("wide", two)], 0), Ok(()));
+        // Now "wide" refuses, and "c" keeps its request. The wait is the
+        // longest of the refusals.
+        assert_eq!(
+            table.admit_all(&[("c", one), ("wide", two)], 0),
+            Err(30 * SEC)
+        );
+        assert_eq!(table.admit("c", 0, &one), Ok(()));
+    }
+
+    #[test]
+    fn shards_split_the_cap_and_keep_a_group_together() {
+        let shards: Shards<(u8, u32)> = Shards::new(100_000);
+        assert_eq!(shards.count(), MAX_SHARDS);
+        assert_eq!(Shards::<u8>::new(1000).count(), 1);
+        assert_eq!(Shards::<u8>::new(4096).count(), 4);
+        let quota = quota(1, 60);
+        for key in 0..1000u32 {
+            let group = key / 10;
+            assert_eq!(
+                shards.lock(&group).admit((0, key), 0, &quota),
+                Ok(()),
+                "{key}"
+            );
+        }
+        assert_eq!(shards.len(), 1000);
+        // A key is found again in the shard of its group.
+        assert!(shards.lock(&7u32).admit((0, 75), 0, &quota).is_err());
+    }
+
+    fn ip(text: &str) -> IpAddr {
+        text.parse().unwrap_or(IpAddr::V6(Ipv6Addr::UNSPECIFIED))
+    }
+
+    #[test]
     fn ipv6_groups_by_64_and_mapped_ipv4_is_ipv4() {
-        let a: IpAddr = "2001:db8:1:2:aaaa::1"
-            .parse()
-            .unwrap_or(IpAddr::V6(Ipv6Addr::UNSPECIFIED));
-        let b: IpAddr = "2001:db8:1:2:ffff:1:2:3"
-            .parse()
-            .unwrap_or(IpAddr::V6(Ipv6Addr::UNSPECIFIED));
-        let c: IpAddr = "2001:db8:1:3::1"
-            .parse()
-            .unwrap_or(IpAddr::V6(Ipv6Addr::UNSPECIFIED));
+        let a = ip("2001:db8:1:2:aaaa::1");
+        let b = ip("2001:db8:1:2:ffff:1:2:3");
+        let c = ip("2001:db8:1:3::1");
         assert_eq!(ClientKey::of(a), ClientKey::of(b));
         assert_ne!(ClientKey::of(a), ClientKey::of(c));
-        let mapped: IpAddr = "::ffff:192.0.2.7"
-            .parse()
-            .unwrap_or(IpAddr::V6(Ipv6Addr::UNSPECIFIED));
+        let mapped = ip("::ffff:192.0.2.7");
         let v4 = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 7));
         assert_eq!(ClientKey::of(mapped), ClientKey::of(v4));
         assert_ne!(
@@ -544,12 +761,102 @@ mod tests {
         );
     }
 
-    fn forwarded(values: &[&str]) -> HeaderMap {
+    #[test]
+    fn an_ipv6_client_counts_against_its_64_56_and_48() {
+        let key = ClientKey::of(ip("2001:db8:1:2ff::1"));
+        let groups: Vec<_> = key.with_groups().collect();
+        assert_eq!(
+            groups,
+            [
+                (ClientKey::V6Net64(0x2001_0db8_0001_02ff), 1),
+                (ClientKey::V6Net56(0x20_010d_b800_0102), V6_56_FACTOR),
+                (ClientKey::V6Net48(0x2001_0db8_0001), V6_48_FACTOR),
+            ]
+        );
+        // Every key of the group has the /48 as its widest.
+        for (group, _) in groups {
+            assert_eq!(group.widest(), ClientKey::V6Net48(0x2001_0db8_0001));
+        }
+        // Another /56 of the same /48 shares only the /48.
+        let other: Vec<_> = ClientKey::of(ip("2001:db8:1:3ff::1"))
+            .with_groups()
+            .collect();
+        assert_ne!(other[1], (ClientKey::V6Net56(0x20_010d_b800_0102), 4));
+        assert_eq!(other[2], (ClientKey::V6Net48(0x2001_0db8_0001), 16));
+        // IPv4 and the shared keys count alone.
+        for key in [
+            ClientKey::of(ip("192.0.2.1")),
+            ClientKey::Unparsed,
+            ClientKey::Unknown,
+        ] {
+            assert_eq!(key.with_groups().collect::<Vec<_>>(), [(key, 1)]);
+            assert_eq!(key.widest(), key);
+        }
+    }
+
+    fn limiter(limits: RateLimits) -> (RateLimiter, ManualClock) {
+        let clock = ManualClock::new();
+        let limiter = RateLimiter::new(limits, HashMap::new(), Arc::new(clock.clone()));
+        (limiter, clock)
+    }
+
+    fn one_class(class: LimitClass, client: Quota) -> RateLimits {
+        RateLimits::off().with_class(
+            class,
+            crate::config::ClassLimits {
+                client: Some(client),
+                account: None,
+            },
+        )
+    }
+
+    #[test]
+    fn a_48_gets_16_times_the_budget_however_many_64s_it_uses() {
+        let class = LimitClass::AccountCreation;
+        let (limiter, clock) = limiter(one_class(class, quota(2, 60)));
+        let net64 = |n: u16| ClientKey::of(ip(&format!("2001:db8:7:{n:x}::1")));
+        let mut admitted = 0;
+        for n in 0..1000 {
+            if limiter.admit_client(class, net64(n)).is_ok() {
+                admitted += 1;
+            }
+        }
+        assert_eq!(admitted, 2 * V6_48_FACTOR);
+        // The /48's interval: 60 s over 32 requests.
+        clock.advance(Duration::from_millis(1875));
+        assert!(limiter.admit_client(class, net64(5000)).is_ok());
+        assert!(limiter.admit_client(class, net64(5001)).is_err());
+        // Another /48 has its own budget.
+        let other = ClientKey::of(ip("2001:db8:8::1"));
+        assert!(limiter.admit_client(class, other).is_ok());
+    }
+
+    #[test]
+    fn a_56_gets_4_times_the_budget_and_a_refusal_spends_no_level() {
+        let class = LimitClass::AccountCreation;
+        let (limiter, _clock) = limiter(one_class(class, quota(1, 60)));
+        let in_56 = |n: u8| ClientKey::of(ip(&format!("2001:db8:9:{n:x}::1")));
+        for n in 0..4 {
+            assert!(limiter.admit_client(class, in_56(n)).is_ok(), "{n}");
+        }
+        // The /56 is spent. The fifth /64 is refused, and its own /64 and
+        // the /48 keep the request.
+        assert!(limiter.admit_client(class, in_56(4)).is_err());
+        for n in 0..12u16 {
+            let other_56 = ClientKey::of(ip(&format!("2001:db8:9:{:x}::1", (n + 1) << 8)));
+            assert!(limiter.admit_client(class, other_56).is_ok(), "{n}");
+        }
+        // 4 + 12 requests spent the /48.
+        let last = ClientKey::of(ip("2001:db8:9:ff00::1"));
+        assert!(limiter.admit_client(class, last).is_err());
+    }
+
+    fn forwarded(values: &[&[u8]]) -> HeaderMap {
         let mut headers = HeaderMap::new();
         for value in values {
             headers.append(
                 "x-forwarded-for",
-                HeaderValue::from_str(value).unwrap_or(HeaderValue::from_static("")),
+                HeaderValue::from_bytes(value).unwrap_or(HeaderValue::from_static("")),
             );
         }
         headers
@@ -562,7 +869,7 @@ mod tests {
     #[test]
     fn the_forwarded_header_counts_only_with_trusted_hops() {
         let peer = Some(IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1)));
-        let headers = forwarded(&["198.51.100.9, 203.0.113.5", "10.0.0.2"]);
+        let headers = forwarded(&[b"198.51.100.9, 203.0.113.5", b"10.0.0.2"]);
         // No trusted hop: the header is ignored.
         assert_eq!(client_key(peer, &headers, 0), key("10.0.0.1"));
         // One proxy: it appended the last entry.
@@ -572,27 +879,50 @@ mod tests {
         assert_eq!(client_key(peer, &headers, 3), key("198.51.100.9"));
         // A chain shorter than the hops uses its first entry.
         assert_eq!(client_key(peer, &headers, 9), key("198.51.100.9"));
-        // No header: the peer.
-        assert_eq!(client_key(peer, &HeaderMap::new(), 2), key("10.0.0.1"));
+        // No header: a key of its own, never the proxy's.
+        assert_eq!(client_key(peer, &HeaderMap::new(), 2), ClientKey::Unparsed);
         assert_eq!(client_key(None, &HeaderMap::new(), 0), ClientKey::Unknown);
     }
 
     #[test]
-    fn forwarded_entries_may_carry_ports_and_bad_ones_fall_back_to_the_peer() {
+    fn forwarded_entries_may_carry_ports_brackets_and_zones() {
         let peer = Some(IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1)));
         for (entry, expected) in [
             ("192.0.2.1:443", key("192.0.2.1")),
+            ("\t192.0.2.1 ", key("192.0.2.1")),
             ("[2001:db8::1]:443", key("2001:db8::1")),
+            ("[2001:db8::1]", key("2001:db8::1")),
             ("2001:db8::1", key("2001:db8::1")),
-            ("unknown", key("10.0.0.1")),
-            ("", key("10.0.0.1")),
+            ("fe80::1%eth0", key("fe80::1")),
+            ("[fe80::1%25eth0]:8080", key("fe80::1")),
+            ("unknown", ClientKey::Unparsed),
+            ("", ClientKey::Unparsed),
+            ("[2001:db8::1]:99999", ClientKey::Unparsed),
+            ("[2001:db8::1]x", ClientKey::Unparsed),
+            ("192.0.2.1%eth0", ClientKey::Unparsed),
         ] {
             assert_eq!(
-                client_key(peer, &forwarded(&[entry]), 1),
+                client_key(peer, &forwarded(&[entry.as_bytes()]), 1),
                 expected,
                 "{entry}"
             );
         }
+    }
+
+    #[test]
+    fn a_client_cannot_make_itself_count_as_the_proxy() {
+        let proxy = Some(IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1)));
+        // nginx joins what the client sent and the client's address into
+        // one line. A byte outside visible ASCII must not hide the entry
+        // the proxy appended.
+        let headers = forwarded(&[b"\x80, 198.51.100.7"]);
+        assert_eq!(client_key(proxy, &headers, 1), key("198.51.100.7"));
+        let headers = forwarded(&[b"\xff\xfe,,", b"198.51.100.7"]);
+        assert_eq!(client_key(proxy, &headers, 1), key("198.51.100.7"));
+        // A selected entry that is no address is never the proxy.
+        let headers = forwarded(&[b"198.51.100.7, \x80"]);
+        assert_eq!(client_key(proxy, &headers, 1), ClientKey::Unparsed);
+        assert_ne!(client_key(proxy, &headers, 1), key("10.0.0.1"));
     }
 
     /// The times of a request sequence: gaps in milliseconds, so the
