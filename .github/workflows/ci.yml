@@ -18,15 +18,13 @@ env:
 jobs:
   rust:
     runs-on: ubuntu-latest
-    # The job's commands took 4.6 minutes with a warm cache and 10 minutes
-    # cold on a 4-core imitation of the hosted runner on a busy machine.
-    # The runner ran the old job's steps 1.1 to 1.5 times slower than that
-    # imitation, and setup takes another minute or two, so expect 6 to 9
-    # minutes warm and 12 to 17 cold. The limit leaves room for a cold run
-    # on a slow day: a run cancelled on main saves no cache, every run after
-    # it builds cold, and a cold run that does not fit would be cancelled
-    # again. See "Test speed in CI" in CONTRIBUTING.md.
-    timeout-minutes: 30
+    # The first run of this job on a hosted runner, with no cache, took
+    # 9.4 minutes: 102 s for clippy and 407 s to build and run the tests.
+    # The limit is twice that, so a cold run on a slow day still fits: a
+    # run cancelled on main saves no cache, every run after it builds
+    # cold, and a cold run that does not fit would be cancelled again.
+    # See "Test speed in CI" in CONTRIBUTING.md.
+    timeout-minutes: 20
     services:
       postgres:
         # Keep the image in step with compose.yaml.
