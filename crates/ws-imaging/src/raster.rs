@@ -198,7 +198,9 @@ fn scale<const N: usize>(
     // [`Frame::new`] checked that the pixels are exactly `w` by `h`.
     for ((x, y), px) in positions.zip(frame.pixels.as_chunks::<N>().0) {
         let (r, g, b, a) = rgba(px);
-        let (dx, dy) = orientation.display_position(x, y, w, h);
+        let (dx, dy) = orientation
+            .display_position(x, y, w, h)
+            .ok_or_else(unreachable)?;
         let (Some(&bx), Some(&by)) = (col.get(dx as usize), row.get(dy as usize)) else {
             return Err(unreachable());
         };
@@ -281,6 +283,21 @@ mod tests {
         assert_eq!(fit(1080, 1920, 128), Some((72, 128)));
         assert_eq!(fit(16384, 1, 128), Some((128, 1)));
         assert_eq!(fit(1, 16384, 128), Some((1, 128)));
+        // Sides that do not scale to whole pixels round to the nearest,
+        // halves up, and to at least 1: 2999 * 128 / 4000 is 95.97,
+        // 2000 * 128 / 3000 is 85.33, 1001 * 128 / 2560 is 50.05 and
+        // 1010 * 128 / 2560 is 50.5; 1 * 128 / 129 is 0.99, 1 * 128 / 256
+        // is 0.5, 3 * 128 / 256 is 1.5 and 5 * 128 / 256 is 2.5.
+        assert_eq!(fit(4000, 2999, 128), Some((128, 96)));
+        assert_eq!(fit(2999, 4000, 128), Some((96, 128)));
+        assert_eq!(fit(3000, 2000, 128), Some((128, 85)));
+        assert_eq!(fit(2560, 1001, 128), Some((128, 50)));
+        assert_eq!(fit(2560, 1010, 128), Some((128, 51)));
+        assert_eq!(fit(129, 128, 128), Some((128, 127)));
+        assert_eq!(fit(129, 1, 128), Some((128, 1)));
+        assert_eq!(fit(256, 1, 128), Some((128, 1)));
+        assert_eq!(fit(256, 3, 128), Some((128, 2)));
+        assert_eq!(fit(256, 5, 128), Some((128, 3)));
     }
 
     #[test]
@@ -292,13 +309,28 @@ mod tests {
             let mut seen = vec![false; (w * h) as usize];
             for y in 0..h {
                 for x in 0..w {
-                    let (dx, dy) = o.display_position(x, y, w, h);
+                    let (dx, dy) = o.display_position(x, y, w, h).unwrap();
                     assert!(dx < sw && dy < sh, "{value}");
                     let i = (dy * sw + dx) as usize;
                     assert!(!seen[i], "{value}");
                     seen[i] = true;
                 }
             }
+        }
+    }
+
+    /// A position outside the stored image has no place in the shown one:
+    /// none of the orientations maps it to an edge.
+    #[test]
+    fn positions_outside_the_image_map_nowhere() {
+        let (w, h) = (5u32, 3u32);
+        for value in 1..=8 {
+            let o = Orientation::from_exif(value).unwrap();
+            for (x, y) in [(w, 0), (0, h), (w, h), (u32::MAX, 1), (1, u32::MAX)] {
+                assert_eq!(o.display_position(x, y, w, h), None, "{value} {x} {y}");
+            }
+            assert!(o.display_position(w - 1, h - 1, w, h).is_some(), "{value}");
+            assert_eq!(o.display_position(0, 0, 0, 0), None, "{value}");
         }
     }
 

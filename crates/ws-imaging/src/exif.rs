@@ -659,6 +659,23 @@ mod tests {
                 "an EXIF block holds bytes nothing refers to"
             ))
         );
+        // Up to 3 bytes between the header and the first directory pass,
+        // and 4 do not.
+        let after = |gap: u8| {
+            let mut b = b"II\x2a\x00".to_vec();
+            b.extend_from_slice(&(8 + u32::from(gap)).to_le_bytes());
+            b.extend_from_slice(&vec![0; usize::from(gap)]);
+            // An empty directory without a next one.
+            b.extend_from_slice(&[0; 6]);
+            read(&b)
+        };
+        assert!(after(3).is_ok());
+        assert_eq!(
+            after(4),
+            Err(Refusal::Malformed(
+                "an EXIF block holds bytes nothing refers to"
+            ))
+        );
         // Bytes between the header and the first directory.
         let mut gap = b"II\x2a\x00\x10\x00\x00\x00".to_vec();
         gap.extend_from_slice(&[0x89, b'P', b'N', b'G', 0, 0, 0, 0]);
