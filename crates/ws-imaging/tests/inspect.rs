@@ -214,15 +214,21 @@ fn jpeg_bombs() {
         Err(Refusal::OverLimit(Limit::Height))
     );
     // Within the width and height limits, the data is far too short for the
-    // size, so the file is cut.
+    // size. The walk checks the pixels at the frame header, before it reads
+    // the scan, so the file is refused for its size, not as cut.
     assert_eq!(
         inspect(&jpeg_set_size(&jpeg, 16000, 16000), ImageType::Jpeg),
-        Err(Refusal::Truncated)
+        Err(Refusal::OverLimit(Limit::Pixels))
     );
-    // With enough data for the size, the pixel limit refuses it.
+    // So is a file with enough data for the size.
     assert_eq!(
         inspect(&non_interleaved_jpeg(16000, 16000, 1), ImageType::Jpeg),
         Err(Refusal::OverLimit(Limit::Pixels))
+    );
+    // Within the pixel limit, the cut file is refused as cut.
+    assert_eq!(
+        inspect(&jpeg_set_size(&jpeg, 8192, 8192), ImageType::Jpeg),
+        Err(Refusal::Truncated)
     );
     // Within the defaults, but with small test limits.
     let small = Limits {
@@ -248,6 +254,56 @@ fn jpeg_bombs() {
         ..Limits::DEFAULT
     };
     assert!(with_limits(enough, &jpeg, ImageType::Jpeg).is_ok());
+}
+
+/// Every limit the frame header settles is checked there, before the walk
+/// reads the scan: a scan of the largest size takes seconds to read, and
+/// was read in full before a file over the pixel limit was refused. A file
+/// whose scan is cut right after its header is refused for its size, not
+/// as cut, for each such limit.
+#[test]
+fn jpeg_size_limits_come_before_the_scan() {
+    // The largest grey frame: 16384 by 16384 pixels, four times the pixel
+    // limit, with no scan data at all.
+    let cut = crafted_jpeg(
+        0xC0,
+        16384,
+        16384,
+        &[(1, 1)],
+        &[Scan {
+            components: vec![0],
+            spectral: (0, 63),
+            data: 0,
+        }],
+    );
+    assert!(cut.len() < 200);
+    let check = |limits: Limits| with_limits(limits, &cut, ImageType::Jpeg);
+    assert_eq!(
+        check(Limits::DEFAULT),
+        Err(Refusal::OverLimit(Limit::Pixels))
+    );
+    let pixels = 16384 * 16384;
+    let estimate = jpeg_decoded_bytes(16384, 16384, &[(1, 1)]);
+    let tight = Limits {
+        max_pixels: pixels,
+        max_total_pixels: pixels,
+        max_decoded_bytes: estimate - 1,
+        ..Limits::DEFAULT
+    };
+    assert_eq!(check(tight), Err(Refusal::OverLimit(Limit::DecodedBytes)));
+    let roomy = Limits {
+        max_decoded_bytes: estimate,
+        ..tight
+    };
+    assert_eq!(check(roomy), Err(Refusal::Truncated));
+    let fewer_total = Limits {
+        max_total_pixels: pixels - 1,
+        ..roomy
+    };
+    assert_eq!(
+        check(fewer_total),
+        Err(Refusal::OverLimit(Limit::TotalPixels))
+    );
 }
 
 /// The JPEG estimate for an image of `width` by `height` with this

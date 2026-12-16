@@ -6,7 +6,8 @@
 /// the metadata as it reads them; a WebP's width and height come
 /// from its extended header or, in a simple WebP, from its bitstream
 /// header. Pixels, total pixels, decoded bytes and the single frame of a
-/// still image are checked after that, before any pixel is decoded.
+/// still image are checked after that, before any pixel is decoded; for a
+/// JPEG, at its frame header, before the walk reads the scan.
 /// The crate README gives the reason for each default.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {

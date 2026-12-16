@@ -1,7 +1,8 @@
 //! Property tests: arbitrary and mutated bytes never panic, never pass the
 //! limits and never take long; every decoded frame holds exactly its
-//! pixels (checked inside the crate in test builds); and a JPEG the walk
-//! refuses is refused before the decoder allocates.
+//! pixels, and the JPEG decoder refuses nothing the walk accepted (both
+//! checked inside the crate in test builds), so a JPEG the walk refuses is
+//! refused before the decoder allocates.
 //!
 //! The limits here are small, so that each case bounds the work: at most
 //! 4096 pixels and 8 frames per input. Every call must return within a
@@ -145,8 +146,10 @@ fn check(bytes: &[u8], kind: ImageType) {
         (Err(a), Err(ws_imaging::DeriveError::Refused(b))) => assert_eq!(a, b),
         other => panic!("inspect and derive disagree: {other:?}"),
     }
-    // The JPEG walk reads the whole file before the decoder allocates, so a
-    // JPEG it refuses is refused the same way under a limit no decode fits.
+    // The JPEG walk checks the decoded bytes at the frame header and reads
+    // the whole file before the decoder allocates, so under a limit no
+    // decode fits a JPEG it refuses is refused for that limit, or for the
+    // same reason before the frame header.
     if kind == ImageType::Jpeg
         && let Err(refusal) = &inspected
     {
@@ -154,7 +157,12 @@ fn check(bytes: &[u8], kind: ImageType) {
             max_decoded_bytes: 1,
             ..LIMITS
         });
-        assert_eq!(none.inspect(bytes, kind).as_ref(), Err(refusal));
+        let over = Refusal::OverLimit(ws_imaging::Limit::DecodedBytes);
+        let refused = none.inspect(bytes, kind);
+        assert!(
+            refused.as_ref() == Err(refusal) || refused.as_ref() == Err(&over),
+            "{refused:?}"
+        );
     }
     if let Err(refusal) = &inspected {
         // Every refusal has one of the documented codes.

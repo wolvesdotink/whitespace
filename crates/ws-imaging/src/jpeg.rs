@@ -24,6 +24,8 @@ use crate::{
 /// What the marker walk found.
 struct Walk<'a> {
     frame: FrameHeader,
+    /// The decoder's layout, from the frame header.
+    plan: Plan,
     exif: Option<&'a [u8]>,
     icc_profile: bool,
     text: bool,
@@ -250,6 +252,7 @@ fn quantisation_tables(
 fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
     let len = bytes.len();
     let mut frame: Option<FrameHeader> = None;
+    let mut layout: Option<Plan> = None;
     let mut scans = 0u32;
     let mut jfif = false;
     let mut adobe_transform: Option<u8> = None;
@@ -383,14 +386,26 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
                 if height > limits.max_height {
                     return Err(Refusal::OverLimit(Limit::Height));
                 }
-                frame = Some(FrameHeader {
+                let header = FrameHeader {
                     width,
                     height,
                     precision,
                     sampling,
                     ids,
                     tables,
-                });
+                };
+                // Every limit that the frame header settles, before the
+                // scan is read: reading a scan of the largest size costs
+                // seconds.
+                let plan = plan(&header)?;
+                limits
+                    .check_frame(width, height, plan.decoded_bytes())
+                    .map_err(Refusal::OverLimit)?;
+                limits
+                    .check_frames(1, u64::from(width) * u64::from(height))
+                    .map_err(Refusal::OverLimit)?;
+                frame = Some(header);
+                layout = Some(plan);
             }
             0xDA => {
                 let Some(frame) = &frame else {
@@ -561,7 +576,7 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
         }
         limits.check_metadata(metadata)?;
     }
-    let Some(frame) = frame else {
+    let (Some(frame), Some(plan)) = (frame, layout) else {
         return Err(Refusal::Malformed("a JPEG without a frame header"));
     };
     let Some(scan) = scan_data else {
@@ -574,6 +589,7 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
     }
     Ok(Walk {
         frame,
+        plan,
         exif,
         icc_profile,
         text,
@@ -654,20 +670,14 @@ fn colour_transform(
     ))
 }
 
-/// The decoder's layout of a frame the walk accepted.
-fn plan(walk: &Walk<'_>) -> Result<Plan, Refusal> {
-    let frame = &walk.frame;
+/// The decoder's layout of a frame whose header the walk accepted.
+fn plan(frame: &FrameHeader) -> Result<Plan, Refusal> {
     let (h_max, v_max) = frame.max_sampling();
     let single = frame.sampling.len() == 1;
     let ratio = check_sampling(&frame.sampling)?.unwrap_or(Ratio { h: 1, v: 1 });
     let mcus_x = u64::from(frame.width).div_ceil(8 * h_max);
     let mut components = Vec::with_capacity(frame.sampling.len());
-    for (index, (&(h, v), &quantisation)) in frame
-        .sampling
-        .iter()
-        .zip(&walk.scan.quantisation)
-        .enumerate()
-    {
+    for (index, &(h, v)) in frame.sampling.iter().enumerate() {
         let ratio = if index == 0 {
             Ratio { h: 1, v: 1 }
         } else {
@@ -687,13 +697,11 @@ fn plan(walk: &Walk<'_>) -> Result<Plan, Refusal> {
             height,
             rows,
             stride: u32::try_from(stride).map_err(|_| Refusal::OverLimit(Limit::Width))?,
-            quantisation,
         });
     }
     Ok(Plan {
         width: frame.width,
         height: frame.height,
-        coding: walk.coding,
         rows: if single { 8 } else { 8 * v_max as u32 },
         components,
     })
@@ -710,27 +718,30 @@ pub(crate) fn decode(
         None => Orientation::Normal,
     };
 
+    // The walk checked the limits at the frame header.
     let frame = &walk.frame;
-    let (w, h) = (u64::from(frame.width), u64::from(frame.height));
-
-    let plan = plan(&walk)?;
-    limits
-        .check_frame(frame.width, frame.height, plan.decoded_bytes())
-        .map_err(Refusal::OverLimit)?;
-    limits.check_frames(1, w * h).map_err(Refusal::OverLimit)?;
-    let mut decoder = Decoder::new(&plan)?;
-    entropy::sequential(
+    let mut decoder = Decoder::new(&walk.plan, walk.coding, &walk.scan.quantisation)?;
+    let decoded = entropy::sequential(
         bytes,
         walk.scan.start,
         &walk.scan.scan(frame)?,
         &mut decoder,
-    )?;
+    );
+    // The walk read the same scan and checked every block against the
+    // same bounds, so the decoder refuses nothing after it has allocated.
+    // The tests and the fuzz target run with this check on.
+    debug_assert_eq!(
+        decoded.as_ref().err(),
+        None,
+        "the decoder refused after the walk"
+    );
+    decoded?;
     let pixels = decoder.finish();
     sink(
         &Frame {
             width: frame.width,
             height: frame.height,
-            layout: match plan.coding {
+            layout: match walk.coding {
                 Coding::Grey => Layout::Grey,
                 Coding::YCbCr | Coding::Rgb => Layout::Rgb,
             },

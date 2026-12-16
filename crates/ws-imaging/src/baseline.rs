@@ -448,7 +448,6 @@ pub(crate) struct Component {
     /// Samples across its buffer: the blocks the scan codes in a row of
     /// MCUs, times 8.
     pub(crate) stride: u32,
-    pub(crate) quantisation: Quantisation,
 }
 
 impl Component {
@@ -466,11 +465,10 @@ impl Component {
     }
 }
 
-/// The layout of a decode.
+/// The layout of a decode, which the frame header settles.
 pub(crate) struct Plan {
     pub(crate) width: u32,
     pub(crate) height: u32,
-    pub(crate) coding: Coding,
     /// Rows of the image in one row of MCUs.
     pub(crate) rows: u32,
     /// The components, luma first.
@@ -478,11 +476,9 @@ pub(crate) struct Plan {
 }
 
 impl Plan {
+    /// Grey for one component, RGB for three.
     fn channels(&self) -> u64 {
-        match self.coding {
-            Coding::Grey => 1,
-            Coding::YCbCr | Coding::Rgb => 3,
-        }
+        if self.components.len() == 1 { 1 } else { 3 }
     }
 
     /// The bytes the walk and the decoder hold at their peak: the output,
@@ -532,6 +528,9 @@ pub(crate) const LISTS: u64 = 2048;
 /// once the row after it is in, which the vertical upsamplers need.
 pub(crate) struct Decoder<'p> {
     plan: &'p Plan,
+    coding: Coding,
+    /// The quantisation table of each component.
+    quantisation: &'p [Quantisation],
     buffers: Vec<Vec<u8>>,
     upsampled: Vec<Vec<u8>>,
     colours: Colours,
@@ -539,9 +538,14 @@ pub(crate) struct Decoder<'p> {
 }
 
 impl<'p> Decoder<'p> {
-    /// A decoder for `plan`, with its buffers. The caller has checked
-    /// [`Plan::decoded_bytes`] against the limit.
-    pub(crate) fn new(plan: &'p Plan) -> Result<Self, Refusal> {
+    /// A decoder for `plan`, with its buffers, that gives the pixels in
+    /// `coding`. The caller has checked [`Plan::decoded_bytes`] against the
+    /// limit.
+    pub(crate) fn new(
+        plan: &'p Plan,
+        coding: Coding,
+        quantisation: &'p [Quantisation],
+    ) -> Result<Self, Refusal> {
         let size = |bytes: u64| {
             usize::try_from(bytes).map_err(|_| Refusal::OverLimit(crate::Limit::DecodedBytes))
         };
@@ -558,6 +562,8 @@ impl<'p> Decoder<'p> {
         )?)?;
         Ok(Decoder {
             plan,
+            coding,
+            quantisation,
             buffers,
             upsampled,
             colours: Colours::new(),
@@ -619,7 +625,7 @@ impl<'p> Decoder<'p> {
             let Some(out) = self.pixels.get_mut(start..start + width * channels) else {
                 continue;
             };
-            match (plan.coding, &self.upsampled[..]) {
+            match (self.coding, &self.upsampled[..]) {
                 (Coding::Grey, _) => {
                     for (o, &s) in out.iter_mut().zip(luma) {
                         *o = s;
@@ -680,7 +686,10 @@ impl Blocks for Decoder<'_> {
         y: u32,
         coefficients: &Coefficients,
     ) -> Result<(), Refusal> {
-        let Some(plan) = self.plan.components.get(component) else {
+        let (Some(plan), Some(quantisation)) = (
+            self.plan.components.get(component),
+            self.quantisation.get(component),
+        ) else {
             return Ok(());
         };
         let (across, down) = plan.blocks();
@@ -688,7 +697,7 @@ impl Blocks for Decoder<'_> {
             return Ok(());
         }
         let mut samples = [0u8; 64];
-        transform(coefficients, &plan.quantisation, &mut samples)?;
+        transform(coefficients, quantisation, &mut samples)?;
         let Some(buffer) = self.buffers.get_mut(component) else {
             return Ok(());
         };
