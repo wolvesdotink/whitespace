@@ -16,6 +16,8 @@ Every answer carries `Cache-Control: no-store`, so a deleted post stops being se
 | `GET /posts/by-account/{account}` | no | A creator's posts, newest first, in pages | 200, 400, 500, 503 |
 | `GET /posts/feed` | yes | The caller's following feed, newest first, in pages | 200, 400, 401, 410, 413, 500, 503 |
 
+Rate limit classes of `ws-api`: `PUT` and `DELETE /posts/{post_id}` are `post_write` and the feed is `feed`, both limited per client and per account. The two public reads are `post_read`, limited per client only, since a viewer does not sign them. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
+
 Bodies. Envelopes are base64url without padding, post ids 66 lowercase hex digits, account ids 32 and key ids 64:
 
 - `PUT /posts/{post_id}` takes `{"post": "<envelope>"}` and answers `{"post_id": "…", "publication": "<record>"}`. A 201 also has `Location: /posts/{post_id}`.
@@ -228,4 +230,3 @@ The tests here use stand-ins for the verifier, the key directory, the follow gra
 
 - Image and video posts. The media module stores and serves manifests, but the hub does not scan media yet (step 3 of the publish gate), and this module does not read manifests yet.
 - Signing stored records again. This version does not sign stored publication records again under a current media key, which section 6.4 of the directory protocol allows in place of renewing a retired media key's certificate. Until then a record of a revoked or expired media key is not served.
-- Rate limiting, which belongs in a shared layer of `ws-api`.

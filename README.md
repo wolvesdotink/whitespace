@@ -226,6 +226,62 @@ Both processes read their settings from environment variables:
 | `WS_API_BODY_LIMIT_BYTES` | `1048576` | ws-api | Largest request body. A larger `Content-Length` gets 413 at once. Without `Content-Length`, reading past the limit fails: handlers that buffer the body answer 413, and a handler that streams the body itself gets the error and chooses the response. A handler that never reads its body is not stopped, because the limit only bounds what the server buffers |
 | `WS_API_REQUEST_TIMEOUT_SECS` | `30` | ws-api | Time limit per request. Slower ones get 503 |
 | `WS_API_SHUTDOWN_TIMEOUT_SECS` | `20` | ws-api | Time in-flight requests get to finish on shutdown |
+| `WS_API_TRUSTED_PROXY_HOPS` | `0` | ws-api | How many proxies in front of the hub append the address they got the connection from to `X-Forwarded-For`, 0 to 16. With 0 the header is ignored and the rate limit counts by the peer address. See "Rate limits" below before you change it |
+| `WS_API_RATE_LIMIT_MAX_KEYS` | `100000` | ws-api | Most keys each of the two rate limit tables (clients, accounts) holds, 1000 to 10000000. A key is one class for one client or account |
+| `WS_API_RATE_LIMIT_<CLASS>` | see "Rate limits" | ws-api | The budgets of one rate limit class, with the class name in upper case, such as `WS_API_RATE_LIMIT_PROFILE_WRITE=client=60/600,account=10/600`. Each budget is `<requests>/<seconds>`, requests 1 to 1000000 and seconds 1 to 86400, or `off`. A budget the value leaves out keeps its default |
+
+### Rate limits
+
+Every route of the hub is rate limited. Each route belongs to a class, and the module declares the class next to the route by wrapping its `routes!` in `ws_core::limited`. That also writes the class into the OpenAPI document as `x-whitespace-limit-class` and documents the 429 answer. The API refuses to start when a documented route has no class, and a test in `bins/ws-api/tests/rate_limit.rs` checks every route of the production registry, so a new route cannot go unlimited by accident. The OpenAPI document, paths no route matches and undocumented routes count as the class `other`.
+
+A class has two budgets, each a burst of `requests` refilled at `requests` per `seconds` (GCRA, a token bucket that stores one time per key):
+
+- **Per client**, checked before the body is read and before any signature is verified. ML-DSA verification is costly, so a flood of requests that do not verify is refused for the price of a table lookup. The client is the peer address of the connection. IPv6 addresses count by their /64 prefix, since one subscriber usually gets a whole /64, and an IPv4-mapped IPv6 address counts as the IPv4 address.
+- **Per account**, for signed routes only, checked by `SignedRequest` once the signature verified, so nobody can spend another account's budget with requests that do not verify. Device enrolment, which verifies its signature in its own way, spends it after its own check. The replay check comes before the budget, so a refused request has used up its nonce and the app signs the retry anew.
+
+A refusal is 429 with `Retry-After` in whole seconds and a problem with the code `rate_limited`. A refused request costs nothing, so the retry after `Retry-After` seconds passes.
+
+| Class | Routes | Per client | Per account | Why |
+|---|---|---|---|---|
+| `health` | `GET /healthz`, `GET /readyz` | 120/60 | | Probes come every few seconds from one orchestrator address. `readyz` asks the database, so a flood is capped |
+| `other` | `/openapi.json`, unmatched paths | 60/60 | | Nobody needs the document often, and scanners mostly hit unmatched paths |
+| `account_creation` | `POST /identity/reservations`, `POST /identity/accounts` | 10/600 | | Each reservation is a row for 600 seconds and an ML-DSA-87 check follows. No account exists yet, so only the client counts. 10 at once covers a household or a class setting up phones together |
+| `device_keys` | `POST /identity/accounts/{account}/certificates`, `/revocations`, `/sign-outs` | 30/600 | 10/3600 | Rare, and each verifies an ML-DSA-87 signature. Revocations and sign-outs are signed by the root key in the body, not by a device, so only their client budget applies |
+| `account_deletion` | `POST` and `GET /identity/accounts/{account}/deletion` | 60/600 | | Signed by the root key in the body. The app polls the status after a deletion, one request every 10 seconds |
+| `account_export` | `POST /identity/accounts/{account}/export` | 20/600 | 3/3600 | An export reads every record of the account. The four export slots and one export per account bound how many run at once, not how often one account starts one; three an hour leave room for a retry after a broken download |
+| `handle_lookup` | `GET /profiles/{handle}`, `GET /profiles/by-account/{account}` | 120/120 | | A burst for a screen full of names, then one a second, so nobody walks the handle space quickly |
+| `profile_write` | `PUT` and `DELETE /profiles/me` | 60/600 | 10/600 | A 409 tells whether a handle is taken or held, so writes are probes. 10 tries, then one a minute, is enough to pick a handle |
+| `account_read` | `GET /profiles/me`, the `GET` routes of `/social`, `GET /identity/accounts/{account}/keys`, `GET /media/manifests/{manifest_id}` | 600/60 | 120/60 | Cheap reads of one's own records that the app makes as screens open |
+| `follow` | `PUT` and `DELETE /social/following/{account}`, `DELETE /social/followers/{account}` | 300/600 | 60/600 | Follows send events to other accounts. 60, then one every 10 seconds, covers following friends after sign-up and stops follow spam |
+| `post_write` | `PUT` and `DELETE /posts/{post_id}` | 120/600 | 30/600 | Each publication verifies a signature and is signed by the hub media key |
+| `post_read` | `GET /posts/{post_id}`, `GET /posts/by-account/{account}` | 600/60 | | Public reads that a scrolling viewer makes many of. Viewers are not signed in for these, so only the client counts |
+| `feed` | `GET /posts/feed` | 300/60 | 60/60 | One page a second per account, with a burst for fast scrolling |
+| `key_directory` | every `GET /directory/...` | 600/60 | | A viewer checks the keys of every author it shows. The directory also caps the lookups that run at once (503 `busy`) and caches signed answers; this budget caps the rate per client on top |
+| `media_grant` | `POST /media/grants` | 300/600 | | The media module already allows an account at most 64 unexpired grants, each at least 900 seconds long, which limits the rate per account. A second account budget would double that |
+| `media_manifest` | `PUT` and `DELETE /media/manifests/{manifest_id}` | 120/600 | 30/600 | A registration verifies the manifest signature and asks the provider for every object |
+
+Existing limits stay where they are: the export slots, the media module's `rate_limited` for concurrent uploads and unexpired grants, the hosted provider's own upload limits and its connection admission.
+
+**The client address and proxies.** With `WS_API_TRUSTED_PROXY_HOPS=0` the client is the peer of the TCP connection and `X-Forwarded-For` is ignored. With N > 0, the hub takes the chain of `X-Forwarded-For` entries followed by the peer, treats the last N places as the proxies, and counts the entry before them as the client. Entries further left were written by the client and are never read. A chain shorter than that counts its first entry, and an entry that is not an IP address counts the peer. A wrong setting costs this:
+
+- Too low, such as 0 behind a load balancer: every client counts as the proxy's address, so all users share one budget, and one busy client gets everyone refused.
+- Too high, or N > 0 while clients can reach the hub without passing the proxies: a client writes `X-Forwarded-For` itself and picks any address it likes for each request, so the client budget stops limiting it. The account budget still holds for signed routes.
+
+So set it to the exact number of proxies, and make sure the hub is reachable only through them.
+
+**What stays in memory.** The limiter keeps for each key, a class with a client address or an account id, the time its bucket is full again, in two tables in the API process. Nothing of it reaches the database, a log line or a metric. A refusal logs `rate limited` at debug level with the class and whether the client or the account budget refused, never the key. A test drives limited requests through the router and checks that the captured logs name no address, no forwarded address and no account. A key whose bucket is full again is dropped, since it is the same as no entry.
+
+**A full table.** When a table holds `WS_API_RATE_LIMIT_MAX_KEYS` keys that all still owe time, a new key evicts the one that owes the least, the one closest to a full bucket. That key loses at most the smallest debt in the table. To get their own key evicted early, an attacker has to keep that many other keys more indebted than their own at the same time, which takes that many addresses or accounts at their limits; with that many they could spread their requests anyway. At about 100 bytes a key, the default holds about 10 MB per table.
+
+#### Decisions
+
+- **Limits are per process.** Each `ws-api` process keeps its own tables. With several API processes behind a load balancer, a client can get up to that many times its budget, and a restart forgets every budget. We accept that for now: it keeps the state in memory, needs no shared store such as Redis, which the plan rules out until load demands it, and writes nothing about clients anywhere. The alternative, a shared counter in Postgres, would write client addresses or their hashes to disk, against principle 3, and add a database round trip before the cheap refusal. Divide the numbers by the number of processes if a hard total matters.
+- **The hosted storage routes under `/hosted-storage` are not covered.** They are mounted outside the API's middleware and keep the provider's own limits: its connection admission, the per-account upload limits that answer `rate_limited` by the storage HTTP binding, and uploads only with a grant, which the `media_grant` class limits. The provider is meant to run as `ws-node` without the hub too, so its protection cannot depend on the hub's layer, and a viewer loads many objects in a burst while scrolling, which a per-client request budget would cut short for everyone behind one address. The alternative was a generous client budget on downloads; we can add one if downloads get abused.
+- **GCRA with one time per key** instead of a token bucket with a count and a time, or a sliding window log. It stores the least state and gives an exact `Retry-After`.
+- **`X-Forwarded-For` only.** The standard `Forwarded` header (RFC 7239) is not read; the common proxies write `X-Forwarded-For`. Supporting both would let a client pick the header the proxy does not overwrite.
+- **One budget per class**, not one budget for all routes of a client. A busy feed does not stop a user from publishing, and each class gets numbers that fit what its routes cost.
+- **IPv6 grouped by /64**, the usual assignment to one subscriber. A provider that gives each customer only a /128 inside a shared /64 puts those customers in one budget; a /56 grouping, the other common choice, would group more households.
+- **Requests without a known peer** share one client budget. The server always knows the peer; only code that calls the router directly, such as tests, has none.
 
 ### Hosted storage
 

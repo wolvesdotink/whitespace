@@ -18,6 +18,8 @@ Every route is signed. The account that acts or reads is always the signer, and 
 | `DELETE /social/followers/{account}` | The caller removes one of its followers | 204, 400, 401, 410, 413 |
 | `GET /social/me` | The caller's two counts | 200, 400, 401, 410, 413 |
 
+Rate limit classes of `ws-api`: the three routes that change the graph (`PUT` and `DELETE /social/following/{account}`, `DELETE /social/followers/{account}`) are `follow`, the four reads are `account_read`. Both are limited per client and per account. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
+
 Bodies:
 
 - `PUT` and `GET /social/following/{account}`: `{"account": "<32 hex digits>", "following": true|false}`. A 201 also has `Location: /social/following/{account}`.
@@ -134,4 +136,3 @@ Deleted accounts are left out, also before the deletion handler has run. The cou
 ## Not here yet
 
 - Blocking, which comes with moderation.
-- Rate limiting. It belongs in a shared layer of `ws-api`.
