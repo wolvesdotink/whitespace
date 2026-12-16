@@ -514,6 +514,42 @@ def refused(kind, name, data, code, size):
     line(kind, name, data, f"refused:{code}", size)
 
 
+def pillow_decides(name, data, size=(8, 8)):
+    """`same` if Pillow decodes the JPEG, `refused` if it raises."""
+    try:
+        decoded(data, "RGBA")
+    except OSError:
+        refused("jpeg", name, data, "malformed", size)
+        return
+    jpeg(name, data)
+
+
+def dht_table(class_and_id, symbols):
+    """A DHT table: up to 255 codes of each length from 9 bits on. The
+    first code, nine 0 bits, is the first symbol's."""
+    counts = [0] * 16
+    rest = len(symbols)
+    for length in range(9, 17):
+        counts[length - 1] = min(255, rest)
+        rest -= counts[length - 1]
+    return bytes([class_and_id] + counts) + bytes(symbols)
+
+
+def tables_jpeg(before, after=(), select=0x00, sof=0xC0, quant_id=0, data=b"\x00\x00\x3F"):
+    """An 8 by 8 grey JPEG with these DHT bodies before and after its scan.
+    The one block is by default the first code of the DC and of the AC
+    table the scan selects, eighteen 0 bits: a DC difference of 0 and the
+    end of block, when both first symbols are 0 and both codes 9 bits."""
+    out = b"\xFF\xD8" + segment(0xDB, bytes([quant_id]) + bytes([1] * 64))
+    out += segment(sof, bytes([8, 0, 8, 0, 8, 1, 1, 0x11, quant_id]))
+    for body in before:
+        out += segment(0xC4, body)
+    out += segment(0xDA, bytes([1, 1, select, 0, 63, 0])) + data
+    for body in after:
+        out += segment(0xC4, body)
+    return out + b"\xFF\xD9"
+
+
 def pillow(image, **options):
     out = io.BytesIO()
     image.save(out, **options)
@@ -676,6 +712,44 @@ def main():
     refused("jpeg", "ac-1023-step-255", grey_blocks([ac], flat(255)), "malformed", (8, 8))
     for entry in [32767, 32768, 65535]:
         refused("jpeg", f"dc-1-table-{entry}", grey_blocks([[1] + [0] * 63], flat(entry)), "malformed", (8, 8))
+    # Huffman tables at the edges of what libjpeg-turbo 2.1.5 refuses
+    # (get_dht in jdmarker.c, jpeg_make_d_derived_tbl in jdhuff.c), as
+    # Pillow decides: more than 256 symbols in any table, used, unused or
+    # after the scan; a symbol above 15 in a DC table the scan selects,
+    # used or not; a class or id outside DC and AC 0 to 3; a scan selecting
+    # a table defined only in the other class or not at all; and code
+    # counts that overfill a length.
+    dc0, ac0 = dht_table(0x00, [0]), dht_table(0x10, [0])
+    pillow_decides("huffman-ac-256-symbols", tables_jpeg([dc0, dht_table(0x10, [0] * 256)]))
+    pillow_decides("huffman-ac-257-symbols", tables_jpeg([dc0, dht_table(0x10, [0] * 257)]))
+    pillow_decides("huffman-ac-2040-symbols", tables_jpeg([dc0, dht_table(0x10, [0] * 2040)]))
+    pillow_decides("huffman-unused-257-symbols", tables_jpeg([dc0, ac0, dht_table(0x11, [0] * 257)]))
+    pillow_decides("huffman-unused-256-symbols", tables_jpeg([dc0, ac0, dht_table(0x11, [0] * 256)]))
+    pillow_decides("huffman-late-257-symbols", tables_jpeg([dc0, ac0], [dht_table(0x11, [0] * 257)]))
+    pillow_decides("huffman-late-256-symbols", tables_jpeg([dc0, ac0], [dht_table(0x11, [0] * 256)]))
+    for symbol in [15, 16, 200]:
+        pillow_decides(f"huffman-dc-symbol-{symbol}", tables_jpeg([dht_table(0x00, [0, symbol]), ac0]))
+        pillow_decides(f"huffman-unused-dc-symbol-{symbol}", tables_jpeg([dc0, ac0, dht_table(0x01, [0, symbol])]))
+        pillow_decides(f"huffman-late-dc-symbol-{symbol}", tables_jpeg([dc0, ac0], [dht_table(0x00, [0, symbol])]))
+    pillow_decides("huffman-dc-redefined-before-scan", tables_jpeg([dht_table(0x00, [0, 16]), ac0, dc0]))
+    for index in [0x04, 0x14, 0x20, 0x30, 0x40, 0xF0]:
+        pillow_decides(f"huffman-index-{index:02x}", tables_jpeg([dc0, ac0, dht_table(index, [0])]))
+    pillow_decides("huffman-ids-3-in-baseline", tables_jpeg([dht_table(0x03, [0]), dht_table(0x13, [0])], select=0x33))
+    pillow_decides("huffman-ids-2-in-extended", tables_jpeg([dht_table(0x02, [0]), dht_table(0x12, [0])], select=0x22,
+                                                            sof=0xC1))
+    pillow_decides("huffman-dc-selects-ac-only", tables_jpeg([dc0, ac0, dht_table(0x12, [0])], select=0x20))
+    pillow_decides("huffman-ac-selects-dc-only", tables_jpeg([dc0, ac0, dht_table(0x02, [0])], select=0x02))
+    pillow_decides("huffman-select-undefined-3", tables_jpeg([dc0, ac0], select=0x33))
+    pillow_decides("huffman-select-4", tables_jpeg([dc0, ac0, dht_table(0x14, [0])], select=0x04))
+    overfull = bytes([0x10, 2] + [0] * 15) + bytes([0, 1])
+    pillow_decides("huffman-counts-overfill", tables_jpeg([dc0, overfull]))
+    full = bytes([0x10, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]) + bytes(16)
+    # The end of block is the 1-bit code 0 here: ten 0 bits in all.
+    pillow_decides("huffman-counts-all-lengths-one-each", tables_jpeg([dc0, full], data=b"\x00\x3F"))
+    # libjpeg-turbo takes its standard tables for DC and AC 0 and 1 when a
+    # file defines none (motion JPEG); the walk refuses a scan without its
+    # tables.
+    refused("jpeg", "huffman-none-defined", tables_jpeg([]), "malformed", (8, 8))
     # Kinds the crate does not decode.
     for name, sampling in OTHER_SAMPLINGS:
         refused("jpeg", name, colour_jpeg(w, h, sampling), "malformed", (w, h))

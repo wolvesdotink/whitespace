@@ -14,7 +14,7 @@
 //! decoder run, reading the scan a second time.
 
 use crate::baseline::{self, Coding, Component, Decoder, Plan, Quantisation, Ratio};
-use crate::entropy::{self, Blocks, ScanComponent, Table};
+use crate::entropy::{self, Blocks, MAX_SYMBOLS, ScanComponent, Table};
 use crate::raster::{Frame, Layout};
 use crate::{
     Colour, ColourModel, ImageInfo, ImageType, Limit, Limits, Metadata, Orientation,
@@ -188,7 +188,10 @@ fn application(marker: u8, body: &[u8]) -> Result<Application<'_>, Refusal> {
 const MAX_TABLE_BYTES: u64 = 64 << 10;
 
 /// Reads a DHT segment and gives each table it defines to `store`, with
-/// its class and id.
+/// its class and id. Refuses what libjpeg-turbo's `get_dht` refuses, in a
+/// segment before the scan or after it: a class other than DC or AC, an id
+/// above 3, a table of more than [`MAX_SYMBOLS`] symbols and a segment
+/// shorter than its tables.
 fn huffman_tables(
     mut body: &[u8],
     store: &mut dyn FnMut(usize, usize, Table),
@@ -204,6 +207,9 @@ fn huffman_tables(
         }
         let counts: [u8; 16] = rest[..16].try_into().map_err(|_| bad.clone())?;
         let total: usize = counts.iter().map(|&c| usize::from(c)).sum();
+        if total as u64 > MAX_SYMBOLS {
+            return Err(bad);
+        }
         let symbols = rest.get(16..16 + total).ok_or(bad.clone())?;
         store(class, id, Table::new(&counts, symbols)?);
         body = &rest[16 + total..];
@@ -480,6 +486,18 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
                     }
                 }
                 drop(defined);
+                // libjpeg-turbo refuses a DC table that a scan selects if
+                // it holds a symbol above 15, used or not
+                // (`jpeg_make_d_derived_tbl` in `jdhuff.c`).
+                if selected[0]
+                    .iter()
+                    .flatten()
+                    .any(|table| table.symbols().iter().any(|&s| s > 15))
+                {
+                    return Err(Refusal::Malformed(
+                        "a JPEG DC Huffman table with a symbol above 15",
+                    ));
+                }
                 let data = ScanData {
                     start: i,
                     tables: selected,
@@ -837,5 +855,97 @@ mod tests {
         // The list of ICC pieces grows to 256 entries.
         const { assert!(crate::icc::MAX_PIECES < 256) };
         assert!(size_of::<(u8, u8, &[u8])>() <= 24);
+    }
+
+    /// A table of `class_and_id` with these symbols: up to 255 codes of 9
+    /// bits, then codes of 10 bits. The first code, nine 0 bits, is the
+    /// first symbol's.
+    fn table(class_and_id: u8, symbols: &[u8]) -> Vec<u8> {
+        let mut counts = [0u8; 16];
+        counts[8] = symbols.len().min(255) as u8;
+        counts[9] = symbols.len().saturating_sub(255) as u8;
+        [&[class_and_id][..], &counts, symbols].concat()
+    }
+
+    fn segment(marker: u8, body: &[u8]) -> Vec<u8> {
+        let len = (body.len() + 2) as u16;
+        [&[0xFF, marker][..], &len.to_be_bytes(), body].concat()
+    }
+
+    /// An 8 by 8 grey JPEG whose one block is the first code of DC table 0
+    /// and of AC table 0, eighteen 0 bits: DC difference 0, end of block.
+    /// `before` and `after` are the DHT segments before and after the scan.
+    fn grey(before: &[Vec<u8>], after: &[Vec<u8>]) -> Vec<u8> {
+        let mut out = vec![0xFF, 0xD8];
+        out.extend(segment(0xDB, &[[0].as_slice(), &[1; 64]].concat()));
+        out.extend(segment(0xC0, &[8, 0, 8, 0, 8, 1, 1, 0x11, 0]));
+        for body in before {
+            out.extend(segment(0xC4, body));
+        }
+        out.extend(segment(0xDA, &[1, 1, 0x00, 0, 63, 0]));
+        out.extend([0x00, 0x00, 0x3F]);
+        for body in after {
+            out.extend(segment(0xC4, body));
+        }
+        out.extend([0xFF, 0xD9]);
+        out
+    }
+
+    fn check(bytes: &[u8]) -> Result<(), Refusal> {
+        decode(bytes, &Limits::DEFAULT, &mut |_, _| {}).map(|_| ())
+    }
+
+    /// [`MAX_SYMBOLS`] is the most a table can hold, and [`TABLE_BYTES`]
+    /// covers the heap of a table of that many.
+    ///
+    /// [`TABLE_BYTES`]: entropy::TABLE_BYTES
+    #[test]
+    fn a_table_holds_at_most_max_symbols() {
+        let most = MAX_SYMBOLS as usize;
+        let mut built = Vec::new();
+        huffman_tables(&table(0x10, &vec![0; most]), &mut |_, _, t| built.push(t)).unwrap();
+        let [full] = &built[..] else {
+            panic!("one table")
+        };
+        assert_eq!(full.heap_bytes() as u64, entropy::TABLE_BYTES);
+        assert_eq!(
+            huffman_tables(&table(0x10, &vec![0; most + 1]), &mut |_, _, _| {}).err(),
+            Some(Refusal::Malformed("a bad JPEG Huffman table segment"))
+        );
+    }
+
+    /// libjpeg-turbo refuses a table of more than 256 symbols wherever it
+    /// is defined: used by the scan, unused before it, or after it.
+    #[test]
+    fn tables_of_257_symbols_are_refused_anywhere() {
+        let dc = table(0x00, &[0]);
+        let ac = |n: usize| table(0x10, &vec![0; n]);
+        let unused = table(0x11, &vec![0; 257]);
+        let bad = Err(Refusal::Malformed("a bad JPEG Huffman table segment"));
+        assert_eq!(check(&grey(&[dc.clone(), ac(256)], &[])), Ok(()));
+        assert_eq!(check(&grey(&[dc.clone(), ac(257)], &[])), bad);
+        assert_eq!(check(&grey(&[dc.clone(), ac(1), unused.clone()], &[])), bad);
+        assert_eq!(check(&grey(&[dc, ac(1)], &[unused])), bad);
+    }
+
+    /// libjpeg-turbo refuses a DC table the scan selects that holds a
+    /// symbol above 15, even one the scan does not use; in a table the scan
+    /// does not select, or one defined after it, it does not look.
+    #[test]
+    fn a_selected_dc_table_holds_no_symbol_above_15() {
+        let ac = table(0x10, &[0]);
+        let refused = Err(Refusal::Malformed(
+            "a JPEG DC Huffman table with a symbol above 15",
+        ));
+        for symbol in [16, 200] {
+            let wide = |id: u8| table(id, &[0, symbol]);
+            assert_eq!(check(&grey(&[wide(0x00), ac.clone()], &[])), refused);
+            let plain = table(0x00, &[0, 15]);
+            assert_eq!(
+                check(&grey(&[plain.clone(), wide(0x01), ac.clone()], &[])),
+                Ok(())
+            );
+            assert_eq!(check(&grey(&[plain, ac.clone()], &[wide(0x00)])), Ok(()));
+        }
     }
 }

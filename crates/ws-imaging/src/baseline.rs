@@ -508,7 +508,7 @@ impl Plan {
 ///   (four DC, four AC), and builds a ninth while a definition replaces
 ///   one; at the scan it keeps those its components select and drops the
 ///   rest, and checks a later definition without keeping it. Each takes
-///   [`TABLE_BYTES`], 3,065 bytes, at most.
+///   [`TABLE_BYTES`], 1,280 bytes, at most.
 /// - The pieces of an ICC profile: at most [`MAX_PIECES`](crate::icc::MAX_PIECES), in a list that
 ///   grows by doubling to 256 entries of 24 bytes (a byte, a byte and a
 ///   slice, on a 64-bit target).
@@ -517,7 +517,7 @@ impl Plan {
 ///   entropy reader's MCU layout and predictions, and the decoder's lists
 ///   of buffers. [`LISTS`] bounds them together, as a test sums them.
 ///
-/// That is 35,777 bytes. The quantisation tables are arrays, not heap.
+/// That is 19,712 bytes. The quantisation tables are arrays, not heap.
 /// The estimate leaves out the metadata the walk parses before the decoder
 /// allocates: the assembled ICC profile and its tag list, and the EXIF
 /// directories, which `max_metadata_bytes` bounds.

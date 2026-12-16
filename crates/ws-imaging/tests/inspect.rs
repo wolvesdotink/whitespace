@@ -328,21 +328,20 @@ fn jpeg_decoded_bytes(width: u64, height: u64, sampling: &[(u64, u64)]) -> u64 {
 }
 
 /// The fixed term of the JPEG estimate, as the crate README derives it:
-/// nine Huffman tables of 1,024 bytes of lookup and 2,041 symbols, a list
+/// nine Huffman tables of 1,024 bytes of lookup and 256 symbols, a list
 /// of 256 ICC pieces of 24 bytes, and 2,048 bytes of short lists.
-const JPEG_FIXED_BYTES: u64 = 9 * (1024 + 2041) + 256 * 24 + 2048;
+const JPEG_FIXED_BYTES: u64 = 9 * (1024 + 256) + 256 * 24 + 2048;
 
 /// A 1 by 1 grey baseline JPEG whose one DHT segment defines all eight
-/// Huffman tables, each with 255 codes of each length from 9 to 16: 2,040
-/// symbols, all 0. The block is the first 9-bit code of the DC table and
-/// of the AC table, 18 zero bits.
+/// Huffman tables, each with 255 codes of 9 bits and one of 10: 256
+/// symbols, the most a table may hold, all 0. The block is the first 9-bit
+/// code of the DC table and of the AC table, 18 zero bits.
 fn jpeg_of_full_huffman_tables() -> Vec<u8> {
     let mut dht = Vec::new();
     for class_and_id in [0x00, 0x01, 0x02, 0x03, 0x10, 0x11, 0x12, 0x13] {
         dht.push(class_and_id);
-        dht.extend_from_slice(&[0; 8]);
-        dht.extend_from_slice(&[255; 8]);
-        dht.extend_from_slice(&[0; 2040]);
+        dht.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 0, 255, 1, 0, 0, 0, 0, 0, 0]);
+        dht.extend_from_slice(&[0; 256]);
     }
     [
         &[0xFF, 0xD8][..],
@@ -355,30 +354,29 @@ fn jpeg_of_full_huffman_tables() -> Vec<u8> {
     .concat()
 }
 
-/// Large Huffman tables are covered by the fixed term. The walk held this
-/// file's eight tables and, before the fix, a copy of all eight at the
-/// scan: a counting allocator measured a peak of 49,216 bytes against an
-/// estimate of 16,577. The scan now keeps the two it selects, and the
-/// peak measured 24,688 bytes; the estimate covers the eight tables and
-/// the rest of the fixed term, and refuses the file below it.
+/// Large Huffman tables are covered by the fixed term. The walk once held
+/// a copy of all eight tables at the scan; it keeps only the two the scan
+/// selects. A counting allocator measured a peak of 10,416 bytes for this
+/// file; the estimate covers the eight tables and the rest of the fixed
+/// term, and refuses the file below it.
 #[test]
 fn the_jpeg_estimate_covers_its_huffman_tables() {
     let jpeg = jpeg_of_full_huffman_tables();
-    assert_eq!(jpeg.len(), 16_559);
+    assert_eq!(jpeg.len(), 2_287);
     let estimate = jpeg_decoded_bytes(1, 1, &[(1, 1)]);
     // The output, three rows of one block, and the fixed term.
     assert_eq!(estimate, 1 + 3 * 8 * 8 + JPEG_FIXED_BYTES);
     // It covers the eight tables the walk holds besides the output and the
-    // rows, and is above the 32 KiB under which the file used to pass.
-    assert!(estimate >= 1 + 3 * 8 * 8 + 8 * (1024 + 2040));
-    assert!(estimate > 32 * 1024);
+    // rows.
+    let tables = 1 + 3 * 8 * 8 + 8 * (1024 + 256);
+    assert!(estimate >= tables);
     let limits = |max| Limits {
         max_decoded_bytes: max,
         ..Limits::DEFAULT
     };
     let info = with_limits(limits(estimate), &jpeg, ImageType::Jpeg).unwrap();
     assert_eq!((info.width, info.height), (1, 1));
-    for below in [estimate - 1, 32 * 1024] {
+    for below in [estimate - 1, tables] {
         assert_eq!(
             with_limits(limits(below), &jpeg, ImageType::Jpeg),
             Err(Refusal::OverLimit(Limit::DecodedBytes)),

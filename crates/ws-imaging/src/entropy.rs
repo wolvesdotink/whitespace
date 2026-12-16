@@ -28,10 +28,9 @@ pub(crate) struct Table {
 
 const FAST_BITS: u32 = 9;
 
-/// The most symbols a table can hold: [`Table::new`] refuses counts that
-/// need more codes of a length than it has, and with at most 255 codes per
-/// length that leaves 2,041 (a test finds it by search).
-pub(crate) const MAX_SYMBOLS: u64 = 2041;
+/// The most symbols a table can hold. libjpeg-turbo refuses a DHT segment
+/// whose table has more (`get_dht` in `jdmarker.c`), so the walk does too.
+pub(crate) const MAX_SYMBOLS: u64 = 256;
 
 /// The heap bytes of one [`Table`] at most: `fast`, 2^[`FAST_BITS`] pairs
 /// of bytes, and the symbols.
@@ -82,6 +81,17 @@ impl Table {
             first_index,
             symbols: symbols.to_vec(),
         })
+    }
+
+    /// The symbols, in the order of their codes.
+    pub(crate) fn symbols(&self) -> &[u8] {
+        &self.symbols
+    }
+
+    /// The bytes the table holds on the heap.
+    #[cfg(test)]
+    pub(crate) fn heap_bytes(&self) -> usize {
+        self.fast.capacity() * size_of::<(u8, u8)>() + self.symbols.capacity()
     }
 }
 
@@ -457,49 +467,6 @@ mod tests {
         assert!(Table::new(&counts, &[0, 1, 2]).is_err());
         counts = [255u8; 16];
         assert!(Table::new(&counts, &[0u8; 4080]).is_err());
-    }
-
-    /// [`MAX_SYMBOLS`] is the most a table can hold: a search over the code
-    /// counts that [`Table::new`] accepts, keeping for each length the
-    /// least next code for each total, finds it, and a table of that many
-    /// symbols is built. [`TABLE_BYTES`] covers its heap.
-    #[test]
-    fn a_table_holds_at_most_max_symbols() {
-        // Next code before a length -> most symbols so far, and the counts.
-        let mut states: Vec<(i32, u64, Vec<u8>)> = vec![(0, 0, Vec::new())];
-        for length in 1..=16 {
-            let mut next: Vec<(i32, u64, Vec<u8>)> = Vec::new();
-            for (code, total, counts) in &states {
-                for n in 0..=255i32 {
-                    if code + n >= 1 << length {
-                        break;
-                    }
-                    let mut counts = counts.clone();
-                    counts.push(n as u8);
-                    next.push(((code + n) << 1, total + n as u64, counts));
-                }
-            }
-            // Keep a state only if no state with a smaller next code holds
-            // as many symbols.
-            next.sort_by_key(|s| (s.0, std::cmp::Reverse(s.1)));
-            let mut best = None;
-            states = next
-                .into_iter()
-                .filter(|s| {
-                    let keep = best.is_none_or(|b| s.1 > b);
-                    if keep {
-                        best = Some(s.1);
-                    }
-                    keep
-                })
-                .collect();
-        }
-        let (_, most, counts) = states.iter().max_by_key(|s| s.1).unwrap();
-        assert_eq!(*most, MAX_SYMBOLS);
-        let counts: [u8; 16] = counts.as_slice().try_into().unwrap();
-        let table = Table::new(&counts, &[0; MAX_SYMBOLS as usize]).unwrap();
-        let heap = table.fast.capacity() * size_of::<(u8, u8)>() + table.symbols.capacity();
-        assert_eq!(heap as u64, TABLE_BYTES);
     }
 
     /// Fewer symbols than the counts name is refused, not a panic.
