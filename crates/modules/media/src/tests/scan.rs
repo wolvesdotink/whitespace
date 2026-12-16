@@ -112,17 +112,29 @@ async fn site_with(pool: PgPool, scanner: Arc<dyn Scanner>, slots: usize) -> (Si
     (site, hosted)
 }
 
-/// Waits until `count` turns of the gate wait.
-async fn wait_for_waiting(hosted: &HostedMedia, count: usize) {
+/// Waits until `check` holds, for at most [`WAIT_LIMIT`].
+async fn wait_until(what: &str, check: impl Fn() -> bool) {
     let deadline = Instant::now() + WAIT_LIMIT;
-    while hosted.scans.waiting() != count {
-        assert!(
-            Instant::now() < deadline,
-            "{} turns wait, not {count}",
-            hosted.scans.waiting()
-        );
+    while !check() {
+        assert!(Instant::now() < deadline, "never: {what}");
         tokio::time::sleep(Duration::from_millis(2)).await;
     }
+}
+
+/// Waits until `count` scans wait for a slot.
+async fn wait_for_slot_waiters(hosted: &HostedMedia, count: usize) {
+    wait_until(&format!("{count} scans wait for a slot"), || {
+        hosted.scans.waiting_for_slot() == count
+    })
+    .await;
+}
+
+/// Waits until `count` registrations wait for their account's turn.
+async fn wait_for_turn_waiters(hosted: &HostedMedia, count: usize) {
+    wait_until(&format!("{count} registrations wait for a turn"), || {
+        hosted.scans.waiting_for_turn() == count
+    })
+    .await;
 }
 
 /// Registers `envelope` as `caller` in a task of its own.
@@ -168,7 +180,7 @@ async fn scans_never_run_more_at_once_than_the_slots_allow(pool: PgPool) {
     scanner
         .wait_for("two scans", |seen| seen.running.len() == 2)
         .await;
-    wait_for_waiting(&hosted, 2).await;
+    wait_for_slot_waiters(&hosted, 2).await;
     assert_eq!(scanner.seen().calls, 2);
     scanner.open();
     for task in tasks {
@@ -195,14 +207,15 @@ async fn an_account_scans_one_object_at_a_time_and_others_go_ahead(pool: PgPool)
     // A second registration of the same account waits for its turn,
     // though a slot is free.
     let two = register(&site, quill.account, quill.manifest(&[&second]));
-    wait_for_waiting(&hosted, 1).await;
+    wait_for_turn_waiters(&hosted, 1).await;
     // Another account takes the free slot.
     let three = register(&site, wren.account, wren.manifest(&[&other]));
     scanner
         .wait_for("two scans", |seen| seen.running.len() == 2)
         .await;
     assert_eq!(scanner.seen().running, vec![first, other]);
-    assert_eq!(hosted.scans.waiting(), 1);
+    assert_eq!(hosted.scans.waiting_for_turn(), 1);
+    assert_eq!(hosted.scans.waiting_for_slot(), 0);
     scanner.open();
     for task in [one, two, three] {
         assert_eq!(finish(task).await, StatusCode::CREATED);
@@ -248,7 +261,7 @@ async fn two_registrations_of_one_manifest_at_once_scan_once_and_agree(pool: PgP
         .wait_for("the scan", |seen| seen.running.len() == 1)
         .await;
     let second = register(&site, quill.account, manifest);
-    wait_for_waiting(&hosted, 1).await;
+    wait_for_turn_waiters(&hosted, 1).await;
     scanner.open();
     let mut answers = vec![finish(first).await, finish(second).await];
     answers.sort();
@@ -313,7 +326,7 @@ async fn a_scan_whose_request_went_away_keeps_its_verdict_and_its_slot(pool: PgP
     assert!(dropped.await.is_err_and(|err| err.is_cancelled()));
     // The scan still holds the only slot: another account waits.
     let waiting = register(&site, wren.account, wren.manifest(&[&other]));
-    wait_for_waiting(&hosted, 1).await;
+    wait_for_slot_waiters(&hosted, 1).await;
     assert_eq!(scanner.seen().running.len(), 1);
     scanner.open();
     assert_eq!(finish(waiting).await, StatusCode::CREATED);
@@ -389,7 +402,11 @@ async fn a_scanner_panic_keeps_no_verdict_and_the_retry_scans_again(pool: PgPool
         *scanner.calls.lock().unwrap_or_else(PoisonError::into_inner),
         2
     );
-    assert_eq!(hosted.scans.waiting(), 0);
+    assert_eq!(hosted.scans.waiting_for_turn(), 0);
+    assert_eq!(hosted.scans.waiting_for_slot(), 0);
+    assert_eq!(hosted.scans.tasks(), 0);
+    assert_eq!(hosted.scans.free_slots(), 1);
+    assert_eq!(hosted.scans.accounts(), 0);
 }
 
 /// A scanner that refuses the bytes it was told to with
@@ -532,4 +549,342 @@ async fn an_absent_object_is_answered_before_a_refused_one(pool: PgPool) {
         .await
         .assert_refused_objects(StatusCode::CONFLICT, "objects_missing", &[gone]);
     assert_eq!(scanner.calls(), 1);
+}
+
+/// Waits until the hub keeps `count` verdicts.
+async fn wait_for_verdicts(pool: &PgPool, count: i64) {
+    let deadline = Instant::now() + WAIT_LIMIT;
+    while kept_verdicts(pool).await != count {
+        assert!(Instant::now() < deadline, "the hub never kept {count} verdicts");
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+}
+
+/// Checks that the gate holds nothing: no task, no wait, every slot free
+/// and no account in its map.
+fn assert_gate_is_free(hosted: &HostedMedia, slots: usize) {
+    let gate = &hosted.scans;
+    assert_eq!(
+        (
+            gate.tasks(),
+            gate.waiting_for_turn(),
+            gate.waiting_for_slot(),
+            gate.free_slots(),
+            gate.accounts()
+        ),
+        (0, 0, 0, slots, 0),
+        "tasks, turn waits, slot waits, free slots, accounts"
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_scan_whose_request_ended_while_it_waited_for_a_slot_keeps_its_verdict(pool: PgPool) {
+    let scanner = Arc::new(HeldScanner::default());
+    let (site, hosted) = site(pool, &scanner, 1).await;
+    let quill = site.creator(account(1), 1).await;
+    let wren = site.creator(account(2), 2).await;
+    let (first, second) = (object(1, 100), object(2, 100));
+    site.storage.put(&first);
+    site.storage.put(&second);
+    let holding = register(&site, wren.account, wren.manifest(&[&first]));
+    scanner
+        .wait_for("the first scan", |seen| seen.running.len() == 1)
+        .await;
+    let manifest = quill.manifest(&[&second]);
+    let dropped = register(&site, quill.account, manifest.clone());
+    wait_for_slot_waiters(&hosted, 1).await;
+    // The task that waits for a slot has fetched nothing, and no request
+    // or task holds a connection of the pool: the pool returns them a
+    // moment after their last use.
+    assert_eq!(site.storage.state().fetches, 1);
+    wait_until("every connection is idle", || {
+        usize::try_from(site.pool.size()).is_ok_and(|size| site.pool.num_idle() == size)
+    })
+    .await;
+    assert_eq!(hosted.scans.waiting_for_slot(), 1);
+    // Both requests end, as at the request timeout of the binary.
+    for task in [dropped, holding] {
+        task.abort();
+        assert!(task.await.is_err_and(|err| err.is_cancelled()));
+    }
+    assert_eq!(hosted.scans.tasks(), 2, "the tasks outlive their requests");
+    scanner.open();
+    wait_for_verdicts(&site.pool, 2).await;
+    wait_until("the tasks end", || hosted.scans.tasks() == 0).await;
+    assert_gate_is_free(&hosted, 1);
+    // The retry finds the verdict and scans nothing.
+    site.register_as(quill.account, &manifest)
+        .await
+        .assert_status(StatusCode::CREATED);
+    assert_eq!(scanner.seen().calls, 2);
+    assert_eq!(site.storage.state().fetches, 2);
+}
+
+#[sqlx::test(migrations = false)]
+async fn thirty_registrations_of_one_account_run_one_scan_task(pool: PgPool) {
+    let scanner = Arc::new(HeldScanner::default());
+    let (site, hosted) = site(pool, &scanner, 2).await;
+    let quill = site.creator(account(1), 1).await;
+    let mut tasks = Vec::new();
+    for len in 100..130 {
+        let bytes = object(1, len);
+        site.storage.put(&bytes);
+        tasks.push(register(&site, quill.account, quill.manifest(&[&bytes])));
+    }
+    scanner
+        .wait_for("the first scan", |seen| seen.running.len() == 1)
+        .await;
+    wait_for_turn_waiters(&hosted, 29).await;
+    // One task, though a slot is free: the others wait in their requests.
+    assert_eq!(hosted.scans.tasks(), 1);
+    assert_eq!(hosted.scans.waiting_for_slot(), 0);
+    assert_eq!(hosted.scans.free_slots(), 1);
+    scanner.open();
+    for task in tasks {
+        assert_eq!(finish(task).await, StatusCode::CREATED);
+    }
+    let seen = scanner.seen();
+    assert_eq!((seen.calls, seen.most), (30, 1));
+    drop(seen);
+    assert_gate_is_free(&hosted, 2);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_failed_fetch_and_an_object_gone_while_waiting_free_the_gate(pool: PgPool) {
+    let scanner = Arc::new(HeldScanner::default());
+    let (site, hosted) = site(pool, &scanner, 1).await;
+    let quill = site.creator(account(1), 1).await;
+    let wren = site.creator(account(2), 2).await;
+    let (first, second, third) = (object(1, 100), object(2, 100), object(3, 100));
+    for bytes in [&first, &second, &third] {
+        site.storage.put(bytes);
+    }
+    // The provider fails the fetch.
+    site.storage
+        .state()
+        .unavailable_objects
+        .push(ContentId::of(&third));
+    site.register(&quill, &quill.manifest(&[&third]))
+        .await
+        .assert_refused(StatusCode::SERVICE_UNAVAILABLE, "unavailable");
+    assert_gate_is_free(&hosted, 1);
+    // The object goes away while its scan waits for a slot.
+    let holding = register(&site, wren.account, wren.manifest(&[&first]));
+    scanner
+        .wait_for("the first scan", |seen| seen.running.len() == 1)
+        .await;
+    let going = register(&site, quill.account, quill.manifest(&[&second]));
+    wait_for_slot_waiters(&hosted, 1).await;
+    site.storage.lose(ContentId::of(&second));
+    scanner.open();
+    assert_eq!(finish(holding).await, StatusCode::CREATED);
+    assert_eq!(finish(going).await, StatusCode::CONFLICT);
+    assert_eq!(kept_verdicts(&site.pool).await, 1, "nothing kept for it");
+    assert_gate_is_free(&hosted, 1);
+}
+
+/// A scanner whose version the table of verdicts refuses, so that
+/// keeping a verdict fails.
+struct UnkeepableVersion(String);
+
+impl Scanner for UnkeepableVersion {
+    fn version(&self) -> &str {
+        &self.0
+    }
+
+    fn max_input_bytes(&self) -> u64 {
+        u64::MAX
+    }
+
+    fn scan(&self, _: &[u8], _: ImageType) -> Result<(), Refusal> {
+        Ok(())
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_failed_write_of_the_verdict_frees_the_gate(pool: PgPool) {
+    // The table holds versions of at most 1024 bytes.
+    let scanner = Arc::new(UnkeepableVersion("v".repeat(1025)));
+    let (site, hosted) = site_with(pool, scanner, 1).await;
+    let quill = site.creator(account(1), 1).await;
+    let bytes = object(1, 100);
+    site.storage.put(&bytes);
+    let reply = site.register(&quill, &quill.manifest(&[&bytes])).await;
+    assert_eq!(reply.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(kept_verdicts(&site.pool).await, 0);
+    assert_gate_is_free(&hosted, 1);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_closed_pool_frees_the_gate(pool: PgPool) {
+    let scanner = Arc::new(HeldScanner::default());
+    let (site, hosted) = site(pool, &scanner, 1).await;
+    let quill = site.creator(account(1), 1).await;
+    let wren = site.creator(account(2), 2).await;
+    let (first, second) = (object(1, 100), object(2, 100));
+    site.storage.put(&first);
+    site.storage.put(&second);
+    let holding = register(&site, wren.account, wren.manifest(&[&first]));
+    scanner
+        .wait_for("the first scan", |seen| seen.running.len() == 1)
+        .await;
+    let waiting = register(&site, quill.account, quill.manifest(&[&second]));
+    wait_for_slot_waiters(&hosted, 1).await;
+    // The pool closes while one scan runs and one waits for a slot: both
+    // fail to keep their verdict.
+    site.pool.close().await;
+    scanner.open();
+    assert_eq!(finish(holding).await, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(finish(waiting).await, StatusCode::SERVICE_UNAVAILABLE);
+    assert_gate_is_free(&hosted, 1);
+}
+
+/// What [`StepScanner`] counts.
+#[derive(Default)]
+struct Steps {
+    /// Scans that run now.
+    running: usize,
+    /// Scans the test let end and that have not ended yet.
+    allowed: usize,
+    /// Scans that ended.
+    done: usize,
+    /// Whether scans end without being let.
+    open: bool,
+}
+
+/// A scanner that accepts every object and ends its scans one at a time,
+/// when the test lets one end: a step stands for the time of one scan.
+#[derive(Default)]
+struct StepScanner {
+    steps: Mutex<Steps>,
+    changed: Condvar,
+}
+
+impl StepScanner {
+    fn steps(&self) -> std::sync::MutexGuard<'_, Steps> {
+        self.steps.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Lets one scan end and waits until it has.
+    async fn step(&self) {
+        let done = {
+            let mut steps = self.steps();
+            steps.allowed += 1;
+            steps.done
+        };
+        self.changed.notify_all();
+        wait_until("a scan ends", || self.steps().done > done).await;
+    }
+
+    fn open(&self) {
+        self.steps().open = true;
+        self.changed.notify_all();
+    }
+}
+
+impl Scanner for StepScanner {
+    fn version(&self) -> &str {
+        "test: steps"
+    }
+
+    fn max_input_bytes(&self) -> u64 {
+        u64::MAX
+    }
+
+    fn scan(&self, _: &[u8], _: ImageType) -> Result<(), Refusal> {
+        let mut steps = self.steps();
+        steps.running += 1;
+        let (mut steps, timeout) = self
+            .changed
+            .wait_timeout_while(steps, WAIT_LIMIT, |steps| {
+                !steps.open && steps.allowed == 0
+            })
+            .unwrap_or_else(PoisonError::into_inner);
+        assert!(!timeout.timed_out(), "a scan was never let end");
+        if !steps.open {
+            steps.allowed -= 1;
+        }
+        steps.running -= 1;
+        steps.done += 1;
+        Ok(())
+    }
+}
+
+/// Other accounts that each keep one scan in line at the hub's one slot.
+const OTHERS: usize = 6;
+/// The objects of the registration that must get through.
+const OBJECTS: usize = 4;
+/// The scans that end while one request of that registration waits,
+/// before it is dropped: the request timeout, in scans.
+const PATIENCE: usize = 4;
+
+#[sqlx::test(migrations = false)]
+async fn a_registration_behind_many_accounts_completes_after_a_bounded_number_of_retries(
+    pool: PgPool,
+) {
+    let scanner = Arc::new(StepScanner::default());
+    let (site, hosted) = site_with(pool, Arc::clone(&scanner) as Arc<dyn Scanner>, 1).await;
+    // Each other account registers a manifest of many objects, so that it
+    // always has its next scan in line.
+    let mut others = Vec::new();
+    for seed in 1..=OTHERS {
+        let seed = u8::try_from(seed).unwrap_or(0);
+        let other = site.creator(account(seed), seed).await;
+        let bytes: Vec<Vec<u8>> = (0..64).map(|i| object(seed, 200 + i)).collect();
+        for object in &bytes {
+            site.storage.put(object);
+        }
+        let objects: Vec<&[u8]> = bytes.iter().map(Vec::as_slice).collect();
+        others.push(register(&site, other.account, other.manifest(&objects)));
+    }
+    let quill = site.creator(account(100), 100).await;
+    let bytes: Vec<Vec<u8>> = (0..OBJECTS).map(|i| object(100, 100 + i)).collect();
+    for object in &bytes {
+        site.storage.put(object);
+    }
+    let objects: Vec<&[u8]> = bytes.iter().map(Vec::as_slice).collect();
+    let manifest = quill.manifest(&objects);
+    // Every scan of the others and of this registration waits in line at
+    // the one slot, or runs there.
+    let in_line = |finished: bool| {
+        let running = scanner.steps().running;
+        let waiting = hosted.scans.waiting_for_slot();
+        running == 1 && (waiting == OTHERS || (finished && waiting == OTHERS - 1))
+    };
+    wait_until("the others are in line", || {
+        scanner.steps().running == 1 && hosted.scans.waiting_for_slot() == OTHERS - 1
+    })
+    .await;
+
+    // Each object waits for at most the others' scans ahead of it and its
+    // own, so OBJECTS * (OTHERS + 1) steps scan them all.
+    let bound = (OBJECTS * (OTHERS + 1)).div_ceil(PATIENCE) + 1;
+    let mut attempts = 1;
+    let mut request = register(&site, quill.account, manifest.clone());
+    let mut waited = 0;
+    while !request.is_finished() {
+        assert!(
+            attempts <= 3 * bound,
+            "the registration never completed in {attempts} attempts"
+        );
+        if waited == PATIENCE {
+            request.abort();
+            let _ = request.await;
+            attempts += 1;
+            request = register(&site, quill.account, manifest.clone());
+            waited = 0;
+        }
+        scanner.step().await;
+        waited += 1;
+        wait_until("the line settles", || in_line(request.is_finished())).await;
+    }
+    assert_eq!(finish(request).await, StatusCode::CREATED);
+    assert!(
+        attempts <= bound,
+        "{attempts} attempts, more than the bound of {bound}"
+    );
+    scanner.open();
+    for task in others {
+        task.abort();
+    }
 }

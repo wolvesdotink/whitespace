@@ -1227,12 +1227,15 @@ impl Unserved {
 
 /// Gate steps 1 to 3 for one object that the provider served at its size
 /// a moment ago: the scanner's refusal of its size, its kept verdict, or
-/// else a fetch, a verification and a scan in a turn of the
-/// [`scan::ScanGate`]. The scan runs on a blocking thread, in a task that
-/// keeps its verdict even when the registration goes away meanwhile, such
-/// as at the request timeout, and that holds the turn until the verdict is
-/// kept. So a retry finds the verdict, and the bounds of the gate hold for
-/// scans whose request ended.
+/// else a scan in a task of its own, see [`scan_in_turn`].
+///
+/// The registration waits for its account's turn here, inside the
+/// request: a request that ends while it waits gives up nothing but that
+/// wait, since what it waits for is its account's own earlier scan. Once
+/// it has the turn, the rest runs in the task, which goes on when the
+/// request ends, such as at the request timeout. So the account keeps its
+/// place at the slots, and a retry finds either the verdict or its
+/// account's scan still in line, and waits for that.
 async fn scan_object(
     pool: &PgPool,
     hosted: &HostedMedia,
@@ -1240,31 +1243,70 @@ async fn scan_object(
     entry: &ObjectEntry,
     image: ImageType,
 ) -> Result<Scanned, Failure> {
-    let id = entry.id();
-    let object_size = entry.size();
+    let size = entry.size();
     // Never fetched: the scanner would refuse it unread, and the bytes are
     // held in memory. Its hash is therefore not checked.
-    if object_size > hosted.scanner.max_input_bytes() {
+    if size > hosted.scanner.max_input_bytes() {
         return Ok(Scanned::Verdict(Verdict::Refused(Code::ImageOverLimit)));
     }
     let key = VerdictKey {
-        id,
-        size: text::u64_to_db(object_size)?,
+        id: entry.id(),
+        size: text::u64_to_db(size)?,
         media_type: i32::from(entry.media_type().code()),
         scanner: hosted.scanner.version().to_owned(),
     };
     if let Some(verdict) = kept_verdict(pool, &key).await? {
         return Ok(Scanned::Verdict(verdict));
     }
-    let turn = hosted.scans.turn(account).await?;
-    // Another registration of the same bytes may have scanned them while
-    // this one waited.
-    if let Some(verdict) = kept_verdict(pool, &key).await? {
+    let turn = hosted.scans.account_turn(account).await;
+    let job = ScanJob {
+        pool: pool.clone(),
+        hosted: hosted.clone(),
+        key,
+        size,
+        image,
+    };
+    let task = tokio::spawn(scan_in_turn(job, turn, hosted.scans.task()));
+    task.await
+        .map_err(|_| Failure::Internal("the scan task failed"))?
+}
+
+/// What a scan task needs, owned, since it outlives the request.
+struct ScanJob {
+    pool: PgPool,
+    hosted: HostedMedia,
+    key: VerdictKey,
+    size: u64,
+    image: ImageType,
+}
+
+/// The scan of one object in its account's turn, in a task of its own.
+/// It looks for a verdict again, since a registration of the same bytes
+/// may have kept one meanwhile, then waits for a slot, and only with the
+/// slot fetches, verifies and scans the object and keeps the verdict. So
+/// while it waits for a slot it holds no bytes of the object and no
+/// connection of the pool, and never more than [`scan::SCAN_SLOTS`] scans
+/// run. The turn, the slot and the task's count are freed when the task
+/// ends, however it ends: with a verdict, an object that went away while
+/// it waited (answered as absent, and nothing kept), a failed fetch, a
+/// scanner panic, a closed pool or a failed write of the verdict. At the
+/// hub's shutdown the runtime drops the task where it waits, and keeps
+/// nothing; a scan that already runs on its blocking thread runs to its
+/// end, and its verdict is kept only if the task still runs then.
+async fn scan_in_turn(
+    job: ScanJob,
+    turn: scan::AccountTurn,
+    task: scan::ScanTask,
+) -> Result<Scanned, Failure> {
+    let _held = (turn, task);
+    if let Some(verdict) = kept_verdict(&job.pool, &job.key).await? {
         return Ok(Scanned::Verdict(verdict));
     }
-    let bytes = match hosted
+    let _slot = job.hosted.scans.slot().await?;
+    let bytes = match job
+        .hosted
         .storage
-        .fetch_object(id, object_size)
+        .fetch_object(job.key.id, job.size)
         .await
         .map_err(storage)?
     {
@@ -1273,22 +1315,14 @@ async fn scan_object(
         Fetched::SizeMismatch => return Ok(Scanned::SizeMismatch),
         Fetched::HashMismatch => return Ok(Scanned::HashMismatch),
     };
-    let scanner = Arc::clone(&hosted.scanner);
-    let pool = pool.clone();
-    // The task holds the turn until the verdict is kept, so a registration
-    // that waits for the turn finds the verdict instead of scanning again.
-    let task = tokio::spawn(async move {
-        let answer = tokio::task::spawn_blocking(move || scanner.scan(&bytes, image))
-            .await
-            .map_err(|_| Failure::Internal("the scanner panicked"))?;
-        let verdict = Verdict::of(&answer);
-        keep_verdict(&pool, &key, verdict).await?;
-        drop(turn);
-        Ok(verdict)
-    });
-    task.await
-        .map_err(|_| Failure::Internal("the scan task failed"))?
-        .map(Scanned::Verdict)
+    let scanner = Arc::clone(&job.hosted.scanner);
+    let image = job.image;
+    let answer = tokio::task::spawn_blocking(move || scanner.scan(&bytes, image))
+        .await
+        .map_err(|_| Failure::Internal("the scanner panicked"))?;
+    let verdict = Verdict::of(&answer);
+    keep_verdict(&job.pool, &job.key, verdict).await?;
+    Ok(Scanned::Verdict(verdict))
 }
 
 /// What a kept verdict is kept under, see [`crate::scan`].

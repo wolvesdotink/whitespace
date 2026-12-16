@@ -23,22 +23,27 @@
 //! again.
 //!
 //! Where the work runs. A registration scans its objects one after the
-//! other, inside the request, each on a blocking thread
-//! (`tokio::task::spawn_blocking`), never on a thread of the async runtime.
-//! Before it fetches an object, it takes a [`ScanTurn`] from the
-//! [`ScanGate`]: first the turn of its account, of which there is one, then
-//! one of the hub's scan slots. So one account scans one object at a time
-//! however many registrations it sends, and the slots go to the waiting
-//! accounts in turn, because each account has at most one waiter at the
-//! slots. The bounds hold per process.
+//! other. For an object without a kept verdict it waits, inside the
+//! request, for the turn of its account from the [`ScanGate`], of which
+//! each account has one. With the turn it starts a task of its own that
+//! waits for one of the hub's scan slots, fetches the object, scans it on
+//! a blocking thread (`tokio::task::spawn_blocking`), never on a thread of
+//! the async runtime, and keeps the verdict. The task goes on when the
+//! request ends, so the place in line belongs to the account: one account
+//! has at most one scan task however many registrations it sends, and the
+//! slots go to the waiting accounts in turn, because each account has at
+//! most one task waiting for a slot. The bounds hold per process.
 
 use std::collections::HashMap;
 use std::fmt;
 use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use tokio::sync::{OwnedMutexGuard, OwnedSemaphorePermit, Semaphore};
+use tokio::time::Instant;
+use tracing::warn;
 use ws_imaging::{ImageType, Limits as ImageLimits, MediaProcessor, Refusal, RustProcessor};
 use ws_protocol::{AccountId, MediaType};
 
@@ -233,30 +238,29 @@ fn refusal_code(refusal: &Refusal) -> Code {
 pub(crate) struct ScanGate {
     slots: Arc<Semaphore>,
     accounts: Mutex<HashMap<AccountId, Arc<tokio::sync::Mutex<()>>>>,
-    /// Turns asked for and not granted yet.
-    waiting: AtomicUsize,
+    /// Account turns asked for and not granted yet.
+    waiting_for_turn: AtomicUsize,
+    /// Slots asked for and not granted yet.
+    waiting_for_slot: AtomicUsize,
+    /// Scan tasks that run, each holding the turn of its account.
+    tasks: AtomicUsize,
 }
 
 impl fmt::Debug for ScanGate {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ScanGate")
             .field("free_slots", &self.slots.available_permits())
-            .field("waiting", &self.waiting.load(Ordering::SeqCst))
+            .field("waiting_for_turn", &self.waiting_for_turn.load(Ordering::SeqCst))
+            .field("waiting_for_slot", &self.waiting_for_slot.load(Ordering::SeqCst))
+            .field("tasks", &self.tasks.load(Ordering::SeqCst))
             .finish()
     }
 }
 
-/// The right to run one scan: the turn of an account and a slot of the
-/// hub. Dropping it frees both.
-pub(crate) struct ScanTurn {
-    _slot: OwnedSemaphorePermit,
-    _account: AccountTurn,
-}
-
-/// The turn of one account. On drop it removes the account's entry once
-/// nobody else holds or waits for it, so the map holds only accounts that
-/// scan or wait.
-struct AccountTurn {
+/// The turn of one account: whoever holds it may ask for a slot. On drop
+/// it removes the account's entry once nobody else holds or waits for it,
+/// so the map holds only accounts that scan or wait.
+pub(crate) struct AccountTurn {
     gate: Arc<ScanGate>,
     account: AccountId,
     lock: Option<Arc<tokio::sync::Mutex<()>>>,
@@ -283,21 +287,37 @@ impl Drop for AccountTurn {
     }
 }
 
-/// Counts a turn as waiting until it is granted or given up.
-struct Waiting<'a>(&'a AtomicUsize);
+/// Counts while it lives: a wait that is not granted yet, or a scan task.
+struct Counted<'a>(&'a AtomicUsize);
 
-impl<'a> Waiting<'a> {
+impl<'a> Counted<'a> {
     fn new(counter: &'a AtomicUsize) -> Self {
         counter.fetch_add(1, Ordering::SeqCst);
         Self(counter)
     }
 }
 
-impl Drop for Waiting<'_> {
+impl Drop for Counted<'_> {
     fn drop(&mut self) {
         self.0.fetch_sub(1, Ordering::SeqCst);
     }
 }
+
+/// A scan task, counted while it lives.
+pub(crate) struct ScanTask {
+    gate: Arc<ScanGate>,
+}
+
+impl Drop for ScanTask {
+    fn drop(&mut self) {
+        self.gate.tasks.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// A slot that waits this long before it is granted is logged: the line
+/// at the slots is long, and registrations end at the request timeout
+/// and retry.
+const LONG_WAIT: Duration = Duration::from_secs(10);
 
 impl ScanGate {
     /// A gate with `slots` scan slots.
@@ -305,14 +325,16 @@ impl ScanGate {
         Arc::new(Self {
             slots: Arc::new(Semaphore::new(slots.get())),
             accounts: Mutex::new(HashMap::new()),
-            waiting: AtomicUsize::new(0),
+            waiting_for_turn: AtomicUsize::new(0),
+            waiting_for_slot: AtomicUsize::new(0),
+            tasks: AtomicUsize::new(0),
         })
     }
 
-    /// Waits for the turn of `account` and then for a slot. A future
-    /// dropped while it waits gives up its place.
-    pub(crate) async fn turn(self: &Arc<Self>, account: AccountId) -> Result<ScanTurn, Failure> {
-        let _waiting = Waiting::new(&self.waiting);
+    /// Waits for the turn of `account`. A future dropped while it waits
+    /// gives up its place.
+    pub(crate) async fn account_turn(self: &Arc<Self>, account: AccountId) -> AccountTurn {
+        let _waiting = Counted::new(&self.waiting_for_turn);
         let lock = Arc::clone(
             self.accounts
                 .lock()
@@ -327,20 +349,60 @@ impl ScanGate {
             guard: None,
         };
         turn.guard = Some(lock.lock_owned().await);
+        turn
+    }
+
+    /// Counts a scan task until the result is dropped.
+    pub(crate) fn task(self: &Arc<Self>) -> ScanTask {
+        self.tasks.fetch_add(1, Ordering::SeqCst);
+        ScanTask {
+            gate: Arc::clone(self),
+        }
+    }
+
+    /// Waits for a slot, in the order of asking. Only the holder of an
+    /// account's turn asks, so each account waits here at most once.
+    pub(crate) async fn slot(&self) -> Result<OwnedSemaphorePermit, Failure> {
+        let waiting = Counted::new(&self.waiting_for_slot);
+        let asked = Instant::now();
         let slot = Arc::clone(&self.slots)
             .acquire_owned()
             .await
             .map_err(|_| Failure::Internal("the scan slots were closed"))?;
-        Ok(ScanTurn {
-            _slot: slot,
-            _account: turn,
-        })
+        drop(waiting);
+        let waited = asked.elapsed();
+        if waited >= LONG_WAIT {
+            warn!(
+                waited_secs = waited.as_secs(),
+                waiting = self.waiting_for_slot.load(Ordering::SeqCst),
+                "media: a scan waited long for a slot"
+            );
+        }
+        Ok(slot)
     }
 
-    /// Turns asked for and not granted yet.
+    /// Account turns asked for and not granted yet.
     #[cfg(test)]
-    pub(crate) fn waiting(&self) -> usize {
-        self.waiting.load(Ordering::SeqCst)
+    pub(crate) fn waiting_for_turn(&self) -> usize {
+        self.waiting_for_turn.load(Ordering::SeqCst)
+    }
+
+    /// Slots asked for and not granted yet.
+    #[cfg(test)]
+    pub(crate) fn waiting_for_slot(&self) -> usize {
+        self.waiting_for_slot.load(Ordering::SeqCst)
+    }
+
+    /// Scan tasks that run.
+    #[cfg(test)]
+    pub(crate) fn tasks(&self) -> usize {
+        self.tasks.load(Ordering::SeqCst)
+    }
+
+    /// Slots no scan holds.
+    #[cfg(test)]
+    pub(crate) fn free_slots(&self) -> usize {
+        self.slots.available_permits()
     }
 
     /// Accounts that hold or wait for a turn.
@@ -392,36 +454,43 @@ mod tests {
         assert_eq!(scanner.max_input_bytes(), 64 << 20);
     }
 
-    /// Waits until a turn waits, for at most ten seconds.
-    async fn wait_for_a_waiter(gate: &ScanGate) {
+    /// Waits until `count()` is 1, for at most ten seconds.
+    async fn wait_for_one(what: &str, count: impl Fn() -> usize) {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while gate.waiting() == 0 {
-            assert!(std::time::Instant::now() < deadline, "no turn waits");
+        while count() != 1 {
+            assert!(std::time::Instant::now() < deadline, "nothing {what}");
             tokio::task::yield_now().await;
         }
     }
 
     #[tokio::test]
-    async fn one_account_scans_one_object_at_a_time() {
-        let gate = ScanGate::new(NonZeroUsize::new(2).unwrap_or(NonZeroUsize::MIN));
+    async fn an_account_has_one_turn_and_slots_go_in_order() {
+        let gate = ScanGate::new(NonZeroUsize::MIN);
         let a = AccountId::from_bytes([1; 16]);
         let b = AccountId::from_bytes([2; 16]);
-        let first = gate.turn(a).await.unwrap_or_else(|err| panic!("{err:?}"));
-        let waiting = tokio::spawn({
+        let first = gate.account_turn(a).await;
+        let second = tokio::spawn({
             let gate = Arc::clone(&gate);
-            async move { gate.turn(a).await.map(drop) }
+            async move { drop(gate.account_turn(a).await) }
         });
-        wait_for_a_waiter(&gate).await;
-        // Another account gets the second slot while the first waits.
-        let other = gate.turn(b).await.unwrap_or_else(|err| panic!("{err:?}"));
-        assert_eq!(gate.waiting(), 1);
-        drop(other);
-        drop(first);
-        waiting
-            .await
+        wait_for_one("waits for a turn", || gate.waiting_for_turn()).await;
+        // Another account's turn is free; it waits for the slot the
+        // first holds.
+        let slot = gate.slot().await.unwrap_or_else(|err| panic!("{err:?}"));
+        let other = gate.account_turn(b).await;
+        let next = tokio::spawn({
+            let gate = Arc::clone(&gate);
+            async move { gate.slot().await.map(drop) }
+        });
+        wait_for_one("waits for a slot", || gate.waiting_for_slot()).await;
+        drop(slot);
+        next.await
             .unwrap_or_else(|err| panic!("{err}"))
             .unwrap_or_else(|err| panic!("{err:?}"));
-        assert_eq!(gate.waiting(), 0);
+        drop((first, other));
+        second.await.unwrap_or_else(|err| panic!("{err}"));
+        assert_eq!((gate.waiting_for_turn(), gate.waiting_for_slot()), (0, 0));
+        assert_eq!(gate.free_slots(), 1);
         assert_eq!(gate.accounts(), 0, "the map keeps no idle account");
     }
 
@@ -429,15 +498,15 @@ mod tests {
     async fn a_turn_given_up_while_waiting_leaves_nothing() {
         let gate = ScanGate::new(NonZeroUsize::MIN);
         let a = AccountId::from_bytes([1; 16]);
-        let first = gate.turn(a).await.unwrap_or_else(|err| panic!("{err:?}"));
+        let first = gate.account_turn(a).await;
         let waiter = tokio::spawn({
             let gate = Arc::clone(&gate);
-            async move { gate.turn(a).await.map(drop) }
+            async move { drop(gate.account_turn(a).await) }
         });
-        wait_for_a_waiter(&gate).await;
+        wait_for_one("waits for a turn", || gate.waiting_for_turn()).await;
         waiter.abort();
         let _ = waiter.await;
-        assert_eq!(gate.waiting(), 0);
+        assert_eq!(gate.waiting_for_turn(), 0);
         drop(first);
         assert_eq!(gate.accounts(), 0);
     }
