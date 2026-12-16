@@ -29,7 +29,7 @@ use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use ws_api::config::{HostedConfig, Limits, STORAGE_PATH};
 use ws_api::hosted::Hosted;
-use ws_core::{AppState, Dispatcher, DispatcherConfig};
+use ws_core::{Dispatcher, DispatcherConfig};
 use ws_media::GrantKey;
 use ws_protocol::http::{GRANT_HEADER, encode_grant_header};
 use ws_protocol::identity::AccountDeletion;
@@ -87,6 +87,9 @@ impl World {
             retired_grant_key: None,
             limits: ws_media::Limits::default(),
             sweep_interval,
+            meter_interval: std::time::Duration::from_secs(3600),
+            meter_lock_timeout: ws_api::config::DEFAULT_METER_LOCK_TIMEOUT,
+            meter_read_timeout: ws_storage::DEFAULT_METER_READ_TIMEOUT,
         };
         let (setup, hosted) = Self::start_app(&pool, limits, &config).await;
         Self {
@@ -251,7 +254,7 @@ fn deletion_path(device: &Device) -> String {
 async fn run_outbox(pool: &PgPool) {
     let registry = ws_app::registry().unwrap_or_else(|err| panic!("{err}"));
     let dispatcher = Dispatcher::new(
-        AppState::new(pool.clone()),
+        ws_app::handler_state(pool.clone()),
         &registry,
         DispatcherConfig::default(),
     )

@@ -27,6 +27,8 @@
 //!   header with the hub directory key that the directory module holds.
 //! - [`migrate`](crate::migrate()): each module owns the Postgres schema
 //!   named after it and migrates it independently of the others.
+//! - [`UsageRecorded`]: how a source of cost, such as the hub's storage
+//!   provider, reports usage to the costs module without depending on it.
 //! - [`Event`], [`publish`] and [`Dispatcher`]: a transactional outbox.
 //!   Modules publish events in the same transaction as their domain change,
 //!   and the dispatcher delivers them to subscribed handlers.
@@ -84,6 +86,7 @@ mod module;
 mod name;
 mod problem;
 mod records;
+mod usage;
 
 pub use auth::{
     Caller, RequestVerifier, SIGNATURE_AUTH_SCHEME, SIGNATURE_SECURITY_SCHEME, SignableRequest,
@@ -93,7 +96,7 @@ pub use auth::{
 pub use dispatch::{Backoff, Delivery, Dispatcher, DispatcherConfig, HandlerError, Subscription};
 pub use erasure::{AccountDeleted, erase_account, erasure_pending};
 pub use error::{Error, loggable_database_error, loggable_error};
-pub use event::{Event, EventEnvelope, publish};
+pub use event::{Event, EventEnvelope, publish, publish_all};
 pub use export::{
     AccountExport, BundleError, BundleHeader, BundleSummary, EXPORT_FORMAT, EXPORT_VERSION,
     ExportChunk, ExportError, ExportFuture, ExportHeaderSigner, ExportSink, check_bundle,
@@ -111,6 +114,10 @@ pub use records::{
     AccountStanding, AnsweredStanding, BUSY, DeviceKeyRecord, FollowGraph, HUB_KEY_UNUSABLE,
     HubDirectory, KeyDirectory, KeyRecords, LookupError, LookupFuture, ManifestReceipt,
     ManifestRecords, RecordedDevice, RecordedRevocation, RecordedRootKey, SignedAnswers, Standing,
+};
+pub use usage::{
+    MAX_USAGE_ENTRIES, PlatformEntry, UsageEntry, UsageKind, UsageRecorded, day_of, day_start,
+    format_day, parse_amount, parse_day,
 };
 
 /// Re-exported so modules can name the cancellation type that
