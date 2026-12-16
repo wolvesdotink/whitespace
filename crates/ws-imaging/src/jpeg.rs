@@ -223,7 +223,7 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
                 }
                 // zune-jpeg and libjpeg show damaged progressive scans
                 // differently, and reading them code by code would take
-                // most of a decoder. Encoders write baseline by default.
+                // most of a decoder. Platform encoders write baseline by default.
                 if marker == 0xC2 {
                     return Err(Refusal::Malformed(
                         "a progressive JPEG, which the hub does not accept",

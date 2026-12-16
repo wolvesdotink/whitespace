@@ -5,13 +5,13 @@ Every test image is made here, in `tests/common/mod.rs` or in `tests/inspect.rs`
 | File | How it was made |
 |---|---|
 | `baseline.jpg` | `make_jpeg.py`: a 16 by 12 gradient (red grows to the right, green downwards, blue 128), baseline JPEG at quality 90 with 4:2:0 chroma subsampling |
-| `progressive.jpg` | `make_jpeg.py`: the same gradient as a progressive JPEG |
+| `progressive.jpg` | `make_jpeg.py`: the same gradient as a progressive JPEG. The walk refuses it; a test checks that, and the property tests mutate it |
 | `grey.jpg` | `make_jpeg.py`: the gradient in grey, one component |
 | `cmyk.jpg` | `make_jpeg.py`: the gradient converted to CMYK, four components with an Adobe marker. The walk refuses it; a test checks that |
 
 `make_jpeg.py` ran once with Python 3.14 and Pillow 12.1.1, which writes a JFIF header and no other metadata. Running it again with another Pillow or libjpeg may give other bytes; the pinned values in `tests/hints.rs` then change too.
 
-The PNG, APNG and WebP images of the tests are drawn and encoded in code, with the png and image-webp crates, in `tests/common/mod.rs`. EXIF, XMP, IPTC, ICC and text blocks are added in code as well. Inputs no encoder writes are built byte by byte there and in `tests/inspect.rs`: JPEGs with several sequential scans, odd sampling, out-of-order progressive scans or missing data, marker by marker, and a lossless WebP that names many Huffman groups, bit by bit.
+The PNG, APNG and WebP images of the tests are drawn and encoded in code, with the png and image-webp crates, in `tests/common/mod.rs`. EXIF, XMP, IPTC, ICC and text blocks are added in code as well. Inputs no encoder writes are built byte by byte there and in `tests/inspect.rs`: JPEGs with several sequential scans, odd sampling, progressive scans, damaged restart intervals or missing data, marker by marker, and a lossless WebP that names many Huffman groups, bit by bit.
 
 `hints_reference.py` is an independent implementation of the display hints in plain Python. It lists the grey levels of `grey.jpg` as Pillow 12.1.1 decodes them, which are the levels zune-jpeg decodes too. It printed the known answers in `tests/hints.rs`:
 
@@ -19,7 +19,7 @@ The PNG, APNG and WebP images of the tests are drawn and encoded in code, with t
 python3 -I hints_reference.py
 ```
 
-`make_reference.py` builds the cases of `src/reference.rs`, which compare the crate's pixels with Pillow's: JPEGs written by its own small encoder (any sampling, scan script, restart interval and colour transform) and by Pillow, PNGs of every colour type and depth written by its own encoder, and WebPs written by Pillow, plus a raw alpha plane for each filter. It decodes each with Pillow 12.1.1 (libjpeg-turbo 2.1.5, libwebp 1.5.0) and prints one line per case to `reference.txt`: the file in hex, and the pixels Pillow gives, as hex for a JPEG and as a hash where the decoders must agree exactly. Its header says what each check means. The test needs neither Pillow nor Python:
+`make_reference.py` builds the cases of `src/reference.rs`, which compare the crate's pixels with Pillow's: JPEGs written by its own small encoder (any sampling, scan script, restart interval, colour transform and padding of edge blocks) and by Pillow, PNGs of every colour type and depth written by its own encoder, and WebPs written by Pillow, plus a raw alpha plane for each filter. It decodes each with Pillow 12.1.1 (libjpeg-turbo 2.1.5, libwebp 1.5.0) and prints one line per case to `reference.txt`: the file in hex, and the pixels Pillow gives, as hex for a JPEG and as a hash where the decoders must agree exactly. Its header says what each check means. The test needs neither Pillow nor Python:
 
 ```sh
 python3 -I make_reference.py > reference.txt
