@@ -1,0 +1,96 @@
+// What the session layer needs from the platform. The web build passes the
+// WebAssembly client core; a native binding will pass its own module with
+// the same interface, and nothing above this layer changes.
+
+import type { FetchFunction } from "@whitespace/api-client";
+import type * as Core from "@whitespace/crypto";
+import type { SecretStore } from "@whitespace/crypto";
+import type { HubConfig } from "./config";
+import type { ProgressStore } from "./progress";
+
+/** The functions of `@whitespace/crypto` the session layer calls. */
+export type CryptoCore = Pick<
+  typeof Core,
+  | "loadCrypto"
+  | "createAccount"
+  | "resumeAccount"
+  | "finalizeAccount"
+  | "discardPendingAccount"
+  | "discardDamagedAccountRecord"
+  | "markSignedOut"
+  | "readAccountRecord"
+  | "loadSession"
+  | "loadRootKey"
+  | "loadViewerState"
+  | "saveViewerState"
+  | "unixSecondsFromMillis"
+  | "fromBase64"
+  | "fromHex"
+>;
+
+/** Why this build cannot hold an account. */
+export type Unavailable =
+  /** iOS and Android: the native binding of the client core does not exist yet. */
+  | "native_binding"
+  /** The engine has no WebAssembly at all. */
+  | "no_webassembly"
+  /**
+   * The client core did not load, for example offline or after a deploy
+   * replaced its chunk. Trying again can help.
+   */
+  | "core_failed"
+  /**
+   * The client core has not arrived within the time limit, and the load
+   * goes on, as on a slow connection. The app starts once it arrives.
+   */
+  | "core_slow"
+  /** The browser offers no IndexedDB, for example in some private windows. */
+  | "no_storage"
+  /** The build names no hub, or names one the app cannot use. */
+  | "no_hub";
+
+/**
+ * Tells the other tabs of this browser that the account record changed, and
+ * hears when they say so. Tabs share the record on disk but not what each
+ * holds in memory, so each one reads the record again on a message.
+ */
+export interface SessionChannel {
+  /** Says that this tab wrote the record. */
+  post(): void;
+  /** Calls `onChange` when another tab wrote it. Returns a function that stops listening. */
+  listen(onChange: () => void): () => void;
+}
+
+export type SessionEnvironment =
+  | { readonly kind: "unavailable"; readonly reason: Unavailable }
+  | {
+      readonly kind: "available";
+      /**
+       * Loads the client core. The web build loads it as its own bundle
+       * after the first paint, so its WebAssembly does not hold up the
+       * screen.
+       */
+      readonly loadCore: () => Promise<CryptoCore>;
+      readonly store: SecretStore;
+      readonly progress: ProgressStore;
+      readonly hub: HubConfig;
+      /** The transport for every hub request, with a timeout. */
+      readonly fetch: FetchFunction;
+      /**
+       * Asks the platform to keep the stored keys under storage pressure,
+       * where it can, and resolves whether it will: `true` or `false`, or
+       * `null` where the platform cannot say. Called on every start that
+       * finds an account, signed in or signed out.
+       */
+      readonly persist?: () => Promise<boolean | null>;
+      /** Where the record changes of other tabs arrive. Without it, each tab learns of them at its next action. */
+      readonly channel?: SessionChannel;
+      /**
+       * Loads the page again. "Try again" calls it after the wait for the
+       * client core ran out of time twice: the loader keeps a request that
+       * hangs, so a second import would wait for the same one.
+       */
+      readonly reload?: () => void;
+      /** The device clock in milliseconds. Defaults to `Date.now`. */
+      readonly now?: () => number;
+    };

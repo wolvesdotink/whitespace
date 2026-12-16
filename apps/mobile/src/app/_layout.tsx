@@ -1,12 +1,22 @@
-import { Logo, logoSize, Opening, ThemeProvider, useTheme } from "@whitespace/ui";
+import {
+  Logo,
+  logoSize,
+  Opening,
+  SurfaceProvider,
+  Text,
+  ThemeProvider,
+  useTheme,
+} from "@whitespace/ui";
 import { ThemeProvider as NavigationThemeProvider, Stack } from "expo-router";
 import { useLocale } from "expo-router/react-navigation";
 import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { AccessibilityInfo, AppState, Platform, View } from "react-native";
+import { type ComponentRef, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useIntl } from "react-intl";
+import { AccessibilityInfo, AppState, Platform, StyleSheet, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { I18nProvider } from "../i18n/I18nProvider";
+import { needsOnboarding, SessionProvider, useSession } from "../session/SessionProvider";
 import { navigationTheme, STATUS_BAR_STYLE } from "../theme/navigation";
 
 // If the native module refuses, the splash hides on its own and startup
@@ -50,7 +60,9 @@ const STACK_OPTIONS = { headerShown: false } as const;
 export default function RootLayout() {
   return (
     <I18nProvider>
-      <ThemedApp />
+      <SessionProvider>
+        <ThemedApp />
+      </SessionProvider>
     </I18nProvider>
   );
 }
@@ -157,11 +169,104 @@ function ThemedApp() {
  */
 function Navigation() {
   const { colors } = useTheme();
+  const { state } = useSession();
   const theme = useMemo(() => navigationTheme(colors), [colors]);
+  // Onboarding replaces the tabs while this device can hold an account and
+  // holds none that is signed in and set up. Where no account can exist, the
+  // tabs show. While the session loads, which reads only this device, a
+  // plain cover lies over the tabs, so they do not flash up before onboarding.
+  const onboarding = needsOnboarding(state);
+  const signedIn = state.status === "signed_in" && !onboarding;
+  const loading = state.status === "loading";
+  const covered = useRef<ComponentRef<typeof View>>(null);
+  // `aria-hidden` hides the tabs from screen readers but leaves their links
+  // in the focus order. `inert` takes them out of both. React Native Web
+  // does not pass the attribute on, so it goes on the element itself.
+  useEffect(() => {
+    if (Platform.OS !== "web") return;
+    const element = covered.current as unknown as HTMLElement | null;
+    element?.toggleAttribute("inert", loading);
+  }, [loading]);
   return (
     <NavigationThemeProvider value={theme}>
       <StatusBar style={STATUS_BAR_STYLE} />
-      <Stack screenOptions={STACK_OPTIONS} />
+      <View
+        ref={covered}
+        style={{ flex: 1 }}
+        aria-hidden={loading}
+        importantForAccessibility={loading ? "no-hide-descendants" : "auto"}
+      >
+        <Routes
+          onboarding={onboarding}
+          signedIn={signedIn}
+          withAccount={state.status === "signed_in"}
+        />
+      </View>
+      {loading && <LoadingCover />}
     </NavigationThemeProvider>
+  );
+}
+
+/** What covers the app while the session reads this device. */
+function LoadingCover() {
+  const theme = useTheme();
+  const intl = useIntl();
+  return (
+    <SurfaceProvider surface="frame">
+      <View
+        testID="session-loading"
+        style={{
+          ...StyleSheet.absoluteFill,
+          backgroundColor: theme.colors.frame,
+          justifyContent: "center",
+          padding: theme.layout.gutter,
+        }}
+      >
+        <Text tone="muted" align="center" aria-live="polite">
+          {intl.formatMessage({ id: "profile.body" })}
+        </Text>
+      </View>
+    </SurfaceProvider>
+  );
+}
+
+function Routes({
+  onboarding,
+  signedIn,
+  withAccount,
+}: {
+  onboarding: boolean;
+  signedIn: boolean;
+  withAccount: boolean;
+}) {
+  const intl = useIntl();
+  return (
+    <Stack screenOptions={STACK_OPTIONS}>
+      {/* A start during onboarding lands on the tabs' URL, so it names
+          where to go instead of the first screen that is open. */}
+      <Stack.Protected guard={!onboarding} redirectTo="welcome">
+        <Stack.Screen name="(tabs)" />
+      </Stack.Protected>
+      <Stack.Protected guard={signedIn}>
+        <Stack.Screen
+          name="edit-profile"
+          options={{ title: intl.formatMessage({ id: "editProfile.title" }) }}
+        />
+      </Stack.Protected>
+      <Stack.Protected guard={onboarding}>
+        <Stack.Screen
+          name="welcome"
+          options={{ title: intl.formatMessage({ id: "welcome.tabTitle" }) }}
+        />
+      </Stack.Protected>
+      {/* Any signed-in device can sign out, also during onboarding: a hub
+          that no longer accepts the device's key stops the profile step. */}
+      <Stack.Protected guard={withAccount}>
+        <Stack.Screen
+          name="account"
+          options={{ title: intl.formatMessage({ id: "account.title" }) }}
+        />
+      </Stack.Protected>
+    </Stack>
   );
 }
