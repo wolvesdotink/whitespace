@@ -1,8 +1,7 @@
 // Network conditions between the page and the hub.
 
-import type { Page } from "@playwright/test";
-
-const { hubRoutes } = require("../../hubProxy") as { hubRoutes: () => RegExp };
+import type { Page, Route } from "@playwright/test";
+import { hubRoutes } from "../../hubProxy";
 
 const routes = hubRoutes();
 
@@ -16,16 +15,21 @@ export function isHubRequest(url: URL): boolean {
  * connection, as when the hub is down. Returns a function that brings it back.
  */
 export async function hubDown(page: Page): Promise<() => Promise<void>> {
-  const handler = (route: import("@playwright/test").Route) => route.abort("connectionrefused");
+  const handler = (route: Route) => route.abort("connectionrefused");
   await page.route(isHubRequest, handler);
   return () => page.unroute(isHubRequest, handler);
 }
 
-/**
- * Holds back the client core chunk until the returned function is called,
- * as on a very slow connection.
- */
-export async function holdCore(page: Page, coreChunk: string): Promise<() => void> {
+export interface HeldCore {
+  /** Whether the page has asked for the core. */
+  requested(): boolean;
+  /** Lets the core through. */
+  release(): void;
+}
+
+/** Holds back the client core chunk until `release`, as on a very slow connection. */
+export async function holdCore(page: Page, coreChunk: string): Promise<HeldCore> {
+  let asked = false;
   let release = () => {};
   const arrived = new Promise<void>((resolve) => {
     release = resolve;
@@ -33,9 +37,10 @@ export async function holdCore(page: Page, coreChunk: string): Promise<() => voi
   await page.route(
     (url) => url.pathname === coreChunk,
     async (route) => {
+      asked = true;
       await arrived;
       await route.continue();
     },
   );
-  return release;
+  return { requested: () => asked, release };
 }
