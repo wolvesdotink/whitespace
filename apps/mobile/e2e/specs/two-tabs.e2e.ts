@@ -1,0 +1,36 @@
+import { expect, test } from "../fixtures";
+import {
+  chooseProfile,
+  confirmRecovery,
+  createAccount,
+  expectWelcome,
+  newProfile,
+  openApp,
+  openDevice,
+  openProfile,
+  signOut,
+} from "../support/app";
+
+test("two tabs of one browser follow each other without a reload", async ({ context, shoot }) => {
+  const first = await context.newPage();
+  const second = await context.newPage();
+  await openApp(first);
+  await openApp(second);
+  await expectWelcome(first);
+  await expectWelcome(second);
+
+  await createAccount(first);
+  // The second tab learns of the account over the channel and leaves the
+  // welcome screen for the same step.
+  await expect(second.getByTestId("welcome")).toHaveCount(0);
+  await expect(second.getByTestId("recovery")).toBeVisible();
+  await shoot(second, "second tab after creation");
+
+  await confirmRecovery(first);
+  await chooseProfile(first, newProfile());
+  await openProfile(first);
+  await openDevice(first);
+  await signOut(first);
+  await expect(second.getByTestId("signed-out")).toBeVisible();
+  await shoot(second, "second tab after sign-out");
+});
