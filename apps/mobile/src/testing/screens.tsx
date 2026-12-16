@@ -9,6 +9,7 @@ import type { ComponentType, ReactNode } from "react";
 import { IntlProvider } from "react-intl";
 import { Text } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
+import { Announcements } from "../components/Announcements";
 import { AccountPage } from "../people/AccountPage";
 import type { AccountApi } from "../session/controller";
 
@@ -51,9 +52,18 @@ export async function renderScreens(
     "u/[handle]": () => <AccountRoute api={api} />,
     ...routes,
   };
+  // The announcements sit once over every screen, as in the app.
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <>
+      {children}
+      <IntlProvider locale={locale} messages={MESSAGES[locale]}>
+        <Announcements api={api} />
+      </IntlProvider>
+    </>
+  );
   return renderRouter(
     Object.fromEntries(Object.entries(all).map(([path, Screen]) => [path, wrap(Screen)])),
-    { initialUrl: url },
+    { initialUrl: url, wrapper },
   );
 }
 

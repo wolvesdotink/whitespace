@@ -1,9 +1,10 @@
 import { Panel, PillButton, Text, useTheme } from "@whitespace/ui";
 import { useFocusEffect, useRouter } from "expo-router";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type IntlShape, useIntl } from "react-intl";
 import { View } from "react-native";
 import { BottomBar } from "../components/BottomBar";
+import { type FocusTarget, focus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { isolate } from "../i18n/isolate";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
@@ -64,7 +65,8 @@ export function PeopleList({ api, list: kind }: { api: AccountApi; list: ListKin
       }),
   );
   const snapshot = useSnapshot(list);
-  const { followStore } = storesFor(api);
+  const { followStore, announcer } = storesFor(api);
+  const start = useRef<FocusTarget>(null);
   useEffect(() => {
     if (kind !== "following") return;
     // An unfollowed account leaves at once. A followed one comes with the
@@ -89,16 +91,21 @@ export function PeopleList({ api, list: kind }: { api: AccountApi; list: ListKin
           <PersonRow
             byline={bylineOf(person, intl, (handle) => router.push(pageHref(handle, person.id)))}
             {...(kind === "followers" && {
-              remove: async () => {
+              remove: async (name: string) => {
                 const answer = await api.removeFollower(person.id);
-                if (answer.ok) list.filter((item) => item.id !== person.id);
+                if (answer.ok) {
+                  list.filter((item) => item.id !== person.id);
+                  // The focused question left with its row.
+                  focus(start.current);
+                  announcer.say("people.removed", { name: isolate(name) });
+                }
                 return answer;
               },
             })}
           />
         ),
       })),
-    [snapshot.items, intl, router, kind, api, list],
+    [snapshot.items, intl, router, kind, api, list, announcer],
   );
 
   const title = kind === "followers" ? "people.followersTitle" : "people.followingTitle";
@@ -106,6 +113,7 @@ export function PeopleList({ api, list: kind }: { api: AccountApi; list: ListKin
     <View style={{ flex: 1 }} testID="people-list">
       <Timeline
         testID="people-timeline"
+        startRef={start}
         header={
           <View style={{ gap: theme.space.xs }}>
             <Text variant="title" role="heading">
@@ -172,7 +180,7 @@ function PersonRow({
   remove,
 }: {
   byline: TimelineByline;
-  remove?: () => Promise<{ ok: true } | { ok: false; problem: Problem }>;
+  remove?: (name: string) => Promise<{ ok: true } | { ok: false; problem: Problem }>;
 }) {
   const intl = useIntl();
   const theme = useTheme();
@@ -181,7 +189,7 @@ function PersonRow({
   const run = async () => {
     if (remove === undefined) return;
     setState({ kind: "removing" });
-    const answer = await remove();
+    const answer = await remove(byline.name);
     if (!answer.ok) setState({ kind: "failed", problem: answer.problem });
   };
   return (

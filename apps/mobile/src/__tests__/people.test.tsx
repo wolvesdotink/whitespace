@@ -4,6 +4,7 @@
 import { MESSAGES } from "@whitespace/i18n";
 import { Stack } from "expo-router";
 import { fireEvent, screen, within } from "expo-router/testing-library";
+import { AccessibilityInfo } from "react-native";
 import { FindByHandle } from "../people/FindByHandle";
 import { PeopleList } from "../people/PeopleList";
 import { inSentence, LONG_HANDLE, LONG_NAME, RTL_NAME } from "../testing/fixtures";
@@ -88,6 +89,29 @@ describe("the followers list", () => {
       `DELETE /social/followers/${C}`,
     ]);
     expect(memory.world.followers).toEqual([B, D]);
+  });
+
+  it("moves focus to the start of the list and says who was removed", async () => {
+    const memory = memoryApi(world());
+    await renderList(memory, "followers");
+    await screen.findByText(RTL_NAME);
+    const [, second] = screen.getAllByRole("button", { name: en["people.remove"] });
+    await fireEvent.press(second as never);
+    const moved = jest.spyOn(AccessibilityInfo, "sendAccessibilityEvent").mockClear();
+    await fireEvent.press(
+      within(screen.getByTestId("confirm")).getByRole("button", { name: en["people.remove"] }),
+    );
+    await screen.findByText(LONG_NAME);
+    expect(moved.mock.calls).toEqual([
+      [
+        expect.objectContaining({ props: expect.objectContaining({ testID: "timeline-start" }) }),
+        "focus",
+      ],
+    ]);
+    expect(screen.getByTestId("announcements")).toHaveTextContent(
+      `${inSentence(RTL_NAME)} no longer follows you.`,
+    );
+    moved.mockRestore();
   });
 
   it("removes nothing when the person cancels", async () => {

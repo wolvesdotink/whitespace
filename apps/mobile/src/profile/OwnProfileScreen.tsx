@@ -1,8 +1,9 @@
 import { EmptyState, IconButton, Panel, PillButton, Text, useTheme } from "@whitespace/ui";
 import { useFocusEffect, useRouter } from "expo-router";
-import { useCallback, useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
+import { type FocusTarget, focus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { listMore, listStatus, postItem } from "../page/lists";
 import { PageHeader } from "../page/PageHeader";
@@ -24,8 +25,9 @@ export function OwnProfileScreen({ api }: { api: AccountApi }) {
   const theme = useTheme();
   const own = useOwnProfile(api);
   const { loadHeader } = own;
-  const { ownPosts } = storesFor(api);
+  const { ownPosts, announcer } = storesFor(api);
   const posts = useSnapshot(ownPosts);
+  const start = useRef<FocusTarget>(null);
 
   // The header loads again each time the tab comes into view, so an edit,
   // a follow or an unfollow shows in the numbers at once. The posts load
@@ -53,13 +55,16 @@ export function OwnProfileScreen({ api }: { api: AccountApi }) {
                 const answer = await api.deletePost(post.id);
                 if (!answer.ok) return answer;
                 ownPosts.filter((item) => item.id !== post.id);
+                // The focused menu left with its post.
+                focus(start.current);
+                announcer.say("postMenu.deleted");
                 return { ok: true };
               }}
             />
           ),
         }),
       ),
-    [posts.items, intl, api, ownPosts],
+    [posts.items, intl, api, ownPosts, announcer],
   );
 
   // The row shows in every state of the header, so the device screen, and
@@ -188,6 +193,7 @@ export function OwnProfileScreen({ api }: { api: AccountApi }) {
   return (
     <Timeline
       testID="own-timeline"
+      startRef={start}
       header={header}
       items={items}
       rule={intl.formatMessage({ id: "timeline.rule.newestFirst" })}

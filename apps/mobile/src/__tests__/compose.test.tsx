@@ -2,7 +2,8 @@
 // field, a lost answer, the language, and the draft when the person leaves.
 
 import { MESSAGES } from "@whitespace/i18n";
-import { fireEvent, screen } from "expo-router/testing-library";
+import { router } from "expo-router";
+import { act, fireEvent, screen, within } from "expo-router/testing-library";
 import { ComposeScreen } from "../compose/ComposeScreen";
 import { POST_MAX } from "../compose/rules";
 import type { AccountApi } from "../session/controller";
@@ -44,6 +45,33 @@ it("posts the text and opens the profile, where it is the newest post", async ()
   expect(await screen.findByText("profile screen")).toBeOnTheScreen();
   expect(memory.requests).toEqual(["PUT /posts/post-1"]);
   expect(sent(memory)).toEqual([{ text: "Hello\n\nthere" }]);
+});
+
+it("says that the post is published", async () => {
+  const memory = memoryApi();
+  await renderCompose(memory.api);
+  await fireEvent.changeText(field(), "Hello");
+  await fireEvent.press(post());
+  expect(await screen.findByText("profile screen")).toBeOnTheScreen();
+  expect(screen.getByTestId("announcements")).toHaveTextContent(en["compose.published"]);
+});
+
+it("keeps the person where they went while the post was in flight", async () => {
+  const memory = memoryApi();
+  const answer = deferred<{ ok: true; value: null }>();
+  memory.queue("publish", answer.promise);
+  await renderCompose(memory.api);
+  await fireEvent.changeText(field(), "Hello");
+  await fireEvent.press(post());
+  await act(() => router.navigate("/explore"));
+  expect(await screen.findByText("explore screen")).toBeOnTheScreen();
+  await act(async () => answer.resolve({ ok: true, value: null }));
+  expect(screen).toHavePathname("/explore");
+  expect(screen.getByTestId("announcements")).toHaveTextContent(en["compose.published"]);
+  await act(() => router.navigate("/"));
+  const composer = await screen.findByTestId("compose");
+  expect(within(composer).getByText(en["compose.published"])).toBeOnTheScreen();
+  expect(field()).toHaveDisplayValue("");
 });
 
 it("sends the device's language unless the person changes it", async () => {

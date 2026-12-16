@@ -4,6 +4,7 @@
 
 import { useSyncExternalStore } from "react";
 import type { AccountApi, Outcome, Post, PublicProfile } from "../session/controller";
+import { Announcer } from "./announcer";
 import { DraftStore } from "./draft";
 import { FollowStore } from "./follows";
 import { type Page, PagedList } from "./pagedList";
@@ -26,6 +27,8 @@ export type AccountStores = {
   /** Whether this account follows the accounts whose pages are open. */
   readonly followStore: FollowStore;
   readonly draft: DraftStore;
+  /** What the screens say after an action, which one region reads out. */
+  readonly announcer: Announcer;
 };
 
 const stores = new WeakMap<AccountApi, AccountStores>();
@@ -49,12 +52,14 @@ export function storesFor(api: AccountApi): AccountStores {
     if (on) feed.markStale();
     else feed.filter((entry) => authorOf(entry.post) !== account);
   });
+  const announcer = new Announcer();
   const draft = new DraftStore(api, () => {
+    announcer.say("compose.published");
     // The hub serves the new post first, so the own timeline reads its
     // first page again, if it has read one.
     if (ownPosts.getSnapshot().first.kind !== "idle") void ownPosts.refresh();
   });
-  const made = { feed, ownPosts, followStore, draft };
+  const made = { feed, ownPosts, followStore, draft, announcer };
   stores.set(api, made);
   return made;
 }

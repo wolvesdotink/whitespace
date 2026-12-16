@@ -109,8 +109,15 @@ describe("following", () => {
     await openPage(memory, "/u/noa");
     await fireEvent.press(await followButton());
     expect(await screen.findByText(`You follow ${inSentence(RTL_NAME)}.`)).toBeOnTheScreen();
+    expect(screen.getByTestId("follow-line")).toHaveProp("aria-live", "polite");
+    expect(screen.getByTestId("follow-line")).toHaveTextContent(
+      `You follow ${inSentence(RTL_NAME)}.`,
+    );
     await fireEvent.press(screen.getByRole("button", { name: en["follow.unfollow"] }));
     expect(await followButton()).toBeOnTheScreen();
+    expect(screen.getByTestId("follow-line")).toHaveTextContent(
+      `You no longer follow ${inSentence(RTL_NAME)}.`,
+    );
     expect(memory.requests.filter((r) => r.includes("/social/following/"))).toEqual([
       `GET /social/following/${C}`,
       `PUT /social/following/${C}`,

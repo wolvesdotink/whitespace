@@ -227,9 +227,11 @@ describe("DraftStore", () => {
     expect(draft.getSnapshot()).toEqual({
       text: "",
       language: "de",
-      sending: { kind: "idle", problem: null },
+      sending: { kind: "published" },
     });
     expect(published).toBe(1);
+    draft.setText("Next");
+    expect(draft.getSnapshot().sending).toEqual({ kind: "idle", problem: null });
   });
 
   it.each([["unreachable"], ["server"]] as const)(

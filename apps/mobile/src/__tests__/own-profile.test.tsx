@@ -6,8 +6,9 @@ import { palettes, ThemeProvider } from "@whitespace/ui";
 import { act, fireEvent, renderRouter, screen, within } from "expo-router/testing-library";
 import type { ReactNode } from "react";
 import { IntlProvider } from "react-intl";
-import { Text } from "react-native";
+import { AccessibilityInfo, Text } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
+import { Announcements } from "../components/Announcements";
 import { OwnProfileScreen } from "../profile/OwnProfileScreen";
 import type {
   AccountApi,
@@ -101,7 +102,17 @@ async function renderProfile(
       following: () => <Text>following screen</Text>,
       create: () => <Text>create screen</Text>,
     },
-    { initialUrl: "/" },
+    {
+      initialUrl: "/",
+      wrapper: ({ children }) => (
+        <>
+          {children}
+          <IntlProvider locale={locale} messages={MESSAGES[locale]}>
+            <Announcements api={api} />
+          </IntlProvider>
+        </>
+      ),
+    },
   );
 }
 
@@ -407,6 +418,38 @@ describe("deleting a post", () => {
     expect(screen.queryByText("Delete me")).toBeNull();
     expect(screen.getByText("Keep me")).toBeOnTheScreen();
   });
+
+  it.each(["en", "de"] as const)(
+    "moves focus to the start of the list and says that the post was deleted, in %s",
+    async (locale) => {
+      const base = fakeApi({ posts: [twoPosts()] }).api;
+      const deletePost = jest.fn(async (): Promise<Outcome<null>> => ({ ok: true, value: null }));
+      const moved = jest.spyOn(AccessibilityInfo, "sendAccessibilityEvent");
+      await renderProfile({ ...base, deletePost }, { locale });
+      const messages = MESSAGES[locale];
+      await screen.findByText("Delete me");
+      const menus = screen.getAllByRole("button", { name: messages["postMenu.label"] });
+      await fireEvent.press(menus[1] as never);
+      await fireEvent.press(screen.getByRole("button", { name: messages["postMenu.delete"] }));
+      moved.mockClear();
+      await fireEvent.press(
+        within(screen.getByTestId("confirm")).getByRole("button", {
+          name: messages["postMenu.delete"],
+        }),
+      );
+      expect(screen.queryByText("Delete me")).toBeNull();
+      expect(moved).toHaveBeenCalledTimes(1);
+      expect(moved.mock.calls[0]?.[1]).toBe("focus");
+      expect(moved.mock.calls[0]?.[0]).toMatchObject({ props: { testID: "timeline-start" } });
+      const region = screen.getByTestId("announcements");
+      expect(region).toHaveProp("aria-live", "polite");
+      expect(region).toHaveTextContent(messages["postMenu.deleted"]);
+      expect(messages["postMenu.deleted"]).toBe(
+        locale === "en" ? "Post deleted." : "Beitrag gelöscht.",
+      );
+      moved.mockRestore();
+    },
+  );
 
   it("deletes nothing when the person cancels", async () => {
     const base = fakeApi({ posts: [twoPosts()] }).api;

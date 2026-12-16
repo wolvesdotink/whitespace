@@ -13,9 +13,10 @@ import {
   useSurface,
   useTheme,
 } from "@whitespace/ui";
-import { type ReactElement, useCallback, useState } from "react";
+import { type ReactElement, type Ref, useCallback, useState } from "react";
 import { FlatList, Pressable, RefreshControl, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import type { FocusTarget } from "../components/focus";
 import { useTabBarScroll } from "../navigation/useTabBarScroll";
 import { useTabBarSpace } from "../navigation/useTabBarSpace";
 
@@ -86,6 +87,11 @@ export type TimelineProps = {
   label: string;
   readMore: string;
   showLess: string;
+  /**
+   * The start of the list, before its first row: where a screen moves
+   * focus when the focused row leaves, as after a deletion.
+   */
+  startRef?: Ref<FocusTarget>;
   testID?: string;
 };
 
@@ -111,6 +117,7 @@ export function Timeline({
   label,
   readMore,
   showLess,
+  startRef,
   testID,
 }: TimelineProps) {
   const theme = useTheme();
@@ -149,9 +156,11 @@ export function Timeline({
   const listHeader = inset(
     <View style={{ gap: theme.space.lg, paddingBottom: theme.space.sm }}>
       {header}
-      <Text variant="caption" tone="muted">
-        {rule}
-      </Text>
+      <View ref={startRef} tabIndex={-1} testID="timeline-start">
+        <Text variant="caption" tone="muted">
+          {rule}
+        </Text>
+      </View>
       {/* A refresh that failed keeps the posts on screen and says why above them. */}
       {status.kind === "error" && items.length > 0 && (
         <Notice text={status.message} action={status.retry} />

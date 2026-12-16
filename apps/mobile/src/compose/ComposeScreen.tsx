@@ -1,7 +1,7 @@
 import { Panel, PillButton, Text, TextField, useTheme } from "@whitespace/ui";
 import { useLocales } from "expo-localization";
-import { useRouter } from "expo-router";
-import { useMemo, useState } from "react";
+import { useFocusEffect, useRouter } from "expo-router";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { ActionScreen } from "../components/ActionScreen";
@@ -17,7 +17,8 @@ import { deviceLanguages, languageName, roomOf } from "./rules";
  * Writes a text post. The draft lives in the account's `DraftStore`, so
  * leaving the tab keeps it. The post button sits at the bottom, above the
  * tab bar. After the hub took the post, the profile tab opens, where it is
- * the newest post.
+ * the newest post, if the person is still here; if they went elsewhere
+ * meanwhile, they stay there, and the app says that the post is published.
  */
 export function ComposeScreen({ api }: { api: AccountApi }) {
   const intl = useIntl();
@@ -29,6 +30,17 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
   const { draft } = storesFor(api);
   const state = useSnapshot(draft);
   const [choosing, setChoosing] = useState(false);
+  // Whether this tab is the one on screen. A send can end after the person
+  // left it, and then must not take them anywhere.
+  const here = useRef(false);
+  useFocusEffect(
+    useCallback(() => {
+      here.current = true;
+      return () => {
+        here.current = false;
+      };
+    }, []),
+  );
 
   const offered = useMemo(
     () => deviceLanguages(locales.map((locale) => locale.languageTag)),
@@ -38,11 +50,11 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
   const language = state.language === undefined ? (offered[0] ?? null) : state.language;
   const room = roomOf(state.text);
   const { sending } = state;
-  const locked = sending.kind !== "idle";
+  const locked = sending.kind !== "idle" && sending.kind !== "published";
 
   const send = async () => {
     const sent = await draft.send(language);
-    if (sent) router.navigate("/profile");
+    if (sent && here.current) router.navigate("/profile");
   };
 
   // A refusal of the text belongs to the field; anything else to the screen.
@@ -88,7 +100,7 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
           <PillButton
             variant="primary"
             label={intl.formatMessage({
-              id: sending.kind === "idle" ? "compose.post" : "compose.posting",
+              id: locked ? "compose.posting" : "compose.post",
             })}
             disabled={locked || room.kind === "empty" || room.kind === "over"}
             onPress={() => void send()}
@@ -157,6 +169,9 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
             {intl.formatMessage({ id: "compose.languageWhy" })}
           </Text>
         </View>
+        {sending.kind === "published" && (
+          <Text aria-live="polite">{intl.formatMessage({ id: "compose.published" })}</Text>
+        )}
         {sending.kind === "unknown" && (
           <Text role="alert">{intl.formatMessage({ id: "compose.unknown" })}</Text>
         )}

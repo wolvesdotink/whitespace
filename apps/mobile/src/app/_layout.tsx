@@ -15,6 +15,7 @@ import { type ComponentRef, useCallback, useEffect, useMemo, useRef, useState } 
 import { useIntl } from "react-intl";
 import { AccessibilityInfo, AppState, Platform, StyleSheet, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
+import { Announcements } from "../components/Announcements";
 import { I18nProvider } from "../i18n/I18nProvider";
 import { needsOnboarding, SessionProvider, useSession } from "../session/SessionProvider";
 import { navigationTheme, STATUS_BAR_STYLE } from "../theme/navigation";
@@ -203,6 +204,7 @@ function Navigation() {
         />
       </View>
       {loading && <LoadingCover />}
+      {state.status === "signed_in" && <Announcements api={state.api} />}
     </NavigationThemeProvider>
   );
 }

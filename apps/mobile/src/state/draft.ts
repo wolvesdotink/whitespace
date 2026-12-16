@@ -20,7 +20,9 @@ export type Sending =
    */
   | { readonly kind: "unknown"; readonly post: SignedText; readonly problem: Problem }
   /** The kept post of `unknown`, sent again. */
-  | { readonly kind: "resending"; readonly post: SignedText };
+  | { readonly kind: "resending"; readonly post: SignedText }
+  /** The hub took the last post, and the text is empty again. Typing leaves this state. */
+  | { readonly kind: "published" };
 
 export type Draft = {
   readonly text: string;
@@ -73,14 +75,20 @@ export class DraftStore {
     for (const listener of this.#listeners) listener();
   }
 
+  /** Whether the text is open to change: nothing is in flight or kept. */
+  #open(): boolean {
+    const { kind } = this.#draft.sending;
+    return kind === "idle" || kind === "published";
+  }
+
   /** Changes the text. Ignored while a post is in flight or its outcome is unknown. */
   setText(text: string): void {
-    if (this.#draft.sending.kind !== "idle") return;
+    if (!this.#open()) return;
     this.#set({ ...this.#draft, text, sending: { kind: "idle", problem: null } });
   }
 
   setLanguage(language: string | null): void {
-    if (this.#draft.sending.kind !== "idle") return;
+    if (!this.#open()) return;
     this.#set({ ...this.#draft, language });
   }
 
@@ -105,7 +113,8 @@ export class DraftStore {
       case "unknown":
         next = { kind: "resending", post: sending.post };
         break;
-      case "idle": {
+      case "idle":
+      case "published": {
         const signed = this.#api.signText(text, language);
         if (!signed.ok) {
           this.#set({ ...this.#draft, sending: { kind: "idle", problem: signed.problem } });
@@ -122,7 +131,7 @@ export class DraftStore {
     this.#set({ ...this.#draft, sending: next });
     const answer = await this.#api.publish(next.post);
     if (answer.ok) {
-      this.#set({ ...EMPTY, language: this.#draft.language });
+      this.#set({ ...EMPTY, language: this.#draft.language, sending: { kind: "published" } });
       this.#onPublished();
       return true;
     }
