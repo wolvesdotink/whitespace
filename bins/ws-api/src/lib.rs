@@ -31,6 +31,13 @@
 //! account's once a signature verified. The state is in memory, per
 //! process, and no address or account used for limiting is logged.
 //!
+//! # Cross-origin requests
+//!
+//! Every answer of the API carries `Access-Control-Allow-Origin: *` and
+//! the headers a page on another origin may read, and the API answers
+//! CORS preflights with the methods of the matched path, see [`cors`]. The
+//! hosted storage routes keep the CORS rules of their own binding.
+//!
 //! # Hub keys
 //!
 //! Before it serves, [`run`] starts the directory with [`start_hub`],
