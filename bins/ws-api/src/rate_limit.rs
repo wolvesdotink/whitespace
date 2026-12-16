@@ -143,8 +143,11 @@ pub const MAX_DROPS_PER_CALL: usize = 64;
 /// to get their own key evicted early, an attacker must keep `capacity`
 /// other keys more indebted than their own at the same time, which needs
 /// that many clients or accounts sending at their limits. With that many
-/// they could spread their requests over them anyway.
-#[derive(Debug)]
+/// they could spread their requests over them anyway. A call that brings
+/// several new keys, such as the /64, /56 and /48 of a new IPv6 client,
+/// does not evict a key it inserted itself while the table holds another.
+///
+/// Its `Debug` output shows only how many keys it holds, never a key.
 pub struct Table<K> {
     capacity: usize,
     times: HashMap<K, u64>,
@@ -208,7 +211,7 @@ impl<K: Copy + Ord + Hash> Table<K> {
                 }
                 None => {
                     if self.times.len() >= self.capacity {
-                        self.evict_one();
+                        self.evict_one(keys);
                     }
                 }
             }
@@ -232,11 +235,30 @@ impl<K: Copy + Ord + Hash> Table<K> {
         }
     }
 
-    /// Drops the key that owes the least time.
-    fn evict_one(&mut self) {
-        if let Some((_, key)) = self.by_time.pop_first() {
-            self.times.remove(&key);
+    /// Drops the key that owes the least time, other than the keys of
+    /// `call`. Only when the table holds nothing but those does it drop
+    /// the one of them that owes the least, so the table never grows past
+    /// its capacity. A call of n keys looks at no more than n + 1 entries.
+    fn evict_one<Q>(&mut self, call: &[(K, Q)]) {
+        let victim = self
+            .by_time
+            .iter()
+            .find(|(_, key)| !call.iter().any(|(own, _)| own == key))
+            .or_else(|| self.by_time.first())
+            .copied();
+        if let Some(entry) = victim {
+            self.by_time.remove(&entry);
+            self.times.remove(&entry.1);
         }
+    }
+}
+
+impl<K> std::fmt::Debug for Table<K> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Table")
+            .field("capacity", &self.capacity)
+            .field("keys", &self.times.len())
+            .finish()
     }
 }
 
@@ -255,10 +277,15 @@ pub const KEYS_PER_SHARD: usize = 1024;
 /// the process starts, so a client cannot aim its keys at one shard. Each
 /// shard holds an even share of the cap, `max_keys` divided by the number
 /// of shards and rounded up, and applies the eviction rule of [`Table`]
-/// among its own keys. So a shard can start evicting a little before the
-/// whole table holds `max_keys` keys, and the table holds at most
-/// `max_keys` rounded up to a multiple of the number of shards.
-#[derive(Debug)]
+/// among its own keys. Keys do not spread evenly: every key of one IPv6
+/// /48 in one class lands in the same shard, so a single /48 that sends
+/// from many /64s can make its shard evict while the whole table holds as
+/// little as one shard's share of `max_keys`, a thirty-second of it with
+/// [`MAX_SHARDS`] shards. The table never holds more than `max_keys`
+/// rounded up to a multiple of the number of shards.
+///
+/// Its `Debug` output shows only the number of shards and their capacity,
+/// never a key.
 pub struct Shards<K> {
     tables: Box<[Mutex<Table<K>>]>,
     hasher: RandomState,
@@ -307,6 +334,20 @@ impl<K: Copy + Ord + Hash> Shards<K> {
     }
 }
 
+impl<K> std::fmt::Debug for Shards<K> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Waits for no lock: the caller may hold one.
+        let capacity = self
+            .tables
+            .first()
+            .and_then(|table| table.try_lock().ok().map(|table| table.capacity));
+        f.debug_struct("Shards")
+            .field("shards", &self.tables.len())
+            .field("capacity_per_shard", &capacity)
+            .finish()
+    }
+}
+
 /// How many times the class budget an IPv6 /56 gets.
 pub const V6_56_FACTOR: u32 = 4;
 
@@ -314,7 +355,10 @@ pub const V6_56_FACTOR: u32 = 4;
 pub const V6_48_FACTOR: u32 = 16;
 
 /// Who a client is, for its budget.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+///
+/// Its `Debug` output names only the kind of key, never the address or
+/// prefix.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum ClientKey {
     /// An IPv4 address, also one written as an IPv4-mapped IPv6 address.
     V4(u32),
@@ -332,6 +376,19 @@ pub enum ClientKey {
     /// A request without a known peer. The server always knows the peer,
     /// so only requests that bypass it, such as in tests, share this key.
     Unknown,
+}
+
+impl std::fmt::Debug for ClientKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::V4(_) => "V4(..)",
+            Self::V6Net64(_) => "V6Net64(..)",
+            Self::V6Net56(_) => "V6Net56(..)",
+            Self::V6Net48(_) => "V6Net48(..)",
+            Self::Unparsed => "Unparsed",
+            Self::Unknown => "Unknown",
+        })
+    }
 }
 
 impl ClientKey {
@@ -725,6 +782,80 @@ mod tests {
         // "light" starts again with a full bucket, which it nearly had.
         assert_eq!(table.admit("light", SEC, &quota), Ok(()));
         assert!(table.admit("heavy", SEC, &quota).is_err());
+    }
+
+    #[test]
+    fn a_call_does_not_evict_a_key_it_just_inserted() {
+        let one = quota(1, 60);
+        let mut table = Table::new(2);
+        // "old" owes more than a key that spends one request now.
+        assert_eq!(table.admit("old", 0, &quota(2, 600)), Ok(()));
+        assert_eq!(table.admit("old", 0, &quota(2, 600)), Ok(()));
+        // A new client brings two new keys into the full table. The second
+        // evicts "old", not the first, which owes the least.
+        assert_eq!(table.admit_all(&[("n64", one), ("n56", one)], SEC), Ok(()));
+        assert_eq!(table.len(), 2);
+        assert_eq!(table.admit("n64", SEC, &one), Err(60 * SEC));
+        assert_eq!(table.admit("n56", SEC, &one), Err(60 * SEC));
+        // A table smaller than the call still keeps to its capacity.
+        let mut tiny = Table::new(1);
+        assert_eq!(tiny.admit_all(&[("a", one), ("b", one)], 0), Ok(()));
+        assert_eq!(tiny.len(), 1);
+    }
+
+    #[test]
+    fn debug_output_holds_no_address_and_no_account() {
+        let quota = quota(1, 60);
+        let address = Ipv4Addr::new(192, 0, 2, 77);
+        let v6 = ip("2001:db8:abcd:12::1");
+        let account = AccountId::from_bytes([0xa7; 16]);
+        let mut secrets: Vec<String> = vec![
+            address.to_string(),
+            u32::from(address).to_string(),
+            format!("{:x}", u32::from(address)),
+            "2001".to_owned(),
+            "db8".to_owned(),
+            "abcd".to_owned(),
+            "a7a7".to_owned(),
+            "167".to_owned(),
+        ];
+        for key in ClientKey::of(v6).with_groups().map(|(key, _)| key) {
+            let (ClientKey::V6Net64(n) | ClientKey::V6Net56(n) | ClientKey::V6Net48(n)) = key
+            else {
+                panic!("not an IPv6 key");
+            };
+            secrets.push(n.to_string());
+            secrets.push(format!("{n:x}"));
+        }
+        let mut clients = Table::new(10);
+        let client_keys: Vec<_> = ClientKey::of(IpAddr::V4(address))
+            .with_groups()
+            .chain(ClientKey::of(v6).with_groups())
+            .collect();
+        for (key, _) in &client_keys {
+            assert_eq!(clients.admit(*key, 0, &quota), Ok(()));
+        }
+        let accounts_shards: Shards<(LimitClass, AccountId)> = Shards::new(1000);
+        assert_eq!(
+            accounts_shards
+                .lock(&account)
+                .admit((LimitClass::Feed, account), 0, &quota),
+            Ok(())
+        );
+        let mut accounts = Table::new(10);
+        assert_eq!(accounts.admit(account, 0, &quota), Ok(()));
+        let outputs = [
+            format!("{clients:?}"),
+            format!("{accounts:?}"),
+            format!("{accounts_shards:?}"),
+            format!("{:?}", client_keys),
+        ];
+        for output in &outputs {
+            for secret in &secrets {
+                assert!(!output.contains(secret.as_str()), "{output} holds {secret}");
+            }
+        }
+        assert_eq!(format!("{clients:?}"), "Table { capacity: 10, keys: 4 }");
     }
 
     #[test]
