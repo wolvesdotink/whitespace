@@ -153,8 +153,12 @@ it("creates an account, sets up and reads the profile with a post, edits it and 
   await heading(en["recovery.title"]);
   await fireEvent.press(screen.getByRole("checkbox", { name: en["recovery.confirm"] }));
   await fireEvent.press(screen.getByRole("button", { name: en["recovery.continue"] }));
+  // The step shows its heading while it reads the profile; the form follows.
   await heading(en["profileSetup.title"]);
-  await fireEvent.changeText(screen.getByLabelText(en["profileForm.handle"]), "Flow.Test");
+  await fireEvent.changeText(
+    await screen.findByLabelText(en["profileForm.handle"], {}, WAIT),
+    "Flow.Test",
+  );
   await fireEvent.changeText(screen.getByLabelText(en["profileForm.name"]), "Flow Test");
   await fireEvent.press(screen.getByRole("button", { name: en["profileSetup.save"] }));
 
