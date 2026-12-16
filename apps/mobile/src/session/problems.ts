@@ -75,6 +75,11 @@ export type Problem =
   | { readonly kind: "unknown_account" }
   /** The account already follows as many accounts as the hub allows (409 `following_limit_reached`). */
   | { readonly kind: "following_limit" }
+  /**
+   * The hub deleted a post with this id (409 `post_deleted`): it was
+   * published once and never is again.
+   */
+  | { readonly kind: "post_deleted" }
   /** The text of a post breaks a rule of the posts protocol. */
   | { readonly kind: "post_text"; readonly code: PostTextCode }
   /** Storage on this device failed. */
@@ -161,6 +166,7 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
           return { kind: "device_not_accepted" };
         }
         if (error.status === 422 && isPostTextCode(code)) return { kind: "post_text", code };
+        if (error.status === 409 && code === "post_deleted") return { kind: "post_deleted" };
       }
       if (error.status === 409 && code === "following_limit_reached") {
         return { kind: "following_limit" };
@@ -247,6 +253,8 @@ export function messageOf(problem: Problem): {
       return { id: "problem.unknownAccount" };
     case "following_limit":
       return { id: "problem.followingLimit" };
+    case "post_deleted":
+      return { id: "problem.postDeleted" };
     case "post_text":
       return postTextMessage(problem.code);
     case "storage":

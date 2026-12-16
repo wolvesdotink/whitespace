@@ -18,8 +18,15 @@ export const OWN = "a".repeat(32);
 
 type Method = Exclude<keyof AccountApi, "account">;
 
-/** What a queued call answers: an outcome, or a promise the test settles itself. */
-type Queued = Outcome<unknown> | Promise<Outcome<unknown>>;
+/**
+ * What a queued call answers: an outcome, a promise the test settles
+ * itself, or, for `publish`, `STORED_THEN_LOST`: the hub stores the post and
+ * the answer is lost on the way back.
+ */
+type Queued = Outcome<unknown> | Promise<Outcome<unknown>> | typeof STORED_THEN_LOST;
+
+/** For `queue("publish", …)`: the hub stores the post, and its answer never arrives. */
+export const STORED_THEN_LOST = Symbol("stored then lost");
 
 export type World = {
   profiles: Map<string, PublicProfile>;
@@ -64,8 +71,12 @@ export function memoryApi(world: Partial<World> = {}, { pageSize = 20 } = {}) {
   const queue: Partial<Record<Method, Queued[]>> = {};
   let signed = 0;
 
+  /** Post ids the account deleted: the hub never publishes them again. */
+  const deletedPosts = new Set<string>();
+
   const queued = <T>(method: Method): Promise<Outcome<T>> | undefined => {
     const next = queue[method]?.shift();
+    if (next === STORED_THEN_LOST) throw new Error(`${method} cannot lose a stored answer`);
     return next === undefined ? undefined : (Promise.resolve(next) as Promise<Outcome<T>>);
   };
 
@@ -169,7 +180,7 @@ export function memoryApi(world: Partial<World> = {}, { pageSize = 20 } = {}) {
     },
     signText: (text, language) => {
       const answer = queue.signText?.shift();
-      if (answer !== undefined && !(answer instanceof Promise)) {
+      if (answer !== undefined && answer !== STORED_THEN_LOST && !(answer instanceof Promise)) {
         return answer as Outcome<{ postId: string; body: { post: string } }>;
       }
       signed += 1;
@@ -185,20 +196,28 @@ export function memoryApi(world: Partial<World> = {}, { pageSize = 20 } = {}) {
     publish: async (post) => {
       requests.push(`PUT /posts/${post.postId}`);
       publications.push(post.postId);
-      const answer = queued<null>("publish");
-      if (answer !== undefined) return answer;
+      const lost = queue.publish?.[0] === STORED_THEN_LOST;
+      if (lost) queue.publish?.shift();
+      else {
+        const answer = queued<null>("publish");
+        if (answer !== undefined) return answer;
+      }
+      // As the hub: a deleted id is never published again, and the same
+      // signed post sent again is answered with the first record.
+      if (deletedPosts.has(post.postId)) return refused({ kind: "post_deleted" });
       const own = state.posts.get(OWN) ?? [];
       if (!own.some((existing) => existing.id === post.postId)) {
         const { text } = JSON.parse(post.body.post) as { text: string };
         const newest = Math.max(1_800_000_000, ...own.map(publishedOf)) + 60;
         state.posts.set(OWN, [textPost(post.postId, OWN, text, newest), ...own]);
       }
-      return { ok: true, value: null };
+      return lost ? refused({ kind: "unreachable" }) : { ok: true, value: null };
     },
     deletePost: async (postId) => {
       requests.push(`DELETE /posts/${postId}`);
       const answer = queued<null>("deletePost");
       if (answer !== undefined) return answer;
+      deletedPosts.add(postId);
       state.posts.set(
         OWN,
         (state.posts.get(OWN) ?? []).filter((post) => post.id !== postId),

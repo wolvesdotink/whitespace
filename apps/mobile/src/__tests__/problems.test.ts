@@ -63,6 +63,12 @@ describe("posting", () => {
     },
   );
 
+  it("says that a post id the hub deleted was published once", async () => {
+    const found = await refusal(409, "post_deleted", "post");
+    expect(found).toEqual({ kind: "post_deleted" });
+    expect(sentence(found)).toBe(MESSAGES.en["problem.postDeleted"]);
+  });
+
   it("reads the client core's refusal before anything is sent", () => {
     const refused = Object.assign(new Error("text"), {
       name: "CryptoError",

@@ -46,7 +46,8 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
   };
 
   // A refusal of the text belongs to the field; anything else to the screen.
-  const problem: Problem | null = sending.kind === "sending" ? null : sending.problem;
+  const problem: Problem | null =
+    sending.kind === "idle" || sending.kind === "unknown" ? sending.problem : null;
   const fieldProblem = problem?.kind === "post_text" ? problem : null;
   const screenProblem = problem !== null && problem.kind !== "post_text" ? problem : null;
   const fieldError =
@@ -87,7 +88,7 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
           <PillButton
             variant="primary"
             label={intl.formatMessage({
-              id: sending.kind === "sending" ? "compose.posting" : "compose.post",
+              id: sending.kind === "idle" ? "compose.post" : "compose.posting",
             })}
             disabled={locked || room.kind === "empty" || room.kind === "over"}
             onPress={() => void send()}

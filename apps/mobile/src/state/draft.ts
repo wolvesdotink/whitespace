@@ -8,14 +8,19 @@ import type { Problem } from "../session/problems";
 export type Sending =
   /** Nothing in flight. `problem` is why the last send was refused, until the text changes. */
   | { readonly kind: "idle"; readonly problem: Problem | null }
+  /** A post signed now and sent for the first time. */
   | { readonly kind: "sending"; readonly post: SignedText }
   /**
    * The answer was lost: the hub may or may not have the post. The signed
    * post is kept, and sending again sends exactly it, so the hub publishes
-   * it at most once. The text stays as it was signed until the person
-   * sends again or chooses to edit.
+   * it at most once. Only the hub taking the post, the hub saying it
+   * deleted it, or the person choosing to edit leaves this state; any other
+   * refusal keeps the post and replaces `problem`. The text stays as it was
+   * signed until then.
    */
-  | { readonly kind: "unknown"; readonly post: SignedText; readonly problem: Problem };
+  | { readonly kind: "unknown"; readonly post: SignedText; readonly problem: Problem }
+  /** The kept post of `unknown`, sent again. */
+  | { readonly kind: "resending"; readonly post: SignedText };
 
 export type Draft = {
   readonly text: string;
@@ -32,6 +37,17 @@ const EMPTY: Draft = { text: "", language: undefined, sending: { kind: "idle", p
 /** Problems after which the hub may hold the post: nothing or no readable answer came back. */
 function outcomeUnknown(problem: Problem): boolean {
   return problem.kind === "unreachable" || problem.kind === "server";
+}
+
+/**
+ * Where a refused send leaves the post. A post sent for the first time
+ * that the hub refused with a readable answer is not on the hub. A post
+ * whose outcome was unknown stays unknown: a refusal of the copy says
+ * nothing about the first send.
+ */
+function afterRefusal(from: "sending" | "resending", post: SignedText, problem: Problem): Sending {
+  if (from === "sending" && !outcomeUnknown(problem)) return { kind: "idle", problem };
+  return { kind: "unknown", post, problem };
 }
 
 export class DraftStore {
@@ -84,32 +100,42 @@ export class DraftStore {
    */
   async send(language: string | null): Promise<boolean> {
     const { sending, text } = this.#draft;
-    let post: SignedText;
-    if (sending.kind === "unknown") {
-      post = sending.post;
-    } else if (sending.kind === "idle") {
-      const signed = this.#api.signText(text, language);
-      if (!signed.ok) {
-        this.#set({ ...this.#draft, sending: { kind: "idle", problem: signed.problem } });
-        return false;
+    let next: Extract<Sending, { kind: "sending" | "resending" }>;
+    switch (sending.kind) {
+      case "unknown":
+        next = { kind: "resending", post: sending.post };
+        break;
+      case "idle": {
+        const signed = this.#api.signText(text, language);
+        if (!signed.ok) {
+          this.#set({ ...this.#draft, sending: { kind: "idle", problem: signed.problem } });
+          return false;
+        }
+        next = { kind: "sending", post: signed.value };
+        this.#set({ ...this.#draft, language });
+        break;
       }
-      post = signed.value;
-    } else {
-      return false;
+      case "sending":
+      case "resending":
+        return false;
     }
-    this.#set({ ...this.#draft, language, sending: { kind: "sending", post } });
-    const answer = await this.#api.publish(post);
+    this.#set({ ...this.#draft, sending: next });
+    const answer = await this.#api.publish(next.post);
     if (answer.ok) {
-      this.#set({ ...EMPTY, language });
+      this.#set({ ...EMPTY, language: this.#draft.language });
       this.#onPublished();
       return true;
     }
-    this.#set({
-      ...this.#draft,
-      sending: outcomeUnknown(answer.problem)
-        ? { kind: "unknown", post, problem: answer.problem }
-        : { kind: "idle", problem: answer.problem },
-    });
+    if (answer.problem.kind === "post_deleted") {
+      // The post was published and deleted since: nothing is left to send.
+      this.#set({
+        ...EMPTY,
+        language: this.#draft.language,
+        sending: { kind: "idle", problem: answer.problem },
+      });
+      return false;
+    }
+    this.#set({ ...this.#draft, sending: afterRefusal(next.kind, next.post, answer.problem) });
     return false;
   }
 }

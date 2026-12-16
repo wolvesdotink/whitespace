@@ -156,6 +156,7 @@
   "ownProfile.followersLink": "Wer dir folgt",
   "ownProfile.followingLink": "Wem du folgst",
   "problem.followingLimit": "Du folgst schon so vielen Konten, wie Whitespace erlaubt. Entfolge jemandem, um diesem Konto zu folgen.",
+  "problem.postDeleted": "Whitespace hatte diesen Beitrag schon veröffentlicht, und er wurde inzwischen gelöscht. Der Entwurf ist wieder leer.",
   "compose.title": "Neuer Beitrag",
   "compose.label": "Was möchtest du sagen?",
   "compose.left": "{left, plural, one {Platz für # weiteres Zeichen} other {Platz für # weitere Zeichen}}",

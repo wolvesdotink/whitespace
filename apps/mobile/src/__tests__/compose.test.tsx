@@ -7,7 +7,7 @@ import { ComposeScreen } from "../compose/ComposeScreen";
 import { POST_MAX } from "../compose/rules";
 import type { AccountApi } from "../session/controller";
 import { LONGEST_POST, RTL_TEXT } from "../testing/fixtures";
-import { deferred, memoryApi, OWN, refused } from "../testing/memoryApi";
+import { deferred, memoryApi, OWN, refused, STORED_THEN_LOST } from "../testing/memoryApi";
 import { type Look, renderScreens } from "../testing/screens";
 
 let mockLanguageTags = ["en-US", "de-DE"];
@@ -128,6 +128,40 @@ it("after a lost answer says so, locks the text, and sends the same post again",
   expect(await screen.findByText("profile screen")).toBeOnTheScreen();
   expect(memory.publications).toEqual(["post-1", "post-1"]);
   expect(sent(memory)).toEqual([{ text: "Only once" }]);
+});
+
+it("publishes once when sending again is refused after a lost answer", async () => {
+  const memory = memoryApi();
+  memory.queue("publish", STORED_THEN_LOST, refused({ kind: "rate_limited" }));
+  await renderCompose(memory.api);
+  await fireEvent.changeText(field(), "Only once");
+  await fireEvent.press(post());
+  await fireEvent.press(await screen.findByRole("button", { name: en["compose.sendAgain"] }));
+  expect(await screen.findByText(en["problem.rateLimited"])).toBeOnTheScreen();
+  // The warning stays, the text stays locked, and the next taps send the
+  // same signed post.
+  expect(screen.getByText(en["compose.unknown"])).toBeOnTheScreen();
+  expect(field()).toBeDisabled();
+  const again = screen.getByRole("button", { name: en["compose.sendAgain"] });
+  await fireEvent.press(again);
+  await fireEvent.press(again);
+  expect(await screen.findByText("profile screen")).toBeOnTheScreen();
+  expect(new Set(memory.publications)).toEqual(new Set(["post-1"]));
+  expect(sent(memory)).toEqual([{ text: "Only once" }]);
+});
+
+it("says that a post was published and deleted since, and empties the draft", async () => {
+  const memory = memoryApi();
+  memory.queue("publish", STORED_THEN_LOST);
+  await renderCompose(memory.api);
+  await fireEvent.changeText(field(), "Gone");
+  await fireEvent.press(post());
+  await memory.api.deletePost("post-1");
+  await fireEvent.press(await screen.findByRole("button", { name: en["compose.sendAgain"] }));
+  expect(await screen.findByText(en["problem.postDeleted"])).toBeOnTheScreen();
+  expect(field()).toHaveDisplayValue("");
+  expect(field()).toBeEnabled();
+  expect(screen.queryByText(en["compose.unknown"])).toBeNull();
 });
 
 it("lets the person edit after a lost answer, which signs a new post", async () => {

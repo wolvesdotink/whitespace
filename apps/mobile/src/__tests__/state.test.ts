@@ -3,11 +3,20 @@
 // the account API in memory, and each test checks what the hub received.
 
 import type { Outcome } from "../session/controller";
+import type { Problem } from "../session/problems";
 import { authorOf, inBatches, storesFor } from "../state/accountStores";
 import { DraftStore } from "../state/draft";
 import { FollowStore } from "../state/follows";
 import { PagedList } from "../state/pagedList";
-import { deferred, memoryApi, OWN, profileOf, refused, textPost } from "../testing/memoryApi";
+import {
+  deferred,
+  memoryApi,
+  OWN,
+  profileOf,
+  refused,
+  STORED_THEN_LOST,
+  textPost,
+} from "../testing/memoryApi";
 
 const B = "b".repeat(32);
 const C = "c".repeat(32);
@@ -214,6 +223,67 @@ describe("DraftStore", () => {
       expect(memory.world.posts.get(OWN)).toHaveLength(1);
     },
   );
+
+  it("publishes once when a send again after a lost answer is refused, and the person taps on", async () => {
+    const memory = memoryApi();
+    memory.queue("publish", STORED_THEN_LOST, refused({ kind: "rate_limited" }));
+    const draft = new DraftStore(memory.api, () => {});
+    draft.setText("Only once");
+    expect(await draft.send(null)).toBe(false);
+    expect(await draft.send(null)).toBe(false);
+    // The refusal says nothing about whether the hub has the post: the
+    // signed post stays, and so does the warning.
+    expect(draft.getSnapshot()).toMatchObject({
+      text: "Only once",
+      sending: { kind: "unknown", problem: { kind: "rate_limited" } },
+    });
+    draft.setText("Only once, changed");
+    expect(await draft.send(null)).toBe(true);
+    expect(memory.publications).toEqual(["post-1", "post-1", "post-1"]);
+    expect(memory.world.posts.get(OWN)).toHaveLength(1);
+  });
+
+  it.each<Problem>([
+    { kind: "rate_limited" },
+    { kind: "clock" },
+    { kind: "device_not_accepted" },
+    { kind: "refused" },
+    { kind: "unexpected" },
+    { kind: "post_text", code: "not_normalized" },
+  ])("keeps the signed post after a lost answer when sending again gets $kind", async (problem) => {
+    const memory = memoryApi();
+    memory.queue("publish", refused({ kind: "unreachable" }), refused(problem));
+    const draft = new DraftStore(memory.api, () => {});
+    draft.setText("Kept");
+    await draft.send(null);
+    const kept = draft.getSnapshot().sending;
+    expect(await draft.send(null)).toBe(false);
+    expect(draft.getSnapshot()).toEqual({
+      text: "Kept",
+      language: null,
+      sending: { kind: "unknown", post: kept.kind === "unknown" && kept.post, problem },
+    });
+  });
+
+  it("empties the draft and says so when the post was published and deleted since", async () => {
+    const memory = memoryApi();
+    memory.queue("publish", STORED_THEN_LOST);
+    let published = 0;
+    const draft = new DraftStore(memory.api, () => {
+      published += 1;
+    });
+    draft.setText("Gone");
+    await draft.send(null);
+    expect(await memory.api.deletePost("post-1")).toEqual({ ok: true, value: null });
+    expect(await draft.send(null)).toBe(false);
+    expect(draft.getSnapshot()).toEqual({
+      text: "",
+      language: null,
+      sending: { kind: "idle", problem: { kind: "post_deleted" } },
+    });
+    expect(published).toBe(0);
+    expect(memory.publications).toEqual(["post-1", "post-1"]);
+  });
 
   it("signs a new post only after the person chooses to edit", async () => {
     const memory = memoryApi();

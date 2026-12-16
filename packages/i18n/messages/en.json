@@ -156,6 +156,7 @@
   "ownProfile.followersLink": "Who follows you",
   "ownProfile.followingLink": "Whom you follow",
   "problem.followingLimit": "You already follow as many accounts as Whitespace allows. Unfollow someone to follow this account.",
+  "problem.postDeleted": "Whitespace had already published this post, and it was deleted since. The draft is empty again.",
   "compose.title": "New post",
   "compose.label": "What do you want to say?",
   "compose.left": "{left, plural, one {Room for # more character} other {Room for # more characters}}",

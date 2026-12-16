@@ -225,3 +225,39 @@ it("turns a taken handle into a field problem", async () => {
   first.dispose();
   second.dispose();
 });
+
+it("publishes the same signed post once, however often it is sent, and never after a deletion", async () => {
+  const browser = newBrowser();
+  const statuses: number[] = [];
+  const env = environment(browser);
+  const controller = new SessionController({
+    ...env,
+    fetch: async (input, init) => {
+      const answer = await env.fetch(input, init);
+      if ((init.method ?? "GET").toUpperCase() === "PUT" && String(input).includes("/posts/")) {
+        statuses.push(answer.status);
+      }
+      return answer;
+    },
+  });
+  await controller.start();
+  await controller.create();
+  const state = controller.getState();
+  if (state.status !== "signed_in") throw new Error(state.status);
+  const signed = state.api.signText("Sent twice, published once.", "en");
+  if (!signed.ok) throw new Error(signed.problem.kind);
+
+  expect(await state.api.publish(signed.value)).toEqual({ ok: true, value: null });
+  expect(await state.api.publish(signed.value)).toEqual({ ok: true, value: null });
+  // 201 for the first, 200 with the first record for the copy.
+  expect(statuses).toEqual([201, 200]);
+  const posts = await state.api.readPosts(null);
+  expect(posts.ok && posts.value.posts.map((post) => post.id)).toEqual([signed.value.postId]);
+
+  expect(await state.api.deletePost(signed.value.postId)).toEqual({ ok: true, value: null });
+  expect(await state.api.publish(signed.value)).toEqual({
+    ok: false,
+    problem: { kind: "post_deleted" },
+  });
+  controller.dispose();
+});
