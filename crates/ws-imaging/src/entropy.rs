@@ -21,15 +21,34 @@ pub(crate) struct Table {
     /// bits of the data: the code's length and symbol. Length 0 for a
     /// longer or missing code.
     fast: Box<[(u8, u8); 1 << FAST_BITS]>,
-    /// For each length from 1 to 16: the largest code of that length, or -1
-    /// for none, the first code and the index of its symbol.
-    max_code: [i32; 17],
-    min_code: [i32; 17],
-    first_index: [usize; 17],
+    /// The codes of each length that `fast` does not hold, from
+    /// [`FIRST_SLOW`] to 16 bits, in that order.
+    slow: [Slow; SLOW_LENGTHS],
     symbols: Vec<u8>,
 }
 
-const FAST_BITS: u32 = 9;
+/// The codes of one length longer than [`FAST_BITS`].
+#[derive(Clone, Copy)]
+struct Slow {
+    /// The length in bits, from [`FIRST_SLOW`] to 16.
+    length: u32,
+    /// 16 less the length: the shift that turns a peek of 16 bits into a
+    /// code of this length.
+    shift: u32,
+    /// The largest code, or -1 for none.
+    max: i32,
+    /// The index of the first code's symbol less the first code.
+    offset: i32,
+}
+
+/// The longest code that `fast` holds.
+const FAST_BITS: u32 = FIRST_SLOW as u32 - 1;
+
+/// The shortest code length that `fast` does not hold.
+const FIRST_SLOW: u8 = 10;
+
+/// The number of code lengths from [`FIRST_SLOW`] to 16.
+const SLOW_LENGTHS: usize = 17 - FIRST_SLOW as usize;
 
 /// The most symbols a table can hold. libjpeg-turbo refuses a DHT segment
 /// whose table has more (`get_dht` in `jdmarker.c`), so the walk does too.
@@ -44,20 +63,18 @@ impl Table {
     /// segment. Refuses counts that need more codes than a length has.
     pub(crate) fn new(counts: &[u8; 16], symbols: &[u8]) -> Result<Self, Refusal> {
         let bad = Refusal::Malformed("a JPEG Huffman table with too many codes");
-        let mut max_code = [-1i32; 17];
-        let mut min_code = [0i32; 17];
-        let mut first_index = [0usize; 17];
+        let mut slow = [Slow {
+            length: 0,
+            shift: 0,
+            max: -1,
+            offset: 0,
+        }; SLOW_LENGTHS];
         let mut fast = Box::new([(0u8, 0u8); 1 << FAST_BITS]);
         // The first code of the length, below 2^16 since the all-ones code
         // of each length stays unused, and the index of its symbol.
         let mut code = 0u32;
         let mut index = 0usize;
-        let lengths = max_code
-            .iter_mut()
-            .zip(&mut min_code)
-            .zip(&mut first_index)
-            .skip(1);
-        for ((&count, length), ((max, min), first)) in counts.iter().zip(1u8..).zip(lengths) {
+        for (&count, length) in counts.iter().zip(1u8..) {
             // The all-ones code of a length is reserved. Check before the
             // codes are written: a count past the length's codes would
             // index outside `fast`.
@@ -67,8 +84,21 @@ impl Table {
             let (true, Some(codes)) = (end < 1 << length, codes) else {
                 return Err(bad);
             };
-            *first = index;
-            *min = i32::try_from(code).map_err(|_| bad.clone())?;
+            // Lengths of up to FAST_BITS bits have no entry in `slow`.
+            let entry = length
+                .checked_sub(FIRST_SLOW)
+                .and_then(|i| slow.get_mut(usize::from(i)));
+            if let Some(entry) = entry {
+                entry.length = u32::from(length);
+                entry.shift = 16u32.saturating_sub(u32::from(length));
+                let first = i32::try_from(index).map_err(|_| bad.clone())?;
+                let min = i32::try_from(code).map_err(|_| bad.clone())?;
+                entry.offset = first.checked_sub(min).ok_or(bad.clone())?;
+                if count > 0 {
+                    let last = end.checked_sub(1).ok_or(bad.clone())?;
+                    entry.max = i32::try_from(last).map_err(|_| bad.clone())?;
+                }
+            }
             if let Some(shift) = FAST_BITS.checked_sub(u32::from(length)) {
                 for (c, &symbol) in (code..end).zip(codes) {
                     // Below 2^9 after the shift, so within `fast`.
@@ -79,10 +109,6 @@ impl Table {
                         .fill((length, symbol));
                 }
             }
-            if count > 0 {
-                let last = end.checked_sub(1).ok_or(bad.clone())?;
-                *max = i32::try_from(last).map_err(|_| bad.clone())?;
-            }
             code = end << 1;
             index = next;
         }
@@ -90,9 +116,7 @@ impl Table {
         live::built();
         Ok(Table {
             fast,
-            max_code,
-            min_code,
-            first_index,
+            slow,
             symbols: symbols.to_vec(),
         })
     }
@@ -235,24 +259,16 @@ impl<'a> Bits<'a> {
             return Ok(symbol);
         }
         let bits = i32::from(self.peek(16));
-        let longer = table
-            .max_code
-            .iter()
-            .zip(&table.min_code)
-            .zip(&table.first_index)
-            .zip(0u32..)
-            .skip(FIRST_SLOW);
-        for (((&max, &min), &first), length) in longer {
-            // The length is at most 16.
-            let code = bits >> 16u32.saturating_sub(length);
-            if code <= max {
-                self.consume(length)?;
+        for slow in &table.slow {
+            let code = bits >> slow.shift;
+            if code <= slow.max {
+                self.consume(slow.length)?;
                 // A code of this length that no shorter code prefixes is
-                // at least the first one.
+                // at least the first one, so the index is that of one of
+                // the length's symbols.
                 let index = code
-                    .checked_sub(min)
-                    .and_then(|d| usize::try_from(d).ok())
-                    .and_then(|d| first.checked_add(d));
+                    .checked_add(slow.offset)
+                    .and_then(|i| usize::try_from(i).ok());
                 return index
                     .and_then(|i| table.symbols.get(i))
                     .copied()
@@ -281,9 +297,6 @@ impl<'a> Bits<'a> {
         Ok(self.at)
     }
 }
-
-/// The shortest code length that `fast` does not hold.
-const FIRST_SLOW: usize = FAST_BITS as usize + 1;
 
 /// The position of the marker code after the 0xFF at `at`, past any
 /// further 0xFF fill bytes, which the JPEG standard allows before every

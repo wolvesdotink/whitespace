@@ -129,6 +129,21 @@ Review round 1 of the rewrite ran its own generator over 95 million files with 0
 
 This generator writes every sampling, accepted and refused, at sizes from 1 by 1 to 24 by 24, around multiples of the MCU up to 770, from 25 by 25 to 400 by 400, and strips of 1 to 4 pixels by 100 to 1,500, which reach every remainder of the preview's boxes; restart intervals; Huffman tables built for the data and skewed ones, so that codes of 1 to 16 bits take both the table lookup and the longer path; blocks of DC terms only, of low frequencies, sparse and noise, and blocks on both sides of each bound; and padding blocks that are hostile in one file in seven. No file panicked. Pillow 12.1.1 then decoded 25,000 JPEGs that the code after the fixes accepted, 9,946 grey and 15,054 in colour, to the same pixels as the crate.
 
+Review round 2 changed the reader of Huffman codes longer than 9 bits and the verdicts on animations (decision 6). On 2026-12-17 a third harness compared a5e80c9 with the code after those fixes, once in a release build and once with overflow checks and debug assertions on, each with seeds of its own, and compared the same as above. Its JPEG generator writes the samplings under "Samplings" and refused ones, at sizes from 1 by 1 to 199 by 199 and strips of 1 to 4 pixels by 100 to 600, restart intervals, coefficients from DC terms only to noise past the bounds, and Huffman tables of five kinds: built for the data, with a code of every length from 10 to 16 bits, with every AC code at least 10 to 16 bits long so that most codes take the longer path, limited to 10 bits, and damaged after the scan was written; one file in five is changed or cut. It also writes PNGs and WebPs, and WebP animations and APNGs of one to three frames, with and without alpha, with blending on and off, at `max_frames` 1 to 4. A difference that decision 6 makes on purpose counts apart: an animation refused at `max_frames` 1, and a WebP frame that blends with alpha refused under a raised limit. Every other difference, and any `defect` or failed preview, would count as one:
+
+| Files | Release build | Accepted | Refused by decision 6 | Other differences | Checked build | Accepted | Refused by decision 6 | Other differences |
+|---|---|---|---|---|---|---|---|---|
+| JPEGs from the generator | 2,334,005 | 1,423,362 | 0 | 0 | 2,332,686 | 1,422,891 | 0 | 0 |
+| Those with a Huffman table damaged | 778,168 | 113,153 | 0 | 0 | 778,958 | 113,727 | 0 | 0 |
+| Those with bytes changed, inserted or cut | 777,982 | 69,831 | 0 | 0 | 777,474 | 69,514 | 0 | 0 |
+| Still PNGs, one in three changed | 161,748 | 105,299 | 0 | 0 | 162,081 | 105,571 | 0 | 0 |
+| Still WebPs, one in three changed | 161,515 | 115,662 | 0 | 0 | 161,210 | 115,839 | 0 | 0 |
+| WebP animations, one in five changed | 593,361 | 112,780 | 248,643 | 0 | 593,455 | 112,463 | 248,723 | 0 |
+| APNGs, one in five changed | 593,221 | 235,513 | 73,829 | 0 | 594,136 | 235,720 | 74,228 | 0 |
+| All | 5,400,000 | 2,175,600 | 322,472 | 0 | 5,400,000 | 2,175,725 | 322,951 | 0 |
+
+The accepted counts are the code after the fixes. Of the files refused by decision 6, the code before accepted 274,419 in the release build and refused the rest for another reason; in the checked build it accepted 237,836, panicked inside image-webp's blend on 37,159 and refused the rest. No file panicked in the code after the fixes. Pillow 12.1.1 decoded 20,000 JPEGs of the release run that the code after the fixes accepted, 6,470 grey and 13,530 in colour, to the same pixels as the crate.
+
 ### Other kinds of file
 
 | Kind | Against Pillow | What the walk does |
@@ -324,35 +339,39 @@ The walk reads every code of the one scan to the last block before the decoder a
 
 ### Time
 
-CPU time per `inspect`, release build, on a machine busy with other work (a load of about 45 on 16 cores), so roughly, on 2026-12-16. zune-jpeg 0.5.15 alone, without the walk, is the decoder the crate used before:
+CPU time of `inspect`, release build, on 2026-12-17, on a machine busy with other work (a load of 31 to 36 on 16 cores), so roughly: the median of the CPU time of the calling thread over 9 calls. zune-jpeg 0.5.15 alone, without the walk, is the decoder the crate used before. The photo-like picture is drawn for the measurement: colour gradients, 300 shapes with soft edges and fine grain, written by Pillow at quality 90; photos with more detail take longer.
 
 | Input | This crate | zune-jpeg alone |
 |---|---|---|
-| A 12-megapixel photo-like image, 4:2:0 | 290 ms (42 megapixels a second) | 70 ms |
-| The same, 4:2:2 | 370 ms | 130 ms |
-| The same, 4:4:4 | 470 ms (26 megapixels a second) | 140 ms |
-| The same, grey | 190 ms | 50 ms |
-| Noise, 8192 by 8192, 4:2:0 | 3.0 s | 0.55 s |
-| Noise, 8192 by 8192, 4:4:4 | 4.5 s | 0.93 s |
-| Noise, 8192 by 8192, grey | 2.0 s | 0.53 s |
+| A photo-like picture of 4000 by 3000 pixels, 4:2:0, 2.3 MB | 168 ms (71 megapixels a second) | 46 ms |
+| The same, 4:2:2 | 178 ms | 47 ms |
+| The same, 4:4:4 | 193 ms (62 megapixels a second) | 50 ms |
+| The same, grey | 111 ms | 41 ms |
+| Noise, 8192 by 8192, 4:2:0, Pillow at quality 52, 28 MB | 1.72 s | 0.38 s |
+| Noise, 8192 by 8192, 4:4:4, Pillow at quality 52, 59 MB: the largest accepted JPEG | 3.67 s | 0.64 s |
+| Noise, 8192 by 8192, grey, Pillow at quality 52, 24 MB | 1.28 s | 0.32 s |
 
-The table above predates the rewrite under the panic lints. After it, and after the fixes of its first review, a harness outside the repository decoded each file below with the code before the rewrite (commit a5e80c9) and the code after it in turns in one process, nine times each in a release build, on 2026-12-16 at a load of 31 to 36 on 16 cores. Medians of `inspect`:
+A harness outside the repository decoded each file below with the code before the rewrite under the panic lints (commit a5e80c9) and the code after it, in turns in one process, 15 times each in a release build, on 2026-12-17 at a load of 31 to 36 on 16 cores. Apart from the two files of the table above, the files come from a small encoder: quantisation table entry (i, j) 3 + 2(i + j), the DC term a random walk in steps of up to 6 within ±120, each AC term not 0 with the probability given, and Huffman tables built for the data (annex K.2). Medians of the CPU time of `inspect`:
 
 | Input | Before | After | Change |
 |---|---|---|---|
-| 4000 by 3000, 4:2:0, low frequencies | 156.0 ms | 134.1 ms | -14.0% |
-| 4000 by 3000, 4:2:0, few coefficients | 95.0 ms | 75.7 ms | -20.3% |
-| 4000 by 3000, 4:2:2, low frequencies | 167.2 ms | 157.7 ms | -5.7% |
-| 4000 by 3000, 4:4:0, low frequencies | 159.2 ms | 156.9 ms | -1.5% |
-| 4000 by 3000, 4:2:0, photo-like, Pillow at quality 90 | 254.2 ms | 245.4 ms | -3.5% |
-| 8192 by 8192, grey, low frequencies | 388.1 ms | 365.9 ms | -5.7% |
-| 8192 by 8192, 4:4:4, low frequencies | 1304.2 ms | 1285.1 ms | -1.5% |
-| 8192 by 8192, 4:4:4, DC terms only | 619.8 ms | 435.2 ms | -29.8% |
-| 8192 by 8192, 4:4:4, noise at quality 52, 59 MB: the largest accepted JPEG | 3564.1 ms | 3599.3 ms | +1.0% |
+| 4000 by 3000, 4:2:0, the photo-like picture above | 182.7 ms | 167.2 ms | -8.5% |
+| 4000 by 3000, 4:2:0, low frequencies: the first 5 AC terms, 0.8 MB | 126.6 ms | 117.6 ms | -7.1% |
+| 4000 by 3000, 4:2:0, few coefficients: up to 3 AC terms, 0.3 MB | 97.7 ms | 81.3 ms | -16.7% |
+| 4000 by 3000, 4:2:0, noisy: AC terms at 60% up to ±4, chroma at 30%, 6.1 MB | 336.7 ms | 330.6 ms | -1.8% |
+| 8192 by 8192, grey, low frequencies, 3.5 MB | 342.1 ms | 342.5 ms | +0.1% |
+| 8192 by 8192, grey, AC terms at 25% of ±3, 11.9 MB | 641.7 ms | 672.2 ms | +4.8% |
+| 8192 by 8192, grey, AC terms at 25% of 1 to 7 bits, quantisation entries 1, 21.8 MB | 695.9 ms | 724.6 ms | +4.1% |
+| 8192 by 8192, grey, AC terms at 25% of ±3, every AC code 10 to 16 bits long, 26.4 MB | 675.6 ms | 697.3 ms | +3.2% |
+| 8192 by 8192, grey, dense: AC terms at 90% up to ±2, 24.5 MB | 1528.2 ms | 1494.6 ms | -2.2% |
+| 8192 by 8192, 4:4:4, DC terms only, 2.0 MB | 615.3 ms | 433.4 ms | -29.6% |
+| 8192 by 8192, 4:4:4, AC terms at 25% of ±3, chroma at 8%, 23.0 MB | 1665.5 ms | 1725.2 ms | +3.6% |
+| 8192 by 8192, 4:4:4, AC terms at 30% up to ±3, chroma at 12% up to ±2, 30.4 MB | 1857.1 ms | 1957.6 ms | +5.4% |
+| 8192 by 8192, 4:4:4, the noise of the table above, 59 MB | 3621.1 ms | 3659.8 ms | +1.1% |
 
-The peak heap is the same to the byte. Measured stage by stage, the walk, the entropy decoder, the inverse DCT of blocks with AC terms, the block stores and the conversion to RGB take what they took before, within the noise of a busy machine. Two stages are faster: a block of only a DC term takes the column and row shortcuts of `jidctint.c` at once, and the upsamplers compute in types in which the compiler sees that no sum saturates. On the largest file the 1% left is within that noise; the walk and the entropy decoder take three quarters of its time.
+No kind is more than 5.4% slower. The kinds with many AC terms are 3 to 5% slower, the others as fast or faster: a block of only a DC term takes the column and row shortcuts of `jidctint.c` at once, and the upsamplers compute in types in which the compiler sees that no sum saturates. The file whose every AC code is longer than 9 bits reads each one through the loop over the code lengths that the table of 9-bit peeks does not hold. In the same run that file was 27.3% slower with that loop over three tables of 17 entries, zipped and skipped, and is 3.2% slower with one array of the seven lengths from 10 to 16, each entry with its shift and the offset of its symbols.
 
-The decoder is scalar code without SIMD. The entropy-coded data is read twice, once by the walk and once by the decoder. On the photo-like file the inverse DCT took about 57 ms and the upsampling and colour conversion about 47 ms.
+The decoder is scalar code without SIMD. The entropy-coded data is read twice, once by the walk and once by the decoder.
 
 ## Display hints
 
@@ -409,7 +428,7 @@ These are choices the owner may want different. Each names the alternative we re
 23. **4:4:0 is accepted though old libjpeg-turbo shows it otherwise.** Versions before 1.5.1 (2016) repeat each chroma row of a 4:4:0 image where later ones smooth them, and 2.0.3 changed that smoothing's rounding by up to 1 level. A release that repeats the rows differs from one that smooths them by a quarter of the step between neighbouring chroma rows: up to about 64 levels of Cb or Cr where the rows alternate between 0 and 255, about 113 levels in one RGB channel (blue takes 1.772 times Cb). A picture cannot be hidden that way: a flat smoothed result forces flat chroma rows, which repeat to the same flat result. Affected are viewers on libjpeg-turbo before 1.5.1 and on IJG libjpeg 6b. Current browsers bundle libjpeg-turbo 3.x, which this crate did not check release by release. The hub shows what 2.0.3 and later show. 4:4:0 comes from rotating a 4:2:2 JPEG losslessly. Rejected: refusing 4:4:0 and the samplings that upsample as it does.
 
 24. **A state no input reaches is a defect of the crate, not a panic, not a default and not a verdict.** `Refusal::Defect`, code `defect`, stands for it: a JPEG the decoder cannot finish after its walk accepted it; a missing component, buffer or row in the decoder, or rows of another length than its plan; a decoded frame of another length than its size; a PNG chunk the walk accepted that does not fit the file; and `miniz_oxide` reading or writing past its buffers. The caller answers it as an internal error, logs the detail and keeps no verdict, as it would for a panic. In `derive`, scaling or hints that meet such a state give `DeriveError::Preview`, which plays the same part there. Before, debug builds panicked through `debug_assert!`, release builds passed the decoder's own reason on, skipped the missing row or read a short chunk as empty, and scaling and the hints indexed and called `expect`, which panic. The tests and the fuzz target check that no input gets `Defect`. Rejected: keeping the assertions behind an exception to the lints, which panics in the builds the tests run and checks nothing in release; silent defaults, which can show a wrong picture; and `malformed` with a reason of its own, which a caller stores as a verdict on an image the crate failed to judge.
-25. **The decoder checks its arithmetic, and is no slower than before the panic lints.** Against the code before them, it decodes the nine kinds of file under "Time" from 29.8% faster (8192 by 8192 at 4:4:4, DC terms only) to 1.0% slower (the largest accepted JPEG, noise at 4:4:4), which is within the noise of the measurement. The checks cost nothing where the compiler sees the ranges of their operands: the 16-bit inputs of the inverse DCT, whose arithmetic is inlined into it; upsampler values of 16 bits in 32-bit sums; colour terms of 32 bits in 64-bit sums; a Huffman peek of 9 bits into a table of 512 entries. The rewrite's first version was up to 31% slower: the compiler kept checks it could not see through, a block store divided once per row, and the colour loop compiled worse inside the decoder's emit than in a function of its own. Each was removed without an exception to the lints. The remaining time is the walk and the entropy decoder, as before. Rejected: `wrapping_*` or `Wrapping`, which libjpeg-turbo's C routine does not do and which would hide a broken bound; an exception per line, or the type in `arithmetic-side-effects-allowed` of `clippy.toml`, which turns the lint off for the code that most needs it.
+25. **The decoder checks its arithmetic, and is at most about 5% slower than before the panic lints.** Against the code before them (a5e80c9), on the thirteen kinds of file under "Time", it is from 29.6% faster (8192 by 8192 at 4:4:4, DC terms only) to 5.4% slower (8192 by 8192 at 4:4:4, AC terms at 30%, 30.4 MB); the kinds with many AC terms are 3 to 5% slower, and the largest accepted JPEG, noise at 4:4:4, 1.1% slower. The checks cost nothing where the compiler sees the ranges of their operands: the 16-bit inputs of the inverse DCT, whose arithmetic is inlined into it; upsampler values of 16 bits in 32-bit sums; colour terms of 32 bits in 64-bit sums; a Huffman peek of 9 bits into a table of 512 entries; and a longer code, looked up in an array of exactly the seven lengths from 10 to 16 bits. The rewrite's first versions were slower: the compiler kept checks it could not see through, a block store divided once per row, the colour loop compiled worse inside the decoder's emit than in a function of its own, and the loop over the longer code lengths zipped three tables of 17 entries and skipped the first ten, which made a file of only long AC codes 27.3% slower. Each was removed without an exception to the lints. Rejected: `wrapping_*` or `Wrapping`, which libjpeg-turbo's C routine does not do and which would hide a broken bound; an exception per line, or the type in `arithmetic-side-effects-allowed` of `clippy.toml`, which turns the lint off for the code that most needs it.
 
 ## Testing
 
