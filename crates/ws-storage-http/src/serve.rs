@@ -907,6 +907,42 @@ mod tests {
         server.await.unwrap();
     }
 
+    /// The host's layers see the peer of the connection in every request.
+    #[tokio::test]
+    async fn serve_connection_from_puts_the_peer_into_each_request() {
+        let router = Router::new().route(
+            "/peer",
+            axum::routing::get(
+                |axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<SocketAddr>| async move {
+                    peer.to_string()
+                },
+            ),
+        );
+        let (mut client, io) = tokio::io::duplex(64 * 1024);
+        let peer: SocketAddr = "198.51.100.7:40000".parse().unwrap();
+        let server = tokio::spawn(serve_connection_from(
+            io,
+            peer,
+            router,
+            Duration::from_secs(30),
+            std::future::pending(),
+        ));
+        client
+            .write_all(b"GET /peer HTTP/1.1\r\nhost: x\r\n\r\nGET /peer HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n")
+            .await
+            .unwrap();
+        let mut got = Vec::new();
+        tokio::time::timeout(Duration::from_secs(30), client.read_to_end(&mut got))
+            .await
+            .expect("the connection did not close")
+            .unwrap();
+        let text = String::from_utf8_lossy(&got);
+        // Both requests of the connection carry it.
+        assert_eq!(text.matches("HTTP/1.1 200 OK").count(), 2, "{text}");
+        assert_eq!(text.matches("198.51.100.7:40000").count(), 2, "{text}");
+        server.await.unwrap();
+    }
+
     #[tokio::test]
     async fn an_abort_refuses_every_byte_after_it() {
         let (mut peer, io) = tokio::io::duplex(1024);

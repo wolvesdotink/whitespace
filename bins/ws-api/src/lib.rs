@@ -94,10 +94,10 @@
 //! Every connection is admitted by the provider's
 //! [`ws_storage_http::ConnectionAdmission`], so the connection limit and
 //! the bounded overload refusals of the standalone provider hold here too,
-//! and served with [`ws_storage_http::serve_connection_until`], which puts
-//! the abort that section 8.3 of `docs/protocol/storage-http.md` needs into
-//! each request and shuts the connection down gracefully on a shutdown
-//! signal.
+//! and served with [`ws_storage_http::serve_connection_from`], which puts
+//! the peer address and the abort that section 8.3 of
+//! `docs/protocol/storage-http.md` needs into each request and shuts the
+//! connection down gracefully on a shutdown signal.
 //!
 //! # OpenAPI
 //!
@@ -513,7 +513,10 @@ pub fn mount_storage(app: Router, storage: Router) -> Router {
 }
 
 /// Serves `app` on `listener` until `shutdown` is cancelled, each
-/// connection with [`ws_storage_http::serve_connection_until`].
+/// connection served with [`ws_storage_http::serve_connection_from`],
+/// which puts the peer address and the abort that section 8.3 of
+/// `docs/protocol/storage-http.md` needs into each request and shuts the
+/// connection down gracefully on a shutdown signal.
 ///
 /// Every accepted connection passes `admission` first: at most its
 /// connection limit run at once, and one more gets `503 unavailable` with

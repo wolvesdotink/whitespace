@@ -519,6 +519,162 @@ fn every_documented_route_has_a_class_and_documents_429() {
     }
 }
 
+/// Each class gets a budget of one request in `BASE + index` seconds, so
+/// the `Retry-After` of the second request names the class that counted
+/// it.
+const BASE: u64 = 1000;
+
+fn fingerprinted() -> Limits {
+    let classes: Vec<_> = LimitClass::ALL
+        .iter()
+        .map(|class| {
+            let secs = u32::try_from(BASE).unwrap_or(0) + class.index() as u32;
+            (*class, client(1, secs))
+        })
+        .collect();
+    limits(&classes)
+}
+
+/// The class that counted `method` on `path`, sent twice from `peer`.
+async fn counted_class(setup: &Setup, peer: &str, method: &str, path: &str) -> LimitClass {
+    let _ = setup
+        .send(from(peer, request(method, path, String::new(), None)))
+        .await;
+    let reply = setup
+        .send(from(peer, request(method, path, String::new(), None)))
+        .await;
+    assert_eq!(
+        reply.status,
+        StatusCode::TOO_MANY_REQUESTS,
+        "{method} {path}"
+    );
+    let secs: u64 = reply
+        .header("retry-after")
+        .parse()
+        .unwrap_or_else(|err| panic!("{method} {path}: {err}"));
+    let index = usize::try_from(secs - BASE).unwrap_or(usize::MAX);
+    LimitClass::ALL
+        .get(index)
+        .copied()
+        .unwrap_or_else(|| panic!("{method} {path}: no class waits {secs} s"))
+}
+
+/// A concrete path for an OpenAPI path template: every parameter becomes
+/// `x`.
+fn concrete(template: &str) -> String {
+    template
+        .split('/')
+        .map(|segment| {
+            if segment.starts_with('{') && segment.ends_with('}') {
+                "x"
+            } else {
+                segment
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+#[sqlx::test(migrations = false)]
+async fn every_route_is_counted_in_its_documented_class(pool: PgPool) {
+    let (setup, _clock) = start(pool, fingerprinted()).await;
+    let registry = ws_app::registry().unwrap_or_else(|err| panic!("{err}"));
+    let doc = ws_api::openapi(&registry).unwrap_or_else(|err| panic!("{err}"));
+    let classes = ws_api::rate_limit::route_classes(&doc).unwrap_or_else(|err| panic!("{err}"));
+    let mut peers = (0u32..).map(|n| format!("10.{}.{}.{}", n >> 16, (n >> 8) & 0xff, n & 0xff));
+    let mut peer = || peers.next().unwrap_or_default();
+    let mut checked = 0;
+    for ((method, template), documented) in &classes {
+        // The router's matched path must be the documented template, or
+        // the route would count as `other`.
+        let path = concrete(template);
+        let counted = counted_class(&setup, &peer(), method.as_str(), &path).await;
+        assert_eq!(counted, *documented, "{method} {template}");
+        // HEAD counts as the GET it runs.
+        if method == "GET" {
+            let counted = counted_class(&setup, &peer(), "HEAD", &path).await;
+            assert_eq!(counted, *documented, "HEAD {template}");
+        }
+        // A method the route does not have gets 405 and counts as other,
+        // and so does OPTIONS.
+        for other in ["PATCH", "OPTIONS"] {
+            let counted = counted_class(&setup, &peer(), other, &path).await;
+            assert_eq!(counted, LimitClass::Other, "{other} {template}");
+        }
+        checked += 1;
+    }
+    assert!(checked >= 30, "only {checked} routes");
+    // Paths no route matches count as other.
+    let counted = counted_class(&setup, &peer(), "GET", "/nowhere/at/all").await;
+    assert_eq!(counted, LimitClass::Other);
+}
+
+/// The status of `GET path` sent over TCP to `server`, from `local` if
+/// given, or `None` if the platform cannot bind that address.
+async fn status_over_tcp(server: SocketAddr, local: Option<IpAddr>, path: &str) -> Option<u16> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let socket = tokio::net::TcpSocket::new_v4().unwrap_or_else(|err| panic!("{err}"));
+    if let Some(local) = local {
+        socket.bind(SocketAddr::new(local, 0)).ok()?;
+    }
+    let mut stream = socket
+        .connect(server)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    stream
+        .write_all(
+            format!("GET {path} HTTP/1.1\r\nhost: hub\r\nconnection: close\r\n\r\n").as_bytes(),
+        )
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let mut answer = Vec::new();
+    stream
+        .read_to_end(&mut answer)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let text = String::from_utf8_lossy(&answer);
+    let status = text
+        .strip_prefix("HTTP/1.1 ")
+        .and_then(|rest| rest.get(..3))
+        .and_then(|code| code.parse().ok());
+    Some(status.unwrap_or_else(|| panic!("no status line: {text}")))
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_accept_loop_tells_clients_apart_by_their_address(pool: PgPool) {
+    let (setup, _clock) = start(pool, limits(&[(LimitClass::Health, client(1, 60))])).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let server = listener.local_addr().unwrap_or_else(|err| panic!("{err}"));
+    let shutdown = ws_core::CancellationToken::new();
+    let storage = ws_storage_http::Limits::default();
+    let serving = tokio::spawn(ws_api::serve(
+        listener,
+        setup.app.clone(),
+        ws_storage_http::ConnectionAdmission::new(&storage),
+        storage.header_read_timeout,
+        shutdown.clone(),
+    ));
+    let loopback = Some(IpAddr::from([127, 0, 0, 1]));
+    assert_eq!(
+        status_over_tcp(server, loopback, "/healthz").await,
+        Some(200)
+    );
+    // The budget of 127.0.0.1 is spent. If the accept loop lost the peer,
+    // every client would share one key and this would hold for all.
+    assert_eq!(
+        status_over_tcp(server, loopback, "/healthz").await,
+        Some(429)
+    );
+    match status_over_tcp(server, Some(IpAddr::from([127, 0, 0, 2])), "/healthz").await {
+        Some(status) => assert_eq!(status, 200, "another address has its own budget"),
+        None => eprintln!("127.0.0.2 cannot be bound here; only one address was checked"),
+    }
+    shutdown.cancel();
+    serving.await.unwrap_or_else(|err| panic!("{err}"));
+}
+
 /// A module that forgot to classify its route.
 struct Unlimited;
 
