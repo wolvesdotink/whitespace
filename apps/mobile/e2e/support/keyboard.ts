@@ -152,7 +152,7 @@ async function axNodes(page: Page): Promise<AxNode[]> {
           role,
           label: `${role} "${name}"`,
           focused: property("focused") && role !== "RootWebArea",
-          control: CONTROL_ROLES.has(role) && property("focusable") && !property("disabled"),
+          control: CONTROL_ROLES.has(role) && !property("disabled"),
         },
       ];
     });
