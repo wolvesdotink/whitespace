@@ -9,7 +9,8 @@
 // - `guard`: the checks after every test. Every browser profile of the test
 //   refuses a request or a WebSocket to an origin the app may not call, and
 //   the test fails on such a request, on a script error and on a
-//   `console.error`.
+//   `console.error`. With the hub on another origin, requests are recorded
+//   but not refused: see `guardFor`.
 
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -93,8 +94,19 @@ function sharedStack(): Stack {
   return { url, hubUrl, coreChunk, stop: async () => {} };
 }
 
-/** A guard that lets the app call `origins` and nothing else. */
-export function guardFor(origins: readonly string[], requests: string[]): Guard {
+/**
+ * A guard that lets the app call `origins` and nothing else. With
+ * `refuseRequests` false it records requests to other origins without
+ * routing them: while any route is active, Playwright answers every CORS
+ * preflight itself, with headers that allow everything, so a spec of a hub
+ * on another origin would never see the hub's own answers. WebSockets are
+ * refused either way.
+ */
+export function guardFor(
+  origins: readonly string[],
+  requests: string[],
+  { refuseRequests }: { refuseRequests: boolean },
+): Guard {
   const allowed = new Set(origins);
   const mayCall = (url: URL) =>
     allowed.has(url.origin) || url.protocol === "data:" || url.protocol === "blob:";
@@ -120,13 +132,15 @@ export function guardFor(origins: readonly string[], requests: string[]): Guard 
       });
       context.on("weberror", (error) => scriptErrors.push(error.error().message));
       context.on("console", onConsole);
-      await context.route(
-        (url) => !mayCall(url),
-        (route) => {
-          foreign.add(route.request().url());
-          return route.abort("blockedbyclient");
-        },
-      );
+      if (refuseRequests) {
+        await context.route(
+          (url) => !mayCall(url),
+          (route) => {
+            foreign.add(route.request().url());
+            return route.abort("blockedbyclient");
+          },
+        );
+      }
       await context.routeWebSocket(
         (url) => !mayOpen(url),
         (socket) => {
@@ -168,8 +182,9 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
   baseURL: async ({ stack }, use) => use(stack.url),
   // biome-ignore lint/correctness/noEmptyPattern: Playwright reads what a fixture needs from this pattern.
   requests: async ({}, use) => use([]),
-  guard: async ({ stack, requests }, use) => {
-    await use(guardFor([new URL(stack.url).origin, new URL(stack.hubUrl).origin], requests));
+  guard: async ({ stack, hubOrigin, requests }, use) => {
+    const origins = [new URL(stack.url).origin, new URL(stack.hubUrl).origin];
+    await use(guardFor(origins, requests, { refuseRequests: hubOrigin === "same" }));
   },
   newContext: async (
     {
