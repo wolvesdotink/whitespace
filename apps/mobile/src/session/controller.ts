@@ -10,6 +10,7 @@ import {
 } from "@whitespace/api-client";
 import type {
   AccountRecord,
+  Clock,
   CreateAccountResult,
   RootKey,
   SecretStore,
@@ -19,7 +20,7 @@ import type {
 } from "@whitespace/crypto";
 import type { HubConfig } from "./config";
 import type { CryptoCore, SessionEnvironment, Unavailable } from "./environment-types";
-import { type Problem, problemOf, problemOfThrown } from "./problems";
+import { type Problem, problemOf, problemOfSigning, problemOfThrown } from "./problems";
 import type { GoneReason, OnboardingStep } from "./progress";
 
 export type OwnProfile = components["schemas"]["OwnProfileView"];
@@ -27,11 +28,15 @@ export type ProfileInput = components["schemas"]["ProfileInput"];
 /** The account's own numbers, which only it may see. */
 export type OwnNumbers = components["schemas"]["CountsView"];
 
-/** A post of the account, after the client core verified it. */
-export type OwnPost =
+/** A profile as anyone sees it. */
+export type PublicProfile = components["schemas"]["ProfileView"];
+
+/** A post, after the client core verified it. `author` is the account id that signed it. */
+export type Post =
   | {
       readonly id: string;
       readonly kind: "text";
+      readonly author: string;
       readonly text: string;
       readonly language: string | null;
       /** When the hub published it, in seconds since the Unix epoch. */
@@ -40,12 +45,35 @@ export type OwnPost =
   /** A post that did not verify. The app shows that, and none of its content. */
   | { readonly id: string; readonly kind: "unverified" }
   /** A post that verified but has no text, such as one with only photos, which the app cannot show yet. */
-  | { readonly id: string; readonly kind: "unsupported" };
+  | { readonly id: string; readonly kind: "unsupported"; readonly author: string };
+
+/** A post whose signature verified, so its author is the account that signed it. */
+export type VerifiedPost = Exclude<Post, { readonly kind: "unverified" }>;
 
 export type PostsPage = {
-  readonly posts: readonly OwnPost[];
+  readonly posts: readonly Post[];
   /** The cursor of the next page, or `null` after the last one. */
   readonly nextCursor: string | null;
+};
+
+/** The two lists of the follow graph, which only their own account may read. */
+export type PeopleList = "followers" | "following";
+
+/** One page of accounts, by id, newest first. */
+export type AccountsPage = {
+  readonly accounts: readonly string[];
+  readonly nextCursor: string | null;
+};
+
+/**
+ * A text post signed by this device and not yet answered for good. Its id
+ * is the content id of the envelope, signature included, so the same bytes
+ * sent again are the same post, and the hub answers a copy with the first
+ * record. Signing the same text again would make another post.
+ */
+export type SignedText = {
+  readonly postId: string;
+  readonly body: components["schemas"]["NewPost"];
 };
 
 export type Outcome<T> =
@@ -62,6 +90,42 @@ export interface AccountApi {
   readOwnNumbers(): Promise<Outcome<OwnNumbers>>;
   /** One page of the account's posts, newest first. `null` for the first page. */
   readPosts(cursor: string | null): Promise<Outcome<PostsPage>>;
+  /**
+   * One of the account's own posts by its id, verified against the own root
+   * key, or `null` if the hub answers that it serves no post with this id:
+   * one it never published, or one deleted since. A post that does not
+   * verify, or another post than the one asked for, is a problem, not an
+   * answer, so the caller can take a post for the one it asked for.
+   */
+  readOwnPost(postId: string): Promise<Outcome<VerifiedPost | null>>;
+  /** One page of another account's posts, newest first. */
+  readPostsOf(account: string, cursor: string | null): Promise<Outcome<PostsPage>>;
+  /** One page of the following feed, newest first. */
+  readFeed(cursor: string | null): Promise<Outcome<PostsPage>>;
+  /** The profile with this handle, or `null` if the hub serves none. */
+  readProfileByHandle(handle: string): Promise<Outcome<PublicProfile | null>>;
+  /** The profile of this account, or `null` if the hub serves none. */
+  readProfileOf(account: string): Promise<Outcome<PublicProfile | null>>;
+  /** Whether the hub deleted this account. */
+  readDeleted(account: string): Promise<Outcome<boolean>>;
+  /** Whether this account follows `account`. */
+  readFollow(account: string): Promise<Outcome<boolean>>;
+  /** Follows `account`, or stops following it. Doing it twice changes nothing. */
+  setFollow(account: string, on: boolean): Promise<Outcome<null>>;
+  /** One page of one of the account's own lists. */
+  readPeople(list: PeopleList, cursor: string | null): Promise<Outcome<AccountsPage>>;
+  /** Removes `account` from the accounts that follow this one. */
+  removeFollower(account: string): Promise<Outcome<null>>;
+  /**
+   * Signs a text post with this device's key, after the text construction
+   * of the posts protocol (section 9.1). A refusal of the publish rule comes
+   * back as a `post_text` problem, before anything is sent.
+   */
+  signText(text: string, language: string | null): Outcome<SignedText>;
+  /** Sends a signed post. Sending the same one again is safe. */
+  publish(post: SignedText): Promise<Outcome<null>>;
+  /** Deletes one of the account's posts. Deleting it twice is safe. */
+  deletePost(postId: string): Promise<Outcome<null>>;
 }
 
 type Busy = { readonly busy: boolean; readonly problem: Problem | null };
@@ -153,6 +217,10 @@ export class SessionController {
   #ready: Available | undefined;
   #session: Session | undefined;
   #viewer: ViewerState | undefined;
+  /** Verifies other accounts' posts. In memory only: see `#verifyOthers`. */
+  #othersPins: ViewerState | undefined;
+  /** Root key statements being fetched, by account. */
+  readonly #pinning = new Map<string, Promise<void>>();
   #running = false;
   /** Another tab wrote the record while an action ran here. */
   #stale = false;
@@ -604,6 +672,11 @@ export class SessionController {
       : Date.now();
   }
 
+  /** The device clock, in the client core's seconds. */
+  #clock(env: Available): Clock {
+    return () => env.core.unixSecondsFromMillis(this.#now());
+  }
+
   #options(env: Available) {
     // The client core calls this transport for the creation request only
     // after it wrote the attempt to the record. Telling the other tabs right
@@ -619,7 +692,7 @@ export class SessionController {
       store: env.store,
       fetch: send,
       allowCleartextSigning: env.hub.allowCleartextSigning,
-      clock: () => env.core.unixSecondsFromMillis(this.#now()),
+      clock: this.#clock(env),
     };
   }
 
@@ -936,7 +1009,35 @@ export class SessionController {
         return false;
       }
     };
-    return {
+    /**
+     * Verifies the account's own posts against the root key the store holds,
+     * so the viewer state is built only while the store holds this
+     * account's record. `postId` binds the check to the post asked for.
+     */
+    const verifyOwn = async (page: PostsToVerify, postId?: string): Promise<Outcome<Post[]>> => {
+      if (!live() || !(await stored())) {
+        // Another tab changed the record: read it, as for its message.
+        this.#heard();
+        return { ok: false, problem: { kind: "unexpected" } };
+      }
+      try {
+        const viewer = await this.#viewerFor(env, crypto, account);
+        addCertificates(env.core, viewer, page);
+        const posts = verifyPage(env.core, viewer, account, page, postId);
+        // Not after the record left this tab or the store: the slot then
+        // belongs to another account, or to none. Another tab can still
+        // replace the record between this read and the save; the new
+        // account's viewer state then holds one extra pin, of this
+        // account's root key, which verifies none of its posts.
+        if (live() && (await stored())) {
+          await env.core.saveViewerState(env.store, viewer).catch(() => {});
+        }
+        return { ok: true, value: posts };
+      } catch (error: unknown) {
+        return { ok: false, problem: problemOfThrown(error) };
+      }
+    };
+    const api: AccountApi = {
       account,
       readProfile: async () => {
         const answer = await hub.get("/profiles/me");
@@ -965,30 +1066,256 @@ export class SessionController {
           query: cursor === null ? {} : { cursor },
         });
         if (!answer.ok) return { ok: false, problem: problemOf(answer.error) };
-        // The viewer state pins the root key the store holds, so it is built
-        // only while the store holds this account's record.
-        if (!live() || !(await stored())) {
-          // Another tab changed the record: read it, as for its message.
-          this.#heard();
+        const posts = await verifyOwn(answer.data);
+        return posts.ok
+          ? { ok: true, value: { posts: posts.value, nextCursor: answer.data.next_cursor ?? null } }
+          : posts;
+      },
+      readOwnPost: async (postId) => {
+        const answer = await hub.get("/posts/{post_id}", { path: { post_id: postId } });
+        if (!answer.ok) {
+          const error = answer.error;
+          if (error.kind === "problem" && error.status === 404 && error.is("post_not_found")) {
+            return { ok: true, value: null };
+          }
+          return { ok: false, problem: problemOf(error) };
+        }
+        const { directory, ...served } = answer.data;
+        const verified = await verifyOwn({ posts: [served], directory }, postId);
+        if (!verified.ok) return verified;
+        const [post] = verified.value;
+        // The id asked for is bound in the check, so a post that verifies is that post.
+        return post === undefined || post.kind === "unverified"
+          ? { ok: false, problem: { kind: "unexpected" } }
+          : { ok: true, value: post };
+      },
+      readPostsOf: async (other, cursor) => {
+        if (other === account) return api.readPosts(cursor);
+        if (!isAccountId(other)) return { ok: false, problem: { kind: "unexpected" } };
+        const answer = await hub.get("/posts/by-account/{account}", {
+          path: { account: other },
+          query: cursor === null ? {} : { cursor },
+        });
+        if (!answer.ok) return { ok: false, problem: problemOf(answer.error) };
+        return this.#verifyOthers(
+          env,
+          crypto,
+          hub,
+          answer.data,
+          { own: account, list: other },
+          live,
+        );
+      },
+      readFeed: async (cursor) => {
+        const answer = await hub.get("/posts/feed", {
+          query: cursor === null ? {} : { cursor },
+        });
+        if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "signed") };
+        return this.#verifyOthers(
+          env,
+          crypto,
+          hub,
+          answer.data,
+          { own: account, list: null },
+          live,
+        );
+      },
+      readProfileByHandle: async (handle) => {
+        const answer = await hub.get("/profiles/{handle}", { path: { handle } });
+        // Profiles are not signed: the hub's word, checked only against
+        // what was asked, so one account's name cannot stand for another.
+        if (answer.ok) return checkedProfile(answer.data, { handle });
+        if (answer.error.kind === "problem" && answer.error.is("profile_not_found")) {
+          return { ok: true, value: null };
+        }
+        return { ok: false, problem: problemOf(answer.error) };
+      },
+      readProfileOf: async (other) => {
+        if (!isAccountId(other)) return { ok: true, value: null };
+        const answer = await hub.get("/profiles/by-account/{account}", {
+          path: { account: other },
+        });
+        if (answer.ok) return checkedProfile(answer.data, { account: other });
+        if (answer.error.kind === "problem" && answer.error.is("profile_not_found")) {
+          return { ok: true, value: null };
+        }
+        return { ok: false, problem: problemOf(answer.error) };
+      },
+      readDeleted: async (other) => {
+        if (!isAccountId(other)) return { ok: false, problem: { kind: "unexpected" } };
+        const answer = await hub.get("/identity/accounts/{account}/deletion", {
+          path: { account: other },
+        });
+        if (answer.ok) return { ok: true, value: true };
+        if (answer.error.kind === "problem" && answer.error.is("not_deleted")) {
+          return { ok: true, value: false };
+        }
+        return { ok: false, problem: problemOf(answer.error) };
+      },
+      readFollow: async (other) => {
+        if (!isAccountId(other)) return { ok: false, problem: { kind: "unexpected" } };
+        const answer = await hub.get("/social/following/{account}", { path: { account: other } });
+        if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "signed") };
+        const following: unknown = answer.data.following;
+        return typeof following === "boolean"
+          ? { ok: true, value: following }
+          : { ok: false, problem: { kind: "unexpected" } };
+      },
+      setFollow: async (other, on) => {
+        if (!isAccountId(other)) return { ok: false, problem: { kind: "unexpected" } };
+        const options = { path: { account: other } };
+        const answer = on
+          ? await hub.put("/social/following/{account}", options)
+          : await hub.delete("/social/following/{account}", options);
+        return answer.ok
+          ? { ok: true, value: null }
+          : { ok: false, problem: problemOf(answer.error, "signed") };
+      },
+      readPeople: async (list, cursor) => {
+        const query = cursor === null ? {} : { cursor };
+        const answer =
+          list === "followers"
+            ? await hub.get("/social/followers", { query })
+            : await hub.get("/social/following", { query });
+        if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "signed") };
+        const entries: unknown = answer.data.accounts;
+        const accounts = Array.isArray(entries)
+          ? entries.map((entry: { readonly account?: unknown } | null) => entry?.account)
+          : null;
+        if (accounts === null || !accounts.every(isAccountIdValue)) {
           return { ok: false, problem: { kind: "unexpected" } };
         }
+        return {
+          ok: true,
+          value: { accounts, nextCursor: answer.data.next_cursor ?? null },
+        };
+      },
+      removeFollower: async (other) => {
+        if (!isAccountId(other)) return { ok: false, problem: { kind: "unexpected" } };
+        const answer = await hub.delete("/social/followers/{account}", {
+          path: { account: other },
+        });
+        return answer.ok
+          ? { ok: true, value: null }
+          : { ok: false, problem: problemOf(answer.error, "signed") };
+      },
+      signText: (text, language) => {
+        const session = this.#session;
+        if (!live() || session === undefined || session.accountText !== account) {
+          return { ok: false, problem: { kind: "unexpected" } };
+        }
+        const constructed = constructText(text);
+        // The format rule bounds a text to 65535 bytes of UTF-8 (posts
+        // protocol section 9.5); the core would refuse it as malformed.
+        if (new TextEncoder().encode(constructed).length > MAX_TEXT_BYTES) {
+          return { ok: false, problem: { kind: "post_text", code: "too_long" } };
+        }
         try {
-          const viewer = await this.#viewerFor(env, crypto, account);
-          const posts = verifyPage(env.core, viewer, account, answer.data);
-          // Not after the record left this tab or the store: the slot then
-          // belongs to another account, or to none. Another tab can still
-          // replace the record between this read and the save; the new
-          // account's viewer state then holds one extra pin, of this
-          // account's root key, which verifies none of its posts.
-          if (live() && (await stored())) {
-            await env.core.saveViewerState(env.store, viewer).catch(() => {});
-          }
-          return { ok: true, value: { posts, nextCursor: answer.data.next_cursor ?? null } };
+          const signed = session.signTextPost(constructed, {
+            ...(language !== null && { language }),
+            createdAt: env.core.unixSecondsFromMillis(this.#now()),
+          });
+          return { ok: true, value: { postId: signed.postIdText, body: signed.body } };
         } catch (error: unknown) {
-          return { ok: false, problem: problemOfThrown(error) };
+          return { ok: false, problem: problemOfSigning(error) };
         }
       },
+      publish: async (post) => {
+        const answer = await hub.put("/posts/{post_id}", {
+          path: { post_id: post.postId },
+          body: post.body,
+        });
+        return answer.ok
+          ? { ok: true, value: null }
+          : { ok: false, problem: problemOf(answer.error, "post") };
+      },
+      deletePost: async (postId) => {
+        const answer = await hub.delete("/posts/{post_id}", { path: { post_id: postId } });
+        if (answer.ok) return { ok: true, value: null };
+        // No post of this account has the id any more: it is gone, which is
+        // what the person asked for.
+        if (answer.error.kind === "problem" && answer.error.is("post_not_found")) {
+          return { ok: true, value: null };
+        }
+        return { ok: false, problem: problemOf(answer.error, "signed") };
+      },
     };
+    return api;
+  }
+
+  /**
+   * Verifies a page of posts with a viewer state that lives in memory only.
+   * It pins each author's root key from the hub's root key statement on
+   * first use, and keeps the pin until the page closes. The stored viewer
+   * state pins only this account's own key: storing a pin for every author
+   * the person saw would keep a list of the accounts they looked at on the
+   * device (principle 3 of the plan).
+   *
+   * The own account's root key never comes from the hub: this device holds
+   * it first hand. A post that claims the own account gets no pin here, so
+   * it shows as unverified, and the own list goes through `readPosts`.
+   *
+   * `list` is the account whose list the page is, or `null` for the feed,
+   * whose posts name their own authors. A page that does not have the
+   * shape of a post page, or that arrives after the session ended, is a
+   * problem, never a thrown error.
+   */
+  async #verifyOthers(
+    env: Available,
+    crypto: WhitespaceCrypto,
+    hub: ApiClient,
+    page: PostPage,
+    { own, list }: { own: string; list: string | null },
+    live: () => boolean,
+  ): Promise<Outcome<PostsPage>> {
+    const unexpected = { ok: false, problem: { kind: "unexpected" } } as const;
+    if (!live()) return unexpected;
+    try {
+      this.#othersPins ??= crypto.createViewerState(env.hub.hubRootKey, this.#clock(env));
+      const viewer = this.#othersPins;
+      addCertificates(env.core, viewer, page);
+      const authors = new Set<string>();
+      if (list !== null) authors.add(list);
+      else {
+        for (const view of page.posts) {
+          const claimed = claimedAuthorOf(env.core, view.post);
+          if (claimed !== null) authors.add(claimed);
+        }
+      }
+      authors.delete(own);
+      await Promise.all([...authors].map((author) => this.#pin(env, viewer, hub, author)));
+      if (!live() || this.#othersPins !== viewer) return unexpected;
+      const posts = verifyPage(env.core, viewer, list, page);
+      return { ok: true, value: { posts, nextCursor: page.next_cursor ?? null } };
+    } catch {
+      return unexpected;
+    }
+  }
+
+  /**
+   * Pins the root key of `author` in `viewer` from the hub's signed root
+   * key statement, once per author. A statement that does not verify pins
+   * nothing, and the author's posts then fail to verify on their own.
+   */
+  async #pin(env: Available, viewer: ViewerState, hub: ApiClient, author: string): Promise<void> {
+    const bytes = env.core.fromHex(author);
+    if (this.#othersPins !== viewer || viewer.pinnedRootKey(bytes) !== null) return;
+    let pending = this.#pinning.get(author);
+    if (pending === undefined) {
+      pending = (async () => {
+        const answer = await hub.get("/directory/accounts/{account}/root-key", {
+          path: { account: author },
+        });
+        if (!answer.ok || this.#othersPins !== viewer) return;
+        try {
+          viewer.pinRootKey(bytes, env.core.fromBase64(answer.data.statement));
+        } catch {
+          // Nothing pinned: the author's posts show as unverified.
+        }
+      })().finally(() => this.#pinning.delete(author));
+      this.#pinning.set(author, pending);
+    }
+    await pending;
   }
 
   /**
@@ -1004,12 +1331,17 @@ export class SessionController {
     if (this.#viewer !== undefined) return this.#viewer;
     let viewer: ViewerState | null = null;
     try {
-      viewer = await env.core.loadViewerState(crypto, env.store, env.hub.hubRootKey);
+      viewer = await env.core.loadViewerState(
+        crypto,
+        env.store,
+        env.hub.hubRootKey,
+        this.#clock(env),
+      );
     } catch {
       // A stored state that does not load is replaced by a new one.
       viewer = null;
     }
-    viewer ??= crypto.createViewerState(env.hub.hubRootKey);
+    viewer ??= crypto.createViewerState(env.hub.hubRootKey, this.#clock(env));
     const accountBytes = env.core.fromHex(account);
     if (viewer.pinnedRootKey(accountBytes) === null) {
       let rootKey: RootKey | null = null;
@@ -1029,6 +1361,9 @@ export class SessionController {
     this.#session = undefined;
     this.#viewer?.dispose();
     this.#viewer = undefined;
+    this.#othersPins?.dispose();
+    this.#othersPins = undefined;
+    this.#pinning.clear();
   }
 
   /** Another tab wrote the record. */
@@ -1181,19 +1516,11 @@ function isWrongHub(error: unknown): boolean {
 }
 
 type PostPage = components["schemas"]["PostPage"];
+/** Posts and the directory answers that verify them: a page, or one post as a page of one. */
+type PostsToVerify = Pick<PostPage, "posts" | "directory">;
 
-/**
- * Verifies each post of a page with the viewer state (posts protocol
- * section 11). Only what verifies is shown. A post that does not verify
- * stays in its place as `unverified`, so the order of the list stays the
- * hub's and nothing is hidden without a trace.
- */
-function verifyPage(
-  core: CryptoCore,
-  viewer: ViewerState,
-  account: string,
-  page: PostPage,
-): OwnPost[] {
+/** Adds the page's hub key certificates to `viewer`. */
+function addCertificates(core: CryptoCore, viewer: ViewerState, page: PostsToVerify): void {
   for (const certificate of page.directory.hub_key_certificates) {
     try {
       viewer.addHubKeyCertificate(core.fromBase64(certificate));
@@ -1202,24 +1529,47 @@ function verifyPage(
       // have covered then fail on their own.
     }
   }
-  const standings = page.directory.key_standings.map((standing) => core.fromBase64(standing));
-  const accountBytes = core.fromHex(account);
-  return page.posts.map((view): OwnPost => {
+}
+
+/**
+ * Verifies each post of a page with the viewer state (posts protocol
+ * section 11). Only what verifies is shown. A post that does not verify
+ * stays in its place as `unverified`, so the order of the list stays the
+ * hub's and nothing is hidden without a trace. `account` is the account
+ * whose list the page is, or `null` for the feed, whose posts name their
+ * own authors.
+ */
+function verifyPage(
+  core: CryptoCore,
+  viewer: ViewerState,
+  account: string | null,
+  page: PostsToVerify,
+  postId?: string,
+): Post[] {
+  const accountBytes = account === null ? undefined : core.fromHex(account);
+  let standings: Uint8Array[] | undefined;
+  return page.posts.map((view): Post => {
     try {
+      // Decoded inside the check: standings that do not decode make the
+      // posts unverified, not the page fail.
+      standings ??= page.directory.key_standings.map((standing) => core.fromBase64(standing));
       const post = viewer.verifyPost({
         record: core.fromBase64(view.publication),
         post: core.fromBase64(view.post),
         standings,
-        requestedAccount: accountBytes,
+        ...(accountBytes !== undefined && { requestedAccount: accountBytes }),
+        ...(postId !== undefined && { requestedPost: core.fromHex(postId) }),
       });
       const text = post.blocks
         .map((block) => (block.kind === "text" ? (block.text ?? "") : ""))
         .filter((part) => part !== "")
         .join("\n\n");
-      if (text === "") return { id: post.postIdText, kind: "unsupported" };
+      const author = post.accountText;
+      if (text === "") return { id: post.postIdText, kind: "unsupported", author };
       return {
         id: post.postIdText,
         kind: "text",
+        author,
         text,
         language: post.language,
         publishedAt: post.publishedAt,
@@ -1228,6 +1578,73 @@ function verifyPage(
       return { id: view.post_id, kind: "unverified" };
     }
   });
+}
+
+/**
+ * The account a post envelope claims as its author: the account field of
+ * the post (posts protocol section 7), which follows the 42 bytes of the
+ * envelope header and the version byte. It is read before any check, only
+ * to choose whose root key to fetch; the verification decides whether the
+ * post is that account's. `null` for bytes that are not a post envelope.
+ */
+function claimedAuthorOf(core: CryptoCore, envelope: string): string | null {
+  let bytes: Uint8Array;
+  try {
+    bytes = core.fromBase64(envelope);
+  } catch {
+    return null;
+  }
+  const magic = [0x77, 0x73, 0x73, 0x70];
+  if (bytes.length < 59 || magic.some((byte, i) => bytes[i] !== byte) || bytes[5] !== 32) {
+    return null;
+  }
+  return [...bytes.subarray(43, 59)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/** Whether `value` is an account id: 32 lowercase hex digits. */
+export function isAccountId(value: string): boolean {
+  return /^[0-9a-f]{32}$/.test(value);
+}
+
+function isAccountIdValue(value: unknown): value is string {
+  return typeof value === "string" && isAccountId(value);
+}
+
+/**
+ * A profile the hub served for `asked`, if it is the one asked for. A
+ * profile of another account or handle is `unexpected`, so a name can
+ * never stand beside a post of another account.
+ */
+function checkedProfile(
+  profile: PublicProfile,
+  asked: { readonly account: string } | { readonly handle: string },
+): Outcome<PublicProfile> {
+  const value: unknown = profile;
+  const matches =
+    typeof value === "object" &&
+    value !== null &&
+    isAccountIdValue(profile.account) &&
+    typeof profile.handle === "string" &&
+    typeof profile.display_name === "string" &&
+    ("account" in asked ? profile.account === asked.account : profile.handle === asked.handle);
+  return matches ? { ok: true, value: profile } : { ok: false, problem: { kind: "unexpected" } };
+}
+
+/** The most bytes of UTF-8 one text block can hold (posts protocol section 9.5). */
+const MAX_TEXT_BYTES = 65_535;
+
+/**
+ * The text construction of the posts protocol (sections 9.1 and 9.1.1),
+ * which the composer applies before it signs: every line break becomes LF,
+ * the text is put in NFC, spaces and line breaks at either end go, and a
+ * run of empty lines becomes one. What the person typed keeps its meaning.
+ */
+export function constructText(text: string): string {
+  return text
+    .replace(/\r\n?|\u2028|\u2029/g, "\n")
+    .normalize("NFC")
+    .replace(/^[ \u00a0\u202f\n]+|[ \u00a0\u202f\n]+$/g, "")
+    .replace(/\n{3,}/g, "\n\n");
 }
 
 export type { HubConfig };

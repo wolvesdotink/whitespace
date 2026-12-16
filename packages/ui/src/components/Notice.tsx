@@ -10,8 +10,8 @@ export type NoticeProps = {
   text: string;
   /** Repeats what the text says, so screen readers skip it. */
   icon?: IconName;
-  /** A way out, such as trying again. */
-  action?: { label: string; onPress: () => void };
+  /** A way out, such as trying again. `disabled` while it cannot run. */
+  action?: { label: string; onPress: () => void; disabled?: boolean };
   testID?: string;
 };
 

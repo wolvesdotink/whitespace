@@ -10,6 +10,7 @@ import { Text } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { EditProfile } from "../app/edit-profile";
 import type { AccountApi, Outcome, OwnProfile } from "../session/controller";
+import { memoryApi } from "../testing/memoryApi";
 
 const PHONE = {
   frame: { x: 0, y: 0, width: 360, height: 780 },
@@ -34,16 +35,13 @@ const PROFILE = {
 function fakeApi(reads: (() => Promise<Outcome<OwnProfile | null>>)[]): AccountApi {
   let call = 0;
   return {
-    account: "a".repeat(32),
+    ...memoryApi().api,
     readProfile: () => {
       const read = reads[Math.min(call, reads.length - 1)];
       call += 1;
       if (read === undefined) throw new Error("no read");
       return read();
     },
-    readOwnNumbers: async () => ({ ok: false, problem: { kind: "unexpected" } }),
-    readPosts: async () => ({ ok: false, problem: { kind: "unexpected" } }),
-    saveProfile: async () => ({ ok: false, problem: { kind: "unexpected" } }),
   };
 }
 

@@ -126,8 +126,8 @@ const button = (name: string) => screen.findByRole("button", { name }, WAIT);
 
 /**
  * A second copy of this device's session, as another tab would load it from
- * the same store. It publishes a post, which the app cannot do yet, and
- * later shows that the hub refuses the key the app signed out.
+ * the same store. It publishes a post from outside the screens, and later
+ * shows that the hub refuses the key the app signed out.
  */
 async function copyOfSession(browser: Browser) {
   const copy = new MemorySecretStore();
@@ -224,4 +224,74 @@ it("turns a taken handle into a field problem", async () => {
   ).toEqual({ ok: false, problem: { kind: "field", field: "handle", code: "handle_taken" } });
   first.dispose();
   second.dispose();
+});
+
+it("refuses another post of the account served for the one asked for", async () => {
+  const browser = newBrowser();
+  const env = environment(browser);
+  // A hub that answers the read of one post with another verified post of
+  // the same account.
+  let swap: { asked: string; served: string } | null = null;
+  const controller = new SessionController({
+    ...env,
+    fetch: (input, init) =>
+      env.fetch(swap === null ? input : input.replace(swap.asked, swap.served), init),
+  });
+  await controller.start();
+  await controller.create();
+  const state = controller.getState();
+  if (state.status !== "signed_in") throw new Error(state.status);
+  const asked = state.api.signText("The one asked for.", "en");
+  const served = state.api.signText("Another one.", "en");
+  if (!asked.ok || !served.ok) throw new Error("signing failed");
+  expect(await state.api.publish(asked.value)).toEqual({ ok: true, value: null });
+  expect(await state.api.publish(served.value)).toEqual({ ok: true, value: null });
+  swap = { asked: `/posts/${asked.value.postId}`, served: `/posts/${served.value.postId}` };
+  expect(await state.api.readOwnPost(asked.value.postId)).toEqual({
+    ok: false,
+    problem: { kind: "unexpected" },
+  });
+  controller.dispose();
+});
+
+it("publishes the same signed post once, however often it is sent, and never after a deletion", async () => {
+  const browser = newBrowser();
+  const statuses: number[] = [];
+  const env = environment(browser);
+  const controller = new SessionController({
+    ...env,
+    fetch: async (input, init) => {
+      const answer = await env.fetch(input, init);
+      if ((init.method ?? "GET").toUpperCase() === "PUT" && String(input).includes("/posts/")) {
+        statuses.push(answer.status);
+      }
+      return answer;
+    },
+  });
+  await controller.start();
+  await controller.create();
+  const state = controller.getState();
+  if (state.status !== "signed_in") throw new Error(state.status);
+  const signed = state.api.signText("Sent twice, published once.", "en");
+  if (!signed.ok) throw new Error(signed.problem.kind);
+
+  expect(await state.api.publish(signed.value)).toEqual({ ok: true, value: null });
+  expect(await state.api.publish(signed.value)).toEqual({ ok: true, value: null });
+  // 201 for the first, 200 with the first record for the copy.
+  expect(statuses).toEqual([201, 200]);
+  const posts = await state.api.readPosts(null);
+  expect(posts.ok && posts.value.posts.map((post) => post.id)).toEqual([signed.value.postId]);
+  // The read "Edit the post" makes after a lost answer finds it, verified.
+  expect(await state.api.readOwnPost(signed.value.postId)).toMatchObject({
+    ok: true,
+    value: { kind: "text", id: signed.value.postId, text: "Sent twice, published once." },
+  });
+
+  expect(await state.api.deletePost(signed.value.postId)).toEqual({ ok: true, value: null });
+  expect(await state.api.readOwnPost(signed.value.postId)).toEqual({ ok: true, value: null });
+  expect(await state.api.publish(signed.value)).toEqual({
+    ok: false,
+    problem: { kind: "post_deleted" },
+  });
+  controller.dispose();
 });

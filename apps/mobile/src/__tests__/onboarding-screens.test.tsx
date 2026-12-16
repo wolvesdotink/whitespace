@@ -18,6 +18,7 @@ import {
 import { ProfileForm } from "../profile/ProfileForm";
 import type { AccountApi, OwnProfile, ProfileInput } from "../session/controller";
 import { messageOf, type Problem } from "../session/problems";
+import { memoryApi } from "../testing/memoryApi";
 
 const LONG_NAME = "Aurelia Konstanze Quellenberg-Wintersonne von Hagedorn-Linde";
 const RTL_NAME = "נועה ברקת";
@@ -276,10 +277,8 @@ describe("the profile form", () => {
   function api(answers: Awaited<ReturnType<AccountApi["saveProfile"]>>[]) {
     const sent: ProfileInput[] = [];
     const value: AccountApi = {
-      account: "a".repeat(32),
+      ...memoryApi().api,
       readProfile: async () => ({ ok: true, value: null }),
-      readOwnNumbers: async () => ({ ok: false, problem: { kind: "unexpected" } }),
-      readPosts: async () => ({ ok: true, value: { posts: [], nextCursor: null } }),
       saveProfile: async (input) => {
         sent.push(input);
         return answers.shift() ?? { ok: false, problem: { kind: "unexpected" } };

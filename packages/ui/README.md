@@ -104,7 +104,7 @@ The SVG is 1024 by 1024 and fills its whole box, so the window size sets the exp
 
 ## Opening
 
-The ring spreads like a ripple and turns six degrees to level out. Both ends settle together around a fixed centre. The frame stays `#0E0E0D` and the ring stays `#F4F1EB` in both themes. Home starts with stories.
+The ring spreads like a ripple and turns six degrees to level out. Both ends settle together around a fixed centre. The frame stays `#0E0E0D` and the ring stays `#F4F1EB` in both themes. Home starts with the following feed.
 
 The root mounts navigation, the tabs and the first screen immediately. It reads the motion preference once and hands the launch screen to `Opening` at first layout. The overlay ignores touches and screen readers. A touch dismisses it without claiming the gesture. Backgrounding ends it too. Route changes and resume never start it again.
 
@@ -131,7 +131,7 @@ rm "$ring"
 - `Panel`: a rounded surface on the frame, off white in the light theme and dark grey in the dark theme. Its content sits on the panel surface.
 - `Text`: text in a variant of the type scale and a tone. `default` and `muted` follow the surface, `inverse` uses the background on filled controls, and the scrim tones are for text on a scrim.
 - `Pill`: a small translucent label for use over photos. The caller picks a `light` or `dark` scrim, because only it knows what lies underneath. On a `MediaCard` overlay its text truncates to `MEDIA_OVERLAY_LINES`, and elsewhere it wraps.
-- `IconButton`: a round button with one icon, a 44 pt target and a required label. Its icon and pressed layer follow the surface. Pass `active` to make it a toggle: screen readers then announce whether it is on, and the icon is filled while it is. Leave `active` out for a button that only runs an action.
+- `IconButton`: a round button with one icon, a 44 pt target and a required label. Its icon and pressed layer follow the surface. Pass `active` to make it a toggle: screen readers then announce whether it is on, and the icon is filled while it is. Leave `active` out for a button that only runs an action. Pass `expanded` for a button that opens and closes content, such as a post's menu.
 - `PillButton`: a text button in a pill, outlined by default. Use `variant="primary"` for the one main action of a screen, filled with the surface's foreground. Its label wraps instead of being cut off. Use `role="link"` for navigation and `expanded` for a disclosure.
 - `Glass`: the surface for chrome that floats over content. See Liquid Glass above.
 - `PillButton` also takes `disabled`, for an action that is running or not possible yet. Screen readers hear it as unavailable, and its edge and label turn muted. It passes `ref` to its pressable, so a screen can move focus back to it, as after cancelling a confirmation.
