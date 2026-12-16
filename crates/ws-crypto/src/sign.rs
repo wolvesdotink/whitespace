@@ -89,7 +89,7 @@ impl SigningContext {
             not(test),
             expect(
                 clippy::disallowed_macros,
-                reason = "a static context string of the program, checked when a const item compiles"
+                reason = "every context is a string literal of this program, far below 255 bytes"
             )
         )]
         let () = assert!(
