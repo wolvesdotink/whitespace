@@ -1,13 +1,22 @@
-// A test hub, the web build made for it, and the server that serves both on
-// one origin.
+// A test hub, the web build made for it, and the server that serves it:
+// with the hub's routes on the app's origin, or with the hub on its own.
 
 import { startHub, type TestHub } from "@whitespace/crypto/test-hub";
 import { buildExport } from "./export";
 import { serveApp } from "./server";
 
+/**
+ * Where the app calls the hub: `same`, the app's own origin, where the
+ * server forwards the hub's routes; `other`, the hub's own address, where
+ * the browser sends preflights and reads the hub's CORS answers.
+ */
+export type HubOrigin = "same" | "other";
+
 export interface Stack {
-  /** The app's origin, `http://127.0.0.1:PORT`. The hub's routes are on it too. */
+  /** The app's origin, `http://127.0.0.1:PORT`. */
   readonly url: string;
+  /** Where the app sends hub requests: `url` itself, or the hub's own address. */
+  readonly hubUrl: string;
   /** The path of the client core chunk, for specs that delay it. */
   readonly coreChunk: string;
   stop(): Promise<void>;
@@ -20,6 +29,8 @@ export interface StackOptions {
    * every rate limit off but those given here.
    */
   readonly hubEnv?: Readonly<Record<string, string>>;
+  /** Where the app calls the hub. `same` unless given. */
+  readonly hubOrigin?: HubOrigin;
 }
 
 /**
@@ -38,10 +49,15 @@ export async function startStack(options: StackOptions = {}): Promise<Stack> {
   }
   const hub: TestHub = await startHub({ env: options.hubEnv ?? {} });
   try {
-    const build = await buildExport(Buffer.from(hub.rootKey).toString("base64url"));
-    const server = await serveApp(build.dir, hub.url);
+    const other = options.hubOrigin === "other";
+    const build = await buildExport({
+      rootKey: Buffer.from(hub.rootKey).toString("base64url"),
+      hubUrl: other ? hub.url : "/",
+    });
+    const server = await serveApp(build.dir, other ? null : hub.url);
     return {
       url: server.url,
+      hubUrl: other ? hub.url : server.url,
       coreChunk: build.coreChunk,
       stop: async () => {
         try {

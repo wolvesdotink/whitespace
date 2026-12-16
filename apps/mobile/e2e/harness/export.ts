@@ -4,8 +4,9 @@
 
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { lock } from "./lock";
 import { appDir, buildsDir } from "./paths";
 
 export interface WebBuild {
@@ -21,14 +22,20 @@ export interface WebBuild {
 /** The base64 of `\0asm`, which starts the client core's inlined WebAssembly module. */
 const WASM_MAGIC = "AGFzbQ";
 
+export interface BuildOptions {
+  /** The hub's root key, base64url. */
+  readonly rootKey: string;
+  /** `EXPO_PUBLIC_HUB_URL`: `/` for the page's own origin, or the hub's address. */
+  readonly hubUrl: string;
+}
+
 /**
- * Builds the export for a hub on the page's own origin with `rootKey`
- * (base64url), or returns the build already made for that key. Builds run
- * one at a time across the suite's processes, since they share Metro's
- * cache.
+ * Builds the export for a hub, or returns the build already made for the
+ * same key and address. Builds run one at a time across the suite's
+ * processes, since they share Metro's cache.
  */
-export async function buildExport(rootKey: string): Promise<WebBuild> {
-  const id = createHash("sha256").update(rootKey).digest("hex").slice(0, 16);
+export async function buildExport({ rootKey, hubUrl }: BuildOptions): Promise<WebBuild> {
+  const id = createHash("sha256").update(`${rootKey} ${hubUrl}`).digest("hex").slice(0, 16);
   const dir = join(buildsDir, id);
   mkdirSync(buildsDir, { recursive: true });
   const release = await lock(join(buildsDir, ".lock"));
@@ -40,7 +47,7 @@ export async function buildExport(rootKey: string): Promise<WebBuild> {
         ["export", "--platform", "web", "--output-dir", dir],
         {
           ...process.env,
-          EXPO_PUBLIC_HUB_URL: "/",
+          EXPO_PUBLIC_HUB_URL: hubUrl,
           EXPO_PUBLIC_HUB_ROOT_KEY: rootKey,
           EXPO_NO_TELEMETRY: "1",
           CI: "1",
@@ -84,41 +91,4 @@ function run(command: string, args: string[], env: NodeJS.ProcessEnv): Promise<v
       else reject(new Error(`expo export failed with ${code ?? signal}:\n${log}`));
     });
   });
-}
-
-/**
- * Takes a lock shared by the processes of this machine: a folder that holds
- * the owner's process id. A lock whose owner is gone is taken over.
- */
-async function lock(path: string): Promise<() => void> {
-  for (let wait = 50; ; wait = Math.min(wait * 2, 1000)) {
-    try {
-      mkdirSync(path);
-      writeFileSync(join(path, "pid"), String(process.pid));
-      return () => rmSync(path, { recursive: true, force: true });
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-    }
-    if (!alive(path)) {
-      rmSync(path, { recursive: true, force: true });
-      continue;
-    }
-    await new Promise((resolve) => setTimeout(resolve, wait));
-  }
-}
-
-function alive(path: string): boolean {
-  let pid: number;
-  try {
-    pid = Number(readFileSync(join(path, "pid"), "utf8"));
-  } catch {
-    // The owner made the folder and has not written its id yet.
-    return true;
-  }
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
 }
