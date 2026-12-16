@@ -523,6 +523,34 @@ async fn an_entry_above_the_input_limit_is_refused_only_if_the_provider_serves_i
 }
 
 #[sqlx::test(migrations = false)]
+async fn an_object_served_with_another_size_is_refused_unfetched(pool: PgPool) {
+    let scanner = Scripted::refusing(&[]);
+    let (site, _) = site_with(pool, Arc::clone(&scanner) as Arc<dyn Scanner>, 1).await;
+    let quill = site.creator(account(1), 1).await;
+    // The provider serves 90 bytes under the id of an entry of 100.
+    let named = object(1, 100);
+    let id = ContentId::of(&named);
+    site.storage.put_as(id, &object(2, 90));
+    site.register(&quill, &quill.manifest(&[&named]))
+        .await
+        .assert_refused_objects(StatusCode::UNPROCESSABLE_ENTITY, "size_mismatch", &[id]);
+    assert_eq!(site.storage.state().fetches, 0, "never fetched");
+    // The same for an entry above the scanner's limit of 1000: the other
+    // size is answered, not the limit.
+    let large = object(3, 1001);
+    let large_id = ContentId::of(&large);
+    site.storage.put_as(large_id, &object(4, 90));
+    site.register(&quill, &quill.manifest(&[&large]))
+        .await
+        .assert_refused_objects(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "size_mismatch",
+            &[large_id],
+        );
+    assert_eq!(scanner.calls(), 0);
+}
+
+#[sqlx::test(migrations = false)]
 async fn an_absent_object_is_answered_before_a_refused_one(pool: PgPool) {
     let located = object(1, 100);
     let scanner = Scripted::refusing(&[&located]);

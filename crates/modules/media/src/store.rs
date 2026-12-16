@@ -113,10 +113,11 @@
 //!
 //! 1. Without a transaction: reads the signing key's standing without a
 //!    lock and peeks at the hub clock, verifies the manifest by
-//!    [`check::verify`] at that reading, checks the locations, and fetches
-//!    verifies and scans every object that `scanned_objects` holds no
-//!    verdict for (gate steps 1 to 3, see [`crate::scan`]). This fails
-//!    early and holds no lock while it reads and scans objects.
+//!    [`check::verify`] at that reading, checks the locations, asks the
+//!    provider for every object's size, then fetches, verifies and scans
+//!    every object that `scanned_objects` holds no verdict for (gate
+//!    steps 1 to 3, see [`crate::scan`]). This fails early and holds no
+//!    lock while it reads and scans objects.
 //! 2. Begins the transaction and takes the manifest id's lock. If the id
 //!    has a row now, it is a retry, below.
 //! 3. Peeks at the hub clock for the lease's issued at and checks the age

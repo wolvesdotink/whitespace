@@ -1,6 +1,6 @@
 # ws-imaging
 
-Inspects untrusted image bytes for the hub and derives display hints and a small preview from them. The media module will call it in the publish gate (storage protocol section 8), and the posts module for the pixel size check and the display hints (posts protocol sections 10.4, 10.5 and 12.1). The media module calls it in the publish gate; the posts module does not call it yet.
+Inspects untrusted image bytes for the hub and derives display hints and a small preview from them. The media module calls it in the publish gate (storage protocol section 8). The posts module will call it for the pixel size check and the display hints (posts protocol sections 10.4, 10.5 and 12.1), and does not yet.
 
 The crate has no I/O and no state. Every call is synchronous. A 12-megapixel photo takes from about 0.1 to 0.5 seconds of CPU time, and an image at the largest allowed size several seconds (a JPEG of 2^26 pixels of noise up to about 4.5), and the decoder holds memory up to the `max_decoded_bytes` estimate (see "Limits" for what it covers), so callers on the async runtime run it on a blocking thread (`tokio::task::spawn_blocking`) and bound how many run at once.
 

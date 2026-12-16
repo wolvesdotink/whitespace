@@ -558,16 +558,19 @@ export interface paths {
          *        `unsupported_location`.
          *     7. The publish gate, gate steps 1 to 3. An entry of a type other than
          *        JPEG, PNG and WebP is refused with `media_type_not_supported`
-         *        before anything is fetched. For every other object without a kept
-         *        verdict, the hub fetches it (`objects_missing`), verifies it
-         *        (`size_mismatch`, `hash_mismatch`) and scans it, one object after
-         *        the other, and keeps the verdict. A scan's refusal has a code that
-         *        starts with `image_` and names the objects refused for that reason.
-         *        The request stays open while the hub scans: a 12-megapixel photo
-         *        takes about 0.3 seconds, and other accounts' scans can make it wait
-         *        for a slot. A registration that ends early, such as at the request
-         *        timeout, keeps the verdicts it reached, so a retry goes on from
-         *        there.
+         *        before anything is fetched. The hub then asks the provider, without
+         *        reading the bytes, whether it serves every object at its entry's
+         *        size. It refuses objects it does not serve with `objects_missing`,
+         *        then objects it serves with another size with `size_mismatch`. Only
+         *        then does it use each object's kept verdict, or fetch the object,
+         *        verify it (`hash_mismatch`), scan it and keep the verdict, one
+         *        object after the other. A scan's refusal has a code that starts
+         *        with `image_` and names the objects refused for that reason. The
+         *        request stays open while the hub scans: a 12-megapixel photo takes
+         *        about 0.3 seconds, and other accounts' scans can make it wait for a
+         *        slot. A scan that has started goes on when the request ends, such
+         *        as at the request timeout, and keeps its verdict, so a retry goes
+         *        on from there.
          *     8. Gate step 4. The hub sends one lease for the intended retention.
          *        The in-process provider applies the lease only when every listed
          *        object is present at the atomic lease decision. An

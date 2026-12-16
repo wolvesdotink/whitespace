@@ -990,7 +990,14 @@ impl Site {
             .to_string()
             .into_bytes();
         let path = format!("/media/manifests/{}", manifest_id(envelope));
-        self.call_with("PUT", &path, Some(caller), body).await
+        // A registration that waits for a scan turn nobody frees fails
+        // here, not at the test runner's limit.
+        tokio::time::timeout(
+            WAIT_LIMIT * 4,
+            self.call_with("PUT", &path, Some(caller), body),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("the registration got no answer"))
     }
 
     /// Registers `envelope` as its creator.

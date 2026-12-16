@@ -265,6 +265,8 @@ pub(crate) struct ScanGate {
     waiting_for_slot: AtomicUsize,
     /// Scan tasks that run, each holding the turn of its account.
     tasks: AtomicUsize,
+    /// When the gate last logged a long wait for a slot.
+    long_wait_logged: Mutex<Option<Instant>>,
 }
 
 impl fmt::Debug for ScanGate {
@@ -346,6 +348,15 @@ impl Drop for ScanTask {
 /// and retry.
 const LONG_WAIT: Duration = Duration::from_secs(10);
 
+/// The gate logs a long wait at most once in this time, however many
+/// scans wait, so the accounts in line cannot fill the log with it.
+const LONG_WAIT_LOG_EVERY: Duration = Duration::from_secs(60);
+
+/// Whether a long wait is logged at `now`, given when one was last logged.
+fn logs_long_wait(last: Option<Instant>, now: Instant) -> bool {
+    last.is_none_or(|last| now.saturating_duration_since(last) >= LONG_WAIT_LOG_EVERY)
+}
+
 impl ScanGate {
     /// A gate with `slots` scan slots.
     pub(crate) fn new(slots: NonZeroUsize) -> Arc<Self> {
@@ -355,6 +366,7 @@ impl ScanGate {
             waiting_for_turn: AtomicUsize::new(0),
             waiting_for_slot: AtomicUsize::new(0),
             tasks: AtomicUsize::new(0),
+            long_wait_logged: Mutex::new(None),
         })
     }
 
@@ -399,11 +411,19 @@ impl ScanGate {
         drop(waiting);
         let waited = asked.elapsed();
         if waited >= LONG_WAIT {
-            warn!(
-                waited_secs = waited.as_secs(),
-                waiting = self.waiting_for_slot.load(Ordering::SeqCst),
-                "media: a scan waited long for a slot"
-            );
+            let now = Instant::now();
+            let mut logged = self
+                .long_wait_logged
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if logs_long_wait(*logged, now) {
+                *logged = Some(now);
+                warn!(
+                    waited_secs = waited.as_secs(),
+                    waiting = self.waiting_for_slot.load(Ordering::SeqCst),
+                    "media: a scan waited long for a slot"
+                );
+            }
         }
         Ok(slot)
     }
@@ -445,6 +465,18 @@ impl ScanGate {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_wait_is_logged_once_in_a_minute() {
+        let first = Instant::now();
+        assert!(logs_long_wait(None, first));
+        assert!(!logs_long_wait(Some(first), first));
+        assert!(!logs_long_wait(
+            Some(first),
+            first + Duration::from_secs(59)
+        ));
+        assert!(logs_long_wait(Some(first), first + LONG_WAIT_LOG_EVERY));
+    }
 
     #[test]
     fn verdicts_keep_their_text() {
