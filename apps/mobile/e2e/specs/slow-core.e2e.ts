@@ -44,7 +44,9 @@ test("a client core that arrives after 15 seconds lifts the cover, says so, and 
   await expect(cover).toHaveText(text("profile.body"));
   await shoot(page, "cover");
 
-  await advance(asked + 14_000 - STEP - elapsed);
+  // The page asked after `asked - STEP`, so the cover may lift no earlier
+  // than `asked - STEP + 15 s`: 14.8 seconds tells 15 from 14 apart.
+  await advance(asked + 14_800 - elapsed);
   await expect(cover, "the cover lifted before 15 seconds").toBeVisible();
   await advance(asked + 15_000 - elapsed);
   await expect(cover).toHaveCount(0);
