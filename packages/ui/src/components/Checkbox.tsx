@@ -28,6 +28,10 @@ export function Checkbox({ label, checked, onChange, testID }: CheckboxProps) {
   const onKeyDownCapture = (event: KeyEvent) => {
     const { key, repeat } = event.nativeEvent;
     if (key === "Enter") {
+      // Stopped in the capture phase, Enter on the checkbox reaches only the
+      // capture handlers of its React ancestors and DOM capture listeners on
+      // the React root and above. No bubbling listener sees it, such as a
+      // form's submit or a document's shortcut handler.
       event.stopPropagation();
       return;
     }
