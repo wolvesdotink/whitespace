@@ -247,15 +247,16 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm lint
+      # Biome runs once, in the `checks` job.
       - run: pnpm typecheck
       - run: pnpm test
       - name: Export the web bundle
         run: pnpm --filter @whitespace/mobile export:web
 
   # The rules of scripts/rules.mjs and Biome: writing rules, literals the
-  # secret scan rejects, clocks in tests, escape hatches. The `rust` job runs
-  # rustfmt and clippy, so this runs the same command without them.
+  # secret scan rejects, clocks in tests, escape hatches. This is the only job
+  # that runs Biome. The `rust` job runs rustfmt and clippy, so this runs the
+  # same command without them.
   checks:
     runs-on: ubuntu-latest
     timeout-minutes: 10
