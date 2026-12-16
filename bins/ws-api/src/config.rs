@@ -228,7 +228,7 @@ impl RateLimits {
     }
 
     fn from_vars(vars: &Vars<'_>) -> Result<Self, ConfigError> {
-        let mut limits = Self {
+        let limits = Self {
             trusted_proxy_hops: vars.integer(TRUSTED_PROXY_HOPS, 0, 0..=16)?,
             max_keys: vars.integer(
                 RATE_LIMIT_MAX_KEYS,
@@ -237,14 +237,24 @@ impl RateLimits {
             )?,
             ..Self::default()
         };
+        limits.read_classes(vars)
+    }
+
+    /// These limits with the `WS_API_RATE_LIMIT_<CLASS>` settings of
+    /// `vars` over them. A class without a setting keeps its budgets.
+    ///
+    /// # Errors
+    ///
+    /// A [`ConfigError`] that names the first setting that is not valid.
+    pub fn read_classes(mut self, vars: &Vars<'_>) -> Result<Self, ConfigError> {
         for &class in LimitClass::ALL {
-            let default = limits.class(class);
-            let read = vars.parse(class_var(class), default, |value| {
-                parse_class_limits(value, default, class)
+            let current = self.class(class);
+            let read = vars.parse(class_var(class), current, |value| {
+                parse_class_limits(value, current, class)
             })?;
-            limits = limits.with_class(class, read);
+            self = self.with_class(class, read);
         }
-        Ok(limits)
+        Ok(self)
     }
 }
 
