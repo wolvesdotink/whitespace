@@ -29,6 +29,7 @@ After a route changes: `cargo run -p ws-api -- --print-openapi > api/openapi.jso
 | No URL with a user and password, no token literal of the services listed in `SECRET_PATTERNS`; trufflehog in CI is the gate | `scripts/rules.mjs`: `credential-url`, `secret-literal` |
 | The committed WebAssembly module is what the sources build | CI job `crypto-wasm-build` |
 | The crypto crates build for iOS, Android and the web, and pass there | CI jobs `crypto-targets`, `crypto-wasm` |
+| The app's web build works in a real browser against a real hub, by keyboard and for axe, and no request leaves the machine | CI job `client-e2e`: `pnpm --filter @whitespace/mobile test:e2e`, see `apps/mobile/e2e/README.md` |
 | Formatting | `cargo fmt --all --check`, Biome (`pnpm check`) |
 | No clippy warnings | `cargo clippy ... -D warnings` (`pnpm check`, CI job `rust`) |
 | No panic or wrap-around on bytes from strangers | clippy lints for indexing, arithmetic, casts and unwraps, and the calls listed in `clippy.toml`, at the top of `lib.rs` in `ws-crypto`, `ws-protocol`, `ws-storage-http`, `ws-core` (not every panic, and not yet `ws-imaging`, see docs/engineering.md); `scripts/rules.mjs`: `hostile-lints` |
