@@ -371,7 +371,13 @@ pub enum ClientKey {
     V6Net48(u64),
     /// With trusted proxies, a request whose `X-Forwarded-For` is missing
     /// or whose client entry is not an address. All such requests share
-    /// this key, which is never the proxy's own.
+    /// this key, which is never the proxy's own. When the hub is reachable
+    /// only through the proxies, an outside client cannot send a request
+    /// without the header, so it cannot spend this key: only requests that
+    /// skip the proxies, or proxy routes that leave the header out, share
+    /// it. A proxy that writes an entry that is no address, such as nginx
+    /// behind a Unix socket, which writes `unix:`, puts every client of it
+    /// under this key, the same as `trusted_hops` set too low.
     Unparsed,
     /// A request without a known peer. The server always knows the peer,
     /// so only requests that bypass it, such as in tests, share this key.
@@ -447,26 +453,34 @@ impl ClientKey {
 ///
 /// The header lines are split on the comma byte, so no byte a client
 /// writes can merge or hide entries and change the count from the right.
-/// Only the selected entry is decoded. With `trusted_hops` above 0, a
-/// request without the header, or whose selected entry is not an address,
-/// gets [`ClientKey::Unparsed`], never the peer's key: the peer is the
-/// proxy.
+/// The entries are read from the right, without collecting them, and only
+/// the selected entry is decoded. With `trusted_hops` above 0, a request
+/// without the header, or whose selected entry is not an address, gets
+/// [`ClientKey::Unparsed`], never the peer's key: the peer is the proxy.
 pub fn client_key(peer: Option<IpAddr>, headers: &HeaderMap, trusted_hops: u8) -> ClientKey {
     if trusted_hops == 0 {
         return peer.map_or(ClientKey::Unknown, ClientKey::of);
     }
-    let entries: Vec<&[u8]> = headers
+    // The chain is the entries followed by the peer. Its last
+    // `trusted_hops` places belong to the proxies, so the client is entry
+    // `trusted_hops - 1` counted from the right, or the leftmost entry of
+    // a shorter chain.
+    let from_right = usize::from(trusted_hops) - 1;
+    let mut selected = None;
+    let entries = headers
         .get_all("x-forwarded-for")
         .iter()
-        .flat_map(|value| value.as_bytes().split(|byte| *byte == b','))
-        .collect();
-    if entries.is_empty() {
-        return ClientKey::Unparsed;
+        .rev()
+        .flat_map(|value| value.as_bytes().rsplit(|byte| *byte == b','));
+    for (index, entry) in entries.enumerate() {
+        selected = Some(entry);
+        if index == from_right {
+            break;
+        }
     }
-    // The chain is the entries followed by the peer. Its last
-    // `trusted_hops` places belong to the proxies.
-    let index = entries.len().saturating_sub(usize::from(trusted_hops));
-    parse_forwarded(entries[index]).map_or(ClientKey::Unparsed, ClientKey::of)
+    selected
+        .and_then(parse_forwarded)
+        .map_or(ClientKey::Unparsed, ClientKey::of)
 }
 
 /// An address as an `X-Forwarded-For` entry writes it, with spaces or tabs
@@ -1103,6 +1117,26 @@ mod tests {
                 "{entry}"
             );
         }
+    }
+
+    #[test]
+    fn empty_entries_trailing_commas_and_lines_count_as_places() {
+        let peer = Some(IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1)));
+        // A trailing comma leaves an empty last entry.
+        let headers = forwarded(&[b"198.51.100.7,"]);
+        assert_eq!(client_key(peer, &headers, 1), ClientKey::Unparsed);
+        assert_eq!(client_key(peer, &headers, 2), key("198.51.100.7"));
+        // An empty line is one empty entry, and lines keep their order.
+        let headers = forwarded(&[b"203.0.113.1", b"", b"198.51.100.7, 192.0.2.4"]);
+        assert_eq!(client_key(peer, &headers, 1), key("192.0.2.4"));
+        assert_eq!(client_key(peer, &headers, 2), key("198.51.100.7"));
+        assert_eq!(client_key(peer, &headers, 3), ClientKey::Unparsed);
+        assert_eq!(client_key(peer, &headers, 4), key("203.0.113.1"));
+        assert_eq!(client_key(peer, &headers, 16), key("203.0.113.1"));
+        // Two commas in a row leave an empty entry between them.
+        let headers = forwarded(&[b"198.51.100.7,,192.0.2.4"]);
+        assert_eq!(client_key(peer, &headers, 2), ClientKey::Unparsed);
+        assert_eq!(client_key(peer, &headers, 3), key("198.51.100.7"));
     }
 
     #[test]
