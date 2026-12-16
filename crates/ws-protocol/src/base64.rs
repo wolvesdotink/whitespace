@@ -101,6 +101,9 @@ mod tests {
         assert_eq!(decode("Zg=="), None);
         assert_eq!(decode("Zm9v "), None);
         assert_eq!(decode("Zm9vY"), None);
+        // A lone "A" has no bits set, so only the length refuses it.
+        assert_eq!(decode("Zm9vA"), None);
+        assert_eq!(decode("A"), None);
         // "Zh" decodes to the same byte as "Zg" if the unused bits are
         // ignored.
         assert_eq!(decode("Zh"), None);

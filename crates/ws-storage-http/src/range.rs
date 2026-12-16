@@ -14,7 +14,6 @@ pub fn parse_range(value: &[u8]) -> Option<RangeRequest> {
     if !unit.eq_ignore_ascii_case("bytes") {
         return None;
     }
-    let set = set.trim_matches(|c| c == ' ' || c == '\t');
     // One range only: a list, even with empty elements, is answered whole.
     if set.contains(',') {
         return None;
@@ -71,6 +70,17 @@ mod tests {
                 last: u64::MAX
             })
         );
+    }
+
+    #[test]
+    fn spaces_and_tabs_around_the_value_and_the_positions_are_ignored() {
+        assert_eq!(
+            parse_range(b" \tbytes= 0 -\t9 \t"),
+            Some(RangeRequest::Bounded { first: 0, last: 9 })
+        );
+        assert_eq!(parse_range(b"bytes=\t-5 "), Some(RangeRequest::Suffix(5)));
+        // The unit ends at the `=`, with nothing in between.
+        assert_eq!(parse_range(b"bytes =0-9"), None);
     }
 
     #[test]
