@@ -48,6 +48,7 @@ A caller can still override the surface for a special case. `Text` takes a scrim
 
 `Glass` puts its content on the panel surface, so controls on it take the panel's colours whether it draws Liquid Glass or its fallback.
 
+<!-- check-allow(heading-case): Liquid Glass is the name of Apple's material. -->
 ## Liquid Glass
 
 `Glass` is the one place that decides how floating chrome looks. On iOS 26 and later it draws `GlassView` from `expo-glass-effect` with the `regular` style, the app's colour scheme and the `glassTint` token as its tint. It does so only when `isLiquidGlassAvailable()` and `isGlassEffectAPIAvailable()` both return true, because some iOS 26 betas lack the API and crash on it, and only once the system reports Reduce Transparency as off. Until that lookup answers, and if it fails, it keeps the fallback, so a user who turned transparency off never sees glass flash. A change to the setting wins over a lookup that answers after it. `useAccessibilitySetting` follows the setting, and the tab bar uses the same hook for Reduce Motion and the screen reader. Everywhere else, on Android, on the web, on older iOS and with Reduce Transparency on, it draws a solid panel with a hairline edge and a soft `floatShadow`, so it stays apart from a panel of the same colour that scrolls under it.

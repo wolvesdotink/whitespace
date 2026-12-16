@@ -20,6 +20,7 @@ use ws_protocol::{AccountId, KeyId, UnixTime};
 
 fn now() -> UnixTime {
     UnixTime::from_secs(
+        // check-allow(test-clock): requests go to a hub that checks their time against the system clock.
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_secs()),

@@ -133,6 +133,7 @@ function killGroup(pid: number | undefined): void {
 async function within(promise: Promise<unknown>, ms: number): Promise<boolean> {
   let timer: NodeJS.Timeout | undefined;
   const late = new Promise<boolean>((resolve) => {
+    // check-allow(test-clock): a deadline that ends the wait, not a wait for a state.
     timer = setTimeout(() => resolve(false), ms);
   });
   try {

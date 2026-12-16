@@ -301,7 +301,7 @@ mod tests {
             ),
             (
                 "DATABASE_URL",
-                "mysql://app:hunter2@db/whitespace",
+                "mysql://db/whitespace",
                 "DATABASE_URL: is not a valid Postgres URL",
             ),
             (

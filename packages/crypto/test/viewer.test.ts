@@ -122,7 +122,7 @@ test("the clock floor never goes back", () => {
 });
 
 test("a clock that reads milliseconds raises no floor", () => {
-  const millis = (() => Date.now()) as unknown as Clock;
+  const millis = (() => 1_700_000_000_000) as unknown as Clock;
   const state = crypto.createViewerState(f.hubRootKey, millis);
   expect(
     codeOf(() => state.addHubKeyCertificate(f.hubKeyCertificates[0] ?? new Uint8Array())),

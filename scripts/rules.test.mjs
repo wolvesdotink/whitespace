@@ -1,0 +1,175 @@
+// Each rule of scripts/rules.mjs, run on small sources: once on the mistake
+// it exists for, which it must catch, and once on the way to write it
+// instead, which it must let through. Run with `node --test scripts/`.
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  cfgTestRanges,
+  credentialUrl,
+  email,
+  emDash,
+  headingCase,
+  homePath,
+  jsTestClock,
+  rustTestClock,
+  secretLiteral,
+  titleCaseWord,
+  tsSuppression,
+} from "./rules.mjs";
+
+const lines = (findings) => findings.map(({ rule, line }) => `${rule}:${line}`);
+
+test("em dashes are caught, en dashes and hyphens pass", () => {
+  assert.deepEqual(lines(emDash("a.md", "ok - fine\nnot \u2014 this\n1\u20132")), ["em-dash:2"]);
+});
+
+test("home directories are caught, relative paths and the CI runner pass", () => {
+  const text = [
+    `export TARGET=/${"home"}/someone/target`,
+    `C:\\${"Users"}\\someone\\repo`,
+    "cd crates/ws-core",
+    `/${"home"}/runner/work/repo`,
+    "$HOME/.cargo/bin",
+  ].join("\n");
+  assert.deepEqual(lines(homePath("a.md", text)), ["home-path:1", "home-path:2"]);
+});
+
+test("email addresses are caught, examples and no-reply senders pass", () => {
+  const text = [
+    `write to ${"someone"}@${"gmail"}.com`,
+    "alice@example.com and ops@hub.example",
+    "noreply@anthropic.com",
+    "package@1.2.3 and @biomejs/biome",
+    "user@localhost",
+  ].join("\n");
+  assert.deepEqual(lines(email("a.md", text)), ["email:1"]);
+  assert.deepEqual(email("LICENSE", `${"someone"}@${"gmail"}.com`), []);
+});
+
+test("headings in title case are caught, sentence case and names pass", () => {
+  assert.equal(titleCaseWord("Run The App"), "The");
+  assert.equal(titleCaseWord("10.2 What the manifest of a post must be"), undefined);
+  assert.equal(titleCaseWord("Decision: the hub signs each page"), undefined);
+  assert.equal(titleCaseWord("Why BLAKE3 and OpenAPI on iOS"), undefined);
+  assert.equal(titleCaseWord("The `WS_API` settings in Postgres"), undefined);
+  const text = "# Build and test\n```\n# Not A Heading\n```\n## Hosted Storage\n";
+  assert.deepEqual(lines(headingCase("README.md", text)), ["heading-case:5"]);
+  assert.deepEqual(headingCase("src/a.rs", "## Hosted Storage"), []);
+});
+
+test("a marker with a reason keeps a finding, a marker without one does not", () => {
+  const kept = "<!-- check-allow(heading-case): a product name -->\n## Liquid Glass";
+  assert.deepEqual(headingCase("a.md", kept), []);
+  const bare = "<!-- check-allow(heading-case): -->\n## Liquid Glass";
+  assert.deepEqual(lines(headingCase("a.md", bare)), ["heading-case:2"]);
+  const other = "<!-- check-allow(em-dash): a reason -->\n## Liquid Glass";
+  assert.deepEqual(lines(headingCase("a.md", other)), ["heading-case:2"]);
+});
+
+test("URLs with credentials are caught: the fixture that once failed the secret scan", () => {
+  // The past mistake: a made-up URL with a user and password in a test fixture.
+  const fixture = `let url = "https://user:${"password"}@provider.example/hosted-storage";`;
+  assert.deepEqual(lines(credentialUrl("tests/a.rs", fixture)), ["credential-url:1"]);
+  assert.deepEqual(lines(credentialUrl("a.rs", `"mysql://app:${"hunter2"}@db/whitespace"`)), [
+    "credential-url:1",
+  ]);
+  // Built from parts, without credentials, or the documented local database.
+  const fine = [
+    'let url = format!("{scheme}://{user}:{password}@{host}");',
+    '"mysql://db/whitespace"',
+    "postgres://whitespace:whitespace@localhost:54320/whitespace",
+    "postgres://whitespace:whitespace@127.0.0.1:5432/ws",
+    "https://hub.example:8443/path",
+  ].join("\n");
+  assert.deepEqual(credentialUrl("a.rs", fine), []);
+  assert.deepEqual(
+    lines(credentialUrl("a.rs", `postgres://whitespace:${"whitespace"}@db.prod/x`)),
+    ["credential-url:1"],
+  );
+});
+
+test("token shapes of known services are caught", () => {
+  const text = [
+    `-----BEGIN ${"PRIVATE"} KEY-----`,
+    `AKIA${"ABCDEFGHIJKLMNOP"}`,
+    `ghp_${"a".repeat(36)}`,
+    `sk_live_${"a".repeat(24)}`,
+    "AKIA is a prefix",
+  ].join("\n");
+  assert.deepEqual(lines(secretLiteral("a.ts", text)), [
+    "secret-literal:1",
+    "secret-literal:2",
+    "secret-literal:3",
+    "secret-literal:4",
+  ]);
+});
+
+test("Rust tests that read the date or sleep a fixed time are caught", () => {
+  // The past mistakes: a test that took "today" from the system clock and
+  // failed near midnight UTC, and a test that slept and then asserted.
+  const test = [
+    "fn today() -> u64 {",
+    "    SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() / 86400",
+    "}",
+    "async fn waits() {",
+    "    start();",
+    "    tokio::time::sleep(Duration::from_millis(100)).await;",
+    "    assert!(done());",
+    "}",
+  ].join("\n");
+  assert.deepEqual(lines(rustTestClock("crates/x/tests/a.rs", test)), [
+    "test-clock:2",
+    "test-clock:6",
+  ]);
+  const poll = [
+    "let deadline = Instant::now() + WAIT_LIMIT;",
+    "while !done() {",
+    "    assert!(Instant::now() < deadline);",
+    "    tokio::time::sleep(Duration::from_millis(5)).await;",
+    "}",
+  ].join("\n");
+  assert.deepEqual(rustTestClock("crates/x/tests/a.rs", poll), []);
+});
+
+test("in a Rust source only the #[cfg(test)] items count as tests", () => {
+  const source = [
+    "pub fn now() -> u64 { SystemTime::now() }",
+    "#[cfg(test)]",
+    "mod tests {",
+    "    const BRACE: char = '{';",
+    "    fn t() { let _ = SystemTime::now(); }",
+    "}",
+    "pub fn later() -> u64 { SystemTime::now() }",
+  ].join("\n");
+  assert.deepEqual(cfgTestRanges(source), [[1, 5]]);
+  assert.deepEqual(lines(rustTestClock("crates/x/src/lib.rs", source)), ["test-clock:5"]);
+});
+
+test("JS tests that read the date or wait with setTimeout are caught", () => {
+  const text = [
+    `const now = Date${""}.now();`,
+    `const when = new Date${""}();`,
+    "const fixed = new Date(0);",
+    "jest.setTimeout(10_000);",
+    `await new Promise((r) => set${""}Timeout(r, 100));`,
+  ].join("\n");
+  assert.deepEqual(lines(jsTestClock("src/__tests__/a.test.ts", text)), [
+    "test-clock:1",
+    "test-clock:2",
+    "test-clock:5",
+  ]);
+  assert.deepEqual(jsTestClock("src/core.ts", text), []);
+});
+
+test("@ts-ignore and a reasonless @ts-expect-error are caught", () => {
+  const text = [
+    "// @ts-ignore",
+    "// @ts-expect-error",
+    "// @ts-expect-error: the path parameter is required.",
+  ].join("\n");
+  assert.deepEqual(lines(tsSuppression("a.test.ts", text)), [
+    "ts-suppression:1",
+    "ts-suppression:2",
+  ]);
+});

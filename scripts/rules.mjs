@@ -1,0 +1,356 @@
+// The rules of scripts/check.mjs. Each rule is a pure function from a
+// tracked file's path and text to findings, so scripts/rules.test.mjs can
+// call it on small sources and see it fail. AGENTS.md lists every rule.
+//
+// A finding that is right to keep takes a marker on its line or on the line
+// above: `check-allow(<rule>): <reason>`. The reason is required.
+
+/** @typedef {{ rule: string, path: string, line: number, message: string }} Finding */
+
+const MARKER = /check-allow\(([a-z-]+)\):\s*(\S.*)?$/;
+
+/** Whether line `index` (0-based) or the line above carries a marker for `rule` with a reason. */
+function allowed(lines, index, rule) {
+  for (const candidate of [lines[index], lines[index - 1]]) {
+    const found = candidate?.match(MARKER);
+    const reason = found?.[2]?.replace(/(?:-->|\*\/)\s*$/, "") ?? "";
+    if (found?.[1] === rule && /\p{L}{3,}/u.test(reason)) return true;
+  }
+  return false;
+}
+
+/** Findings for every line that matches `pattern`, minus the lines a marker allows. */
+function scanLines(rule, path, text, pattern, message, keep = () => true) {
+  const lines = text.split("\n");
+  const findings = [];
+  lines.forEach((line, index) => {
+    for (const match of line.matchAll(pattern)) {
+      if (!keep(match, line)) continue;
+      if (allowed(lines, index, rule)) continue;
+      findings.push({ rule, path, line: index + 1, message: message(match) });
+      return;
+    }
+  });
+  return findings;
+}
+
+// Files whose text is not ours to write: licence texts are copied verbatim.
+const LICENCE = /(^|\/)LICEN[CS]E(\.[a-z]+)?$/;
+// Lock files and generated code repeat what tools wrote.
+const GENERATED =
+  /(^|\/)(generated\/|pnpm-lock\.yaml$|Cargo\.lock$)|\.gen\.ts$|^api\/openapi\.json$/;
+// Binary files have nothing to read.
+const BINARY = /\.(png|jpe?g|gif|webp|avif|ico|wasm|ttf|otf|woff2?)$/;
+// Machine-written test data: protocol vectors and their regressions.
+const VECTORS = /\/tests\/vectors\/|\.proptest-regressions$/;
+
+export function isText(path) {
+  return !BINARY.test(path);
+}
+
+// ---------------------------------------------------------------------------
+// Writing rules
+
+/** No em dashes anywhere. */
+export function emDash(path, text) {
+  return scanLines(
+    "em-dash",
+    path,
+    text,
+    /\u2014/g,
+    () => "em dash: use a comma, a colon, parentheses or two sentences instead",
+  );
+}
+
+/** No absolute paths into someone's home directory. */
+export function homePath(path, text) {
+  return scanLines(
+    "home-path",
+    path,
+    text,
+    /(?:\/home\/|\/Users\/)(?!runner\/)[A-Za-z0-9._-]+\/|[A-Za-z]:\\\\?Users\\/g,
+    (m) =>
+      `machine path ${m[0]}: write the path relative to the repository, or use $HOME or a temporary directory`,
+  );
+}
+
+// Addresses that name no person: documentation domains and no-reply senders.
+const EMAIL_ALLOWED = [
+  /@(?:[a-z0-9-]+\.)*example(?:\.(?:com|org|net))?$/i,
+  /@(?:[a-z0-9-]+\.)*(?:test|invalid|localhost)$/i,
+  /^noreply@/i,
+  /^no-reply@/i,
+  /@users\.noreply\.github\.com$/i,
+];
+
+/** No email addresses, except documentation examples and no-reply senders. */
+export function email(path, text) {
+  if (LICENCE.test(path) || GENERATED.test(path)) return [];
+  return scanLines(
+    "email",
+    path,
+    text,
+    /(?<![\w.%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\b/g,
+    (m) => `email address ${m[0]}: use an address at example.com, or leave it out`,
+    (m) => !EMAIL_ALLOWED.some((pattern) => pattern.test(m[0])),
+  );
+}
+
+// Words that keep their capital inside a sentence-case heading: names of
+// products, standards, languages and places. Add a word when a heading needs
+// it; a heading in title case is what the rule is for.
+const PROPER = new Set(
+  (
+    "Android Apple AGPL API APIs Argon2 AVIF BLAKE3 CI Cargo Clippy Compose Docker Expo English " +
+    "Europe European German Germany GitHub Google Gradle HLS HTTP HTTPS iOS JavaScript JSON " +
+    "Kyber Linux MLS ML-DSA ML-KEM NEON Node OpenAPI OpenMLS Postgres PostgreSQL React " +
+    "Redis RFC Rust S3 SDK Stripe SQL TypeScript UniFFI Unicode URL WebAssembly WebP " +
+    "Whitespace XChaCha20-Poly1305 Maestro Biome UTC UUID MIT"
+  ).split(" "),
+);
+
+/** The first word whose capital breaks sentence case, or undefined. */
+export function titleCaseWord(heading) {
+  const tokens = heading
+    .replace(/`[^`]*`/g, "code")
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    // A section number such as "10.2" is not the first word.
+    .replace(/^(?:[\d.]+\s+)+/, "")
+    .split(/[\s/]+/);
+  // The first word, and a word after a colon or a full stop, start a sentence.
+  let sentenceStart = true;
+  for (const token of tokens) {
+    const word = token.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
+    if (word === "") continue;
+    const capitalised = /^\p{Lu}\p{Ll}/u.test(word);
+    if (!sentenceStart && capitalised && !PROPER.has(word) && !PROPER.has(word.replace(/s$/, ""))) {
+      return word;
+    }
+    sentenceStart = /[:.?!]$/.test(token);
+  }
+  return undefined;
+}
+
+/** Markdown headings in sentence case. */
+export function headingCase(path, text) {
+  if (!path.endsWith(".md") || LICENCE.test(path)) return [];
+  const lines = text.split("\n");
+  const findings = [];
+  let fence = false;
+  lines.forEach((line, index) => {
+    if (/^\s*(```|~~~)/.test(line)) fence = !fence;
+    if (fence) return;
+    const heading = line.match(/^#{1,6}\s+(.*?)\s*#*\s*$/);
+    if (!heading) return;
+    const word = titleCaseWord(heading[1]);
+    if (word === undefined || allowed(lines, index, "heading-case")) return;
+    findings.push({
+      rule: "heading-case",
+      path,
+      line: index + 1,
+      message: `heading "${heading[1]}" is not in sentence case at "${word}": capitalise only the first word and names (a name missing from the list goes into PROPER in scripts/rules.mjs)`,
+    });
+  });
+  return findings;
+}
+
+// ---------------------------------------------------------------------------
+// Literals the secret scan in CI rejects
+
+// The one credential that may appear in a URL: the local development
+// database of compose.yaml, which CI's scan accepts.
+const DEV_CREDENTIAL = /^whitespace:whitespace@(?:localhost|127\.0\.0\.1)[:/]/;
+
+/** No URL with a user and password in it, the pattern the CI secret scan flags. */
+export function credentialUrl(path, text) {
+  if (GENERATED.test(path)) return [];
+  return scanLines(
+    "credential-url",
+    path,
+    text,
+    /\b[a-z][a-z0-9+.-]*:\/\/([^\s/:@'"`<>(){}$]+:[^\s/@'"`<>(){}$]*@[^\s/'"`]*)/gi,
+    (m) =>
+      `URL with a user and password (${m[0]}): the CI secret scan rejects it. Build it from parts at run time, such as format!("{scheme}://{user}:{password}@{host}"), or leave the credentials out`,
+    (m) => !DEV_CREDENTIAL.test(`${m[1]}/`),
+  );
+}
+
+const SECRET_PATTERNS = [
+  [/-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----/g, "a PEM private key"],
+  [/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g, "an AWS access key id"],
+  [/\bgh[pousr]_[A-Za-z0-9]{36,}\b|\bgithub_pat_[A-Za-z0-9_]{22,}\b/g, "a GitHub token"],
+  [/\bxox[abposr]-[A-Za-z0-9-]{10,}/g, "a Slack token"],
+  [/\b[rs]k_(?:live|test)_[A-Za-z0-9]{16,}\b/g, "a Stripe key"],
+  [/\bAIza[0-9A-Za-z_-]{35}\b/g, "a Google API key"],
+  [/\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g, "a JSON web token"],
+];
+
+/** No literal that looks like a token of a known service. */
+export function secretLiteral(path, text) {
+  if (GENERATED.test(path) || VECTORS.test(path)) return [];
+  return SECRET_PATTERNS.flatMap(([pattern, what]) =>
+    scanLines(
+      "secret-literal",
+      path,
+      text,
+      pattern,
+      () =>
+        `${what}: the CI secret scan rejects it. Generate test keys at run time, or split the literal so no part has the shape of a token`,
+    ),
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Tests that read the wall clock or wait for a fixed time
+//
+// A test that reads the date passes or fails by the hour it runs, and a test
+// that sleeps a fixed time and then asserts fails on a slow machine. A sleep
+// inside a loop that polls for a state until a deadline is the way to wait
+// (CONTRIBUTING.md), so a sleep with `loop`, `while`, a deadline or a
+// timeout in the lines before it passes. A monotonic `Instant::now` for a
+// deadline passes too; it does not depend on the date.
+
+/** Whether line `index` sits in a loop that polls until a deadline. */
+function inPoll(lines, index) {
+  return lines
+    .slice(Math.max(0, index - 10), index + 1)
+    .some((line) => /\b(?:loop|while|for)\b|deadline|\btimeout\(|tries/i.test(line));
+}
+
+const RUST_WALL_CLOCK =
+  /\b(?:SystemTime::now|OffsetDateTime::now_utc|OffsetDateTime::now_local|Utc::now|Local::now)\b/g;
+const RUST_SLEEP = /\b(?:thread::sleep|time::sleep)\b/g;
+
+const CLOCK_HELP =
+  "pass a fixed time through the code's clock type (UnixTime, ManualClock or the crate's test clock) instead. " +
+  "A test that must sign for a real process that reads the system clock keeps the call with check-allow(test-clock) and that reason";
+const SLEEP_HELP =
+  "wait for the state you expect in a loop with a deadline (as crates/ws-core/tests/common does), or pause tokio's clock and advance it";
+
+/** Whether a Rust file is test code as a whole. */
+export function isRustTestFile(path) {
+  return /(^|\/)(tests|benches)\/|(^|\/)tests?\.rs$|_tests?\.rs$|\/examples\/test_/.test(path);
+}
+
+/** The 0-based line ranges of `#[cfg(test)]` items in a Rust source. */
+export function cfgTestRanges(text) {
+  const lines = text.split("\n");
+  const ranges = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (!/^\s*#\[cfg\(test\)\]/.test(lines[i])) continue;
+    let depth = 0;
+    let opened = false;
+    let end = i;
+    for (let j = i + 1; j < lines.length; j++) {
+      const code = lines[j]
+        .replace(/\/\/.*$/, "")
+        .replace(/"(?:\\.|[^"\\])*"/g, '""')
+        .replace(/'(?:\\.|[^'\\])'/g, "''");
+      for (const c of code) {
+        if (c === "{") {
+          depth++;
+          opened = true;
+        } else if (c === "}") depth--;
+      }
+      end = j;
+      if (opened && depth <= 0) break;
+      if (!opened && /;\s*$/.test(code) && !/^\s*#/.test(code)) break;
+    }
+    ranges.push([i, end]);
+    i = end;
+  }
+  return ranges;
+}
+
+/** No wall clock and no fixed sleeps in Rust test code. */
+export function rustTestClock(path, text) {
+  if (!path.endsWith(".rs")) return [];
+  const lines = text.split("\n");
+  const findings = [
+    ...scanLines(
+      "test-clock",
+      path,
+      text,
+      RUST_WALL_CLOCK,
+      (m) => `${m[0]} in a test reads the date: ${CLOCK_HELP}`,
+    ),
+    ...scanLines(
+      "test-clock",
+      path,
+      text,
+      RUST_SLEEP,
+      (m) => `${m[0]} outside a polling loop in a test: ${SLEEP_HELP}`,
+      (_, line) => !inPoll(lines, lines.indexOf(line)),
+    ),
+  ];
+  if (isRustTestFile(path)) return findings;
+  const ranges = cfgTestRanges(text);
+  return findings.filter(({ line }) => ranges.some(([a, b]) => line - 1 >= a && line - 1 <= b));
+}
+
+/** Whether a JS or TS file is a test or test support. */
+export function isJsTestFile(path) {
+  return (
+    /\.(?:ts|tsx|js|mjs|cjs)$/.test(path) &&
+    /(^|\/)(__tests__|test|tests|testing)\/|\.test\.[cm]?[jt]sx?$|jest\.[\w.]*setup\.[jt]s$/.test(
+      path,
+    )
+  );
+}
+
+/** No wall clock and no fixed waits in JS tests. */
+export function jsTestClock(path, text) {
+  if (!isJsTestFile(path)) return [];
+  const lines = text.split("\n");
+  return [
+    ...scanLines(
+      "test-clock",
+      path,
+      text,
+      /\bDate\.now\(\)|\bnew Date\(\)/g,
+      (m) =>
+        `${m[0]} in a test reads the date: pass a fixed clock (such as a Clock of @whitespace/crypto) or use jest's fake timers with a set system time`,
+    ),
+    ...scanLines(
+      "test-clock",
+      path,
+      text,
+      /(?<![.\w])setTimeout\(/g,
+      () =>
+        "setTimeout outside a polling loop in a test: wait for the state with a deadline, or use jest's fake timers and advance them",
+      (_, line) => !inPoll(lines, lines.indexOf(line)),
+    ),
+  ];
+}
+
+// ---------------------------------------------------------------------------
+// Escape hatches in TypeScript that Biome does not cover
+
+/** `@ts-expect-error` and `@ts-ignore` need a reason after them. */
+export function tsSuppression(path, text) {
+  if (!/\.(?:ts|tsx)$/.test(path) || GENERATED.test(path)) return [];
+  return scanLines(
+    "ts-suppression",
+    path,
+    text,
+    /@ts-(expect-error|ignore|nocheck)\b(.*)$/g,
+    (m) =>
+      m[1] === "expect-error"
+        ? "@ts-expect-error without a reason: say after it, on the same line, why the line must not type-check"
+        : `@ts-${m[1]}: fix the type instead, or use @ts-expect-error with a reason in a test of the types`,
+    (m) => m[1] !== "expect-error" || !/[\p{L}]{3,}/u.test(m[2]),
+  );
+}
+
+/** The rules that look at one file at a time. */
+export const FILE_RULES = [
+  emDash,
+  homePath,
+  email,
+  headingCase,
+  credentialUrl,
+  secretLiteral,
+  rustTestClock,
+  jsTestClock,
+  tsSuppression,
+];

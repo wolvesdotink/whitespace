@@ -269,6 +269,7 @@ async fn serve(base: &str, database: &str) -> Result<(), Error> {
     let audience = Audience::of(hub_root.verifying_key());
     let media_key = HubMediaKey::generate()?;
     let directory_key = DirectoryKey::generate()?;
+    // check-allow(test-clock): the hub this starts checks its certificates against the system clock.
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)?
         .as_secs();
