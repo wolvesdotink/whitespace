@@ -126,8 +126,8 @@ const button = (name: string) => screen.findByRole("button", { name }, WAIT);
 
 /**
  * A second copy of this device's session, as another tab would load it from
- * the same store. It publishes a post, which the app cannot do yet, and
- * later shows that the hub refuses the key the app signed out.
+ * the same store. It publishes a post from outside the screens, and later
+ * shows that the hub refuses the key the app signed out.
  */
 async function copyOfSession(browser: Browser) {
   const copy = new MemorySecretStore();

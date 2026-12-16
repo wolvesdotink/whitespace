@@ -151,12 +151,6 @@ export class PagedList<T extends { readonly id: string }> {
     if (items.length !== current.items.length) this.#set({ ...current, items });
   }
 
-  /** Replaces items in place, without asking the hub. */
-  map(change: (item: T) => T): void {
-    const current = this.#snapshot;
-    this.#set({ ...current, items: current.items.map(change) });
-  }
-
   /** Says that the list may have changed: the next `load` reads it again. */
   markStale(): void {
     if (!this.#snapshot.stale) this.#set({ ...this.#snapshot, stale: true });

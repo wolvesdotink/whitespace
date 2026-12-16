@@ -1,0 +1,243 @@
+// Another account's page by handle: its states, its posts, the follow
+// control with each of the hub's answers, and no numbers anywhere.
+
+import { MESSAGES } from "@whitespace/i18n";
+import { palettes } from "@whitespace/ui";
+import { fireEvent, screen } from "expo-router/testing-library";
+import { LONG_HANDLE, LONG_NAME, RTL_NAME, RTL_TEXT } from "../testing/fixtures";
+import {
+  deferred,
+  memoryApi,
+  OWN,
+  profileOf,
+  refused,
+  textPost,
+  type World,
+} from "../testing/memoryApi";
+import { type Look, renderScreens } from "../testing/screens";
+
+const en = MESSAGES.en;
+const de = MESSAGES.de;
+const B = "b".repeat(32);
+const C = "c".repeat(32);
+// 300 graphemes with 5 line breaks: the most a bio may hold.
+const LONG_BIO = Array.from({ length: 6 }, (_, i) => `${i + 1}`.padEnd(49, "ü")).join("\n");
+
+function world(): Partial<World> {
+  return {
+    profiles: new Map([
+      [B, profileOf(B, LONG_HANDLE, LONG_NAME, LONG_BIO)],
+      [C, profileOf(C, "noa", RTL_NAME, RTL_TEXT)],
+      [OWN, profileOf(OWN, "quill", "Quill")],
+    ]),
+    posts: new Map([
+      [
+        B,
+        [
+          textPost("b2", B, "Second post", 1_800_000_200),
+          textPost("b1", B, "First post", 1_800_000_100),
+        ],
+      ],
+    ]),
+  };
+}
+
+async function openPage(memory: ReturnType<typeof memoryApi>, path: string, look: Look = {}) {
+  await renderScreens(memory.api, {}, path, look);
+}
+
+const followButton = () => screen.findByRole("button", { name: en["follow.follow"] });
+
+describe("a found page", () => {
+  it.each(["light", "dark"] as const)(
+    "shows a 60-character name, the handle, a full bio and the posts in %s",
+    async (scheme) => {
+      const memory = memoryApi(world());
+      await openPage(memory, `/u/${LONG_HANDLE}`, { scheme });
+      const name = await screen.findByRole("heading", { name: LONG_NAME });
+      expect(name).toHaveStyle({ color: palettes[scheme].onPanel });
+      expect(screen.getByText(`@${LONG_HANDLE}`)).toBeOnTheScreen();
+      expect(screen.getByText(LONG_BIO)).toBeOnTheScreen();
+      expect(await screen.findByText("Second post")).toBeOnTheScreen();
+      expect(screen.getByText("First post")).toBeOnTheScreen();
+    },
+  );
+
+  it("shows no numbers about the account", async () => {
+    const memory = memoryApi({ ...world(), followers: [B] });
+    await openPage(memory, `/u/${LONG_HANDLE}`);
+    await screen.findByText("Second post");
+    expect(screen.getByTestId("account-page")).not.toHaveTextContent(/\d+ (people|follow)/i);
+    expect(memory.requests).not.toContain("GET /social/me");
+  });
+
+  it("keeps a right-to-left name and bio, and says when there are no posts", async () => {
+    await openPage(memoryApi(world()), "/u/noa");
+    expect(await screen.findByRole("heading", { name: RTL_NAME })).toBeOnTheScreen();
+    expect(screen.getByText(RTL_TEXT)).toBeOnTheScreen();
+    expect(await screen.findByText(`${RTL_NAME} has not posted anything yet.`)).toBeOnTheScreen();
+  });
+
+  it("takes the handle with an @ and in capitals", async () => {
+    await openPage(memoryApi(world()), "/u/@NOA");
+    expect(await screen.findByRole("heading", { name: RTL_NAME })).toBeOnTheScreen();
+  });
+
+  it("speaks German", async () => {
+    await openPage(memoryApi(world()), "/u/noa", { locale: "de" });
+    expect(await screen.findByRole("button", { name: de["follow.follow"] })).toBeOnTheScreen();
+    expect(screen.getByRole("button", { name: de["accountPage.refresh"] })).toBeOnTheScreen();
+  });
+
+  it("says why the posts did not load and tries again", async () => {
+    const memory = memoryApi(world());
+    memory.queue("readPostsOf", refused({ kind: "unreachable" }));
+    await openPage(memory, `/u/${LONG_HANDLE}`);
+    expect(await screen.findByText(en["problem.unreachable"])).toBeOnTheScreen();
+    await fireEvent.press(
+      screen.getAllByRole("button", { name: en["common.tryAgain"] })[0] as never,
+    );
+    expect(await screen.findByText("Second post")).toBeOnTheScreen();
+  });
+});
+
+describe("following", () => {
+  it("follows and unfollows without asking, and the hub gets each once", async () => {
+    const memory = memoryApi(world());
+    await openPage(memory, "/u/noa");
+    await fireEvent.press(await followButton());
+    expect(await screen.findByText(`You follow ${RTL_NAME}.`)).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole("button", { name: en["follow.unfollow"] }));
+    expect(await followButton()).toBeOnTheScreen();
+    expect(memory.requests.filter((r) => r.includes("/social/following/"))).toEqual([
+      `GET /social/following/${C}`,
+      `PUT /social/following/${C}`,
+      `DELETE /social/following/${C}`,
+    ]);
+    expect(memory.world.following).toEqual([]);
+  });
+
+  it("says that it is checking until the hub answers", async () => {
+    const memory = memoryApi(world());
+    memory.queue("readFollow", new Promise(() => {}));
+    await openPage(memory, "/u/noa");
+    expect(await screen.findByText(en["follow.checking"])).toBeOnTheScreen();
+    expect(screen.queryByRole("button", { name: en["follow.follow"] })).toBeNull();
+  });
+
+  it("shows the change in flight and takes no second press", async () => {
+    const memory = memoryApi(world());
+    const answer = deferred<{ ok: true; value: null }>();
+    memory.queue("setFollow", answer.promise);
+    await openPage(memory, "/u/noa");
+    await fireEvent.press(await followButton());
+    const busy = screen.getByRole("button", { name: en["follow.following"] });
+    expect(busy).toBeDisabled();
+    await fireEvent.press(busy);
+    answer.resolve({ ok: true, value: null });
+    expect(await screen.findByRole("button", { name: en["follow.unfollow"] })).toBeOnTheScreen();
+    expect(memory.count("PUT /social/following/")).toBe(1);
+  });
+
+  it("says that the following limit is reached and stays unfollowed", async () => {
+    const memory = memoryApi(world());
+    memory.queue("setFollow", refused({ kind: "following_limit" }));
+    await openPage(memory, "/u/noa");
+    await fireEvent.press(await followButton());
+    expect(await screen.findByText(en["problem.followingLimit"])).toBeOnTheScreen();
+    expect(screen.getByRole("button", { name: en["follow.follow"] })).toBeEnabled();
+  });
+
+  it("says that the account no longer exists", async () => {
+    const memory = memoryApi({ ...world(), deleted: new Set([C]) });
+    await openPage(memory, "/u/noa");
+    await fireEvent.press(await followButton());
+    expect(await screen.findByText(en["problem.accountDeleted"])).toBeOnTheScreen();
+    expect(memory.world.following).toEqual([]);
+  });
+
+  it("says why it could not tell whether you follow, and asks again", async () => {
+    const memory = memoryApi({ ...world(), following: [C] });
+    memory.queue("readFollow", refused({ kind: "server" }));
+    await openPage(memory, "/u/noa");
+    expect(await screen.findByText(en["problem.server"])).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole("button", { name: en["common.tryAgain"] }));
+    expect(await screen.findByText(`You follow ${RTL_NAME}.`)).toBeOnTheScreen();
+  });
+
+  it("puts the follow control in a bottom bar with targets of at least 44 pt", async () => {
+    await openPage(memoryApi(world()), "/u/noa");
+    const button = await followButton();
+    expect(button).toHaveStyle({ minHeight: 44 });
+    expect(screen.getByTestId("account-actions")).toBeOnTheScreen();
+  });
+});
+
+describe("a page that is not there", () => {
+  it("says no one has an unknown handle", async () => {
+    const memory = memoryApi(world());
+    await openPage(memory, "/u/nobody");
+    expect(
+      await screen.findByRole("heading", { name: en["accountPage.missingTitle"] }),
+    ).toBeOnTheScreen();
+    expect(screen.getByText(/@nobody/)).toBeOnTheScreen();
+    expect(memory.requests).toEqual(["GET /profiles/nobody"]);
+  });
+
+  it("asks the hub nothing for a handle the rules rule out", async () => {
+    const memory = memoryApi(world());
+    await openPage(memory, "/u/a");
+    expect(
+      await screen.findByRole("heading", { name: en["accountPage.missingTitle"] }),
+    ).toBeOnTheScreen();
+    expect(memory.requests).toEqual([]);
+  });
+
+  it("leads from a changed handle to the new one", async () => {
+    const memory = memoryApi(world());
+    await openPage(memory, `/u/oldnoa?account=${C}`);
+    expect(
+      await screen.findByRole("heading", { name: en["accountPage.movedTitle"] }),
+    ).toBeOnTheScreen();
+    expect(screen.getByText(`${RTL_NAME} now uses @noa.`)).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole("link", { name: "Open @noa" }));
+    expect(await screen.findByRole("heading", { name: RTL_NAME })).toBeOnTheScreen();
+  });
+
+  it("shows the account behind the link when someone else took its old handle", async () => {
+    const memory = memoryApi(world());
+    await openPage(memory, `/u/${LONG_HANDLE}?account=${C}`);
+    expect(
+      await screen.findByRole("heading", { name: en["accountPage.movedTitle"] }),
+    ).toBeOnTheScreen();
+  });
+
+  it("says that a deleted account was deleted", async () => {
+    const D = "d".repeat(32);
+    const memory = memoryApi({ ...world(), deleted: new Set([D]) });
+    await openPage(memory, `/u/gone?account=${D}`);
+    expect(
+      await screen.findByRole("heading", { name: en["accountPage.deletedTitle"] }),
+    ).toBeOnTheScreen();
+    expect(memory.requests).toEqual([
+      "GET /profiles/gone",
+      `GET /profiles/by-account/${D}`,
+      `GET /identity/accounts/${D}/deletion`,
+    ]);
+  });
+
+  it("says why the page did not load and tries again", async () => {
+    const memory = memoryApi(world());
+    memory.queue("readProfileByHandle", refused({ kind: "unreachable" }));
+    await openPage(memory, "/u/noa");
+    expect(await screen.findByText(en["problem.unreachable"])).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole("button", { name: en["common.tryAgain"] }));
+    expect(await screen.findByRole("heading", { name: RTL_NAME })).toBeOnTheScreen();
+  });
+
+  it("opens the profile tab for the account's own handle", async () => {
+    await openPage(memoryApi(world()), "/u/quill");
+    expect(await screen.findByText("profile screen")).toBeOnTheScreen();
+    expect(screen).toHavePathname("/profile");
+  });
+});

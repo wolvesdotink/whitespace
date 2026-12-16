@@ -3,7 +3,7 @@
 
 import { MESSAGES } from "@whitespace/i18n";
 import { palettes, ThemeProvider } from "@whitespace/ui";
-import { act, fireEvent, renderRouter, screen } from "expo-router/testing-library";
+import { act, fireEvent, renderRouter, screen, within } from "expo-router/testing-library";
 import type { ReactNode } from "react";
 import { IntlProvider } from "react-intl";
 import { Text } from "react-native";
@@ -97,6 +97,9 @@ async function renderProfile(
       index: () => wrap(<OwnProfileScreen api={api} />),
       "edit-profile": () => <Text>edit screen</Text>,
       account: () => <Text>account screen</Text>,
+      followers: () => <Text>followers screen</Text>,
+      following: () => <Text>following screen</Text>,
+      create: () => <Text>create screen</Text>,
     },
     { initialUrl: "/" },
   );
@@ -347,5 +350,91 @@ describe("the timeline", () => {
     const more = await screen.findByRole("button", { name: en["feed.readMore"] });
     await fireEvent.press(more);
     expect(await screen.findByRole("button", { name: en["feed.showLess"] })).toBeOnTheScreen();
+  });
+});
+
+describe("the own lists", () => {
+  it.each([
+    ["ownProfile.followersLink", "followers screen"],
+    ["ownProfile.followingLink", "following screen"],
+  ] as const)("leads to a list through %s", async (id, target) => {
+    const { api } = fakeApi({});
+    await renderProfile(api);
+    await fireEvent.press(await screen.findByRole("link", { name: en[id] }));
+    expect(await screen.findByText(target)).toBeOnTheScreen();
+  });
+
+  it("leads from the empty timeline to the composer", async () => {
+    const { api } = fakeApi({});
+    await renderProfile(api);
+    await fireEvent.press(await screen.findByRole("button", { name: en["timeline.emptyAction"] }));
+    expect(await screen.findByText("create screen")).toBeOnTheScreen();
+  });
+});
+
+describe("deleting a post", () => {
+  const twoPosts = (): Outcome<PostsPage> => ({
+    ok: true,
+    value: {
+      posts: [text("p2", "Keep me", 1_800_000_100), text("p1", "Delete me")],
+      nextCursor: null,
+    },
+  });
+
+  async function openMenuOf(label: string) {
+    await screen.findByText(label);
+    const menus = screen.getAllByRole("button", { name: en["postMenu.label"] });
+    const index = label === "Keep me" ? 0 : 1;
+    await fireEvent.press(menus[index] as never);
+  }
+
+  it("asks first, then deletes the post and takes it off the timeline", async () => {
+    const base = fakeApi({ posts: [twoPosts()] }).api;
+    const deletePost = jest.fn(
+      async (_id: string): Promise<Outcome<null>> => ({ ok: true, value: null }),
+    );
+    await renderProfile({ ...base, deletePost });
+    await openMenuOf("Delete me");
+    expect(screen.getByRole("button", { name: en["postMenu.label"], expanded: true })).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: en["postMenu.delete"] }));
+    expect(screen.getByText(en["postMenu.confirm"])).toBeOnTheScreen();
+    expect(deletePost).not.toHaveBeenCalled();
+    await fireEvent.press(
+      within(screen.getByTestId("confirm")).getByRole("button", { name: en["postMenu.delete"] }),
+    );
+    expect(deletePost).toHaveBeenCalledWith("p1");
+    expect(deletePost).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("Delete me")).toBeNull();
+    expect(screen.getByText("Keep me")).toBeOnTheScreen();
+  });
+
+  it("deletes nothing when the person cancels", async () => {
+    const base = fakeApi({ posts: [twoPosts()] }).api;
+    const deletePost = jest.fn(async (): Promise<Outcome<null>> => ({ ok: true, value: null }));
+    await renderProfile({ ...base, deletePost });
+    await openMenuOf("Delete me");
+    await fireEvent.press(screen.getByRole("button", { name: en["postMenu.delete"] }));
+    await fireEvent.press(screen.getByRole("button", { name: en["common.cancel"] }));
+    expect(deletePost).not.toHaveBeenCalled();
+    expect(screen.getByText("Delete me")).toBeOnTheScreen();
+  });
+
+  it("says why the deletion failed, keeps the post and tries again", async () => {
+    const base = fakeApi({ posts: [twoPosts()] }).api;
+    const deletePost = jest
+      .fn<Promise<Outcome<null>>, [string]>()
+      .mockResolvedValueOnce({ ok: false, problem: { kind: "unreachable" } })
+      .mockResolvedValueOnce({ ok: true, value: null });
+    await renderProfile({ ...base, deletePost });
+    await openMenuOf("Delete me");
+    await fireEvent.press(screen.getByRole("button", { name: en["postMenu.delete"] }));
+    await fireEvent.press(
+      within(screen.getByTestId("confirm")).getByRole("button", { name: en["postMenu.delete"] }),
+    );
+    expect(await screen.findByText(en["problem.unreachable"])).toBeOnTheScreen();
+    expect(screen.getByText("Delete me")).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole("button", { name: en["common.tryAgain"] }));
+    expect(screen.queryByText("Delete me")).toBeNull();
+    expect(deletePost).toHaveBeenCalledTimes(2);
   });
 });
