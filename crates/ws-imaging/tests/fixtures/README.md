@@ -19,8 +19,15 @@ The PNG, APNG and WebP images of the tests are drawn and encoded in code, with t
 python3 -I hints_reference.py
 ```
 
-`make_reference.py` builds the cases of `src/reference.rs`, which compare the crate's pixels with Pillow's: JPEGs written by its own small encoder (any sampling, scan script, restart interval, colour transform and padding of edge blocks) and by Pillow, PNGs of every colour type and depth written by its own encoder, and WebPs written by Pillow, plus a raw alpha plane for each filter. It decodes each with Pillow 12.1.1 (libjpeg-turbo 2.1.5, libwebp 1.5.0) and prints one line per case to `reference.txt`: the file in hex, and the pixels Pillow gives, as hex for a JPEG and as a hash where the decoders must agree exactly. Its header says what each check means. The test needs neither Pillow nor Python:
+`make_reference.py` builds the cases of `src/reference.rs`, which compare the crate's pixels with Pillow's: JPEGs written by its own small encoder (any sampling, scan script, restart interval, colour transform and padding of edge blocks) and by Pillow, PNGs of every colour type and depth written by its own encoder, and WebPs written by Pillow, plus a raw alpha plane for each filter. It decodes each with Pillow 12.1.1 (libjpeg-turbo 2.1.5, libwebp 1.5.0) and prints one line per case to `reference.txt`: the file in hex, and a hash of the pixels Pillow gives, which the crate's must equal, or the refusal the walk must give. Its header says what each check means. The test needs neither Pillow nor Python:
 
 ```sh
 python3 -I make_reference.py > reference.txt
+```
+
+`sweep.py` runs the larger comparison behind the cases: about 20,000 JPEG files of every sampling, size up to 20 by 20 and more, padding, restart interval, table and bound, and Pillow's own output at every quality, or a differential fuzz of random files for a given number of seconds. It writes them to a scratch directory, has the crate decode them through the ignored test `reference::sweep`, and checks that each accepted file decodes to exactly Pillow's pixels and each other file is refused. It needs Pillow and a Rust toolchain:
+
+```sh
+python3 -I sweep.py sweep
+python3 -I sweep.py fuzz 1200
 ```

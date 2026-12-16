@@ -2,7 +2,7 @@
 
 Inspects untrusted image bytes for the hub and derives display hints and a small preview from them. The media module will call it in the publish gate (storage protocol section 8), and the posts module for the pixel size check and the display hints (posts protocol sections 10.4, 10.5 and 12.1). Neither calls it yet.
 
-The crate has no I/O and no state. Every call is synchronous. A 12-megapixel photo takes from about 0.1 to 0.3 seconds of CPU time, an image at the largest allowed size over a second, and the decoder holds memory up to the `max_decoded_bytes` estimate (see "Limits" for what it covers), so callers on the async runtime run it on a blocking thread (`tokio::task::spawn_blocking`) and bound how many run at once.
+The crate has no I/O and no state. Every call is synchronous. A 12-megapixel photo takes from about 0.1 to 0.5 seconds of CPU time, and an image at the largest allowed size several seconds (a JPEG of 2^26 pixels of noise up to about 4.5), and the decoder holds memory up to the `max_decoded_bytes` estimate (see "Limits" for what it covers), so callers on the async runtime run it on a blocking thread (`tokio::task::spawn_blocking`) and bound how many run at once.
 
 ## The trait
 
@@ -22,7 +22,7 @@ pub trait MediaProcessor: Send + Sync {
 
 | Type | Decoded | Notes |
 |---|---|---|
-| `image/jpeg` | yes | Baseline and extended sequential Huffman coding, one scan, 8 bits, grey or three components. Progressive, arithmetic, lossless and hierarchical JPEGs, other precisions, four components and the kinds under "Where the decoders disagree" are refused as malformed |
+| `image/jpeg` | yes | Baseline and extended sequential Huffman coding, one scan, 8 bits, grey or three components, decoded by the crate's own decoder exactly as libjpeg-turbo decodes them. Progressive, arithmetic, lossless and hierarchical JPEGs, other precisions, four components, samplings other than those under "Samplings", blocks outside the bounds under "Bounds" and the other kinds under "Pixels as viewers show them" are refused as malformed |
 | `image/png` | yes | Every colour type and bit depth, interlaced or not, APNG whose image data is its first frame |
 | `image/webp` | yes | Lossy, lossless, with alpha, animated |
 | `image/avif` | no | `unsupported_type`, see "Not here yet" |
@@ -30,91 +30,107 @@ pub trait MediaProcessor: Send + Sync {
 
 Before any decoder runs, a walk of our own reads the structure of the file in one pass: JPEG markers, PNG chunks or RIFF chunks. It enforces the limits it can read there, accepts only the metadata blocks listed under "Metadata" and parses them, checks that every segment or chunk it accepts is as long as its fields, and checks that the file ends where its format says. Per format it also checks that the image data holds one image and ends where that image ends:
 
-- JPEG: the file is sequential and has exactly one scan, with every component in the frame's order. The walk reads every Huffman code of that scan, without decoding pixels, and refuses data after the last block of the scan or of a restart interval, a scan that ends before its last block, and a restart marker that is out of order, missing, extra, or present without a restart interval. Application segments must come before the frame header, quantisation tables before the scan, and the restart interval, at most once, before the scan too. Progressive JPEGs are refused (decision 17).
+- JPEG: the file is sequential and has exactly one scan, with every component in the frame's order. The walk reads every Huffman code of that scan, without decoding pixels, and refuses data after the last block of the scan or of a restart interval, a scan that ends before its last block, and a restart marker that is out of order, missing, extra, or present without a restart interval. Application segments must come before the frame header, quantisation tables before the scan, and the restart interval, at most once, before the scan too. Progressive JPEGs are refused (decision 17). The coefficients of every block must lie inside the bounds under "Bounds".
 - PNG: after the limits are checked, it inflates each zlib stream of image data once more with `miniz_oxide`, into a ring buffer of 32 KiB, and refuses a stream that does not give exactly the rows of its frame, does not end with its last chunk, names a preset dictionary, or whose Adler-32 checksum is wrong. The png crate stops reading once it has the rows and ignores the rest, so without this a second image could follow the first in the image data. The png crate also ignores the checksum by default, so on that point the walk is stricter than the decoder.
 - WebP: a still image holds exactly one `VP8 ` or `VP8L` chunk, after at most one `ALPH` chunk and only before a `VP8 `, and an `ALPH` chunk only when the extended header announces alpha; a simple WebP holds nothing else; an animation holds image chunks only inside its frames, one in each, and each frame lies inside the canvas. The walk reads the header of every bitstream: a `VP8 ` key frame with its start code and a first partition that fits in the chunk, or a `VP8L` signature with version 0. The size in that header must equal the canvas of an extended still image or the frame of an animation, since image-webp decodes a whole lossy frame before it compares the sizes; a simple WebP takes its size from it. A raw alpha plane must hold exactly one byte per pixel, and reserved bits in the extended, alpha and frame headers must be 0. The byte that pads an odd-sized chunk must be 0, and the flags of the extended header must name exactly the `ICCP`, `EXIF`, `XMP ` and `ANIM` chunks present, as libwebp writes them.
 
-Only then does the decoder run. The two extra passes cost time. On a 12-megapixel photo, the JPEG pass added about 40 ms to a decode of about 70 ms, and the second inflate about 90 ms to a PNG decode of about 65 ms (measured on a busy machine, so roughly).
+Only then does the decoder run. The extra passes cost time. The JPEG decoder reads the scan the walk has read: on a 12-megapixel 4:2:0 photo the walk takes about 90 ms of about 290 ms. The second inflate adds about 90 ms to a PNG decode of about 65 ms. Both were measured on a busy machine, so roughly.
 
-## Where the decoders disagree
+## Pixels as viewers show them
 
-The hub scans the pixels its decoders give and derives the hints and the preview from them, so those must be the pixels viewers see. Browsers decode JPEG with libjpeg-turbo and WebP with libwebp, and PNG by the rules libpng follows. So the walk refuses every kind of file that the crate's decoders show otherwise, even when the file is valid: otherwise a client could upload a picture that the hub sees as black and viewers see as something else.
+The hub scans the pixels its decoders give and derives the hints and the preview from them, so those must be the pixels viewers see: otherwise a client could upload a picture that the hub sees as black and viewers see as something else. Browsers decode JPEG with libjpeg-turbo and WebP with libwebp, and PNG by the rules libpng follows. PNG and WebP decoding is specified to the bit, and the png crate and image-webp follow it. JPEG decoding is not: each decoder rounds its inverse DCT, chroma upsampling and colour conversion its own way, and treats values outside the sample range its own way. So the crate decodes JPEG with a decoder of its own that computes what libjpeg-turbo computes (decision 22), and the walk refuses every JPEG that this decoder does not show exactly as libjpeg-turbo does.
 
-The comparison behind this decoded files of each kind with the crate and with Pillow 12.1.1 (libjpeg-turbo 2.1.5, libwebp 1.5.0), on 2026-12-16. The files came from Pillow and from small encoders written for the purpose, which can write any sampling, scan script, restart interval, colour transform, padding of a block past the image's edge and PNG bit depth.
+### The JPEG decoder
 
-For JPEG, 37,810 files: each sampling named in the tables below, and others that luma does not lead, at every size from 1 by 1 to 20 by 20 and at 15 other sizes up to 200 by 150, with the padding of edge blocks as encoders write it (the edge sample repeated) and two hostile paddings; restart intervals, 16-bit quantisation tables, extended frames, component identifiers and EXIF orientations; and Pillow's own output at qualities 1, 50, 95 and 100 with each subsampling. The walk refuses 6,720 of them and accepts 31,090. Inside the image, none of the accepted files differs from Pillow by more than 4 levels per channel. The last row and the last column differ by more in subsampled files of even width or height; see "The outermost row and column" below. The PNG and WebP files of an earlier run of the same comparison decode exactly, apart from PNGs Pillow decodes wrongly (below).
+`src/baseline.rs` computes what libjpeg-turbo 2.1.5 computes in its default path, the one Pillow uses: the accurate integer inverse DCT, smooth ("fancy") chroma upsampling and no scaling. Each step follows one libjpeg-turbo routine, with its constants and its rounding:
 
-`src/reference.rs` keeps 210 of the files, with Pillow's output, as a test that does not need Pillow; `tests/fixtures/make_reference.py` made them, and writes `reference.txt` again byte for byte.
+| Step | libjpeg-turbo routine |
+|---|---|
+| Dequantisation and inverse DCT | `jpeg_idct_islow` in `jidctint.c` |
+| Range limit | the table of `prepare_range_limit_table` in `jdmaster.c` |
+| Chroma upsampling | `h2v1_fancy_upsample`, `h2v2_fancy_upsample` and `h1v2_fancy_upsample` in `jdsample.c`, and its plain `h2v1_upsample` and `h2v2_upsample` for chroma at most 2 samples wide, as `jinit_upsampler` picks them. The row above the first and the row below the last are those rows themselves, as `jdmainct.c` sets them (`make_funny_pointers`, `set_bottom_pointers`), and no upsampler reads a sample past the component's own width or height |
+| Colour conversion | `ycc_rgb_convert` with the tables of `build_ycc_rgb_table` in `jdcolor.c`, and `rgb_rgb_convert` for a file coded as RGB; grey is copied |
 
-| Kind | Largest difference | What the walk does |
-|---|---|---|
-| JPEG grey, and YCbCr at 4:4:4, 4:2:2, 4:2:0, 4:4:0, 4:1:1, 4:1:0 and other samplings that luma leads, from 1 by 1, also as Pillow writes them | Within 4 levels, except the last row and column of even-sized subsampled images (see "The outermost row and column") and images too narrow for libjpeg's smooth upsampling, which the walk refuses | Accepts |
-| JPEG with luma sampled most finely and other uneven factors that divide it, such as Y 2x2, Cb 1x2, Cr 2x1 | as above | Accepts |
-| JPEG with a component at half luma's horizontal rate and half or all of its vertical rate (4:2:2, 4:2:0 and their uneven kin), 4 pixels wide or narrower | up to 76 levels inside the image at 2 to 4 pixels: libjpeg repeats the samples there and smooths them in wider images, zune-jpeg always smooths | Refuses, malformed |
-| JPEG with restart intervals, also with fill bytes before the markers | as without them | Accepts |
-| JPEG coded as RGB, with the identifiers `R`, `G`, `B`, as Pillow writes it with `keep_rgb` | 1 level | Accepts |
-| JPEG with EXIF orientation 1 to 8 | the same pixels, turned as Pillow's `exif_transpose` turns them | Accepts, applies the orientation |
-| JPEG progressive, from Pillow, from the small encoder with libjpeg's and a mozjpeg-style scan script, complete or with scans missing | up to 96 levels where scans leave coefficients incomplete: libjpeg smooths the blocks, zune-jpeg does not | Refuses, malformed, every progressive file (decision 17) |
-| JPEG sequential of more than one scan, such as one scan per component | 255 levels at 4:2:0; at 4:4:4 the files tried matched | Refuses, malformed, at any sampling |
-| JPEG with chroma sampled more finely than luma across, such as Y 1x1 with Cb and Cr 2x1 | 248 levels | Refuses, malformed: luma must have the largest factors, and other factors must divide them |
-| JPEG whose factors do not divide luma's, or with more than 10 blocks per MCU | libjpeg refuses them | Refuses, malformed |
-| JPEG with a luma factor of 3 across, or Y 1x4 with chroma 1x2 | libjpeg decodes them, zune-jpeg refuses them | Refuses, malformed, with the decoder's reason |
-| JPEG scan whose components are out of the frame's order | libjpeg refuses it | Refuses, malformed |
-| JPEG of three components whose headers the decoders read as different colour codings: the identifiers `R`, `G`, `B` with a JFIF header or an Adobe transform other than 0, or other identifiers with an Adobe transform other than 1 | up to 255 levels; some matched in the files tried, but zune-jpeg and libjpeg choose the coding by different rules | Refuses, malformed |
-| JPEG of four components, CMYK or YCCK, with or without the Adobe segment | 255 levels with Adobe transform 1; otherwise both convert without the embedded profile, which viewers apply | Refuses, malformed |
-| JPEG application segment after the frame header, such as an Adobe segment after the frame header or the scan | up to 255 levels for an Adobe segment: the decoders apply it at different points | Refuses, malformed |
-| JPEG quantisation table or restart interval after the scan, or a second restart interval | none in the files tried | Refuses, malformed: no encoder writes them, and decoders may apply them at different points |
-| PNG of colour types 0, 2, 3, 4 and 6 at every bit depth they allow, interlaced or not, with `tRNS` | none, against the specification where Pillow is wrong | Accepts |
-| PNG with `sRGB`, `cHRM`, `iCCP`, a `gAMA` near sRGB's or a `cICP` that names sRGB | none against Pillow, which does no colour management either | Accepts, see below |
-| APNG whose image data is its first frame | none, first frame | Accepts |
-| APNG whose image data is not a frame | the decoder gives the image data, which APNG viewers skip | Refuses, malformed |
-| WebP lossy, lossy with alpha (lossless or raw, every filter), lossless, lossless with a palette of 2, 3, 4, 16 or 17 colours and with its transforms, at quality 30 to 100 and sizes from 1 by 1 | none | Accepts |
-| WebP animation, lossy or lossless, with alpha | none, first frame | Accepts when `max_frames` allows |
+The walk reads every Huffman code of the scan and checks the coefficients of every block the scan codes against the bounds below. The decoder then reads the scan a second time, one row of MCUs after another, and holds three rows of MCUs per component, never the coefficients of the whole image. libjpeg-turbo's source was read to write it; none of it is in the crate or its build.
 
-Two things Pillow gets wrong, so these cases are checked against the PNG specification instead: a `tRNS` value in a grey PNG of 2 or 4 bits, which Pillow compares with the samples scaled to 8 bits, and in a 16-bit PNG, which Pillow compares after cutting the samples to 8 bits. Pillow also turns 16-bit grey into 8 bits by cutting at 255 rather than by scaling; the crate keeps the high byte, as libpng's `png_set_strip_16` does.
+### Samplings
 
-The tolerance of 4 levels: zune-jpeg and libjpeg-turbo round the inverse DCT, the chroma upsampling and the colour conversion differently. In grey they differed by at most 1 level, at 4:4:4 by at most 3, and with chroma upsampled by at most 4. The kinds the walk refuses for disagreeing reached up to 255 levels; it refuses them whatever the difference in a given file.
+The walk accepts a sampling when luma has the largest factors, both chroma components have the same ratio to luma, that ratio is 1 or 2 each way, and an MCU holds at most 10 blocks, as libjpeg requires:
 
-**Narrow images.** libjpeg-turbo upsamples a component at half luma's horizontal rate with a smooth filter only when the component is more than 2 samples wide (`jdsample.c`, `jinit_upsampler`), and otherwise repeats each sample; this covers 4:2:2 and 4:2:0. zune-jpeg 0.5.15 smooths at every width. So the walk refuses an image with such a component, a horizontal ratio of 2 and a vertical ratio of 1 or 2, that is at most 4 pixels wide. Every other sampling upsamples alike in both: a vertical ratio of 2 alone (4:4:0) is smoothed by both at every size, and ratios of 3 or 4 repeat samples in both. Measured before the rule, by width:
-
-| Width | Files | Differing by more than 4 levels anywhere | Of those, inside the image | Largest difference inside |
-|---|---|---|---|---|
-| 1 | 800 | 264 | none: a single column is all edge | none |
-| 2 | 800 | 628 | 248 | 75 |
-| 3 | 800 | 752 | 716 | 76 |
-| 4 | 720 | 720 | 684 | 76 |
-
-From width 5 on, no accepted file differs by more than 4 levels inside the image.
-
-`tests/inspect.rs` tests the boundary: widths 1, 2 and 4 are refused and width 5 accepted, at heights 1, 8, 9 and 17, for each sampling the rule covers.
-
-**The outermost row and column.** The last row and column of a JPEG whose chroma ends inside a block at an even edge can differ from libjpeg-turbo by up to about 190 levels, because zune-jpeg blends the block's padding into them. A single line cannot carry a picture, so the walk accepts it (decision 21). libjpeg repeats the last real sample at the edge; zune-jpeg smooths across the padded width and height of the block, so the padding past the image, which the encoder chooses, mixes into the edge pixel. It happens only where a component is upsampled at a ratio of 2 and the image ends at an even width or height inside the component's block, and only in the outermost row or column: the band was never wider than 1 pixel. Measured, per sampling:
-
-| Sampling | Inside the image | Edge, the edge sample repeated as padding | Edge, hostile padding |
+| Luma over chroma | Examples | libjpeg-turbo routine | Walk |
 |---|---|---|---|
-| grey | 1 | 1 | not tried |
-| 4:4:4 | 3 | 3 | 3 |
-| 4:4:0 | 3 | 16 | 114 |
-| 4:2:2 | 4 | 14 | 114 |
-| 4:2:0 | 4 | 18 | 188 |
-| Y 2x2 with Cb 1x2 and Cr 1x2 or 2x1, Cb and Cr 2x1, or Cb 2x2 and Cr 1x1 | up to 4 | up to 16 | up to 114 |
-| Y 4x1 with Cb 2x1 | 4 | 14 | 114 |
-| Ratios of 3 or 4 only, such as 4:1:1 and 4:1:0 | 3 | 3 | 3 |
-| Pillow's 4:2:0 and 4:2:2 at qualities 1, 50, 95 and 100, with its own padding | 4 | 42 at 4:2:0, 35 at 4:2:2 | not tried |
+| Grey | any factors | none | Accepts |
+| 1 each way | 4:4:4, and equal factors for all three, such as 2x1 | `fullsize_upsample` | Accepts |
+| 2 across | 4:2:2; Y 4x1 with chroma 2x1 | `h2v1_fancy_upsample`, or `h2v1_upsample` for chroma at most 2 samples wide | Accepts |
+| 2 across and down | 4:2:0 | `h2v2_fancy_upsample`, or `h2v2_upsample` for chroma at most 2 samples wide | Accepts |
+| 2 down | 4:4:0; Y 1x4 with chroma 1x2; Y 2x2 with chroma 2x1 | `h1v2_fancy_upsample` | Accepts |
+| 3 or 4 | 4:1:1, 4:1:0, Y 3x1 with chroma 1x1 | `int_upsample`, which repeats samples | Refuses: one more routine to keep exact, for samplings phones and Pillow do not write |
+| Other | chroma components at different ratios, such as Y 2x2 with Cb 1x2 and Cr 2x1; chroma finer than luma; factors that do not divide luma's | different routines; libjpeg refuses some | Refuses |
 
-The reference cases check the inside of each image within 4 levels and hold the last row and column to their own bound: 48 levels for padding as encoders write it, any difference for hostile padding. Callers: a scan or hint must not depend on the outermost row and column of a subsampled JPEG.
+The reason given is "a JPEG chroma sampling other than 4:4:4, 4:2:2, 4:2:0 and 4:4:0".
 
-Not compared: browsers themselves, for which Pillow stands in, among them a browser that decodes JPEG to YCbCr and converts on the GPU, and libjpeg-turbo versions other than 2.1.5; JPEG files written by phone cameras and editors, which share the kinds above; PNG `sBIT` and `bKGD`, which viewers ignore for display; and animation frames after the first, which the hub decodes to check but never scans (decision 6). Colour management is not compared; see below.
+### Bounds
 
-**Colour management.** The crate reads every pixel as sRGB and ignores `gAMA`, `cHRM`, `cICP` and ICC profiles (decision 9). Browsers apply them, so a file can show viewers another picture than the hub sees. The walk refuses the cheap routes to that (decision 20):
+libjpeg-turbo computes the inverse DCT one way in C and another in its x86 SIMD routines, which hold values in 16-bit lanes and saturate where the C code wraps. The C code, the SIMD code and the crate agree on a block while its values stay inside the bounds below. The walk refuses as malformed a block outside any of them, dummy blocks of the last MCUs included, with a reason that names the bound:
+
+- **The DC coefficient**, after prediction, from -1024 to 1023 ("a JPEG DC coefficient outside the range of 8-bit samples"). The forward DCT of 8-bit samples, shifted to -128 to 127, gives a DC of an eighth of the sum of the 64 samples, so -1024 to 1016, and the standard codes DC differences of up to 11 bits (table F.1).
+- **Each dequantised coefficient**, the coefficient times its table entry, from -32768 to 32767 ("a JPEG coefficient that leaves 16 bits when dequantised"). The SIMD routines multiply in 16-bit lanes (`pmullw`). Table entries must be 1 to 32767: the standard forbids 0, and libjpeg-turbo's SIMD build holds entries as signed 16-bit numbers (`ISLOW_MULT_TYPE` is `short`), so it reads 32768 and above as negative.
+- **The sums the inverse DCT forms in 16 bits**, in0 + in4, in0 - in4, in7 + in3 and in5 + in1 in both passes, and the outputs of the first pass, from -32768 to 32767 ("a JPEG block whose inverse DCT leaves 16 bits"). The SIMD routines add them with `paddw` and pack the first pass with `packssdw`.
+- **The outputs of the second pass**, before the range limit, from -512 to 511 ("a JPEG block whose samples leave the range where libjpeg clamps them"). The C routine looks an output `x` up as `range_limit[x & RANGE_MASK]`, with `RANGE_MASK` 1023, in the table that `prepare_range_limit_table` builds. That table clamps `x` to 0 to 255 after the level shift for `x` from -512 to 511 and wraps outside it, so 512 shows as black; the SIMD routines saturate instead.
+
+Files that encoders write stay far inside. Across Pillow's output at every quality from 1 to 100, with each subsampling and with and without optimised tables, on six pictures with hard edges (text, a checkerboard, blocks of colour, the primaries, noise and a gradient), the largest dequantised coefficient was 1,024 of 32,767, the largest 16-bit value 6,808 of 32,767, and the largest output of the second pass 376 of 511, a margin of 135.
+
+The walk skips the transform for a block whose dequantised magnitudes sum to at most 1536, which cannot reach any bound (`SMALL` in `src/baseline.rs`). The decoder runs the full transform on every real block and checks the bounds again, but the walk has refused any file that breaks one before the decoder allocates.
+
+### The comparison
+
+`tests/fixtures/sweep.py` writes JPEG files, has the crate decode each (the ignored test `reference::sweep`) and compares the result with Pillow 12.1.1, which decodes with libjpeg-turbo 2.1.5. Pillow's decoder (`JpegDecode.c`) changes the DCT method and the upsampling only in draft mode and scales only when asked; the comparison asks for neither, so Pillow runs libjpeg-turbo's default path. Every file the crate accepts must decode to Pillow's pixels byte for byte, and every file the sweep expects the walk to refuse must be refused, for the expected reason where it names one.
+
+The sweep, on 2026-12-16: 20,539 files. The crate accepted 17,473, each equal to Pillow, and refused 3,066, each as expected. The files: every sampling of the table above, accepted and refused, at every size from 1 by 1 to 20 by 20 and at 11 larger sizes up to 301 by 17 and 199 by 151, with the padding of edge blocks as encoders write it, hostile and random; restart intervals of 1, 2, 3 and 7 MCUs, with fill bytes before the markers; 16-bit tables; extended sequential (SOF1) frames; component identifiers with and without JFIF and Adobe segments; EXIF orientations 1 to 8; Pillow's output as above, also in grey and as RGB; and blocks just inside and just outside each bound.
+
+A differential fuzz (`sweep.py fuzz`) ran for 25 minutes on 2026-12-16, with seed 20261216, on 81,000 random files: Pillow's output at random sizes, qualities and subsamplings, and files from the small encoder with random samplings, tables, padding, restart intervals and coefficients pushed towards the bounds. The crate accepted 43,213, each equal to Pillow, and refused 37,787. No file decoded otherwise.
+
+`src/reference.rs` keeps 233 cases, with a hash of Pillow's pixels for each, as a test that needs no Pillow; `tests/fixtures/make_reference.py` made them and writes `reference.txt` again byte for byte. They include every accepted sampling at small and odd sizes, narrow images at the boundary of libjpeg's plain upsampling, and the files just inside and just outside each bound.
+
+### Other kinds of file
+
+| Kind | Against Pillow | What the walk does |
+|---|---|---|
+| JPEG with restart intervals, also with fill bytes before the markers | equal | Accepts |
+| JPEG coded as RGB, with the identifiers `R`, `G`, `B`, as Pillow writes it with `keep_rgb` | equal | Accepts |
+| JPEG with EXIF orientation 1 to 8 | the same pixels, turned as Pillow's `exif_transpose` turns them | Accepts, applies the orientation |
+| JPEG progressive | not decoded | Refuses, malformed (decision 17) |
+| JPEG sequential of more than one scan, such as one scan per component | not decoded: the decoder reads one scan with every component | Refuses, malformed |
+| JPEG scan whose components are out of the frame's order | libjpeg refuses it | Refuses, malformed |
+| JPEG of three components whose headers readers take for different colour codings: the identifiers `R`, `G`, `B` with a JFIF header or an Adobe transform other than 0, or other identifiers with an Adobe transform other than 1 | libjpeg chooses by its own rules (`jdapimin.c`), other readers by theirs | Refuses, malformed |
+| JPEG of four components, CMYK or YCCK | viewers convert it with the embedded profile, which the hub does not apply | Refuses, malformed |
+| JPEG application segment after the frame header | libjpeg reads it up to the scan; the walk takes the orientation, the profile and the colour transform only from before the frame header | Refuses, malformed |
+| JPEG quantisation table or restart interval after the scan, or a second restart interval | no encoder writes them | Refuses, malformed |
+| PNG of colour types 0, 2, 3, 4 and 6 at every bit depth they allow, interlaced or not, with `tRNS` | equal, against the specification where Pillow is wrong | Accepts |
+| PNG with `sRGB`, `cHRM`, `iCCP`, a `gAMA` near sRGB's or a `cICP` that names sRGB | equal: Pillow does no colour management either | Accepts, see below |
+| APNG whose image data is its first frame | equal, first frame | Accepts |
+| APNG whose image data is not a frame | the decoder gives the image data, which APNG viewers skip | Refuses, malformed |
+| WebP lossy, lossy with alpha (lossless or raw, every filter), lossless, lossless with a palette of 2, 3, 4, 16 or 17 colours and with its transforms, at quality 30 to 100 and sizes from 1 by 1 | equal | Accepts |
+| WebP animation, lossy or lossless, with alpha | equal, first frame | Accepts when `max_frames` allows |
+
+The PNG and WebP rows come from an earlier run of the same comparison, with libwebp 1.5.0. Two things Pillow gets wrong, so these cases are checked against the PNG specification instead: a `tRNS` value in a grey PNG of 2 or 4 bits, which Pillow compares with the samples scaled to 8 bits, and in a 16-bit PNG, which Pillow compares after cutting the samples to 8 bits. Pillow also turns 16-bit grey into 8 bits by cutting at 255 rather than by scaling; the crate keeps the high byte, as libpng's `png_set_strip_16` does.
+
+### Not compared
+
+- **Browsers themselves.** Pillow stands in for them. Chrome, Firefox and Android decode JPEG with libjpeg-turbo; which DCT method and upsampling each sets was not checked here.
+- **Viewers not built on libjpeg-turbo**, such as Apple's ImageIO, a browser that converts YCbCr on the GPU, or other settings of Skia. Every accepted file is a valid baseline stream whose samples stay where clamping is unambiguous, so such a viewer can differ from the hub only by the rounding of its own inverse DCT, upsampling and colour conversion. How much was not measured.
+- **Other versions of libjpeg-turbo.** Its change log up to 2.1.5 names two changes to what the decoder computes for an accepted sampling, both for 4:4:0: 1.5.1 added smooth upsampling for it, where earlier versions repeated each chroma row, and 2.0.3 changed its rounding to alternate as 4:2:2's does, by at most 1 level. So against 2.0.0 to 2.0.2 the hub differs by rounding, and against versions before 1.5.1 (2016) by more; the walk accepts 4:4:0 because maintained browsers ship later versions (decision 23). Versions after 2.1.5 were not read.
+- **JPEG files written by phone cameras and editors**, which use the same samplings and tables; PNG `sBIT` and `bKGD`, which viewers ignore for display; and animation frames after the first, which the hub decodes to check but never scans (decision 6). Colour management is not compared; see below.
+
+### Colour management
+
+The crate reads every pixel as sRGB and ignores `gAMA`, `cHRM`, `cICP` and ICC profiles (decision 9). Browsers apply them, so a file can show viewers another picture than the hub sees. The walk refuses the cheap routes to that (decision 20):
 
 - an ICC profile, in any format, whose device class is not a display (`mntr`), or that holds a lookup table or another transform browsers apply in preference to the matrix: `A2B0` to `A2B2`, `B2A0` to `B2A2`, `B2D0` to `B2D3`, `D2B0` to `D2B3`, `gamt`, `pre0` to `pre2` and `cicp`;
 - a PNG `cICP` chunk other than BT.709 or unspecified primaries, the sRGB or unspecified transfer function, the RGB matrix and full range, so PQ, HLG, other primaries and narrow range are refused;
 - a PNG `gAMA` outside 1/2.5 to 1/1.8 (40000 to 55556). Between those, a tone moves by at most 19 levels against the sRGB curve the hub assumes. Browsers ignore `gAMA` when the PNG holds `sRGB`, `iCCP` or `cICP`, so the bound is stricter than they need there.
 
 Routes left open: the matrix columns and tone curves of a display profile, which can swap primaries or make levels the hub sees as near black show bright; and PNG `cHRM`, which can move the primaries. A Display P3 photo uses such a profile: it looks slightly less saturated to the hub than to a viewer, and is accepted.
-
-zune-jpeg's two bugs, to report upstream later (nothing has been filed): a sequential JPEG of 16 by 16 pixels at 4:2:0 (Y 2x2, Cb and Cr 1x1, one MCU), with one scan per component, decodes in strict mode without an error and differs from libjpeg in every pixel, by up to 255 levels; and a JPEG of 16 by 8 pixels with Y 1x1 and Cb and Cr 2x1 in one interleaved scan differs in 113 of 128 pixels, by up to 238.
 
 ## Refusals
 
@@ -127,7 +143,7 @@ zune-jpeg's two bugs, to report upstream later (nothing has been filed): a seque
 | `over_limit` | Above one of the limits below, including the bytes of accepted metadata. The variant names which |
 | `truncated` | The bytes end before the image does, including a cut inside the signature; a JPEG scan ends before its last block; or a PNG stream gives fewer rows than its frame |
 | `trailing_data` | Bytes follow the end of the image |
-| `malformed` | Anything else that does not parse or decode, including a WebP bitstream whose size differs from its canvas or frame, a broken EXIF block or ICC profile, bytes in either that nothing refers to, an EXIF pointer that occurs twice or is not one offset, an EXIF tag that occurs twice in a directory, an accepted EXIF tag of the wrong type or count, bytes after the end of an EXIF text, data after the last block of a JPEG scan, a restart marker out of place, a progressive JPEG ("a progressive JPEG, which the hub does not accept"), a JPEG of more than one scan, a JPEG too narrow for libjpeg's smooth chroma upsampling, a second or late restart interval, a JPEG of four components, a kind of JPEG or APNG under "Where the decoders disagree", an ICC profile other than a display profile or with a lookup table, a PNG `gAMA` far from sRGB's, a PNG `cICP` other than sRGB, a second image chunk or stream, a segment or chunk longer than its fields, a WebP pad byte other than 0 or extended-header flags that differ from the chunks, and a reserved JPEG marker |
+| `malformed` | Anything else that does not parse or decode, including a WebP bitstream whose size differs from its canvas or frame, a broken EXIF block or ICC profile, bytes in either that nothing refers to, an EXIF pointer that occurs twice or is not one offset, an EXIF tag that occurs twice in a directory, an accepted EXIF tag of the wrong type or count, bytes after the end of an EXIF text, data after the last block of a JPEG scan, a restart marker out of place, a progressive JPEG ("a progressive JPEG, which the hub does not accept"), a JPEG of more than one scan, a JPEG sampling the decoder does not compute, a JPEG block outside the bounds of the decoder, a second or late restart interval, a JPEG of four components, a kind of JPEG or APNG under "Pixels as viewers show them", an ICC tag that occurs twice, an ICC profile other than a display profile or with a lookup table, a PNG `gAMA` far from sRGB's, a PNG `cICP` other than sRGB, a second image chunk or stream, a segment or chunk longer than its fields, a WebP pad byte other than 0 or extended-header flags that differ from the chunks, and a reserved JPEG marker |
 | `unsupported_orientation` | A PNG or WebP with an EXIF orientation other than 1 |
 | `location_metadata` | EXIF GPS data beyond the GPS version |
 | `personal_metadata` | An EXIF or ICC tag outside the accepted lists, a refused EXIF field, an EXIF or JFIF thumbnail, XMP, IPTC, a PNG `Author` text, or any metadata block outside the lists under "Metadata". The variant names which |
@@ -179,7 +195,7 @@ Every other tag, such as `HostComputer`, `XPSubject` or a private tag, is `unche
 
 The walk assembles a JPEG profile from its APP2 pieces, numbered from 1 to their count, and inflates a PNG `iCCP` profile within the metadata limit. It then checks the header and the tag table, not the tags' data: the size field equals the profile's length, the reserved header bytes are zero, every tag lies inside the profile, tags overlap only by sharing the same data, and no byte lies outside the header, the table and the tags beyond 3 bytes of padding after each. Only the tags of the ICC specification pass (ICC.1:2022, and the version 2 tags of ICC.1:2001-04); the `meta` tag, a dictionary of free keys and values, and private tags such as Apple's `mmod` are `unchecked`. Each tag that holds text (`desc`, `cprt`, `dmnd`, `dmdd`, `vued`, `scrd`, `targ`, `pseq`, `psid`, `crdi`) may hold at most 4096 bytes. The device class must be a display (`mntr`), and the tags that transform colours other than by a matrix and tone curves are refused, as listed under "Colour management".
 
-Profiles checked against this walk with the default limits: of the 14 profiles that ship with Ghostscript, the 10 display profiles pass, RGB and grey; three are refused for their class (CMYK, Lab, grey to black) and the default CMYK profile, at 187 KB, for the metadata limit. The 38 profiles that ship with colord are all refused: each holds a `meta` dictionary, most hold copyright and device texts in many languages, 4.5 to 20 KB per tag, and some are above the metadata limit or not display profiles. The sRGB profile of Little CMS passed before the class and lookup-table checks and was not checked again. The profiles that phones and editors embed were not checked; see "What the composer must do".
+Profiles checked against this walk with the default limits: of the 14 profiles that ship with Ghostscript, the 10 display profiles pass, RGB and grey; three are refused for their class (CMYK, Lab, grey to black) and the default CMYK profile, at 187 KB, for the metadata limit. The 38 profiles that ship with colord are all refused: each holds a `meta` dictionary, most hold copyright and device texts in many languages, 4.5 to 20 KB per tag, and some are above the metadata limit or not display profiles. The sRGB profile that Little CMS 2.17 builds passes, in a PNG and in a JPEG. None of these 52 profiles lists a tag twice, which the walk refuses; 40 share data between tags, which it allows. The profiles that phones and editors embed were not checked; see "What the composer must do".
 
 The specification requires `desc` and `cprt`, so they cannot be refused: their text passes within that bound, and can name a person, as can `dmnd` and `dmdd`, the device maker and model.
 
@@ -195,7 +211,6 @@ Bytes the hub does not decode:
 - **Small fixed fields, order and padding**: up to 7 padding bits after each JPEG scan or restart interval, any number of 0xFF fill bytes before a JPEG marker, up to 3 bytes of padding in EXIF and ICC structures, NUL bytes after an EXIF text up to its count, the order of the entries in an EXIF directory (the reader does not require ascending tags, which some writers do not keep) and of the directories and values in the block, the numbers in accepted EXIF tags, fixed header fields such as the density of a JFIF header, the version and flags of an Adobe segment, the component identifiers of a JPEG frame other than `R`, `G`, `B`, the values of PNG `sRGB`, `pHYs`, `gAMA`, `cHRM`, `cICP`, `sBIT` and `bKGD`, the profile ID, date and creator of an ICC profile, the version, display and scaling bits of a `VP8 ` frame header, the alpha hint of a `VP8L` header, the alpha flag of a WebP extended header for an image without alpha data, the preprocessing hint of an alpha header, the background colour and loop count of a WebP animation and the duration, blending and disposal bits of each frame, and palette entries no pixel uses.
 - **The pixels themselves**: they are decoded, but their values can hide data that a decoder cannot see.
 - **A picture held only in the alpha channel**: the hints and the preview composite over the dominant colour, but a scan must composite over the backgrounds viewers use, such as white and black, or it can miss a picture drawn in transparency alone.
-- **The last row and column of a subsampled JPEG**, which can show viewers other levels than the hub sees (see "The outermost row and column"). A single line cannot carry a picture.
 - **Frames after the first**, when `max_frames` allows them: they are decoded but never reach the scan (decision 6).
 - **What colour data leaves open**: a display profile's matrix and curves, and PNG `cHRM` (see "Colour management").
 
@@ -221,7 +236,7 @@ The walk checks width, height, the frames of an animation and the metadata as it
 
 The decoded-bytes estimate counts the buffers of the pinned decoder versions that grow with the image, read from their source and checked against measured peaks. Per format it adds:
 
-- JPEG: 3 bytes per pixel of RGB output, and for the decoder's row buffers 128 bytes times the largest vertical sampling factor per column of the width padded to whole MCUs, per component. zune-jpeg would also keep 128 bytes per 8 by 8 block of every component for a progressive JPEG, or a sequential one whose first scan lacks a component, but the walk refuses both.
+- JPEG: the output, 3 bytes per pixel of RGB or 1 of grey; for each component, three rows of MCUs of its samples across the blocks the scan codes in a row of MCUs; one row of the image for each chroma component, upsampled; and 16 KiB for the tables and the plan, which measured 2.4 to 5.6 KB. The decoder allocates nothing else, so the estimate is exact but for that last term.
 - PNG: the output, 1 to 4 bytes per pixel: grey or RGB at 8 bits, with alpha when the image has an alpha channel or a `tRNS` chunk; 32 raw rows; and 256 KiB.
 - WebP: for a still lossless image, the output plus 1 byte per pixel, and 4 more when it has no alpha, since the decoder then decodes RGBA and converts; for a still lossy image, 448 bytes per macroblock of 16 by 16 pixels for its planes and state, the output, and 6 bytes per pixel when it has an alpha plane. For an animation, the output and a 4-byte canvas per pixel, and for its largest frame 5 bytes per pixel if lossless, or 448 bytes per macroblock plus 3 bytes per pixel if lossy, 5 with alpha. In every case, 288 bytes per byte of the largest chunk in the lossless format (a `VP8L` chunk or an `ALPH` chunk that uses it), for the Huffman tables, see decision 13; and 3 bytes per byte of the largest `VP8 ` chunk, which the decoder copies into its partitions and reads with `read_to_end` into a vector that can grow to twice the data.
 
@@ -233,12 +248,16 @@ The peak of live heap bytes during `inspect`, from a counting allocator, against
 
 | Input | Peak | Estimate |
 |---|---|---|
-| JPEG baseline 4:2:0, 8192 by 8192, 60 MB | 202.7 MB | 207.6 MB (+2.4%) |
-| JPEG baseline 4:4:4, 8192 by 8192, 125 MB | 201.7 MB | 204.5 MB (+1.4%) |
-| JPEG baseline grey, 8192 by 8192 | 201.5 MB | 202.4 MB (+0.5%) |
-| JPEG baseline, flat, 16384 by 4096, sampling 1x4, 1x1, 1x1 | 206.3 MB | 226.5 MB (+9.8%) |
-| The same, sampling 2x4, 1x1, 1x1 | 206.0 MB | 226.5 MB (+10.0%) |
-| The same, sampling 4x2, 1x1, 1x1 | 203.9 MB | 213.9 MB (+4.9%) |
+| JPEG 4:2:0, 8192 by 8192, 45 MB | 201.94 MB | 201.95 MB (+10.8 KB) |
+| JPEG 4:2:2, 8192 by 8192, 49 MB | 201.74 MB | 201.75 MB (+10.8 KB) |
+| JPEG 4:4:4, 8192 by 8192, 57 MB | 201.94 MB | 201.95 MB (+10.8 KB) |
+| JPEG grey, 8192 by 8192, 45 MB | 67.31 MB | 67.32 MB (+13.8 KB) |
+| JPEG 4:4:0, flat, 8192 by 8192 | 202.13 MB | 202.15 MB (+13.2 KB) |
+| JPEG Y 1x4 with chroma 1x2, flat, 8192 by 8192 | 202.92 MB | 202.93 MB (+13.2 KB) |
+| JPEG 4:2:0, flat, 16384 by 4096 | 202.54 MB | 202.56 MB (+13.2 KB) |
+| JPEG 4:4:0, flat, 16384 by 4096 | 202.94 MB | 202.95 MB (+13.2 KB) |
+| JPEG Y 1x4 with chroma 1x2, flat, 16384 by 4096 | 204.51 MB | 204.52 MB (+13.2 KB) |
+| JPEG grey, flat, 16384 by 4096 | 67.50 MB | 67.52 MB (+14.0 KB) |
 | PNG RGB, 8192 by 8192 | 201.6 MB | 202.4 MB (+0.4%) |
 | PNG RGBA, 8192 by 8192 | 268.7 MB | 269.7 MB (+0.4%) |
 | PNG palette, 8192 by 8192 | 201.6 MB | 201.9 MB (+0.1%) |
@@ -258,7 +277,23 @@ The output buffer is allocated with `try_reserve`, so failing to get it is a ref
 
 ### Missing JPEG data
 
-zune-jpeg pads missing entropy-coded data with zeros, even in strict mode, and decodes a 140-byte file as an 8192 by 8192 image. The walk reads every code of the one scan to the last block, so a scan cut short is refused as truncated, with or without an end marker appended; and since the one scan holds every component, none can be missing. Progressive JPEGs, whose scans the walk does not read, are refused.
+The walk reads every code of the one scan to the last block before the decoder allocates, so a scan cut short is refused as truncated, with or without an end marker appended, and a 140-byte file that declares 8192 by 8192 pixels costs no more than its header; since the one scan holds every component, none can be missing. Progressive JPEGs, whose scans the walk does not read, are refused.
+
+### Time
+
+CPU time per `inspect`, release build, on a machine busy with other work (a load of about 45 on 16 cores), so roughly, on 2026-12-16. zune-jpeg 0.5.15 alone, without the walk, is the decoder the crate used before:
+
+| Input | This crate | zune-jpeg alone |
+|---|---|---|
+| A 12-megapixel photo-like image, 4:2:0 | 290 ms (42 megapixels a second) | 70 ms |
+| The same, 4:2:2 | 370 ms | 130 ms |
+| The same, 4:4:4 | 470 ms (26 megapixels a second) | 140 ms |
+| The same, grey | 190 ms | 50 ms |
+| Noise, 8192 by 8192, 4:2:0 | 3.0 s | 0.55 s |
+| Noise, 8192 by 8192, 4:4:4 | 4.5 s | 0.93 s |
+| Noise, 8192 by 8192, grey | 2.0 s | 0.53 s |
+
+The decoder is scalar code without SIMD. The entropy-coded data is read twice, once by the walk and once by the decoder. On the 4:2:0 photo the inverse DCT took about 55 ms and the upsampling and colour conversion about 55 ms. The largest allowed JPEG, 2^26 pixels of noise at 4:4:4, took 4.5 seconds.
 
 ## Display hints
 
@@ -279,7 +314,7 @@ A lossy WebP at quality 60, at most 128 pixels on its longer side, as shown, opa
 
 The app's composer crops and re-encodes every photo before upload (posts section 10.5). For the hub to accept its output, it must:
 
-- **Format**: write baseline JPEG, YCbCr or grey, in one interleaved scan, with luma sampled at least as finely as chroma, such as 4:2:0 or 4:4:4, as libjpeg, Android and iOS do by default. Progressive JPEGs are refused. An image of at most 4 pixels across must use 4:4:4, 4:4:0 or grey, since 4:2:2 and 4:2:0 are refused at that width. PNG is accepted, but iOS ImageIO PNG output commonly holds the Apple `iDOT` chunk, which is refused. Lossy WebP is accepted. Android writes lossless WebP at quality 100, which decision 13 refuses above about 1.8 MB of data, so write WebP below quality 100.
+- **Format**: write baseline JPEG, YCbCr or grey, in one interleaved scan, at 4:2:0, 4:2:2, 4:4:4 or 4:4:0, as libjpeg, Android and iOS do by default. Progressive JPEGs and 4:1:1 are refused. PNG is accepted, but iOS ImageIO PNG output commonly holds the Apple `iDOT` chunk, which is refused. Lossy WebP is accepted. Android writes lossless WebP at quality 100, which decision 13 refuses above about 1.8 MB of data, so write WebP below quality 100.
 - **Gain maps and HDR**: drop gain maps before encoding (`Bitmap.setGainmap(null)` on Android). On Android 14 and later, `Bitmap.compress(JPEG)` on a bitmap that kept its gain map writes Ultra HDR: XMP, an MPF APP2 segment and a second JPEG after the end of the first, all refused. Write no HDR PNG chunks (`mDCV`, `cLLI`), which are refused.
 - **Metadata**: write no XMP, IPTC, C2PA, MPF or thumbnails, and no EXIF tag outside the list under "EXIF". The simplest is no EXIF at all, or only the orientation. Leave out the date, the time zone and the device unless the creator chose to keep them. Keep accepted metadata under 64 KiB in total.
 - **Orientation**: apply the orientation to the pixels and write orientation 1 or none. The hub accepts other orientations only for JPEG, and refuses them for PNG and WebP.
@@ -306,11 +341,13 @@ These are choices the owner may want different. Each names the alternative we re
 14. **`max_frames` 0 refuses every image.** A still image is one frame. Rejected: reading 0 as 1.
 15. **The EXIF tags under "EXIF" pass, every other tag is refused.** The list covers what phones and plain encoders write about the pixels and the exposure, the device and software names, the date and time with its offset, and three free-text tags. The date, the offset and the device names describe the creator's circumstances; the owner may want them refused too, which would refuse most phone photos that kept their EXIF unless the composer drops it. Rejected: refusing all EXIF but the orientation, which refuses ordinary camera files; and a list of refused tags, see decision 11.
 16. **Accepted metadata is bounded at 64 KiB in total, and JPEG tables at 64 KiB.** The hub cannot decode free text, ICC tag data or the values of EXIF tags, so a bound is the only limit on what they carry. A phone photo's metadata takes a few KB without its thumbnail. Rejected: no bound, which lets a whole file ride in a comment; and refusing free text, see decision 4.
-17. **Progressive JPEGs are refused.** The walk reads the one scan of a sequential JPEG code by code, which needs only the Huffman tables and refuses both slack after the last block and a scan cut short. A progressive scan that refines AC coefficients needs the state of every coefficient from earlier scans to know how many bits each block takes, and zune-jpeg and libjpeg show damaged progressive scans differently. The composer controls its encoder, and platform encoders write baseline. Files from the web that are progressive must be re-encoded before upload. Rejected: reading progressive scans code by code with the state of every coefficient, because that is a large part of a decoder over hostile input and each round of review found a defect in it.
+17. **Progressive JPEGs are refused.** The walk reads the one scan of a sequential JPEG code by code, which needs only the Huffman tables and refuses both slack after the last block and a scan cut short. A progressive scan that refines AC coefficients needs the state of every coefficient from earlier scans to know how many bits each block takes, and the decoder would need the coefficients of the whole image at once. The composer controls its encoder, and platform encoders write baseline. Files from the web that are progressive must be re-encoded before upload. Rejected: reading progressive scans code by code with the state of every coefficient, because that is a large part of a decoder over hostile input and each round of review found a defect in it.
 18. **PNG image data is inflated a second time.** It is the one way to know where each zlib stream ends: the png crate does not say, and fdeflate, which it uses, reads up to 8 bytes ahead and counts them as read. miniz_oxide says exactly how many bytes the stream used, already in the tree through png, and forbids unsafe code. It makes inspecting a PNG about 2.3 times as slow, measured on a busy machine. Rejected: trusting the decoder, which lets a second image follow the first.
-19. **Kinds of file the decoders show otherwise than viewers are refused**, as listed under "Where the decoders disagree": sequential JPEGs of more than one scan, chroma sampled more finely than luma, chroma at half luma's horizontal rate in an image at most 4 pixels wide, colour transforms zune-jpeg and libjpeg read differently, four-component JPEGs, and APNGs whose image data is no frame. Phones and common encoders in their default settings write none of them, apart from CMYK, which print work uses, and 4:2:0 at widths of 4 pixels or less; several sequential scans need a jpegtran scan script. The width rule follows libjpeg-turbo's own condition for smooth upsampling (more than 2 chroma samples across), so it refuses exactly the files the two decoders upsample differently. Rejected: decoding such files and trusting the result, which let a picture look black to the hub and show content to viewers; and converting CMYK ourselves, which without the embedded profile would still not show what viewers show.
+19. **Kinds of file the hub cannot show as viewers do are refused**, as listed under "Pixels as viewers show them": sequential JPEGs of more than one scan, samplings the decoder does not compute (ratios of 3 or 4, chroma finer than luma or at two different ratios), JPEG blocks outside the bounds, colour transforms readers read differently, four-component JPEGs, and APNGs whose image data is no frame. Phones and common encoders in their default settings write none of them, apart from CMYK, which print work uses; several sequential scans need a jpegtran scan script, and 4:1:1 an encoder option. Rejected: decoding such files otherwise than viewers and trusting the result, which let a picture look black to the hub and show content to viewers; and converting CMYK ourselves, which without the embedded profile would still not show what viewers show.
 20. **Colour management is not applied; colour data that can remap the whole picture is refused, the rest is not.** An ICC profile, in any format, can remap every colour through a lookup table or swap primaries, and PNG `gAMA`, `cHRM` and `cICP` (including PQ and HLG transfer and narrow range) can change tones, so the hub can see a different picture from the one browsers show. The walk refuses ICC profiles other than display profiles and those with a lookup table, a `cICP` other than sRGB, and a `gAMA` outside 1/2.5 to 1/1.8 (see "Colour management"). It accepts a display profile's matrix and tone curves and PNG `cHRM` without checking them: a steep curve or swapped primaries there can still make levels the hub sees as near black show as a picture. Closing that needs colour management (decision 9) or a check that every curve and matrix stays near sRGB. Rejected: refusing every ICC profile, or every wide-gamut matrix profile, which would refuse the Display P3 photos of iPhones.
-21. **The outermost row and column of a subsampled JPEG may differ from what viewers see.** The last row and column of a JPEG whose chroma ends inside a block at an even edge can differ from libjpeg-turbo by up to about 190 levels, because zune-jpeg blends the block's padding into them. A single line cannot carry a picture, so the walk accepts it. Scans and hints must not depend on that line. Rejected: refusing every subsampled JPEG whose chroma ends inside a block, which would refuse most phone photos, such as any 4:2:0 image whose width or height is not a multiple of 16.
+21. **Retired.** It accepted that the outermost row and column of a subsampled JPEG could differ from libjpeg-turbo by up to about 190 levels, because zune-jpeg blended the padding of the edge block into them. The crate's own decoder reads only real samples at the edge, as libjpeg-turbo does (decision 22), so those pixels are equal now and callers need not ignore them.
+22. **JPEG is decoded by the crate's own baseline decoder.** It computes what libjpeg-turbo 2.1.5 computes in its default path, and the walk refuses every block outside the bounds where libjpeg-turbo's C and SIMD routines agree, so every accepted file decodes to libjpeg-turbo's pixels exactly ("Pixels as viewers show them"). It costs speed, about four times zune-jpeg's time (see "Time"), and about 700 lines of arithmetic that we own and must keep exact, which the reference test and the unit tests pin. Rejected: zune-jpeg with one more refusal rule per finding, which four findings in a row showed would not end (decision record 0003 lists them); binding libjpeg-turbo itself, which is C code over hostile input inside the hub (decision 1); refusing JPEG, which every platform encoder writes, while lossy WebP encoders are missing on some platforms; and another Rust decoder, none of which claims libjpeg-turbo's exact output.
+23. **4:4:0 is accepted though old libjpeg-turbo shows it otherwise.** Versions before 1.5.1 (2016) repeat each chroma row of a 4:4:0 image where later ones smooth them, which differs by more than rounding, and 2.0.3 changed that smoothing's rounding by up to 1 level. The hub shows what 2.0.3 and later show; maintained browsers ship later versions. 4:4:0 comes from rotating a 4:2:2 JPEG losslessly. Rejected: refusing 4:4:0 and the samplings that upsample as it does.
 
 ## Testing
 
@@ -318,13 +355,13 @@ These are choices the owner may want different. Each names the alternative we re
 cargo test -p ws-imaging
 ```
 
-- Unit tests for the EXIF reader, the ICC check, the zlib stream check, the JPEG code reader, the orientation maps, the scaling, the sRGB tables and the cosine.
-- `src/reference.rs`: the pixels of 210 small images of every kind the walk accepts, against the output of a second decoder (see "Where the decoders disagree"): inside each JPEG within 4 levels, and the last row and column within their own bound; the kinds it refuses for disagreeing; and the orientation maps against Pillow's.
-- `tests/inspect.rs`: each type and colour model, every refusal, a decompression bomb and a truncated file for each format (every proper prefix of each sample), trailing data, frames and total pixels; JPEGs built marker by marker for sequential files of several scans, progressive files, sampling the decoders disagree on and its boundaries (10 and 11 blocks per MCU, widths 4 and 5), colour transforms, restart intervals and damaged scans (a scan cut short, restart markers stray, missing, extra or out of order, a restart interval twice or after the scan, data after the last block), fill bytes before markers in grey and colour files, segments out of place, and missing data; refused and unlisted EXIF tags in each directory and in big-endian blocks, repeated tags, next-directory pointers, counts, and bytes after a text or in an inline field; WebP bitstreams larger and smaller than their canvas or frame in every coding, and the bitstream, alpha and reserved header fields, the pad byte and the extended-header flags; APNG image data that is no frame; files hidden in image data, ICC profiles, comments and EXIF; ICC profiles of each class and with lookup tables, and the bounds of PNG `gAMA` and `cICP`; the metadata lists and limit of each format; and limits just below the measured memory of each WebP coding, with noise for lossy data.
+- Unit tests for the EXIF reader, the ICC check, the zlib stream check, the JPEG code reader, the JPEG decoder (each constant against its fixed-point value, each bound just inside and outside, every value the inverse DCT bounds, the shortcuts, the upsamplers' rounding and edges, the colour tables and the threshold below which the walk skips the transform), the orientation maps, the scaling, the sRGB tables and the cosine.
+- `src/reference.rs`: the pixels of 233 small images, against Pillow's, exactly (see "The comparison"): every kind the walk accepts, and files just inside each JPEG bound; the kinds it refuses, each refused before the decoder allocates; and the orientation maps against Pillow's.
+- `tests/inspect.rs`: each type and colour model, every refusal, a decompression bomb and a truncated file for each format (every proper prefix of each sample), trailing data, frames and total pixels; JPEGs built marker by marker for sequential files of several scans, progressive files, samplings by the libjpeg routine they need and their boundaries (10 and 11 blocks per MCU, factors that do not divide luma's), narrow images, quantisation tables with entries of 0, 32767 and 32768 and undefined or out-of-range table ids, colour transforms, restart intervals and damaged scans (a scan cut short, restart markers stray, missing, extra or out of order, a restart interval twice or after the scan, data after the last block), fill bytes before markers in grey and colour files, segments out of place, and missing data; refused and unlisted EXIF tags in each directory and in big-endian blocks, repeated tags, next-directory pointers, counts, and bytes after a text or in an inline field; WebP bitstreams larger and smaller than their canvas or frame in every coding, and the bitstream, alpha and reserved header fields, the pad byte and the extended-header flags; APNG image data that is no frame; empty PNG image data chunks by the hundred thousand; files hidden in image data, ICC profiles, comments and EXIF; ICC profiles of each class, with lookup tables and with a tag twice, and the bounds of PNG `gAMA` and `cICP`; the metadata lists and limit of each format; and limits just below the measured memory of each WebP coding, with noise for lossy data.
 - `tests/hints.rs`: known answers for the hints from an independent Python implementation, for RGB, RGBA, grey and 16-bit PNGs and a grey JPEG, previews without metadata, the worst-case preview size, and pinned fingerprints of the output for determinism.
-- `tests/props.rs`: proptest feeds arbitrary bytes, bytes behind a valid signature and mutated valid images, among them an extended WebP with a raw alpha plane and an animation of a lossy and a lossless frame, with small limits so each case bounds its work. No case may panic, pass a limit or take more than 10 seconds.
+- `tests/props.rs`: proptest feeds arbitrary bytes, bytes behind a valid signature and mutated valid images, among them an extended WebP with a raw alpha plane and an animation of a lossy and a lossless frame, and the JPEG cases of the reference test, with small limits so each case bounds its work. No case may panic, pass a limit or take more than 10 seconds; every decoded frame must hold exactly its pixels (checked inside the crate in test builds); and a JPEG the walk refuses must be refused the same way when no decode fits the limit, which shows nothing large was allocated for it.
 
-`tests/fixtures/README.md` says how each fixture was made. The measured peaks above come from a counting allocator outside the repository; the tests check the estimate's terms, not the peaks.
+`tests/fixtures/sweep.py` runs the comparison with Pillow and the differential fuzz behind "The comparison"; it needs Pillow and is not part of `cargo test`. `tests/fixtures/README.md` says how each fixture was made. The measured peaks above come from a counting allocator outside the repository; the tests check the estimate's terms, not the peaks.
 
 ## Fuzzing
 
@@ -333,6 +370,12 @@ cargo test -p ws-imaging
 ```sh
 cargo +nightly fuzz run inspect
 ```
+
+## Licence
+
+The crate is under the AGPL-3.0, as is the repository.
+
+This software is based in part on the work of the Independent JPEG Group. `src/baseline.rs` computes what libjpeg-turbo computes, and its routines were written from libjpeg-turbo's source: the inverse DCT, the range limit, the upsamplers and the colour conversion come from the IJG's libjpeg, under the IJG licence, with libjpeg-turbo's changes under the 3-clause BSD licence. No libjpeg-turbo source is copied into the crate or built with it. The notices and the conditions of both licences are in libjpeg-turbo's `LICENSE.md` and `README.ijg`.
 
 ## Not here yet
 

@@ -13,7 +13,7 @@
 //!
 //! Everything here is synchronous, does no I/O and keeps no state between
 //! calls. Decoding a 12-megapixel photo takes a few hundred milliseconds of
-//! CPU time, an image at the largest allowed size over a second, and memory
+//! CPU time, an image at the largest allowed size several seconds, and memory
 //! up to [`Limits::max_decoded_bytes`], whose documentation says what that
 //! bound covers. Callers on an async runtime run it on a blocking thread,
 //! for example with `tokio::task::spawn_blocking`, and bound how many run
@@ -40,7 +40,8 @@
 //! # Determinism
 //!
 //! The same input gives the same output bytes on every run and platform:
-//! the decoders run without SIMD code, the hints use integers or IEEE 754
+//! the decoders run without SIMD code, the JPEG decoder computes exactly what
+//! libjpeg-turbo computes in integers, the hints use integers or IEEE 754
 //! arithmetic in a fixed order, and the preview encoder is pure integer
 //! code.
 
