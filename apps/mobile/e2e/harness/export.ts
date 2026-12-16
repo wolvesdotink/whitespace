@@ -1,0 +1,94 @@
+// Builds the exported web build for one hub. The build reads the hub's
+// address and root key when it bundles, and every test hub makes a new root
+// key, so each hub gets its own build.
+
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { lock } from "./lock";
+import { appDir, buildsDir } from "./paths";
+
+export interface WebBuild {
+  /** The folder `expo export` wrote. */
+  readonly dir: string;
+  /**
+   * The path the page loads the client core chunk from, such as
+   * `/_expo/static/js/web/index-<hash>.js`.
+   */
+  readonly coreChunk: string;
+}
+
+/** The base64 of `\0asm`, which starts the client core's inlined WebAssembly module. */
+const WASM_MAGIC = "AGFzbQ";
+
+export interface BuildOptions {
+  /** The hub's root key, base64url. */
+  readonly rootKey: string;
+  /** `EXPO_PUBLIC_HUB_URL`: `/` for the page's own origin, or the hub's address. */
+  readonly hubUrl: string;
+}
+
+/**
+ * Builds the export for a hub, or returns the build already made for the
+ * same key and address. Builds run one at a time across the suite's
+ * processes, since they share Metro's cache.
+ */
+export async function buildExport({ rootKey, hubUrl }: BuildOptions): Promise<WebBuild> {
+  const id = createHash("sha256").update(`${rootKey} ${hubUrl}`).digest("hex").slice(0, 16);
+  const dir = join(buildsDir, id);
+  mkdirSync(buildsDir, { recursive: true });
+  const release = await lock(join(buildsDir, ".lock"));
+  try {
+    if (!existsSync(join(dir, "index.html"))) {
+      rmSync(dir, { recursive: true, force: true });
+      await run(
+        join(appDir, "node_modules", ".bin", "expo"),
+        ["export", "--platform", "web", "--output-dir", dir],
+        {
+          ...process.env,
+          EXPO_PUBLIC_HUB_URL: hubUrl,
+          EXPO_PUBLIC_HUB_ROOT_KEY: rootKey,
+          EXPO_NO_TELEMETRY: "1",
+          CI: "1",
+        },
+      );
+    }
+  } finally {
+    release();
+  }
+  const scripts = join(dir, "_expo", "static", "js", "web");
+  const files = readdirSync(scripts).filter((name) => name.endsWith(".js"));
+  const texts = files.map((name) => ({ name, text: readFileSync(join(scripts, name), "utf8") }));
+  if (!texts.some(({ text }) => text.includes(rootKey))) {
+    throw new Error(
+      `The export in ${dir} does not hold the hub's root key, so Metro used a stale cache. ` +
+        "Delete that folder and node_modules/.cache in apps/mobile, then run the suite again.",
+    );
+  }
+  const core = texts.filter(({ text }) => text.includes(WASM_MAGIC));
+  if (core.length !== 1 || core[0] === undefined) {
+    throw new Error(
+      `Expected one chunk with the client core in ${scripts}, found ${core.length}. ` +
+        "If the core moved, update WASM_MAGIC in e2e/harness/export.ts.",
+    );
+  }
+  return { dir, coreChunk: `/_expo/static/js/web/${core[0].name}` };
+}
+
+function run(command: string, args: string[], env: NodeJS.ProcessEnv): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, { cwd: appDir, env, stdio: ["ignore", "pipe", "pipe"] });
+    let log = "";
+    const keep = (chunk: Buffer) => {
+      log = (log + chunk.toString()).slice(-8000);
+    };
+    child.stdout.on("data", keep);
+    child.stderr.on("data", keep);
+    child.once("error", reject);
+    child.once("exit", (code, signal) => {
+      if (code === 0) resolve();
+      else reject(new Error(`expo export failed with ${code ?? signal}:\n${log}`));
+    });
+  });
+}

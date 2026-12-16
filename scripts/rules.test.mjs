@@ -517,6 +517,10 @@ test("JS tests that read the date or wait with setTimeout are caught", () => {
     "test-clock:5",
   ]);
   assert.deepEqual(jsTestClock("src/core.ts", text), []);
+  // The browser suite's specs, harness and support are tests too.
+  for (const path of ["apps/mobile/e2e/specs/a.e2e.ts", "apps/mobile/e2e/harness/lock.ts"]) {
+    assert.equal(jsTestClock(path, text).length, 3, path);
+  }
 });
 
 test("a JS deadline that is cleared when the state arrives and fails when it fires passes", () => {

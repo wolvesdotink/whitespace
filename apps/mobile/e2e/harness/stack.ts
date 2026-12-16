@@ -1,0 +1,74 @@
+// A test hub, the web build made for it, and the server that serves it:
+// with the hub's routes on the app's origin, or with the hub on its own.
+
+import { startHub, type TestHub } from "@whitespace/crypto/test-hub";
+import { buildExport } from "./export";
+import { serveApp } from "./server";
+
+/**
+ * Where the app calls the hub: `same`, the app's own origin, where the
+ * server forwards the hub's routes; `other`, the hub's own address, where
+ * the browser sends preflights and reads the hub's CORS answers.
+ */
+export type HubOrigin = "same" | "other";
+
+export interface Stack {
+  /** The app's origin, `http://127.0.0.1:PORT`. */
+  readonly url: string;
+  /** Where the app sends hub requests: `url` itself, or the hub's own address. */
+  readonly hubUrl: string;
+  /** The path of the client core chunk, for specs that delay it. */
+  readonly coreChunk: string;
+  stop(): Promise<void>;
+}
+
+export interface StackOptions {
+  /**
+   * More environment for the hub, such as
+   * `{ WS_API_RATE_LIMIT_PROFILE_WRITE: "account=1/600" }`. The test hub has
+   * every rate limit off but those given here.
+   */
+  readonly hubEnv?: Readonly<Record<string, string>>;
+  /** Where the app calls the hub. `same` unless given. */
+  readonly hubOrigin?: HubOrigin;
+}
+
+/**
+ * Starts a hub, builds the export for its root key and serves it. Stopping
+ * closes the server, then stops the hub and drops its database. If a step
+ * fails, what already started stops before the error is thrown.
+ */
+export async function startStack(options: StackOptions = {}): Promise<Stack> {
+  const { DATABASE_URL } = process.env;
+  if (DATABASE_URL === undefined) {
+    throw new Error(
+      "The browser tests need DATABASE_URL naming a Postgres server where the test hub may " +
+        "create a database. Start the one in compose.yaml and export DATABASE_URL as the root " +
+        "README says under Build and test.",
+    );
+  }
+  const hub: TestHub = await startHub({ env: options.hubEnv ?? {} });
+  try {
+    const other = options.hubOrigin === "other";
+    const build = await buildExport({
+      rootKey: Buffer.from(hub.rootKey).toString("base64url"),
+      hubUrl: other ? hub.url : "/",
+    });
+    const server = await serveApp(build.dir, other ? null : hub.url);
+    return {
+      url: server.url,
+      hubUrl: other ? hub.url : server.url,
+      coreChunk: build.coreChunk,
+      stop: async () => {
+        try {
+          await server.close();
+        } finally {
+          await hub.stop();
+        }
+      },
+    };
+  } catch (error) {
+    await hub.stop();
+    throw error;
+  }
+}

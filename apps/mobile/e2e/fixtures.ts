@@ -1,0 +1,304 @@
+// The `test` every spec imports. It adds:
+//
+// - `stack`: the hub and the app's server. The shared one by default; a
+//   file that sets `test.use({ hubEnv: {...} })` or
+//   `test.use({ hubOrigin: "other" })` gets a stack of its own.
+// - `shoot(page, name)`: screenshots of the screen in light and dark.
+// - `newContext()`: another browser profile with the same viewport and
+//   locale, such as for a second account.
+// - `guard`: the checks after every test. Every browser profile of the test
+//   reaches the network only through `gate`, which refuses every origin but
+//   the app's and the hub's, and the test fails on a refused request, on a
+//   script error and on a `console.error`.
+
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import {
+  type BrowserContext,
+  test as base,
+  type ConsoleMessage,
+  expect,
+  type Page,
+} from "@playwright/test";
+import { type Gate, openGate } from "./harness/gate";
+import { screensDir } from "./harness/paths";
+import { type HubOrigin, type Stack, startStack } from "./harness/stack";
+import { isHubRequest } from "./support/hub";
+import { showScheme } from "./support/scheme";
+
+/** What the guard found in the browser profiles it watches. */
+export interface Findings {
+  /** What the gate refused: requests and tunnels to an origin the app may not call. */
+  readonly foreign: string[];
+  /** Errors thrown in a page and not caught. */
+  readonly scriptErrors: string[];
+  /** `console.error` lines of a page, apart from the network log lines `expectedFailure` allows. */
+  readonly consoleErrors: string[];
+}
+
+export interface Guard {
+  /** Watches a browser profile, which must use the gate: records its requests and errors. */
+  watch(context: BrowserContext): void;
+  /**
+   * Closes every page of the watched profiles, so nothing can send a
+   * request after this, and returns what was found since the last call.
+   */
+  settle(): Promise<Findings>;
+}
+
+/**
+ * Chromium's own log line for a request that failed or got a 4xx or 5xx
+ * answer, which it logs as `console.error`.
+ */
+const NETWORK_LOG = /^Failed to load resource: /;
+
+export interface Fixtures {
+  /** Saves screenshots of `page` in light and in dark into `e2e/output/screens`. */
+  shoot: (page: Page, name: string) => Promise<void>;
+  /** A new browser profile like the test's own, watched by the guard. */
+  newContext: () => Promise<BrowserContext>;
+  /** Every request the test's browser profiles sent, by URL. */
+  requests: string[];
+  /** The proxy every browser profile of the test sends through. */
+  gate: Gate;
+  guard: Guard;
+  checks: undefined;
+}
+
+export interface WorkerFixtures {
+  /** Environment for a hub of this file's own. Empty means the shared hub. */
+  hubEnv: Record<string, string>;
+  /**
+   * Where the app calls the hub: `same`, the page's own origin through the
+   * server, or `other`, the hub's own address. `other` gets a stack of its own.
+   */
+  hubOrigin: HubOrigin;
+  stack: Stack;
+}
+
+/** The origins the app may call: its own and the hub's. */
+function allowedOrigins(stack: Stack): string[] {
+  return [new URL(stack.url).origin, new URL(stack.hubUrl).origin];
+}
+
+function sharedStack(): Stack {
+  const { WS_E2E_APP_URL: url, WS_E2E_HUB_URL: hubUrl, WS_E2E_CORE_CHUNK: coreChunk } = process.env;
+  if (url === undefined || hubUrl === undefined || coreChunk === undefined) {
+    throw new Error(
+      "The shared stack is missing: run the suite with `pnpm test:e2e` in apps/mobile, " +
+        "which runs e2e/global-setup.ts.",
+    );
+  }
+  return { url, hubUrl, coreChunk, stop: async () => {} };
+}
+
+/**
+ * A guard over the profiles that send through `gate`, which lets through
+ * only `origins`. A network log line does not fail the test when it is about
+ * a hub request on those origins (the hub's 404 for `GET /profiles/me`
+ * before the account has a profile, its 409 for a taken handle, its 429, a
+ * refused connection in hub-down), since the specs assert what the person
+ * sees, or about a request the gate refused, which the guard reports
+ * itself. Any other, such as for a file of the app that is missing, does.
+ */
+export function guardFor(gate: Gate, origins: readonly string[], requests: string[]): Guard {
+  const allowed = new Set(origins);
+  const contexts: BrowserContext[] = [];
+  let scriptErrors: string[] = [];
+  let consoleErrors: string[] = [];
+  const expectedFailure = (location: string) => {
+    if (gate.refused(location)) return true;
+    try {
+      const url = new URL(location);
+      return allowed.has(url.origin) && isHubRequest(url);
+    } catch {
+      return false;
+    }
+  };
+  const onConsole = (message: ConsoleMessage) => {
+    if (message.type() !== "error") return;
+    const line = message.text();
+    if (NETWORK_LOG.test(line) && expectedFailure(message.location().url)) return;
+    consoleErrors.push(line);
+  };
+  return {
+    watch(context) {
+      contexts.push(context);
+      context.on("request", (request) => requests.push(request.url()));
+      context.on("weberror", (error) => scriptErrors.push(error.error().message));
+      context.on("console", onConsole);
+    },
+    async settle() {
+      await Promise.all(contexts.flatMap((context) => context.pages()).map((page) => page.close()));
+      const found = { foreign: gate.takeRefused(), scriptErrors, consoleErrors };
+      scriptErrors = [];
+      consoleErrors = [];
+      return found;
+    },
+  };
+}
+
+export const test = base.extend<Fixtures, WorkerFixtures>({
+  hubEnv: [{}, { scope: "worker", option: true }],
+  hubOrigin: ["same", { scope: "worker", option: true }],
+  stack: [
+    async ({ hubEnv, hubOrigin }, use) => {
+      if (Object.keys(hubEnv).length === 0 && hubOrigin === "same") {
+        await use(sharedStack());
+        return;
+      }
+      const stack = await startStack({ hubEnv, hubOrigin });
+      try {
+        await use(stack);
+      } finally {
+        await stack.stop();
+      }
+    },
+    // A stack of its own waits for its build of the export.
+    { scope: "worker", timeout: 180_000 },
+  ],
+  baseURL: async ({ stack }, use) => use(stack.url),
+  // biome-ignore lint/correctness/noEmptyPattern: Playwright reads what a fixture needs from this pattern.
+  requests: async ({}, use) => use([]),
+  gate: async ({ stack }, use) => {
+    const gate = await openGate(allowedOrigins(stack));
+    try {
+      await use(gate);
+    } finally {
+      await gate.close();
+    }
+  },
+  proxy: async ({ gate }, use) => use({ server: gate.url }),
+  guard: async ({ stack, gate, requests }, use) => {
+    await use(guardFor(gate, allowedOrigins(stack), requests));
+  },
+  newContext: async (
+    {
+      browser,
+      guard,
+      gate,
+      baseURL,
+      viewport,
+      locale,
+      colorScheme,
+      isMobile,
+      hasTouch,
+      deviceScaleFactor,
+      timezoneId,
+    },
+    use,
+  ) => {
+    const made: BrowserContext[] = [];
+    await use(async () => {
+      const context = await browser.newContext({
+        ...(baseURL !== undefined && { baseURL }),
+        viewport,
+        ...(locale !== undefined && { locale }),
+        colorScheme,
+        isMobile,
+        hasTouch,
+        ...(deviceScaleFactor !== undefined && { deviceScaleFactor }),
+        ...(timezoneId !== undefined && { timezoneId }),
+        serviceWorkers: "block",
+        // Playwright gives a new context the test's own options, the proxy
+        // among them. Stated here so the gate does not rest on that.
+        proxy: { server: gate.url },
+      });
+      made.push(context);
+      guard.watch(context);
+      return context;
+    });
+    await Promise.all(made.map((context) => context.close()));
+  },
+  // biome-ignore lint/correctness/noEmptyPattern: Playwright reads what a fixture needs from this pattern.
+  shoot: async ({}, use, testInfo) => {
+    const file = testInfo.titlePath[0]?.replace(/\.e2e\.ts$/, "") ?? "spec";
+    const title = slug(testInfo.titlePath.slice(1).join(" "));
+    const dir = join(screensDir, testInfo.project.name, file, title);
+    let count = 0;
+    await use(async (page, name) => {
+      count += 1;
+      mkdirSync(dir, { recursive: true });
+      const base = join(dir, `${String(count).padStart(2, "0")}-${slug(name)}`);
+      for (const scheme of ["light", "dark"] as const) {
+        await showScheme(page, scheme);
+        await page.evaluate(() => document.fonts.ready.then(() => undefined));
+        await page.screenshot({
+          path: `${base}-${scheme}.png`,
+          animations: "disabled",
+          caret: "hide",
+        });
+        await shootFullHeight(page, `${base}-${scheme}-full.png`);
+      }
+      await showScheme(page, null);
+    });
+  },
+  checks: [
+    async ({ context, guard }, use) => {
+      guard.watch(context);
+      await use(undefined);
+      expect(await guard.settle(), "what left the app's origins or went wrong in the page").toEqual(
+        {
+          foreign: [],
+          scriptErrors: [],
+          consoleErrors: [],
+        },
+      );
+    },
+    { auto: true },
+  ],
+});
+
+/**
+ * How much taller the page's content is than its box: the most that the
+ * document or any vertical scroller on it can scroll.
+ */
+async function hiddenHeight(page: Page): Promise<number> {
+  return page.evaluate(() => {
+    const scrollers = Array.from(document.querySelectorAll<HTMLElement>("#root *")).filter(
+      (element) => {
+        const style = getComputedStyle(element);
+        return ["auto", "scroll"].includes(style.overflowY) && element.clientHeight > 0;
+      },
+    );
+    return Math.max(
+      0,
+      ...[document.documentElement, ...scrollers].map(
+        (element) => element.scrollHeight - element.clientHeight,
+      ),
+    );
+  });
+}
+
+/**
+ * Where the screen holds more than the viewport shows, saves it once more
+ * with the viewport made tall enough that nothing scrolls, then restores
+ * the viewport. The viewport shot stays what a person sees first.
+ */
+async function shootFullHeight(page: Page, path: string): Promise<void> {
+  const viewport = page.viewportSize();
+  const hidden = await hiddenHeight(page);
+  if (viewport === null || hidden === 0) return;
+  await page.setViewportSize({ width: viewport.width, height: viewport.height + hidden });
+  try {
+    await expect
+      .poll(() => hiddenHeight(page), {
+        message: "the content still scrolls in the taller viewport",
+      })
+      .toBe(0);
+    await page.screenshot({ path, animations: "disabled", caret: "hide" });
+  } finally {
+    await page.setViewportSize(viewport);
+  }
+}
+
+function slug(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "")
+    .slice(0, 60)
+    .replace(/-$/, "");
+}
+
+export { expect };
