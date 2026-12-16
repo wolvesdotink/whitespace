@@ -136,5 +136,9 @@ mod tests {
         *checksum.last_mut().unwrap() ^= 1;
         assert_eq!(inflate(&[&checksum], 5, None), Err(Error::Corrupt));
         assert_eq!(inflate(&[], 5, None), Err(Error::Corrupt));
+        // A header that names a preset dictionary, with its identifier.
+        let mut dictionary = vec![0x78, 0x20, 0, 0, 0, 1];
+        dictionary.extend_from_slice(&stream[2..]);
+        assert_eq!(inflate(&[&dictionary], 5, None), Err(Error::Corrupt));
     }
 }
