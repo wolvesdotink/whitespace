@@ -83,7 +83,7 @@ test("what a person sees, in one sentence @desktop", async ({ page, newContext, 
 
 The helpers, each small and waiting for what a person would see next:
 
-- `support/app.ts`: `openApp`, `appReady` (launch screen, opening and cover gone, nothing `inert`), `expectWelcome`, `createAccount`, `confirmRecovery`, `chooseProfile`, `signedInAccount` (all of onboarding), `secondAccount` (an account in a browser profile of its own), `openProfile`, `expectProfileHeader`, `openEditProfile`, `openDevice`, `signOut`, `newProfile`, `uniqueHandle`.
+- `support/app.ts`: `openApp`, `appReady` (launch screen, opening and cover gone, nothing `inert`; on failure it adds `#root`'s child count and `performance.now()`, or that the page did not answer within 2 seconds), `expectWelcome`, `createAccount`, `confirmRecovery`, `chooseProfile`, `signedInAccount` (all of onboarding), `secondAccount` (an account in a browser profile of its own), `openProfile`, `expectProfileHeader`, `openEditProfile`, `openDevice`, `signOut`, `newProfile`, `uniqueHandle`.
 - `support/messages.ts`: `text(id, values, locale)`, the app's own sentence for a message id. Find elements by these, never by a sentence typed into the spec.
 - `support/storage.ts`: `stored(page)`, the keys in IndexedDB and the onboarding entry in local storage.
 - `support/hub.ts`: `hubDown(page)` makes the hub unreachable for one page and returns a function that brings it back; `holdCore(page, stack.coreChunk)` holds back the client core and says whether the page asked for it, until you release it.

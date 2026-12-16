@@ -39,13 +39,49 @@ export async function openApp(page: Page, path = "/"): Promise<void> {
 /**
  * Waits until the launch screen, the opening (the logo's first 850 ms) and
  * the loading cover are gone, and nothing on the page is `inert`, so the
- * keyboard reaches the screen.
+ * keyboard reaches the screen. On failure the message also says whether the
+ * app mounted and whether the page still answers.
  */
 export async function appReady(page: Page): Promise<void> {
-  await expect(page.locator("#launch"), "the launch screen stays").toHaveCount(0);
-  await expect(page.getByTestId("opening"), "the opening stays").toHaveCount(0);
-  await expect(page.getByTestId("session-loading"), "the loading cover stays").toHaveCount(0);
-  await expect(page.locator("[inert]"), "part of the page stays inert").toHaveCount(0);
+  try {
+    await expect(page.locator("#launch"), "the launch screen stays").toHaveCount(0);
+    await expect(page.getByTestId("opening"), "the opening stays").toHaveCount(0);
+    await expect(page.getByTestId("session-loading"), "the loading cover stays").toHaveCount(0);
+    await expect(page.locator("[inert]"), "part of the page stays inert").toHaveCount(0);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error(`${message}\n\n${await pageState(page)}`);
+  }
+}
+
+/**
+ * Whether the app mounted (`#root`'s child count) and how long the page
+ * has run, or that it did not answer within 2 seconds: a starved or hung
+ * page cannot run the script.
+ */
+async function pageState(page: Page): Promise<string> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), 2_000);
+  });
+  try {
+    const state = await Promise.race([
+      page.evaluate(() => ({
+        children: document.getElementById("root")?.childElementCount ?? null,
+        now: performance.now(),
+      })),
+      late,
+    ]);
+    if (state === null) return "The page did not answer page.evaluate within 2 seconds.";
+    return (
+      `The page answered: #root.childElementCount ${state.children ?? "(no #root)"}, ` +
+      `performance.now() ${Math.round(state.now)} ms.`
+    );
+  } catch (error) {
+    return `page.evaluate failed: ${error instanceof Error ? error.message : String(error)}`;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** The welcome screen, with its button. */
