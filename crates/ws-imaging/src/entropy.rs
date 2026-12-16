@@ -41,6 +41,12 @@ impl Table {
         let mut index = 0usize;
         for length in 1..=16usize {
             let n = i32::from(counts[length - 1]);
+            // The all-ones code of a length is reserved. Check before the
+            // codes are written: a count past the length's codes would
+            // index outside `fast`.
+            if code + n >= 1 << length || index + n as usize > symbols.len() {
+                return Err(bad);
+            }
             first_index[length] = index;
             min_code[length] = code;
             for k in 0..n {
@@ -57,10 +63,6 @@ impl Table {
             index += n as usize;
             if n > 0 {
                 max_code[length] = code - 1;
-            }
-            // The all-ones code of a length is reserved.
-            if code >= 1 << length {
-                return Err(bad);
             }
             code <<= 1;
         }
@@ -303,6 +305,31 @@ mod tests {
         assert!(Table::new(&counts, &[0, 1]).is_ok());
         counts[1] = 2;
         assert!(Table::new(&counts, &[0, 1, 2]).is_err());
+    }
+
+    /// A count far past the codes a length has is refused before any code
+    /// is written. Before the check moved, this indexed outside the table.
+    #[test]
+    fn tables_refuse_counts_far_past_a_length() {
+        for length in 1..=16usize {
+            let mut counts = [0u8; 16];
+            counts[length - 1] = 255;
+            // 255 codes fit a length of 8 bits or more.
+            assert_eq!(Table::new(&counts, &[0u8; 255]).is_err(), length < 8);
+        }
+        let mut counts = [0u8; 16];
+        counts[0] = 3;
+        assert!(Table::new(&counts, &[0, 1, 2]).is_err());
+        counts = [255u8; 16];
+        assert!(Table::new(&counts, &[0u8; 4080]).is_err());
+    }
+
+    /// Fewer symbols than the counts name is refused, not a panic.
+    #[test]
+    fn tables_refuse_missing_symbols() {
+        let mut counts = [0u8; 16];
+        counts[3] = 4;
+        assert!(Table::new(&counts, &[0, 1]).is_err());
     }
 
     #[test]

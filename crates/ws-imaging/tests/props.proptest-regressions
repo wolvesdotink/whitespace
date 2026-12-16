@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 0e7e3be4663c3ca49b1cf064a52b98448b5c7ddd37849dae9f43b357b4c720ca # shrinks to seed = 0, mutations = [Remove { at: 8251807973072421176, len: 2 }], declared_other = false, other = Jpeg
