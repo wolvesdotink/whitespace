@@ -115,6 +115,10 @@ pub trait HostedStorage: Send + Sync + 'static {
         size: u64,
     ) -> StorageFuture<'_, AccountUsage>;
 
+    /// The size at which the provider serves the object `id` now, or
+    /// `None` if it does not serve it, without reading its bytes.
+    fn object_size(&self, id: ContentId) -> StorageFuture<'_, Option<u64>>;
+
     /// Fetches the object `id` and verifies it against `id` and `size`.
     /// Reads at most `size` bytes: a provider that serves more is answered
     /// [`Fetched::SizeMismatch`] once the bytes pass `size`. The caller
@@ -170,6 +174,18 @@ where
                 .upload_usage(account, id, size)
                 .await
                 .map_err(failure)
+        })
+    }
+
+    fn object_size(&self, id: ContentId) -> StorageFuture<'_, Option<u64>> {
+        Box::pin(async move {
+            // Opening reads the provider's state and checks the file, and
+            // sends nothing; the download is dropped unread.
+            match self.provider.open(id, None).await {
+                Ok(download) => Ok(Some(download.unmetered().object_size())),
+                Err(ProviderError::Refused(Refusal::NotFound)) => Ok(None),
+                Err(other) => Err(failure(other)),
+            }
         })
     }
 
@@ -457,6 +473,9 @@ mod tests {
             _: ContentId,
             _: u64,
         ) -> StorageFuture<'_, AccountUsage> {
+            Box::pin(async { Err(StorageFailure::Unavailable) })
+        }
+        fn object_size(&self, _: ContentId) -> StorageFuture<'_, Option<u64>> {
             Box::pin(async { Err(StorageFailure::Unavailable) })
         }
         fn fetch_object(&self, _: ContentId, _: u64) -> StorageFuture<'_, Fetched> {

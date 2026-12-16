@@ -13,10 +13,14 @@
 //! The verdict. A scan's verdict depends only on the bytes, the declared
 //! type and the scanner with its limits, so the store keeps it under those
 //! four, in `media.scanned_objects`, and names no account and no manifest.
-//! A kept verdict therefore tells an account nothing it could not compute
-//! from bytes it can already fetch by their content id, and links no two
-//! accounts. A scanner whose [`Scanner::version`] differs finds no verdict
-//! and scans again.
+//! The hub first asks the provider whether it serves each object and at
+//! which size, and looks up a verdict only for an object it serves at the
+//! entry's size. So a kept verdict is answered only about bytes that
+//! anyone who knows the content id can fetch at that moment and scan
+//! themselves, and links no two accounts. About an object that is gone,
+//! the hub answers `objects_missing`, as for an id nobody uploaded. A
+//! scanner whose [`Scanner::version`] differs finds no verdict and scans
+//! again.
 //!
 //! Where the work runs. A registration scans its objects one after the
 //! other, inside the request, each on a blocking thread

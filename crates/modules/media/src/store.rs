@@ -1114,13 +1114,16 @@ enum Scanned {
 }
 
 /// Gate steps 1 to 3 for every object of `manifest`, as [`crate::scan`]
-/// says: an object without a kept verdict is fetched from the hosted
-/// provider, verified by section 5.3 and scanned, one after the other, and
-/// its verdict kept. Refuses, in this order: entries of a type the hub does
-/// not scan, before anything is fetched; objects the provider does not
-/// serve; objects of another size; objects whose bytes do not hash to
-/// their id; and objects the scan refused, with the code of the first such
-/// object in the manifest's order and every object refused with that code.
+/// says. Refuses, in this order: entries of a type the hub does not scan,
+/// before the provider is asked anything; objects the provider does not
+/// serve now; objects it serves with another size; and only then, for
+/// objects it serves at their size, objects whose bytes do not hash to
+/// their id and objects the scan refuses, now or by a kept verdict, with
+/// the code of the first such object in the manifest's order and every
+/// object refused with that code. So a kept verdict is answered only for
+/// an object that anyone who knows its content id can fetch at this
+/// moment. An object that goes away between the first question and its
+/// fetch is answered as absent too.
 async fn scan_objects(
     pool: &PgPool,
     hosted: &HostedMedia,
@@ -1139,46 +1142,33 @@ async fn scan_objects(
         let code = Code::MediaTypeNotSupported;
         return Err(Failure::about(code, scan::detail(code), unsupported));
     }
-    let (mut absent, mut size, mut hash, mut refused) =
-        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    // Whether the provider serves each object at its size, without its
+    // bytes, before any verdict is looked up.
+    let mut unserved = Unserved::default();
+    for (entry, _) in &images {
+        match hosted
+            .storage
+            .object_size(entry.id())
+            .await
+            .map_err(storage)?
+        {
+            None => unserved.absent.push(entry.id()),
+            Some(served) if served != entry.size() => unserved.size.push(entry.id()),
+            Some(_) => {}
+        }
+    }
+    unserved.refuse()?;
+    let mut refused = Vec::new();
     for (entry, image) in images {
         match scan_object(pool, hosted, account, entry, image).await? {
             Scanned::Verdict(Verdict::Accepted) => {}
             Scanned::Verdict(Verdict::Refused(code)) => refused.push((code, entry.id())),
-            Scanned::Absent => absent.push(entry.id()),
-            Scanned::SizeMismatch => size.push(entry.id()),
-            Scanned::HashMismatch => hash.push(entry.id()),
+            Scanned::Absent => unserved.absent.push(entry.id()),
+            Scanned::SizeMismatch => unserved.size.push(entry.id()),
+            Scanned::HashMismatch => unserved.hash.push(entry.id()),
         }
     }
-    if !absent.is_empty() {
-        return Err(Failure::about(
-            Code::ObjectsMissing,
-            "The hosted provider does not hold these objects. Upload them again under new grants.",
-            absent,
-        ));
-    }
-    if !size.is_empty() {
-        error!(
-            objects = size.len(),
-            "media: the hosted provider serves objects with another size"
-        );
-        return Err(Failure::about(
-            Code::SizeMismatch,
-            "The hosted provider holds these objects with another size than the manifest names.",
-            size,
-        ));
-    }
-    if !hash.is_empty() {
-        error!(
-            objects = hash.len(),
-            "media: the hosted provider serves bytes that do not hash to their content id"
-        );
-        return Err(Failure::about(
-            Code::HashMismatch,
-            "The bytes the hosted provider serves for these objects do not match them.",
-            hash,
-        ));
-    }
+    unserved.refuse()?;
     if let Some(&(code, _)) = refused.first() {
         let objects = refused
             .iter()
@@ -1190,12 +1180,59 @@ async fn scan_objects(
     Ok(())
 }
 
-/// Gate steps 1 to 3 for one object: its kept verdict, or else a fetch,
-/// a verification and a scan in a turn of the [`scan::ScanGate`]. The scan
-/// runs on a blocking thread, in a task that keeps its verdict even when
-/// the registration goes away meanwhile, such as at the request timeout,
-/// and that holds the turn until the verdict is kept. So a retry finds the
-/// verdict, and the bounds of the gate hold for scans whose request ended.
+/// The objects of a manifest that the provider does not serve as their
+/// entries name them, by gate steps 1 and 2.
+#[derive(Default)]
+struct Unserved {
+    absent: Vec<ContentId>,
+    size: Vec<ContentId>,
+    hash: Vec<ContentId>,
+}
+
+impl Unserved {
+    /// Refuses absent objects first, then another size, then other bytes.
+    fn refuse(&mut self) -> Result<(), Failure> {
+        if !self.absent.is_empty() {
+            return Err(Failure::about(
+                Code::ObjectsMissing,
+                "The hosted provider does not hold these objects. Upload them again under new grants.",
+                std::mem::take(&mut self.absent),
+            ));
+        }
+        if !self.size.is_empty() {
+            error!(
+                objects = self.size.len(),
+                "media: the hosted provider serves objects with another size"
+            );
+            return Err(Failure::about(
+                Code::SizeMismatch,
+                "The hosted provider holds these objects with another size than the manifest names.",
+                std::mem::take(&mut self.size),
+            ));
+        }
+        if !self.hash.is_empty() {
+            error!(
+                objects = self.hash.len(),
+                "media: the hosted provider serves bytes that do not hash to their content id"
+            );
+            return Err(Failure::about(
+                Code::HashMismatch,
+                "The bytes the hosted provider serves for these objects do not match them.",
+                std::mem::take(&mut self.hash),
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Gate steps 1 to 3 for one object that the provider served at its size
+/// a moment ago: the scanner's refusal of its size, its kept verdict, or
+/// else a fetch, a verification and a scan in a turn of the
+/// [`scan::ScanGate`]. The scan runs on a blocking thread, in a task that
+/// keeps its verdict even when the registration goes away meanwhile, such
+/// as at the request timeout, and that holds the turn until the verdict is
+/// kept. So a retry finds the verdict, and the bounds of the gate hold for
+/// scans whose request ended.
 async fn scan_object(
     pool: &PgPool,
     hosted: &HostedMedia,
@@ -1206,7 +1243,7 @@ async fn scan_object(
     let id = entry.id();
     let object_size = entry.size();
     // Never fetched: the scanner would refuse it unread, and the bytes are
-    // held in memory.
+    // held in memory. Its hash is therefore not checked.
     if object_size > hosted.scanner.max_input_bytes() {
         return Ok(Scanned::Verdict(Verdict::Refused(Code::ImageOverLimit)));
     }

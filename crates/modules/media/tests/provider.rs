@@ -102,6 +102,10 @@ impl HostedStorage for GatedStorage {
         self.inner.upload_usage(account, id, size)
     }
 
+    fn object_size(&self, id: ContentId) -> StorageFuture<'_, Option<u64>> {
+        self.inner.object_size(id)
+    }
+
     fn fetch_object(&self, id: ContentId, size: u64) -> StorageFuture<'_, Fetched> {
         self.inner.fetch_object(id, size)
     }
@@ -1559,10 +1563,11 @@ async fn an_object_the_provider_does_not_serve_as_named_is_refused_unscanned(poo
 }
 
 #[sqlx::test(migrations = false)]
-async fn an_image_larger_than_the_scanner_reads_is_refused_unfetched(pool: PgPool) {
+async fn an_image_larger_than_the_scanner_reads_and_never_uploaded_is_missing(pool: PgPool) {
     let world = World::scanning(pool).await;
     let quill = world.site.creator(account(1), 1).await;
-    // Never uploaded: a fetch would find it absent.
+    // Above the scanner's input limit, but the provider does not serve
+    // it: the answer is the one for any id nobody uploaded.
     let huge = Item {
         size: (64 << 20) + 1,
         ..image(b"never uploaded", MediaType::Jpeg, ObjectRole::Original)
@@ -1572,7 +1577,8 @@ async fn an_image_larger_than_the_scanner_reads_is_refused_unfetched(pool: PgPoo
         .site
         .register(&quill, &quill.manifest_with(&[huge], START, None))
         .await
-        .assert_refused_objects(StatusCode::UNPROCESSABLE_ENTITY, "image_over_limit", &[id]);
+        .assert_refused_objects(StatusCode::CONFLICT, "objects_missing", &[id]);
+    assert_eq!(verdicts(&world.pool).await, (0, 0));
 }
 
 #[sqlx::test(migrations = false)]

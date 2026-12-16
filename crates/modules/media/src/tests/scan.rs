@@ -87,6 +87,11 @@ impl Scanner for HeldScanner {
 /// A site whose hub scans with `scanner` in `slots` slots, and the hosted
 /// media it uses, to look at its gate.
 async fn site(pool: PgPool, scanner: &Arc<HeldScanner>, slots: usize) -> (Site, HostedMedia) {
+    site_with(pool, Arc::clone(scanner) as Arc<dyn Scanner>, slots).await
+}
+
+/// [`site`] with any scanner.
+async fn site_with(pool: PgPool, scanner: Arc<dyn Scanner>, slots: usize) -> (Site, HostedMedia) {
     let storage = Arc::new(FakeStorage::new());
     let limits = Limits {
         lease_term_secs: TERM,
@@ -100,7 +105,7 @@ async fn site(pool: PgPool, scanner: &Arc<HeldScanner>, slots: usize) -> (Site, 
     )
     .unwrap_or_else(|err| panic!("{err}"))
     .with_scanner(
-        Arc::clone(scanner) as Arc<dyn Scanner>,
+        scanner,
         NonZeroUsize::new(slots).unwrap_or(NonZeroUsize::MIN),
     );
     let site = Site::build_with(pool, |media| media, Some(hosted.clone()), storage).await;
@@ -385,4 +390,146 @@ async fn a_scanner_panic_keeps_no_verdict_and_the_retry_scans_again(pool: PgPool
         2
     );
     assert_eq!(hosted.scans.waiting(), 0);
+}
+
+/// A scanner that refuses the bytes it was told to with
+/// `image_location_metadata`, accepts all others, reads at most 1000
+/// bytes, and counts its scans.
+#[derive(Default)]
+struct Scripted {
+    refused: Mutex<Vec<Vec<u8>>>,
+    calls: Mutex<usize>,
+}
+
+impl Scripted {
+    fn refusing(bytes: &[&[u8]]) -> Arc<Self> {
+        Arc::new(Self {
+            refused: Mutex::new(bytes.iter().map(|b| b.to_vec()).collect()),
+            calls: Mutex::new(0),
+        })
+    }
+
+    fn calls(&self) -> usize {
+        *self.calls.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Scanner for Scripted {
+    fn version(&self) -> &str {
+        "test: scripted"
+    }
+
+    fn max_input_bytes(&self) -> u64 {
+        1000
+    }
+
+    fn scan(&self, bytes: &[u8], _: ImageType) -> Result<(), Refusal> {
+        *self.calls.lock().unwrap_or_else(PoisonError::into_inner) += 1;
+        let refused = self.refused.lock().unwrap_or_else(PoisonError::into_inner);
+        if refused.iter().any(|r| r == bytes) {
+            return Err(Refusal::LocationMetadata);
+        }
+        Ok(())
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_kept_refusal_of_an_object_that_is_gone_answers_missing(pool: PgPool) {
+    let located = object(1, 100);
+    let scanner = Scripted::refusing(&[&located]);
+    let (site, _) = site_with(pool, Arc::clone(&scanner) as Arc<dyn Scanner>, 1).await;
+    let quill = site.creator(account(1), 1).await;
+    let id = site.storage.put(&located);
+    site.register(&quill, &quill.manifest(&[&located]))
+        .await
+        .assert_refused_objects(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "image_location_metadata",
+            &[id],
+        );
+    // The object goes away. Its verdict stays, but tells nobody anything
+    // now: another account that knows the id gets what it gets for an id
+    // nobody uploaded.
+    site.storage.lose(id);
+    let wren = site.creator(account(2), 2).await;
+    site.register(&wren, &wren.manifest(&[&located]))
+        .await
+        .assert_refused_objects(StatusCode::CONFLICT, "objects_missing", &[id]);
+    assert_eq!(kept_verdicts(&site.pool).await, 1);
+    assert_eq!(scanner.calls(), 1);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_kept_acceptance_of_an_object_that_is_gone_answers_missing(pool: PgPool) {
+    let scanner = Scripted::refusing(&[]);
+    let (site, _) = site_with(pool, Arc::clone(&scanner) as Arc<dyn Scanner>, 1).await;
+    let quill = site.creator(account(1), 1).await;
+    let bytes = object(1, 100);
+    let id = site.storage.put(&bytes);
+    site.register(&quill, &quill.manifest(&[&bytes]))
+        .await
+        .assert_status(StatusCode::CREATED);
+    site.storage.lose(id);
+    let wren = site.creator(account(2), 2).await;
+    site.register(&wren, &wren.manifest(&[&bytes]))
+        .await
+        .assert_refused_objects(StatusCode::CONFLICT, "objects_missing", &[id]);
+    assert_eq!(site.storage.state().fetches, 1, "fetched once, by the first");
+    assert_eq!(scanner.calls(), 1);
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_entry_above_the_input_limit_is_refused_only_if_the_provider_serves_it(pool: PgPool) {
+    let scanner = Scripted::refusing(&[]);
+    let (site, _) = site_with(pool, Arc::clone(&scanner) as Arc<dyn Scanner>, 1).await;
+    let quill = site.creator(account(1), 1).await;
+    // One byte above the scanner's limit of 1000.
+    let large = object(1, 1001);
+    let id = ContentId::of(&large);
+    site.register(&quill, &quill.manifest(&[&large]))
+        .await
+        .assert_refused_objects(StatusCode::CONFLICT, "objects_missing", &[id]);
+    site.storage.put(&large);
+    site.register(&quill, &quill.manifest(&[&large]))
+        .await
+        .assert_refused_objects(StatusCode::UNPROCESSABLE_ENTITY, "image_over_limit", &[id]);
+    assert_eq!(site.storage.state().fetches, 0, "never fetched");
+    assert_eq!(scanner.calls(), 0);
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_absent_object_is_answered_before_a_refused_one(pool: PgPool) {
+    let located = object(1, 100);
+    let scanner = Scripted::refusing(&[&located]);
+    let (site, _) = site_with(pool, Arc::clone(&scanner) as Arc<dyn Scanner>, 1).await;
+    let quill = site.creator(account(1), 1).await;
+    let refused = site.storage.put(&located);
+    let never = object(2, 100);
+    let absent = ContentId::of(&never);
+    // A fresh refusal and an absent object: the absent object is
+    // answered, and nothing is fetched.
+    site.register(&quill, &quill.manifest(&[&located, &never]))
+        .await
+        .assert_refused_objects(StatusCode::CONFLICT, "objects_missing", &[absent]);
+    assert_eq!(scanner.calls(), 0);
+    site.register(&quill, &quill.manifest(&[&located]))
+        .await
+        .assert_refused_objects(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "image_location_metadata",
+            &[refused],
+        );
+    // A kept refusal and an absent object: the same.
+    site.register(&quill, &quill.manifest(&[&never, &located]))
+        .await
+        .assert_refused_objects(StatusCode::CONFLICT, "objects_missing", &[absent]);
+    // An object that goes away between the provider's answer and its
+    // fetch, after a refused one: absent still comes first.
+    let going = object(3, 100);
+    let gone = site.storage.put(&going);
+    site.storage.state().gone_at_fetch.push(gone);
+    site.register(&quill, &quill.manifest(&[&located, &going]))
+        .await
+        .assert_refused_objects(StatusCode::CONFLICT, "objects_missing", &[gone]);
+    assert_eq!(scanner.calls(), 1);
 }

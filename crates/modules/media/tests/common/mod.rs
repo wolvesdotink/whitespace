@@ -358,6 +358,9 @@ pub struct FakeState {
     pub unavailable: bool,
     /// Objects whose fetch it answers as not ready.
     pub unavailable_objects: Vec<ContentId>,
+    /// Objects whose fetch it answers as absent, while it still reports
+    /// their size: an object that goes away between the two questions.
+    pub gone_at_fetch: Vec<ContentId>,
     /// How many objects the hub fetched.
     pub fetches: u32,
     /// Manifests whose leases it fails to accept, as a storage failure.
@@ -467,6 +470,19 @@ impl HostedStorage for FakeStorage {
         })
     }
 
+    fn object_size(&self, id: ContentId) -> StorageFuture<'_, Option<u64>> {
+        Box::pin(async move {
+            let state = self.state();
+            if state.unavailable {
+                return Err(StorageFailure::Unavailable);
+            }
+            Ok(state
+                .objects
+                .get(&id)
+                .and_then(|bytes| u64::try_from(bytes.len()).ok()))
+        })
+    }
+
     fn fetch_object(&self, id: ContentId, size: u64) -> StorageFuture<'_, Fetched> {
         Box::pin(async move {
             let mut state = self.state();
@@ -474,6 +490,9 @@ impl HostedStorage for FakeStorage {
                 return Err(StorageFailure::Unavailable);
             }
             state.fetches += 1;
+            if state.gone_at_fetch.contains(&id) {
+                return Ok(Fetched::Absent);
+            }
             Ok(match state.objects.get(&id) {
                 None => Fetched::Absent,
                 Some(bytes) if u64::try_from(bytes.len()).ok() != Some(size) => {
