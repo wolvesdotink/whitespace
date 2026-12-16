@@ -712,6 +712,43 @@ def main():
     refused("jpeg", "ac-1023-step-255", grey_blocks([ac], flat(255)), "malformed", (8, 8))
     for entry in [32767, 32768, 65535]:
         refused("jpeg", f"dc-1-table-{entry}", grey_blocks([[1] + [0] * 63], flat(entry)), "malformed", (8, 8))
+    # Each bound in a chroma block, just inside and just outside, and in a
+    # block an interleaved MCU carries past the edge of its component:
+    # with luma 2 by 1 or 2 by 2, chroma 2 by 1 or 1 by 2 is 8 samples wide
+    # or high in an 8 by 8 image, and its MCU codes a second block beyond.
+    flat8 = {0: flat(8), 1: flat(8)}
+
+    def chroma(sampling, plane, at, block, quant=flat8):
+        def coefficients(k, bx, by, computed):
+            return natural_to_zigzag(block) if (k, (bx, by)) == (plane, at) else computed
+
+        return colour_jpeg(8, 8, sampling, quant=quant, coefficients=coefficients)
+
+    def dc(value):
+        return [value] + [0] * 63
+
+    for value, accepted in [(511, True), (512, False), (-512, True), (-513, False)]:
+        for plane, name in [(1, "cb"), (2, "cr")]:
+            data = chroma(s444, plane, (0, 0), dc(value))
+            if accepted:
+                jpeg(f"{name}-output-bound-dc-{value}-step-8", data)
+            else:
+                refused("jpeg", f"{name}-output-bound-dc-{value}-step-8", data, "malformed", (8, 8))
+    for c, accepted in [(983, True), (984, False)]:
+        block = [0] * 64
+        block[1] = c
+        data = chroma(s444, 1, (0, 0), block, {0: flat(3), 1: flat(3)})
+        if accepted:
+            jpeg(f"cb-ac-01-{c}", data)
+        else:
+            refused("jpeg", f"cb-ac-01-{c}", data, "malformed", (8, 8))
+    refused("jpeg", "cr-dc-1023-step-255", chroma(s444, 2, (0, 0), dc(1023), {0: flat(8), 1: flat(255)}),
+            "malformed", (8, 8))
+    for sampling, name, plane, at in [([(2, 1)] * 3, "y21-c21-cb", 1, (1, 0)),
+                                      ([(2, 2), (1, 2), (1, 2)], "y22-c12-cr", 2, (0, 1))]:
+        jpeg(f"{name}-dummy-block-dc-511", chroma(sampling, plane, at, dc(511)))
+        refused("jpeg", f"{name}-dummy-block-dc-512", chroma(sampling, plane, at, dc(512)), "malformed", (8, 8))
+        refused("jpeg", f"{name}-dummy-block-dc--513", chroma(sampling, plane, at, dc(-513)), "malformed", (8, 8))
     # Huffman tables at the edges of what libjpeg-turbo 2.1.5 refuses
     # (get_dht in jdmarker.c, jpeg_make_d_derived_tbl in jdhuff.c), as
     # Pillow decides: more than 256 symbols in any table, used, unused or
