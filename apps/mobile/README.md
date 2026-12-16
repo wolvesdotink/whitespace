@@ -6,10 +6,57 @@ The Whitespace app for the web, iOS and Android, built with Expo SDK 58 and expo
 
 - On the web, a person without an account sees onboarding: a welcome screen, account creation, one screen about what keeps the account, then a handle and a name. After that the tabs open. While the app gets ready, a plain cover with one line lies over the tabs, so they do not flash up before onboarding. Getting ready means fetching the client core (about 1 MB) and reading this browser's storage, so on a slow connection it can take a while. If the client core has not arrived after 15 seconds, the cover gives way, and the load goes on.
 - If the storage does not answer, the app says that it cannot tell whether an account is stored here and offers to try again. It never offers to create an account then. If the client core does not load, the profile tab says so and offers to try again. If it has not arrived within 15 seconds, the profile tab says that the app is still loading, and the app goes on by itself once the core arrives; "Try again" then waits another 15 seconds for the same load.
-- The profile tab shows the account's page header (name, handle, bio), the numbers only the owner sees (how many people follow the account, and how many it follows), and the account's posts, newest first, with paging, pull to refresh and a refresh button. The edit screen changes the name, the handle and the bio.
+- The home tab is the following feed: the posts of the accounts this account follows, newest first, as the hub orders them, with paging, pull to refresh and a refresh button. Each post shows its author's name and handle, which lead to the author's page. A post that does not verify keeps its place with the sentence that it could not be checked. With nobody followed, the tab says how to find someone: by handle, on the Explore tab.
+- The Explore tab is one field that takes a handle, with or without `@`, checks it against the handle rules, and opens that account's page. No lists, no suggestions.
+- An account's page (`/u/<handle>`) shows its header and its posts with the same components as the own profile, without any number, and a follow control at the bottom: follow, unfollow, the change in flight, and the hub's refusals (the following limit reached, the account no longer exists). It has its own states for a handle nobody has, a deleted account, and a handle that changed. The account's own handle opens the profile tab.
+- The create tab writes a text post: the room left shows only when fewer than 500 characters are left, each refusal of the text shows as a sentence at the field, and the post carries the device's language unless the person picks another or none. The post button sits at the bottom, above the tab bar. After the hub took the post, the profile tab opens with the post first.
+- The profile tab shows the account's page header (name, handle, bio), the numbers only the owner sees (how many people follow the account, and how many it follows), links to both lists, and the account's posts, newest first, with paging, pull to refresh and a refresh button. Each post has a menu that deletes it after a question. The edit screen changes the name, the handle and the bio.
+- The lists of followers and of followed accounts open only from the own profile. They page, each row leads to that account's page, and a follower can be removed after a question.
 - The device screen (the gear on the profile tab) signs this device out. The gear shows in every state of the profile header, also while it loads and after a read failed. During onboarding there are no tabs: if the hub no longer accepts this device, the notice of the profile step leads to the same screen. So a device the hub no longer accepts can always sign out.
 - When the hub answers that it got too many requests (a rate limit, 429 `rate_limited`), the app says so, with the minutes to wait if the hub named them. It sends nothing again by itself.
-- On iOS and Android the profile tab says that accounts are not in this build yet. The other tabs work as before. The native builds need the Rust binding of the client core, which does not exist yet.
+- On iOS and Android the home, explore, create and profile tabs say that accounts are not in this build yet. The native builds need the Rust binding of the client core, which does not exist yet.
+
+## Data and who owns it
+
+Every piece of state has one owner. Screens read the owner's snapshot (`useSyncExternalStore`) and call its methods; nothing else holds a copy. All of it lives in memory, per tab, for one signed-in record: `storesFor(api)` makes the stores the first time a screen asks and keys them by the account API, which the session hands out once per signed-in record. A reload, a sign-out or another account starts from nothing.
+
+| Data | Shape | Owner |
+|---|---|---|
+| A post as the app shows it | `Post`: `text` (id, author, text, language, publishedAt), `unsupported` (id, author) or `unverified` (id). Built only by verifying the hub's envelope against the author's root key | `session/controller.ts`, at the boundary: every read of posts verifies before it returns |
+| A profile of another account | `PublicProfile`, the hub's ProfileView | Read where it is shown; not kept |
+| The following feed | `PagedList<FeedEntry>`, each entry a post with its `Byline` (`profile`, `none` for an account without a profile, `unknown` when the lookup failed or the post did not verify) | `storesFor(api).feed` |
+| The own posts | `PagedList<Post>` | `storesFor(api).ownPosts`, which the composer refreshes after a post |
+| Whether this account follows another | `FollowState`: `loading`, `error`, or `ready` with `on`, `busy` and the last refusal | `storesFor(api).followStore`, an entry per account only while a page shows it |
+| The post being written | `Draft`: text, language (`undefined` until chosen), and `Sending`: `idle` with the last refusal, `sending` with the signed post, or `unknown` with the signed post kept after a lost answer | `storesFor(api).draft` |
+| Another account's page | `PageTarget`: `found`, `own`, `moved`, `deleted`, `missing`, `error` | `AccountPage`, for as long as it is open, with a `PagedList<Post>` of its own |
+| The own lists | `PagedList<Person>` of account ids with bylines | `PeopleList`, for as long as it is open |
+| Root keys of other accounts | Pins in a viewer state of the client core | The session controller, in memory only (see "Decisions") |
+
+`PagedList` reads only when asked: `load` reads the first page once (again only after `markStale`), `refresh` reads it again, `loadMore` reads the next page. An answer to a read that a newer read replaced is dropped, an item that moved pages shows once, and a failed refresh keeps the items on screen with the problem above them.
+
+## What sends a request
+
+The app never polls and never reads again on a timer.
+
+| Request | When |
+|---|---|
+| `GET /posts/feed` | The home tab opens for the first time in a session; the refresh button or pull to refresh; scrolling near the end or "Show older posts" (with the cursor); coming back to the tab after a follow on this tab. An unfollow takes the account's posts out without a request |
+| `GET /profiles/by-account/{account}` | Once per author of a feed page (a continuation page reuses the authors it knows), once per row of a list page, and for a page link that carries an account id whose handle no longer matches. At most 4 at a time |
+| `GET /directory/accounts/{account}/root-key` | The first time a post of an account is verified in this session; then the pin answers |
+| `GET /profiles/{handle}` | An account page opens, or "Try again" on it. Typing in the Explore field sends nothing |
+| `GET /identity/accounts/{account}/deletion` | An account page whose link carries an account id that has no profile any more |
+| `GET /posts/by-account/{account}` | An account page opens, its refresh, its next page. For the own account: the profile tab opens, its refresh, its next page, and after this device publishes a post. A deleted post leaves the list without a request |
+| `GET /social/following/{account}` | An account page opens; "Try again" on the follow control |
+| `PUT` / `DELETE /social/following/{account}` | Follow and Unfollow. Ignored while one runs |
+| `GET /social/followers`, `GET /social/following` | The list opens, its refresh, its next page |
+| `DELETE /social/followers/{account}` | Remove, after the question |
+| `PUT /posts/{post_id}` | Post, or Send again after a lost answer (the same bytes) |
+| `DELETE /posts/{post_id}` | Delete, after the question |
+| `GET /social/me`, `GET /profiles/me` | The profile tab comes into view, its refresh |
+
+## Two tabs of one browser
+
+Each tab has its own stores, so a follow, a post or a deletion in one tab shows in another only after that tab's next read: its refresh, opening a page again, or a reload. What is guaranteed: the hub's state is the same whichever tab acted. Following twice, unfollowing twice and deleting a post twice change nothing at the hub. A post's id is the hash of its signed bytes, so a draft sent from two tabs is two posts, while a lost answer sent again from the same tab is one. The tabs share no draft.
 
 ## How it is built
 
@@ -17,8 +64,8 @@ The Whitespace app for the web, iOS and Android, built with Expo SDK 58 and expo
 - Each state that names a record holds its id, and the pending state also its revision. Every action reads the record again and goes on only if it is still that record, in the state the action expects. Otherwise it only shows what it found. Each action tells the other tabs through a `BroadcastChannel`, and so does a creation as soon as it sends; each tab then reads the record again. A tap that lands during that read waits for it.
 - `environment.ts` is the web build's environment: the WebAssembly core, loaded after the first paint as its own chunk, IndexedDB for the keys, local storage for the onboarding step (or, after a sign-out that ended on this device alone, its reason), the channel between tabs, and the hub from the build. `environment.native.ts` reports that the build cannot hold an account.
 - `problems.ts` turns every refusal, timeout and lost connection into one of a few plain sentences. No screen shows a status, a code or a stack.
-- `src/page` holds the page header and the timeline. Both take everything as props, so an organisation's or a project's page can use them too.
-- `src/onboarding` and `src/profile` hold the screens.
+- `src/page` holds the page header and the timeline. Both take everything as props, so an organisation's or a project's page can use them too. The timeline is the one list for posts: the feed, the own profile, other pages and the own lists use it.
+- `src/state` holds the state owners above. `src/feed`, `src/people`, `src/compose`, `src/onboarding` and `src/profile` hold the screens.
 
 ## Where the web build keeps the keys
 
@@ -38,7 +85,7 @@ What does not protect it:
 - Clearing the site's data deletes the account for good. There is no recovery yet, and the recovery screen says so before the account is used.
 - Your browser can also delete this site's data on its own, for example when the device runs low on space, or in Safari when you have not opened the site for some days. Whitespace asks the browser to keep it, but the browser decides. The recovery screen says this too.
 
-The viewer state, which the client core keeps to verify posts, lives in the same database. It is deleted together with the account record.
+The viewer state, which the client core keeps to verify the account's own posts, lives in the same database. It is deleted together with the account record. The root keys of other accounts are pinned in a second viewer state that lives in memory only.
 
 ## Decisions
 
@@ -74,10 +121,31 @@ The viewer state, which the client core keeps to verify posts, lives in the same
 | Asking before an action that cannot be undone | The question takes the place of the button in the bottom action bar, so the answer stays in thumb reach. Focus moves to the question, and back to the button on "Cancel" | The question in the scrolling content: out of thumb reach, and on the web focus dropped to the page when the button went away. A dialog: it hides what the question is about |
 | Posts that do not verify | Kept in their place with a sentence that the post could not be checked, never their text | Hiding them: the order would change and nothing would show that something is missing |
 | Where onboarding ends | On the home tab, like any other start | On the profile tab: the person would land on their own empty page |
+| The feed's fixture path | Deleted. The home tab reads the hub, and the feed, the own profile, other pages and the lists share one timeline. Fixtures live only in tests | Keeping the fixture feed beside the timeline: two lists of posts with their own expansion and paging, and fixture code in the production bundle |
+| Who wrote a feed post | The app reads the account id that the envelope claims (bytes 43 to 58, posts protocol section 7) only to choose which root key to fetch. Verification then decides: a post that does not verify for that account shows as unverified, without an author | Trusting the claimed author for the byline: a forged envelope could put its text under another name. Fetching profiles before verification: the same |
+| Root keys of other accounts | Pinned on first use, in a viewer state in memory only, once per author per session | Keeping them in IndexedDB: the pins would be a list on the device of every account whose posts the person saw (principle 3). The cost: trust on first use starts again after each reload |
+| The address of another account's page | `/u/<handle>`, with `?account=<id>` when the app knows the account, as from a feed or a list. On the web it is a plain path a person can type, share and bookmark | `/@handle`: expo-router has no partial segments, a catch-all at the root would shadow the not-found screen, and browsers may percent-encode `@`. The account id in the path: unreadable to a person, and a handle change would not show |
+| Telling a changed handle from a deleted account | The hub answers the same 404 for a handle nobody has, one held after a change and a deleted account. With the account id from the link, the page reads the account's current profile (a new handle: "This account has a new handle", with a link) and then its deletion status. Without one, the page says that no one has the handle, and that it may have changed or the account may be gone | Asking the hub which it was: it does not say, on purpose, so a handle cannot be traced |
+| The own handle | Opens the profile tab | Showing the own page as others see it: a second view of the own posts with no menu and no numbers, which looks like a bug. A preview of the public page can come later as its own action |
+| Unfollowing | At once, without a question. Removing a follower asks first | A question before unfollowing: following again is one tap away and costs nothing. Removing a follower has a cost the other person did not choose, so it asks |
+| Where the follow control sits | In a bar at the bottom of the account page, beside Back, in thumb reach | In the header: at the top of a 360 pt screen, out of thumb reach |
+| A follow while the feed is on screen | Unfollowing takes the account's posts out of the feed at once. Following marks the feed stale; it reads its first page again when the home tab comes back | Reading the feed after every change: a request for each tap. Waiting for a refresh after an unfollow: the posts of someone the person just left would stay |
+| How long a follow state lives | While a page shows the account, and while a change runs. A page opened again reads it again | Keeping every state seen: a list of the pages the person opened (principle 3), and stale after a change in another tab |
+| Author profiles in the feed and lists | One lookup per author per page, at most 4 at once; a continuation page reuses the authors it shows. They count against the hub's `handle_lookup` class (3000 a minute per client) | All at once: up to 50 requests together for one list page. One at a time: a page of 20 authors would take 20 round trips |
+| Where the composer's draft lives | In memory, per tab, for the signed-in session. Leaving the tab keeps it; a reload loses it | Local storage: words the person has not published would stay on the device after a sign-out or in a shared browser, readable by any script of the site |
+| A post whose answer was lost | The signed post is kept, the text is locked, and "Send again" sends the same bytes. The hub stores a post under the hash of its signed envelope and answers a second `PUT` of the same envelope with 200 and the first record, so it is published at most once. Signatures are hedged, so signing the text again would make a new post: "Edit the post" says so first | Signing again on retry: a second post. Asking the hub whether it has the post first: one more request, and the same `PUT` already answers it |
+| The language of a post | The device's first language, unless the person picks another of the device's languages or none. The line says why it matters: screen readers use it | No language by default: most posts would carry none. A full list of languages: a long list for a rare need |
+| The room left | Shown only below 500 characters left, as "Room for 12 more characters", and as a field error once over | A counter from the first character: it nags and turns writing into counting |
+| After a post | The profile tab opens with the post first. The hub leaves the account's own posts out of its feed, so the post does not show on the home tab | Inserting it into the home feed: the next refresh would take it out again |
+| The own lists and their names | `readPeople` and `removeFollower` are owner-only slots in `no-counts.test.ts`, allowed only in the controller and the lists screen. The hub's `FollowView.following` is a yes or no, allowed in the controller with that reason | Renaming them so the scan does not see them: a public page could list someone's followers unseen |
 | `fake-indexeddb` | A dev dependency for the store's tests and the hub flow test, so they run in Node with the browser's transaction rules | Testing against a mock of our own: it would only test what the mock assumes |
 
 ## Known gaps
 
+- The home feed has no marker for "you have seen everything new", and runs of one account's posts are not collapsed. The hub's `since` and mark would be a read position kept on the hub (principle 3), so they wait for a decision.
+- The browser keeps its own history and HTTP cache of the pages opened (`/u/<handle>`). The app stores nothing of it, but the browser does.
+- A post deleted on another device stays in this tab's lists until their next read.
+- The design system's `StoryRow` and `MediaCard` have no screen now that the fixture feed is gone. They stay for stories and photos.
 - After the browser refuses one write of the onboarding step, for example with full storage, that tab reads the step from its memory until a later write succeeds. If another tab finished onboarding for a new account in between, this tab can write the earlier step over it, and both tabs show the recovery screen again. Nothing is lost: steps only go back, and the profile step ends by itself when the account has a profile.
 - "Try again" on the "still loading" notice brings the loading cover back for up to 15 seconds, although the load goes on either way. Only a second tap after that wait loads the page again.
 - The checking and failed states of the profile step have no heading, and screen readers often do not announce their text, because it is there when the screen opens. When a confirmation question closes because its subject changed, focus on the web falls back to the page.
@@ -86,4 +154,5 @@ The viewer state, which the client core keeps to verify posts, lives in the same
 ## Tests
 
 - `pnpm test` runs the component tests, the session's state machine against a hub in memory (`src/testing/fakeHub.ts`), two tabs on one store with and without the channel (`session-tabs.test.ts`), the time limits of requests (`transport.test.ts`) and of loading the client core (`session.test.ts`) with fake timers, the dev server's forwarding and its checks of the address and the `Host` header (`hub-proxy.test.ts`), the cover's `inert` tabs in a DOM (`tabs.web.test.tsx`), and the store's tests.
-- `pnpm test:hub` runs `src/__tests__/flow.hub.test.tsx` against the real test hub: creation, the profile, a post, an edit and sign-out through the screens. It runs on the web build's own environment: the hub settings go through the build's parsing, the keys live in IndexedDB (`fake-indexeddb`), and requests go through the timed fetch. Only the core comes in by a static import, because Jest cannot run the dynamic one. It needs Rust and `DATABASE_URL`, like `pnpm --filter @whitespace/crypto test:hub`, and runs in the `client-e2e` job of CI.
+- The screens of a signed-in account run against an account API in memory (`src/testing/memoryApi.ts`), which records each request as the hub would see it, so a test checks both what a person sees and what the hub received.
+- `pnpm test:hub` runs `src/__tests__/flow.hub.test.tsx` and `social.hub.test.tsx` against the real test hub, one file at a time: creation, the profile, a post, an edit and sign-out through the screens; and two accounts, one following the other through Explore, seeing its post on its page and in the feed, unfollowing, and finding the feed empty again. It runs on the web build's own environment: the hub settings go through the build's parsing, the keys live in IndexedDB (`fake-indexeddb`), and requests go through the timed fetch. Only the core comes in by a static import, because Jest cannot run the dynamic one. It needs Rust and `DATABASE_URL`, like `pnpm --filter @whitespace/crypto test:hub`, and runs in the `client-e2e` job of CI.

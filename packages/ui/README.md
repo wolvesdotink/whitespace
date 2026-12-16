@@ -103,7 +103,7 @@ The SVG is 1024 by 1024 and fills its whole box, so the window size sets the exp
 
 ## Opening
 
-The ring spreads like a ripple and turns six degrees to level out. Both ends settle together around a fixed centre. The frame stays `#0E0E0D` and the ring stays `#F4F1EB` in both themes. Home starts with stories.
+The ring spreads like a ripple and turns six degrees to level out. Both ends settle together around a fixed centre. The frame stays `#0E0E0D` and the ring stays `#F4F1EB` in both themes. Home starts with the following feed.
 
 The root mounts navigation, the tabs and the first screen immediately. It reads the motion preference once and hands the launch screen to `Opening` at first layout. The overlay ignores touches and screen readers. A touch dismisses it without claiming the gesture. Backgrounding ends it too. Route changes and resume never start it again.
 
