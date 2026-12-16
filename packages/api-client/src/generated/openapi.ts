@@ -11,15 +11,17 @@ export interface paths {
         };
         /**
          * Your usage.
-         * @description What the caller's account used of the hub, per UTC day, newest day
-         *     first: bytes kept on the hub's storage in byte-seconds, bytes served
-         *     of the objects it keeps, and milliseconds of transcoding. Only the
-         *     account itself can read its usage; the route takes no account id.
+         * @description What the caller's account used of the hub, per finished UTC day,
+         *     newest day first: bytes kept on the hub's storage in byte-seconds,
+         *     bytes served of the objects it uploaded, and milliseconds of
+         *     transcoding. Only the account itself can read its usage; the route
+         *     takes no account id.
          *
-         *     An object that several accounts keep counts in full for each of them,
-         *     as the storage quota counts it. Bytes served count for the accounts
-         *     that keep the object, never for the reader. The hub adds usage every
-         *     few minutes, so today's numbers grow during the day.
+         *     An object that several accounts keep counts in full for each of them
+         *     as stored bytes, as the storage quota counts it. Bytes served count
+         *     for the account that uploaded the object while it keeps it, never for
+         *     an account that only keeps it and never for the reader. The current
+         *     UTC day is left out until it is over.
          *
          *     A page holds `limit` days that have usage, 31 by default and 366 at
          *     most. Pass `next_before` as `before` for the next page.
@@ -1824,8 +1826,8 @@ export interface components {
              */
             day: string;
             /**
-             * @description Bytes the hub's storage served of the objects the caller keeps,
-             *     to anyone.
+             * @description Bytes the hub's storage handed to readers of the objects the
+             *     caller uploaded and keeps, to anyone.
              * @example 52428800
              */
             served_bytes: string;
@@ -1843,9 +1845,12 @@ export interface components {
              */
             transcode_milliseconds: string;
         };
-        /** @description A page of the caller's usage, newest day first. */
+        /** @description A page of the caller's usage on finished UTC days, newest day first. */
         UsagePage: {
-            /** @description The days with usage, newest first. A day without usage is left out. */
+            /**
+             * @description The finished days with usage, newest first. A day without usage,
+             *     and the current UTC day, are left out.
+             */
             days: components["schemas"]["UsageDay"][];
             /** @description The `before` of the next page, or null on the last page. */
             next_before?: string | null;
@@ -1862,7 +1867,7 @@ export interface operations {
     get_usage: {
         parameters: {
             query?: {
-                /** @description Only days before this UTC day, `YYYY-MM-DD`. */
+                /** @description Only days before this UTC day, `YYYY-MM-DD`. The current UTC day and later ones are never served. */
                 before?: string;
                 /** @description How many days a page holds, 1 to 366. 31 by default. */
                 limit?: number;
@@ -1873,7 +1878,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The caller's usage, newest day first. */
+            /** @description The caller's usage on finished UTC days, newest first. */
             200: {
                 headers: {
                     [name: string]: unknown;

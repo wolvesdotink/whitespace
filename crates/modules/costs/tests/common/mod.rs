@@ -26,7 +26,7 @@ use ws_core::{
     AppState, Caller, ModuleRegistry, PlatformEntry, Problem, RequestVerifier, UnverifiedRequest,
     UsageEntry, UsageKind, UsageRecorded, VerifyFuture,
 };
-use ws_costs::Costs;
+use ws_costs::{Costs, ManualClock};
 use ws_protocol::{AccountId, KeyId};
 
 /// An account id from a seed byte.
@@ -123,19 +123,26 @@ impl Reply {
     }
 }
 
+/// 2030-01-01T00:00:00Z: the system time a site starts at, after every
+/// day the tests record usage on, so the route serves all of them.
+pub const LATER: u64 = 1_893_456_000;
+
 /// The costs module on a test database, with the stand-ins.
 #[derive(Clone)]
 pub struct Site {
     pub router: Router,
     pub pool: PgPool,
     pub registry: Arc<ModuleRegistry>,
+    /// The system time the route reads, at [`LATER`] until a test sets it.
+    pub clock: Arc<ManualClock>,
 }
 
 impl Site {
     pub async fn start(pool: PgPool) -> Self {
+        let clock = Arc::new(ManualClock::new(LATER));
         let mut registry = ModuleRegistry::new();
         registry
-            .register(Costs::new())
+            .register(Costs::with_clock(clock.clone()))
             .unwrap_or_else(|err| panic!("{err}"));
         registry
             .migrate(&pool)
@@ -147,6 +154,7 @@ impl Site {
             router: router.with_state(state(&pool)),
             pool,
             registry: Arc::new(registry),
+            clock,
         }
     }
 

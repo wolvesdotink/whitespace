@@ -40,6 +40,16 @@ const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(5);
 /// Fails only on a programming mistake in a module, such as a duplicate
 /// name or a malformed migration list, so callers treat an error as fatal.
 pub fn registry() -> Result<ModuleRegistry, ws_core::Error> {
+    registry_with_costs(ws_costs::Costs::new())
+}
+
+/// [`registry`] with `costs` as the costs module, such as one on a test
+/// clock.
+///
+/// # Errors
+///
+/// As [`registry`].
+pub fn registry_with_costs(costs: ws_costs::Costs) -> Result<ModuleRegistry, ws_core::Error> {
     let mut registry = ModuleRegistry::new();
 
     // Register each feature module here, one `register` call per module.
@@ -51,7 +61,7 @@ pub fn registry() -> Result<ModuleRegistry, ws_core::Error> {
     registry.register(ws_posts::Posts::new())?;
     registry.register(ws_media::Media::new())?;
     registry.register(ws_directory::Directory::new())?;
-    registry.register(ws_costs::Costs::new())?;
+    registry.register(costs)?;
 
     Ok(registry)
 }

@@ -1,9 +1,13 @@
 //! The HTTP route of the costs module, mounted under `/costs`.
 //!
-//! One signed route: the caller's own usage per day. It takes no account
-//! from the path or the query, so no caller can name another account.
+//! One signed route: the caller's own usage per finished UTC day. It
+//! takes no account from the path or the query, so no caller can name
+//! another account.
 
 use axum::Json;
+use std::sync::Arc;
+
+use axum::Extension;
 use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{HeaderValue, header};
 use axum::middleware::map_response;
@@ -15,6 +19,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{AccountStanding, AppState, Problem, SignedRequest};
 
+use crate::clock::Clock;
 use crate::error::{Code, Failure};
 use crate::store;
 
@@ -32,10 +37,15 @@ pub const DEFAULT_DAYS: u32 = 31;
 /// How many days a page holds at most.
 pub const MAX_DAYS: u32 = 366;
 
-/// The routes.
-pub(crate) fn router() -> OpenApiRouter<AppState> {
+/// The clock the handlers read, as a request extension.
+#[derive(Clone)]
+struct RouteClock(Arc<dyn Clock>);
+
+/// The routes, with the clock the handlers read.
+pub(crate) fn router(clock: Arc<dyn Clock>) -> OpenApiRouter<AppState> {
     OpenApiRouter::default()
         .routes(routes!(get_usage))
+        .layer(Extension(RouteClock(clock)))
         .layer(DefaultBodyLimit::max(BODY_LIMIT_BYTES))
         .layer(map_response(no_store))
 }
@@ -68,8 +78,8 @@ pub struct UsageDay {
     /// 86,400 for the average bytes kept that day.
     #[schema(example = "86400000000000")]
     pub stored_byte_seconds: String,
-    /// Bytes the hub's storage served of the objects the caller keeps,
-    /// to anyone.
+    /// Bytes the hub's storage handed to readers of the objects the
+    /// caller uploaded and keeps, to anyone.
     #[schema(example = "52428800")]
     pub served_bytes: String,
     /// Milliseconds of transcoding of the caller's media. Always "0" until
@@ -78,10 +88,11 @@ pub struct UsageDay {
     pub transcode_milliseconds: String,
 }
 
-/// A page of the caller's usage, newest day first.
+/// A page of the caller's usage on finished UTC days, newest day first.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct UsagePage {
-    /// The days with usage, newest first. A day without usage is left out.
+    /// The finished days with usage, newest first. A day without usage,
+    /// and the current UTC day, are left out.
     pub days: Vec<UsageDay>,
     /// The `before` of the next page, or null on the last page.
     pub next_before: Option<String>,
@@ -155,15 +166,17 @@ fn parse_limit(value: Option<&[u8]>) -> Result<u32, Failure> {
 
 /// Your usage.
 ///
-/// What the caller's account used of the hub, per UTC day, newest day
-/// first: bytes kept on the hub's storage in byte-seconds, bytes served
-/// of the objects it keeps, and milliseconds of transcoding. Only the
-/// account itself can read its usage; the route takes no account id.
+/// What the caller's account used of the hub, per finished UTC day,
+/// newest day first: bytes kept on the hub's storage in byte-seconds,
+/// bytes served of the objects it uploaded, and milliseconds of
+/// transcoding. Only the account itself can read its usage; the route
+/// takes no account id.
 ///
-/// An object that several accounts keep counts in full for each of them,
-/// as the storage quota counts it. Bytes served count for the accounts
-/// that keep the object, never for the reader. The hub adds usage every
-/// few minutes, so today's numbers grow during the day.
+/// An object that several accounts keep counts in full for each of them
+/// as stored bytes, as the storage quota counts it. Bytes served count
+/// for the account that uploaded the object while it keeps it, never for
+/// an account that only keeps it and never for the reader. The current
+/// UTC day is left out until it is over.
 ///
 /// A page holds `limit` days that have usage, 31 by default and 366 at
 /// most. Pass `next_before` as `before` for the next page.
@@ -172,12 +185,12 @@ fn parse_limit(value: Option<&[u8]>) -> Result<u32, Failure> {
     path = "/usage",
     tag = "costs",
     params(
-        ("before" = Option<String>, Query, description = "Only days before this UTC day, `YYYY-MM-DD`."),
+        ("before" = Option<String>, Query, description = "Only days before this UTC day, `YYYY-MM-DD`. The current UTC day and later ones are never served."),
         ("limit" = Option<u32>, Query, description = "How many days a page holds, 1 to 366. 31 by default."),
     ),
     security(("whitespace_signature" = [])),
     responses(
-        (status = 200, description = "The caller's usage, newest day first.", body = UsagePage),
+        (status = 200, description = "The caller's usage on finished UTC days, newest first.", body = UsagePage),
         (
             status = 400,
             description = "`malformed`: the query has another parameter or one twice. \
@@ -209,11 +222,15 @@ fn parse_limit(value: Option<&[u8]>) -> Result<u32, Failure> {
 )]
 async fn get_usage(
     State(state): State<AppState>,
+    Extension(RouteClock(clock)): Extension<RouteClock>,
     signed: SignedRequest,
 ) -> Result<Json<UsagePage>, Failure> {
     let Query { before, limit } = query(&signed)?;
     let before = parse_before(before)?;
     let limit = parse_limit(limit)?;
+    // Only finished days: the current UTC day and any later one stay out.
+    let today = ws_core::day_of(clock.now());
+    let before = Some(before.map_or(today, |before| before.min(today)));
     let account = signed.caller().account();
     let page = store::days(state.pool(), standing(&state)?, &account, before, limit).await?;
     Ok(Json(UsagePage {

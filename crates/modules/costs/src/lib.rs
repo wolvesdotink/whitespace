@@ -17,7 +17,10 @@
 //!
 //! The route is signed and answers about the caller only: it takes no
 //! account id, so no account can read another's usage. Every answer
-//! carries `Cache-Control: no-store`.
+//! carries `Cache-Control: no-store`. It serves only finished UTC days,
+//! by the hub's system time ([`Clock`]): the totals of a day that is not
+//! over yet grow with each metering step, and a caller that polled them
+//! would see when its objects were read, to the interval.
 //!
 //! # Units
 //!
@@ -40,6 +43,7 @@
 //! module. `bins/ws-api` tests the whole path from a download at the
 //! hosted provider to the route, with real signatures.
 
+mod clock;
 mod error;
 mod handlers;
 mod routes;
@@ -61,17 +65,36 @@ use time::Date;
 use utoipa_axum::router::OpenApiRouter;
 use ws_core::{AccountExport, AppState, Migration, Module, Subscription, UsageKind};
 
+pub use clock::{Clock, ManualClock, SystemClock};
 pub use error::Code;
 pub use routes::{BODY_LIMIT_BYTES, DEFAULT_DAYS, MAX_DAYS, NO_STORE, UsageDay, UsagePage};
 
 /// The costs module.
-#[derive(Debug, Default)]
-pub struct Costs;
+pub struct Costs {
+    clock: Arc<dyn Clock>,
+}
 
 impl Costs {
-    /// The module.
+    /// The module, reading the system time from the operating system.
     pub fn new() -> Self {
-        Self
+        Self::with_clock(Arc::new(SystemClock))
+    }
+
+    /// The module, reading the system time from `clock`. For tests.
+    pub fn with_clock(clock: Arc<dyn Clock>) -> Self {
+        Self { clock }
+    }
+}
+
+impl Default for Costs {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl std::fmt::Debug for Costs {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Costs").finish_non_exhaustive()
     }
 }
 
@@ -89,7 +112,7 @@ impl Module for Costs {
     }
 
     fn routes(&self) -> OpenApiRouter<AppState> {
-        routes::router()
+        routes::router(Arc::clone(&self.clock))
     }
 
     fn subscriptions(&self) -> Vec<Subscription> {

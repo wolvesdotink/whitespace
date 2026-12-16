@@ -90,6 +90,83 @@ async fn amounts_past_the_u64_range_keep_every_digit(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
+async fn a_sum_past_the_u128_range_stops_at_the_largest_amount(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let owner = account(1);
+    TestStanding::add(&site.pool, owner).await;
+    // Past the range across two events, and inside one event.
+    site.publish(&usage(
+        owner,
+        "2026-01-01",
+        UsageKind::ServedBytes,
+        u128::MAX - 1,
+    ))
+    .await;
+    let mut twice = usage(owner, "2026-01-01", UsageKind::ServedBytes, u128::MAX);
+    twice.entries.push(twice.entries[0].clone());
+    twice.platform.push(twice.platform[0].clone());
+    site.publish(&twice).await;
+    site.run_outbox().await;
+    let reply = site.usage(Some(owner), "").await;
+    assert_eq!(
+        reply.assert_status(StatusCode::OK)["days"][0]["served_bytes"],
+        u128::MAX.to_string(),
+        "both deliveries were added, and the sum stopped at the largest amount"
+    );
+    let platform = ws_costs::platform_totals(&site.pool, day("2026-01-01"), day("2026-01-01"))
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(
+        platform,
+        [(day("2026-01-01"), UsageKind::ServedBytes, u128::MAX)]
+    );
+    // The column refuses anything above it.
+    let above = sqlx::query("UPDATE costs.account_days SET amount = amount + 1 WHERE account = $1")
+        .bind(&owner.as_bytes()[..])
+        .execute(&site.pool)
+        .await;
+    assert!(above.is_err(), "{above:?}");
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_current_day_is_served_only_once_it_is_over(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let owner = account(1);
+    TestStanding::add(&site.pool, owner).await;
+    for on in ["2026-12-15", "2026-12-16", "2026-12-17"] {
+        site.publish(&usage(owner, on, UsageKind::ServedBytes, 3))
+            .await;
+    }
+    site.run_outbox().await;
+    let days = |body: &serde_json::Value| -> Vec<String> {
+        body["days"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|d| d["day"].as_str().unwrap_or_default().to_owned())
+            .collect()
+    };
+    // 2026-12-16T12:00:00Z: the 16th is not over, the 17th not begun.
+    let noon = ws_core::day_start(day("2026-12-16")).as_secs() + 43_200;
+    site.clock.set(noon);
+    for query in ["", "before=2026-12-17", "before=2027-01-01", "limit=366"] {
+        let reply = site.usage(Some(owner), query).await;
+        assert_eq!(
+            days(reply.assert_status(StatusCode::OK)),
+            ["2026-12-15"],
+            "{query}"
+        );
+    }
+    // At midnight the 16th is over.
+    site.clock.set(noon + 43_200);
+    let reply = site.usage(Some(owner), "").await;
+    assert_eq!(
+        days(reply.assert_status(StatusCode::OK)),
+        ["2026-12-16", "2026-12-15"]
+    );
+}
+
+#[sqlx::test(migrations = false)]
 async fn a_stranger_sees_only_its_own_usage(pool: PgPool) {
     let site = Site::start(pool).await;
     let (owner, stranger) = (account(1), account(2));

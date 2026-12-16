@@ -110,18 +110,25 @@ impl Setup {
     }
 
     /// As [`start_hosted`](Self::start_hosted), with the provider on
-    /// `clock`: the hub keys start without hosted storage, then hosted
-    /// storage starts on the keys they checked, with its system time from
-    /// `clock`. The grant key check of the directory's start is left out.
+    /// `clock` and the costs module on `costs_clock`: the hub keys start
+    /// without hosted storage, then hosted storage starts on the keys they
+    /// checked, with its system time from `clock`. The grant key check of
+    /// the directory's start is left out.
     pub async fn start_hosted_with_clock(
         pool: PgPool,
         limits: Limits,
         config: &HostedConfig,
         provider_pool: PgPool,
         clock: ws_storage::ManualClock,
+        costs_clock: Arc<ws_costs::ManualClock>,
     ) -> (Self, Hosted) {
-        let (setup, hosted) =
-            Self::build_with(pool, limits, Some((config, provider_pool)), Some(clock)).await;
+        let (setup, hosted) = Self::build_with(
+            pool,
+            limits,
+            Some((config, provider_pool)),
+            Some((clock, costs_clock)),
+        )
+        .await;
         (
             setup,
             hosted.unwrap_or_else(|| panic!("hosted storage did not start")),
@@ -140,9 +147,13 @@ impl Setup {
         pool: PgPool,
         limits: Limits,
         hosted: Option<(&HostedConfig, PgPool)>,
-        provider_clock: Option<ws_storage::ManualClock>,
+        clocks: Option<(ws_storage::ManualClock, Arc<ws_costs::ManualClock>)>,
     ) -> (Self, Option<Hosted>) {
-        let registry = ws_app::registry().unwrap_or_else(|err| panic!("{err}"));
+        let (provider_clock, costs) = match clocks {
+            Some((provider, costs)) => (Some(provider), ws_costs::Costs::with_clock(costs)),
+            None => (None, ws_costs::Costs::new()),
+        };
+        let registry = ws_app::registry_with_costs(costs).unwrap_or_else(|err| panic!("{err}"));
         registry
             .migrate(&pool)
             .await

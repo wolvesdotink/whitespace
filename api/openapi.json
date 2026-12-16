@@ -16,13 +16,13 @@
           "costs"
         ],
         "summary": "Your usage.",
-        "description": "What the caller's account used of the hub, per UTC day, newest day\nfirst: bytes kept on the hub's storage in byte-seconds, bytes served\nof the objects it keeps, and milliseconds of transcoding. Only the\naccount itself can read its usage; the route takes no account id.\n\nAn object that several accounts keep counts in full for each of them,\nas the storage quota counts it. Bytes served count for the accounts\nthat keep the object, never for the reader. The hub adds usage every\nfew minutes, so today's numbers grow during the day.\n\nA page holds `limit` days that have usage, 31 by default and 366 at\nmost. Pass `next_before` as `before` for the next page.",
+        "description": "What the caller's account used of the hub, per finished UTC day,\nnewest day first: bytes kept on the hub's storage in byte-seconds,\nbytes served of the objects it uploaded, and milliseconds of\ntranscoding. Only the account itself can read its usage; the route\ntakes no account id.\n\nAn object that several accounts keep counts in full for each of them\nas stored bytes, as the storage quota counts it. Bytes served count\nfor the account that uploaded the object while it keeps it, never for\nan account that only keeps it and never for the reader. The current\nUTC day is left out until it is over.\n\nA page holds `limit` days that have usage, 31 by default and 366 at\nmost. Pass `next_before` as `before` for the next page.",
         "operationId": "get_usage",
         "parameters": [
           {
             "name": "before",
             "in": "query",
-            "description": "Only days before this UTC day, `YYYY-MM-DD`.",
+            "description": "Only days before this UTC day, `YYYY-MM-DD`. The current UTC day and later ones are never served.",
             "required": false,
             "schema": {
               "type": "string"
@@ -42,7 +42,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The caller's usage, newest day first.",
+            "description": "The caller's usage on finished UTC days, newest first.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4441,7 +4441,7 @@
           },
           "served_bytes": {
             "type": "string",
-            "description": "Bytes the hub's storage served of the objects the caller keeps,\nto anyone.",
+            "description": "Bytes the hub's storage handed to readers of the objects the\ncaller uploaded and keeps, to anyone.",
             "example": "52428800"
           },
           "stored_byte_seconds": {
@@ -4458,7 +4458,7 @@
       },
       "UsagePage": {
         "type": "object",
-        "description": "A page of the caller's usage, newest day first.",
+        "description": "A page of the caller's usage on finished UTC days, newest day first.",
         "required": [
           "days"
         ],
@@ -4468,7 +4468,7 @@
             "items": {
               "$ref": "#/components/schemas/UsageDay"
             },
-            "description": "The days with usage, newest first. A day without usage is left out."
+            "description": "The finished days with usage, newest first. A day without usage,\nand the current UTC day, are left out."
           },
           "next_before": {
             "type": [

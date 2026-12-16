@@ -73,7 +73,9 @@ struct Hub {
 }
 
 /// The app with hosted storage on, the provider on a manual clock that
-/// starts at the real time.
+/// starts at the real time. The costs module's clock is three days later,
+/// so the route serves the days the tests record usage on: it serves only
+/// finished days.
 async fn start(pool: &PgPool) -> Hub {
     let dir = TempDir::new();
     let config = HostedConfig {
@@ -94,12 +96,14 @@ async fn start(pool: &PgPool) -> Hub {
         .await
         .unwrap_or_else(|err| panic!("{err}"));
     let clock = ManualClock::new(now());
+    let costs_clock = std::sync::Arc::new(ws_costs::ManualClock::new(now().as_secs() + 3 * 86_400));
     let (setup, hosted) = Setup::start_hosted_with_clock(
         pool.clone(),
         Limits::default(),
         &config,
         provider_pool,
         clock.clone(),
+        costs_clock,
     )
     .await;
     Hub {
@@ -142,6 +146,13 @@ async fn store(setup: &Setup, device: &Device, bytes: &[u8]) -> ContentId {
         .body(Body::from(bytes.to_vec()))
         .unwrap_or_else(|err| panic!("{err}"));
     assert_status(&setup.send(upload).await, StatusCode::NO_CONTENT);
+    register(setup, device, bytes).await;
+    ContentId::of(bytes)
+}
+
+/// Registers a manifest of `device` that names `bytes`, so the provider
+/// holds them for its account. It does not upload them.
+async fn register(setup: &Setup, device: &Device, bytes: &[u8]) {
     let entry = ObjectEntry::new(
         ContentId::of(bytes),
         u64::try_from(bytes.len()).unwrap_or(0),
@@ -159,7 +170,6 @@ async fn store(setup: &Setup, device: &Device, bytes: &[u8]) -> ContentId {
         .send(setup.signed(device, "PUT", &format!("/media/manifests/{id}"), &body))
         .await;
     assert_status(&reply, StatusCode::CREATED);
-    ContentId::of(bytes)
 }
 
 /// Downloads `id` as `reader` would: with the reader's signature, a
@@ -291,6 +301,46 @@ async fn usage_reaches_its_owner_and_never_names_the_reader(pool: PgPool) {
             .values()
             .any(|names| names.contains("reader address"))
     );
+}
+
+#[sqlx::test(migrations = false)]
+async fn naming_another_accounts_object_shows_nothing_of_its_reads(pool: PgPool) {
+    let hub = start(&pool).await;
+    let Hub {
+        setup,
+        hosted,
+        clock,
+        ..
+    } = &hub;
+    let owner = setup.device().await;
+    let watcher = setup.device().await;
+    let reader = setup.device().await;
+    let bytes = vec![0x3c; 50_000];
+    let id = store(setup, &owner, &bytes).await;
+    // The watcher names the owner's photo in a manifest of its own, which
+    // gives it a hold on the object.
+    register(setup, &watcher, &bytes).await;
+    hosted
+        .meter_now()
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    for _ in 0..3 {
+        assert_eq!(download(setup, &reader, id).await, bytes);
+    }
+    clock.advance(60);
+    hosted
+        .meter_now()
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    run_outbox(&pool).await;
+    let (_, _, served) = usage(setup, &owner).await;
+    assert_eq!(served, 150_000, "the uploader sees the reads");
+    let (_, stored, served) = usage(setup, &watcher).await;
+    assert_eq!(
+        served, 0,
+        "an account that only holds the object sees no reads"
+    );
+    assert_eq!(stored, 50_000 * 60, "it pays for keeping the object");
 }
 
 #[sqlx::test(migrations = false)]
