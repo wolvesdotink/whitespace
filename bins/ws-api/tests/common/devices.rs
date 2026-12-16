@@ -470,23 +470,13 @@ pub fn request(method: &str, path: &str, body: String, signature: Option<&str>) 
         .unwrap_or_else(|err| panic!("{err}"))
 }
 
-/// Waits until the first step of hosted storage's metering task has run,
-/// so that a test's own steps never run beside it. That step only takes
-/// the start reading: it writes the cursor row and charges nothing.
+/// Checks that hosted storage ran its first metering step before its
+/// start returned: the cursor row is there, so a test's own steps never
+/// run beside the start's and nothing served before it is lost.
 async fn metering_started(pool: &PgPool) {
-    let limit = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    loop {
-        let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM storage.metering")
-            .fetch_one(pool)
-            .await
-            .unwrap_or_else(|err| panic!("{err}"));
-        if rows == 1 {
-            return;
-        }
-        assert!(
-            std::time::Instant::now() < limit,
-            "the first metering step never ran"
-        );
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    }
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM storage.metering")
+        .fetch_one(pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(rows, 1, "the start returned before its metering step");
 }

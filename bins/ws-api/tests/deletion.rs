@@ -185,6 +185,18 @@ async fn costs_rows(pool: &PgPool) -> (i64, i64) {
     (accounts, platform)
 }
 
+/// How many usage events in the outbox name `device`'s account.
+async fn usage_events_naming(pool: &PgPool, device: &Device) -> i64 {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM ws_core.events \
+         WHERE topic = 'usage.recorded' AND payload::text LIKE '%' || $1 || '%'",
+    )
+    .bind(hex(device.account.as_bytes()))
+    .fetch_one(pool)
+    .await
+    .unwrap_or_else(|err| panic!("{err}"))
+}
+
 /// What the deleted account leaves in every module before the deletion.
 struct Filled {
     gone: Device,
@@ -450,6 +462,26 @@ async fn a_deleted_account_leaves_only_what_the_deletion_keeps(pool: PgPool) {
         );
         assert_status(&setup.send(get(&path)).await, StatusCode::NOT_FOUND);
     }
+
+    // A metering step after the hub accepted the deletion and before the
+    // provider ended the account: its report still charges the account,
+    // for the bytes read now, and the sink must leave it out. An event
+    // that named it could outlive the erasure in the outbox.
+    let before_step = usage_events_naming(&pool, gone).await;
+    let read = setup
+        .send(get(&format!("{STORAGE_PATH}/v1/objects/{photo}")))
+        .await;
+    assert_status(&read, StatusCode::OK);
+    let metered = hosted
+        .meter_now()
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(metered.served_bytes, PHOTO.len() as u128);
+    assert_eq!(
+        usage_events_naming(&pool, gone).await,
+        before_step,
+        "a usage event after the deletion names the deleted account"
+    );
 
     run_outbox(&pool).await;
     assert_eq!(directory_answers(&pool, gone).await, (0, 0));

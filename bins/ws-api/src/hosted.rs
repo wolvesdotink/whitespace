@@ -17,9 +17,11 @@
 //!    working keys and the superseded keys as they were, and the active
 //!    configuration too unless the start stored a new certificate, which
 //!    marks it unusable as every working-key refusal that stores one does.
-//! 3. [`Claimed::start`] runs restart recovery and starts the provider's
-//!    sweep and its usage metering (see [`crate::metering`]). The provider serves nothing before recovery succeeded: the
-//!    API binds its socket only after it returned.
+//! 3. [`Claimed::start`] runs restart recovery, then one metering step
+//!    (see [`crate::metering`]), then starts the provider's sweep and
+//!    its usage metering. The provider serves nothing before recovery and
+//!    that step succeeded: the API binds its socket, and the background
+//!    task renews leases, only after it returned.
 //!
 //! # Why the sweep runs here and not in the worker
 //!
@@ -40,6 +42,7 @@
 //! the provider from answering a request that holds a hub connection.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::Router;
 use sqlx::PgPool;
@@ -56,7 +59,7 @@ use ws_storage::{
 use ws_storage_http::{Background, StorageHttp};
 
 use crate::config::{HostedConfig, RetiredGrantKey};
-use crate::metering::{Meter, MeterFuture, OutboxSink};
+use crate::metering::{FIRST_STEP_ATTEMPTS, Meter, MeterFuture, MeterStep, OutboxSink, first_step};
 
 /// The running hosted provider.
 pub struct Hosted {
@@ -122,10 +125,13 @@ impl Hosted {
         }
     }
 
-    /// Runs a last metering step, stops the sweep, releases the claim on
-    /// the provider state and closes the provider's pool, waiting at most
-    /// `limit` for each. Requests still running fail at their next storage
-    /// step.
+    /// Waits for a metering step in flight and runs a last one, stops the
+    /// sweep, releases the claim on the provider state and closes the
+    /// provider's pool, waiting at most `limit` for each. So a clean
+    /// shutdown loses no served bytes, unless requests are still running
+    /// when the shutdown deadline passes: the chunks they hand out after
+    /// the last step are not metered. Requests still running fail at
+    /// their next storage step.
     pub async fn shut_down(self, limit: std::time::Duration) {
         let Self {
             claim,
@@ -358,8 +364,8 @@ pub async fn claim(config: &HostedConfig, pool: PgPool) -> Result<Claimed, Hoste
 }
 
 impl Claimed {
-    /// Starts the provider on the claimed state: restart recovery, then
-    /// the sweep. `keys` are the hub keys the directory checked at start,
+    /// Starts the provider on the claimed state: restart recovery, then a
+    /// metering step, then the sweep and the metering task. `keys` are the hub keys the directory checked at start,
     /// with [`grant_key_check`]; the provider verifies with the grant keys
     /// [`hub_keys`] takes from them.
     ///
@@ -411,16 +417,24 @@ impl Claimed {
         let report = provider.recover().await.map_err(|err| storage(&err))?;
         info!(?report, "hosted storage recovered");
 
-        // Metering starts after recovery, with a step at once that stores
-        // the first reading or charges the time since the last process.
+        // One metering step after recovery and before anything else: it
+        // stores the first reading or charges the time since the last
+        // process, while the holds still stand as that process left them.
+        // A lease renewed, an upload or a sweep before it would change
+        // the rows it charges the downtime by. It also turns on the
+        // counting of served bytes before the first download.
         let sink: Arc<dyn ws_storage::UsageSink> =
             Arc::new(OutboxSink::new(ws_identity::IdentityDirectory::new()));
         let metered = provider.clone();
-        let step: Arc<dyn Fn() -> MeterFuture + Send + Sync> = Arc::new(move || {
+        let step: MeterStep = Arc::new(move || -> MeterFuture {
             let provider = metered.clone();
             let sink = Arc::clone(&sink);
             Box::pin(async move { provider.meter(sink).await })
         });
+        let first = first_step(&step, FIRST_STEP_ATTEMPTS, Duration::from_secs(1))
+            .await
+            .map_err(|err| storage(&crate::metering::loggable(&err)))?;
+        info!(?first.interval, "hosted storage usage metered at start");
         let meter = Meter::start(step, config.meter_interval);
 
         let http_config = ws_storage_http::Config {

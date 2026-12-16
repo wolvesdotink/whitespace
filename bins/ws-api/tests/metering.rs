@@ -26,11 +26,17 @@ use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use ws_api::config::{HostedConfig, Limits, STORAGE_PATH};
 use ws_api::hosted::Hosted;
-use ws_core::{Dispatcher, DispatcherConfig};
+use ws_api::metering::OutboxSink;
+use ws_core::{
+    AccountStanding, Dispatcher, DispatcherConfig, LookupFuture, MAX_USAGE_ENTRIES, Standing,
+    UsageKind, UsageRecorded,
+};
 use ws_media::GrantKey;
 use ws_protocol::http::{GRANT_HEADER, encode_grant_header};
-use ws_protocol::{ContentId, KeyId, Manifest, MediaType, ObjectEntry, ObjectRole, ProviderId};
-use ws_storage::{ManualClock, SystemClock};
+use ws_protocol::{
+    AccountId, ContentId, KeyId, Manifest, MediaType, ObjectEntry, ObjectRole, ProviderId,
+};
+use ws_storage::{ManualClock, SystemClock, UsageReport, UsageSink};
 
 /// Upper bound for any wait. Tests that pass never wait this long.
 const WAIT_LIMIT: Duration = Duration::from_secs(30);
@@ -299,4 +305,146 @@ async fn a_clean_shutdown_hands_over_the_last_served_bytes(pool: PgPool) {
     run_outbox(&pool).await;
     let (_, _, served) = usage(&setup, &owner).await;
     assert_eq!(served, 4_000);
+}
+
+/// An account standing that answers from a fixed list: every account is
+/// active except those in `deleted` and `unknown`.
+struct Standings {
+    deleted: Vec<AccountId>,
+    unknown: Vec<AccountId>,
+}
+
+impl Standings {
+    fn of(&self, account: &AccountId) -> Standing {
+        if self.deleted.contains(account) {
+            Standing::Deleted
+        } else if self.unknown.contains(account) {
+            Standing::Unknown
+        } else {
+            Standing::Active
+        }
+    }
+}
+
+impl AccountStanding for Standings {
+    fn lock_standing<'a>(
+        &'a self,
+        _conn: &'a mut sqlx::PgConnection,
+        accounts: &'a [AccountId],
+    ) -> LookupFuture<'a, Vec<Standing>> {
+        Box::pin(async move { Ok(accounts.iter().map(|a| self.of(a)).collect()) })
+    }
+
+    fn deleted<'a>(
+        &'a self,
+        _conn: &'a mut sqlx::PgConnection,
+        accounts: &'a [AccountId],
+    ) -> LookupFuture<'a, Vec<AccountId>> {
+        Box::pin(async move {
+            Ok(accounts
+                .iter()
+                .filter(|a| self.of(a) == Standing::Deleted)
+                .copied()
+                .collect())
+        })
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_sink_publishes_batches_of_active_accounts_only(pool: PgPool) {
+    ws_app::registry()
+        .unwrap_or_else(|err| panic!("{err}"))
+        .migrate(&pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let day = ws_core::day_of(now());
+    let accounts: Vec<AccountId> = (0u16..900)
+        .map(|i| {
+            let mut bytes = [0u8; 16];
+            bytes[..2].copy_from_slice(&i.to_be_bytes());
+            AccountId::from_bytes(bytes)
+        })
+        .collect();
+    let deleted: Vec<AccountId> = accounts.iter().step_by(7).copied().collect();
+    let unknown: Vec<AccountId> = accounts.iter().skip(3).step_by(11).copied().collect();
+    let mut report = UsageReport::default();
+    for (i, account) in accounts.iter().enumerate() {
+        let amount = 1_000 + i as u128;
+        report
+            .accounts
+            .push((*account, day, UsageKind::StoredByteSeconds, amount));
+        report
+            .accounts
+            .push((*account, day, UsageKind::ServedBytes, amount));
+    }
+    report.platform = vec![
+        (day, UsageKind::StoredByteSeconds, 7),
+        (day, UsageKind::ServedBytes, 8),
+    ];
+    let sink = OutboxSink::new(Standings {
+        deleted: deleted.clone(),
+        unknown: unknown.clone(),
+    });
+    let mut tx = pool.begin().await.unwrap_or_else(|err| panic!("{err}"));
+    sink.record(&mut tx, &report)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    tx.commit().await.unwrap_or_else(|err| panic!("{err}"));
+
+    let payloads: Vec<Value> = sqlx::query_scalar(
+        "SELECT payload FROM ws_core.events WHERE topic = 'usage.recorded' ORDER BY id",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
+    let events: Vec<UsageRecorded> = payloads
+        .into_iter()
+        .map(|payload| serde_json::from_value(payload).unwrap_or_else(|err| panic!("{err}")))
+        .collect();
+    let active: Vec<&AccountId> = accounts
+        .iter()
+        .filter(|a| !deleted.contains(a) && !unknown.contains(a))
+        .collect();
+    let expected = 2 * active.len() + 2;
+    assert!(
+        expected > 2 * MAX_USAGE_ENTRIES,
+        "the report needs three events"
+    );
+    assert_eq!(events.len(), expected.div_ceil(MAX_USAGE_ENTRIES));
+    let mut seen = Vec::new();
+    for event in &events {
+        assert_eq!(event.source, ws_storage::METERING_SOURCE);
+        assert!(event.entries.len() + event.platform.len() <= MAX_USAGE_ENTRIES);
+        for entry in &event.entries {
+            let (account, _, kind, amount) = entry.parts().unwrap_or_else(|| panic!("{entry:?}"));
+            seen.push((account, kind, amount));
+        }
+    }
+    let platform: Vec<_> = events.iter().flat_map(|e| e.platform.clone()).collect();
+    assert_eq!(platform.len(), 2);
+    let mut want = Vec::new();
+    for (i, account) in accounts.iter().enumerate() {
+        if active.contains(&account) {
+            let amount = 1_000 + i as u128;
+            want.push((*account, UsageKind::StoredByteSeconds, amount));
+            want.push((*account, UsageKind::ServedBytes, amount));
+        }
+    }
+    seen.sort();
+    want.sort();
+    assert_eq!(seen, want, "every active entry once, no other");
+    // No event and no account index row names an account that is not
+    // active.
+    for account in deleted.iter().chain(&unknown) {
+        let named: i64 = sqlx::query_scalar(
+            "SELECT (SELECT count(*) FROM ws_core.event_accounts WHERE account = $1) \
+                  + (SELECT count(*) FROM ws_core.events WHERE payload::text LIKE '%' || $2 || '%')",
+        )
+        .bind(&account.as_bytes()[..])
+        .bind(hex(account.as_bytes()))
+        .fetch_one(&pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+        assert_eq!(named, 0);
+    }
 }

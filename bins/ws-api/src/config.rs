@@ -188,7 +188,8 @@ pub struct HostedConfig {
     pub sweep_interval: Duration,
     /// `WS_STORAGE_METER_INTERVAL_SECS`: how often the provider hands the
     /// bytes it stored and served to the costs module. A crash loses the
-    /// served bytes of at most one interval.
+    /// served bytes counted since the last step that committed: one
+    /// interval while steps succeed, more while they fail.
     pub meter_interval: Duration,
 }
 
