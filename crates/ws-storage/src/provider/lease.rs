@@ -25,10 +25,12 @@ where
     ///    key, and checks 1 to 4 of section 10.4, at the provider clock.
     /// 2. In one atomic step: takes the locks of every listed content id in
     ///    ascending order, checks under them that the backend has a file
-    ///    of the recorded length for each attached generation, reads the
-    ///    provider clock, checks at that reading that the key source still
-    ///    lets the signing key sign leases (section 12), checks the lease
-    ///    again by checks 3 and 4, admits the new holds of the lease's
+    ///    of the recorded length for each attached generation, takes the
+    ///    lock of the lease's account, reads the provider clock, checks at
+    ///    that reading that the key source still lets the signing key sign
+    ///    leases (section 12), checks the lease again by checks 3 and 4,
+    ///    refuses it if the hub ended its account at this provider (rule 6
+    ///    of the state store), admits the new holds of the lease's
     ///    account against its byte limit, raises each retain until to the
     ///    lease's, and decides each state. An object whose file is missing
     ///    or has another length counts as absent for the admission and the
@@ -52,6 +54,10 @@ where
     ///   the failed check of sections 6.2 and 10.4, including
     ///   `wrong_signer` if the signing key may no longer sign leases at the
     ///   reading of step 2, and `expired` if check 3 or 4 fails at step 2.
+    /// - [`Refusal::AccountNotServed`] if the hub ended the lease's account
+    ///   at this provider and the provider still keeps it on its list of
+    ///   ended accounts (rule 6 of the state store), checked in step 2.
+    ///   Nothing changed.
     /// - [`Refusal::StorageFull`] if the lease's new holds would take its
     ///   account above the byte limit of the provider's
     ///   [`UploadPolicy`](crate::UploadPolicy), counting pending uploads and
@@ -196,6 +202,7 @@ where
             }
             LeaseOutcome::Limited => Err(Refusal::StorageFull.into()),
             LeaseOutcome::Expired => Err(ws_protocol::Error::Expired.into()),
+            LeaseOutcome::AccountEnded => Err(Refusal::AccountNotServed.into()),
             LeaseOutcome::KeyRetired => Err(ws_protocol::Error::WrongSigner.into()),
         }
     }

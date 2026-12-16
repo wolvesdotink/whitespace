@@ -37,7 +37,7 @@ use axum::http::{HeaderMap, Request, StatusCode, header};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Value, json};
-use sqlx::{PgConnection, PgPool};
+use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use tower::ServiceExt;
 use utoipa::openapi::OpenApi;
 use ws_core::{
@@ -185,6 +185,9 @@ const TEST_SCHEMA: &str = "
     );
     CREATE TABLE IF NOT EXISTS test_directory.clock (value bigint NOT NULL);
     CREATE TABLE IF NOT EXISTS test_directory.system_time (value bigint NOT NULL);
+    CREATE SCHEMA IF NOT EXISTS test_identity;
+    CREATE TABLE IF NOT EXISTS test_identity.accounts (account bytea PRIMARY KEY);
+    CREATE TABLE IF NOT EXISTS test_identity.deleted (account bytea PRIMARY KEY);
 ";
 
 fn lookup(err: sqlx::Error) -> LookupError {
@@ -707,6 +710,7 @@ impl Site {
         let mut state = AppState::new(pool.clone())
             .with_request_verifier(TestVerifier)
             .with_key_directory(TestDirectory)
+            .with_account_standing(TestStanding)
             .with_manifest_records(MediaRecords);
         if let Some(hosted) = hosted {
             state = state.with_extension(hosted);
@@ -734,8 +738,54 @@ impl Site {
         creator
     }
 
-    /// Records `key` as a device key of `account`.
+    /// Deletes `account` as the identity module does, see
+    /// [`TestStanding::delete`].
+    pub async fn delete_account(&self, account: AccountId) {
+        TestStanding::delete(&self.pool, account).await;
+    }
+
+    /// Works off the outbox: runs the dispatcher of the media module until
+    /// nothing is due, as the worker does. The module's handlers read only
+    /// the pool.
+    pub async fn run_outbox(&self) {
+        let mut registry = ModuleRegistry::new();
+        registry
+            .register(Media::new())
+            .unwrap_or_else(|err| panic!("{err}"));
+        let dispatcher = ws_core::Dispatcher::new(
+            AppState::new(self.pool.clone()),
+            &registry,
+            ws_core::DispatcherConfig::default(),
+        )
+        .unwrap_or_else(|err| panic!("{err}"));
+        dispatcher
+            .run_until_idle()
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+    }
+
+    /// Whether the erasure of `account` is still pending.
+    pub async fn erasure_pending(&self, account: AccountId) -> bool {
+        let mut conn = self
+            .pool
+            .acquire()
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        ws_core::erasure_pending(&mut conn, &account)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"))
+    }
+
+    /// Records `key` as a device key of `account`, and `account` as
+    /// active.
     pub async fn add_key(&self, account: AccountId, key: &VerifyingKey) {
+        sqlx::query(
+            "INSERT INTO test_identity.accounts (account) VALUES ($1) ON CONFLICT DO NOTHING",
+        )
+        .bind(&account.as_bytes()[..])
+        .execute(&self.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
         sqlx::query(
             "INSERT INTO test_directory.devices (key_id, account, device_key) VALUES ($1, $2, $3)",
         )
@@ -1065,4 +1115,124 @@ pub fn request(method: &str, path: &str, caller: Option<AccountId>, body: Body) 
         .header(header::CONTENT_TYPE, "application/json")
         .body(body)
         .unwrap_or_else(|err| panic!("{err}"))
+}
+
+/// A stand-in for the identity module's account standing, in the test
+/// schema `test_identity`. An account is active once a key of it was
+/// recorded, and deleted once [`TestStanding::delete`] deleted it. Every
+/// other account is unknown.
+///
+/// The locks are the ones the identity module takes: a writer locks the
+/// account row `FOR SHARE`, and a deletion locks it `FOR UPDATE`, then
+/// every device key of the account, before it moves the account to
+/// `deleted` and publishes the deletion event in the same transaction.
+pub struct TestStanding;
+
+impl TestStanding {
+    /// Deletes `account` as the identity module does: locks its row, then
+    /// its device keys, deletes the keys, moves the account to `deleted`
+    /// and calls `ws_core::erase_account`, in one transaction.
+    pub async fn delete(pool: &PgPool, account: AccountId) {
+        let mut tx = pool.begin().await.unwrap_or_else(|err| panic!("{err}"));
+        Self::lock(&mut tx, account).await;
+        Self::delete_locked(&mut tx, account).await;
+        tx.commit().await.unwrap_or_else(|err| panic!("{err}"));
+    }
+
+    /// The first step of [`delete`](Self::delete): locks the account's row
+    /// and then its device keys, in `tx`.
+    pub async fn lock(tx: &mut Transaction<'_, Postgres>, account: AccountId) {
+        let id = &account.as_bytes()[..];
+        for sql in [
+            "SELECT 1 FROM test_identity.accounts WHERE account = $1 FOR UPDATE",
+            "SELECT 1 FROM test_directory.devices WHERE account = $1 ORDER BY key_id FOR UPDATE",
+        ] {
+            sqlx::query(sql)
+                .bind(id)
+                .fetch_all(&mut **tx)
+                .await
+                .unwrap_or_else(|err| panic!("{err}"));
+        }
+    }
+
+    /// The rest of [`delete`](Self::delete), once [`lock`](Self::lock)
+    /// ran in `tx`.
+    pub async fn delete_locked(tx: &mut Transaction<'_, Postgres>, account: AccountId) {
+        let id = &account.as_bytes()[..];
+        for sql in [
+            "DELETE FROM test_directory.devices WHERE account = $1",
+            "DELETE FROM test_identity.accounts WHERE account = $1",
+            "INSERT INTO test_identity.deleted (account) VALUES ($1)",
+        ] {
+            sqlx::query(sql)
+                .bind(id)
+                .execute(&mut **tx)
+                .await
+                .unwrap_or_else(|err| panic!("{err}"));
+        }
+        ws_core::erase_account(tx, &account)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+    }
+}
+
+impl ws_core::AccountStanding for TestStanding {
+    fn lock_standing<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        accounts: &'a [AccountId],
+    ) -> LookupFuture<'a, Vec<ws_core::Standing>> {
+        Box::pin(async move {
+            let ids: Vec<Vec<u8>> = accounts.iter().map(|a| a.as_bytes().to_vec()).collect();
+            let active: Vec<Vec<u8>> = sqlx::query_scalar(
+                "SELECT account FROM test_identity.accounts WHERE account = ANY($1)
+                 ORDER BY account FOR SHARE",
+            )
+            .bind(&ids)
+            .fetch_all(&mut *conn)
+            .await
+            .map_err(lookup)?;
+            let deleted: Vec<Vec<u8>> = sqlx::query_scalar(
+                "SELECT account FROM test_identity.deleted WHERE account = ANY($1)",
+            )
+            .bind(&ids)
+            .fetch_all(&mut *conn)
+            .await
+            .map_err(lookup)?;
+            Ok(ids
+                .iter()
+                .map(|id| {
+                    if active.contains(id) {
+                        ws_core::Standing::Active
+                    } else if deleted.contains(id) {
+                        ws_core::Standing::Deleted
+                    } else {
+                        ws_core::Standing::Unknown
+                    }
+                })
+                .collect())
+        })
+    }
+
+    fn deleted<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        accounts: &'a [AccountId],
+    ) -> LookupFuture<'a, Vec<AccountId>> {
+        Box::pin(async move {
+            let ids: Vec<Vec<u8>> = accounts.iter().map(|a| a.as_bytes().to_vec()).collect();
+            let rows: Vec<Vec<u8>> = sqlx::query_scalar(
+                "SELECT account FROM test_identity.deleted WHERE account = ANY($1)",
+            )
+            .bind(&ids)
+            .fetch_all(&mut *conn)
+            .await
+            .map_err(lookup)?;
+            Ok(rows
+                .into_iter()
+                .filter_map(|b| <[u8; 16]>::try_from(b).ok())
+                .map(AccountId::from_bytes)
+                .collect())
+        })
+    }
 }

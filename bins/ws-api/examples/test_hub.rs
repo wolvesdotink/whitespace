@@ -296,7 +296,7 @@ async fn serve(base: &str, database: &str) -> Result<(), Error> {
     // hub clock before it serves.
     let clock = ws_identity::IdentityDirectory::new();
     let (media_key, directory) = ws_api::load_hub_keys(&pool, &clock, settings).await?;
-    let state = ws_api::state(pool.clone(), audience, media_key, directory);
+    let state = ws_api::state(&registry, pool.clone(), audience, media_key, directory);
     let app = ws_api::app(&registry, state, Limits::default())?;
 
     let listener = TcpListener::bind("127.0.0.1:0").await?;

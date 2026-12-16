@@ -38,7 +38,8 @@ use std::future::Future;
 use ws_protocol::{AccountId, ContentId, GrantId, MediaType, ObjectState, UnixTime};
 
 pub use postgres::{
-    BackendBinding, ClaimMode, Inventory, MIGRATIONS, PgStateStore, SCHEMA, StateClaim,
+    AccountEnded, BackendBinding, ClaimMode, EndedGrant, Inventory, MIGRATIONS, PgStateStore,
+    SCHEMA, StateClaim, end_account,
 };
 
 use crate::{AccountLimits, AccountUsage, GenerationId, StorageError, SystemClock, UploadId};
@@ -106,6 +107,10 @@ pub enum ReserveOutcome {
     /// The upload would pass a limit of its account. Nothing was changed
     /// and no clock reading was stored.
     Limited,
+    /// The grant id is on the revocation list, or the grant's account is
+    /// on the list of ended accounts: the hub ended the grant's account,
+    /// see [`end_account`]. Nothing was changed and no clock was read.
+    Revoked,
 }
 
 /// Verified staged bytes and the grant they came with. Step 1 notes this
@@ -185,6 +190,12 @@ pub enum ServableOutcome {
     /// attached, or the record is gone. Nothing changed. Its bytes may be
     /// deleted already.
     Discarded,
+    /// The grant id is on the revocation list, or the record's account is
+    /// on the list of ended accounts: the hub ended the grant's account,
+    /// see [`end_account`]. Nothing is attached, no hold and no retain
+    /// until changed, and the staged generation is on the list of
+    /// generations to delete.
+    Revoked,
 }
 
 /// A verified lease to apply with [`StateStore::accept_lease`].
@@ -225,8 +236,12 @@ pub enum LeaseOutcome {
         ended: Vec<GenerationId>,
     },
     /// Check 3 or 4 of section 10.4 failed at the provider clock read
-    /// under the locks. Nothing changed.
+    /// under the locks. Nothing changed but the stored clock reading.
     Expired,
+    /// The lease's account is on the list of ended accounts: the hub
+    /// ended it, see [`end_account`]. Nothing changed but the stored clock
+    /// reading.
+    AccountEnded,
     /// The key that signed the lease may no longer sign leases at the
     /// provider clock read under the locks, section 12. Nothing changed.
     KeyRetired,
@@ -628,6 +643,29 @@ pub trait StateStore: Send + Sync + 'static {
         content_id: ContentId,
         system: &dyn SystemClock,
     ) -> impl Future<Output = Result<Option<Served>, StorageError>> + Send;
+
+    /// Removes every revocation whose grant's completion deadline has
+    /// passed by the provider clock, which it reads and stores in the same
+    /// step. From that reading on, a reservation and step 2 refuse the
+    /// grant as expired, so the revocation is no longer needed. Returns how
+    /// many it removed.
+    fn remove_revocations(
+        &self,
+        system: &dyn SystemClock,
+    ) -> impl Future<Output = Result<u64, StorageError>> + Send;
+
+    /// Notes the provider clock, which it reads and stores in the same
+    /// step, as the first-seen time of every account on the list of ended
+    /// accounts that had none when it read the list before its clock, and
+    /// removes every entry first seen at least
+    /// [`ENDING_KEPT_SECS`](crate::rules::ENDING_KEPT_SECS) before the
+    /// reading. From that reading on, check 3 of section 10.4
+    /// refuses every lease the hub signed for the account before it ended
+    /// it, so the entry is no longer needed. Returns how many it removed.
+    fn remove_endings(
+        &self,
+        system: &dyn SystemClock,
+    ) -> impl Future<Output = Result<u64, StorageError>> + Send;
 
     /// Content ids whose retain until passed by `clock`, at most `limit`.
     /// A hint for the sweep: the decision checks again under the lock.

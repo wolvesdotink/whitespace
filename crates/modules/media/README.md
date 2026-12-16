@@ -10,10 +10,10 @@ Every answer carries `Cache-Control: no-store`, so a deleted manifest stops bein
 
 | Route | Signed | Does | Answers |
 |---|---|---|---|
-| `POST /media/grants` | yes | Signs an upload grant for the caller | 200, 400, 401, 409, 413, 429, 503 |
-| `PUT /media/manifests/{manifest_id}` | yes | Registers a manifest of the caller | 201 accepted, 200 accepted before, 400, 401, 403, 409, 413, 422, 503 |
+| `POST /media/grants` | yes | Signs an upload grant for the caller | 200, 400, 401, 409, 410, 413, 429, 503 |
+| `PUT /media/manifests/{manifest_id}` | yes | Registers a manifest of the caller | 201 accepted, 200 accepted before, 400, 401, 403, 409, 410, 413, 422, 503 |
 | `GET /media/manifests/{manifest_id}` | yes | A manifest of the caller, its receipt and its objects | 200, 400, 401, 404, 413, 503 |
-| `DELETE /media/manifests/{manifest_id}` | yes | Deletes a manifest of the caller | 204, 400, 401, 404, 413, 503 |
+| `DELETE /media/manifests/{manifest_id}` | yes | Deletes a manifest of the caller | 204, 400, 401, 404, 410, 413, 503 |
 
 The hub authorizes `GET` and `DELETE` only for the creating account. Any other account gets the same 404 as for a manifest id the hub never accepted, from the same lookup, and an unsigned request gets 401. DELETE checks ownership before acquiring the manifest's advisory lock. A foreign or unknown manifest ID returns `manifest_not_found` without acquiring that lock.
 
@@ -35,11 +35,12 @@ Every refusal is an RFC 9457 problem with a stable `code`. Missing-object, size-
 | 403 | `wrong_signer`, `bad_signature`, `wrong_account` |
 | 404 | `manifest_not_found` |
 | 409 | `objects_missing`, `storage_full`, `manifest_deleted`. `storage_full` answers a grant whose object would pass the account's byte limit (an object a live hold of the account already charges adds nothing), and a registration whose lease the provider refused for that limit |
+| 410 | `account_deleted`: the caller's account was deleted while the request ran. A request signed after the deletion fails earlier, at the signature check, because the account's device keys are gone |
 | 422 | `not_yet_valid`, `expired`, `unsupported_location`, `size_mismatch`, `hash_mismatch` |
 | 429 | `rate_limited`: the account is at its concurrent-upload limit or its unexpired-grant limit. The response includes `Retry-After`. |
 | 503 | `hosted_storage_off`, `unavailable` with `Retry-After: 5` |
 
-The codes of section 18 of the storage protocol keep their names, and so do `rate_limited` of the binding and `wrong_account` of the post protocol. `manifest_id_mismatch`, `unsupported_location`, `objects_missing`, `storage_full`, `manifest_deleted`, `manifest_not_found` and `hosted_storage_off` are the module's own.
+The codes of section 18 of the storage protocol keep their names, and so do `rate_limited` of the binding and `wrong_account` of the post protocol. `manifest_id_mismatch`, `unsupported_location`, `objects_missing`, `storage_full`, `manifest_deleted`, `manifest_not_found`, `account_deleted` and `hosted_storage_off` are the module's own.
 
 ## Registering a manifest
 
@@ -78,6 +79,25 @@ Every answer that acts on a hub clock reading stores that reading first: a refus
 - An object that another live manifest names, of any account, stays, because that manifest's leases keep being renewed. The provider charges an object to every account whose lease or upload hold keeps it, and stops charging an account once its own holds end. The provider admits a new account hold only if it fits within the account's byte limit, including pending uploads and reserved capacity for absent objects. A registration whose lease the provider refuses for that limit gets `storage_full`.
 
 This needs a change to the storage protocol, see "Protocol change" below.
+
+## Account deletion
+
+The module handles `identity.account_deleted`. Its handler removes every row that names the account: the account's manifests in `media.manifests`, each with its `media.manifest_objects` and `media.leases` rows, and its grants in `media.grants`. `media.checked_objects` names no account and stays, because other manifests may name the same bytes. The events the module published name the account, and the outbox removes them when the erasure finishes.
+
+Before it removes the grant rows, the handler ends the account at the hosted provider (`ws_storage::end_account`, rule 6 in the docs of `ws_storage::state::postgres`):
+
+- It puts the account on the provider's list of ended accounts. While the account is listed, the provider refuses every lease of the account with `account_not_served`, ordinary or conditional, also one the hub signed before the deletion that arrives late, and every new upload under a grant of the account. The provider's sweep removes the entry once it reads a time 4200 seconds after the reading of the first sweep that found the entry: by then the provider refuses any lease signed before the deletion as expired. With the default sweep interval of 300 seconds that is 70 to 80 minutes after the erasure, and longer while the provider does not sweep, as while `ws-api` is down or hosted storage is off on a database that holds provider state.
+- It revokes every grant of the account the hub has a row for. An upload under a revoked grant is refused with `account_not_served`, also one that was already running. The hub keeps a grant's row until its expires at plus twice the clock skew, so every grant a provider may still accept is found.
+- It ends every upload hold and lease hold of the account and removes the account from the provider's rows, so the account's usage is zero.
+- An object that no other account holds stops being served at once, and the next sweep removes its bytes. An object another account holds stays served and charged to that account.
+
+The handler runs in the worker, on the hub's database. It works on the provider's rows, not through the provider, so it needs neither `ws-api` nor hosted storage to be running. With hosted storage off, and no provider state in the database, there is nothing to end and the handler removes the module's rows. With `ws-api` down, or hosted storage off on a database that holds provider state, the rows are gone at once and the bytes go at the provider's first sweep after `ws-api` starts again with hosted storage on. Each step removes what is left, so the dispatcher's retries are safe.
+
+A registration or a renewal can be in flight when the erasure runs: the hub signed its lease before the deletion and delivers it after. The provider refuses that lease with `account_not_served`, so it leaves no hold. A registration maps the refusal to 410 `account_deleted`. A renewal stops the manifest's renewals and records no loss, because the objects were not lost: the account is gone.
+
+A grant, a registration and a manifest deletion hold the account's standing, shared, until they commit, and refuse a deleted account with `account_deleted`. So each either commits before the deletion, and the handler finds its rows, or writes nothing.
+
+The hub runs only its own provider. A provider the hub does not run learns nothing of the deletion: it keeps the account's objects until their leases end, because the hub stops renewing them. Telling such providers is open work, see "Not here yet".
 
 ### Object availability as the hub reports it
 
@@ -137,7 +157,8 @@ The HTTP binding's section 13 says how the hosted provider counts stored bytes: 
 - Application-layer confidentiality for unpublished media. An observer who can read the application messages can learn content ids from grant requests and uploads and the signed manifest envelope from registration. A provider serves any available object to a requester who knows its content id. The gate controls what the hub serves. Confidentiality of unpublished media is outside this version's application-layer guarantees. Closing that needs encryption at the application layer, which is an owner decision.
 - Providers other than the hosted one, and the hub delist feed (binding section 7.1). An entry that lists another provider is refused with `unsupported_location`.
 - Derivations, thumbnails, video handling, moderation and usage metering.
-- Grant revocation: a grant stays valid until it expires, also after the device key that asked for it is revoked. The provider checks only the grant.
+- Grant revocation: a grant stays valid until it expires, also after the device key that asked for it is revoked. The provider checks only the grant. Only the deletion of an account revokes grants, those of that account at the hosted provider.
+- Telling a provider the hub does not run that an account was deleted. Such a provider keeps the account's objects until their leases end.
 
 ## Events
 
@@ -148,12 +169,14 @@ The HTTP binding's section 13 says how the hosted provider counts stored bytes: 
 
 A retry, a second deletion, and a refused or failed request publish nothing.
 
+Each event names its account in `ws_core.event_accounts`, so the erasure of a deleted account removes it. Migration 2 records the account of every event stored before the outbox kept that table.
+
 ## Tests
 
-- `src/tests/concurrency.rs`: the races, ordered with test hooks and lock waits, never with sleeps: two copies of one registration, a registration against a revocation in both orders and with R equal to and after the receipt time, a registration against a deletion in both orders, an object lost between its check and the lease, a deletion during a registration and a deletion by another account that never wait for the lock, a renewal against a deletion in both orders, two renewal passes at once with a delivered and with a failed lease, and a failure noted late that must not undo a later renewal.
+- `src/tests/concurrency.rs`: the races, ordered with test hooks and lock waits, never with sleeps: two copies of one registration, a registration against a revocation in both orders and with R equal to and after the receipt time, a registration against a deletion in both orders, an object lost between its check and the lease, a deletion during a registration and a deletion by another account that never wait for the lock, a renewal against a deletion in both orders, two renewal passes at once with a delivered and with a failed lease, and a failure noted late that must not undo a later renewal. And account deletion: a deletion that waits for a registration and for a manifest deletion, a grant, a registration and a manifest deletion that wait for a deletion and are refused, and an erasure that waits for a renewal.
 - `src/tests/renewal.rs`: a full page of failing leases followed by a healthy one, and a pass over several pages.
 - `tests/routes.rs`: the routes, every refusal, and the boundaries: grant lifetime, the byte and upload limits, the role's size limit, `not_yet_valid`, the age of a story, and a story's expiry time, each at the boundary and one step either side.
 - `tests/leases.rs`: the one lease at registration, the renewal boundary with its margin, a two-day lease that becomes due between ticks, a story that is never renewed, an object two manifests share, revocations, a provider that loses an object or is not ready, an object that becomes unconfirmed when renewals fail across its acknowledged retain until, a registration refused with `storage_full`, a registration refused for a missing object that applies no lease, a lower term after a restart that defers the renewal, a lower term that keeps rechecking a lost object until its bytes are back, and a system clock set back after a read found an object unconfirmed.
-- `tests/provider.rs`: the same module with a real `ws_storage::Provider`: grant, upload, registration, deletion, and the provider's sweep once the last lease ended, a shared object and what each account is charged, a story, the provider enforcing the limits, a renewal at the old term plus 299 and plus 300 seconds with and without a restart, a restart after the retention deadline, grants that compete at upload admission, the reclaim of expired grants, a two-object manifest whose provider loses one file and gets it back by a new upload, a lease over the byte limit that refuses the registration, a replacement grant at the exact byte limit after a loss, a registration refused for a missing object that charges nothing, and the holds of a lease the hub failed to record, which end with that lease.
+- `tests/provider.rs`: the same module with a real `ws_storage::Provider`: grant, upload, registration, deletion, and the provider's sweep once the last lease ended, a shared object and what each account is charged, a story, the provider enforcing the limits, a renewal at the old term plus 299 and plus 300 seconds with and without a restart, a restart after the retention deadline, grants that compete at upload admission, the reclaim of expired grants, a two-object manifest whose provider loses one file and gets it back by a new upload, a lease over the byte limit that refuses the registration, a replacement grant at the exact byte limit after a loss, a registration refused for a missing object that charges nothing, and the holds of a lease the hub failed to record, which end with that lease. And the erasure of a deleted account: its rows gone, its objects no longer served and their bytes swept, its unused grant refused, and another account's copy of the same bytes kept and charged; an erasure with hosted storage off; a registration and a renewal whose lease is delivered after the erasure, which leave nothing at the provider; and a lease refused for an ended account, which stops the renewal without a loss and refuses a registration with `account_deleted`, also for bytes another account keeps.
 
 The tests need Postgres at `DATABASE_URL`. `tests/common` stands in for the request verifier, the key directory and the provider. The tests in `bins/ws-api` run the routes with the real identity module and a real provider.

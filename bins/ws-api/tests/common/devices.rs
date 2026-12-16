@@ -146,7 +146,7 @@ impl Setup {
         } = ws_api::start_hub(&pool, &clock, settings, hosted)
             .await
             .unwrap_or_else(|err| panic!("{err}"));
-        let mut state = ws_api::state(pool, audience, media_key.clone(), directory);
+        let mut state = ws_api::state(&registry, pool, audience, media_key.clone(), directory);
         if let Some(hosted) = &hosted {
             state = ws_api::with_hosted_media(state, hosted.media.clone());
         }
@@ -193,6 +193,7 @@ impl Setup {
         let audience = Audience::of(super::hub::root().verifying_key());
         let start_clock = ws_identity::IdentityDirectory::with_clock(clock.clone());
         let (media_key, directory) = ws_api::load_hub_keys(&pool, &start_clock, settings).await?;
+        let export_signer = directory.export_signer();
         let state = ws_core::AppState::new(pool)
             .with_request_verifier(ws_identity::IdentityVerifier::with_clock(
                 audience,
@@ -200,8 +201,11 @@ impl Setup {
             ))
             .with_key_directory(ws_identity::IdentityDirectory::with_clock(clock.clone()))
             .with_key_records(records)
+            .with_account_standing(ws_identity::IdentityDirectory::with_clock(clock.clone()))
             .with_follow_graph(ws_social::SocialGraph::new())
+            .with_account_exports(registry.account_exports())
             .with_hub_directory(wrap(directory))
+            .with_export_signer(export_signer)
             .with_manifest_records(ws_media::MediaRecords)
             .with_extension(media_key.clone());
         let app = ws_api::app(&registry, state.clone(), Limits::default())?;
@@ -357,6 +361,50 @@ impl Setup {
 
     pub async fn send(&self, request: Request<Body>) -> Reply {
         send(&self.app, request).await
+    }
+
+    /// Asks for `device`'s export with a fresh recipient key. Returns the
+    /// reply and, for a 200, the opened bundle, verified with a keyring
+    /// that holds only the hub root key.
+    pub async fn export(&self, device: &Device) -> (Reply, Option<Vec<u8>>) {
+        use ws_crypto::{DecapsulationKey, KemAlgorithm};
+        use ws_protocol::directory::HubKeyring;
+        use ws_protocol::identity::{ExpectedExport, open_sealed_export, request_id};
+        let key = DecapsulationKey::generate(KemAlgorithm::MlKem1024)
+            .unwrap_or_else(|err| panic!("{err}"));
+        let path = format!(
+            "/identity/accounts/{}/export",
+            hex(device.account.as_bytes())
+        );
+        let body =
+            json!({"recipient_key": URL_SAFE_NO_PAD.encode(key.encapsulation_key().as_bytes())})
+                .to_string();
+        let signature = self.sign(device, device.account, "POST", &path, &body);
+        let request_hash = request_id(
+            &RequestSignature::from_header(&signature).unwrap_or_else(|err| panic!("{err}")),
+        );
+        let reply = self
+            .send(request("POST", &path, body, Some(&signature)))
+            .await;
+        if reply.status != StatusCode::OK {
+            return (reply, None);
+        }
+        let keyring =
+            HubKeyring::new(self.hub_root.verifying_key()).unwrap_or_else(|err| panic!("{err}"));
+        let opened = open_sealed_export(
+            &reply.body,
+            &key,
+            keyring,
+            ExpectedExport {
+                account: device.account,
+                request: request_hash,
+                recipient: key.encapsulation_key(),
+            },
+            self.now(),
+        )
+        .unwrap_or_else(|err| panic!("{err}"));
+        ws_core::check_bundle(&opened).unwrap_or_else(|err| panic!("{err}"));
+        (reply, Some(opened))
     }
 }
 

@@ -17,6 +17,9 @@
 //! | `POST /identity/accounts/{account}/revocations` | nobody, the revocation in the body is signed by the root key | A user who lost every device still holds the root key. |
 //! | `POST /identity/accounts/{account}/sign-outs` | nobody, the sign-out in the body is signed by the device key | A request signature would come from the same key and add nothing. |
 //! | `GET /identity/accounts/{account}/keys` | any device key that acts for any account | The app signs every request to the hub. |
+//! | `POST /identity/accounts/{account}/deletion` | nobody, the deletion in the body is signed by the root key | A stolen device must not end the account, and a user who lost every device can still delete it. |
+//! | `GET /identity/accounts/{account}/deletion` | nobody | It says only whether and when the account was deleted. |
+//! | `POST /identity/accounts/{account}/export` | a device key of this account | Only the account exports its own data, sealed for the device that asks. |
 //!
 //! An account is created in two steps, because the hub assigns account ids
 //! (section 5.1) and the first device certificate is signed over the id:
@@ -47,21 +50,30 @@
 //!
 //! Every refusal is an RFC 9457 problem whose `code` member is the error
 //! code of section 16 of the identity protocol, or one of the API codes
-//! `key_in_use`, `revoked`, `unknown_account` and `account_exists`. The
-//! status depends on the code and on where the check failed, see
-//! [`status`]:
+//! `key_in_use`, `revoked`, `unknown_account`, `account_exists`,
+//! `account_deleted`, `not_deleted`, `account_busy`, `export_in_progress`,
+//! `export_busy` and `export_unavailable`. The status depends on the code
+//! and on where the check failed, see [`status`]:
 //!
 //! | Code | In the signature of a request | In the body or path |
 //! |---|---|---|
 //! | `malformed`, `over_limit`, `unknown_version`, `unsupported_algorithm` | 400 | 400 |
 //! | `unknown_critical_extension`, `wrong_structure_type` | | 400 |
-//! | `missing_signature`, `expired`, `replayed` | 401 | |
+//! | `missing_signature`, `replayed` | 401 | |
 //! | `wrong_signer`, `wrong_account`, `bad_signature` | 401 | 403 |
+//! | `wrong_audience` | | 403 |
 //! | `not_yet_valid` | 401 | 422 |
-//! | `key_in_use`, `revoked`, `account_exists` | | 409 |
-//! | `unknown_account` | | 404 |
+//! | `expired` | 401 | 422 |
+//! | `key_in_use`, `revoked`, `account_exists`, `account_busy`, `export_in_progress` | | 409 |
+//! | `unknown_account`, `not_deleted` | | 404 |
+//! | `account_deleted` | | 410 |
+//! | `export_busy` | | 429 |
+//! | `export_unavailable` | | 503 |
 //!
-//! A 401 carries `WWW-Authenticate: Whitespace-Signature`.
+//! A 401 carries `WWW-Authenticate: Whitespace-Signature`. An export of a
+//! process whose hub key configuration is not the active one gets 503
+//! `hub_key_unusable`, the code of `ws_core::HUB_KEY_UNUSABLE` that every
+//! other use of the hub keys answers with.
 //!
 //! # Signed requests for other modules
 //!
@@ -88,6 +100,29 @@
 //! accepts, but the directory module verifies the recorded evidence before
 //! it signs a key standing and answers 500 when it does not verify. So a
 //! publish can succeed and a later read of that post fail.
+//!
+//! # Account deletion and export
+//!
+//! The root key deletes the account (section 9.5 of the identity
+//! protocol). The hub records the deletion at once, in one transaction that
+//! removes the account's keys, revocations and replay records, keeps the
+//! account id and the bare key ids, and publishes
+//! [`ws_core::AccountDeleted`] through [`ws_core::erase_account`]. Every
+//! other module that stores data about an account (profiles, social,
+//! posts, directory and media) removes it in its handler of that event,
+//! apart from what the crate README lists as staying, and the dispatcher
+//! then removes the events that name the account. The media module's
+//! handler also ends the account at the hub's own storage provider.
+//! [`IdentityDirectory`] implements [`ws_core::AccountStanding`], through
+//! which every other module locks an account before it writes and asks
+//! whether it was deleted before it serves.
+//!
+//! The export writes one bundle in JSON Lines with a section from every
+//! module, through [`ws_core::write_bundle`], and seals it for the
+//! requesting device as section 10.9 of the identity protocol says: an
+//! export header signed through the app's [`ws_core::ExportHeaderSigner`],
+//! then sealed chunks. The crate README describes the bundle format, the
+//! limits and the snapshot rule.
 //!
 //! # Concurrency
 //!
@@ -116,6 +151,8 @@ mod clock;
 mod directory;
 mod env;
 mod error;
+mod export;
+mod export_route;
 mod hooks;
 mod routes;
 mod store;
@@ -132,17 +169,18 @@ extern crate self as ws_identity;
 use std::sync::Arc;
 
 use utoipa_axum::router::OpenApiRouter;
-use ws_core::{AppState, Migration, Module};
+use ws_core::{AccountExport, AppState, Migration, Module};
 
 use crate::env::Env;
 
 pub use clock::{Clock, ManualClock, SystemClock};
 pub use directory::IdentityDirectory;
 pub use error::{Code, Place, Refusal, status};
+pub use export_route::{NewExport, SealedExportBytes};
 pub use routes::{
-    AccountCreated, AccountKeysView, DeviceView, NewAccount, NewCertificate, NewRevocation,
-    NewSignOut, Reservation, ReservationRequest, RevocationKindView, RevocationReceipt,
-    RevocationView,
+    AccountCreated, AccountKeysView, DeletionView, DeviceView, NewAccount, NewAccountDeletion,
+    NewCertificate, NewRevocation, NewSignOut, Reservation, ReservationRequest, RevocationKindView,
+    RevocationReceipt, RevocationView,
 };
 pub use store::RESERVATION_LIFETIME_SECS;
 pub use text::parse_key_id;
@@ -173,6 +211,23 @@ impl Identity {
         self.env = self.env.with_hooks(hooks);
         self
     }
+
+    /// The same module, with an account deletion waiting at most `timeout`
+    /// for a lock. Only in this crate's unit tests, which need no real
+    /// five-second wait.
+    #[cfg(test)]
+    pub(crate) fn with_deletion_lock_timeout(mut self, timeout: std::time::Duration) -> Self {
+        self.env = self.env.with_deletion_lock_timeout(timeout);
+        self
+    }
+
+    /// The same module, with other export limits. Only in this crate's
+    /// unit tests.
+    #[cfg(test)]
+    pub(crate) fn with_export_limits(mut self, limits: env::ExportLimits) -> Self {
+        self.env.export = limits;
+        self
+    }
 }
 
 impl Default for Identity {
@@ -187,14 +242,25 @@ impl Module for Identity {
     }
 
     fn migrations(&self) -> Vec<Migration> {
-        vec![Migration::new(
-            1,
-            "accounts, device keys, revocations and replay records",
-            include_str!("../migrations/0001_identity.sql"),
-        )]
+        vec![
+            Migration::new(
+                1,
+                "accounts, device keys, revocations and replay records",
+                include_str!("../migrations/0001_identity.sql"),
+            ),
+            Migration::new(
+                2,
+                "deleted accounts and retired keys",
+                include_str!("../migrations/0002_deletion.sql"),
+            ),
+        ]
     }
 
     fn routes(&self) -> OpenApiRouter<AppState> {
         routes::router(self.env.clone())
+    }
+
+    fn account_export(&self) -> Option<Arc<dyn AccountExport>> {
+        Some(Arc::new(export::IdentityExport))
     }
 }

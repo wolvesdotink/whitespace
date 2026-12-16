@@ -15,6 +15,8 @@ use tokio_util::sync::CancellationToken;
 use tracing::{debug, error, info, warn};
 use uuid::Uuid;
 
+use crate::erasure;
+use crate::error::{loggable_database_error, loggable_error};
 use crate::module::ModuleSubscription;
 use crate::{AppState, Error, Event, EventEnvelope, ModuleRegistry};
 
@@ -76,7 +78,10 @@ impl Subscription {
     /// # use ws_core::{Delivery, Event, Subscription};
     /// # #[derive(Serialize, Deserialize)]
     /// # struct PostCreated { id: u64 }
-    /// # impl Event for PostCreated { const TOPIC: &'static str = "posts.created"; }
+    /// # impl Event for PostCreated {
+    /// #     const TOPIC: &'static str = "posts.created";
+    /// #     fn accounts(&self) -> Vec<ws_protocol::AccountId> { Vec::new() }
+    /// # }
     /// let subscription = Subscription::new(
     ///     "count_post",
     ///     |_state, delivery: Delivery<PostCreated>| async move {
@@ -330,8 +335,9 @@ impl Dispatcher {
     /// `handler_timeout`, plus the writes that record the results. A
     /// handler that blocks its thread delays shutdown until it returns.
     ///
-    /// Database errors are logged and retried after `poll_interval`; they
-    /// never end the loop.
+    /// Database errors are logged by kind, SQLSTATE and constraint, never
+    /// by message, and retried after `poll_interval`; they never end the
+    /// loop.
     pub async fn run(self, shutdown: CancellationToken) {
         info!(handlers = self.names.len(), "dispatcher started");
         while !shutdown.is_cancelled() {
@@ -340,7 +346,7 @@ impl Dispatcher {
                 // Something was due, so more may be. Look again right away.
                 Ok(_) => continue,
                 Err(err) => {
-                    error!(error = %err, "dispatcher round failed");
+                    error!(error = %loggable_error(&err), "dispatcher round failed");
                     self.config.poll_interval
                 }
             };
@@ -352,8 +358,25 @@ impl Dispatcher {
         info!("dispatcher stopped");
     }
 
+    /// Runs rounds until a round finds nothing to do: no due delivery and
+    /// no erasure ready to finish. A delivery that failed waits for its
+    /// backoff and is not due, so this returns without retrying it.
+    ///
+    /// For tests and tools that need the outbox worked off at a known
+    /// point. [`run`](Self::run) is the loop for a running hub.
+    ///
+    /// # Errors
+    ///
+    /// The first database error of a round.
+    pub async fn run_until_idle(&self) -> Result<(), Error> {
+        while self.run_once().await? > 0 {}
+        Ok(())
+    }
+
     /// Marks exhausted deliveries dead, then claims one batch, runs it and
-    /// records the results. Returns how many deliveries it claimed.
+    /// records the results, then finishes the erasures that are ready.
+    /// Returns how many deliveries it claimed plus how many erasures it
+    /// finished.
     async fn run_once(&self) -> Result<usize, Error> {
         self.expire().await?;
         let claims = self.claim().await?;
@@ -381,22 +404,28 @@ impl Dispatcher {
                 error!(error = %err, "delivery task failed");
             }
         }
-        Ok(claimed)
+        let finished = erasure::finish_erasures(self.state.pool()).await?;
+        if !finished.is_empty() {
+            // No account ids: logs outlive the erasure.
+            info!(count = finished.len(), "account erasures finished");
+        }
+        Ok(claimed + finished.len())
     }
 
     /// Marks due deliveries that used up their attempts as dead. These are
     /// pairs whose final attempt lost its lease without a recorded result,
     /// for example because the process crashed during the handler.
     async fn expire(&self) -> Result<(), Error> {
-        let rows: Vec<(Uuid, String, i32, Option<String>)> = sqlx::query_as(EXPIRE_SQL)
+        let rows: Vec<(Uuid, String, i32)> = sqlx::query_as(EXPIRE_SQL)
             .bind(&self.topics)
             .bind(&self.names)
             .bind(self.max_attempts())
             .fetch_all(self.state.pool())
             .await?;
-        for (event_id, handler, attempt, last_error) in rows {
-            let error = last_error.unwrap_or_default();
-            error!(%event_id, %handler, attempt, %error, "delivery is dead");
+        // Not the stored error: it can be free-form text from any handler,
+        // also from earlier releases, and logs outlive an erasure.
+        for (event_id, handler, attempt) in rows {
+            error!(%event_id, %handler, attempt, "delivery is dead: the lease of its final attempt expired");
         }
         Ok(())
     }
@@ -448,7 +477,7 @@ SET status = 'dead',
 FROM ws_core.events e, unnest($1::text[], $2::text[]) AS s (topic, handler)
 WHERE e.id = d.event_id AND s.topic = e.topic AND s.handler = d.handler
     AND d.status = 'pending' AND d.next_attempt_at <= now() AND d.attempts >= $3
-RETURNING d.event_id, d.handler, d.attempts, d.last_error
+RETURNING d.event_id, d.handler, d.attempts
 ";
 
 /// Picks due pairs for known handlers that have attempts left, skips rows
@@ -561,7 +590,8 @@ async fn record(pool: &PgPool, config: &DispatcherConfig, claim: &Claim, outcome
     let (event_id, handler, attempt) = (claim.event_id, &claim.handler, claim.attempt);
     match result {
         Err(err) => {
-            error!(%event_id, %handler, attempt, error = %err, "could not record delivery result");
+            let error = loggable_database_error(&err);
+            error!(%event_id, %handler, attempt, %error, "could not record delivery result");
         }
         Ok(done) if done.rows_affected() == 0 => {
             warn!(%event_id, %handler, attempt, "lease expired before the result was recorded");

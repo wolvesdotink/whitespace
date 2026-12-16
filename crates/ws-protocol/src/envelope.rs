@@ -77,6 +77,11 @@ pub enum StructureType {
     DeviceRevocation,
     /// A sign-out, signed by the device key it revokes. Code 18.
     SignOut,
+    /// An account deletion, signed by an account root key. Code 21.
+    AccountDeletion,
+    /// The header of a sealed account export, signed by the hub directory
+    /// key. Code 22.
+    ExportHeader,
     /// A post, signed by a creator device key. Code 32.
     Post,
     /// A publication record of a post, signed by the hub media key. Code
@@ -107,6 +112,8 @@ impl StructureType {
             Self::DeviceCertificate => 16,
             Self::DeviceRevocation => 17,
             Self::SignOut => 18,
+            Self::AccountDeletion => 21,
+            Self::ExportHeader => 22,
             Self::Post => 32,
             Self::Publication => 33,
             Self::HubKeyCertificate => 48,
@@ -131,6 +138,10 @@ impl StructureType {
                 SigningContext::new(b"whitespace/identity/v1/device-revocation")
             }
             Self::SignOut => SigningContext::new(b"whitespace/identity/v1/sign-out"),
+            Self::AccountDeletion => {
+                SigningContext::new(b"whitespace/identity/v1/account-deletion")
+            }
+            Self::ExportHeader => SigningContext::new(b"whitespace/identity/v1/export-header"),
             Self::Post => SigningContext::new(b"whitespace/posts/v1/post"),
             Self::Publication => SigningContext::new(b"whitespace/posts/v1/publication"),
             Self::HubKeyCertificate => {
@@ -149,15 +160,17 @@ impl StructureType {
     /// key signs, ML-DSA-65 for all others.
     pub const fn signature_algorithm(self) -> SignatureAlgorithm {
         match self {
-            Self::DeviceCertificate | Self::DeviceRevocation | Self::HubKeyCertificate => {
-                SignatureAlgorithm::MlDsa87
-            }
+            Self::DeviceCertificate
+            | Self::DeviceRevocation
+            | Self::AccountDeletion
+            | Self::HubKeyCertificate => SignatureAlgorithm::MlDsa87,
             Self::MediaManifest
             | Self::UploadGrant
             | Self::Derivation
             | Self::Lease
             | Self::DelistPage
             | Self::SignOut
+            | Self::ExportHeader
             | Self::Post
             | Self::Publication
             | Self::KeyStanding
@@ -186,7 +199,8 @@ pub(crate) trait Codec: Sized {
 
 /// A structure that travels in a signed envelope: [`Manifest`],
 /// [`UploadGrant`], [`Derivation`], [`Lease`], [`DelistPage`], one of the identity structures
-/// [`DeviceCertificate`], [`DeviceRevocation`] and [`SignOut`], a
+/// [`DeviceCertificate`], [`DeviceRevocation`], [`SignOut`], [`AccountDeletion`] and
+/// [`ExportHeader`], a
 /// [`Post`], a [`Publication`], or one of the directory structures
 /// [`HubKeyCertificate`], [`KeyStanding`], [`RootKeyStatement`] and
 /// [`ProviderEntry`]. Other crates cannot implement it.
@@ -210,6 +224,8 @@ pub(crate) trait Codec: Sized {
 /// [`DeviceCertificate`]: crate::identity::DeviceCertificate
 /// [`DeviceRevocation`]: crate::identity::DeviceRevocation
 /// [`SignOut`]: crate::identity::SignOut
+/// [`AccountDeletion`]: crate::identity::AccountDeletion
+/// [`ExportHeader`]: crate::identity::ExportHeader
 /// [`Post`]: crate::post::Post
 /// [`Publication`]: crate::post::Publication
 /// [`HubKeyCertificate`]: crate::directory::HubKeyCertificate

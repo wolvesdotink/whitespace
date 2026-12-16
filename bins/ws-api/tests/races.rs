@@ -5,7 +5,9 @@
 //! app on the same database, then lets the read go on. So the change
 //! commits exactly between the two sides of the read, with no sleep. Two
 //! tests run a start there instead, which stores a hub key certificate
-//! naming the post's device key.
+//! naming the post's device key. One test holds a key standing lookup at
+//! its locks while an account deletion of the same account waits for
+//! them.
 
 mod common;
 
@@ -143,6 +145,60 @@ impl KeyRecords for InterjectingRecords {
         account: &'a AccountId,
     ) -> LookupFuture<'a, Option<RecordedRootKey>> {
         self.inner.root_key(conn, account)
+    }
+
+    fn lock_root_key<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        account: &'a AccountId,
+    ) -> LookupFuture<'a, Option<RecordedRootKey>> {
+        self.inner.lock_root_key(conn, account)
+    }
+}
+
+/// The identity module's records, which run the interjection once the
+/// directory locked the first device key, while its transaction holds the
+/// configuration row and that key's row shared.
+struct LockedRecords {
+    inner: IdentityDirectory,
+    interjection: Interjection,
+}
+
+impl KeyRecords for LockedRecords {
+    fn lock_recorded_device<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        key_id: &'a KeyId,
+    ) -> LookupFuture<'a, Option<RecordedDevice>> {
+        Box::pin(async move {
+            let device = self.inner.lock_recorded_device(conn, key_id).await?;
+            self.interjection.run().await;
+            Ok(device)
+        })
+    }
+
+    fn account_device_keys<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        account: &'a AccountId,
+    ) -> LookupFuture<'a, Option<Vec<KeyId>>> {
+        self.inner.account_device_keys(conn, account)
+    }
+
+    fn root_key<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        account: &'a AccountId,
+    ) -> LookupFuture<'a, Option<RecordedRootKey>> {
+        self.inner.root_key(conn, account)
+    }
+
+    fn lock_root_key<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        account: &'a AccountId,
+    ) -> LookupFuture<'a, Option<RecordedRootKey>> {
+        self.inner.lock_root_key(conn, account)
     }
 }
 
@@ -556,4 +612,99 @@ async fn a_read_never_serves_a_post_whose_signer_an_accepted_start_certified_dur
         .await
         .assert_problem(StatusCode::NOT_FOUND);
     assert_eq!(problem["code"], "post_not_found", "{problem}");
+}
+
+/// How many sessions of the test database wait for a lock.
+async fn lock_waiters(pool: &PgPool) -> i64 {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM pg_stat_activity
+         WHERE datname = current_database() AND wait_event_type = 'Lock'",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap_or_else(|err| panic!("{err}"))
+}
+
+/// A key standing lookup of an account holds the configuration row and
+/// the account's device key row shared. A deletion of the account takes
+/// the account row and then waits for the device key row. The lookup
+/// goes on, takes the clock row, which the deletion takes only after the
+/// device key rows, and commits; then the deletion commits. Neither waits
+/// for the other in a cycle, and the deletion needs no retry.
+#[sqlx::test(migrations = false)]
+async fn a_deletion_waits_for_a_key_standing_lookup_and_neither_deadlocks(pool: PgPool) {
+    let at = ahead();
+    let clock = Arc::new(ManualClock::new(at));
+    let certificates = common::hub::certificates(at);
+    let plain = Setup::start_manual(pool.clone(), clock.clone(), settings(&certificates))
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let interjection = Interjection::default();
+    let gated = Setup::start_manual_with(
+        pool.clone(),
+        clock.clone(),
+        settings(&certificates),
+        |d| d,
+        LockedRecords {
+            inner: IdentityDirectory::with_clock(clock.clone()),
+            interjection: interjection.clone(),
+        },
+    )
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
+    let quill = plain.device().await;
+    let account = hex(quill.account.as_bytes());
+    let path = format!("/directory/accounts/{account}/key-standings");
+    // The key's answer is stored, so the lookup below signs nothing and
+    // ends in the transaction that holds the locks.
+    let reply = gated.send(get(&path)).await;
+    assert_eq!(common::hub::list(&reply.json()["answers"]).len(), 1);
+
+    let envelope =
+        ws_protocol::identity::AccountDeletion::new(quill.account, plain.audience, plain.now())
+            .sign(&quill.root)
+            .unwrap_or_else(|err| panic!("{err}"));
+    let body = json!({"deletion": URL_SAFE_NO_PAD.encode(envelope.as_bytes())}).to_string();
+    let deletion_path = format!("/identity/accounts/{account}/deletion");
+    let deletion = common::devices::request("POST", &deletion_path, body, None);
+    let started: Arc<Mutex<Option<tokio::task::JoinHandle<Reply>>>> = Arc::default();
+    {
+        let app = plain.app.clone();
+        let started = Arc::clone(&started);
+        let pool = pool.clone();
+        let clock = clock.clone();
+        interjection.set_action(move || async move {
+            // A second later, so the lookup moves the stored clock forward
+            // and takes the clock row after the deletion started waiting.
+            clock.advance(1);
+            let task = tokio::spawn(async move { send(&app, deletion).await });
+            // The deletion holds the account row and waits for the device
+            // key row the lookup holds.
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            while lock_waiters(&pool).await < 1 {
+                assert!(!task.is_finished(), "the deletion ended without waiting");
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "the deletion never waited"
+                );
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            *started.lock().unwrap_or_else(|e| e.into_inner()) = Some(task);
+        });
+    }
+    let reply = gated.send(get(&path)).await;
+    assert!(interjection.is_spent());
+    // The lookup committed first: it answers for the key, which was still
+    // recorded when it locked it.
+    assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.body);
+    assert_eq!(common::hub::list(&reply.json()["answers"]).len(), 1);
+    let task = started
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take()
+        .unwrap_or_else(|| panic!("the deletion did not start"));
+    let deleted = task.await.unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(deleted.status, StatusCode::ACCEPTED, "{:?}", deleted.body);
+    // From then on the directory answers nothing about the account.
+    assert_eq!(gated.send(get(&path)).await.status, StatusCode::NOT_FOUND);
 }

@@ -39,11 +39,13 @@ pub enum Code {
     HandleChangeTooSoon,
     /// `profile_not_found`: no profile matches.
     ProfileNotFound,
+    /// `account_deleted`: the hub deleted the caller's account.
+    AccountDeleted,
 }
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Malformed,
         Self::TooShort,
         Self::TooLong,
@@ -56,6 +58,7 @@ impl Code {
         Self::HandleHeld,
         Self::HandleChangeTooSoon,
         Self::ProfileNotFound,
+        Self::AccountDeleted,
     ];
 
     /// The code as it appears in the `code` member of a problem.
@@ -73,6 +76,7 @@ impl Code {
             Self::HandleHeld => "handle_held",
             Self::HandleChangeTooSoon => "handle_change_too_soon",
             Self::ProfileNotFound => "profile_not_found",
+            Self::AccountDeleted => "account_deleted",
         }
     }
 
@@ -81,7 +85,7 @@ impl Code {
     /// A body that does not parse is 400. A field that breaks a rule of
     /// its own, the reserved list included, is 422. A handle that the
     /// state of other profiles or the account's own history rules out is
-    /// 409. A missing profile is 404.
+    /// 409. A missing profile is 404. A deleted account is 410.
     pub const fn status(self) -> StatusCode {
         match self {
             Self::Malformed => StatusCode::BAD_REQUEST,
@@ -96,6 +100,7 @@ impl Code {
                 StatusCode::CONFLICT
             }
             Self::ProfileNotFound => StatusCode::NOT_FOUND,
+            Self::AccountDeleted => StatusCode::GONE,
         }
     }
 }
@@ -191,7 +196,7 @@ impl IntoResponse for Failure {
                 response
             }
             Self::Database(err) => {
-                error!(error = %err, "profiles: database error");
+                error!(error = %ws_core::loggable_database_error(&err), "profiles: database error");
                 Problem::new(StatusCode::SERVICE_UNAVAILABLE)
                     .with_detail("The database did not answer.")
                     .into_response()

@@ -18,6 +18,11 @@ export {
   type ResponseErrorReason,
   type SignatureErrorReason,
 } from "./errors.ts";
+export {
+  type SealedExport,
+  SealedExportFramer,
+  type SealedExportProblem,
+} from "./sealed.ts";
 export type {
   ApiFailure,
   ApiResult,

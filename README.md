@@ -63,6 +63,8 @@ export DATABASE_URL=postgres://whitespace:whitespace@localhost:54320/whitespace
 
 The database listens on localhost port 54320, so it does not clash with a Postgres you may already run on 5432. The credentials are for local development only. Stop it with `docker compose down`, and add `--volumes` to delete its data.
 
+The hub needs Postgres 17 or later: the account export sets `transaction_timeout`, which older versions do not have, so every export fails on them. `compose.yaml` and CI pin Postgres 19.
+
 Rust:
 
 ```sh
@@ -203,7 +205,7 @@ curl http://127.0.0.1:8080/readyz        # 200 while the database answers, 503 o
 curl http://127.0.0.1:8080/openapi.json  # the API description
 ```
 
-Every error response is an RFC 9457 problem details object (`application/problem+json`). An error that a module or the API builds as a problem keeps its `detail`. Any other error response, such as an unknown route or a body that does not parse, becomes a problem with only the status and its standard title. The API never sends the original error body. Every response carries an `x-request-id` header. The API keeps a valid incoming `x-request-id` and generates one otherwise. A response that sets no `Cache-Control` header gets `Cache-Control: no-store`, errors from the API's own limits and timeout included. A route that may be cached sets its own header, as the public profile reads do with `public, max-age=60`.
+Every error response is an RFC 9457 problem details object (`application/problem+json`). An error that a module or the API builds as a problem keeps its `detail`. Any other error response, such as an unknown route or a body that does not parse, becomes a problem with only the status and its standard title. The API never sends the original error body. Every response carries an `x-request-id` header. The API keeps a valid incoming `x-request-id` and generates one otherwise. A response that sets no `Cache-Control` header gets `Cache-Control: no-store`, errors from the API's own limits and timeout included. A route that may be cached sets its own header, as the public profile reads do: `public, no-cache` for a profile found, so a cache asks again before each use, and `public, max-age=60` for not found.
 
 Both processes read their settings from environment variables:
 
@@ -216,7 +218,7 @@ Both processes read their settings from environment variables:
 | `WS_HUB_ROOT_KEY_FILE` | required | ws-api | The hub root public key: a file of the 2593 bytes of the encoded ML-DSA-87 key, as `ws-rootkey generate` writes it. Its key id is the audience a signed request must name (section 10.2 of [the identity protocol](docs/protocol/identity.md)) |
 | `WS_HUB_KEY_CERTIFICATES` | required | ws-api | The hub key certificates, as `ws-rootkey certify` writes them. Use one regular certificate file or a directory of regular certificate files. The loader accepts symbolic links to regular files and skips hidden entries and subdirectories when reading a certificate directory. It verifies the opened descriptor and reads at most the configured size limit plus one byte. The limit is 540,672 bytes, the largest envelope. Checked at start with the certificates the hub accepted before, and served at `GET /directory/hub-keys` |
 | `WS_HUB_MEDIA_KEY_SEED` | required | ws-api | Secret seed of the hub media key, the ML-DSA-65 key that signs publication records (section 12.5 of [the post protocol](docs/protocol/posts.md)), 64 lowercase hex digits. Never shown in messages or logs. It needs a certificate for the media role. To rotate the key, start with a new seed and its certificate |
-| `WS_HUB_DIRECTORY_KEY_SEED` | required | ws-api | Secret seed of the hub directory key, the ML-DSA-65 key that signs the directory's answers (section 6.1 of [the directory protocol](docs/protocol/directory.md)), 64 lowercase hex digits. Never shown. It needs a certificate for the directory role |
+| `WS_HUB_DIRECTORY_KEY_SEED` | required | ws-api | Secret seed of the hub directory key, the ML-DSA-65 key that signs the directory's answers (section 6.1 of [the directory protocol](docs/protocol/directory.md)) and the headers of sealed account exports (section 10.9 of [the identity protocol](docs/protocol/identity.md)), 64 lowercase hex digits. Never shown. It needs a certificate for the directory role |
 | `WS_HUB_GRANT_KEY_SEED` | unset; required with hosted storage | ws-api | Secret seed of the hub grant key, the ML-DSA-65 key that signs the upload grants and leases of hosted storage (section 3 of [the storage protocol](docs/protocol/storage.md)), 64 lowercase hex digits. Never shown. When set, it needs a certificate for the grant role, checked at start, and the directory serves that certificate. Must differ from `WS_HUB_MEDIA_KEY_SEED`. See "Hosted storage" below |
 | `WS_DIRECTORY_PROVIDERS_FILE` | unset: no provider | ws-api | A JSON file of the storage providers the directory answers for: `{"providers": [{"identity_key": "<base64url>", "addresses": ["https://..."]}]}`. A provider listed twice is refused |
 | `WS_API_AUDIENCE` | the root key's key id | ws-api | Optional. If set, it must be the key id of the hub root key, 64 lowercase hex digits, or the server does not start |
@@ -245,7 +247,7 @@ The provider runs in the API process, with its restart recovery before the API l
 | `WS_STORAGE_MAX_ACCOUNT_BYTES` | `10737418240` (10 GiB) | Most bytes one account may store, uploads in progress included |
 | `WS_STORAGE_MAX_UPLOADS` | `8` | Most uploads one account may run at once, 1 to 1024 |
 | `WS_STORAGE_SWEEP_INTERVAL_SECS` | `300` | How often the provider deletes the bytes of objects that ended, 1 to 600 |
-| `WS_MEDIA_LEASE_DAYS` | `7` | Lease term of a manifest without an expiry time, 2 to 365. Deletion stops renewal for this manifest. A healthy, running provider stops serving the bytes when every applied lease and upload hold that keeps them has ended, plus clock skew, and must remove them within one hour of that point. See the media module's README |
+| `WS_MEDIA_LEASE_DAYS` | `7` | Lease term of a manifest without an expiry time, 2 to 365. Deletion stops renewal for this manifest. A healthy, running provider stops serving the bytes when every applied lease and upload hold that keeps them has ended, plus clock skew, and must remove them within one hour of that point. For an account the hub deleted, the hub's own provider stops at once, unless another account's lease or upload hold keeps them. See the media module's README |
 
 An invalid value stops the process at startup with a message that names the variable. Messages and logs never show the database URL.
 
@@ -278,6 +280,11 @@ The identity module in `crates/modules/identity` is the hub's half of [docs/prot
 | `POST /identity/accounts/{account}/revocations` | nobody, the body holds a revocation signed by the root key | Revokes a device key |
 | `POST /identity/accounts/{account}/sign-outs` | nobody, the body holds a sign-out signed by the device key | Revokes the signing device key |
 | `GET /identity/accounts/{account}/keys` | a device key | Returns the root key and the stored certificates and revocations |
+| `POST /identity/accounts/{account}/deletion` | nobody, the body holds a deletion signed by the root key | Deletes the account at once |
+| `GET /identity/accounts/{account}/deletion` | nobody | Says whether the account is deleted and its cleanup complete |
+| `POST /identity/accounts/{account}/export` | a device key of the account | Returns the account's records, sealed for that device, under a header signed by the hub directory key |
+
+[docs/data-export-and-deletion.md](docs/data-export-and-deletion.md) says what an export holds, what a deletion removes and what stays. A deletion removes the account's media records too, and the hub's own storage provider stops serving the account's objects at once and removes their bytes at its next sweep, unless another account holds the same bytes.
 
 The hub assigns account ids, so an account is created in two steps: reserve an id, then send a certificate signed over that id. A new device key signs the request that brings its own certificate, so no one can claim a device key they saw in flight for another account. The answers to the unsigned routes name only what the request carried. The keys of an account come only from the signed `GET`. There is no email verification yet. The module docs (`cargo doc -p ws-identity --open`) give the reasons for each choice of signer, and `api/openapi.json` describes every request and response.
 
@@ -341,7 +348,7 @@ The hub checks a post in the order of section 12.1, with its own receipt time an
 
 ## Key directory
 
-The directory module in `crates/modules/directory` serves the signed answers of [the key directory protocol](docs/protocol/directory.md), in the Postgres schema `directory`. None needs a signature, and every answer is signed, by the offline hub root key or by the hub directory key, so no answer depends on TLS.
+The directory module in `crates/modules/directory` serves the signed answers of [the key directory protocol](docs/protocol/directory.md), in the Postgres schema `directory`. None needs a signature, and every answer is signed, by the offline hub root key or by the hub directory key, so no answer depends on TLS. The same directory key, with its certificates, signs the headers of account exports, under the same configuration fence, and a deletion removes the answers the directory stored about the account.
 
 | Route | Does |
 |---|---|

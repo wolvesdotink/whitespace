@@ -46,8 +46,9 @@ impl ObjectState {
 /// applies the lease and sends the answer only after that step is
 /// durable. A file check after commit can change a present decision to
 /// absent. An object it reports present stays live at least until the
-/// lease's retain until, unless the provider breaks the protocol or the
-/// object is delisted. The hub publishes a manifest, or serves a
+/// lease's retain until, unless the provider breaks the protocol, the
+/// object is delisted, or the hub deleted the lease's account at a
+/// provider that ends accounts. The hub publishes a manifest, or serves a
 /// derivation, only when every object it needs is present by such an
 /// answer. Section 10.5 of `docs/protocol/storage.md` gives the rules.
 ///

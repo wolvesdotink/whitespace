@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
-use ws_core::{AppState, Problem, SignedRequest};
+use ws_core::{AccountStanding, AppState, Problem, SignedRequest};
 use ws_protocol::AccountId;
 
 use crate::env::Env;
@@ -54,6 +54,14 @@ pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
         .layer(DefaultBodyLimit::max(BODY_LIMIT_BYTES))
         .layer(map_response(no_store))
         .layer(Extension(Shared { env }))
+}
+
+/// The account standing of the app. A missing one is a wiring mistake,
+/// and the route fails closed.
+fn standing(state: &AppState) -> Result<&dyn AccountStanding, Failure> {
+    state
+        .account_standing()
+        .ok_or(Failure::Internal("the app has no account standing"))
 }
 
 async fn no_store(mut response: Response) -> Response {
@@ -256,7 +264,15 @@ async fn list(
     let limit = page_limit(limit)?;
     let before = decode_cursor(list, cursor)?;
     let account = signed.caller().account();
-    let page = store::page(state.pool(), &account, list, before, limit).await?;
+    let page = store::page(
+        state.pool(),
+        standing(state)?,
+        &account,
+        list,
+        before,
+        limit,
+    )
+    .await?;
     Ok(AccountPage {
         accounts: page
             .accounts
@@ -278,6 +294,9 @@ async fn list(
 /// account id can be followed, whether or not an account has it: this
 /// module cannot tell, and the answer is the same either way. A follow of
 /// an id that no account has does nothing until an account has it.
+/// An account the hub deleted cannot be followed and gets 410
+/// `account_deleted`, which tells nothing that the hub's public deletion
+/// status does not.
 ///
 /// An account follows at most 5,000 accounts. Following an account the
 /// caller already follows succeeds at the limit too.
@@ -316,6 +335,13 @@ async fn list(
             content_type = "application/problem+json",
         ),
         (
+            status = 410,
+            description = "`account_deleted`: the hub deleted the caller's account or the \
+                           account in the path.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
             status = 413,
             description = "The request has a body. No route of this module takes one.",
             body = Problem,
@@ -346,7 +372,15 @@ async fn put_following(
     }
     let view = follow_view(&followee, true);
     Ok(
-        match store::follow(state.pool(), &follower, &followee, &shared.env).await? {
+        match store::follow(
+            state.pool(),
+            standing(&state)?,
+            &follower,
+            &followee,
+            &shared.env,
+        )
+        .await?
+        {
             Follow::Started => {
                 let location =
                     HeaderValue::from_str(&format!("/social/following/{}", view.account))
@@ -388,6 +422,12 @@ async fn put_following(
             content_type = "application/problem+json",
         ),
         (
+            status = 410,
+            description = "`account_deleted`: the hub deleted the caller's account.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
             status = 413,
             description = "The request has a body. No route of this module takes one.",
             body = Problem,
@@ -404,7 +444,14 @@ async fn delete_following(
     let followee = path_account(account)?;
     no_query(&signed)?;
     let follower = signed.caller().account();
-    store::unfollow(state.pool(), &follower, &followee, &shared.env).await?;
+    store::unfollow(
+        state.pool(),
+        standing(&state)?,
+        &follower,
+        &followee,
+        &shared.env,
+    )
+    .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -434,6 +481,12 @@ async fn delete_following(
             content_type = "application/problem+json",
         ),
         (
+            status = 410,
+            description = "`account_deleted`: the hub deleted the caller's account.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
             status = 413,
             description = "The request has a body. No route of this module takes one.",
             body = Problem,
@@ -449,7 +502,7 @@ async fn get_following(
     let followee = path_account(account)?;
     no_query(&signed)?;
     let follower = signed.caller().account();
-    let following = store::follows(state.pool(), &follower, &followee).await?;
+    let following = store::follows(state.pool(), standing(&state)?, &follower, &followee).await?;
     Ok(Json(follow_view(&followee, following)))
 }
 
@@ -494,6 +547,12 @@ async fn get_following(
         (
             status = 401,
             description = "The request is not signed, or the signature was refused.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 410,
+            description = "`account_deleted`: the hub deleted the caller's account.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -557,6 +616,12 @@ async fn list_following(
             content_type = "application/problem+json",
         ),
         (
+            status = 410,
+            description = "`account_deleted`: the hub deleted the caller's account.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
             status = 413,
             description = "The request has a body. No route of this module takes one.",
             body = Problem,
@@ -598,6 +663,12 @@ async fn list_followers(
             content_type = "application/problem+json",
         ),
         (
+            status = 410,
+            description = "`account_deleted`: the hub deleted the caller's account.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
             status = 413,
             description = "The request has a body. No route of this module takes one.",
             body = Problem,
@@ -614,7 +685,14 @@ async fn delete_follower(
     let follower = path_account(account)?;
     no_query(&signed)?;
     let followee = signed.caller().account();
-    store::remove_follower(state.pool(), &followee, &follower, &shared.env).await?;
+    store::remove_follower(
+        state.pool(),
+        standing(&state)?,
+        &followee,
+        &follower,
+        &shared.env,
+    )
+    .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -643,6 +721,12 @@ async fn delete_follower(
             content_type = "application/problem+json",
         ),
         (
+            status = 410,
+            description = "`account_deleted`: the hub deleted the caller's account.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
             status = 413,
             description = "The request has a body. No route of this module takes one.",
             body = Problem,
@@ -655,7 +739,7 @@ async fn get_me(
     signed: SignedRequest,
 ) -> Result<Json<CountsView>, Failure> {
     no_query(&signed)?;
-    let counts = store::counts(state.pool(), &signed.caller().account()).await?;
+    let counts = store::counts(state.pool(), standing(&state)?, &signed.caller().account()).await?;
     Ok(Json(CountsView {
         following_count: counts.following,
         follower_count: counts.followers,

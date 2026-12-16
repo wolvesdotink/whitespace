@@ -1,0 +1,126 @@
+//! The identity section of the account export.
+
+use serde_json::json;
+use sqlx::PgConnection;
+use ws_core::{AccountExport, AccountStanding, ExportError, ExportFuture, ExportSink};
+use ws_crypto::VerifyingKey;
+use ws_protocol::{AccountId, KeyId};
+
+use crate::error::Failure;
+use crate::store::{self, Device, RevocationKind};
+use crate::text;
+
+/// Writes what the hub records about the account's keys: the account with
+/// its root key, each device key with its certificate and revocation, and
+/// the replay records of its keys. The format is in the crate README.
+pub(crate) struct IdentityExport;
+
+fn export_error(failure: Failure) -> ExportError {
+    match failure {
+        Failure::Database(e) => ExportError::Database(e),
+        Failure::Internal(what) => ExportError::Internal(what),
+        Failure::Refused(_) => ExportError::Internal("a read was refused"),
+        Failure::HubKeyUnusable(_) => ExportError::Internal("a read found a hub key unusable"),
+    }
+}
+
+fn device_record(device: &Device) -> serde_json::Value {
+    json!({
+        "key_id": text::hex(device.key_id.as_bytes()),
+        "certificate": text::base64(&device.certificate),
+        "recorded_at": device.recorded_at,
+        "revocation": device.revocation.as_ref().map(|r| json!({
+            "kind": match r.kind {
+                RevocationKind::DeviceRevocation => "device_revocation",
+                RevocationKind::SignOut => "sign_out",
+            },
+            "envelope": text::base64(&r.envelope),
+            "recorded_at": r.recorded_at,
+        })),
+    })
+}
+
+async fn write(
+    conn: &mut PgConnection,
+    account: &AccountId,
+    sink: &mut ExportSink,
+) -> Result<(), ExportError> {
+    let Some(found) = store::exported_account(conn, account)
+        .await
+        .map_err(export_error)?
+    else {
+        return Err(ExportError::Internal("the exported account is missing"));
+    };
+    let root_key = VerifyingKey::from_bytes(&found.root_key)
+        .map_err(|_| ExportError::Internal("a stored root key does not parse"))?;
+    sink.record(
+        "account",
+        &json!({
+            "account": text::hex(account.as_bytes()),
+            "root_key": text::base64(&found.root_key),
+            "root_key_id": text::hex(KeyId::of(&root_key).as_bytes()),
+            "recorded_at": found.recorded_at,
+            "id_issued_at": found.issued_at,
+        }),
+    )
+    .await?;
+
+    let mut after: Option<KeyId> = None;
+    loop {
+        let page = store::device_page(conn, account, after.as_ref())
+            .await
+            .map_err(export_error)?;
+        for device in &page {
+            sink.record("device", &device_record(device)).await?;
+        }
+        match page.last() {
+            Some(last) if page.len() == usize::try_from(store::EXPORT_PAGE).unwrap_or(0) => {
+                after = Some(last.key_id);
+            }
+            _ => break,
+        }
+    }
+
+    let mut after: Option<(KeyId, [u8; 16])> = None;
+    loop {
+        let page = store::replay_page(conn, account, after.as_ref())
+            .await
+            .map_err(export_error)?;
+        for (key, nonce, expires_at) in &page {
+            sink.record(
+                "replay_record",
+                &json!({
+                    "key_id": text::hex(key.as_bytes()),
+                    "nonce": text::hex(nonce),
+                    "expires_at": expires_at,
+                }),
+            )
+            .await?;
+        }
+        match page.last() {
+            Some(&(key, nonce, _))
+                if page.len() == usize::try_from(store::EXPORT_PAGE).unwrap_or(0) =>
+            {
+                after = Some((key, nonce));
+            }
+            _ => break,
+        }
+    }
+    Ok(())
+}
+
+impl AccountExport for IdentityExport {
+    fn section(&self) -> &'static str {
+        "identity"
+    }
+
+    fn export<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        _standing: &'a dyn AccountStanding,
+        account: &'a AccountId,
+        sink: &'a mut ExportSink,
+    ) -> ExportFuture<'a> {
+        Box::pin(write(conn, account, sink))
+    }
+}

@@ -1,6 +1,7 @@
 //! Races: two copies of one registration, a registration and a deletion of
 //! the same manifest, a registration and a revocation of its signing key,
-//! an object lost while the gate runs, and a renewal and a deletion.
+//! an object lost while the gate runs, a renewal and a deletion, and each
+//! write of the module and an account deletion.
 //!
 //! Each test fixes the order with a test hook (`crate::hooks`): it arms a
 //! named point, waits until an operation reached it and stops there,
@@ -520,4 +521,163 @@ async fn a_late_failure_note_does_not_undo_a_later_renewal(pool: PgPool) {
         .await
         .unwrap_or_else(|err| panic!("{err:?}"));
     assert_eq!(site.schedule(&id).await, renewed);
+}
+
+// Account deletion. A write holds the account's standing, shared, from
+// before its first row to its commit; the deletion takes it exclusive.
+
+/// The rows of the media tables, of every account.
+async fn media_rows(site: &Site) -> i64 {
+    sqlx::query_scalar(
+        "SELECT (SELECT count(*) FROM media.manifests)
+              + (SELECT count(*) FROM media.manifest_objects)
+              + (SELECT count(*) FROM media.leases)
+              + (SELECT count(*) FROM media.grants)",
+    )
+    .fetch_one(&site.pool)
+    .await
+    .unwrap_or_else(|err| panic!("{err}"))
+}
+
+fn spawn_delete_account(site: &Site, account: ws_protocol::AccountId) -> JoinHandle<()> {
+    let site = site.clone();
+    tokio::spawn(async move { site.delete_account(account).await })
+}
+
+/// A registration holds the account's standing and signed its lease. The
+/// account deletion waits for it; the registration delivers its lease and
+/// commits, and the erasure that follows removes what it wrote.
+#[sqlx::test(migrations = false)]
+async fn an_account_deletion_waits_for_a_registration_and_erases_it(pool: PgPool) {
+    let (site, gates) = gated_site(pool).await;
+    let (quill, envelope, _) = one_manifest(&site).await;
+
+    let gate = gates.arm(Point::RegisterSigned);
+    let register = spawn_register(&site, &quill, &envelope);
+    gate.reached().await;
+    let delete = spawn_delete_account(&site, quill.account);
+    site.wait_for_lock_waiters(1).await;
+    gate.release();
+
+    join(register).await.assert_status(StatusCode::CREATED);
+    join(delete).await;
+    assert_eq!(site.rows().await, 1);
+    site.run_outbox().await;
+    assert!(!site.erasure_pending(quill.account).await);
+    assert_eq!(media_rows(&site).await, 0);
+    // The renewal finds nothing to renew.
+    site.set_clock(START + TERM / 2).await;
+    assert_eq!(site.renew_all_due().await, store::RenewReport::default());
+}
+
+/// An account deletion holds the account's row. A registration, a grant
+/// and a manifest deletion of the account wait for it, and then each is
+/// refused with `account_deleted` and writes nothing.
+#[sqlx::test(migrations = false)]
+async fn writes_that_wait_for_an_account_deletion_are_refused(pool: PgPool) {
+    let (site, _gates) = gated_site(pool).await;
+    let (quill, envelope, _) = one_manifest(&site).await;
+    let earlier = object(2, 2000);
+    site.storage.put(&earlier);
+    let registered = quill.manifest(&[&earlier]);
+    site.register(&quill, &registered)
+        .await
+        .assert_status(StatusCode::CREATED);
+    let events = site.all_events().await.len();
+
+    let mut tx = site
+        .pool
+        .begin()
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    TestStanding::lock(&mut tx, quill.account).await;
+    let register = spawn_register(&site, &quill, &envelope);
+    let grant = {
+        let site = site.clone();
+        let account = quill.account;
+        tokio::spawn(async move { site.grant(account, ContentId::of(b"later"), 5, 1, 1).await })
+    };
+    let delete = spawn_delete(&site, &quill, &manifest_id(&registered));
+    site.wait_for_lock_waiters(3).await;
+    TestStanding::delete_locked(&mut tx, quill.account).await;
+    tx.commit().await.unwrap_or_else(|err| panic!("{err}"));
+
+    join(register)
+        .await
+        .assert_refused(StatusCode::GONE, "account_deleted");
+    join(grant)
+        .await
+        .assert_refused(StatusCode::GONE, "account_deleted");
+    join(delete)
+        .await
+        .assert_refused(StatusCode::GONE, "account_deleted");
+    // Only the deletion's own event was added.
+    assert_eq!(site.all_events().await.len(), events + 1);
+    assert_eq!(site.storage.leases_for(ContentId::of(&envelope)).len(), 0);
+    site.run_outbox().await;
+    assert_eq!(media_rows(&site).await, 0);
+}
+
+/// A manifest deletion holds the account's standing. The account deletion
+/// waits for it, and the erasure finds the rest.
+#[sqlx::test(migrations = false)]
+async fn an_account_deletion_waits_for_a_manifest_deletion(pool: PgPool) {
+    let (site, gates) = gated_site(pool).await;
+    let (quill, envelope, _) = one_manifest(&site).await;
+    let id = manifest_id(&envelope);
+    site.register(&quill, &envelope)
+        .await
+        .assert_status(StatusCode::CREATED);
+
+    let gate = gates.arm(Point::DeleteLocked);
+    let delete = spawn_delete(&site, &quill, &id);
+    gate.reached().await;
+    let delete_account = spawn_delete_account(&site, quill.account);
+    site.wait_for_lock_waiters(1).await;
+    gate.release();
+
+    join(delete).await.assert_status(StatusCode::NO_CONTENT);
+    join(delete_account).await;
+    site.run_outbox().await;
+    assert!(!site.erasure_pending(quill.account).await);
+    assert_eq!(media_rows(&site).await, 0);
+    // The erasure took the account's events with it.
+    assert_eq!(site.events("media.manifest_registered").await, 0);
+    assert_eq!(site.events("media.manifest_deleted").await, 0);
+}
+
+/// A renewal of a deleted account's manifest holds the manifest id's lock.
+/// The erasure waits for it, then removes the lease; the next pass renews
+/// nothing.
+#[sqlx::test(migrations = false)]
+async fn an_erasure_waits_for_a_renewal_and_ends_the_renewals(pool: PgPool) {
+    let (site, gates) = gated_site(pool).await;
+    let (quill, envelope, _) = one_manifest(&site).await;
+    site.register(&quill, &envelope)
+        .await
+        .assert_status(StatusCode::CREATED);
+    site.set_clock(START + TERM / 2).await;
+    site.delete_account(quill.account).await;
+
+    let gate = gates.arm(Point::RenewLocked);
+    let renew = spawn_renew(&site, site_env(&gates));
+    gate.reached().await;
+    let erase = {
+        let pool = site.pool.clone();
+        let account = quill.account;
+        tokio::spawn(async move {
+            store::erase(&pool, &account)
+                .await
+                .unwrap_or_else(|err| panic!("{err:?}"));
+        })
+    };
+    site.wait_for_lock_waiters(1).await;
+    gate.release();
+
+    // The renewal finds the account's keys gone and stops the lease.
+    assert_eq!(join(renew).await.stopped, 1);
+    join(erase).await;
+    assert_eq!(media_rows(&site).await, 0);
+    site.set_clock(START + TERM).await;
+    assert_eq!(site.renew_all_due().await, store::RenewReport::default());
 }

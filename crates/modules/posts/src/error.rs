@@ -72,11 +72,14 @@ pub enum Code {
     /// `invalid_limit`: the `limit` parameter is not a whole number from 1
     /// to 50.
     InvalidLimit,
+    /// `account_deleted`: the hub deleted the account the request acts
+    /// for.
+    AccountDeleted,
 }
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 23] = [
         Self::Malformed,
         Self::OverLimit,
         Self::UnknownVersion,
@@ -99,6 +102,7 @@ impl Code {
         Self::PostNotFound,
         Self::InvalidCursor,
         Self::InvalidLimit,
+        Self::AccountDeleted,
     ];
 
     /// The code as it appears in the `code` member of a problem.
@@ -126,6 +130,7 @@ impl Code {
             Self::PostNotFound => "post_not_found",
             Self::InvalidCursor => "invalid_cursor",
             Self::InvalidLimit => "invalid_limit",
+            Self::AccountDeleted => "account_deleted",
         }
     }
 
@@ -136,7 +141,8 @@ impl Code {
     /// that parses and verifies but breaks a rule of publishing is 422,
     /// and so is a creation time ahead of the hub clock, which the client
     /// fixes by its clock and not by its bytes. A deleted post id is 409:
-    /// the hub's records rule it out. An unknown post is 404.
+    /// the hub's records rule it out. An unknown post is 404. A request
+    /// for a deleted account is 410.
     pub const fn status(self) -> StatusCode {
         match self {
             Self::Malformed
@@ -159,6 +165,7 @@ impl Code {
             | Self::MediaNotSupported => StatusCode::UNPROCESSABLE_ENTITY,
             Self::PostDeleted => StatusCode::CONFLICT,
             Self::PostNotFound => StatusCode::NOT_FOUND,
+            Self::AccountDeleted => StatusCode::GONE,
         }
     }
 
@@ -303,7 +310,7 @@ impl IntoResponse for Failure {
                 problem.into_response()
             }
             Self::Database(err) => {
-                error!(error = %err, "posts: database error");
+                error!(error = %ws_core::loggable_database_error(&err), "posts: database error");
                 Problem::new(StatusCode::SERVICE_UNAVAILABLE)
                     .with_detail("The database did not answer.")
                     .into_response()

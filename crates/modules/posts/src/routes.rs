@@ -27,7 +27,8 @@ use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{
-    AnsweredStanding, AppState, FollowGraph, HubDirectory, KeyDirectory, Problem, SignedRequest,
+    AccountStanding, AnsweredStanding, AppState, FollowGraph, HubDirectory, KeyDirectory, Problem,
+    SignedRequest,
 };
 use ws_protocol::identity::CanonicalQuery;
 use ws_protocol::limits::MAX_ENVELOPE_LEN;
@@ -480,6 +481,14 @@ fn directory(state: &AppState) -> Result<&dyn KeyDirectory, Failure> {
         .ok_or(Failure::Internal("the app has no key directory"))
 }
 
+/// The account standing of the app. A missing one is a wiring mistake,
+/// and the route fails closed.
+fn standing(state: &AppState) -> Result<&dyn AccountStanding, Failure> {
+    state
+        .account_standing()
+        .ok_or(Failure::Internal("the app has no account standing"))
+}
+
 fn hub(state: &AppState) -> Result<&dyn HubDirectory, Failure> {
     state
         .hub_directory()
@@ -731,11 +740,17 @@ async fn get_post(
     pick(unsigned_query(&query)?.pairs(), [])?;
     let mut found = None;
     for _ in 0..READ_ATTEMPTS {
-        let served = store::read(state.pool(), directory(&state)?, hub(&state)?, &post_id)
-            .await?
-            .ok_or_else(|| {
-                Failure::refuse(Code::PostNotFound, "The hub serves no post with this id.")
-            })?;
+        let served = store::read(
+            state.pool(),
+            directory(&state)?,
+            hub(&state)?,
+            standing(&state)?,
+            &post_id,
+        )
+        .await?
+        .ok_or_else(|| {
+            Failure::refuse(Code::PostNotFound, "The hub serves no post with this id.")
+        })?;
         if let Some(answers) = directory_answers(&state, &served, None).await? {
             found = Some((served, answers));
             break;
@@ -801,6 +816,12 @@ fn no_body(body: &[u8]) -> Result<(), Failure> {
             content_type = "application/problem+json",
         ),
         (
+            status = 410,
+            description = "`account_deleted`: the hub deleted the caller's account.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
             status = 413,
             description = "The body is larger than any body this module reads.",
             body = Problem,
@@ -819,6 +840,7 @@ async fn delete_post(
     no_body(signed.body())?;
     store::delete(
         state.pool(),
+        standing(&state)?,
         &signed.caller().account(),
         &post_id,
         &shared.env,
@@ -906,6 +928,7 @@ async fn list_account_posts(
             state.pool(),
             directory(&state)?,
             hub(&state)?,
+            standing(&state)?,
             &account,
             before,
             limit,
@@ -985,6 +1008,12 @@ async fn list_account_posts(
             content_type = "application/problem+json",
         ),
         (
+            status = 410,
+            description = "`account_deleted`: the hub deleted the caller's account.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
             status = 413,
             description = "The body is larger than any body this module reads.",
             body = Problem,
@@ -1032,6 +1061,7 @@ async fn get_feed(
             directory(&state)?,
             hub(&state)?,
             graph(&state)?,
+            standing(&state)?,
             &signed.caller().account(),
             before,
             limit,

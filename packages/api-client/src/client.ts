@@ -12,6 +12,7 @@ import {
   parseProblem,
 } from "./errors.ts";
 import { operationTable } from "./generated/operations.ts";
+import { type SealedExport, SealedExportFramer } from "./sealed.ts";
 import type {
   ApiFailure,
   ApiResult,
@@ -73,17 +74,19 @@ interface UntypedOptions {
   query?: Record<string, unknown>;
   body?: unknown;
   signal?: AbortSignal;
+  onSealedBytes?: unknown;
 }
 
 interface OperationEntry {
   readonly signed: boolean;
-  readonly success: Readonly<Record<string, "json" | "none">>;
+  readonly success: Readonly<Record<string, "json" | "sealed" | "none">>;
 }
 
 const operations: Readonly<Record<string, Readonly<Partial<Record<HttpMethod, OperationEntry>>>>> =
   operationTable;
 
 const encoder = new TextEncoder();
+const sealedExportType = "application/vnd.whitespace.sealed-export";
 const base64url = /^[A-Za-z0-9_-]+$/;
 // Identity protocol section 10.5: a server refuses a longer header value.
 const maxSignatureLength = 8192;
@@ -266,6 +269,7 @@ interface Prepared {
   readonly url: URL;
   readonly body: Uint8Array<ArrayBuffer> | undefined;
   readonly signal: AbortSignal | undefined;
+  readonly onSealedBytes: ((bytes: Uint8Array) => void) | undefined;
 }
 
 /**
@@ -283,6 +287,11 @@ function prepare(
   const queryValues = input.query;
   const bodyValue = input.body;
   const signal = input.signal;
+  const sealedCallback = input.onSealedBytes;
+  if (sealedCallback !== undefined && typeof sealedCallback !== "function") {
+    return new ApiRequestError("invalid_options");
+  }
+  const onSealedBytes = sealedCallback as ((bytes: Uint8Array) => void) | undefined;
 
   const filled = fillPath(template, pathValues);
   if (filled === undefined) return new ApiRequestError("invalid_path_parameter");
@@ -321,7 +330,78 @@ function prepare(
     if (json === undefined) return new ApiRequestError("invalid_body");
     body = encoder.encode(json);
   }
-  return { url, body, signal };
+  return { url, body, signal, onSealedBytes };
+}
+
+/**
+ * Reads a sealed export and checks its framing as the bytes arrive. Returns
+ * the export only if the stream ended exactly after the chunk marked last.
+ * With `onSealedBytes`, each piece goes to the callback once the framing so
+ * far is right, and nothing is kept.
+ */
+async function readSealed(
+  response: Response,
+  signal: AbortSignal | undefined,
+  onSealedBytes: ((bytes: Uint8Array) => void) | undefined,
+): Promise<
+  | SealedExport
+  | ApiNetworkError
+  | "malformed_export"
+  | "incomplete_export"
+  | "export_callback_failed"
+> {
+  const framer = new SealedExportFramer();
+  const kept: Uint8Array[] = [];
+  const take = (piece: Uint8Array) => {
+    const problem = framer.push(piece);
+    if (problem !== undefined) return "malformed_export" as const;
+    if (onSealedBytes === undefined) {
+      kept.push(piece);
+      return undefined;
+    }
+    try {
+      onSealedBytes(piece.slice());
+    } catch {
+      return "export_callback_failed" as const;
+    }
+    return undefined;
+  };
+  try {
+    const stream = response.body;
+    if (stream === null) {
+      const whole = new Uint8Array(await response.arrayBuffer());
+      const problem = take(whole);
+      if (problem !== undefined) return problem;
+    } else {
+      const reader = stream.getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        const problem = take(value);
+        if (problem !== undefined) {
+          await reader.cancel().catch(() => undefined);
+          return problem;
+        }
+      }
+    }
+  } catch (error) {
+    // A body that fails mid-stream is incomplete only if the framing so far
+    // was right; the network error says why it stopped.
+    return new ApiNetworkError(isAbort(error, signal));
+  }
+  const end = framer.finish();
+  if (end === "incomplete") return "incomplete_export";
+  if (end !== undefined) return "malformed_export";
+  let bytes: Uint8Array | undefined;
+  if (onSealedBytes === undefined) {
+    bytes = new Uint8Array(framer.length);
+    let at = 0;
+    for (const piece of kept) {
+      bytes.set(piece, at);
+      at += piece.length;
+    }
+  }
+  return { kind: "sealed_export", bytes, length: framer.length, chunks: framer.chunks };
 }
 
 export function createApiClient(config: ApiClientConfig): ApiClient {
@@ -352,10 +432,15 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
       return failure(new ApiRequestError("invalid_options"));
     }
     if (prepared instanceof Error) return failure(prepared);
-    const { url, body, signal } = prepared;
+    const { url, body, signal, onSealedBytes } = prepared;
 
+    // An operation that answers a sealed export, the account export, asks for
+    // one. Every other operation answers JSON.
+    const answers = Object.values(success).includes("sealed")
+      ? sealedExportType
+      : "application/json";
     const headers: Record<string, string> = {
-      Accept: "application/json, application/problem+json",
+      Accept: `${answers}, application/problem+json`,
     };
     if (body !== undefined) headers["Content-Type"] = "application/json";
 
@@ -447,6 +532,17 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
         return failure(new ApiResponseError(status, "unexpected_status", response.headers));
       }
       if (kind === "none") return { ok: true, status, data: undefined, headers: response.headers };
+      if (kind === "sealed") {
+        if (mediaType(response.headers) !== sealedExportType) {
+          return failure(new ApiResponseError(status, "unexpected_content_type", response.headers));
+        }
+        const read = await readSealed(response, signal, onSealedBytes);
+        if (read instanceof ApiNetworkError) return failure(read);
+        if (typeof read === "string") {
+          return failure(new ApiResponseError(status, read, response.headers));
+        }
+        return { ok: true, status, data: read, headers: response.headers };
+      }
       if (mediaType(response.headers) !== "application/json") {
         return failure(new ApiResponseError(status, "unexpected_content_type", response.headers));
       }

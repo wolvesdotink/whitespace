@@ -72,6 +72,29 @@ export const operationTable = {
       }
     }
   },
+  "/identity/accounts/{account}/deletion": {
+    "get": {
+      "signed": false,
+      "success": {
+        "200": "json"
+      }
+    },
+    "post": {
+      "signed": false,
+      "success": {
+        "200": "json",
+        "202": "json"
+      }
+    }
+  },
+  "/identity/accounts/{account}/export": {
+    "post": {
+      "signed": true,
+      "success": {
+        "200": "sealed"
+      }
+    }
+  },
   "/identity/accounts/{account}/keys": {
     "get": {
       "signed": true,

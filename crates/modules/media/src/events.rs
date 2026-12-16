@@ -15,6 +15,15 @@
 
 use serde::{Deserialize, Serialize};
 use ws_core::Event;
+use ws_protocol::AccountId;
+
+/// The account of a payload, 32 lowercase hex digits.
+fn account(text: &str) -> Vec<AccountId> {
+    crate::text::parse_hex::<16>(text.as_bytes())
+        .map(AccountId::from_bytes)
+        .into_iter()
+        .collect()
+}
 
 /// `media.manifest_registered`: the hub accepted a manifest of `account`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,6 +36,10 @@ pub struct ManifestRegistered {
 
 impl Event for ManifestRegistered {
     const TOPIC: &'static str = "media.manifest_registered";
+
+    fn accounts(&self) -> Vec<AccountId> {
+        account(&self.account)
+    }
 }
 
 /// `media.manifest_deleted`: `account` deleted its manifest. The manifest
@@ -41,6 +54,10 @@ pub struct ManifestDeleted {
 
 impl Event for ManifestDeleted {
     const TOPIC: &'static str = "media.manifest_deleted";
+
+    fn accounts(&self) -> Vec<AccountId> {
+        account(&self.account)
+    }
 }
 
 #[cfg(test)]
@@ -66,6 +83,18 @@ mod tests {
             manifest_id,
             account,
         };
-        assert_eq!(serde_json::to_value(deleted).ok(), Some(expected));
+        assert_eq!(serde_json::to_value(&deleted).ok(), Some(expected));
+        // The outbox records the account next to each event, so an account
+        // deletion removes them.
+        let id = AccountId::from_bytes([0xab; 16]);
+        assert_eq!(deleted.accounts(), vec![id]);
+        assert_eq!(
+            ManifestRegistered {
+                manifest_id: deleted.manifest_id.clone(),
+                account: deleted.account.clone(),
+            }
+            .accounts(),
+            vec![id]
+        );
     }
 }

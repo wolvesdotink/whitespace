@@ -60,17 +60,26 @@
 //! | `malformed`, `invalid_cursor`, `invalid_limit` | 400 |
 //! | `cannot_follow_self` | 422 |
 //! | `following_limit_reached` | 409 |
+//! | `account_deleted` | 410 |
 //!
 //! Every answer carries `Cache-Control: no-store`.
 //!
 //! # Accounts that do not exist
 //!
 //! The module cannot check that a followed account exists: it reads no
-//! other module's data, and the identity module publishes no events yet.
-//! So any well-formed account id can be followed, and a follow of an id
-//! that no account has is inert. Once the identity module publishes the
-//! deletion of an account, this module subscribes to it and removes every
-//! follow of the deleted account and to it.
+//! other module's data. So any well-formed account id can be followed,
+//! and a follow of an id that no account has is inert.
+//!
+//! # Deleted accounts
+//!
+//! The module asks [`ws_core::AccountStanding`] whether an account was
+//! deleted. Every write locks the standing of both its accounts first,
+//! and refuses a deleted caller or followee with `account_deleted`. Every
+//! read leaves deleted accounts out. The handler of
+//! `identity.account_deleted` removes every follow of the deleted account
+//! and to it, in batches, and the section `social` of the account export
+//! lists both of an account's lists. The store's module docs give the
+//! lock order.
 //!
 //! # The graph for other modules
 //!
@@ -90,8 +99,8 @@
 //!
 //! # Concurrency
 //!
-//! Every write runs at `READ COMMITTED` and locks the rows of its two
-//! accounts in the order of their ids, then changes the edge and both
+//! Every write runs at `READ COMMITTED`, locks the standing of its two
+//! accounts, then the rows of its two accounts in the order of their ids, then changes the edge and both
 //! counts in the same transaction. The store's module docs give the
 //! reasons.
 //!
@@ -108,6 +117,7 @@
 mod env;
 mod error;
 pub mod events;
+mod export;
 mod graph;
 mod hooks;
 mod routes;
@@ -121,8 +131,10 @@ mod text;
 #[cfg(test)]
 extern crate self as ws_social;
 
+use std::sync::Arc;
+
 use utoipa_axum::router::OpenApiRouter;
-use ws_core::{AppState, Migration, Module};
+use ws_core::{AccountExport, AppState, Migration, Module, Subscription};
 
 use crate::env::Env;
 
@@ -161,14 +173,29 @@ impl Module for Social {
     }
 
     fn migrations(&self) -> Vec<Migration> {
-        vec![Migration::new(
-            1,
-            "follows and counts",
-            include_str!("../migrations/0001_follows.sql"),
-        )]
+        vec![
+            Migration::new(
+                1,
+                "follows and counts",
+                include_str!("../migrations/0001_follows.sql"),
+            ),
+            Migration::new(
+                2,
+                "deletion: accounts of earlier events, inbound follow index",
+                include_str!("../migrations/0002_deletion.sql"),
+            ),
+        ]
     }
 
     fn routes(&self) -> OpenApiRouter<AppState> {
         routes::router(self.env.clone())
+    }
+
+    fn subscriptions(&self) -> Vec<Subscription> {
+        vec![export::erase_on_deletion(self.env.clone())]
+    }
+
+    fn account_export(&self) -> Option<Arc<dyn AccountExport>> {
+        Some(Arc::new(export::SocialExport))
     }
 }

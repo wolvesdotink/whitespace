@@ -22,6 +22,10 @@
 //!
 //! Every write takes its locks in one order:
 //!
+//! 0. The account's standing, through [`ws_core::AccountStanding`]: a
+//!    shared lock on the identity module's row of the account, which the
+//!    deletion of the account locks first. A write by a deleted account is
+//!    refused with `account_deleted`.
 //! 1. The account's row in `accounts`, inserted first if it is missing.
 //!    So the writes of one account happen one after the other.
 //! 2. The handle locks: a transaction-scoped advisory lock for each handle
@@ -42,7 +46,23 @@
 //! 5. The clock row, which [`module_clock`] locks before it samples the
 //!    system time.
 //!
-//! So no two transactions of this module wait for each other in a cycle.
+//! The handler of an account deletion, [`erase`], takes steps 1 to 5 in
+//! the same order. It takes no step 0: the deletion committed before the
+//! handler ran, so the identity row is gone.
+//!
+//! So no two transactions of this module wait for each other in a cycle,
+//! and none waits for the deletion of an account in the identity module
+//! while it holds a lock of this module: step 0 comes first, and the
+//! deletion takes no lock of this module.
+//!
+//! # Account deletion
+//!
+//! Nothing lands after a deletion: a write either took the standing lock
+//! before the deletion, and the deletion waited until the write committed,
+//! so [`erase`] sees and removes what it wrote; or it came after, saw the
+//! account deleted and wrote nothing. A public read asks whether the
+//! account was deleted and finds nothing for a deleted one, also before
+//! [`erase`] ran.
 //! Each waits only for a lock that comes after every lock it holds in
 //! this order, with one exception: a write in step 2 or 3 may wait for a
 //! handle lock or a row that a cleanup took in step 4. In step 2 it waits
@@ -69,7 +89,7 @@
 //! [`read_clock`].
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
-use ws_core::publish;
+use ws_core::{AccountStanding, Standing, publish};
 use ws_protocol::AccountId;
 
 use crate::env::Env;
@@ -146,6 +166,51 @@ pub(crate) enum Saved {
     Updated,
     /// The profile already was exactly this.
     Unchanged,
+}
+
+fn lookup_failure(error: ws_core::LookupError) -> Failure {
+    match error {
+        ws_core::LookupError::Database(err) => Failure::Database(err),
+        ws_core::LookupError::Internal(what) => Failure::Internal(what),
+        // The account standing signs nothing and has no work limit.
+        ws_core::LookupError::HubKeyUnusable(_) => {
+            Failure::Internal("an account standing lookup found a hub key unusable")
+        }
+        ws_core::LookupError::Busy => Failure::Internal("an account standing lookup was busy"),
+    }
+}
+
+/// Step 0 of the lock order: locks the account's standing, and refuses a
+/// deleted account.
+async fn lock_standing(
+    conn: &mut PgConnection,
+    standing: &dyn AccountStanding,
+    account: &AccountId,
+) -> Result<(), Failure> {
+    let standings = standing
+        .lock_standing(conn, std::slice::from_ref(account))
+        .await
+        .map_err(lookup_failure)?;
+    if standings.contains(&Standing::Deleted) {
+        return Err(Failure::refuse(
+            Code::AccountDeleted,
+            "The hub deleted this account.",
+        ));
+    }
+    Ok(())
+}
+
+/// Whether the hub deleted `account`, without locking.
+async fn is_deleted(
+    conn: &mut PgConnection,
+    standing: &dyn AccountStanding,
+    account: &AccountId,
+) -> Result<bool, Failure> {
+    let deleted = standing
+        .deleted(conn, std::slice::from_ref(account))
+        .await
+        .map_err(lookup_failure)?;
+    Ok(!deleted.is_empty())
 }
 
 fn to_db(secs: u64) -> Result<i64, Failure> {
@@ -260,30 +325,51 @@ async fn load_profile(
 
 /// The profile whose handle is `handle`, or `None`. A held handle belongs
 /// to no profile, so it finds nothing, exactly like a handle never used.
-pub(crate) async fn by_handle(pool: &PgPool, handle: &Handle) -> Result<Option<Profile>, Failure> {
+/// Neither does the handle of a deleted account, also before [`erase`]
+/// removed its profile.
+pub(crate) async fn by_handle(
+    pool: &PgPool,
+    standing: &dyn AccountStanding,
+    handle: &Handle,
+) -> Result<Option<Profile>, Failure> {
+    let mut conn = pool.acquire().await?;
     let row: Option<ProfileRow> = sqlx::query_as(select_profile!("WHERE handle = $1"))
         .bind(handle.as_str())
-        .fetch_optional(pool)
+        .fetch_optional(&mut *conn)
         .await?;
-    row.map(profile_from_row).transpose()
+    let Some(profile) = row.map(profile_from_row).transpose()? else {
+        return Ok(None);
+    };
+    if is_deleted(&mut conn, standing, &profile.account).await? {
+        return Ok(None);
+    }
+    Ok(Some(profile))
 }
 
-/// The profile of `account`, or `None`.
+/// The profile of `account`, or `None`, also for a deleted account.
 pub(crate) async fn by_account(
     pool: &PgPool,
+    standing: &dyn AccountStanding,
     account: &AccountId,
 ) -> Result<Option<Profile>, Failure> {
     let mut conn = pool.acquire().await?;
+    if is_deleted(&mut conn, standing, account).await? {
+        return Ok(None);
+    }
     load_profile(&mut conn, account).await
 }
 
 /// The profile of `account` with what only the account sees, or `None`.
 pub(crate) async fn own(
     pool: &PgPool,
+    standing: &dyn AccountStanding,
     account: &AccountId,
     env: &Env,
 ) -> Result<Option<OwnProfile>, Failure> {
     let mut tx = begin_read(pool).await?;
+    if is_deleted(&mut tx, standing, account).await? {
+        return Ok(None);
+    }
     let now = read_clock(&mut tx, env).await?;
     let own = load_own(&mut tx, account, now).await?;
     tx.commit().await?;
@@ -414,7 +500,7 @@ enum Claim {
     /// The handle has a row, now locked: who owns it, and until when it is
     /// held, or `None` if it is in use.
     Existing {
-        owner: Vec<u8>,
+        owner: Option<Vec<u8>>,
         held_until: Option<i64>,
     },
 }
@@ -442,7 +528,7 @@ async fn claim_handle(
         return Ok(Claim::Inserted);
     }
     hook!(env, ClaimConflicted);
-    let row: Option<(Vec<u8>, Option<i64>)> = sqlx::query_as(
+    let row: Option<(Option<Vec<u8>>, Option<i64>)> = sqlx::query_as(
         "SELECT account, held_until FROM profiles.handles WHERE handle = $1 FOR UPDATE",
     )
     .bind(handle)
@@ -563,11 +649,13 @@ fn too_soon(next: u64) -> Failure {
 /// nothing behind, no event either.
 pub(crate) async fn put(
     pool: &PgPool,
+    standing: &dyn AccountStanding,
     account: &AccountId,
     new: &NewProfile,
     env: &Env,
 ) -> Result<(Saved, OwnProfile), Failure> {
     let mut tx = begin(pool).await?;
+    lock_standing(&mut tx, standing, account).await?;
     let (first, changed_at) = lock_account(&mut tx, account, true)
         .await?
         .ok_or(Failure::Internal("an inserted account row is missing"))?;
@@ -615,7 +703,9 @@ pub(crate) async fn put(
         }
     }
     if let Claim::Existing { owner, held_until } = &claim {
-        if owner.as_slice() == account.as_bytes() {
+        // A hold whose account the hub deleted has no owner, and counts as
+        // another account's hold.
+        if owner.as_deref() == Some(&account.as_bytes()[..]) {
             if !is_change && held_until.is_some() {
                 return Err(Failure::Internal("the profile's handle is marked held"));
             }
@@ -766,8 +856,14 @@ fn publish_failed(error: ws_core::Error) -> Failure {
 /// for [`HOLD_SECS`], as a handle change would. Publishes
 /// `profiles.profile_deleted` in the same transaction. Returns `false` if
 /// the account has no profile.
-pub(crate) async fn delete(pool: &PgPool, account: &AccountId, env: &Env) -> Result<bool, Failure> {
+pub(crate) async fn delete(
+    pool: &PgPool,
+    standing: &dyn AccountStanding,
+    account: &AccountId,
+    env: &Env,
+) -> Result<bool, Failure> {
     let mut tx = begin(pool).await?;
+    lock_standing(&mut tx, standing, account).await?;
     if lock_account(&mut tx, account, false).await?.is_none() {
         return Ok(false);
     }
@@ -795,4 +891,115 @@ pub(crate) async fn delete(pool: &PgPool, account: &AccountId, env: &Env) -> Res
     hook!(env, ChangeRecorded);
     tx.commit().await?;
     Ok(true)
+}
+
+/// Removes what the module keeps about a deleted account: its profile, its
+/// row in `accounts`, and its link to every handle. Each handle it used or
+/// held becomes a hold for no account: the profile's handle for
+/// [`HOLD_SECS`] from now, a held handle until its hold ends. A hold that
+/// ended goes. Publishes nothing.
+///
+/// Idempotent: once the account's row is gone, it finds nothing to do.
+/// Takes the locks of the module's order, steps 1 to 5.
+pub(crate) async fn erase(pool: &PgPool, account: &AccountId, env: &Env) -> Result<(), Failure> {
+    let mut tx = begin(pool).await?;
+    if lock_account(&mut tx, account, false).await?.is_none() {
+        return Ok(());
+    }
+    let id = &account.as_bytes()[..];
+    let handles: Vec<String> =
+        sqlx::query_scalar("SELECT handle FROM profiles.handles WHERE account = $1")
+            .bind(id)
+            .fetch_all(&mut *tx)
+            .await?;
+    let mut rows: Vec<&str> = handles.iter().map(String::as_str).collect();
+    lock_handles(&mut tx, &rows).await?;
+    rows.sort_unstable();
+    for &handle in &rows {
+        lock_handle(&mut tx, handle).await?;
+    }
+    clean_up(&mut tx, &rows).await?;
+    let now = to_db(module_clock(&mut tx, env).await?)?;
+    let hold_until = to_db(from_db(now)?.saturating_add(HOLD_SECS))?;
+    sqlx::query("DELETE FROM profiles.profiles WHERE account = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM profiles.handles WHERE account = $1 AND held_until <= $2")
+        .bind(id)
+        .bind(now)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "UPDATE profiles.handles SET account = NULL, held_until = coalesce(held_until, $2)
+         WHERE account = $1",
+    )
+    .bind(id)
+    .bind(hold_until)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("DELETE FROM profiles.accounts WHERE account = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+// The account export.
+
+/// How many held handles one export query reads at most.
+const EXPORT_PAGE: i64 = 100;
+
+/// The account's row in `accounts`: when it last changed its handle.
+pub(crate) async fn export_account(
+    conn: &mut PgConnection,
+    account: &AccountId,
+) -> Result<Option<Option<u64>>, Failure> {
+    let row: Option<Option<i64>> =
+        sqlx::query_scalar("SELECT handle_changed_at FROM profiles.accounts WHERE account = $1")
+            .bind(&account.as_bytes()[..])
+            .fetch_optional(&mut *conn)
+            .await?;
+    row.map(|at| at.map(from_db).transpose()).transpose()
+}
+
+/// The account's profile, if it has one.
+pub(crate) async fn export_profile(
+    conn: &mut PgConnection,
+    account: &AccountId,
+) -> Result<Option<Profile>, Failure> {
+    load_profile(conn, account).await
+}
+
+/// One page of the handles held for the account, ended or not, after the
+/// handle `after`, in handle order.
+pub(crate) async fn export_holds(
+    conn: &mut PgConnection,
+    account: &AccountId,
+    after: &str,
+) -> Result<Vec<Held>, Failure> {
+    let rows: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT handle, held_until FROM profiles.handles
+         WHERE account = $1 AND held_until IS NOT NULL AND handle > $2
+         ORDER BY handle LIMIT $3",
+    )
+    .bind(&account.as_bytes()[..])
+    .bind(after)
+    .bind(EXPORT_PAGE)
+    .fetch_all(&mut *conn)
+    .await?;
+    rows.into_iter()
+        .map(|(handle, held_until)| {
+            Ok(Held {
+                handle,
+                held_until: from_db(held_until)?,
+            })
+        })
+        .collect()
+}
+
+/// [`EXPORT_PAGE`] as a length.
+pub(crate) fn export_page_len() -> usize {
+    usize::try_from(EXPORT_PAGE).unwrap_or(usize::MAX)
 }

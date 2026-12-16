@@ -1,0 +1,122 @@
+//! The profiles section of the account export, and the handler of an
+//! account deletion.
+
+use serde_json::json;
+use sqlx::PgConnection;
+use ws_core::{
+    AccountDeleted, AccountExport, AccountStanding, AppState, Delivery, ExportError, ExportFuture,
+    ExportSink, HandlerError, Subscription,
+};
+use ws_protocol::AccountId;
+
+use crate::env::Env;
+use crate::error::Failure;
+use crate::store;
+
+fn export_error(failure: Failure) -> ExportError {
+    match failure {
+        Failure::Database(e) => ExportError::Database(e),
+        Failure::Internal(what) => ExportError::Internal(what),
+        Failure::Refused(_) => ExportError::Internal("a read was refused"),
+    }
+}
+
+/// Writes the account's profile, when it last changed its handle, and the
+/// handles held for it. The format is in the crate README.
+pub(crate) struct ProfilesExport;
+
+async fn write(
+    conn: &mut PgConnection,
+    account: &AccountId,
+    sink: &mut ExportSink,
+) -> Result<(), ExportError> {
+    if let Some(changed_at) = store::export_account(conn, account)
+        .await
+        .map_err(export_error)?
+    {
+        sink.record("account", &json!({ "handle_changed_at": changed_at }))
+            .await?;
+    }
+    if let Some(profile) = store::export_profile(conn, account)
+        .await
+        .map_err(export_error)?
+    {
+        sink.record(
+            "profile",
+            &json!({
+                "handle": profile.handle,
+                "display_name": profile.display_name,
+                "bio": profile.bio,
+                "created_at": profile.created_at,
+                "updated_at": profile.updated_at,
+            }),
+        )
+        .await?;
+    }
+    let mut after = String::new();
+    loop {
+        let page = store::export_holds(conn, account, &after)
+            .await
+            .map_err(export_error)?;
+        for held in &page {
+            sink.record(
+                "held_handle",
+                &json!({ "handle": held.handle, "held_until": held.held_until }),
+            )
+            .await?;
+        }
+        match page.last() {
+            Some(last) if page.len() == store::export_page_len() => {
+                after.clone_from(&last.handle);
+            }
+            _ => return Ok(()),
+        }
+    }
+}
+
+impl AccountExport for ProfilesExport {
+    fn section(&self) -> &'static str {
+        "profiles"
+    }
+
+    fn export<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        _standing: &'a dyn AccountStanding,
+        account: &'a AccountId,
+        sink: &'a mut ExportSink,
+    ) -> ExportFuture<'a> {
+        Box::pin(write(conn, account, sink))
+    }
+}
+
+/// What the dispatcher logs about a failed erasure: the kind of failure,
+/// and for a database error only its SQLSTATE. A database error's message
+/// and detail can quote a key, such as the account id, which no log may
+/// hold.
+fn handler_error(failure: Failure) -> HandlerError {
+    match failure {
+        Failure::Database(err) => ws_core::loggable_database_error(&err).into(),
+        Failure::Internal(what) => what.into(),
+        Failure::Refused(_) => "a refusal".into(),
+    }
+}
+
+/// The handler of `identity.account_deleted`: [`store::erase`].
+pub(crate) fn erase_on_deletion(env: Env) -> Subscription {
+    Subscription::new(
+        "erase_account",
+        move |state: AppState, delivery: Delivery<AccountDeleted>| {
+            let env = env.clone();
+            async move {
+                let account = delivery
+                    .event
+                    .account_id()
+                    .ok_or("the deletion event names no account")?;
+                store::erase(state.pool(), &account, &env)
+                    .await
+                    .map_err(handler_error)
+            }
+        },
+    )
+}

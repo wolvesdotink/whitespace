@@ -47,6 +47,27 @@ mod points {
         /// A revocation or sign-out was recorded and is about to commit. It
         /// holds the lock on the key.
         RevocationRecorded,
+        /// An account deletion holds the locks on the account and on its
+        /// device keys, and is about to read the hub clock.
+        DeletionLocked,
+        /// An account deletion was recorded and is about to commit. It
+        /// holds the locks on the account and its device keys.
+        DeletionRecorded,
+        /// An export request was accepted and its deadline started. The
+        /// export holds no connection yet.
+        ExportAccepted,
+        /// An export holds a slot and its snapshot, and is about to lock
+        /// the account.
+        ExportSnapshot,
+        /// An export holds the account's standing lock and its own lock,
+        /// and is about to answer.
+        ExportLocked,
+        /// An export's writer started, within the export's deadline, and
+        /// is about to write the first section.
+        ExportWriting,
+        /// An export's writer stopped, with its ending decided, and is
+        /// about to let go of its connection.
+        ExportEnded,
     }
 
     /// Receives the points the code reaches.

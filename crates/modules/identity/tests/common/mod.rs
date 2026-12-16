@@ -8,6 +8,7 @@
 #![allow(dead_code)]
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use axum::Router;
@@ -16,12 +17,14 @@ use axum::http::{HeaderMap, Request, StatusCode};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
-use ws_core::{AppState, ModuleRegistry};
-use ws_crypto::{SignatureAlgorithm, SigningKey};
-use ws_identity::{Identity, IdentityVerifier, ManualClock};
+use ws_core::{AppState, ExportHeaderSigner, ModuleRegistry};
+use ws_crypto::{DecapsulationKey, KemAlgorithm, SignatureAlgorithm, SigningKey};
+use ws_identity::{Identity, IdentityDirectory, IdentityVerifier, ManualClock};
+use ws_protocol::directory::{HubKeyCertificate, HubKeyRole, HubKeyState, HubKeyring};
 use ws_protocol::identity::{
-    Audience, DeviceCertificate, DeviceRevocation, HttpRequest, RequestNonce, RequestSignature,
-    SignOut,
+    AccountDeletion, Audience, DeviceCertificate, DeviceRevocation, ExpectedExport, ExportHeader,
+    ExportOpenError, HttpRequest, RequestNonce, RequestSignature, SignOut, SignedExportHeader,
+    open_sealed_export, request_id,
 };
 use ws_protocol::{AccountId, KeyId, StructureType, UnixTime};
 
@@ -30,6 +33,74 @@ pub const T0: u64 = 1_800_000_000;
 
 /// Upper bound for any wait. Tests that pass never wait this long.
 pub const WAIT_LIMIT: Duration = Duration::from_secs(30);
+
+/// How many tests of one test binary hold a site at once.
+///
+/// `sqlx::test` gives all tests of one process their connections from one
+/// pool of at most 20, and each test at most 5 of them. A test that parks a
+/// transaction at a hook while another connection waits for its lock holds
+/// several connections at once. Without a bound, enough such tests could
+/// hold all 20 while each waits for one more, and the waits would time out.
+/// Three sites at a time hold at most 15, so the harness and the tests
+/// without a site always find one. The observer that counts lock waiters
+/// uses a connection of its own outside the pool, see [`lock_waiters`].
+pub const DATABASE_SLOTS: usize = 3;
+
+static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(DATABASE_SLOTS);
+
+/// One of the [`DATABASE_SLOTS`], held for as long as any clone of the site
+/// that took it lives.
+pub async fn database_slot() -> Arc<tokio::sync::SemaphorePermit<'static>> {
+    Arc::new(SLOTS.acquire().await.unwrap_or_else(|err| panic!("{err}")))
+}
+
+/// Waits until `n` backends in the database of `pool` wait for a lock.
+///
+/// It polls on a connection of its own, opened outside `pool`, so a test
+/// whose pool connections all wait for locks can still observe them.
+pub async fn lock_waiters(pool: &PgPool, n: i64) {
+    use sqlx::Connection;
+    let mut conn = sqlx::PgConnection::connect_with(&pool.connect_options())
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let deadline = Instant::now() + WAIT_LIMIT;
+    loop {
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(DISTINCT l.pid) FROM pg_locks l
+             JOIN pg_stat_activity a ON a.pid = l.pid
+             WHERE a.datname = current_database() AND NOT l.granted",
+        )
+        .fetch_one(&mut conn)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+        if waiting >= n {
+            assert_eq!(waiting, n, "more backends wait than expected");
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "only {waiting} of {n} backends ever waited for a lock"
+        );
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    conn.close().await.unwrap_or_else(|err| panic!("{err}"));
+}
+
+/// How long [`single_connection_pool`] waits for its connection: longer
+/// than [`WAIT_LIMIT`], so a test that bounds a call by `WAIT_LIMIT` fails
+/// if the call waits for a second connection of that pool.
+pub const SINGLE_POOL_ACQUIRE: Duration = Duration::from_secs(60);
+
+/// A pool of one connection to the database of `pool`, as a hub with
+/// `WS_DATABASE_POOL_SIZE=1` has. Close it before the test ends.
+pub async fn single_connection_pool(pool: &PgPool) -> PgPool {
+    sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .acquire_timeout(SINGLE_POOL_ACQUIRE)
+        .connect_with((*pool.connect_options()).clone())
+        .await
+        .unwrap_or_else(|err| panic!("{err}"))
+}
 
 pub fn root_key() -> SigningKey {
     SigningKey::generate(SignatureAlgorithm::MlDsa87).unwrap_or_else(|err| panic!("{err}"))
@@ -78,6 +149,14 @@ pub fn revocation(root: &SigningKey, account: AccountId, revoked: KeyId, at: u64
 pub fn sign_out(device: &SigningKey, account: AccountId, at: u64) -> Vec<u8> {
     SignOut::new(account, UnixTime::from_secs(at))
         .sign(device)
+        .unwrap_or_else(|err| panic!("{err}"))
+        .as_bytes()
+        .to_vec()
+}
+
+pub fn deletion(root: &SigningKey, account: AccountId, audience: &Audience, at: u64) -> Vec<u8> {
+    AccountDeletion::new(account, *audience, UnixTime::from_secs(at))
+        .sign(root)
         .unwrap_or_else(|err| panic!("{err}"))
         .as_bytes()
         .to_vec()
@@ -163,6 +242,14 @@ pub struct Hub {
     pub pool: PgPool,
     pub clock: Arc<ManualClock>,
     pub audience: Audience,
+    /// The hub root key, whose key id is the audience.
+    pub hub_root: Arc<SigningKey>,
+    /// This test's database slot, see [`DATABASE_SLOTS`].
+    pub slot: Arc<tokio::sync::SemaphorePermit<'static>>,
+    /// Set it to false, and the export signer's configuration check
+    /// refuses, as when another process activated another hub key
+    /// configuration.
+    pub configuration_active: Arc<AtomicBool>,
 }
 
 impl Hub {
@@ -176,8 +263,10 @@ impl Hub {
         pool: PgPool,
         configure: impl FnOnce(Identity, IdentityVerifier) -> (Identity, IdentityVerifier),
     ) -> Self {
+        let slot = database_slot().await;
         let clock = Arc::new(ManualClock::new(T0));
-        let audience = Audience::of(root_key().verifying_key());
+        let hub_root = Arc::new(root_key());
+        let audience = Audience::of(hub_root.verifying_key());
         let (identity, verifier) = configure(
             Identity::with_clock(clock.clone()),
             IdentityVerifier::with_clock(audience, clock.clone()),
@@ -190,13 +279,32 @@ impl Hub {
             .migrate(&pool)
             .await
             .unwrap_or_else(|err| panic!("{err}"));
-        let state = AppState::new(pool.clone()).with_request_verifier(verifier);
+        // The row the test signer's configuration check takes shared, as
+        // the directory's check takes its configuration row.
+        sqlx::raw_sql(
+            "CREATE SCHEMA IF NOT EXISTS test_fence;
+             CREATE TABLE IF NOT EXISTS test_fence.configuration (singleton boolean PRIMARY KEY);
+             INSERT INTO test_fence.configuration VALUES (true) ON CONFLICT DO NOTHING;",
+        )
+        .execute(&pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+        let signer = TestExportSigner::new(&hub_root);
+        let configuration_active = Arc::clone(&signer.active);
+        let state = AppState::new(pool.clone())
+            .with_request_verifier(verifier)
+            .with_account_standing(IdentityDirectory::with_clock(clock.clone()))
+            .with_account_exports(registry.account_exports())
+            .with_export_signer(signer);
         let (router, _) = registry.router().split_for_parts();
         Self {
             router: router.with_state(state),
             pool,
             clock,
             audience,
+            hub_root,
+            slot,
+            configuration_active,
         }
     }
 
@@ -227,6 +335,158 @@ impl Hub {
             headers: parts.headers,
             body,
         }
+    }
+
+    /// Sends `request` and returns the status, the headers and the body as
+    /// bytes, for bodies that are not one JSON value.
+    pub async fn send_raw(&self, request: Request<Body>) -> (StatusCode, HeaderMap, Vec<u8>) {
+        let response = self
+            .router
+            .clone()
+            .oneshot(request)
+            .await
+            .unwrap_or_else(|err| match err {});
+        let (parts, body) = response.into_parts();
+        let bytes = to_bytes(body, usize::MAX)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        (parts.status, parts.headers, bytes.to_vec())
+    }
+
+    /// Sends the deletion `envelope` for `account`.
+    pub async fn delete(&self, account: AccountId, envelope: &[u8]) -> Reply {
+        self.post(
+            &format!("/identity/accounts/{}/deletion", hex(account.as_bytes())),
+            json!({"deletion": b64(envelope)}),
+        )
+        .await
+    }
+
+    /// Deletes `account` with a deletion signed now by its root key.
+    pub async fn delete_account(&self, account: &Account) -> Reply {
+        let envelope = deletion(&account.root, account.id, &self.audience, self.now());
+        self.delete(account.id, &envelope).await
+    }
+
+    /// The signed export request of `account`'s data, signed by `device` of
+    /// `signer` at the current time, with a fresh recipient key.
+    pub fn export_request(
+        &self,
+        account: AccountId,
+        device: &SigningKey,
+        signer: AccountId,
+    ) -> Request<Body> {
+        self.begin_export(account, device, signer).0
+    }
+
+    /// As [`export_request`](Self::export_request), with what the device
+    /// keeps to open the answer.
+    pub fn begin_export(
+        &self,
+        account: AccountId,
+        device: &SigningKey,
+        signer: AccountId,
+    ) -> (Request<Body>, Recipient) {
+        let key = DecapsulationKey::generate(KemAlgorithm::MlKem1024)
+            .unwrap_or_else(|err| panic!("{err}"));
+        let path = format!("/identity/accounts/{}/export", hex(account.as_bytes()));
+        let body = json!({"recipient_key": b64(key.encapsulation_key().as_bytes())}).to_string();
+        let header = sign(
+            device,
+            signer,
+            &self.audience,
+            "POST",
+            &path,
+            "",
+            body.as_bytes(),
+            self.now(),
+            None,
+        );
+        let request = request_id(
+            &RequestSignature::from_header(&header).unwrap_or_else(|err| panic!("{err}")),
+        );
+        let recipient = Recipient {
+            key,
+            account,
+            request,
+        };
+        let request = Request::post(&path)
+            .header("content-type", "application/json")
+            .header("whitespace-signature", header)
+            .body(Body::from(body))
+            .unwrap_or_else(|err| panic!("{err}"));
+        (request, recipient)
+    }
+
+    /// Verifies and decrypts a sealed export as the device does, with a
+    /// keyring that holds only the hub root key.
+    pub fn open_export(
+        &self,
+        recipient: &Recipient,
+        bytes: &[u8],
+    ) -> Result<Vec<u8>, ExportOpenError> {
+        let keyring =
+            HubKeyring::new(self.hub_root.verifying_key()).unwrap_or_else(|err| panic!("{err}"));
+        open_sealed_export(
+            bytes,
+            &recipient.key,
+            keyring,
+            ExpectedExport {
+                account: recipient.account,
+                request: recipient.request,
+                recipient: recipient.key.encapsulation_key(),
+            },
+            UnixTime::from_secs(self.now()),
+        )
+    }
+
+    /// Sends `request` and reads the body until it ends or fails. Returns
+    /// the status, the headers, every byte that arrived and whether the
+    /// body ended with an error.
+    pub async fn send_stream(
+        &self,
+        request: Request<Body>,
+    ) -> (StatusCode, HeaderMap, Vec<u8>, bool) {
+        use futures_util::StreamExt;
+        let response = self
+            .router
+            .clone()
+            .oneshot(request)
+            .await
+            .unwrap_or_else(|err| match err {});
+        let (parts, body) = response.into_parts();
+        let mut stream = body.into_data_stream();
+        let mut bytes = Vec::new();
+        let mut failed = false;
+        while let Some(piece) = stream.next().await {
+            match piece {
+                Ok(piece) => bytes.extend_from_slice(&piece),
+                Err(_) => {
+                    failed = true;
+                    break;
+                }
+            }
+        }
+        (parts.status, parts.headers, bytes, failed)
+    }
+
+    /// Exports `account` as its device does, and returns the lines of the
+    /// opened bundle.
+    pub async fn export_lines(&self, account: &Account) -> Vec<Value> {
+        let (request, recipient) = self.begin_export(account.id, &account.device, account.id);
+        let (status, _, bytes, failed) = self.send_stream(request).await;
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "{}",
+            String::from_utf8_lossy(&bytes)
+        );
+        assert!(!failed);
+        let plaintext = self
+            .open_export(&recipient, &bytes)
+            .unwrap_or_else(|err| panic!("{err}"));
+        ws_core::check_bundle(&plaintext).unwrap_or_else(|err| panic!("{err}"));
+        json_lines(&plaintext)
     }
 
     pub async fn post(&self, path: &str, body: Value) -> Reply {
@@ -389,26 +649,7 @@ impl Hub {
 
     /// Waits until `n` backends in this test's database wait for a lock.
     pub async fn wait_for_lock_waiters(&self, n: i64) {
-        let deadline = Instant::now() + WAIT_LIMIT;
-        loop {
-            let waiting: i64 = sqlx::query_scalar(
-                "SELECT count(DISTINCT l.pid) FROM pg_locks l
-                 JOIN pg_stat_activity a ON a.pid = l.pid
-                 WHERE a.datname = current_database() AND NOT l.granted",
-            )
-            .fetch_one(&self.pool)
-            .await
-            .unwrap_or_else(|err| panic!("{err}"));
-            if waiting >= n {
-                assert_eq!(waiting, n, "more backends wait than expected");
-                return;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "only {waiting} of {n} backends ever waited for a lock"
-            );
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        lock_waiters(&self.pool, n).await;
     }
 }
 
@@ -480,9 +721,104 @@ pub async fn stored_clock(pool: &PgPool) -> u64 {
     u64::try_from(value).unwrap_or_else(|err| panic!("{err}"))
 }
 
+/// The lines of a JSON Lines body, each parsed.
+pub fn json_lines(bytes: &[u8]) -> Vec<Value> {
+    assert_eq!(bytes.last(), Some(&b'\n'), "a bundle ends with a newline");
+    bytes[..bytes.len() - 1]
+        .split(|&b| b == b'\n')
+        .map(|line| serde_json::from_slice(line).unwrap_or_else(|err| panic!("{err}")))
+        .collect()
+}
+
 pub fn post_request(path: &str, body: &str) -> Request<Body> {
     Request::post(path)
         .header("content-type", "application/json")
         .body(Body::from(body.to_owned()))
         .unwrap_or_else(|err| panic!("{err}"))
+}
+
+/// What a device keeps while it waits for its export: the decapsulation
+/// key, and the account and request id the answer must name.
+pub struct Recipient {
+    pub key: DecapsulationKey,
+    pub account: AccountId,
+    pub request: ws_crypto::ContentHash,
+}
+
+/// The hub's signer of export headers in these tests: a directory key
+/// certified by the test hub's root key.
+pub struct TestExportSigner {
+    key: SigningKey,
+    certificate: Vec<u8>,
+    keyring: HubKeyring,
+    /// Whether the configuration check passes, see
+    /// [`Hub::configuration_active`].
+    active: Arc<AtomicBool>,
+}
+
+/// Until when the certificate of [`TestExportSigner`] is valid.
+pub const SIGNER_VALID_UNTIL: u64 = T0 + 30 * 86_400;
+
+impl TestExportSigner {
+    pub fn new(hub_root: &SigningKey) -> Self {
+        let key =
+            SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap_or_else(|err| panic!("{err}"));
+        let certificate = HubKeyCertificate::new(
+            HubKeyRole::Directory,
+            key.verifying_key(),
+            UnixTime::from_secs(T0 - 3600),
+            UnixTime::from_secs(SIGNER_VALID_UNTIL),
+            HubKeyState::Active,
+        )
+        .and_then(|c| c.sign(hub_root))
+        .unwrap_or_else(|err| panic!("{err}"))
+        .as_bytes()
+        .to_vec();
+        let mut keyring =
+            HubKeyring::new(hub_root.verifying_key()).unwrap_or_else(|err| panic!("{err}"));
+        keyring
+            .add(&certificate, UnixTime::from_secs(T0))
+            .unwrap_or_else(|err| panic!("{err}"));
+        Self {
+            key,
+            certificate,
+            keyring,
+            active: Arc::new(AtomicBool::new(true)),
+        }
+    }
+}
+
+impl ExportHeaderSigner for TestExportSigner {
+    fn sign(&self, header: &ExportHeader) -> Result<SignedExportHeader, ws_protocol::Error> {
+        header.sign(&self.key)
+    }
+
+    fn certificates(&self) -> Vec<Vec<u8>> {
+        vec![self.certificate.clone()]
+    }
+
+    fn check_usable(&self, at: UnixTime) -> Result<(), ws_protocol::Error> {
+        ws_protocol::identity::check_export_signer(&self.keyring, &key_id(&self.key), at)
+    }
+
+    /// Takes the row of `test_fence.configuration` shared on the export's
+    /// connection, as the directory's check takes its configuration row.
+    /// Only a test that stands for a start takes the row exclusively.
+    fn check_configuration<'a>(
+        &'a self,
+        conn: &'a mut sqlx::PgConnection,
+    ) -> ws_core::LookupFuture<'a, ()> {
+        Box::pin(async move {
+            sqlx::query("SELECT 1 FROM test_fence.configuration WHERE singleton FOR SHARE")
+                .execute(&mut *conn)
+                .await?;
+            if self.active.load(Ordering::SeqCst) {
+                Ok(())
+            } else {
+                Err(ws_core::LookupError::HubKeyUnusable(
+                    "another process activated a different hub key configuration".to_owned(),
+                ))
+            }
+        })
+    }
 }

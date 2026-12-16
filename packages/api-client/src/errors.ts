@@ -234,7 +234,20 @@ export type ResponseErrorReason =
   /** A success status that the spec does not list for this operation. */
   | "unexpected_status"
   /** A success body that the spec types as JSON but that is not. */
-  | "unexpected_content_type";
+  | "unexpected_content_type"
+  /**
+   * A sealed export whose framing is wrong: not a sealed export, or bytes
+   * after the chunk marked last. Discard what arrived.
+   */
+  | "malformed_export"
+  /**
+   * A sealed export that ended before the chunk marked last: the export
+   * failed, ran past its deadline, or the connection broke. Discard what
+   * arrived and ask for a new export.
+   */
+  | "incomplete_export"
+  /** The caller's `onSealedBytes` threw. The rest of the body was not read. */
+  | "export_callback_failed";
 
 /**
  * The hub answered, but not with anything the spec allows. `read()` returns

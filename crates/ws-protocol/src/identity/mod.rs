@@ -11,9 +11,12 @@
 //! - [`DeviceRevocation`]: the root key revokes one device key of the
 //!   account.
 //! - [`SignOut`]: a device key revokes itself.
+//! - [`AccountDeletion`]: the root key asks one hub to delete the account.
+//! - [`ExportHeader`]: the hub directory key states which sealed export it
+//!   sends to which device, for which request.
 //! - [`RequestSignature`]: a device key signs one API request.
 //!
-//! The first three travel in the signed envelope that the storage
+//! The first four travel in the signed envelope that the storage
 //! structures use, with their own structure types and signing contexts. As
 //! there, parsing gives a [`Signed`](crate::Signed) value whose contents
 //! cannot be read, and only `verify` gives a [`Verified`](crate::Verified)
@@ -105,12 +108,23 @@
 //!   check step by step.
 
 mod certificate;
+mod deletion;
+mod export;
 mod request;
 mod revocation;
 
 pub use certificate::{
     DEVICE_CERTIFICATE_VERSION, DEVICE_KEY_ALGORITHM, DeviceCertificate, ROOT_KEY_ALGORITHM,
     SignedDeviceCertificate, VerifiedDeviceCertificate,
+};
+pub use deletion::{
+    ACCOUNT_DELETION_VERSION, AccountDeletion, SignedAccountDeletion, VerifiedAccountDeletion,
+};
+pub use export::{
+    EXPORT_HEADER_VERSION, EXPORT_KEM_ALGORITHM, EXPORT_KEY_CONTEXT, ExpectedExport, ExportHeader,
+    ExportOpenError, ExportOpener, ExportSealer, MAX_EXPORT_CERTIFICATES, MAX_EXPORT_CHUNK_LEN,
+    SEALED_EXPORT_MAGIC, SEALED_EXPORT_VERSION, SignedExportHeader, VerifiedExportHeader,
+    check_export_signer, open_sealed_export, request_id,
 };
 pub use request::{
     Audience, CanonicalQuery, HttpRequest, REQUEST_CONTEXT, REQUEST_MAGIC, REQUEST_VERSION,

@@ -36,6 +36,12 @@ mod points {
     /// A named point in the code.
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
     pub(crate) enum Point {
+        /// A write holds the shared locks on the standing of both its
+        /// accounts and no row of this module.
+        StandingLocked,
+        /// One batch of an account erasure holds the rows it locked and
+        /// has changed nothing yet.
+        ErasureLocked,
         /// A write holds the lock on the first of its two account rows,
         /// in the order of their ids, and has not asked for the second.
         FirstAccountLocked,

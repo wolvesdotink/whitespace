@@ -64,11 +64,14 @@
 //!
 //! # Caching
 //!
-//! The public reads answer with `Cache-Control: public, max-age=60` when
-//! they find a profile, find none or get a malformed account id: a shared
-//! cache may then serve a changed or deleted profile for up to a minute.
-//! The answer for a held handle is cached exactly like the answer for a
-//! handle never used. Every answer to a signed route, and a public read
+//! A public read that finds a profile answers with `Cache-Control: public,
+//! no-cache`: a cache may store it but must ask the hub again before each
+//! use, so it never serves a profile that the hub stopped returning, for
+//! example after an account deletion. Answers cached before this rule, with
+//! `max-age=60`, can still be served until they expire. A public read that
+//! finds no profile or gets a malformed account id answers with
+//! `public, max-age=60`. The answer for a held handle is cached exactly
+//! like the answer for a handle never used. Every answer to a signed route, and a public read
 //! that failed for a reason that may pass, carries `no-store`. So does a
 //! public 400 or 404 that the module did not build itself.
 //!
@@ -103,13 +106,25 @@
 //! # Concurrency and time
 //!
 //! Every writing transaction runs at `READ COMMITTED` and takes its locks
-//! in one order: the account's row, an advisory lock for each handle it
+//! in one order: the account's standing in the identity module, the
+//! account's row, an advisory lock for each handle it
 //! creates, releases or deletes, those handles' rows, and last the clock
 //! row. Only then does it sample the system time, once, and it makes every
 //! time decision and builds its answer with that reading. The store's
 //! module docs give the reasons. The module clock is the larger of the system time
 //! and the largest value it stored, so it never goes back. The system time
 //! comes from a [`Clock`], which tests replace with a [`ManualClock`].
+//!
+//! # Account deletion and export
+//!
+//! Every write locks the account's standing through
+//! [`ws_core::AccountStanding`] first and refuses a deleted account with
+//! 410 `account_deleted`. The public reads find nothing for a deleted
+//! account, from the moment the hub accepted the deletion. The handler of
+//! [`ws_core::AccountDeleted`] removes the profile and the account's row,
+//! and keeps each of its handles as a hold for no account until the hold
+//! ends: at most 30 days. The module's section of the account export holds
+//! the profile, the last handle change and the held handles.
 //!
 //! # Tests
 //!
@@ -126,6 +141,7 @@ mod clock;
 mod env;
 mod error;
 pub mod events;
+mod export;
 pub mod fields;
 mod hooks;
 mod http_date;
@@ -144,7 +160,7 @@ extern crate self as ws_profiles;
 use std::sync::Arc;
 
 use utoipa_axum::router::OpenApiRouter;
-use ws_core::{AppState, Migration, Module};
+use ws_core::{AccountExport, AppState, Migration, Module, Subscription};
 
 use crate::env::Env;
 
@@ -152,8 +168,8 @@ pub use clock::{Clock, ManualClock, SystemClock};
 pub use error::Code;
 pub use reserved::RESERVED_HANDLES;
 pub use routes::{
-    BODY_LIMIT_BYTES, HeldHandleView, NO_STORE, OwnProfileView, PUBLIC_CACHE, ProfileInput,
-    ProfileView,
+    BODY_LIMIT_BYTES, HeldHandleView, NO_STORE, OwnProfileView, PROFILE_CACHE, PUBLIC_CACHE,
+    ProfileInput, ProfileView,
 };
 pub use store::{HANDLE_CHANGE_INTERVAL_SECS, HOLD_SECS};
 
@@ -196,14 +212,29 @@ impl Module for Profiles {
     }
 
     fn migrations(&self) -> Vec<Migration> {
-        vec![Migration::new(
-            1,
-            "profiles, handles and holds",
-            include_str!("../migrations/0001_profiles.sql"),
-        )]
+        vec![
+            Migration::new(
+                1,
+                "profiles, handles and holds",
+                include_str!("../migrations/0001_profiles.sql"),
+            ),
+            Migration::new(
+                2,
+                "holds of deleted accounts",
+                include_str!("../migrations/0002_deletion.sql"),
+            ),
+        ]
     }
 
     fn routes(&self) -> OpenApiRouter<AppState> {
         routes::router(self.env.clone())
+    }
+
+    fn subscriptions(&self) -> Vec<Subscription> {
+        vec![export::erase_on_deletion(self.env.clone())]
+    }
+
+    fn account_export(&self) -> Option<Arc<dyn AccountExport>> {
+        Some(Arc::new(export::ProfilesExport))
     }
 }

@@ -394,6 +394,27 @@ impl KeyRecords for TestIdentity {
             }))
         })
     }
+
+    /// As the identity module does, with the account row locked shared.
+    fn lock_root_key<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        account: &'a AccountId,
+    ) -> LookupFuture<'a, Option<RecordedRootKey>> {
+        Box::pin(async move {
+            let row: Option<(Vec<u8>, i64)> = sqlx::query_as(
+                "SELECT root_key, recorded_at FROM test_identity.accounts WHERE account = $1 FOR SHARE",
+            )
+            .bind(&account.as_bytes()[..])
+            .fetch_optional(&mut *conn)
+            .await
+            .map_err(lookup)?;
+            Ok(row.map(|(root_key, at)| RecordedRootKey {
+                root_key,
+                recorded_at: from_db(at),
+            }))
+        })
+    }
 }
 
 /// The directory module on a test database, with the stand-in.

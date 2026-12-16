@@ -8,13 +8,20 @@
 //! - [`SignedRequest`] and [`RequestVerifier`]: a route requires a request
 //!   signed by a device key by taking a `SignedRequest`. The identity
 //!   module implements the verifier, so no module depends on it.
-//! - [`KeyDirectory`], [`KeyRecords`], [`FollowGraph`] and
-//!   [`ManifestRecords`]: how a module reads the device keys and envelopes
-//!   the identity module records, the follow graph of the social module
-//!   and the media manifests of the media module, inside its own
-//!   transaction, without depending on them.
+//! - [`KeyDirectory`], [`KeyRecords`], [`FollowGraph`],
+//!   [`ManifestRecords`] and [`AccountStanding`]: how a module reads the
+//!   device keys and envelopes the identity module records, the follow
+//!   graph of the social module, the media manifests of the media module
+//!   and whether an account was deleted, inside its own transaction,
+//!   without depending on them.
 //! - [`HubDirectory`]: how a module gets the signed answers of the key
 //!   directory module for what it serves.
+//! - [`erase_account`] and [`AccountDeleted`]: account deletion through
+//!   the outbox. Every module removes its data about a deleted account in
+//!   a handler.
+//! - [`AccountExport`] and [`write_bundle`]: the account export, to which
+//!   each module contributes its section. [`ExportHeaderSigner`] signs its
+//!   header with the hub directory key that the directory module holds.
 //! - [`migrate`](crate::migrate()): each module owns the Postgres schema
 //!   named after it and migrates it independently of the others.
 //! - [`Event`], [`publish`] and [`Dispatcher`]: a transactional outbox.
@@ -31,8 +38,9 @@
 //!
 //! # Outbox semantics
 //!
-//! Tables live in the `ws_core` schema: `events`, `subscriptions` and
-//! `deliveries`. [`ModuleRegistry::migrate`] records each subscription as a
+//! Tables live in the `ws_core` schema: `events`, `subscriptions`,
+//! `deliveries`, and for account deletion `event_accounts` and
+//! `erasures`. [`ModuleRegistry::migrate`] records each subscription as a
 //! `(topic, handler)` row. [`publish`] stores the event and, in the same
 //! transaction, one delivery row for each subscription of its topic.
 //!
@@ -57,12 +65,16 @@
 //!   stay in the database and no dispatcher claims them. Removing them is a
 //!   manual step for now.
 //! - **Retention.** Events and finished deliveries are kept. Cleanup is not
-//!   built yet.
+//!   built yet, except for a deleted account: once every handler is done
+//!   with every event that names it, the dispatcher deletes those events
+//!   (see [`erase_account`]).
 
 mod auth;
 mod dispatch;
+mod erasure;
 mod error;
 mod event;
+mod export;
 mod migrate;
 mod module;
 mod name;
@@ -74,16 +86,22 @@ pub use auth::{
     SignedParts, SignedRequest, UnverifiedRequest, VerifyFuture, signature_rejection,
 };
 pub use dispatch::{Backoff, Delivery, Dispatcher, DispatcherConfig, HandlerError, Subscription};
-pub use error::Error;
+pub use erasure::{AccountDeleted, erase_account, erasure_pending};
+pub use error::{Error, loggable_database_error, loggable_error};
 pub use event::{Event, EventEnvelope, publish};
-pub use migrate::{Migration, migrate};
+pub use export::{
+    AccountExport, BundleError, BundleHeader, BundleSummary, EXPORT_FORMAT, EXPORT_VERSION,
+    ExportChunk, ExportError, ExportFuture, ExportHeaderSigner, ExportSink, check_bundle,
+    write_bundle,
+};
+pub use migrate::{Migration, migrate, migrate_core_through};
 pub use module::{AppState, Module, ModuleRegistry};
 pub use name::{validate_handler_name, validate_module_name, validate_topic};
 pub use problem::{PROBLEM_JSON, Problem};
 pub use records::{
-    AnsweredStanding, BUSY, DeviceKeyRecord, FollowGraph, HUB_KEY_UNUSABLE, HubDirectory,
-    KeyDirectory, KeyRecords, LookupError, LookupFuture, ManifestReceipt, ManifestRecords,
-    RecordedDevice, RecordedRevocation, RecordedRootKey, SignedAnswers,
+    AccountStanding, AnsweredStanding, BUSY, DeviceKeyRecord, FollowGraph, HUB_KEY_UNUSABLE,
+    HubDirectory, KeyDirectory, KeyRecords, LookupError, LookupFuture, ManifestReceipt,
+    ManifestRecords, RecordedDevice, RecordedRevocation, RecordedRootKey, SignedAnswers, Standing,
 };
 
 /// Re-exported so modules can name the cancellation type that

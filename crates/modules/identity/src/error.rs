@@ -5,9 +5,10 @@ use tracing::error;
 use ws_core::Problem;
 
 /// A machine-readable error code. Every code of section 16 of
-/// `docs/protocol/identity.md` that the hub can return, plus four codes of
-/// the HTTP API, which the protocol leaves open: `key_in_use`, `revoked`,
-/// `unknown_account` and `account_exists`.
+/// `docs/protocol/identity.md` that the hub can return, plus codes of the
+/// HTTP API, which the protocol leaves open: `key_in_use`, `revoked`,
+/// `unknown_account`, `account_exists`, `account_deleted`, `not_deleted`,
+/// `account_busy`, `export_in_progress` and `export_busy`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Code {
     /// `malformed`
@@ -32,6 +33,8 @@ pub enum Code {
     Expired,
     /// `wrong_account`
     WrongAccount,
+    /// `wrong_audience`
+    WrongAudience,
     /// `missing_signature`
     MissingSignature,
     /// `replayed`
@@ -46,11 +49,28 @@ pub enum Code {
     /// `account_exists`: the account was already created, with another
     /// first certificate.
     AccountExists,
+    /// `account_deleted`: the hub deleted the account. Nothing more can be
+    /// done for it.
+    AccountDeleted,
+    /// `not_deleted`: the hub has not deleted the account.
+    NotDeleted,
+    /// `account_busy`: the deletion could not acquire a required lock
+    /// within the lock timeout, for example while an export of the account
+    /// runs. Retry later.
+    AccountBusy,
+    /// `export_in_progress`: an export of the account is running.
+    ExportInProgress,
+    /// `export_busy`: the hub runs as many exports as it allows at once.
+    ExportBusy,
+    /// `export_unavailable`: the hub has no signer of export headers, or
+    /// its directory key is not active and certified at the export's hub
+    /// clock reading, so it cannot seal an export.
+    ExportUnavailable,
 }
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 24] = [
         Self::Malformed,
         Self::OverLimit,
         Self::UnknownVersion,
@@ -62,12 +82,19 @@ impl Code {
         Self::NotYetValid,
         Self::Expired,
         Self::WrongAccount,
+        Self::WrongAudience,
         Self::MissingSignature,
         Self::Replayed,
         Self::KeyInUse,
         Self::Revoked,
         Self::UnknownAccount,
         Self::AccountExists,
+        Self::AccountDeleted,
+        Self::NotDeleted,
+        Self::AccountBusy,
+        Self::ExportInProgress,
+        Self::ExportBusy,
+        Self::ExportUnavailable,
     ];
 
     /// The code as it appears in the `code` member of a problem.
@@ -84,12 +111,19 @@ impl Code {
             Self::NotYetValid => "not_yet_valid",
             Self::Expired => "expired",
             Self::WrongAccount => "wrong_account",
+            Self::WrongAudience => "wrong_audience",
             Self::MissingSignature => "missing_signature",
             Self::Replayed => "replayed",
             Self::KeyInUse => "key_in_use",
             Self::Revoked => "revoked",
             Self::UnknownAccount => "unknown_account",
             Self::AccountExists => "account_exists",
+            Self::AccountDeleted => "account_deleted",
+            Self::NotDeleted => "not_deleted",
+            Self::AccountBusy => "account_busy",
+            Self::ExportInProgress => "export_in_progress",
+            Self::ExportBusy => "export_busy",
+            Self::ExportUnavailable => "export_unavailable",
         }
     }
 
@@ -109,6 +143,7 @@ impl Code {
             E::NotYetValid => Self::NotYetValid,
             E::Expired => Self::Expired,
             E::WrongAccount => Self::WrongAccount,
+            E::WrongAudience => Self::WrongAudience,
             E::MissingSignature => Self::MissingSignature,
             E::Replayed => Self::Replayed,
             _ => return None,
@@ -132,9 +167,11 @@ pub enum Place {
 /// For the signature of a request, everything that says the caller is not
 /// who it claims, or the request is not fresh, is 401. A header that does
 /// not parse is 400. For content, a statement that does not parse is 400,
-/// one signed by a key without authority over the account is 403, a time
-/// in the future is 422, a conflict with what the hub recorded is 409, and
-/// an unknown account is 404.
+/// one signed by a key without authority over the account or meant for
+/// another hub is 403, a time outside its window is 422, a conflict with
+/// what the hub recorded is 409, and an unknown account is 404. A deleted
+/// account is 410, an account another operation holds 409, and an export
+/// beyond the hub's limit 429.
 pub const fn status(code: Code, place: Place) -> StatusCode {
     match (code, place) {
         (
@@ -156,17 +193,29 @@ pub const fn status(code: Code, place: Place) -> StatusCode {
             | Code::Replayed,
             Place::Signature,
         ) => StatusCode::UNAUTHORIZED,
-        (Code::WrongSigner | Code::BadSignature | Code::WrongAccount, Place::Content) => {
-            StatusCode::FORBIDDEN
-        }
-        (Code::NotYetValid, Place::Content) => StatusCode::UNPROCESSABLE_ENTITY,
-        (Code::KeyInUse | Code::Revoked | Code::AccountExists, _) => StatusCode::CONFLICT,
-        (Code::UnknownAccount, _) => StatusCode::NOT_FOUND,
-        // Request-only codes never occur in content. Should one appear, it
-        // is still a client error.
-        (Code::MissingSignature | Code::Expired | Code::Replayed, Place::Content) => {
-            StatusCode::BAD_REQUEST
-        }
+        (
+            Code::WrongSigner | Code::BadSignature | Code::WrongAccount | Code::WrongAudience,
+            Place::Content,
+        ) => StatusCode::FORBIDDEN,
+        (Code::NotYetValid | Code::Expired, Place::Content) => StatusCode::UNPROCESSABLE_ENTITY,
+        (
+            Code::KeyInUse
+            | Code::Revoked
+            | Code::AccountExists
+            | Code::AccountBusy
+            | Code::ExportInProgress,
+            _,
+        ) => StatusCode::CONFLICT,
+        (Code::UnknownAccount | Code::NotDeleted, _) => StatusCode::NOT_FOUND,
+        (Code::AccountDeleted, _) => StatusCode::GONE,
+        (Code::ExportBusy, _) => StatusCode::TOO_MANY_REQUESTS,
+        (Code::ExportUnavailable, _) => StatusCode::SERVICE_UNAVAILABLE,
+        // An account deletion names a hub, a request does not: a request
+        // for another hub fails with `bad_signature`. Request-only codes
+        // never occur in content. Should one appear, it is still a client
+        // error.
+        (Code::WrongAudience, Place::Signature)
+        | (Code::MissingSignature | Code::Replayed, Place::Content) => StatusCode::BAD_REQUEST,
     }
 }
 
@@ -204,6 +253,11 @@ pub(crate) enum Failure {
     /// The hub's own records are inconsistent, or a protocol call failed in
     /// a way that input cannot cause.
     Internal(&'static str),
+    /// The export signer's configuration check refused: this process's hub
+    /// key configuration is not the active one. 503 with
+    /// [`ws_core::HUB_KEY_UNUSABLE`], the code of every module for it,
+    /// which is not a [`Code`]. The detail says why, for the log only.
+    HubKeyUnusable(String),
 }
 
 impl Failure {
@@ -234,13 +288,22 @@ impl From<Failure> for Problem {
                 .with_code(refusal.code.as_str())
                 .with_detail(refusal.detail),
             Failure::Database(err) => {
-                error!(error = %err, "identity: database error");
+                error!(error = %ws_core::loggable_database_error(&err), "identity: database error");
                 Problem::new(StatusCode::SERVICE_UNAVAILABLE)
                     .with_detail("The database did not answer.")
             }
             Failure::Internal(what) => {
                 error!(what, "identity: internal error");
                 Problem::new(StatusCode::INTERNAL_SERVER_ERROR)
+            }
+            Failure::HubKeyUnusable(why) => {
+                error!(why, "identity: a hub key is unusable");
+                Problem::new(StatusCode::SERVICE_UNAVAILABLE)
+                    .with_code(ws_core::HUB_KEY_UNUSABLE)
+                    .with_detail(
+                        "The hub cannot sign with its directory key under its current hub key \
+                         configuration.",
+                    )
             }
         }
     }
@@ -265,6 +328,7 @@ mod tests {
             E::NotYetValid,
             E::Expired,
             E::WrongAccount,
+            E::WrongAudience,
             E::MissingSignature,
             E::Replayed,
         ] {
@@ -276,10 +340,15 @@ mod tests {
     }
 
     #[test]
-    fn every_status_is_a_client_error() {
+    fn every_status_but_export_unavailable_is_a_client_error() {
         for code in Code::ALL {
             for place in [Place::Signature, Place::Content] {
-                assert!(status(code, place).is_client_error(), "{code:?} {place:?}");
+                let status = status(code, place);
+                if code == Code::ExportUnavailable {
+                    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+                } else {
+                    assert!(status.is_client_error(), "{code:?} {place:?}");
+                }
             }
         }
     }

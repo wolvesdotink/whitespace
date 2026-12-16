@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use axum::body::Body;
-use axum::extract::{Request, State};
+use axum::extract::{MatchedPath, Request, State};
 use axum::http::{HeaderName, HeaderValue, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
@@ -73,9 +73,9 @@ pub async fn request_id(mut request: Request, next: Next) -> Response {
     response
 }
 
-/// The tracing span of a request. It records the method, the path without
-/// the query string (which can hold tokens) and the request id. Headers and
-/// bodies are never recorded.
+/// The tracing span of a request. It records the method, the route
+/// template that matched (see [`logged_path`]) and the request id.
+/// Concrete paths, query strings, headers and bodies are never recorded.
 pub fn request_span(request: &Request<Body>) -> Span {
     let id = request
         .headers()
@@ -85,9 +85,21 @@ pub fn request_span(request: &Request<Body>) -> Span {
     tracing::info_span!(
         "request",
         method = %request.method(),
-        path = %request.uri().path(),
+        path = %logged_path(request),
         request_id = %id,
     )
+}
+
+/// What the logs record as a request's path: the route template that
+/// matched, such as `/identity/accounts/{account}/export`, or
+/// `<unmatched>` when no route did. A concrete path can name an account,
+/// a handle or a post, and logs outlive a deletion, so the logs never
+/// record one.
+pub fn logged_path<B>(request: &axum::http::Request<B>) -> &str {
+    request
+        .extensions()
+        .get::<MatchedPath>()
+        .map_or("<unmatched>", MatchedPath::as_str)
 }
 
 /// The `Cache-Control` value of every response that does not set its own.
@@ -165,7 +177,47 @@ fn is_problem(response: &Response) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use axum::Router;
+    use axum::routing::get;
+    use tower::ServiceExt;
+
     use super::*;
+
+    /// The logs name the route template of a nested route, never the
+    /// account id in the concrete path.
+    #[tokio::test]
+    async fn logs_name_the_route_template_and_not_the_path() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let module: Router = Router::new().route("/accounts/{account}/export", get(|| async {}));
+        let app = Router::new()
+            .nest("/identity", module)
+            .layer(axum::middleware::from_fn({
+                let seen = Arc::clone(&seen);
+                move |request: Request, next: Next| {
+                    seen.lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .push(logged_path(&request).to_owned());
+                    next.run(request)
+                }
+            }));
+        let account = "00112233445566778899aabbccddeeff";
+        for path in [
+            format!("/identity/accounts/{account}/export"),
+            format!("/{account}"),
+        ] {
+            let request = axum::http::Request::get(path)
+                .body(Body::empty())
+                .unwrap_or_else(|err| panic!("{err}"));
+            let _ = app.clone().oneshot(request).await;
+        }
+        let seen = seen
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        assert_eq!(seen, ["/identity/accounts/{account}/export", "<unmatched>"]);
+    }
 
     #[test]
     fn request_id_rules() {

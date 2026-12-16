@@ -5,7 +5,7 @@
 //! times, including the largest `u64`.
 
 use ws_protocol::UnixTime;
-use ws_protocol::limits::{MAX_CLOCK_SKEW_SECS, UPLOAD_HOLD_SECS};
+use ws_protocol::limits::{MAX_CLOCK_SKEW_SECS, MAX_LEASE_DELIVERY_SECS, UPLOAD_HOLD_SECS};
 
 /// The completion deadline of an upload, section 10.3: the grant's expires
 /// at plus the clock skew. An upload completes only while the provider
@@ -90,6 +90,40 @@ pub fn passed_bound(clock: UnixTime) -> Option<UnixTime> {
         .map(UnixTime::from_secs)
 }
 
+/// How long the provider keeps an ended account on its list (rule 6 of
+/// the state store), counted from the reading of the first sweep that
+/// read the entry, a reading taken after the ending committed: 4200
+/// seconds.
+///
+/// Why this long. The hub signs a lease of an account only before it
+/// deletes the account, so before that reading R is taken. The hub's clock
+/// is at most the clock skew ahead of the provider's, so the lease's issued
+/// at is at most R plus 300 seconds. Check 3 of section 10.4 refuses a
+/// lease once the provider clock reaches its issued at plus 3600 plus
+/// 300 seconds, so at R plus 4200 seconds at the latest. From that reading
+/// on, every lease the list would refuse is refused as expired.
+pub const ENDING_KEPT_SECS: u64 = MAX_LEASE_DELIVERY_SECS + 2 * MAX_CLOCK_SKEW_SECS;
+
+/// Whether an ended account first seen at `seen_at` may leave the list at
+/// `clock`: once the clock is at or after `seen_at` plus
+/// [`ENDING_KEPT_SECS`]. The sum saturates.
+pub fn ending_removable(seen_at: UnixTime, clock: UnixTime) -> bool {
+    clock >= seen_at.saturating_add(ENDING_KEPT_SECS)
+}
+
+/// The latest `seen_at` that [`ending_removable`] lets go at `clock`, or
+/// `None` if none does yet. At the largest clock value every entry goes,
+/// because every sum saturates there.
+pub fn ending_bound(clock: UnixTime) -> Option<UnixTime> {
+    if clock == UnixTime::NEVER {
+        return Some(clock);
+    }
+    clock
+        .as_secs()
+        .checked_sub(ENDING_KEPT_SECS)
+        .map(UnixTime::from_secs)
+}
+
 /// How long a provider may go without a fresh delist page before it
 /// alerts its operator, in seconds of its provider clock: six poll
 /// intervals, section 16.3. Not a parser limit.
@@ -123,6 +157,26 @@ mod tests {
             Just(u64::MAX - 1),
             Just(u64::MAX - MAX_CLOCK_SKEW_SECS),
         ]
+    }
+
+    #[test]
+    fn ending_edges() {
+        assert_eq!(ENDING_KEPT_SECS, 4200);
+        assert!(!ending_removable(t(1000), t(5199)));
+        assert!(ending_removable(t(1000), t(5200)));
+        assert_eq!(ending_bound(t(5200)), Some(t(1000)));
+        assert_eq!(ending_bound(t(4199)), None);
+        assert_eq!(ending_bound(UnixTime::NEVER), Some(UnixTime::NEVER));
+    }
+
+    proptest! {
+        /// The bound lets go exactly the entries the rule lets go.
+        #[test]
+        fn ending_bound_matches_the_rule(seen in edge_time(), clock in edge_time()) {
+            let (seen, clock) = (t(seen), t(clock));
+            let by_bound = ending_bound(clock).is_some_and(|bound| seen <= bound);
+            prop_assert_eq!(by_bound, ending_removable(seen, clock));
+        }
     }
 
     #[test]

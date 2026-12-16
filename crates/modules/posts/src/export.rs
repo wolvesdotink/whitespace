@@ -1,0 +1,132 @@
+//! The posts section of the account export, and the handler of an account
+//! deletion.
+
+use serde_json::json;
+use sqlx::PgConnection;
+use ws_core::{
+    AccountDeleted, AccountExport, AccountStanding, AppState, Delivery, ExportError, ExportFuture,
+    ExportSink, HandlerError, Subscription,
+};
+use ws_protocol::AccountId;
+
+use crate::error::Failure;
+use crate::store::{self, ExportRow};
+use crate::text;
+
+fn export_error(failure: Failure) -> ExportError {
+    match failure {
+        Failure::Database(e) => ExportError::Database(e),
+        Failure::Internal(what) => ExportError::Internal(what),
+        Failure::Refused { .. } => ExportError::Internal("a read was refused"),
+        // The export's reads sign nothing and have no work limit.
+        Failure::HubKeyUnusable(_) | Failure::Busy => {
+            ExportError::Internal("a read of the export found the directory unavailable")
+        }
+    }
+}
+
+/// Writes every post of the account, then every deleted post id of it,
+/// each oldest first. The format is in the crate README.
+pub(crate) struct PostsExport;
+
+fn record(row: &ExportRow) -> (&'static str, serde_json::Value) {
+    let request = &row.request;
+    let mut request_json = json!({
+        "key_id": text::hex(&request.key_id),
+        "signature": text::base64(&request.signature),
+        "method": request.method,
+        "path": request.path,
+        "query": request.query,
+        "body_hash": text::hex(&request.body_hash),
+    });
+    if let Some(body) = &request.body {
+        request_json["body"] = json!(text::base64(body));
+    }
+    let mut data = json!({
+        "post_id": row.post_id.to_text(),
+        "seq": row.seq,
+        "received_at": row.received_at,
+        "published_at": row.published_at,
+        "request": request_json,
+    });
+    match &row.published {
+        Some(published) => {
+            data["envelope"] = json!(text::base64(&published.envelope));
+            data["signer_key_id"] = json!(text::hex(&published.signer_key_id));
+            data["record"] = json!(text::base64(&published.record));
+            data["media_key_id"] = json!(text::hex(&published.media_key_id));
+            ("post", data)
+        }
+        None => ("deleted_post", data),
+    }
+}
+
+async fn write(
+    conn: &mut PgConnection,
+    account: &AccountId,
+    sink: &mut ExportSink,
+) -> Result<(), ExportError> {
+    for deleted in [false, true] {
+        let mut after = 0;
+        loop {
+            let page = store::export_page(conn, account, deleted, after)
+                .await
+                .map_err(export_error)?;
+            for row in &page {
+                let (kind, data) = record(row);
+                sink.record(kind, &data).await?;
+            }
+            match page.last() {
+                Some(last) if page.len() == store::export_page_len() => after = last.seq,
+                _ => break,
+            }
+        }
+    }
+    Ok(())
+}
+
+impl AccountExport for PostsExport {
+    fn section(&self) -> &'static str {
+        "posts"
+    }
+
+    fn export<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        _standing: &'a dyn AccountStanding,
+        account: &'a AccountId,
+        sink: &'a mut ExportSink,
+    ) -> ExportFuture<'a> {
+        Box::pin(write(conn, account, sink))
+    }
+}
+
+/// What the dispatcher logs about a failed erasure: the kind of failure,
+/// and for a database error only its SQLSTATE. A database error's message
+/// and detail can quote a key, such as the account id, which no log may
+/// hold.
+fn handler_error(failure: Failure) -> HandlerError {
+    match failure {
+        Failure::Database(err) => ws_core::loggable_database_error(&err).into(),
+        Failure::Internal(what) => what.into(),
+        Failure::Refused { .. } => "a refusal".into(),
+        Failure::HubKeyUnusable(_) => "a hub key unusable".into(),
+        Failure::Busy => "busy".into(),
+    }
+}
+
+/// The handler of `identity.account_deleted`: [`store::erase`].
+pub(crate) fn erase_on_deletion() -> Subscription {
+    Subscription::new(
+        "erase_account",
+        |state: AppState, delivery: Delivery<AccountDeleted>| async move {
+            let account = delivery
+                .event
+                .account_id()
+                .ok_or("the deletion event names no account")?;
+            store::erase(state.pool(), &account)
+                .await
+                .map_err(handler_error)
+        },
+    )
+}

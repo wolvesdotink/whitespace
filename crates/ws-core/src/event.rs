@@ -6,6 +6,8 @@ use sqlx::{Postgres, Transaction};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+use ws_protocol::AccountId;
+
 use crate::Error;
 use crate::name::validate_topic;
 
@@ -21,6 +23,16 @@ pub trait Event: Serialize + DeserializeOwned + Send + Sync + 'static {
     /// renaming it disconnects existing events and subscribers. See
     /// [`validate_topic`](crate::validate_topic) for the allowed format.
     const TOPIC: &'static str;
+
+    /// Every account the payload names.
+    ///
+    /// [`publish`] records them next to the event. When one of them is
+    /// deleted, ws-core removes the event once every handler is done with
+    /// every event that names the account (see
+    /// [`erase_account`](crate::erase_account)). An account the payload
+    /// names but this method leaves out would stay in the outbox after its
+    /// deletion, so list each one.
+    fn accounts(&self) -> Vec<AccountId>;
 }
 
 /// An event as stored in the outbox.
@@ -79,6 +91,10 @@ impl EventEnvelope {
 /// it. If no handler is subscribed, the event is stored and never
 /// delivered.
 ///
+/// The same statement records the accounts of [`Event::accounts`] in
+/// `ws_core.event_accounts`, so the event can be found and removed when
+/// one of them is deleted.
+///
 /// There is deliberately no variant that takes a pool or a bare connection:
 /// an event written outside a transaction could survive a rolled-back
 /// domain change.
@@ -87,11 +103,21 @@ pub async fn publish<E: Event>(
     event: &E,
 ) -> Result<Uuid, Error> {
     let envelope = EventEnvelope::new(event)?;
+    let mut accounts: Vec<Vec<u8>> = event
+        .accounts()
+        .iter()
+        .map(|a| a.as_bytes().to_vec())
+        .collect();
+    accounts.sort_unstable();
+    accounts.dedup();
     sqlx::query(
         "WITH event AS ( \
-             INSERT INTO ws_core.events (id, topic, payload, occurred_at) \
-             VALUES ($1, $2, $3, $4) \
+             INSERT INTO ws_core.events (id, topic, payload, occurred_at, accounts_recorded) \
+             VALUES ($1, $2, $3, $4, true) \
              RETURNING id, topic \
+         ), named AS ( \
+             INSERT INTO ws_core.event_accounts (event_id, account) \
+             SELECT event.id, a FROM event, unnest($5::bytea[]) AS a \
          ) \
          INSERT INTO ws_core.deliveries (event_id, handler) \
          SELECT event.id, s.handler \
@@ -101,6 +127,7 @@ pub async fn publish<E: Event>(
     .bind(&envelope.topic)
     .bind(&envelope.payload)
     .bind(envelope.occurred_at)
+    .bind(&accounts)
     .execute(&mut **tx)
     .await?;
     Ok(envelope.id)
@@ -118,18 +145,27 @@ mod tests {
     }
     impl Event for Created {
         const TOPIC: &'static str = "test.created";
+        fn accounts(&self) -> Vec<AccountId> {
+            Vec::new()
+        }
     }
 
     #[derive(Debug, Serialize, Deserialize)]
     struct Other;
     impl Event for Other {
         const TOPIC: &'static str = "test.other";
+        fn accounts(&self) -> Vec<AccountId> {
+            Vec::new()
+        }
     }
 
     #[derive(Debug, Serialize, Deserialize)]
     struct BadTopic;
     impl Event for BadTopic {
         const TOPIC: &'static str = "Test Bad";
+        fn accounts(&self) -> Vec<AccountId> {
+            Vec::new()
+        }
     }
 
     #[test]

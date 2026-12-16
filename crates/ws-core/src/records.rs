@@ -14,6 +14,8 @@
 //!   module: device certificates, revocations and root keys, exactly as
 //!   received.
 //! - [`FollowGraph`]: whom an account follows, from the social module.
+//! - [`AccountStanding`]: whether an account exists or was deleted, from
+//!   the identity module.
 //! - [`ManifestRecords`]: which media manifests the hub received, from
 //!   whom and when, from the media module.
 //! - [`HubDirectory`]: the signed answers of the key directory
@@ -157,6 +159,55 @@ pub trait FollowGraph: Any + Send + Sync + 'static {
         &'a self,
         conn: &'a mut PgConnection,
         account: &'a AccountId,
+    ) -> LookupFuture<'a, Vec<AccountId>>;
+}
+
+/// Where an account stands on this hub.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Standing {
+    /// The hub created the account and has not deleted it.
+    Active,
+    /// The hub accepted the account's deletion. Nothing may be written or
+    /// served for it any more, also while modules still remove its data.
+    Deleted,
+    /// The hub has no account with this id: it never created one, or only
+    /// reserved the id.
+    Unknown,
+}
+
+/// Whether accounts exist or were deleted, for modules that write or serve
+/// data about an account.
+///
+/// The identity module implements it. Every method runs on the caller's
+/// connection, inside the caller's transaction.
+///
+/// A write that touches an account calls
+/// [`lock_standing`](Self::lock_standing) first, before it takes any lock
+/// of its own, and writes nothing for a deleted account. A route that
+/// serves an account's data asks [`deleted`](Self::deleted) and serves
+/// nothing for a deleted account.
+pub trait AccountStanding: Any + Send + Sync + 'static {
+    /// The standing of each account in `accounts`, in the same order.
+    ///
+    /// Locks each active account against its deletion until the caller's
+    /// transaction ends, and waits for a deletion that is in progress.
+    /// Locks of several callers do not wait for each other. Run it in a
+    /// transaction at `READ COMMITTED`, before any lock of the caller's own
+    /// schema: a deletion then either committed before, and the caller
+    /// sees [`Standing::Deleted`], or starts after the caller commits, and
+    /// the deletion handlers see what the caller wrote.
+    fn lock_standing<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        accounts: &'a [AccountId],
+    ) -> LookupFuture<'a, Vec<Standing>>;
+
+    /// The accounts in `accounts` that the hub deleted, in no particular
+    /// order, without locking anything.
+    fn deleted<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        accounts: &'a [AccountId],
     ) -> LookupFuture<'a, Vec<AccountId>>;
 }
 
@@ -314,6 +365,23 @@ pub trait KeyRecords: Any + Send + Sync + 'static {
     /// account does not exist. Locks nothing: version 1 of the identity
     /// protocol has no operation that changes a recorded root key.
     fn root_key<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        account: &'a AccountId,
+    ) -> LookupFuture<'a, Option<RecordedRootKey>>;
+
+    /// The root key as [`root_key`](Self::root_key) reads it, for a caller
+    /// that stores something about the account. An account deletion
+    /// removes the root key (section 9.5 of `docs/protocol/identity.md`),
+    /// so this locks the account against its deletion until the caller's
+    /// transaction ends, as [`AccountStanding::lock_standing`] does, and
+    /// waits for a deletion in progress: the caller commits before the
+    /// deletion, whose handlers then remove what it stored, or finds no
+    /// root key. Take it before any device key lock of the identity
+    /// module, which the deletion takes after the account, and run it in
+    /// a transaction at `READ COMMITTED`, before the caller reads the hub
+    /// clock.
+    fn lock_root_key<'a>(
         &'a self,
         conn: &'a mut PgConnection,
         account: &'a AccountId,

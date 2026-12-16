@@ -278,7 +278,11 @@ async fn registry_migrates_core_and_modules_and_records_subscriptions(pool: PgPo
     registry.migrate(&pool).await.unwrap();
     registry.migrate(&pool).await.unwrap();
 
-    assert_eq!(applied(&pool, "ws_core").await, [(1, "outbox".to_owned())]);
+    assert_eq!(
+        applied(&pool, "ws_core").await,
+        [(1, "outbox".to_owned()), (2, "erasure".to_owned())]
+    );
+    assert!(table_exists(&pool, "ws_core.erasures").await);
     assert!(table_exists(&pool, "ws_core.events").await);
     assert!(table_exists(&pool, "blog.posts").await);
     let subscriptions: Vec<(String, String)> =

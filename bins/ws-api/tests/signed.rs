@@ -65,7 +65,7 @@ async fn setup(pool: PgPool, limits: Limits) -> Setup {
         let (media_key, directory) = ws_api::load_hub_keys(&pool, &clock, settings)
             .await
             .unwrap_or_else(|err| panic!("{err}"));
-        let state = ws_api::state(pool.clone(), audience, media_key, directory);
+        let state = ws_api::state(&registry, pool.clone(), audience, media_key, directory);
         apps.push(ws_api::app(&registry, state, limits).unwrap_or_else(|err| panic!("{err}")));
     }
     let app = apps.pop().unwrap_or_else(|| panic!("no app"));

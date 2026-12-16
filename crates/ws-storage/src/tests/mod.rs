@@ -12,6 +12,7 @@ mod claim;
 mod concurrency;
 mod delist;
 mod download;
+mod ending;
 mod fence;
 mod keys;
 mod lease;

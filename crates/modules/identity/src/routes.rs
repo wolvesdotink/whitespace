@@ -14,23 +14,24 @@ use utoipa_axum::routes;
 use ws_core::{AppState, Problem, SignableRequest, SignedRequest, signature_rejection};
 use ws_crypto::VerifyingKey;
 use ws_protocol::identity::{
-    ROOT_KEY_ALGORITHM, SignedDeviceCertificate, SignedDeviceRevocation, SignedSignOut,
-    VerifiedDeviceCertificate, VerifiedRequest,
+    ROOT_KEY_ALGORITHM, SignedAccountDeletion, SignedDeviceCertificate, SignedDeviceRevocation,
+    SignedSignOut, VerifiedDeviceCertificate, VerifiedRequest,
 };
 use ws_protocol::{AccountId, KeyId, StructureType};
 
 use crate::env::Env;
 use crate::error::{Code, Failure, Place};
 use crate::store::{
-    self, AccountKeys, Creation, Device, NewDevice, NewRevocationRecord, Revocation, RevocationKind,
+    self, AccountKeys, Creation, Deletion, Device, NewDevice, NewRevocationRecord, Revocation,
+    RevocationKind,
 };
 use crate::text;
 use crate::verifier::{IdentityVerifier, parse_signature};
 
 /// What every handler needs besides the app state.
 #[derive(Clone)]
-struct Shared {
-    env: Env,
+pub(crate) struct Shared {
+    pub(crate) env: Env,
 }
 
 /// The routes, with the clock the handlers read.
@@ -42,6 +43,8 @@ pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
         .routes(routes!(add_certificate))
         .routes(routes!(revoke))
         .routes(routes!(sign_out))
+        .routes(routes!(delete_account, deletion_status))
+        .routes(routes!(crate::export_route::export))
         .layer(Extension(Shared { env }))
 }
 
@@ -105,6 +108,47 @@ pub struct NewSignOut {
     /// The sign-out envelope, signed by the device key it revokes, in
     /// base64url without padding.
     pub sign_out: String,
+}
+
+/// An account deletion.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct NewAccountDeletion {
+    /// The account deletion envelope, structure type 21, signed by the
+    /// account's root key and naming this hub, in base64url without
+    /// padding.
+    pub deletion: String,
+}
+
+/// Where the deletion of an account stands.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct DeletionView {
+    /// The account id, 32 lowercase hex digits.
+    pub account: String,
+    /// When the hub recorded the deletion, by the hub clock, in seconds
+    /// since the Unix epoch. From then on the hub refuses new requests by
+    /// the account and withholds its data from new origin reads.
+    pub deleted_at: u64,
+    /// Whether the erasure finished: every module's handler of the
+    /// account's deletion event has run to its end, and the outbox has
+    /// removed every event that names the account, with its deliveries.
+    /// Each handler removes its module's data about the account, except
+    /// what the hub keeps on purpose: the account id, the time of the
+    /// deletion, the ids of its device keys and of its upload grants
+    /// without the account, and a handle held for nobody. The hub's
+    /// storage provider also keeps the account id on its list of ended
+    /// accounts, so that it refuses a lease the hub signed before the
+    /// deletion and that arrives after it. Its sweep removes the entry
+    /// 4200 seconds after the reading of the first sweep that finds it,
+    /// 70 to 80 minutes with the default sweep interval, or longer while
+    /// the provider does not run its sweep. A handler that stopped after
+    /// its last retry keeps this false until an operator restarts it.
+    /// Until then the hub refuses the account's requests and withholds its
+    /// data from new reads, but some of the data may still be stored, and
+    /// the hub's storage provider serves the account's objects to anyone
+    /// who knows their content ids until the media module's handler has
+    /// run. A storage provider the hub does not run is not covered: it
+    /// keeps the account's objects until their leases end.
+    pub complete: bool,
 }
 
 /// The answer to an account creation: which account was created, with
@@ -262,7 +306,7 @@ fn json<T: DeserializeOwned>(body: &[u8]) -> Result<T, Failure> {
         .map_err(|_| malformed("The body is not JSON of the shape this endpoint accepts."))
 }
 
-fn account_id(text: &str) -> Result<AccountId, Failure> {
+pub(crate) fn account_id(text: &str) -> Result<AccountId, Failure> {
     text::parse_account(text).ok_or_else(|| malformed("An account id is 32 lowercase hex digits."))
 }
 
@@ -279,15 +323,41 @@ fn unknown_account() -> Failure {
     )
 }
 
+/// The refusal for an account the hub has no row for: `account_deleted`
+/// if the hub deleted it, `unknown_account` otherwise.
+pub(crate) async fn missing_account(state: &AppState, account: &AccountId) -> Failure {
+    let mut conn = match state.pool().acquire().await {
+        Ok(conn) => conn,
+        Err(err) => return Failure::Database(err),
+    };
+    match store::deleted_at(&mut conn, account).await {
+        Ok(Some(_)) => store::account_deleted(),
+        Ok(None) => unknown_account(),
+        Err(failure) => failure,
+    }
+}
+
+/// Whether the erasure of `account` is still running.
+async fn erasure_pending(state: &AppState, account: &AccountId) -> Result<bool, Failure> {
+    let mut conn = state.pool().acquire().await?;
+    ws_core::erasure_pending(&mut conn, account)
+        .await
+        .map_err(|err| match err {
+            ws_core::Error::Database(e) => Failure::Database(e),
+            _ => Failure::Internal("the outbox failed"),
+        })
+}
+
 fn stored_key(bytes: &[u8]) -> Result<VerifyingKey, Failure> {
     VerifyingKey::from_bytes(bytes).map_err(|_| Failure::Internal("a stored key does not parse"))
 }
 
-/// The current root key of `account`, or `unknown_account`.
+/// The current root key of `account`, or `account_deleted` or
+/// `unknown_account`.
 async fn root_key_of(state: &AppState, account: &AccountId) -> Result<VerifyingKey, Failure> {
     match store::root_key(state.pool(), account).await? {
         Some(bytes) => stored_key(&bytes),
-        None => Err(unknown_account()),
+        None => Err(missing_account(state, account).await),
     }
 }
 
@@ -619,6 +689,12 @@ async fn acknowledge(
             body = Problem,
             content_type = "application/problem+json",
         ),
+        (
+            status = 410,
+            description = "`account_deleted`: the hub deleted the account.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
     ),
 )]
 async fn account_keys(
@@ -627,9 +703,9 @@ async fn account_keys(
     _signed: SignedRequest,
 ) -> Result<Json<AccountKeysView>, Problem> {
     let account = account_id(&account)?;
-    let keys = store::account_keys(state.pool(), &account)
-        .await?
-        .ok_or_else(unknown_account)?;
+    let Some(keys) = store::account_keys(state.pool(), &account).await? else {
+        return Err(missing_account(&state, &account).await.into());
+    };
     Ok(Json(keys_view(&account, &keys)?))
 }
 
@@ -689,6 +765,12 @@ async fn account_keys(
         (
             status = 404,
             description = "`unknown_account`: no account has this id.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 410,
+            description = "`account_deleted`: the hub deleted the account.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -790,6 +872,12 @@ async fn enrol(
             content_type = "application/problem+json",
         ),
         (
+            status = 410,
+            description = "`account_deleted`: the hub deleted the account.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
             status = 422,
             description = "`not_yet_valid`: the revocation is dated more than 300 seconds ahead.",
             body = Problem,
@@ -869,6 +957,12 @@ async fn revoke(
             content_type = "application/problem+json",
         ),
         (
+            status = 410,
+            description = "`account_deleted`: the hub deleted the account.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
             status = 422,
             description = "`not_yet_valid`: the sign-out is dated more than 300 seconds ahead.",
             body = Problem,
@@ -919,4 +1013,168 @@ async fn sign_out(
     let (device, created) =
         store::record_revocation(state.pool(), &account, &signer, &record, &shared.env).await?;
     Ok((created_or_ok(created), Json(receipt(&device)?)))
+}
+
+/// Delete an account with its root key.
+///
+/// The hub verifies the deletion with the account's root key, as section
+/// 9.5 of the identity protocol says: it must name this account and this
+/// hub. The hub accepts a correctly signed deletion when its clock is
+/// within 300 seconds of the signing time. The hub then records it at
+/// once. There is no delay and no way to cancel it. From that moment the
+/// hub refuses new requests by the account.
+///
+/// The export reflects the snapshot of its successful export transaction.
+/// Once deletion commits, new origin reads of the account's profile, posts
+/// and follows withhold them. Reads already using an earlier snapshot and
+/// bytes already generated by an export can still finish delivery. Cached
+/// profiles from before the revalidation rule can remain fresh for their
+/// original lifetime. The worker resumes pending cleanup after restart.
+///
+/// Each module then removes its data in the background. Deletion status
+/// becomes `complete` once all deliveries for events naming the account
+/// are done and the dispatcher removes those events and their deliveries.
+/// If an export still holds the account lock after five seconds of waiting
+/// for that lock, the hub returns 409 `account_busy` and records no
+/// deletion.
+///
+/// Not signed: the deletion, signed by the root key, is the authority. A
+/// device key cannot delete an account. A user who lost every device still
+/// holds the root key and can delete.
+///
+/// A deletion for an account the hub has already deleted is not verified,
+/// because the hub no longer keeps the root key. The hub answers 200 with
+/// where the deletion stands, however often it is asked.
+#[utoipa::path(
+    post,
+    path = "/accounts/{account}/deletion",
+    tag = "identity",
+    params(("account" = String, Path, description = "The account id, 32 lowercase hex digits.")),
+    request_body = NewAccountDeletion,
+    responses(
+        (status = 202, description = "The deletion was recorded. Modules now remove the account's data.", body = DeletionView),
+        (status = 200, description = "The hub deleted the account before.", body = DeletionView),
+        (
+            status = 400,
+            description = "The account id, the body or the deletion does not parse: \
+                           `malformed`, `over_limit`, `unknown_version`, \
+                           `unknown_critical_extension`, `unsupported_algorithm`, \
+                           `wrong_structure_type`.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 403,
+            description = "The deletion is not signed by the account's root key \
+                           (`wrong_signer`, `bad_signature`), names another account \
+                           (`wrong_account`), or names another hub (`wrong_audience`).",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 404,
+            description = "`unknown_account`: no account has this id.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 409,
+            description = "`account_busy` means the deletion could not acquire a required lock \
+                           within the lock timeout; retry with a newly signed deletion if the \
+                           original has expired.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 422,
+            description = "`not_yet_valid`: the deletion is dated more than 300 seconds ahead. \
+                           `expired`: it is dated more than 300 seconds back.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+    ),
+)]
+async fn delete_account(
+    State(state): State<AppState>,
+    Extension(shared): Extension<Shared>,
+    Path(account): Path<String>,
+    body: Bytes,
+) -> Result<(StatusCode, Json<DeletionView>), Problem> {
+    let verifier = IdentityVerifier::of(&state)?;
+    let account = account_id(&account)?;
+    let request: NewAccountDeletion = json(&body)?;
+    let bytes = envelope(&request.deletion, "account deletion")?;
+    let signed = SignedAccountDeletion::from_bytes(&bytes)
+        .map_err(|err| Failure::protocol(err, Place::Content, "account deletion"))?;
+    let outcome = store::delete_account(
+        state.pool(),
+        &account,
+        &signed,
+        &verifier.audience(),
+        &shared.env,
+    )
+    .await?;
+    let (status, deleted_at) = match outcome {
+        Deletion::Recorded(at) => (StatusCode::ACCEPTED, at),
+        Deletion::Before(at) => (StatusCode::OK, at),
+        Deletion::Unknown => return Err(unknown_account().into()),
+    };
+    let complete = !erasure_pending(&state, &account).await?;
+    Ok((
+        status,
+        Json(DeletionView {
+            account: text::hex(account.as_bytes()),
+            deleted_at,
+            complete,
+        }),
+    ))
+}
+
+/// Read where the deletion of an account stands.
+///
+/// Not signed: it says only whether and when the hub deleted the account,
+/// and whether every module has removed its data. The keys of the account
+/// are gone, so no request of the account could be signed anyway.
+#[utoipa::path(
+    get,
+    path = "/accounts/{account}/deletion",
+    tag = "identity",
+    params(("account" = String, Path, description = "The account id, 32 lowercase hex digits.")),
+    responses(
+        (status = 200, description = "The hub deleted the account.", body = DeletionView),
+        (
+            status = 400,
+            description = "`malformed`: the account id does not parse.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 404,
+            description = "`not_deleted`: the hub has not deleted an account with this id.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+    ),
+)]
+async fn deletion_status(
+    State(state): State<AppState>,
+    Path(account): Path<String>,
+) -> Result<Json<DeletionView>, Problem> {
+    let account = account_id(&account)?;
+    let mut conn = state.pool().acquire().await.map_err(Failure::from)?;
+    let Some(deleted_at) = store::deleted_at(&mut conn, &account).await? else {
+        return Err(Failure::refuse(
+            Code::NotDeleted,
+            Place::Content,
+            "The hub has not deleted an account with this id.",
+        )
+        .into());
+    };
+    drop(conn);
+    let complete = !erasure_pending(&state, &account).await?;
+    Ok(Json(DeletionView {
+        account: text::hex(account.as_bytes()),
+        deleted_at,
+        complete,
+    }))
 }

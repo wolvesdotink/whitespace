@@ -8,13 +8,15 @@ The crate docs (`cargo doc -p ws-profiles --open`) hold the full rules. This fil
 
 | Route | Signed | Answers |
 |---|---|---|
-| `PUT /profiles/me` | yes | 201 created, 200 replaced or unchanged, 400, 401, 409, 413, 422 |
+| `PUT /profiles/me` | yes | 201 created, 200 replaced or unchanged, 400, 401, 409, 410, 413, 422 |
 | `GET /profiles/me` | yes | 200, 400, 401, 404 |
-| `DELETE /profiles/me` | yes | 204, 400, 401, 404 |
+| `DELETE /profiles/me` | yes | 204, 400, 401, 404, 410 |
 | `GET /profiles/{handle}` | no | 200, 404 |
 | `GET /profiles/by-account/{account}` | no | 200, 400, 404 |
 
 The account of a signed route is the one that signed it. No body or path names it, and a body with members other than `handle`, `display_name` and `bio` is refused.
+
+A write for an account that was deleted answers 410 `account_deleted`. Every read treats a deleted account's profile as missing from the moment the hub accepts the deletion, before the handler below has run.
 
 ## Fields
 
@@ -63,18 +65,18 @@ The account of a signed route is the one that signed it. No body or path names i
 | Status codes | 400 for a body that does not parse, 422 for a field that breaks a rule or a reserved handle, 409 for a handle taken, held or changed too soon, 404 for no profile | 429 for a change too soon: it would read as a rate limit that clients may retry automatically |
 | When a change can happen again | `Retry-After` as an HTTP-date on the 409, and `next_handle_change_at` in `GET /profiles/me` | A custom member in the problem |
 | Field errors | `pointer` member in the problem, a JSON Pointer such as `/handle`, added to `ws_core::Problem` | A module-local problem type |
-| Caching | `public, max-age=60` for public reads that find a profile, find none or get a malformed account id. `no-store` for every signed answer and for public errors that may pass, such as 503. A public 400 or 404 is public only when the module built it, so an error from an extractor or another layer inside the module gets `no-store`. Answers that `ws-api` builds before or after the module, such as 413 over the server's body limit and 503 at the timeout, get `no-store` from its outermost layer, which sets it on every response without `Cache-Control` | No caching: every lookup would reach the database. Longer caching: a deleted profile would stay visible longer |
+| Caching | `public, no-cache` for public reads that find a profile, so a cache asks the hub again before each use and never serves a profile the hub stopped returning. `public, max-age=60` for public reads that find none or get a malformed account id. `no-store` for every signed answer and for public errors that may pass, such as 503. A public 400 or 404 is public only when the module built it, so an error from an extractor or another layer inside the module gets `no-store`. Answers that `ws-api` builds before or after the module, such as 413 over the server's body limit and 503 at the timeout, get `no-store` from its outermost layer, which sets it on every response without `Cache-Control` | No caching: every lookup that finds nothing would reach the database. A fresh lifetime for found profiles: a cache would keep serving a deleted profile until it expired |
 | Body limit | 96 KiB, above the largest valid profile with every character written as a `\u` escape | The server's 1 MiB: a profile never needs that much |
 | Time | One module clock, the larger of the system time and the largest value stored. A write locks the clock row last, samples the system time only then, and uses that one reading for every decision and for its answer. A read uses the larger of the system time and the stored value and stores nothing. So if `GET /profiles/me` sees a system time past the end of a hold or the change limit that no write has stored, and the system clock then goes back, the next `GET` can show the hold or the limit again, and a `PUT` can refuse the change. The cleanup of ended holds uses the stored value from before the write samples its own reading, so a hold that ends in between stays until a later write | The raw system time: if it went back, recorded times would go back too. A sample taken before waiting for a lock: a hold could end during the wait and the write would not see it |
 | Public view | Account, handle, display name, bio, `created_at` | Also `updated_at`: it would show anyone when a person last edited their profile |
 
 ## Concurrency
 
-Every write runs at `READ COMMITTED` and locks, in this order: the account's row, a transaction-scoped advisory lock for each handle whose row it creates, releases or deletes (in the order of their keys, so one handle has one writer at a time), the handle rows it changes in sorted order, rows of ended holds for cleanup (it locks them with `SKIP LOCKED` in the order of their end, then only tries their advisory locks, so it never waits, and rows that another transaction locked never fill its batch), and last the clock row. The system time is sampled once the clock row is locked, and every time check and the answer use that one reading. A statement that waits for a lock reads only the row it locks. `src/store.rs` explains each step, and `src/tests/concurrency.rs` tests the races with hooks and observed lock waits.
+Every write runs at `READ COMMITTED` and locks, in this order: the account's standing in the identity module (`ws_core::AccountStanding`, a shared lock that an account deletion's exclusive lock waits for), the account's row, a transaction-scoped advisory lock for each handle whose row it creates, releases or deletes (in the order of their keys, so one handle has one writer at a time), the handle rows it changes in sorted order, rows of ended holds for cleanup (it locks them with `SKIP LOCKED` in the order of their end, then only tries their advisory locks, so it never waits, and rows that another transaction locked never fill its batch), and last the clock row. The system time is sampled once the clock row is locked, and every time check and the answer use that one reading. A statement that waits for a lock reads only the row it locks. `src/store.rs` explains each step and argues why no write lands after an account deletion. `src/tests/concurrency.rs` and `src/tests/deletion.rs` test the races with hooks and observed lock waits.
 
 ## Events
 
-Each change publishes exactly one event through the outbox, in the same transaction as the change. A refused, failed or empty change publishes nothing. The module subscribes to nothing: the identity module publishes no account deletion event yet.
+Each change publishes exactly one event through the outbox, in the same transaction as the change. A refused, failed or empty change publishes nothing. The module subscribes to one event, `identity.account_deleted`, and its handler publishes nothing.
 
 The payloads are the contract with subscribers. They carry no more than the public routes show at the moment of the change:
 
@@ -91,8 +93,23 @@ The payloads are the contract with subscribers. They carry no more than the publ
 
 No payload names a handle the account gave up, and the deletion event names no handle: a held handle answers 404 to everyone, and an event must not keep the link between an account and a handle the profile no longer shows. No payload carries the new display name or bio, or a time. A subscriber that needs a value reads the public routes, and the outbox records when the event happened.
 
+## Account deletion
+
+The handler `profiles.erase_account` of `identity.account_deleted` runs in one transaction with the module's lock order. It deletes the account's profile, its row in `accounts` and every hold of the account that already ended. Every other handle row of the account stays as a hold for no account (`account` is `NULL`): the profile's handle until 30 days after the handler ran, a handle the account had given up until its hold ends. Nobody can take such a handle before then, so no one can pass for the person right after they left. Once the hold ends, the handle is free like any other ended hold, and the cleanup of a later write removes the row.
+
+The handler is idempotent: once the account's row in `accounts` is gone, it finds nothing to do. It publishes nothing, because the deletion event already says everything a subscriber needs.
+
+## Account export
+
+The module adds the section `profiles` to the account export of the identity module (bundle format in `crates/modules/identity/README.md`):
+
+| Kind | Data |
+|---|---|
+| `account` (at most one) | `handle_changed_at`: when the account last changed its handle, in seconds since the Unix epoch, or `null` |
+| `profile` (at most one) | `handle`, `display_name`, `bio` (or `null`), `created_at`, `updated_at` |
+| `held_handle` (one per handle held for the account, in handle order, also holds that ended but whose row is still there) | `handle`, `held_until` |
+
 ## Not here yet
 
 - Rate limiting. It belongs in a shared layer of `ws-api`: per account in front of `PUT /profiles/me`, so that nobody can probe which handles are taken or held, and per client in front of the public lookups, so that nobody can walk the handle space quickly. Like the view limit in the plan, it keeps its state in memory and never writes a client address to disk.
-- Removing the profile when an account is deleted. That needs an account deletion event from the identity module.
 - Avatars, following, search, verification and blocking.

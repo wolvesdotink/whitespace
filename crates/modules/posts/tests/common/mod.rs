@@ -59,6 +59,58 @@ use ws_protocol::{AccountId, ContentId, KeyId, StructureType, UnixTime};
 /// Upper bound for any wait. Tests that pass never wait this long.
 pub const WAIT_LIMIT: Duration = Duration::from_secs(30);
 
+/// How many tests of one test binary hold a site at once.
+///
+/// `sqlx::test` gives all tests of one process their connections from one
+/// pool of at most 20, and each test at most 5 of them. A test that parks a
+/// transaction at a hook while another connection waits for its lock holds
+/// several connections at once. Without a bound, enough such tests could
+/// hold all 20 while each waits for one more, and the waits would time out.
+/// Three sites at a time hold at most 15, so the harness and the tests
+/// without a site always find one. The observer that counts lock waiters
+/// uses a connection of its own outside the pool, see [`lock_waiters`].
+pub const DATABASE_SLOTS: usize = 3;
+
+static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(DATABASE_SLOTS);
+
+/// One of the [`DATABASE_SLOTS`], held for as long as any clone of the site
+/// that took it lives.
+pub async fn database_slot() -> Arc<tokio::sync::SemaphorePermit<'static>> {
+    Arc::new(SLOTS.acquire().await.unwrap_or_else(|err| panic!("{err}")))
+}
+
+/// Waits until `n` backends in the database of `pool` wait for a lock.
+///
+/// It polls on a connection of its own, opened outside `pool`, so a test
+/// whose pool connections all wait for locks can still observe them.
+pub async fn lock_waiters(pool: &PgPool, n: i64) {
+    use sqlx::Connection;
+    let mut conn = sqlx::PgConnection::connect_with(&pool.connect_options())
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let deadline = Instant::now() + WAIT_LIMIT;
+    loop {
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(DISTINCT l.pid) FROM pg_locks l
+             JOIN pg_stat_activity a ON a.pid = l.pid
+             WHERE a.datname = current_database() AND NOT l.granted",
+        )
+        .fetch_one(&mut conn)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+        if waiting >= n {
+            assert_eq!(waiting, n, "more backends wait than expected");
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "only {waiting} of {n} backends ever waited for a lock"
+        );
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    conn.close().await.unwrap_or_else(|err| panic!("{err}"));
+}
+
 /// The hub clock when a site starts.
 pub const START: u64 = 1_800_000_000;
 
@@ -551,6 +603,11 @@ pub struct Site {
     /// The API description of the module's routes, as the registry builds
     /// it: the paths start with `/posts`.
     pub openapi: OpenApi,
+    pub registry: Arc<ModuleRegistry>,
+    /// This test's database slot, see [`DATABASE_SLOTS`]. A site made by
+    /// [`Site::build`] alone has none: a test that builds a second site on
+    /// the same pool already holds one.
+    pub slot: Option<Arc<tokio::sync::SemaphorePermit<'static>>>,
     /// The signing directory of the state.
     pub hub: TestHubDirectory,
 }
@@ -563,7 +620,11 @@ impl Site {
     /// A site whose module `configure` may change first, for example to
     /// add test hooks.
     pub async fn start_with(pool: PgPool, configure: impl FnOnce(Posts) -> Posts) -> Self {
-        Self::build(pool, configure, Some(HubMediaKey::from_seed(&MEDIA_SEED))).await
+        let slot = database_slot().await;
+        let mut site =
+            Self::build(pool, configure, Some(HubMediaKey::from_seed(&MEDIA_SEED))).await;
+        site.slot = Some(slot);
+        site
     }
 
     /// A site whose state has `media_key` as the hub media key. On a pool
@@ -603,11 +664,14 @@ impl Site {
         .execute(&pool)
         .await
         .unwrap_or_else(|err| panic!("{err}"));
+        TestStanding::install(&pool).await;
         let hub = TestHubDirectory::default();
         let mut state = AppState::new(pool.clone())
             .with_request_verifier(TestVerifier)
             .with_key_directory(TestDirectory)
             .with_follow_graph(TestGraph)
+            .with_account_standing(TestStanding)
+            .with_account_exports(registry.account_exports())
             .with_hub_directory(hub.clone());
         if let Some(key) = media_key {
             state = state.with_extension(key);
@@ -617,8 +681,84 @@ impl Site {
             router: router.with_state(state),
             pool,
             openapi,
+            registry: Arc::new(registry),
+            slot: None,
             hub,
         }
+    }
+
+    /// Works off the outbox: runs the dispatcher of this site's module until
+    /// nothing is due.
+    pub async fn run_outbox(&self) {
+        let dispatcher = ws_core::Dispatcher::new(
+            AppState::new(self.pool.clone()),
+            &self.registry,
+            ws_core::DispatcherConfig::default(),
+        )
+        .unwrap_or_else(|err| panic!("{err}"));
+        dispatcher
+            .run_until_idle()
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+    }
+
+    /// The records of the posts section of `account`'s export, each as
+    /// `{"kind": ..., "data": ...}`, read the way the export route of the
+    /// identity module reads them: in one read-only transaction at
+    /// `REPEATABLE READ`.
+    pub async fn export(&self, account: AccountId) -> Vec<Value> {
+        let exports = self.registry.account_exports();
+        let mut tx = self
+            .pool
+            .begin()
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+            .execute(&mut *tx)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        let header = ws_core::BundleHeader {
+            account: hex(account.as_bytes()),
+            hub: String::new(),
+            exported_at: 0,
+        };
+        // Large enough for every test bundle, so the writer never waits
+        // for this reader.
+        let (mut sink, mut chunks) = ws_core::ExportSink::channel(16_384, 65_536);
+        ws_core::write_bundle(
+            &mut tx,
+            &TestStanding,
+            &exports,
+            &account,
+            &header,
+            &mut sink,
+        )
+        .await
+        .unwrap_or_else(|err| panic!("{err:?}"));
+        drop(sink);
+        tx.commit().await.unwrap_or_else(|err| panic!("{err}"));
+        let mut records = Vec::new();
+        let mut bundle = Vec::new();
+        while let Some(chunk) = chunks.recv().await {
+            bundle.extend_from_slice(&chunk.bytes);
+        }
+        for line in bundle.split(|&b| b == b'\n').filter(|l| !l.is_empty()) {
+            let value: Value = serde_json::from_slice(line).unwrap_or_else(|err| panic!("{err}"));
+            if value["type"] == "record" {
+                assert_eq!(value["section"], "posts");
+                records.push(serde_json::json!({"kind": value["kind"], "data": value["data"]}));
+            }
+        }
+        records
+    }
+
+    /// The rows of `posts.posts` of `account`, deleted or not.
+    pub async fn rows_of(&self, account: AccountId) -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM posts.posts WHERE account = $1")
+            .bind(&account.as_bytes()[..])
+            .fetch_one(&self.pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"))
     }
 
     // The stand-ins.
@@ -945,26 +1085,7 @@ impl Site {
 
     /// Waits until `n` backends in this test's database wait for a lock.
     pub async fn wait_for_lock_waiters(&self, n: i64) {
-        let deadline = Instant::now() + WAIT_LIMIT;
-        loop {
-            let waiting: i64 = sqlx::query_scalar(
-                "SELECT count(DISTINCT l.pid) FROM pg_locks l
-                 JOIN pg_stat_activity a ON a.pid = l.pid
-                 WHERE a.datname = current_database() AND NOT l.granted",
-            )
-            .fetch_one(&self.pool)
-            .await
-            .unwrap_or_else(|err| panic!("{err}"));
-            if waiting >= n {
-                assert_eq!(waiting, n, "more backends wait than expected");
-                return;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "only {waiting} of {n} backends ever waited for a lock"
-            );
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        lock_waiters(&self.pool, n).await;
     }
 }
 
@@ -986,4 +1107,143 @@ pub fn request(method: &str, path: &str, caller: Option<AccountId>, body: Body) 
         .header(header::CONTENT_TYPE, "application/json")
         .body(body)
         .unwrap_or_else(|err| panic!("{err}"))
+}
+
+/// A stand-in for the identity module's account standing, in the test
+/// schema `test_identity`, which only these tests create. An account is
+/// active once [`TestStanding::add`] recorded it, and deleted once
+/// [`TestStanding::delete`] did. Every other account is unknown.
+///
+/// The locks are the ones the identity module takes: a writer locks the
+/// account row `FOR SHARE`, and a deletion locks it `FOR UPDATE` before it
+/// moves the account to `deleted` and publishes the deletion event in the
+/// same transaction.
+pub struct TestStanding;
+
+impl TestStanding {
+    /// Creates the stand-in's tables.
+    pub async fn install(pool: &PgPool) {
+        for sql in [
+            "CREATE SCHEMA IF NOT EXISTS test_identity",
+            "CREATE TABLE IF NOT EXISTS test_identity.accounts (account bytea PRIMARY KEY)",
+            "CREATE TABLE IF NOT EXISTS test_identity.deleted (account bytea PRIMARY KEY)",
+        ] {
+            sqlx::query(sql)
+                .execute(pool)
+                .await
+                .unwrap_or_else(|err| panic!("{err}"));
+        }
+    }
+
+    /// Records `account` as active.
+    pub async fn add(pool: &PgPool, account: AccountId) {
+        sqlx::query(
+            "INSERT INTO test_identity.accounts (account) VALUES ($1) ON CONFLICT DO NOTHING",
+        )
+        .bind(&account.as_bytes()[..])
+        .execute(pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    }
+
+    /// Deletes `account` as the identity module does: locks its row, then
+    /// its device keys in the stand-in key directory, deletes the keys,
+    /// moves the account to `deleted` and calls `ws_core::erase_account`,
+    /// in one transaction.
+    pub async fn delete(pool: &PgPool, account: AccountId) {
+        let id = &account.as_bytes()[..];
+        let mut tx = pool.begin().await.unwrap_or_else(|err| panic!("{err}"));
+        sqlx::query("SELECT 1 FROM test_identity.accounts WHERE account = $1 FOR UPDATE")
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        // Then every device key of the account, as the identity module
+        // does, so a publication that holds a key's shared lock commits
+        // first, and one that comes later finds no key.
+        sqlx::query(
+            "SELECT 1 FROM test_directory.devices WHERE account = $1 ORDER BY key_id FOR UPDATE",
+        )
+        .bind(id)
+        .fetch_all(&mut *tx)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+        sqlx::query("DELETE FROM test_directory.devices WHERE account = $1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        sqlx::query("DELETE FROM test_identity.accounts WHERE account = $1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        sqlx::query("INSERT INTO test_identity.deleted (account) VALUES ($1)")
+            .bind(id)
+            .execute(&mut *tx)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        ws_core::erase_account(&mut tx, &account)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        tx.commit().await.unwrap_or_else(|err| panic!("{err}"));
+    }
+}
+
+impl ws_core::AccountStanding for TestStanding {
+    fn lock_standing<'a>(
+        &'a self,
+        conn: &'a mut sqlx::PgConnection,
+        accounts: &'a [AccountId],
+    ) -> ws_core::LookupFuture<'a, Vec<ws_core::Standing>> {
+        Box::pin(async move {
+            let ids: Vec<Vec<u8>> = accounts.iter().map(|a| a.as_bytes().to_vec()).collect();
+            let active: Vec<Vec<u8>> = sqlx::query_scalar(
+                "SELECT account FROM test_identity.accounts WHERE account = ANY($1)
+                 ORDER BY account FOR SHARE",
+            )
+            .bind(&ids)
+            .fetch_all(&mut *conn)
+            .await?;
+            let deleted: Vec<Vec<u8>> = sqlx::query_scalar(
+                "SELECT account FROM test_identity.deleted WHERE account = ANY($1)",
+            )
+            .bind(&ids)
+            .fetch_all(&mut *conn)
+            .await?;
+            Ok(ids
+                .iter()
+                .map(|id| {
+                    if active.contains(id) {
+                        ws_core::Standing::Active
+                    } else if deleted.contains(id) {
+                        ws_core::Standing::Deleted
+                    } else {
+                        ws_core::Standing::Unknown
+                    }
+                })
+                .collect())
+        })
+    }
+
+    fn deleted<'a>(
+        &'a self,
+        conn: &'a mut sqlx::PgConnection,
+        accounts: &'a [AccountId],
+    ) -> ws_core::LookupFuture<'a, Vec<AccountId>> {
+        Box::pin(async move {
+            let ids: Vec<Vec<u8>> = accounts.iter().map(|a| a.as_bytes().to_vec()).collect();
+            let rows: Vec<Vec<u8>> = sqlx::query_scalar(
+                "SELECT account FROM test_identity.deleted WHERE account = ANY($1)",
+            )
+            .bind(&ids)
+            .fetch_all(&mut *conn)
+            .await?;
+            Ok(rows
+                .into_iter()
+                .filter_map(|b| <[u8; 16]>::try_from(b).ok())
+                .map(AccountId::from_bytes)
+                .collect())
+        })
+    }
 }

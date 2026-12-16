@@ -20,8 +20,10 @@ pub const LEASE_VERSION: u8 = 1;
 /// A provider keeps, for each content id, the latest retain until of any
 /// lease it accepted, and deletes the object once that time and the
 /// upload hold have passed. A lease only ever makes an object live longer.
-/// Nothing shortens it, so a lost, late or replayed lease can at worst
-/// leave an object to be deleted at the time an earlier lease set.
+/// No message shortens it; only a delisting, or the ending of the lease's
+/// account at a provider that ends accounts (section 10.4), stops it
+/// earlier, so a lost, late or replayed lease can at worst leave an object
+/// to be deleted at the time an earlier lease set.
 ///
 /// The reference names the creator-signed manifest the lease serves, so
 /// that each lease can be traced to a statement of the creator. The
@@ -244,8 +246,11 @@ impl Signed<Lease> {
     /// the lease's, in one atomic step that reads its provider clock and
     /// checks the timing again, and answers with a
     /// [`LeaseAcknowledgement`](crate::LeaseAcknowledgement). `now` is the
-    /// provider clock, which never goes back. Section 10.4 of the
-    /// specification gives the steps.
+    /// provider clock, which never goes back. In that step the provider
+    /// can still refuse a lease that passes these checks: one signed by a
+    /// retired hub grant key at or after its cut-off, one that would take
+    /// its account over a byte limit, or one of an account the provider
+    /// ended. Section 10.4 of the specification gives the steps.
     ///
     /// # Errors
     ///

@@ -11,9 +11,11 @@
 //!   [`Signature`], [`SigningContext`].
 //! - Symmetric encryption with XChaCha20-Poly1305: [`SymmetricKey`].
 //! - Content hashing with BLAKE3: [`ContentHash`], [`ContentHasher`].
+//! - Key derivation from secret material with BLAKE3's key derivation
+//!   mode: [`derive_key`].
 //!
-//! It does not offer password hashing, key derivation, a combined
-//! KEM-and-AEAD box, HPKE or MLS. Those arrive with their first user.
+//! It does not offer password hashing, a combined KEM-and-AEAD box, HPKE
+//! or MLS. Those arrive with their first user.
 //!
 //! # Parameter sets travel with the bytes
 //!
@@ -116,6 +118,7 @@ mod aead;
 mod encoding;
 mod error;
 mod hash;
+mod kdf;
 mod kem;
 mod rng;
 mod sign;
@@ -126,6 +129,7 @@ mod acvp_tests;
 pub use aead::{NONCE_LEN, SEAL_OVERHEAD, SYMMETRIC_KEY_LEN, SymmetricKey, TAG_LEN};
 pub use error::Error;
 pub use hash::{CONTENT_HASH_LEN, ContentHash, ContentHasher};
+pub use kdf::derive_key;
 pub use kem::{
     DecapsulationKey, EncapsulationKey, KEM_SEED_LEN, KemAlgorithm, KemCiphertext,
     SHARED_SECRET_LEN, SharedSecret,

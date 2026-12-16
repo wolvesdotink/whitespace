@@ -294,15 +294,26 @@ pub(crate) fn validate_migrations(module: &str, migrations: &[Migration]) -> Res
 }
 
 /// ws-core's own migrations, applied to the `ws_core` schema.
-pub(crate) const CORE_MIGRATIONS: &[Migration] = &[Migration::new(
-    1,
-    "outbox",
-    include_str!("../migrations/0001_outbox.sql"),
-)];
+pub(crate) const CORE_MIGRATIONS: &[Migration] = &[
+    Migration::new(1, "outbox", include_str!("../migrations/0001_outbox.sql")),
+    Migration::new(2, "erasure", include_str!("../migrations/0002_erasure.sql")),
+];
 
 /// Applies ws-core's own migrations.
 pub(crate) async fn migrate_core(pool: &PgPool) -> Result<Vec<i64>, Error> {
     run(pool, CORE_SCHEMA, CORE_MIGRATIONS).await
+}
+
+/// Applies ws-core's own migrations up to and including `version`, and
+/// returns the versions it applied.
+///
+/// For tests that build the schema of an earlier release and then upgrade
+/// it with [`ModuleRegistry::migrate`](crate::ModuleRegistry::migrate).
+/// A running hub always applies every migration.
+#[doc(hidden)]
+pub async fn migrate_core_through(pool: &PgPool, version: i64) -> Result<Vec<i64>, Error> {
+    let end = CORE_MIGRATIONS.partition_point(|m| m.version <= version);
+    run(pool, CORE_SCHEMA, &CORE_MIGRATIONS[..end]).await
 }
 
 #[cfg(test)]

@@ -14,9 +14,11 @@
 //! module's [`IdentityVerifier`], which [`state`] puts into the app state
 //! with the audience, the key id of the hub root key. In the same way
 //! [`state`] adds the identity module's [`IdentityDirectory`] as the key
-//! directory and the key records, the social module's [`SocialGraph`], the
-//! directory module's [`SignedDirectory`], the hub media key, and the media
-//! module's [`MediaRecords`]. This is the one place that connects the
+//! directory, the key records and the account standing, the social
+//! module's [`SocialGraph`], the account export sections of every module,
+//! the directory module's [`SignedDirectory`] and its directory key as the
+//! signer of export headers, the hub media key, and the media module's
+//! [`MediaRecords`]. This is the one place that connects the
 //! interfaces in ws-core with their implementations, so no module depends
 //! on another.
 //!
@@ -37,7 +39,9 @@
 //! sequential restart preserves its stored certificate. A successful
 //! activation records the fingerprint of the process's hub key
 //! configuration. Each fenced operation checks the active fingerprint,
-//! and a mismatch at that check returns 503 `hub_key_unusable`. Grant
+//! and a mismatch at that check returns 503 `hub_key_unusable`. An account
+//! export is fenced too: its header is signed by the same directory key,
+//! and it checks the fingerprint in its own transaction. Grant
 //! issuance, manifest registration and lease renewal of hosted storage are
 //! not fenced: they use the grant key the process checked at its start.
 //!
@@ -274,22 +278,31 @@ pub fn openapi_json(
 
 /// The state the routes share: the pool, the identity module's verifier
 /// of signed requests for `audience`, the identity module's key directory
-/// and key records, the social module's follow graph, the directory
-/// module's signing directory, the media module's manifest records, and
-/// the hub media key that signs publication records. Add the
+/// and key records and its account standing, the social module's follow
+/// graph, the sections of the account export of the modules in
+/// `registry`, the directory module's signing directory and its directory
+/// key as the signer of export headers, the media module's manifest
+/// records, and the hub media key that signs publication records. Add the
 /// [`HostedMedia`] of hosted storage with [`with_hosted_media`].
 pub fn state(
+    registry: &ModuleRegistry,
     pool: PgPool,
     audience: Audience,
     media_key: HubMediaKey,
     directory: SignedDirectory,
 ) -> AppState {
+    // The directory key that the directory checked at start signs export
+    // headers too, under the same configuration fence.
+    let export_signer = directory.export_signer();
     AppState::new(pool)
         .with_request_verifier(IdentityVerifier::new(audience))
         .with_key_directory(IdentityDirectory::new())
         .with_key_records(IdentityDirectory::new())
+        .with_account_standing(IdentityDirectory::new())
         .with_follow_graph(SocialGraph::new())
+        .with_account_exports(registry.account_exports())
         .with_hub_directory(directory)
+        .with_export_signer(export_signer)
         .with_manifest_records(MediaRecords)
         .with_extension(media_key)
 }
@@ -791,7 +804,13 @@ pub async fn run(config: Config) -> Result<(), RunError> {
     let listener = TcpListener::bind(config.addr).await?;
     info!(addr = %listener.local_addr()?, "listening");
 
-    let mut state = state(pool.clone(), config.audience, media_key, directory);
+    let mut state = state(
+        &registry,
+        pool.clone(),
+        config.audience,
+        media_key,
+        directory,
+    );
     if let Some(hosted) = &hosted {
         state = with_hosted_media(state, hosted.media.clone());
     }

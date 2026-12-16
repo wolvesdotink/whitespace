@@ -1,0 +1,759 @@
+//! Account deletion and the account export across every module, with the
+//! real identity module, signatures and outbox.
+//!
+//! The scan test fills every module with data of one account, deletes the
+//! account, works off the outbox, and then searches every column of every
+//! table in the database for the account's id, key ids, keys, handle and
+//! post ids. It takes the tables and columns from `information_schema`, so
+//! a column a module adds later is searched too, without a list kept by
+//! hand. The only places it accepts are the ones the account deletion
+//! keeps on purpose, which `crates/modules/identity/README.md` lists. It
+//! runs with hosted storage on, so it searches the provider's state in
+//! the schema `storage` too.
+
+mod common;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
+
+use axum::body::Body;
+use axum::http::{Request, StatusCode, header};
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use common::devices::{Device, Setup, hex, now, request};
+use common::{Reply, get};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use sqlx::postgres::PgPoolOptions;
+use ws_api::config::{HostedConfig, Limits, STORAGE_PATH};
+use ws_api::hosted::Hosted;
+use ws_core::{AppState, Dispatcher, DispatcherConfig};
+use ws_media::GrantKey;
+use ws_protocol::http::{GRANT_HEADER, encode_grant_header};
+use ws_protocol::identity::AccountDeletion;
+use ws_protocol::post::{Block, Post, TextBlock};
+use ws_protocol::{ContentId, KeyId, Manifest, MediaType, ObjectEntry, ObjectRole, ProviderId};
+
+/// The handle of the deleted account. No other account's data contains it.
+const HANDLE: &str = "gone.account";
+
+fn post(device: &Device, text: &str) -> Vec<u8> {
+    let block = Block::Text(TextBlock::new(text).unwrap_or_else(|err| panic!("{err}")));
+    Post::new(device.account, now(), None, vec![block])
+        .and_then(|post| post.sign(&device.key))
+        .unwrap_or_else(|err| panic!("{err}"))
+        .as_bytes()
+        .to_vec()
+}
+
+async fn publish(setup: &Setup, device: &Device, envelope: &[u8]) -> String {
+    let id = ContentId::of(envelope).to_text();
+    let body = json!({ "post": URL_SAFE_NO_PAD.encode(envelope) }).to_string();
+    let reply = setup
+        .send(setup.signed(device, "PUT", &format!("/posts/{id}"), &body))
+        .await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
+    id
+}
+
+#[track_caller]
+fn assert_status(reply: &Reply, status: StatusCode) {
+    assert_eq!(reply.status, status, "{:?}", reply.body);
+}
+
+/// The provider id of the test provider. A test value.
+const PROVIDER: [u8; 32] = [0x70; 32];
+/// The seed of the test hub grant key. A test value.
+const GRANT_SEED: [u8; 32] = [0x67; 32];
+
+/// A directory under the system temp directory, removed on drop.
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new() -> Self {
+        let name: [u8; 16] = ws_crypto::random_bytes().unwrap_or_else(|err| panic!("{err}"));
+        let path = std::env::temp_dir().join(format!("ws-api-deletion-{}", hex(&name)));
+        std::fs::create_dir_all(&path).unwrap_or_else(|err| panic!("{err}"));
+        Self(path)
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The app with hosted storage on, its state on a pool of its own, as
+/// `run` starts it.
+async fn start_hosted(pool: &PgPool) -> (Setup, Hosted, TempDir) {
+    let dir = TempDir::new();
+    let config = HostedConfig {
+        dir: dir.0.clone(),
+        provider_id: ProviderId::from_bytes(PROVIDER),
+        base_url: "https://hub.example/hosted-storage".to_owned(),
+        grant_key: GrantKey::from_seed(&GRANT_SEED),
+        retired_grant_key: None,
+        limits: ws_media::Limits::default(),
+        sweep_interval: std::time::Duration::from_secs(60),
+    };
+    let provider_pool = PgPoolOptions::new()
+        .max_connections(2)
+        .connect_with((*pool.connect_options()).clone())
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let (setup, hosted) =
+        Setup::start_hosted(pool.clone(), Limits::default(), &config, provider_pool).await;
+    (setup, hosted, dir)
+}
+
+/// Asks for a grant for `bytes` as `device`, and returns the grant's
+/// envelope in base64url and its id in hex.
+async fn grant(setup: &Setup, device: &Device, bytes: &[u8]) -> (String, String) {
+    let body = json!({
+        "content_id": ContentId::of(bytes).to_text(),
+        "size": bytes.len(),
+        "media_type": MediaType::Jpeg.code(),
+        "role": ObjectRole::Original.code(),
+    })
+    .to_string();
+    let reply = setup
+        .send(setup.signed(device, "POST", "/media/grants", &body))
+        .await;
+    assert_status(&reply, StatusCode::OK);
+    let json = reply.json();
+    (
+        json["grant"].as_str().unwrap_or_default().to_owned(),
+        json["grant_id"].as_str().unwrap_or_default().to_owned(),
+    )
+}
+
+/// Uploads `bytes` under `grant`, and registers a manifest of `device`'s
+/// account that names them. Returns the manifest id.
+async fn upload_and_register(setup: &Setup, device: &Device, grant: &str, bytes: &[u8]) -> String {
+    let envelope = URL_SAFE_NO_PAD
+        .decode(grant)
+        .unwrap_or_else(|err| panic!("{err}"));
+    let upload = Request::post(format!("{STORAGE_PATH}/v1/uploads"))
+        .header(
+            GRANT_HEADER,
+            encode_grant_header(&envelope).unwrap_or_else(|err| panic!("{err}")),
+        )
+        .header(header::CONTENT_TYPE, "application/octet-stream")
+        .header(header::CONTENT_LENGTH, bytes.len())
+        .body(Body::from(bytes.to_vec()))
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_status(&setup.send(upload).await, StatusCode::NO_CONTENT);
+    let entry = ObjectEntry::new(
+        ContentId::of(bytes),
+        u64::try_from(bytes.len()).unwrap_or(0),
+        MediaType::Jpeg,
+        ObjectRole::Original,
+        vec![ProviderId::from_bytes(PROVIDER)],
+    )
+    .unwrap_or_else(|err| panic!("{err}"));
+    let manifest = Manifest::new(device.account, now(), vec![entry])
+        .and_then(|manifest| manifest.sign(&device.key))
+        .unwrap_or_else(|err| panic!("{err}"));
+    let id = ContentId::of(manifest.as_bytes()).to_text();
+    let body = json!({ "manifest": URL_SAFE_NO_PAD.encode(manifest.as_bytes()) }).to_string();
+    let reply = setup
+        .send(setup.signed(device, "PUT", &format!("/media/manifests/{id}"), &body))
+        .await;
+    assert_status(&reply, StatusCode::CREATED);
+    id
+}
+
+/// What the deleted account leaves in every module before the deletion.
+struct Filled {
+    gone: Device,
+    other: Device,
+    /// Every needle the scan searches for, by what it is.
+    needles: BTreeMap<String, String>,
+    post_ids: Vec<String>,
+}
+
+/// Fills every module with data of one account, and some of another
+/// account that refers to it.
+async fn fill(setup: &Setup) -> Filled {
+    let gone = setup.device().await;
+    let other = setup.device().await;
+    let second = setup.second_device(&gone).await;
+    setup.revoke(&second).await;
+    let path = format!("/social/following/{}", hex(other.account.as_bytes()));
+    assert_status(&setup.call(&gone, "PUT", &path).await, StatusCode::CREATED);
+    let path = format!("/social/following/{}", hex(gone.account.as_bytes()));
+    assert_status(&setup.call(&other, "PUT", &path).await, StatusCode::CREATED);
+    let profile = json!({"handle": HANDLE, "display_name": "Gone", "bio": "Here a while."});
+    let reply = setup
+        .send(setup.signed(&gone, "PUT", "/profiles/me", &profile.to_string()))
+        .await;
+    assert_status(&reply, StatusCode::CREATED);
+    let profile = json!({"handle": "stays.here", "display_name": "Stays"});
+    let reply = setup
+        .send(setup.signed(&other, "PUT", "/profiles/me", &profile.to_string()))
+        .await;
+    assert_status(&reply, StatusCode::CREATED);
+    let kept = publish(setup, &gone, &post(&gone, "Kept until the end.")).await;
+    let deleted = publish(setup, &gone, &post(&gone, "Deleted before.")).await;
+    let reply = setup
+        .call(&gone, "DELETE", &format!("/posts/{deleted}"))
+        .await;
+    assert_status(&reply, StatusCode::NO_CONTENT);
+    publish(setup, &other, &post(&other, "Not the deleted account's.")).await;
+    // The directory signs and stores answers about the account: its root
+    // key statement and the key standing of each of its device keys.
+    for what in ["root-key", "key-standings"] {
+        let path = format!(
+            "/directory/accounts/{}/{what}",
+            hex(gone.account.as_bytes())
+        );
+        assert_status(&setup.send(get(&path)).await, StatusCode::OK);
+    }
+
+    let mut needles = BTreeMap::new();
+    needles.insert("account id".to_owned(), hex(gone.account.as_bytes()));
+    needles.insert(
+        "root key id".to_owned(),
+        hex(KeyId::of(gone.root.verifying_key()).as_bytes()),
+    );
+    // The first 32 bytes of a key are enough to find it anywhere.
+    needles.insert(
+        "root key".to_owned(),
+        hex(&gone.root.verifying_key().as_bytes()[..32]),
+    );
+    for (name, device) in [("first device", &gone), ("second device", &second)] {
+        let key = device.key.verifying_key();
+        needles.insert(format!("{name} key id"), hex(KeyId::of(key).as_bytes()));
+        needles.insert(format!("{name} key"), hex(&key.as_bytes()[..32]));
+    }
+    needles.insert("handle".to_owned(), HANDLE.to_owned());
+    needles.insert("kept post id".to_owned(), kept.clone());
+    needles.insert("deleted post id".to_owned(), deleted.clone());
+    if setup.state.extension::<ws_media::HostedMedia>().is_some() {
+        // A registered manifest with its object stored at the provider,
+        // and a grant the account has not used yet.
+        let bytes = b"a photo of the deleted account".to_vec();
+        let (used, used_id) = grant(setup, &gone, &bytes).await;
+        let manifest = upload_and_register(setup, &gone, &used, &bytes).await;
+        let (_, unused_id) = grant(setup, &gone, b"a photo never uploaded").await;
+        needles.insert("manifest id".to_owned(), manifest);
+        needles.insert("used grant id".to_owned(), used_id);
+        needles.insert("unused grant id".to_owned(), unused_id);
+    }
+    Filled {
+        gone,
+        other,
+        needles,
+        post_ids: vec![kept, deleted],
+    }
+}
+
+fn deletion_body(setup: &Setup, device: &Device) -> String {
+    let envelope = AccountDeletion::new(device.account, setup.audience, now())
+        .sign(&device.root)
+        .unwrap_or_else(|err| panic!("{err}"));
+    json!({ "deletion": URL_SAFE_NO_PAD.encode(envelope.as_bytes()) }).to_string()
+}
+
+fn deletion_path(device: &Device) -> String {
+    format!(
+        "/identity/accounts/{}/deletion",
+        hex(device.account.as_bytes())
+    )
+}
+
+async fn run_outbox(pool: &PgPool) {
+    let registry = ws_app::registry().unwrap_or_else(|err| panic!("{err}"));
+    let dispatcher = Dispatcher::new(
+        AppState::new(pool.clone()),
+        &registry,
+        DispatcherConfig::default(),
+    )
+    .unwrap_or_else(|err| panic!("{err}"));
+    dispatcher
+        .run_until_idle()
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+}
+
+/// Every column of every table outside the system schemas, as a quoted
+/// table name and a quoted column name.
+async fn every_column(pool: &PgPool) -> Vec<(String, String, String)> {
+    sqlx::query_as(
+        "SELECT c.table_schema || '.' || c.table_name,
+                quote_ident(c.table_schema) || '.' || quote_ident(c.table_name),
+                quote_ident(c.column_name)
+         FROM information_schema.columns c
+         JOIN information_schema.tables t
+           ON t.table_schema = c.table_schema AND t.table_name = c.table_name
+         WHERE t.table_type = 'BASE TABLE'
+           AND c.table_schema NOT IN ('pg_catalog', 'information_schema')
+           AND c.table_schema NOT LIKE 'pg\\_%'
+         ORDER BY 1, c.ordinal_position",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap_or_else(|err| panic!("{err}"))
+}
+
+/// The parts of the base64url form of `bytes` that do not depend on what
+/// comes before or after them, for each of the three offsets `bytes` can
+/// start at in a longer encoded value.
+fn base64_forms(bytes: &[u8]) -> Vec<String> {
+    (0..3)
+        .map(|offset| {
+            let mut padded = vec![0u8; offset];
+            padded.extend_from_slice(bytes);
+            let encoded = URL_SAFE_NO_PAD.encode(&padded);
+            let first = (offset * 8).div_ceil(6);
+            let end = padded.len() * 8 / 6;
+            encoded[first..end].to_owned()
+        })
+        .collect()
+}
+
+fn unhex(text: &str) -> Option<Vec<u8>> {
+    if !text.len().is_multiple_of(2) {
+        return None;
+    }
+    (0..text.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(text.get(i..i + 2)?, 16).ok())
+        .collect()
+}
+
+/// Where each needle occurs: for every column, the names of the needles
+/// some row of it holds in its text form. A `bytea` column reads as hex
+/// in its text form, so a needle in hex finds bytes anywhere in it, also
+/// inside an envelope. A needle of bytes is also searched in base64url, at
+/// each of the three offsets, as in a request header. Text stored as
+/// bytes, such as that header in a `bytea` column, reads as the hex of its
+/// characters, so every form is also searched as that hex.
+async fn scan(
+    pool: &PgPool,
+    needles: &BTreeMap<String, String>,
+) -> BTreeMap<String, BTreeSet<String>> {
+    let columns = every_column(pool).await;
+    assert!(
+        columns.iter().any(|(name, _, _)| name == "posts.posts"),
+        "the scan sees the module schemas"
+    );
+    let mut names = Vec::new();
+    let mut values = Vec::new();
+    for (name, value) in needles {
+        let mut forms = vec![value.clone()];
+        if let Some(bytes) = unhex(value) {
+            forms.extend(base64_forms(&bytes));
+        }
+        for form in forms {
+            names.extend([name.clone(), name.clone()]);
+            values.extend([hex(form.as_bytes()), form]);
+        }
+    }
+    let mut found = BTreeMap::new();
+    for (name, table, column) in columns {
+        let sql = format!(
+            "SELECT coalesce(array_agg(DISTINCT n.name ORDER BY n.name), '{{}}')
+             FROM unnest($1::text[], $2::text[]) AS n (name, value)
+             WHERE EXISTS (SELECT 1 FROM {table} WHERE position(n.value IN {column}::text) > 0)"
+        );
+        let hits: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+            .bind(&names)
+            .bind(&values)
+            .fetch_one(pool)
+            .await
+            .unwrap_or_else(|err| panic!("{name}.{column}: {err}"));
+        if !hits.is_empty() {
+            found.insert(
+                format!("{name}.{}", column.trim_matches('"')),
+                hits.into_iter().collect(),
+            );
+        }
+    }
+    found
+}
+
+fn places(entries: &[(&str, &[&str])]) -> BTreeMap<String, BTreeSet<String>> {
+    entries
+        .iter()
+        .map(|(place, names)| {
+            (
+                (*place).to_owned(),
+                names.iter().map(|name| (*name).to_owned()).collect(),
+            )
+        })
+        .collect()
+}
+
+/// How many key standing answers and root key statements the directory
+/// stores about the account.
+async fn directory_answers(pool: &PgPool, gone: &Device) -> (i64, i64) {
+    sqlx::query_as(
+        "SELECT (SELECT count(*) FROM directory.key_standings WHERE account = $1),
+                (SELECT count(*) FROM directory.root_key_statements WHERE account = $1)",
+    )
+    .bind(&gone.account.as_bytes()[..])
+    .fetch_one(pool)
+    .await
+    .unwrap_or_else(|err| panic!("{err}"))
+}
+
+/// What the deletion keeps, row by row: the account id with no issue time,
+/// the deletion time, the device key ids with no account, and the handle
+/// held for nobody for 30 days from the profile cleanup.
+async fn assert_retained(pool: &PgPool, gone: &Device, deleted_at: i64) {
+    let id = &gone.account.as_bytes()[..];
+    let issued: Option<Option<i64>> =
+        sqlx::query_scalar("SELECT issued_at FROM identity.account_ids WHERE account = $1")
+            .bind(id)
+            .fetch_optional(pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(issued, Some(None), "the id stays, with no issue time");
+    let recorded: i64 =
+        sqlx::query_scalar("SELECT deleted_at FROM identity.deleted_accounts WHERE account = $1")
+            .bind(id)
+            .fetch_one(pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(recorded, deleted_at);
+    let retired: i64 = sqlx::query_scalar("SELECT count(*) FROM identity.retired_keys")
+        .fetch_one(pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(retired, 2, "the two device key ids, and no other key");
+    let (account, held_until): (Option<Vec<u8>>, Option<i64>) =
+        sqlx::query_as("SELECT account, held_until FROM profiles.handles WHERE handle = $1")
+            .bind(HANDLE)
+            .fetch_one(pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(account, None);
+    let held_until = held_until.unwrap_or(-1);
+    let later = i64::try_from(now().as_secs()).unwrap_or(i64::MAX);
+    // The hold runs 30 days from the profile cleanup, which ran after the
+    // deletion and before now.
+    assert!(
+        (deleted_at + 30 * 86_400..=later + 30 * 86_400).contains(&held_until),
+        "held until {held_until}, deleted at {deleted_at}"
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_deleted_account_leaves_only_what_the_deletion_keeps(pool: PgPool) {
+    let (setup, hosted, _dir) = start_hosted(&pool).await;
+    let filled = fill(&setup).await;
+    let Filled {
+        gone,
+        other,
+        needles,
+        post_ids,
+    } = &filled;
+    // The scan finds the data before the deletion: it is not blind.
+    let before = scan(&pool, needles).await;
+    for needle in needles.keys() {
+        assert!(
+            before.values().any(|names| names.contains(needle)),
+            "the scan does not find the {needle} before the deletion: {before:#?}"
+        );
+    }
+
+    // Both device keys, the revoked one included, and the root key.
+    assert_eq!(directory_answers(&pool, gone).await, (2, 1));
+
+    // Through the production middleware, a found profile may be stored by
+    // a cache only if the cache asks the hub again before each use, so the
+    // deletion below ends what any cache serves.
+    let profile = setup.send(get(&format!("/profiles/{HANDLE}"))).await;
+    assert_status(&profile, StatusCode::OK);
+    assert_eq!(profile.header("cache-control"), "public, no-cache");
+
+    // The unsigned status route answers no-store through the production
+    // middleware, before the deletion and after it, so no cache keeps an
+    // answer that the deletion or the cleanup changes.
+    let status = setup.send(get(&deletion_path(gone))).await;
+    assert_status(&status, StatusCode::NOT_FOUND);
+    assert_eq!(status.header("cache-control"), "no-store");
+
+    let reply = setup
+        .send(request(
+            "POST",
+            &deletion_path(gone),
+            deletion_body(&setup, gone),
+            None,
+        ))
+        .await;
+    assert_status(&reply, StatusCode::ACCEPTED);
+
+    // From the moment the hub accepted it, before any handler ran.
+    let status = setup.send(get(&deletion_path(gone))).await;
+    assert_status(&status, StatusCode::OK);
+    assert_eq!(status.header("cache-control"), "no-store");
+    assert_eq!(status.json()["complete"], false);
+    assert_status(
+        &setup.send(get(&format!("/profiles/{HANDLE}"))).await,
+        StatusCode::NOT_FOUND,
+    );
+    for id in post_ids {
+        assert_status(
+            &setup.send(get(&format!("/posts/{id}"))).await,
+            StatusCode::NOT_FOUND,
+        );
+    }
+    let followers = setup.call(other, "GET", "/social/followers").await;
+    assert_status(&followers, StatusCode::OK);
+    assert_eq!(followers.json()["accounts"], json!([]));
+    let following = setup.call(other, "GET", "/social/following").await;
+    assert_eq!(following.json()["accounts"], json!([]));
+    assert_status(
+        &setup.call(gone, "GET", "/profiles/me").await,
+        StatusCode::UNAUTHORIZED,
+    );
+    assert_status(&setup.export(gone).await.0, StatusCode::UNAUTHORIZED);
+    // The directory serves no answer about the account from the deletion
+    // on (section 9.5), before its handler removed the stored ones.
+    for what in ["root-key", "key-standings"] {
+        let path = format!(
+            "/directory/accounts/{}/{what}",
+            hex(gone.account.as_bytes())
+        );
+        assert_status(&setup.send(get(&path)).await, StatusCode::NOT_FOUND);
+    }
+
+    run_outbox(&pool).await;
+    assert_eq!(directory_answers(&pool, gone).await, (0, 0));
+    let status = setup.send(get(&deletion_path(gone))).await;
+    assert_eq!(status.json()["complete"], true, "{:?}", status.body);
+    let deleted_at = status.json()["deleted_at"].as_i64().unwrap_or(-1);
+    assert_retained(&pool, gone, deleted_at).await;
+
+    // The provider keeps the ids of the account's grants, without the
+    // account, until each grant's expiry plus the clock skew: the
+    // revocations, so no upload under them completes, and the record of
+    // the used grant, as for any grant. It also keeps the account id on
+    // its list of ended accounts until its sweep removes the entry, 4200
+    // seconds after the reading of the first sweep that found it.
+    let grants: &[&str] = &["unused grant id", "used grant id"];
+    let kept = places(&[
+        ("identity.account_ids.account", &["account id"]),
+        ("identity.deleted_accounts.account", &["account id"]),
+        (
+            "identity.retired_keys.key_id",
+            &["first device key id", "second device key id"],
+        ),
+        ("profiles.handles.handle", &["handle"]),
+        ("storage.ended_accounts.account", &["account id"]),
+        ("storage.grant_records.grant_id", &["used grant id"]),
+        ("storage.revoked_grants.grant_id", grants),
+    ]);
+    assert_eq!(scan(&pool, needles).await, kept);
+    let usage = hosted
+        .media
+        .storage()
+        .account_usage(gone.account)
+        .await
+        .unwrap_or_else(|err| panic!("{err:?}"));
+    assert_eq!(
+        (usage.stored_bytes, usage.pending_bytes, usage.uploads),
+        (0, 0, 0)
+    );
+    let account: Option<Vec<u8>> =
+        sqlx::query_scalar("SELECT account FROM profiles.handles WHERE handle = $1")
+            .bind(HANDLE)
+            .fetch_one(&pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(account, None, "the held handle names no account");
+
+    // At the end of the hold, the next profile change removes the handle.
+    // The profiles module's clock never goes back, so moving its stored
+    // value forward is what a later system time would do.
+    sqlx::query(
+        "UPDATE profiles.clock
+         SET value = (SELECT held_until FROM profiles.handles WHERE handle = $1)",
+    )
+    .bind(HANDLE)
+    .execute(&pool)
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
+    let profile = json!({"handle": "stays.here", "display_name": "Stays on"});
+    let reply = setup
+        .send(setup.signed(other, "PUT", "/profiles/me", &profile.to_string()))
+        .await;
+    assert_status(&reply, StatusCode::OK);
+    let kept = places(&[
+        ("identity.account_ids.account", &["account id"]),
+        ("identity.deleted_accounts.account", &["account id"]),
+        (
+            "identity.retired_keys.key_id",
+            &["first device key id", "second device key id"],
+        ),
+        ("storage.ended_accounts.account", &["account id"]),
+        ("storage.grant_records.grant_id", &["used grant id"]),
+        ("storage.revoked_grants.grant_id", grants),
+    ]);
+    assert_eq!(scan(&pool, needles).await, kept);
+    assert!(!hosted.stopped());
+}
+
+/// The bundle of one account: a header naming every module, records of
+/// each, and an end line that counts them.
+#[sqlx::test(migrations = false)]
+async fn the_export_bundles_every_module(pool: PgPool) {
+    let setup = Setup::start(pool.clone()).await;
+    let filled = fill(&setup).await;
+    let gone = &filled.gone;
+    let (reply, bundle) = setup.export(gone).await;
+    assert_status(&reply, StatusCode::OK);
+    assert_eq!(
+        reply.header("content-type"),
+        "application/vnd.whitespace.sealed-export"
+    );
+    assert_eq!(reply.header("cache-control"), "no-store");
+    // What crossed the connection is sealed: no line of the bundle and no
+    // identifier of the account appears in it.
+    let account_hex = hex(gone.account.as_bytes());
+    assert!(!String::from_utf8_lossy(&reply.body).contains(&account_hex));
+    let bundle = bundle.unwrap_or_default();
+    assert_eq!(bundle.last(), Some(&b'\n'));
+    let lines: Vec<Value> = bundle[..bundle.len() - 1]
+        .split(|&b| b == b'\n')
+        .map(|line| serde_json::from_slice(line).unwrap_or_else(|err| panic!("{err}")))
+        .collect();
+    let header = &lines[0];
+    assert_eq!(header["type"], "header");
+    assert_eq!(header["format"], "whitespace-account-export");
+    assert_eq!(header["version"], 1);
+    assert_eq!(header["account"], json!(hex(gone.account.as_bytes())));
+    assert_eq!(header["hub"], json!(hex(setup.audience.as_bytes())));
+    assert_eq!(
+        header["sections"],
+        json!(["identity", "profiles", "social", "posts"])
+    );
+    let end = &lines[lines.len() - 1];
+    assert_eq!(end["type"], "end");
+    let records = &lines[1..lines.len() - 1];
+    assert_eq!(end["records"], json!(records.len()));
+    let kinds: BTreeSet<(String, String)> = records
+        .iter()
+        .map(|record| {
+            assert_eq!(record["type"], "record");
+            (
+                record["section"].as_str().unwrap_or_default().to_owned(),
+                record["kind"].as_str().unwrap_or_default().to_owned(),
+            )
+        })
+        .collect();
+    let expected: BTreeSet<(String, String)> = [
+        ("identity", "account"),
+        ("identity", "device"),
+        ("identity", "replay_record"),
+        ("profiles", "account"),
+        ("profiles", "profile"),
+        ("social", "following"),
+        ("social", "follower"),
+        ("posts", "post"),
+        ("posts", "deleted_post"),
+    ]
+    .into_iter()
+    .map(|(section, kind)| (section.to_owned(), kind.to_owned()))
+    .collect();
+    assert_eq!(kinds, expected);
+    // The sections come in the header's order.
+    let order: Vec<&str> = records
+        .iter()
+        .map(|record| record["section"].as_str().unwrap_or_default())
+        .collect();
+    let mut sorted = order.clone();
+    let rank = |section: &str| {
+        ["identity", "profiles", "social", "posts"]
+            .iter()
+            .position(|s| *s == section)
+    };
+    sorted.sort_by_key(|section| rank(section));
+    assert_eq!(order, sorted);
+    // Another account appears only as the other end of a follow.
+    let other = hex(filled.other.account.as_bytes());
+    for record in records {
+        if record["data"].to_string().contains(&other) {
+            assert_eq!(record["section"], "social", "{record}");
+        }
+    }
+}
+
+/// Another account's own text stays when it quotes the deleted account,
+/// and so do the ordering positions of its lists: the deletion removes the
+/// deleted account's records, not what others wrote about it.
+#[sqlx::test(migrations = false)]
+async fn another_accounts_quote_of_the_deleted_account_stays(pool: PgPool) {
+    let setup = Setup::start(pool.clone()).await;
+    let gone = setup.device().await;
+    let other = setup.device().await;
+    let gone_hex = hex(gone.account.as_bytes());
+    let profile = json!({"handle": HANDLE, "display_name": "Gone"});
+    let reply = setup
+        .send(setup.signed(&gone, "PUT", "/profiles/me", &profile.to_string()))
+        .await;
+    assert_status(&reply, StatusCode::CREATED);
+    let original = publish(&setup, &gone, &post(&gone, "Words of the deleted account.")).await;
+    let path = format!("/social/following/{gone_hex}");
+    assert_status(&setup.call(&other, "PUT", &path).await, StatusCode::CREATED);
+    let quote =
+        format!("{HANDLE} ({gone_hex}) wrote: Words of the deleted account. See {original}.");
+    let quoting = publish(&setup, &other, &post(&other, &quote)).await;
+
+    let reply = setup
+        .send(request(
+            "POST",
+            &deletion_path(&gone),
+            deletion_body(&setup, &gone),
+            None,
+        ))
+        .await;
+    assert_status(&reply, StatusCode::ACCEPTED);
+    run_outbox(&pool).await;
+
+    // The deleted account's post is gone, the quoting post is served whole.
+    assert_status(
+        &setup.send(get(&format!("/posts/{original}"))).await,
+        StatusCode::NOT_FOUND,
+    );
+    let served = setup.send(get(&format!("/posts/{quoting}"))).await;
+    assert_status(&served, StatusCode::OK);
+    let needles = BTreeMap::from([
+        ("account id".to_owned(), gone_hex.clone()),
+        ("handle".to_owned(), HANDLE.to_owned()),
+        ("post id".to_owned(), original.clone()),
+    ]);
+    let found = scan(&pool, &needles).await;
+    // Only in the quoting post's envelope and publication request, which
+    // are the other account's, besides what the deletion keeps.
+    let quoted_in = |place: &str| found.get(place).cloned().unwrap_or_default();
+    let all: BTreeSet<String> = needles.keys().cloned().collect();
+    assert_eq!(quoted_in("posts.posts.envelope"), all, "{found:#?}");
+    for (place, names) in &found {
+        let allowed = place.starts_with("posts.posts.")
+            || place == "identity.account_ids.account"
+            || place == "identity.deleted_accounts.account"
+            || place == "profiles.handles.handle";
+        assert!(allowed, "{place}: {names:?}");
+    }
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM posts.posts WHERE account = $1")
+        .bind(&other.account.as_bytes()[..])
+        .fetch_one(&pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(rows, 1);
+
+    // The other account's list lost the follow, and its ordering position
+    // stays issued: the next follow gets a higher position.
+    let (count, issued): (i32, i64) = sqlx::query_as(
+        "SELECT following_count, following_issued FROM social.accounts WHERE account = $1",
+    )
+    .bind(&other.account.as_bytes()[..])
+    .fetch_one(&pool)
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!((count, issued), (0, 1));
+}

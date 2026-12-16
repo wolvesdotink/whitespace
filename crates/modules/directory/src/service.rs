@@ -3,6 +3,7 @@
 
 use std::any::Any;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use sqlx::{PgConnection, PgPool};
 use tokio::sync::{Semaphore, SemaphorePermit};
@@ -28,7 +29,9 @@ use crate::text;
 /// [`HubDirectory`].
 pub struct SignedDirectory {
     keys: HubKeys,
-    signer: DirectoryKey,
+    /// Shared with the [`DirectoryExportSigner`](crate::DirectoryExportSigner)
+    /// of [`export_signer`](Self::export_signer): one key in memory.
+    signer: Arc<DirectoryKey>,
     providers: BTreeMap<ProviderId, ProviderSetting>,
     fingerprint: [u8; 32],
     limits: Limits,
@@ -381,7 +384,7 @@ impl SignedDirectory {
         Ok(Self {
             fingerprint: fingerprint(&keys, &signer.key_id(), &providers),
             keys,
-            signer,
+            signer: Arc::new(signer),
             providers,
             admission: Semaphore::new(limits.route_lookups),
             route_signing: Semaphore::new(limits.route_signing),
@@ -460,6 +463,16 @@ impl SignedDirectory {
     /// The key id of the directory key.
     pub fn directory_key_id(&self) -> KeyId {
         self.signer.key_id()
+    }
+
+    /// The directory key, shared.
+    pub(crate) fn shared_signer(&self) -> Arc<DirectoryKey> {
+        Arc::clone(&self.signer)
+    }
+
+    /// The fingerprint of this process's hub key configuration.
+    pub(crate) fn configuration(&self) -> &[u8; 32] {
+        &self.fingerprint
     }
 
     /// The provider with id `provider`, if the hub answers for it.

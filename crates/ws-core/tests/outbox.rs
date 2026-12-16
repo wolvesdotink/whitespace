@@ -149,6 +149,119 @@ async fn a_failing_handler_goes_dead_while_its_sibling_succeeds_once(pool: PgPoo
     assert_eq!(steady.count(id), 1);
 }
 
+/// The SQL block of `docs/data-export-and-deletion.md` whose first line is
+/// `first`, so the test runs exactly what an operator reads. The text comes
+/// from the repository, not from input, so it is safe to run as SQL.
+fn documented_sql(first: &str) -> String {
+    const DOC: &str = include_str!("../../../docs/data-export-and-deletion.md");
+    DOC.split("```sql\n")
+        .skip(1)
+        .filter_map(|block| block.split("```").next())
+        .find(|block| block.starts_with(first))
+        .unwrap_or_else(|| panic!("no SQL block starting with {first:?}"))
+        .to_owned()
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_operator_restarts_a_dead_delivery(pool: PgPool) {
+    let broken = Arc::new(AtomicBool::new(true));
+    let calls = Calls::default();
+    let (flag, recorder) = (Arc::clone(&broken), calls.clone());
+    let registry = registry([TestModule::new("feed").subscribe(Subscription::new(
+        "fixable",
+        move |_state, delivery: Delivery<Ping>| {
+            let (flag, calls) = (Arc::clone(&flag), recorder.clone());
+            async move {
+                calls.record(delivery.event_id);
+                if flag.load(Ordering::SeqCst) {
+                    return Err::<(), HandlerError>("broken".into());
+                }
+                Ok(())
+            }
+        },
+    ))]);
+    registry.migrate(&pool).await.unwrap();
+    let id = publish(&pool, &Ping { n: 1 }).await;
+    let other = publish(&pool, &Ping { n: 2 }).await;
+
+    let config = fast_config();
+    let dispatcher = Running::start(&pool, &registry, config.clone());
+    eventually("both dead", || async {
+        has_status(&pool, id, "feed.fixable", "dead").await
+            && has_status(&pool, other, "feed.fixable", "dead").await
+    })
+    .await;
+    dispatcher.stop().await;
+
+    // The inspection query lists both. The test reads its columns but the
+    // time through a wrapping query, as it has no date type to decode into.
+    let inspect = documented_sql("-- Dead deliveries");
+    let inspect = inspect.trim_end().trim_end_matches(';');
+    let listed: Vec<(Uuid, String, i32, Option<String>)> = sqlx::query_as(sqlx::AssertSqlSafe(
+        format!("SELECT event_id, handler, attempts, last_error FROM ({inspect}) AS dead"),
+    ))
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    let max = i32::try_from(config.max_attempts).unwrap();
+    let mut ids: Vec<Uuid> = listed.iter().map(|row| row.0).collect();
+    ids.sort();
+    let mut expected = vec![id, other];
+    expected.sort();
+    assert_eq!(ids, expected);
+    assert!(
+        listed
+            .iter()
+            .all(|row| row.1 == "feed.fixable" && row.2 == max)
+    );
+    assert!(listed.iter().all(|row| row.3.as_deref() == Some("broken")));
+
+    // The cause is fixed, and the operator starts one delivery again.
+    broken.store(false, Ordering::SeqCst);
+    let recover = documented_sql("-- Start one dead delivery again");
+    let changed = sqlx::query(sqlx::AssertSqlSafe(recover.clone()))
+        .bind(id)
+        .bind("feed.fixable")
+        .execute(&pool)
+        .await
+        .unwrap()
+        .rows_affected();
+    assert_eq!(changed, 1);
+    let (attempts, due): (i32, bool) = sqlx::query_as(
+        "SELECT attempts, next_attempt_at <= now() FROM ws_core.deliveries
+         WHERE event_id = $1 AND handler = 'feed.fixable'",
+    )
+    .bind(id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!((attempts, due), (0, true));
+    // Running it again changes nothing: the delivery is no longer dead.
+    let again = sqlx::query(sqlx::AssertSqlSafe(recover.clone()))
+        .bind(id)
+        .bind("feed.fixable")
+        .execute(&pool)
+        .await
+        .unwrap()
+        .rows_affected();
+    assert_eq!(again, 0);
+
+    let dispatcher = Running::start(&pool, &registry, config);
+    eventually("restarted delivery done", || {
+        has_status(&pool, id, "feed.fixable", "done")
+    })
+    .await;
+    dispatcher.stop().await;
+    let row = delivery(&pool, id, "feed.fixable").await.unwrap();
+    assert_eq!(row.attempts, 1, "the count started again");
+    assert_eq!(row.last_error, None);
+    assert!(
+        has_status(&pool, other, "feed.fixable", "dead").await,
+        "only that delivery"
+    );
+    assert_eq!(calls.count(id), u32::try_from(max).unwrap() + 1);
+}
+
 #[sqlx::test(migrations = false)]
 async fn a_handler_that_fails_once_succeeds_on_retry(pool: PgPool) {
     let calls = Calls::default();
@@ -366,8 +479,8 @@ async fn a_payload_that_does_not_decode_counts_as_failed(pool: PgPool) {
     registry.migrate(&pool).await.unwrap();
     let id = Uuid::now_v7();
     sqlx::query(
-        "INSERT INTO ws_core.events (id, topic, payload, occurred_at) \
-         VALUES ($1, 'test.ping', '{\"n\": \"text\"}', now())",
+        "INSERT INTO ws_core.events (id, topic, payload, occurred_at, accounts_recorded) \
+         VALUES ($1, 'test.ping', '{\"n\": \"text\"}', now(), true)",
     )
     .bind(id)
     .execute(&pool)
