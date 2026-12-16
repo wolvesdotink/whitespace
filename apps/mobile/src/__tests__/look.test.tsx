@@ -70,7 +70,7 @@ describe.each(["light", "dark"] as ColorScheme[])("in %s", (scheme) => {
     ["/explore", "Explore is not built yet"],
     ["/create", "Posting is not built yet"],
     ["/messages", "Messages are not built yet"],
-    ["/profile", "Your profile is not built yet"],
+    ["/profile", "Accounts are not in this build yet"],
   ])("shows %s as a panel on the frame", async (url, title) => {
     await renderRouter(routes, { initialUrl: url });
     expect(surfaceOf(title)).toMatchObject({

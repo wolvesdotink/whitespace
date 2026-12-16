@@ -1,0 +1,257 @@
+// Turns what went wrong into something a person can read. Screens show a
+// problem through its message id and never a raw code, status or stack.
+
+import type { ApiError } from "@whitespace/api-client";
+import type { MessageId } from "@whitespace/i18n";
+
+/** A profile field the hub can refuse, by its name in the request body. */
+export type ProfileField = "handle" | "display_name" | "bio";
+
+/** The rules of a profile field that the hub reports by code. */
+export const FIELD_CODES = [
+  "too_short",
+  "too_long",
+  "invalid_characters",
+  "invalid_format",
+  "too_many_line_breaks",
+  "cluster_too_long",
+  "handle_reserved",
+  "handle_taken",
+  "handle_held",
+  "handle_change_too_soon",
+] as const;
+
+export type FieldCode = (typeof FIELD_CODES)[number];
+
+export type Problem =
+  /** No answer: offline, a dropped connection or a timeout. */
+  | { readonly kind: "unreachable" }
+  /** The hub failed or answered something the app cannot read. */
+  | { readonly kind: "server" }
+  /** The device clock is too far from the hub's. */
+  | { readonly kind: "clock" }
+  /** The hub refused this device's request. */
+  | { readonly kind: "refused" }
+  /**
+   * The hub answered 429 `rate_limited`: too many requests from this
+   * address or this account. `retryAt` is when a new request can pass, in
+   * seconds since the Unix epoch, if the hub said.
+   */
+  | { readonly kind: "rate_limited"; readonly retryAt?: number }
+  /**
+   * A signed request of a signed-in device got 401 `wrong_signer`: the hub
+   * no longer knows this device's key, because the account was deleted or
+   * the key was revoked. Only signing out helps.
+   */
+  | { readonly kind: "device_not_accepted" }
+  /**
+   * The hub refused the creation of this account for good: 409 `revoked`,
+   * `key_in_use` or `account_exists`, or 404 `unknown_account`. Sending it
+   * again cannot help; only starting over can.
+   */
+  | { readonly kind: "creation_refused" }
+  /** The hub deleted the account. */
+  | { readonly kind: "account_deleted" }
+  /**
+   * The hub answered 404 `unknown_account` to a request about an account:
+   * it says it has none with this id. The answer is unsigned.
+   */
+  | { readonly kind: "unknown_account" }
+  /** Storage on this device failed. */
+  | { readonly kind: "storage" }
+  /** Anything else. The app has no better words for it. */
+  | { readonly kind: "unexpected" }
+  /**
+   * A field of the profile breaks a rule. `retryAt` is when the handle can
+   * change again, in seconds since the Unix epoch, if the hub said.
+   */
+  | {
+      readonly kind: "field";
+      readonly field: ProfileField;
+      readonly code: FieldCode;
+      readonly retryAt?: number;
+    };
+
+const FIELDS: Record<string, ProfileField> = {
+  "/handle": "handle",
+  "/display_name": "display_name",
+  "/bio": "bio",
+};
+
+const CLOCK_CODES = new Set(["expired", "not_yet_valid"]);
+
+/** The refusals of `POST /identity/accounts` that a retry of the same request gets again. */
+const FINAL_CREATION_REFUSALS: readonly { status: number; code: string }[] = [
+  { status: 409, code: "revoked" },
+  { status: 409, code: "key_in_use" },
+  { status: 409, code: "account_exists" },
+  { status: 404, code: "unknown_account" },
+];
+
+/**
+ * Which request failed, where that changes what the answer means.
+ *
+ * - `signed`: a signed request of a signed-in device.
+ * - `creation`: the account creation, `POST /identity/accounts`.
+ */
+export type ProblemContext = "signed" | "creation";
+
+function isFieldCode(code: string): code is FieldCode {
+  return (FIELD_CODES as readonly string[]).includes(code);
+}
+
+/** What an error from the API client means for the person. */
+export function problemOf(error: ApiError, context?: ProblemContext): Problem {
+  switch (error.kind) {
+    case "network":
+      return { kind: "unreachable" };
+    case "response":
+    case "redirect":
+      return { kind: "server" };
+    case "signature":
+    case "request":
+      return { kind: "unexpected" };
+    case "problem": {
+      const data = error.read();
+      const code = data.code ?? "";
+      if (CLOCK_CODES.has(code)) return { kind: "clock" };
+      if (error.status === 410 && code === "account_deleted") return { kind: "account_deleted" };
+      if (error.status >= 500) return { kind: "server" };
+      if (error.status === 429 && code === "rate_limited") {
+        // The hub's limits refill within minutes. A wait of more than a
+        // day, or one too large to be a number, is not the hub's: the
+        // sentence without a time shows then.
+        const retryAt = retryAtOf(data.headers.get("Retry-After"));
+        const soon = retryAt !== undefined && retryAt - Date.now() / 1000 <= 86_400;
+        return { kind: "rate_limited", ...(soon && { retryAt }) };
+      }
+      if (context === "signed" && error.status === 401 && code === "wrong_signer") {
+        return { kind: "device_not_accepted" };
+      }
+      if (
+        context === "creation" &&
+        FINAL_CREATION_REFUSALS.some((r) => r.status === error.status && r.code === code)
+      ) {
+        return { kind: "creation_refused" };
+      }
+      if (error.status === 404 && code === "unknown_account") return { kind: "unknown_account" };
+      const field = data.pointer === null ? undefined : FIELDS[data.pointer];
+      if (field !== undefined && isFieldCode(code)) {
+        const retryAt = retryAtOf(data.headers.get("Retry-After"));
+        return { kind: "field", field, code, ...(retryAt !== undefined && { retryAt }) };
+      }
+      return { kind: "refused" };
+    }
+  }
+}
+
+/** A `Retry-After` HTTP-date or delay in seconds, as seconds since the Unix epoch. */
+function retryAtOf(header: string | null, now: number = Date.now()): number | undefined {
+  if (header === null) return undefined;
+  const trimmed = header.trim();
+  if (/^\d+$/.test(trimmed)) return Math.floor(now / 1000) + Number(trimmed);
+  const date = Date.parse(trimmed);
+  return Number.isNaN(date) ? undefined : Math.floor(date / 1000);
+}
+
+/** What a thrown error means. Errors from storage come out as `storage`. */
+export function problemOfThrown(error: unknown): Problem {
+  if (error instanceof Error && error.name === "AcknowledgementError") return { kind: "server" };
+  if (error instanceof Error && error.name === "StorageError") return { kind: "storage" };
+  return { kind: "unexpected" };
+}
+
+/** The message a screen shows for a problem, with its values. */
+export function messageOf(problem: Problem): {
+  id: MessageId;
+  values?: Record<string, string | number | Date>;
+} {
+  switch (problem.kind) {
+    case "unreachable":
+      return { id: "problem.unreachable" };
+    case "server":
+      return { id: "problem.server" };
+    case "clock":
+      return { id: "problem.clock" };
+    case "refused":
+      return { id: "problem.refused" };
+    case "rate_limited":
+      return problem.retryAt === undefined
+        ? { id: "problem.rateLimited" }
+        : {
+            id: "problem.rateLimitedIn",
+            // Whole minutes from now, rounded up, and never less than one.
+            values: {
+              minutes: Math.max(1, Math.ceil((problem.retryAt * 1000 - Date.now()) / 60_000)),
+            },
+          };
+    case "device_not_accepted":
+      return { id: "problem.deviceNotAccepted" };
+    case "creation_refused":
+      return { id: "problem.creationRefused" };
+    case "account_deleted":
+      return { id: "problem.accountDeleted" };
+    case "unknown_account":
+      return { id: "problem.unknownAccount" };
+    case "storage":
+      return { id: "problem.storage" };
+    case "unexpected":
+      return { id: "problem.unexpected" };
+    case "field":
+      return fieldMessage(problem.field, problem.code, problem.retryAt);
+  }
+}
+
+function fieldMessage(
+  field: ProfileField,
+  code: FieldCode,
+  retryAt: number | undefined,
+): { id: MessageId; values?: Record<string, string | number | Date> } {
+  switch (code) {
+    case "handle_taken":
+      return { id: "profileForm.error.handleTaken" };
+    case "handle_held":
+      return { id: "profileForm.error.handleHeld" };
+    case "handle_reserved":
+      return { id: "profileForm.error.handleReserved" };
+    case "handle_change_too_soon":
+      return retryAt === undefined
+        ? { id: "profileForm.error.handleTooSoon" }
+        : {
+            id: "profileForm.error.handleTooSoonUntil",
+            values: { date: new Date(retryAt * 1000) },
+          };
+    case "invalid_format":
+      return { id: "profileForm.error.handleFormat" };
+    case "too_short":
+      return {
+        id:
+          field === "handle"
+            ? "profileForm.error.handleTooShort"
+            : field === "display_name"
+              ? "profileForm.error.nameEmpty"
+              : "profileForm.error.bioInvalid",
+      };
+    case "too_long":
+    case "cluster_too_long":
+      return {
+        id:
+          field === "handle"
+            ? "profileForm.error.handleTooLong"
+            : field === "display_name"
+              ? "profileForm.error.nameTooLong"
+              : "profileForm.error.bioTooLong",
+      };
+    case "too_many_line_breaks":
+      return { id: "profileForm.error.bioLineBreaks" };
+    case "invalid_characters":
+      return {
+        id:
+          field === "handle"
+            ? "profileForm.error.handleFormat"
+            : field === "display_name"
+              ? "profileForm.error.nameCharacters"
+              : "profileForm.error.bioCharacters",
+      };
+  }
+}

@@ -653,10 +653,11 @@ fn every_documented_route_has_a_class_and_documents_429() {
             "{class}"
         );
     }
-    // Every class but the one the server assigns itself is in use.
+    // Every class but the two the server assigns itself is in use.
     for class in LimitClass::ALL {
         let used = classes.values().any(|used| used == class);
-        assert_eq!(used, *class != LimitClass::Other, "{class}");
+        let assigned = matches!(class, LimitClass::Other | LimitClass::Preflight);
+        assert_eq!(used, !assigned, "{class}");
     }
 }
 

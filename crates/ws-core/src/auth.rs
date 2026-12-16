@@ -74,6 +74,16 @@ use crate::{AccountLimit, AppState, Problem, RateLimited};
 /// 401 response to a request that needed a signature.
 pub const SIGNATURE_AUTH_SCHEME: &str = "Whitespace-Signature";
 
+/// The request headers of a signed request that a web page may send to
+/// another origin only after a CORS preflight: the signature header of
+/// section 10.5 of `docs/protocol/identity.md`, and `Content-Type`, which
+/// names `application/json` for a request with a body. Every other header
+/// a client sends with a signed request is one the Fetch standard lets a
+/// page send without asking, such as `Accept`. A server that answers
+/// preflights for signed routes allows each of these, and a test of the
+/// API server checks that a signed request carries no other.
+pub const SIGNED_REQUEST_HEADERS: [&str; 2] = [SIGNATURE_HEADER, "content-type"];
+
 /// The name of the OpenAPI security scheme for signed requests. A route
 /// that takes a [`SignedRequest`] lists it in the `security` of its
 /// `#[utoipa::path]`, and the API server defines it.

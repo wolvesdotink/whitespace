@@ -1,5 +1,6 @@
 export { type AccessibilitySetting, useAccessibilitySetting } from "./accessibility";
 export { Avatar, type AvatarProps } from "./components/Avatar";
+export { Checkbox, type CheckboxProps } from "./components/Checkbox";
 export { EmptyState, type EmptyStateProps } from "./components/EmptyState";
 export { Glass, type GlassProps } from "./components/Glass";
 export { IconButton, type IconButtonProps } from "./components/IconButton";
@@ -7,6 +8,7 @@ export {
   MediaCard,
   type MediaCardProps,
 } from "./components/MediaCard";
+export { Notice, type NoticeProps } from "./components/Notice";
 export { Opening } from "./components/Opening";
 export { Panel, type PanelProps } from "./components/Panel";
 export { Pill, type PillProps } from "./components/Pill";
@@ -33,6 +35,7 @@ export {
   type TextPostLayout,
   textPostLayout,
 } from "./components/TextCard";
+export { TextField, type TextFieldProps } from "./components/TextField";
 export { Icon, type IconProps } from "./icons/Icon";
 export { ICON_LIST, type IconName } from "./icons/icon-list";
 export { Logo, type LogoProps } from "./Logo";

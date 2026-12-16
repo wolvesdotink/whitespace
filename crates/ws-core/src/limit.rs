@@ -97,6 +97,10 @@ classes! {
     /// matches and routes without a description. Only the API server
     /// assigns it.
     Other = "other",
+    /// CORS preflights: `OPTIONS` with `Access-Control-Request-Method`,
+    /// to the path of a route. Only the API server assigns it, so a
+    /// preflight never spends the budget of the route it asks about.
+    Preflight = "preflight",
     /// Reserving an account id and creating an account. No account exists
     /// yet, so only the client budget applies.
     AccountCreation = "account_creation",
@@ -157,6 +161,7 @@ impl LimitClass {
             | LimitClass::MediaManifest => true,
             LimitClass::Health
             | LimitClass::Other
+            | LimitClass::Preflight
             | LimitClass::AccountCreation
             | LimitClass::AccountDeletion
             | LimitClass::HandleLookup
