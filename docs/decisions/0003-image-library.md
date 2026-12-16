@@ -66,6 +66,7 @@ Rejected:
 Costs:
 
 - **Speed** (M, on a busy machine, so roughly): a 12-megapixel 4:2:0 photo takes about 290 ms to inspect, against about 70 ms for zune-jpeg alone; at 4:4:4, 470 ms against 140 ms. The largest allowed JPEG, 2^26 pixels of noise at 4:4:4, takes about 4.5 s against 0.9 s. The decoder is scalar code, and the scan is read twice, by the walk and by the decoder.
+- **Licence**: IJG-licensed code in the crate, the one exception to AGPL-3.0 only. Source distributions must carry `README.ijg` unaltered with the statement of changes, and the documentation accompanying a binary of the hub must say it is based in part on the work of the Independent JPEG Group. The licence is permissive and GPL-compatible, but `cargo deny` does not see it (crate README, decision 22).
 - **Code we own**: about 700 lines of arithmetic in `src/baseline.rs`, which must stay exact. The reference test, unit tests of every constant, bound and rounding step, and the comparison script pin it; a perturbation of each step in a scratch copy failed a test, apart from one change that alters no output.
 - **Memory** went down: the decoder holds three rows of MCUs per component besides the output. The estimate adds 35,777 bytes for the tables and lists, derived from the sizes of the structures, and lies 30 to 34 KB above a counted peak at 8192 by 8192 pixels (M).
 

@@ -384,6 +384,7 @@ Rules that make it work with real uploads:
 The whole codebase is public from the first commit.
 
 - One licence for everything: AGPL-3.0. Anyone can use, change and self-host Whitespace. Whoever runs a changed version as a service must publish the changes, so nobody can add ads and close the code.
+- One exception: the JPEG decoder of `ws-imaging` follows libjpeg-turbo and carries the IJG licence's conditions, see `crates/ws-imaging/licenses/libjpeg-turbo`.
 - The storage protocol is also written up as a plain specification in `docs/`. Someone who wants a storage provider under another licence can implement it from the spec without touching our crates.
 - Apple's store terms conflict with the AGPL for code we do not own. Contributors sign a short agreement that lets us ship their code through the app stores.
 - `cargo deny` checks every dependency's licence in CI.
