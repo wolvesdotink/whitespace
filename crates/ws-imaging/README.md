@@ -321,9 +321,23 @@ CPU time per `inspect`, release build, on a machine busy with other work (a load
 | Noise, 8192 by 8192, 4:4:4 | 4.5 s | 0.93 s |
 | Noise, 8192 by 8192, grey | 2.0 s | 0.53 s |
 
-After the rewrite under the panic lints, the same files decode 4 to 7% slower than before it, measured old and new in turns, nine times each for the photos and five for the noise, on the same machine at a load of about 33: the 4:2:0 photo in 424 ms against 405 ms (medians), the noise at 4:4:4 in 4.1 s against 3.8 s. The peak heap is the same to the byte. The table above predates that measurement.
+The table above predates the rewrite under the panic lints. After it, and after the fixes of its first review, a harness outside the repository decoded each file below with the code before the rewrite (commit a5e80c9) and the code after it in turns in one process, nine times each in a release build, on 2026-12-16 at a load of 31 to 36 on 16 cores. Medians of `inspect`:
 
-The decoder is scalar code without SIMD. The entropy-coded data is read twice, once by the walk and once by the decoder. On the 4:2:0 photo the inverse DCT took about 55 ms and the upsampling and colour conversion about 55 ms. The largest allowed JPEG, 2^26 pixels of noise at 4:4:4, took 4.5 seconds.
+| Input | Before | After | Change |
+|---|---|---|---|
+| 4000 by 3000, 4:2:0, low frequencies | 156.0 ms | 134.1 ms | -14.0% |
+| 4000 by 3000, 4:2:0, few coefficients | 95.0 ms | 75.7 ms | -20.3% |
+| 4000 by 3000, 4:2:2, low frequencies | 167.2 ms | 157.7 ms | -5.7% |
+| 4000 by 3000, 4:4:0, low frequencies | 159.2 ms | 156.9 ms | -1.5% |
+| 4000 by 3000, 4:2:0, photo-like, Pillow at quality 90 | 254.2 ms | 245.4 ms | -3.5% |
+| 8192 by 8192, grey, low frequencies | 388.1 ms | 365.9 ms | -5.7% |
+| 8192 by 8192, 4:4:4, low frequencies | 1304.2 ms | 1285.1 ms | -1.5% |
+| 8192 by 8192, 4:4:4, DC terms only | 619.8 ms | 435.2 ms | -29.8% |
+| 8192 by 8192, 4:4:4, noise at quality 52, 59 MB: the largest accepted JPEG | 3564.1 ms | 3599.3 ms | +1.0% |
+
+The peak heap is the same to the byte. Measured stage by stage, the walk, the entropy decoder, the inverse DCT of blocks with AC terms, the block stores and the conversion to RGB take what they took before, within the noise of a busy machine. Two stages are faster: a block of only a DC term takes the column and row shortcuts of `jidctint.c` at once, and the upsamplers compute in types in which the compiler sees that no sum saturates. On the largest file the 1% left is within that noise; the walk and the entropy decoder take three quarters of its time.
+
+The decoder is scalar code without SIMD. The entropy-coded data is read twice, once by the walk and once by the decoder. On the photo-like file the inverse DCT took about 57 ms and the upsampling and colour conversion about 47 ms.
 
 ## Display hints
 
@@ -380,7 +394,7 @@ These are choices the owner may want different. Each names the alternative we re
 23. **4:4:0 is accepted though old libjpeg-turbo shows it otherwise.** Versions before 1.5.1 (2016) repeat each chroma row of a 4:4:0 image where later ones smooth them, and 2.0.3 changed that smoothing's rounding by up to 1 level. A release that repeats the rows differs from one that smooths them by a quarter of the step between neighbouring chroma rows: up to about 64 levels of Cb or Cr where the rows alternate between 0 and 255, about 113 levels in one RGB channel (blue takes 1.772 times Cb). A picture cannot be hidden that way: a flat smoothed result forces flat chroma rows, which repeat to the same flat result. Affected are viewers on libjpeg-turbo before 1.5.1 and on IJG libjpeg 6b. Current browsers bundle libjpeg-turbo 3.x, which this crate did not check release by release. The hub shows what 2.0.3 and later show. 4:4:0 comes from rotating a 4:2:2 JPEG losslessly. Rejected: refusing 4:4:0 and the samplings that upsample as it does.
 
 24. **A state no input reaches is a defect of the crate, not a panic, not a default and not a verdict.** `Refusal::Defect`, code `defect`, stands for it: a JPEG the decoder cannot finish after its walk accepted it; a missing component, buffer or row in the decoder, or rows of another length than its plan; a decoded frame of another length than its size; a PNG chunk the walk accepted that does not fit the file; and `miniz_oxide` reading or writing past its buffers. The caller answers it as an internal error, logs the detail and keeps no verdict, as it would for a panic. In `derive`, scaling or hints that meet such a state give `DeriveError::Preview`, which plays the same part there. Before, debug builds panicked through `debug_assert!`, release builds passed the decoder's own reason on, skipped the missing row or read a short chunk as empty, and scaling and the hints indexed and called `expect`, which panic. The tests and the fuzz target check that no input gets `Defect`. Rejected: keeping the assertions behind an exception to the lints, which panics in the builds the tests run and checks nothing in release; silent defaults, which can show a wrong picture; and `malformed` with a reason of its own, which a caller stores as a verdict on an image the crate failed to judge.
-25. **The inverse DCT checks its arithmetic, at about 5% of the decoding time.** Rejected: `wrapping_*` or `Wrapping`, which libjpeg-turbo's C routine does not do and which would hide a broken bound; an exception per line, or the type in `arithmetic-side-effects-allowed` of `clippy.toml`, which turns the lint off for the code that most needs it.
+25. **The decoder checks its arithmetic, and is no slower than before the panic lints.** Against the code before them, it decodes the nine kinds of file under "Time" from 29.8% faster (8192 by 8192 at 4:4:4, DC terms only) to 1.0% slower (the largest accepted JPEG, noise at 4:4:4), which is within the noise of the measurement. The checks cost nothing where the compiler sees the ranges of their operands: the 16-bit inputs of the inverse DCT, whose arithmetic is inlined into it; upsampler values of 16 bits in 32-bit sums; colour terms of 32 bits in 64-bit sums; a Huffman peek of 9 bits into a table of 512 entries. The rewrite's first version was up to 31% slower: the compiler kept checks it could not see through, a block store divided once per row, and the colour loop compiled worse inside the decoder's emit than in a function of its own. Each was removed without an exception to the lints. The remaining time is the walk and the entropy decoder, as before. Rejected: `wrapping_*` or `Wrapping`, which libjpeg-turbo's C routine does not do and which would hide a broken bound; an exception per line, or the type in `arithmetic-side-effects-allowed` of `clippy.toml`, which turns the lint off for the code that most needs it.
 
 ## Testing
 

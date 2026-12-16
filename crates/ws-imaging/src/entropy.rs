@@ -17,10 +17,10 @@ use crate::baseline::UNREACHED;
 /// A Huffman table as a JPEG DHT segment defines it. On the heap it holds
 /// [`TABLE_BYTES`] at most: `fast`, and the symbols.
 pub(crate) struct Table {
-    /// For each code of up to [`FAST_BITS`] bits, indexed by the next bits
-    /// of the data: the code's length and symbol. Length 0 for a longer or
-    /// missing code.
-    fast: Vec<(u8, u8)>,
+    /// For each code of up to [`FAST_BITS`] bits, indexed by the next 9
+    /// bits of the data: the code's length and symbol. Length 0 for a
+    /// longer or missing code.
+    fast: Box<[(u8, u8); 1 << FAST_BITS]>,
     /// For each length from 1 to 16: the largest code of that length, or -1
     /// for none, the first code and the index of its symbol.
     max_code: [i32; 17],
@@ -47,7 +47,7 @@ impl Table {
         let mut max_code = [-1i32; 17];
         let mut min_code = [0i32; 17];
         let mut first_index = [0usize; 17];
-        let mut fast = vec![(0u8, 0u8); 1 << FAST_BITS];
+        let mut fast = Box::new([(0u8, 0u8); 1 << FAST_BITS]);
         // The first code of the length, below 2^16 since the all-ones code
         // of each length stays unused, and the index of its symbol.
         let mut code = 0u32;
@@ -105,7 +105,7 @@ impl Table {
     /// The bytes the table holds on the heap.
     #[cfg(test)]
     pub(crate) fn heap_bytes(&self) -> usize {
-        self.fast.capacity() * size_of::<(u8, u8)>() + self.symbols.capacity()
+        size_of_val(&*self.fast) + self.symbols.capacity()
     }
 }
 
@@ -224,11 +224,13 @@ impl<'a> Bits<'a> {
     }
 
     fn symbol(&mut self, table: &Table) -> Result<u8, Refusal> {
-        // `fast` has 2^FAST_BITS entries, so a peek of FAST_BITS bits is
-        // inside it.
-        if let Some(&(length, symbol)) = table.fast.get(usize::from(self.peek(FAST_BITS)))
-            && length > 0
-        {
+        // A peek of FAST_BITS bits is below the length of `fast`, which
+        // the compiler sees from the mask in `peek`, so it drops the check.
+        let &(length, symbol) = table
+            .fast
+            .get(usize::from(self.peek(FAST_BITS)))
+            .ok_or(UNREACHED)?;
+        if length > 0 {
             self.consume(u32::from(length))?;
             return Ok(symbol);
         }
@@ -298,8 +300,8 @@ fn marker_code(bytes: &[u8], at: usize) -> usize {
 
 /// A component of a scan: its sampling factors, and its DC and AC tables.
 pub(crate) struct ScanComponent<'t> {
-    pub(crate) h: u8,
-    pub(crate) v: u8,
+    pub(crate) h: NonZeroU8,
+    pub(crate) v: NonZeroU8,
     pub(crate) dc: &'t Table,
     pub(crate) ac: &'t Table,
 }
@@ -361,10 +363,10 @@ pub(crate) const DC_RANGE: std::ops::RangeInclusive<i32> = -1024..=1023;
 
 /// `samples` times `factor` over `max`, rounded up: the samples of a
 /// component across or down, from the image's.
-fn scaled(samples: u32, factor: u8, max: NonZeroU8) -> u64 {
+fn scaled(samples: u32, factor: NonZeroU8, max: NonZeroU8) -> u64 {
     // A u32 times a u8 fits a u64.
     u64::from(samples)
-        .saturating_mul(u64::from(factor))
+        .saturating_mul(u64::from(factor.get()))
         .div_ceil(u64::from(max.get()))
 }
 
@@ -396,7 +398,7 @@ pub(crate) fn sequential(
         let units = scan
             .components
             .iter()
-            .map(|c| (u32::from(c.h), u32::from(c.v)))
+            .map(|c| (u32::from(c.h.get()), u32::from(c.v.get())))
             .collect();
         (x, y, units)
     };
@@ -618,6 +620,44 @@ mod tests {
         );
     }
 
+    /// A DC coefficient from -1024 to 1023 passes, and one past either
+    /// end is refused for its range.
+    #[test]
+    fn the_dc_range_is_refused_just_outside() {
+        let outside = Err(Refusal::Malformed(
+            "a JPEG DC coefficient outside the range of 8-bit samples",
+        ));
+        // The DC size code `0` for 11 bits, then 11 one bits, 2047, then
+        // the end-of-block code `0`.
+        let ones = [0x7F, 0xF0, 0x00, 0x00, 0xFF, 0xD9];
+        // The DC size code `0`, then 11 zero bits, -2047, then the end of
+        // the block.
+        let zeros = [0x00, 0x00, 0x00, 0x00, 0xFF, 0xD9];
+        let (dc, ac) = (one_code(11), one_code(0));
+        let component = ScanComponent {
+            h: NonZeroU8::MIN,
+            v: NonZeroU8::MIN,
+            dc: &dc,
+            ac: &ac,
+        };
+        for (data, prediction, result) in [
+            (&ones, -1024, Ok(1023)),
+            (&ones, -1023, outside.clone()),
+            (&zeros, 1023, Ok(-1024)),
+            (&zeros, 1022, outside.clone()),
+        ] {
+            let mut predicted = prediction;
+            let mut coefficients = [0; 64];
+            let got = block(
+                &mut bits(data),
+                &component,
+                &mut predicted,
+                &mut coefficients,
+            );
+            assert_eq!(got.map(|()| coefficients[0]), result, "{prediction}");
+        }
+    }
+
     /// Symbols that no baseline encoder writes: a DC difference of more
     /// than 11 bits, an AC value of more than 10 bits, and a run past the
     /// last coefficient. Each code is one bit, so zeros read as the symbol.
@@ -628,8 +668,8 @@ mod tests {
         let check = |dc: u8, ac: u8| {
             let (dc, ac) = (one_code(dc), one_code(ac));
             let component = ScanComponent {
-                h: 1,
-                v: 1,
+                h: NonZeroU8::MIN,
+                v: NonZeroU8::MIN,
                 dc: &dc,
                 ac: &ac,
             };

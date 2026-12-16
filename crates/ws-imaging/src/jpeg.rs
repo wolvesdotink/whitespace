@@ -15,7 +15,9 @@
 
 use std::num::{NonZeroU8, NonZeroU32};
 
-use crate::baseline::{self, Coding, Component, Decoder, Plan, Quantisation, Ratio, UNREACHED};
+use crate::baseline::{
+    self, Coding, Component, Decoder, Plan, Quantisation, Ratio, Step, UNREACHED,
+};
 use crate::entropy::{self, Blocks, MAX_SYMBOLS, NATURAL_ORDER, ScanComponent, Table};
 use crate::raster::{Frame, Layout};
 use crate::{
@@ -52,8 +54,13 @@ impl ScanData {
     /// The scan as the entropy reader takes it.
     fn scan(&self, frame: &FrameHeader) -> Result<entropy::Scan<'_>, Refusal> {
         let missing = Refusal::Malformed("a JPEG scan without its Huffman table");
+        // The walk accepts only a scan of every component of the frame, so
+        // the zip below pairs each component with its selectors.
+        if self.selectors.len() != frame.sampling.len() {
+            return Err(UNREACHED);
+        }
         let mut components = Vec::with_capacity(self.selectors.len());
-        for (&(h, v), &(dc, ac)) in frame.sampling.iter().zip(&self.selectors) {
+        for (&Sampling { h, v }, &(dc, ac)) in frame.sampling.iter().zip(&self.selectors) {
             components.push(ScanComponent {
                 h,
                 v,
@@ -67,12 +74,11 @@ impl ScanData {
                     .ok_or(missing.clone())?,
             });
         }
-        let (h_max, v_max) = frame.max_sampling()?;
         Ok(entropy::Scan {
             width: frame.width,
             height: frame.height,
-            h_max,
-            v_max,
+            h_max: frame.max.h,
+            v_max: frame.max.v,
             components,
             restart_interval: self.restart_interval,
         })
@@ -104,24 +110,33 @@ struct FrameHeader {
     width: u32,
     height: u32,
     precision: u8,
-    /// The horizontal and vertical sampling factors of each component, 1
-    /// to 4.
-    sampling: Vec<(u8, u8)>,
+    /// The sampling factors of each component.
+    sampling: Vec<Sampling>,
+    /// The largest factors across and down.
+    max: Sampling,
     /// The identifier of each component, which scans refer to.
     ids: Vec<u8>,
     /// The quantisation table each component names, 0 to 3.
     tables: Vec<u8>,
 }
 
-impl FrameHeader {
-    /// The largest sampling factors across and down. The walk refuses a
-    /// factor of 0 and a frame without components.
-    fn max_sampling(&self) -> Result<(NonZeroU8, NonZeroU8), Refusal> {
-        let h = self.sampling.iter().map(|s| s.0).max();
-        let v = self.sampling.iter().map(|s| s.1).max();
-        h.and_then(NonZeroU8::new)
-            .zip(v.and_then(NonZeroU8::new))
-            .ok_or(UNREACHED)
+/// The horizontal and vertical sampling factors of a component, 1 to 4,
+/// as the walk reads them from the frame header.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Sampling {
+    h: NonZeroU8,
+    v: NonZeroU8,
+}
+
+impl Sampling {
+    /// The factors of one byte of a frame header, the horizontal factor in
+    /// the high nibble, or `None` for a factor outside 1 to 4.
+    fn of(byte: u8) -> Option<Self> {
+        let factor = |f: u8| NonZeroU8::new(f).filter(|f| f.get() <= 4);
+        Some(Sampling {
+            h: factor(byte >> 4)?,
+            v: factor(byte & 0x0F)?,
+        })
     }
 }
 
@@ -368,8 +383,6 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
                         "a JPEG frame header of the wrong length",
                     ));
                 }
-                let sampling: Vec<(u8, u8)> =
-                    specs.iter().map(|c| (c[1] >> 4, c[1] & 0x0F)).collect();
                 let ids: Vec<u8> = specs.iter().map(|c| c[0]).collect();
                 let tables: Vec<u8> = specs.iter().map(|c| c[2]).collect();
                 if tables.iter().any(|&t| t > 3) {
@@ -377,12 +390,11 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
                         "a JPEG component with a quantisation table other than 0 to 3",
                     ));
                 }
-                if sampling
+                let sampling: Vec<Sampling> = specs
                     .iter()
-                    .any(|&(h, v)| !(1..=4).contains(&h) || !(1..=4).contains(&v))
-                {
-                    return Err(Refusal::Malformed("a JPEG sampling factor outside 1 to 4"));
-                }
+                    .map(|c| Sampling::of(c[1]))
+                    .collect::<Option<_>>()
+                    .ok_or(Refusal::Malformed("a JPEG sampling factor outside 1 to 4"))?;
                 if precision != 8 {
                     return Err(Refusal::Malformed("a JPEG of other than 8 bits"));
                 }
@@ -420,11 +432,22 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
                         "a JPEG side above 65,500, which libjpeg-turbo refuses",
                     ));
                 }
+                let max = sampling.iter().fold(
+                    Sampling {
+                        h: NonZeroU8::MIN,
+                        v: NonZeroU8::MIN,
+                    },
+                    |max, s| Sampling {
+                        h: max.h.max(s.h),
+                        v: max.v.max(s.v),
+                    },
+                );
                 let header = FrameHeader {
                     width,
                     height,
                     precision,
                     sampling,
+                    max,
                     ids,
                     tables,
                 };
@@ -513,9 +536,15 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
                     for ((selected, defined), id) in
                         selected.iter_mut().zip(&mut defined).zip([dc, ac])
                     {
-                        if let (Some(to), Some(from)) = (selected.get_mut(id), defined.get_mut(id))
-                            && to.is_none()
-                        {
+                        // A selector above 3 names no table and selects
+                        // nothing: `ScanData::scan` refuses the scan for
+                        // its missing table. A table that an earlier
+                        // component selected is already moved.
+                        let (Some(to), Some(from)) = (selected.get_mut(id), defined.get_mut(id))
+                        else {
+                            continue;
+                        };
+                        if to.is_none() {
                             *to = from.take();
                         }
                     }
@@ -663,8 +692,8 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
 /// the decoder follows; others use libjpeg's generic upsampler, and two
 /// different ratios would mix routines, which the decoder does not do. An
 /// MCU holds at most 10 blocks (B.2.3), which libjpeg enforces.
-fn check_sampling(sampling: &[(u8, u8)]) -> Result<Option<Ratio>, Refusal> {
-    let [(h_max, v_max), rest @ ..] = sampling else {
+fn check_sampling(sampling: &[Sampling]) -> Result<Option<Ratio>, Refusal> {
+    let [luma, rest @ ..] = sampling else {
         return Ok(None);
     };
     if rest.is_empty() {
@@ -673,29 +702,20 @@ fn check_sampling(sampling: &[(u8, u8)]) -> Result<Option<Ratio>, Refusal> {
     // At most 3 components of 16 blocks: nothing saturates.
     let blocks = sampling
         .iter()
-        .map(|&(h, v)| u32::from(h).saturating_mul(u32::from(v)))
+        .map(|s| u32::from(s.h.get()).saturating_mul(u32::from(s.v.get())))
         .fold(0, u32::saturating_add);
     if blocks > 10 {
         return Err(Refusal::Malformed("a JPEG MCU of more than 10 blocks"));
     }
-    // The walk refused factors of 0 before.
-    let ratio = |&(h, v): &(u8, u8)| match (
-        h_max.checked_rem(h),
-        v_max.checked_rem(v),
-        h_max.checked_div(h),
-        v_max.checked_div(v),
-    ) {
-        (Some(0), Some(0), Some(h), Some(v)) => Some(Ratio { h, v }),
-        _ => None,
+    let ratio = |s: &Sampling| {
+        Some(Ratio {
+            h: Step::between(luma.h, s.h)?,
+            v: Step::between(luma.v, s.v)?,
+        })
     };
     let ratios: Vec<Option<Ratio>> = rest.iter().map(ratio).collect();
     match ratios.as_slice() {
-        &[Some(first), ..]
-            if matches!((first.h, first.v), (1 | 2, 1 | 2))
-                && ratios.iter().all(|r| *r == Some(first)) =>
-        {
-            Ok(Some(first))
-        }
+        &[Some(first), ..] if ratios.iter().all(|r| *r == Some(first)) => Ok(Some(first)),
         _ => Err(Refusal::Malformed(
             "a JPEG chroma sampling other than 4:4:4, 4:2:2, 4:2:0 and 4:4:0",
         )),
@@ -733,54 +753,43 @@ fn colour_transform(
 
 /// The decoder's layout of a frame whose header the walk accepted.
 fn plan(frame: &FrameHeader) -> Result<Plan, Refusal> {
-    let (h_max, v_max) = frame.max_sampling()?;
     let single = frame.sampling.len() == 1;
-    let ratio = check_sampling(&frame.sampling)?.unwrap_or(Ratio { h: 1, v: 1 });
+    let ratio = check_sampling(&frame.sampling)?.unwrap_or(Ratio::FULL);
     // ceil(ceil(a / 8) / b) is ceil(a / 8b).
     let mcus_x = u64::from(frame.width)
         .div_ceil(8)
-        .div_ceil(u64::from(h_max.get()));
-    // Sample rows in a row of MCUs: 8 for each unit of a sampling factor.
-    let rows = |factor: u8| {
-        u32::from(factor)
-            .checked_mul(8)
-            .and_then(NonZeroU32::new)
-            .ok_or(UNREACHED)
-    };
+        .div_ceil(u64::from(frame.max.h.get()));
+    // Sample rows in a row of MCUs: 8 for each unit of a sampling factor,
+    // at most 32.
+    let rows = |factor: NonZeroU8| NonZeroU32::from(factor).saturating_mul(EIGHT);
     let mut components = Vec::with_capacity(frame.sampling.len());
-    for (index, &(h, v)) in frame.sampling.iter().enumerate() {
-        let ratio = if index == 0 {
-            Ratio { h: 1, v: 1 }
-        } else {
-            ratio
-        };
-        let width = frame.width.div_ceil(u32::from(ratio.h));
-        let height = frame.height.div_ceil(u32::from(ratio.v));
+    for (index, &Sampling { h, v }) in frame.sampling.iter().enumerate() {
+        let ratio = if index == 0 { Ratio::FULL } else { ratio };
+        let width = ratio.h.samples(frame.width);
+        let height = ratio.v.samples(frame.height);
         // A scan of one component codes one block per MCU.
         // The stride of a 16-bit width does not saturate.
         let (rows, stride) = if single {
-            (rows(1)?, u64::from(width).div_ceil(8).saturating_mul(8))
+            (EIGHT, u64::from(width).div_ceil(8).saturating_mul(8))
         } else {
             (
-                rows(v)?,
-                mcus_x.saturating_mul(8).saturating_mul(u64::from(h)),
+                rows(v),
+                mcus_x.saturating_mul(8).saturating_mul(u64::from(h.get())),
             )
         };
-        components.push(Component {
-            ratio,
-            width,
-            height,
-            rows,
-            stride: u32::try_from(stride).map_err(|_| Refusal::OverLimit(Limit::Width))?,
-        });
+        let stride = u32::try_from(stride).map_err(|_| Refusal::OverLimit(Limit::Width))?;
+        components.push(Component::new(ratio, width, height, rows, stride));
     }
     Ok(Plan {
         width: frame.width,
         height: frame.height,
-        rows: if single { rows(1)? } else { rows(v_max.get())? },
+        rows: if single { EIGHT } else { rows(frame.max.v) },
         components,
     })
 }
+
+/// Eight, the samples of a block across and down.
+const EIGHT: NonZeroU32 = NonZeroU32::MIN.saturating_add(7);
 
 pub(crate) fn decode(
     bytes: &[u8],

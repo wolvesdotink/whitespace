@@ -39,7 +39,7 @@
 //! Group. The routines follow libjpeg-turbo's source, under the IJG
 //! licence; `licenses/libjpeg-turbo` in this crate holds the notices.
 
-use std::num::NonZeroU32;
+use std::num::{NonZeroU8, NonZeroU32};
 
 use crate::Refusal;
 use crate::entropy::{Blocks, Coefficients, TABLE_BYTES};
@@ -127,7 +127,7 @@ impl Watch for Refuse {
 
     fn output(&mut self, value: i64) -> Result<u8, Refusal> {
         if CLAMPED.contains(&value) {
-            sample(value)
+            Ok(sample(value))
         } else {
             Err(WRAPS)
         }
@@ -137,21 +137,28 @@ impl Watch for Refuse {
 // The arithmetic of the inverse DCT. Its inputs are 16-bit values and its
 // constants below 2^15, so no sum or product of `pass` leaves 2^40; the
 // checks cannot fail, and the compiler drops them where it sees the
-// ranges. `jidctint.c` computes the same in `JLONG`, 64 bits wide.
+// ranges. `jidctint.c` computes the same in `JLONG`, 64 bits wide. These
+// functions and `pass` are inlined into the transform, so that the compiler
+// sees the ranges of their operands: called, `descale` cannot tell that
+// the sum it is given fits, and its check costs a tenth of the transform.
 
+#[inline(always)]
 fn add(a: i64, b: i64) -> Result<i64, Refusal> {
     a.checked_add(b).ok_or(WIDE)
 }
 
+#[inline(always)]
 fn sub(a: i64, b: i64) -> Result<i64, Refusal> {
     a.checked_sub(b).ok_or(WIDE)
 }
 
+#[inline(always)]
 fn mul(a: i64, b: i64) -> Result<i64, Refusal> {
     a.checked_mul(b).ok_or(WIDE)
 }
 
 /// `DESCALE` of `jdct.h`: a right shift by `SHIFT` that rounds half up.
+#[inline(always)]
 fn descale<const SHIFT: u32>(value: i64) -> Result<i64, Refusal> {
     Ok(add(value, const { 1 << (SHIFT - 1) })? >> SHIFT)
 }
@@ -159,6 +166,7 @@ fn descale<const SHIFT: u32>(value: i64) -> Result<i64, Refusal> {
 /// The one-dimensional transform both passes of `jpeg_idct_islow` apply to
 /// a column or a row, without the final descaling: the eight sums before
 /// `DESCALE`, in output order. `input` is in coefficient order.
+#[inline(always)]
 fn pass(input: [i16; 8], watch: &mut impl Watch) -> Result<[i64; 8], Refusal> {
     let [i0, i1, i2, i3, i4, i5, i6, i7] = input.map(i64::from);
     // Even part: the rotator is sqrt(2) * c(-6).
@@ -223,6 +231,10 @@ pub(crate) fn transform(
 /// DC term, a column gives `DESCALE(dc << 13, 11)`, which is `dc << 2`, and
 /// a row gives `DESCALE(w0 << 13, 18)`, which is `DESCALE(w0, 5)`. The
 /// 16-bit sums of such a column or row are its DC term, already bounded.
+/// A block whose AC coefficients are all zero takes both at once: its
+/// first column gives `dc << 2` in every row, its other columns zero, and
+/// each row then `DESCALE(dc << 2, 5)`. The block checks the same values as
+/// it would column by column, less the zeros, which no bound refuses.
 pub(crate) fn islow(
     coefficients: &Coefficients,
     quantisation: &Quantisation,
@@ -232,43 +244,41 @@ pub(crate) fn islow(
     // `DEQUANTIZE`: the coefficient times the table entry. The walk refuses
     // entries above 32767, which libjpeg-turbo's SIMD build reads as
     // negative 16-bit numbers. A 16-bit number times another fits an i64.
-    let mut dequantised = [0i16; 64];
-    for ((d, &c), &q) in dequantised.iter_mut().zip(coefficients).zip(quantisation) {
+    if let [dc, ac @ ..] = coefficients
+        && ac.iter().all(|&c| c == 0)
+    {
+        let [entry, ..] = *quantisation;
+        let dc = watch.dequantised(mul(i64::from(*dc), i64::from(entry))?)?;
+        let w0 = watch.lane(i64::from(dc) << PASS1_BITS)?;
+        out.fill(watch.output(descale::<{ PASS1_BITS + 3 }>(i64::from(w0))?)?);
+        return Ok(());
+    }
+    let mut dequantised = [[0i16; 8]; 8];
+    for ((d, &c), &q) in dequantised
+        .as_flattened_mut()
+        .iter_mut()
+        .zip(coefficients)
+        .zip(quantisation)
+    {
         *d = watch.dequantised(mul(i64::from(c), i64::from(q))?)?;
     }
-    // Pass 1: columns, scaled up by sqrt(8) and by 2^PASS1_BITS. Column
-    // `c` holds the entries `c`, `c + 8` and so on of the row-major block.
-    let mut workspace = [0i16; 64];
-    for column in 0..8 {
-        let mut input = [0i16; 8];
-        for (i, &d) in input
-            .iter_mut()
-            .zip(dequantised.iter().skip(column).step_by(8))
-        {
-            *i = d;
-        }
-        let into = workspace.iter_mut().skip(column).step_by(8);
-        if input[1..].iter().all(|&v| v == 0) {
-            let value = watch.lane(i64::from(input[0]) << PASS1_BITS)?;
-            for w in into {
-                *w = value;
-            }
+    // Pass 1: columns, scaled up by sqrt(8) and by 2^PASS1_BITS. The
+    // columns of the block are the rows of its transpose.
+    let mut columns = [[0i16; 8]; 8];
+    for (input, column) in transpose(dequantised).iter().zip(&mut columns) {
+        if let [dc, 0, 0, 0, 0, 0, 0, 0] = *input {
+            *column = [watch.lane(i64::from(dc) << PASS1_BITS)?; 8];
             continue;
         }
-        for (w, sum) in into.zip(pass(input, watch)?) {
+        for (w, sum) in column.iter_mut().zip(pass(*input, watch)?) {
             *w = watch.lane(descale::<{ CONST_BITS - PASS1_BITS }>(sum)?)?;
         }
     }
     // Pass 2: rows, descaled by 8 and by 2^PASS1_BITS, then range-limited
     // and shifted back to 0 to 255.
-    for (input, output) in workspace
-        .as_chunks::<8>()
-        .0
-        .iter()
-        .zip(out.as_chunks_mut::<8>().0)
-    {
-        if input[1..].iter().all(|&v| v == 0) {
-            let value = descale::<{ PASS1_BITS + 3 }>(i64::from(input[0]))?;
+    for (input, output) in transpose(columns).iter().zip(out.as_chunks_mut::<8>().0) {
+        if let [w0, 0, 0, 0, 0, 0, 0, 0] = *input {
+            let value = descale::<{ PASS1_BITS + 3 }>(i64::from(w0))?;
             output.fill(watch.output(value)?);
             continue;
         }
@@ -279,13 +289,38 @@ pub(crate) fn islow(
     Ok(())
 }
 
+/// The block with its rows as columns.
+fn transpose(block: [[i16; 8]; 8]) -> [[i16; 8]; 8] {
+    let [
+        [a0, a1, a2, a3, a4, a5, a6, a7],
+        [b0, b1, b2, b3, b4, b5, b6, b7],
+        [c0, c1, c2, c3, c4, c5, c6, c7],
+        [d0, d1, d2, d3, d4, d5, d6, d7],
+        [e0, e1, e2, e3, e4, e5, e6, e7],
+        [f0, f1, f2, f3, f4, f5, f6, f7],
+        [g0, g1, g2, g3, g4, g5, g6, g7],
+        [h0, h1, h2, h3, h4, h5, h6, h7],
+    ] = block;
+    [
+        [a0, b0, c0, d0, e0, f0, g0, h0],
+        [a1, b1, c1, d1, e1, f1, g1, h1],
+        [a2, b2, c2, d2, e2, f2, g2, h2],
+        [a3, b3, c3, d3, e3, f3, g3, h3],
+        [a4, b4, c4, d4, e4, f4, g4, h4],
+        [a5, b5, c5, d5, e5, f5, g5, h5],
+        [a6, b6, c6, d6, e6, f6, g6, h6],
+        [a7, b7, c7, d7, e7, f7, g7, h7],
+    ]
+}
+
 /// An output of the second pass shifted back to 0 to 255. Within the span
 /// libjpeg-turbo's range-limit table clamps, which the watcher of
 /// [`transform`] enforces, clamping is what the table does.
-fn sample(value: i64) -> Result<u8, Refusal> {
-    // Flipping the top bit of a byte from -128 to 127 adds 128.
-    let clamped = i8::try_from(value.clamp(-128, 127)).map_err(|_| WRAPS)?;
-    Ok(clamped.cast_unsigned() ^ 0x80)
+fn sample(value: i64) -> u8 {
+    // The low byte of a value from -128 to 127 is its two's complement,
+    // and flipping its top bit adds 128.
+    let [low, ..] = value.clamp(-128, 127).to_le_bytes();
+    low ^ 0x80
 }
 
 /// The sum of the magnitudes of the dequantised coefficients up to which a
@@ -316,15 +351,65 @@ pub(crate) fn check(
     transform(coefficients, quantisation, &mut [0; 64])
 }
 
-/// How far a component is upsampled: luma's sampling factor divided by the
-/// component's, across and down. The decoder takes 1 and 2 each way, which
-/// `jinit_upsampler` maps to its own routines: none (`fullsize_upsample`),
-/// `h2v1`, `h1v2` and `h2v2`. Ratios of 3 or 4, and a component sampled
-/// more finely than luma, go to other routines, which the walk refuses.
+/// How far a component is upsampled along one axis: luma's sampling
+/// factor divided by the component's. The decoder takes 1 and 2, which
+/// `jinit_upsampler` maps to its own routines; 3 and 4, and a component
+/// sampled more finely than luma, go to other routines, which the walk
+/// refuses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Step {
+    One,
+    Two,
+}
+
+impl Step {
+    /// The step from luma's factor to a component's, if it is 1 or 2.
+    pub(crate) fn between(luma: NonZeroU8, own: NonZeroU8) -> Option<Self> {
+        match (luma.get() % own, luma.get() / own) {
+            (0, 1) => Some(Self::One),
+            (0, 2) => Some(Self::Two),
+            _ => None,
+        }
+    }
+
+    /// The component's samples along the axis from the image's: divided by
+    /// the step, rounded up (`downsampled_width` and `downsampled_height`).
+    pub(crate) fn samples(self, image: u32) -> u32 {
+        match self {
+            Self::One => image,
+            Self::Two => image.div_ceil(2),
+        }
+    }
+}
+
+/// How far a component is upsampled, across and down. The pairs map to
+/// `jinit_upsampler`'s routines: none (`fullsize_upsample`), `h2v1`,
+/// `h1v2` and `h2v2`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Ratio {
-    pub(crate) h: u8,
-    pub(crate) v: u8,
+    pub(crate) h: Step,
+    pub(crate) v: Step,
+}
+
+impl Ratio {
+    /// Luma's ratio, and that of every component of a grey image.
+    pub(crate) const FULL: Self = Self {
+        h: Step::One,
+        v: Step::One,
+    };
+}
+
+/// The defect an upsampler returns for rows whose lengths do not fit its
+/// output, which the plan rules out.
+const ROW_LENGTHS: Refusal = Refusal::Defect("a JPEG row of another length than its plan");
+
+/// The low byte of a value from 0 to 255. Each caller's value grows with
+/// each of its operands and is 255 where they are all at their largest:
+/// `(3 * 255 + 255 + 2) >> 2` and `(3 * 1020 + 1020 + 8) >> 4`. So `min`
+/// never changes it; it stands where a cast would wrap.
+fn byte(value: u32) -> u8 {
+    let [low, ..] = value.min(255).to_le_bytes();
+    low
 }
 
 /// `h2v1_fancy_upsample`: each output is 3/4 of the nearer input sample
@@ -332,51 +417,54 @@ pub(crate) struct Ratio {
 /// the first and last column the further sample is the edge sample itself,
 /// which gives the edge sample, as the routine's special cases do.
 pub(crate) fn h2v1_fancy(input: &[u8], out: &mut [u8]) -> Result<(), Refusal> {
-    fancy::<2>(input.iter().map(|&s| u32::from(s)), out, [1, 2])
+    if input.len() != out.len().div_ceil(2) {
+        return Err(ROW_LENGTHS);
+    }
+    fancy::<2>(input.iter().map(|&s| u16::from(s)), out, [1, 2]);
+    Ok(())
 }
 
 /// The horizontal step shared by `h2v1_fancy_upsample` and
 /// `h2v2_fancy_upsample`: from each input value `this`, with `last` and
 /// `next` its neighbours (itself at either end), two outputs:
 /// `(3 this + last + bias) >> SHIFT` and `(3 this + next + bias) >> SHIFT`.
-/// The values are at most 1,020 and the biases at most 8, so the sums stay
-/// below 2^12 and the outputs below 2^(12 - SHIFT): a byte for the shifts
-/// of the two callers.
-fn fancy<const SHIFT: u32>(
-    values: impl Iterator<Item = u32>,
-    out: &mut [u8],
-    biases: [u32; 2],
-) -> Result<(), Refusal> {
+/// The callers' values are at most 1,020 and the biases at most 8, so the
+/// sums stay below 2^12 and the outputs below 2^(12 - SHIFT): a byte for the
+/// shifts of the two callers. The values are 16-bit and the sums 32-bit, so
+/// the type alone shows that no sum saturates, and the compiler drops the
+/// saturation. The caller gives `out.len().div_ceil(2)` values.
+fn fancy<const SHIFT: u32>(values: impl Iterator<Item = u16>, out: &mut [u8], biases: [u32; 2]) {
     let [even_bias, odd_bias] = biases;
-    let output = |this: u32, other: u32, bias: u32| {
-        this.checked_mul(3)
-            .and_then(|v| v.checked_add(other))
-            .and_then(|v| v.checked_add(bias))
-            .and_then(|v| u8::try_from(v >> SHIFT).ok())
-            .ok_or(UNREACHED)
+    let output = |this: u16, other: u16, bias: u32| {
+        byte(
+            u32::from(this)
+                .saturating_mul(3)
+                .saturating_add(u32::from(other))
+                .saturating_add(bias)
+                >> SHIFT,
+        )
     };
+    // Each value with the one after it, if any. The neighbour before the
+    // first value and after the last is the value itself.
     let mut values = values.peekable();
-    let Some(&first) = values.peek() else {
-        return Ok(());
-    };
-    let mut last = first;
+    let mut with_next = std::iter::from_fn(move || {
+        let this = values.next()?;
+        Some((this, values.peek().copied()))
+    });
+    let mut last = None;
     let (pairs, odd) = out.as_chunks_mut::<2>();
-    for pair in pairs {
-        let Some(this) = values.next() else {
-            return Ok(());
-        };
-        let next = values.peek().copied().unwrap_or(this);
+    // There are as many values as pairs, and one more for an odd width.
+    for (pair, (this, next)) in pairs.iter_mut().zip(&mut with_next) {
         *pair = [
-            output(this, last, even_bias)?,
-            output(this, next, odd_bias)?,
+            output(this, last.unwrap_or(this), even_bias),
+            output(this, next.unwrap_or(this), odd_bias),
         ];
-        last = this;
+        last = Some(this);
     }
     // An odd output width ends after the first output of the last value.
-    if let ([even], Some(this)) = (odd, values.next()) {
-        *even = output(this, last, even_bias)?;
+    for (even, (this, _)) in odd.iter_mut().zip(with_next) {
+        *even = output(this, last.unwrap_or(this), even_bias);
     }
-    Ok(())
 }
 
 /// `h2v2_fancy_upsample` for one output row: each column sum is 3 times
@@ -386,12 +474,16 @@ fn fancy<const SHIFT: u32>(
 /// in, `far` the row above it for an even output row and below it for an
 /// odd one.
 pub(crate) fn h2v2_fancy(near: &[u8], far: &[u8], out: &mut [u8]) -> Result<(), Refusal> {
-    // At most 3 * 255 + 255, so the sum does not saturate.
+    if near.len() != out.len().div_ceil(2) || far.len() != near.len() {
+        return Err(ROW_LENGTHS);
+    }
+    // At most 3 * 255 + 255 in a u16, so the sum does not saturate.
     let sums = near
         .iter()
         .zip(far)
-        .map(|(&n, &f)| u32::from(n).saturating_mul(3).saturating_add(u32::from(f)));
-    fancy::<4>(sums, out, [8, 7])
+        .map(|(&n, &f)| u16::from(n).saturating_mul(3).saturating_add(u16::from(f)));
+    fancy::<4>(sums, out, [8, 7]);
+    Ok(())
 }
 
 /// `h1v2_fancy_upsample` for one output row: 3/4 of the nearer row and 1/4
@@ -404,30 +496,49 @@ pub(crate) fn h1v2_fancy(
     below: bool,
     out: &mut [u8],
 ) -> Result<(), Refusal> {
+    if near.len() != out.len() || far.len() != out.len() {
+        return Err(ROW_LENGTHS);
+    }
     let bias = if below { 2 } else { 1 };
     for ((o, &n), &f) in out.iter_mut().zip(near).zip(far) {
-        // At most 3 * 255 + 255 + 2, below 2^10, so a byte after the shift.
-        *o = u32::from(n)
-            .checked_mul(3)
-            .and_then(|v| v.checked_add(u32::from(f)))
-            .and_then(|v| v.checked_add(bias))
-            .and_then(|v| u8::try_from(v >> 2).ok())
-            .ok_or(UNREACHED)?;
+        // At most 3 * 255 + 255 + 2 in a u32, so a byte after the shift.
+        *o = byte(
+            u32::from(n)
+                .saturating_mul(3)
+                .saturating_add(u32::from(f))
+                .saturating_add(bias)
+                >> 2,
+        );
     }
     Ok(())
 }
 
 /// `h2v1_upsample`, and `h2v2_upsample` for one output row: each input
 /// sample twice across.
-pub(crate) fn h2_box(input: &[u8], out: &mut [u8]) {
+pub(crate) fn h2_box(input: &[u8], out: &mut [u8]) -> Result<(), Refusal> {
+    if input.len() != out.len().div_ceil(2) {
+        return Err(ROW_LENGTHS);
+    }
     let (pairs, odd) = out.as_chunks_mut::<2>();
     let mut input = input.iter();
     for (pair, &sample) in pairs.iter_mut().zip(&mut input) {
         *pair = [sample; 2];
     }
-    if let ([last], Some(&sample)) = (odd, input.next()) {
+    for (last, &sample) in odd.iter_mut().zip(input) {
         *last = sample;
     }
+    Ok(())
+}
+
+/// `fullsize_upsample`: the row as it is.
+fn full(input: &[u8], out: &mut [u8]) -> Result<(), Refusal> {
+    if input.len() != out.len() {
+        return Err(ROW_LENGTHS);
+    }
+    for (o, &s) in out.iter_mut().zip(input) {
+        *o = s;
+    }
+    Ok(())
 }
 
 // The fixed-point constants of `jdcolor.c`: `SCALEBITS` 16, and each factor
@@ -453,8 +564,22 @@ pub(crate) struct Colours {
     cb_g: [i32; 256],
 }
 
-/// The tables, computed once by the compiler, which fails the build if any
-/// step overflows.
+/// `value` as an `i16`, or `None` outside its range, for the tables below:
+/// a constant that does not fit fails the build there.
+const fn narrow(value: i32) -> Option<i16> {
+    let [low, high, sign_low, sign_high] = value.to_le_bytes();
+    let narrowed = i16::from_le_bytes([low, high]);
+    // The upper bytes of an i32 that fits 16 bits repeat its sign bit.
+    let sign = if narrowed < 0 { 0xFF } else { 0 };
+    if sign_low == sign && sign_high == sign {
+        Some(narrowed)
+    } else {
+        None
+    }
+}
+
+/// The tables, computed once by the compiler. An overflow in a step, or a
+/// red or blue term that does not fit 16 bits, fails the build.
 pub(crate) static COLOURS: Colours = {
     let mut tables = Colours {
         cr_r: [0; 256],
@@ -477,8 +602,9 @@ pub(crate) static COLOURS: Colours = {
         [cb_g, cb_g_rest @ ..],
     ) = rest
     {
-        *cr_r = ((FIX_1_40200 * x + ONE_HALF) >> SCALEBITS) as i16;
-        *cb_b = ((FIX_1_77200 * x + ONE_HALF) >> SCALEBITS) as i16;
+        *cr_r = narrow((FIX_1_40200 * x + ONE_HALF) >> SCALEBITS).expect("a red term fits 16 bits");
+        *cb_b =
+            narrow((FIX_1_77200 * x + ONE_HALF) >> SCALEBITS).expect("a blue term fits 16 bits");
         *cr_g = -FIX_0_71414 * x;
         // The rounding half is added here, not in the loop.
         *cb_g = -FIX_0_34414 * x + ONE_HALF;
@@ -491,22 +617,23 @@ pub(crate) static COLOURS: Colours = {
 impl Colours {
     /// `ycc_rgb_convert` for one pixel. `range_limit` there is the plain
     /// table of `prepare_range_limit_table`, which clamps to 0 to 255.
-    pub(crate) fn rgb(&self, y: u8, cb: u8, cr: u8) -> Result<[u8; 3], Refusal> {
+    /// The sums are taken in an i64 of 32-bit operands, so the types alone
+    /// show that none saturates, and the compiler drops the saturation.
+    pub(crate) fn rgb(&self, y: u8, cb: u8, cr: u8) -> [u8; 3] {
         use crate::table::by_byte;
-        let y = i32::from(y);
-        let limit = |v: Option<i32>| {
-            v.and_then(|v| u8::try_from(v.clamp(0, 255)).ok())
-                .ok_or(UNREACHED)
+        let y = i64::from(y);
+        let limit = |v: i64| {
+            let [low, ..] = v.clamp(0, 255).to_le_bytes();
+            low
         };
-        // Each green term is below 2^23, so their sum fits.
-        let green = by_byte(&self.cb_g, cb)
-            .checked_add(by_byte(&self.cr_g, cr))
-            .map(|g| g >> SCALEBITS);
-        Ok([
-            limit(y.checked_add(i32::from(by_byte(&self.cr_r, cr))))?,
-            limit(green.and_then(|g| y.checked_add(g)))?,
-            limit(y.checked_add(i32::from(by_byte(&self.cb_b, cb))))?,
-        ])
+        let green = i64::from(by_byte(&self.cb_g, cb))
+            .saturating_add(i64::from(by_byte(&self.cr_g, cr)))
+            >> SCALEBITS;
+        [
+            limit(y.saturating_add(i64::from(by_byte(&self.cr_r, cr)))),
+            limit(y.saturating_add(green)),
+            limit(y.saturating_add(i64::from(by_byte(&self.cb_b, cb)))),
+        ]
     }
 }
 
@@ -529,14 +656,36 @@ pub(crate) struct Component {
     /// ratio, rounded up (`downsampled_width` and `downsampled_height`).
     pub(crate) width: u32,
     pub(crate) height: u32,
-    /// Sample rows in one row of MCUs.
-    pub(crate) rows: NonZeroU32,
     /// Samples across its buffer: the blocks the scan codes in a row of
     /// MCUs, times 8.
     pub(crate) stride: u32,
+    /// The sample rows of its buffer: three rows of MCUs, the one being
+    /// decoded and the two before it, which the vertical upsamplers read
+    /// across.
+    ring: NonZeroU32,
 }
 
 impl Component {
+    /// A component of `rows` sample rows in a row of MCUs, which a sampling
+    /// factor of at most 4 bounds to 32, so the ring of three times that
+    /// does not saturate.
+    pub(crate) fn new(
+        ratio: Ratio,
+        width: u32,
+        height: u32,
+        rows: NonZeroU32,
+        stride: u32,
+    ) -> Self {
+        const THREE: NonZeroU32 = NonZeroU32::MIN.saturating_add(2);
+        Component {
+            ratio,
+            width,
+            height,
+            stride,
+            ring: rows.saturating_mul(THREE),
+        }
+    }
+
     /// The blocks that hold real samples, across and down. libjpeg
     /// transforms only these; the scan also codes blocks past them to fill
     /// its last MCUs.
@@ -544,21 +693,16 @@ impl Component {
         (self.width.div_ceil(8), self.height.div_ceil(8))
     }
 
-    /// The sample rows of its buffer: three rows of MCUs, the one being
-    /// decoded and the two before it, which the vertical upsamplers read
-    /// across.
-    fn ring(&self) -> Result<NonZeroU32, Refusal> {
-        self.rows
-            .checked_mul(NonZeroU32::new(3).ok_or(UNREACHED)?)
-            .ok_or(UNREACHED)
+    /// The bytes of its buffer, the ring's rows of `stride`. It saturates,
+    /// which no limit allows, rather than wraps.
+    fn buffer_bytes(&self) -> u64 {
+        u64::from(self.ring.get()).saturating_mul(u64::from(self.stride))
     }
 
-    /// The bytes of its buffer, [`Self::ring`] rows of `stride`. It
-    /// saturates, which no limit allows, rather than wraps.
-    fn buffer_bytes(&self) -> u64 {
-        u64::from(self.rows.get())
-            .saturating_mul(3)
-            .saturating_mul(u64::from(self.stride))
+    /// Where row `r` of the image's rows of this component starts in its
+    /// buffer, or `None` past the buffer's addresses.
+    fn start(&self, r: u32) -> Option<usize> {
+        ((r % self.ring) as usize).checked_mul(self.stride as usize)
     }
 
     /// The bytes of row `r` of its buffer, clamped into its real rows as
@@ -567,10 +711,7 @@ impl Component {
     /// of the rows of MCUs on either side, which the buffer holds.
     fn row<'b>(&self, buffer: &'b [u8], r: u32) -> Result<&'b [u8], Refusal> {
         let r = r.min(self.height.saturating_sub(1));
-        let start = usize::try_from(r % self.ring()?)
-            .ok()
-            .and_then(|ring_row| ring_row.checked_mul(self.stride as usize));
-        start
+        self.start(r)
             .and_then(|start| Some(start..start.checked_add(self.width as usize)?))
             .and_then(|range| buffer.get(range))
             .ok_or(UNREACHED)
@@ -630,8 +771,8 @@ impl Plan {
 ///   slice, on a 64-bit target).
 /// - The short lists, each of at most four entries: the frame header, the
 ///   plan, the scan's components, selectors and quantisation tables, the
-///   entropy reader's MCU layout and predictions, and the decoder's lists
-///   of buffers. [`LISTS`] bounds them together, as a test sums them.
+///   entropy reader's MCU layout and predictions, and the decoder's list
+///   of planes. [`LISTS`] bounds them together, as a test sums them.
 ///
 /// That is 19,712 bytes. The quantisation tables are arrays, not heap.
 /// The estimate leaves out the metadata the walk parses before the decoder
@@ -642,48 +783,98 @@ pub(crate) const FIXED_BYTES: u64 = 9 * TABLE_BYTES + 256 * 24 + LISTS;
 /// The short lists of [`FIXED_BYTES`] together, at most.
 pub(crate) const LISTS: u64 = 2048;
 
+/// A component, its quantisation table, its buffer and, for a component
+/// after the first, the row it is upsampled into, kept together so that no
+/// list of one can be shorter than another.
+struct Plane<'p> {
+    component: &'p Component,
+    quantisation: &'p Quantisation,
+    buffer: Vec<u8>,
+    /// Empty for luma, which is not upsampled. A chroma component that is
+    /// not upsampled leaves it unused, and the plan's estimate counts it.
+    upsampled: Vec<u8>,
+}
+
+impl Plane<'_> {
+    /// The component's samples for output row `y`: its own row where it is
+    /// not upsampled, and otherwise `upsampled`, filled from its rows.
+    fn upsample(&mut self, y: u32) -> Result<&[u8], Refusal> {
+        let Plane {
+            component,
+            buffer,
+            upsampled: out,
+            ..
+        } = self;
+        let row = |r: u32| component.row(buffer, r);
+        let narrow = component.width <= 2;
+        match (component.ratio.h, component.ratio.v) {
+            (Step::One, Step::One) => return row(y),
+            (Step::Two, Step::One) if narrow => h2_box(row(y)?, out),
+            (Step::Two, Step::One) => h2v1_fancy(row(y)?, out),
+            (Step::Two, Step::Two) if narrow => h2_box(row(y / 2)?, out),
+            (h, Step::Two) => {
+                let near = y / 2;
+                let below = y % 2 == 1;
+                // The row above the first is the first, and the row below
+                // the last the last, which `row` clamps.
+                let far = if below {
+                    near.saturating_add(1)
+                } else {
+                    near.saturating_sub(1)
+                };
+                match h {
+                    Step::Two => h2v2_fancy(row(near)?, row(far)?, out),
+                    Step::One => h1v2_fancy(row(near)?, row(far)?, below, out),
+                }
+            }
+        }?;
+        Ok(out)
+    }
+}
+
 /// The decoder: transforms the blocks the entropy reader gives into the
 /// buffer of their component, and turns each row of MCUs into output rows
 /// once the row after it is in, which the vertical upsamplers need.
 pub(crate) struct Decoder<'p> {
     plan: &'p Plan,
     coding: Coding,
-    /// The quantisation table of each component.
-    quantisation: &'p [Quantisation],
-    /// The buffer of each component, in the order of the plan.
-    buffers: Vec<Vec<u8>>,
-    /// An upsampled row of each component after the first.
-    upsampled: Vec<Vec<u8>>,
+    /// One for each component, in the order of the plan.
+    planes: Vec<Plane<'p>>,
     pixels: Vec<u8>,
 }
 
 impl<'p> Decoder<'p> {
     /// A decoder for `plan`, with its buffers, that gives the pixels in
-    /// `coding`. The caller has checked [`Plan::decoded_bytes`] against the
-    /// limit.
+    /// `coding`, with a quantisation table for each component. The caller
+    /// has checked [`Plan::decoded_bytes`] against the limit.
     pub(crate) fn new(
         plan: &'p Plan,
         coding: Coding,
         quantisation: &'p [Quantisation],
     ) -> Result<Self, Refusal> {
+        if quantisation.len() != plan.components.len() {
+            return Err(UNREACHED);
+        }
         let size = |bytes: u64| {
             usize::try_from(bytes).map_err(|_| Refusal::OverLimit(crate::Limit::DecodedBytes))
         };
-        let mut buffers = Vec::with_capacity(plan.components.len());
-        for component in &plan.components {
-            buffers.push(crate::allocate(size(component.buffer_bytes())?)?);
-        }
-        let mut upsampled = Vec::with_capacity(plan.components.len());
-        for _ in plan.components.iter().skip(1) {
-            upsampled.push(crate::allocate(size(u64::from(plan.width))?)?);
+        let mut planes = Vec::with_capacity(plan.components.len());
+        for (index, (component, quantisation)) in
+            plan.components.iter().zip(quantisation).enumerate()
+        {
+            let upsampled = if index == 0 { 0 } else { u64::from(plan.width) };
+            planes.push(Plane {
+                component,
+                quantisation,
+                buffer: crate::allocate(size(component.buffer_bytes())?)?,
+                upsampled: crate::allocate(size(upsampled)?)?,
+            });
         }
         let pixels = crate::allocate(size(plan.output_bytes())?)?;
         Ok(Decoder {
             plan,
             coding,
-            quantisation,
-            buffers,
-            upsampled,
+            planes,
             pixels,
         })
     }
@@ -700,8 +891,13 @@ impl<'p> Decoder<'p> {
     /// Writes the output rows of MCU row `mcu_row`.
     fn emit(&mut self, mcu_row: u32) -> Result<(), Refusal> {
         let plan = self.plan;
-        let (Some(luma), Some(luma_buffer)) = (plan.components.first(), self.buffers.first())
-        else {
+        let Decoder {
+            coding,
+            planes,
+            pixels: image,
+            ..
+        } = self;
+        let [luma, chroma @ ..] = planes.as_mut_slice() else {
             return Err(UNREACHED);
         };
         let row_bytes = usize::try_from(u64::from(plan.width).saturating_mul(plan.channels()))
@@ -709,62 +905,17 @@ impl<'p> Decoder<'p> {
         let first = mcu_row.saturating_mul(plan.rows.get());
         let end = first.saturating_add(plan.rows.get()).min(plan.height);
         for y in first..end {
-            // Upsample each component after the first into its row. The
-            // decoder made one buffer for each component and one row for
-            // each after the first, so the lists pair up.
-            for ((out, component), buffer) in self
-                .upsampled
-                .iter_mut()
-                .zip(plan.components.iter().skip(1))
-                .zip(self.buffers.iter().skip(1))
-            {
-                let row = |r: u32| component.row(buffer, r);
-                let narrow = component.width <= 2;
-                match (component.ratio.h, component.ratio.v) {
-                    (1, 1) => {
-                        for (o, &s) in out.iter_mut().zip(row(y)?) {
-                            *o = s;
-                        }
-                    }
-                    (2, 1) if narrow => h2_box(row(y)?, out),
-                    (2, 1) => h2v1_fancy(row(y)?, out)?,
-                    (2, 2) if narrow => h2_box(row(y / 2)?, out),
-                    (h, 2) => {
-                        let near = y / 2;
-                        let below = y % 2 == 1;
-                        // The row above the first is the first, and the
-                        // row below the last the last, which `row` clamps.
-                        let far = if below {
-                            near.saturating_add(1)
-                        } else {
-                            near.saturating_sub(1)
-                        };
-                        if h == 2 {
-                            h2v2_fancy(row(near)?, row(far)?, out)?;
-                        } else {
-                            h1v2_fancy(row(near)?, row(far)?, below, out)?;
-                        }
-                    }
-                    // The walk accepts no other ratio.
-                    _ => return Err(UNREACHED),
-                }
-            }
-            let luma = luma.row(luma_buffer, y)?;
+            let luma = luma.component.row(&luma.buffer, y)?;
             let out = (y as usize)
                 .checked_mul(row_bytes)
                 .and_then(|start| Some(start..start.checked_add(row_bytes)?))
-                .and_then(|range| self.pixels.get_mut(range))
+                .and_then(|range| image.get_mut(range))
                 .ok_or(UNREACHED)?;
-            match (self.coding, &self.upsampled[..]) {
-                (Coding::Grey, _) => {
-                    for (o, &s) in out.iter_mut().zip(luma) {
-                        *o = s;
-                    }
-                }
+            match (*coding, &mut *chroma) {
+                (Coding::Grey, []) => full(luma, out)?,
                 (Coding::Rgb, [g, b]) => {
-                    for (((pixel, &r), &g), &b) in out
-                        .as_chunks_mut::<3>()
-                        .0
+                    let (g, b) = (g.upsample(y)?, b.upsample(y)?);
+                    for (((pixel, &r), &g), &b) in pixels(out, [luma, g, b])?
                         .iter_mut()
                         .zip(luma)
                         .zip(g)
@@ -774,23 +925,37 @@ impl<'p> Decoder<'p> {
                     }
                 }
                 (Coding::YCbCr, [cb, cr]) => {
-                    for (((pixel, &y), &cb), &cr) in out
-                        .as_chunks_mut::<3>()
-                        .0
-                        .iter_mut()
-                        .zip(luma)
-                        .zip(cb)
-                        .zip(cr)
-                    {
-                        *pixel = COLOURS.rgb(y, cb, cr)?;
-                    }
+                    let (cb, cr) = (cb.upsample(y)?, cr.upsample(y)?);
+                    convert(pixels(out, [luma, cb, cr])?, luma, cb, cr);
                 }
                 // The plan has one component for grey and three otherwise.
-                (Coding::Rgb | Coding::YCbCr, _) => return Err(UNREACHED),
+                (Coding::Grey | Coding::Rgb | Coding::YCbCr, _) => return Err(UNREACHED),
             }
         }
         Ok(())
     }
+}
+
+/// `ycc_rgb_convert` for one row: the pixels from rows of Y, Cb and Cr of
+/// their length. It stays out of [`Decoder::emit`]: inlined there, the
+/// loop compiled to code that took half as long again on a 4:4:4 image.
+#[inline(never)]
+fn convert(out: &mut [[u8; 3]], luma: &[u8], cb: &[u8], cr: &[u8]) {
+    for (((pixel, &y), &cb), &cr) in out.iter_mut().zip(luma).zip(cb).zip(cr) {
+        *pixel = COLOURS.rgb(y, cb, cr);
+    }
+}
+
+/// An output row of three channels as pixels, when each of `rows` holds a
+/// sample for each pixel, so that the zips over them end together.
+fn pixels<'o>(out: &'o mut [u8], rows: [&[u8]; 3]) -> Result<&'o mut [[u8; 3]], Refusal> {
+    let (pixels, []) = out.as_chunks_mut::<3>() else {
+        return Err(ROW_LENGTHS);
+    };
+    if rows.iter().any(|row| row.len() != pixels.len()) {
+        return Err(ROW_LENGTHS);
+    }
+    Ok(pixels)
 }
 
 impl Blocks for Decoder<'_> {
@@ -801,32 +966,32 @@ impl Blocks for Decoder<'_> {
         y: u32,
         coefficients: &Coefficients,
     ) -> Result<(), Refusal> {
-        let (Some(plan), Some(quantisation), Some(buffer)) = (
-            self.plan.components.get(component),
-            self.quantisation.get(component),
-            self.buffers.get_mut(component),
-        ) else {
+        let Some(plane) = self.planes.get_mut(component) else {
             return Err(UNREACHED);
         };
-        let (across, down) = plan.blocks();
+        let (across, down) = plane.component.blocks();
         if x >= across || y >= down {
             return Ok(());
         }
         let mut samples = [0u8; 64];
-        transform(coefficients, quantisation, &mut samples)?;
-        let ring = plan.ring()?;
-        let stride = plan.stride as usize;
-        let (Some(top), Some(left)) = (y.checked_mul(8), (x as usize).checked_mul(8)) else {
-            return Err(UNREACHED);
-        };
-        for (line, r) in samples.as_chunks::<8>().0.iter().zip(top..) {
-            let out = usize::try_from(r % ring)
-                .ok()
-                .and_then(|ring_row| ring_row.checked_mul(stride)?.checked_add(left))
-                .and_then(|start| buffer.get_mut(start..))
+        transform(coefficients, plane.quantisation, &mut samples)?;
+        // The block's eight rows follow each other in the buffer: the ring
+        // holds a whole number of rows of blocks, so it does not wrap
+        // inside one.
+        let mut rest = y
+            .checked_mul(8)
+            .and_then(|top| plane.component.start(top))
+            .and_then(|start| plane.buffer.get_mut(start..))
+            .ok_or(UNREACHED)?;
+        let (left, stride) = ((x as usize).checked_mul(8), plane.component.stride as usize);
+        for line in samples.as_chunks::<8>().0 {
+            let (row, after) = rest.split_at_mut_checked(stride).ok_or(UNREACHED)?;
+            let out = left
+                .and_then(|left| row.get_mut(left..))
                 .and_then(<[u8]>::first_chunk_mut::<8>)
                 .ok_or(UNREACHED)?;
             *out = *line;
+            rest = after;
         }
         Ok(())
     }
@@ -843,9 +1008,9 @@ impl Blocks for Decoder<'_> {
 mod tests {
     use super::*;
 
-    /// Records every value the transform bounds, in order. It narrows a
-    /// 16-bit value as [`Refuse`] does, since the arithmetic after it takes
-    /// 16 bits, and refuses no output.
+    /// Records every value the transform bounds, in order, then refuses
+    /// what [`Refuse`] refuses, so the last value of a refused block is the
+    /// one that broke its bound.
     #[derive(Default)]
     struct Record {
         dequantised: Vec<i64>,
@@ -866,7 +1031,123 @@ mod tests {
 
         fn output(&mut self, value: i64) -> Result<u8, Refusal> {
             self.outputs.push(value);
-            sample(value)
+            Refuse.output(value)
+        }
+    }
+
+    /// The transform of a block of the coefficients `entries`, each a
+    /// natural-order position and a value, with every table entry `q`:
+    /// its result and what it recorded.
+    fn run(entries: &[(usize, i16)], q: u16) -> (Result<(), Refusal>, Record) {
+        let mut block = [0i16; 64];
+        for &(k, value) in entries {
+            block[k] = value;
+        }
+        let mut record = Record::default();
+        let result = islow(&block, &[q; 64], &mut [0; 64], &mut record);
+        (result, record)
+    }
+
+    /// The transform refuses a block just outside each of its bounds for
+    /// that bound, at the value that leaves it, and lets one just inside
+    /// pass that bound, whatever it meets later. A bound that saturated or
+    /// clamped instead would pass the block on with a wrong value.
+    #[test]
+    fn each_bound_of_the_transform_refuses_just_outside() {
+        // The dequantised coefficient: the product reaches the watcher
+        // whole. Inside, a coefficient of 32767 or -32768 then leaves a
+        // lane, 4 times it. The DC term of a block of nothing else takes
+        // the block's shortcut, a first AC term the full path.
+        for k in [0, 1] {
+            for (c, q, product, result) in [
+                (32767, 1, 32767, Err(WIDE)),
+                (16384, 2, 32768, Err(DEQUANTISED)),
+                (-32768, 1, -32768, Err(WIDE)),
+                (-10923, 3, -32769, Err(DEQUANTISED)),
+            ] {
+                let (got, record) = run(&[(k, c)], q);
+                assert_eq!(got, result, "{k}: {c} * {q}");
+                let at = record.dequantised.iter().position(|&d| d != 0);
+                assert_eq!(at, Some(k), "{k}: {c} * {q}");
+                assert_eq!(record.dequantised.get(k), Some(&product), "{k}: {c} * {q}");
+            }
+        }
+        // The 16-bit sums of the first pass, in0 + in4, in0 - in4,
+        // in7 + in3 and in5 + in1 of a column: entries in rows 0 and 4,
+        // 7 and 3, 5 and 1 of column 0. Each is the lane of its index in
+        // the column's four sums; just outside, the transform stops there.
+        for (entries, lane, value) in [
+            ([(0, 16384), (32, 16383)], 0, 32767),
+            ([(0, 16384), (32, 16384)], 0, 32768),
+            ([(0, -16384), (32, -16384)], 0, -32768),
+            ([(0, -16384), (32, -16385)], 0, -32769),
+            ([(0, 16384), (32, -16383)], 1, 32767),
+            ([(0, 16384), (32, -16384)], 1, 32768),
+            ([(56, 16384), (24, 16383)], 2, 32767),
+            ([(56, 16384), (24, 16384)], 2, 32768),
+            ([(40, -16384), (8, -16384)], 3, -32768),
+            ([(40, -16384), (8, -16385)], 3, -32769),
+        ] {
+            check_lane(&entries, lane, value);
+        }
+        // The outputs of the first pass: a block of only a DC term gives
+        // 4 times it, and a column with a DC of 8189 and a first AC term of
+        // 2 gives 32767 in its first row, of 8191 and 1, 32770. They follow
+        // the column's four sums, unless a shortcut skips them.
+        check_lane(&[(0, 8191)], 0, 32764);
+        check_lane(&[(0, 8192)], 0, 32768);
+        check_lane(&[(0, -8192)], 0, -32768);
+        check_lane(&[(0, -8193)], 0, -32772);
+        check_lane(&[(0, 8189), (8, 2)], 4, 32767);
+        check_lane(&[(0, 8191), (8, 1)], 4, 32770);
+        // The 16-bit sums of the second pass: DC terms in row 0 give each
+        // row 4 times them, so the sums of columns 0 and 4, 7 and 3, 5 and
+        // 1 are lanes 8 to 11, after the eight columns' shortcuts.
+        for (entries, lane, value) in [
+            ([(0, 4096), (4, 4095)], 8, 32764),
+            ([(0, 4096), (4, 4096)], 8, 32768),
+            ([(0, -4096), (4, -4096)], 8, -32768),
+            ([(0, -4096), (4, -4097)], 8, -32772),
+            ([(0, 4096), (4, -4095)], 9, 32764),
+            ([(0, 4096), (4, -4096)], 9, 32768),
+            ([(7, 4096), (3, 4095)], 10, 32764),
+            ([(7, 4096), (3, 4096)], 10, 32768),
+            ([(5, -4096), (1, -4096)], 11, -32768),
+            ([(5, -4096), (1, -4097)], 11, -32772),
+        ] {
+            check_lane(&entries, lane, value);
+        }
+        // The output span: a block of only a DC term gives
+        // DESCALE(4 dc, 5) in every sample, one output for the block.
+        for (dc, output, result) in [
+            (4091, 511, Ok(())),
+            (4092, 512, Err(WRAPS)),
+            (-4100, -512, Ok(())),
+            (-4101, -513, Err(WRAPS)),
+        ] {
+            let (got, record) = run(&[(0, dc)], 1);
+            assert_eq!(got, result, "{dc}");
+            assert_eq!(record.outputs.last(), Some(&output), "{dc}");
+            assert_eq!(record.outputs.len(), 1);
+        }
+    }
+
+    /// The block of `entries`, with table entries of 1, reaches `value` at
+    /// lane `lane`. Inside the range of an `i16` the transform goes past
+    /// it, to another lane or an output; outside, it refuses the block
+    /// there as leaving 16 bits.
+    fn check_lane(entries: &[(usize, i16)], lane: usize, value: i64) {
+        let (got, record) = run(entries, 1);
+        assert_eq!(record.lanes.get(lane), Some(&value), "{entries:?}");
+        if LANE.contains(&value) {
+            assert!(
+                record.lanes.len() > lane + 1 || !record.outputs.is_empty(),
+                "{entries:?}"
+            );
+            assert_ne!(got, Err(DEQUANTISED), "{entries:?}");
+        } else {
+            assert_eq!(record.lanes.len(), lane + 1, "{entries:?}");
+            assert_eq!(got, Err(WIDE), "{entries:?}");
         }
     }
 
@@ -937,10 +1218,10 @@ mod tests {
         let table = range_limit_table();
         let shown = |x: i64| table[(x & 1023) as usize];
         for x in CLAMPED {
-            assert_eq!(Ok(shown(x)), sample(x), "{x}");
+            assert_eq!(shown(x), sample(x), "{x}");
         }
-        assert_ne!(Ok(shown(CLAMPED.end() + 1)), sample(CLAMPED.end() + 1));
-        assert_ne!(Ok(shown(CLAMPED.start() - 1)), sample(CLAMPED.start() - 1));
+        assert_ne!(shown(CLAMPED.end() + 1), sample(CLAMPED.end() + 1));
+        assert_ne!(shown(CLAMPED.start() - 1), sample(CLAMPED.start() - 1));
     }
 
     #[test]
@@ -963,7 +1244,7 @@ mod tests {
             assert_eq!(LANE.contains(&value), ok, "{value}");
         }
         for (value, ok) in [(511, true), (512, false), (-512, true), (-513, false)] {
-            let output = if ok { sample(value) } else { Err(WRAPS) };
+            let output = if ok { Ok(sample(value)) } else { Err(WRAPS) };
             assert_eq!(refuse.output(value), output, "{value}");
         }
     }
@@ -997,16 +1278,39 @@ mod tests {
         );
         assert_eq!(record.outputs.len(), 64);
 
-        // A block with only a DC term takes both shortcuts: each column
-        // gives one value, each row one output.
+        // A block with only a DC term takes the block's shortcut: one
+        // dequantised value, one lane and one output, which fills it.
         let mut dc = [0i16; 64];
         dc[0] = 100;
         let mut record = Record::default();
         let mut out = [0; 64];
         islow(&dc, &quantisation, &mut out, &mut record).unwrap();
-        assert_eq!(record.lanes, [2000, 0, 0, 0, 0, 0, 0, 0]);
-        assert_eq!(record.outputs, [63; 8]);
+        assert_eq!(record.dequantised, [500]);
+        assert_eq!(record.lanes, [2000]);
+        assert_eq!(record.outputs, [63]);
         assert_eq!(out, [191; 64]);
+    }
+
+    /// The shortcuts give what the full computation gives: a column of
+    /// only a DC term `dc << 2` in each row, and a row of only `w0`
+    /// `DESCALE(w0, 5)` in each column, for every 16-bit value.
+    #[test]
+    fn the_shortcuts_are_the_full_computation() {
+        for value in i16::MIN..=i16::MAX {
+            let input = [value, 0, 0, 0, 0, 0, 0, 0];
+            let sums = pass(input, &mut Record::default()).unwrap();
+            let wide = i64::from(value);
+            for sum in sums {
+                assert_eq!(
+                    descale::<{ CONST_BITS - PASS1_BITS }>(sum),
+                    Ok(wide << PASS1_BITS)
+                );
+                assert_eq!(
+                    descale::<{ CONST_BITS + PASS1_BITS + 3 }>(sum),
+                    descale::<{ PASS1_BITS + 3 }>(wide)
+                );
+            }
+        }
     }
 
     /// Each shortcut gives what the full computation gives.
@@ -1111,8 +1415,38 @@ mod tests {
         h1v2_fancy(&[0, 1, 255], &[2, 0, 254], true, &mut column).unwrap();
         assert_eq!(column, [1, 1, 255]);
         let mut boxed = [0; 3];
-        h2_box(&[7, 9], &mut boxed);
+        h2_box(&[7, 9], &mut boxed).unwrap();
         assert_eq!(boxed, [7, 7, 9]);
+    }
+
+    /// An upsampler given rows that do not fit its output, which the plan
+    /// rules out, returns the defect rather than leave samples unwritten,
+    /// and so does a row of pixels whose components are of other lengths.
+    #[test]
+    fn rows_of_another_length_are_a_defect() {
+        let mut out = [0; 4];
+        assert_eq!(h2v1_fancy(&[1], &mut out), Err(ROW_LENGTHS));
+        assert_eq!(h2v1_fancy(&[1, 2, 3], &mut out), Err(ROW_LENGTHS));
+        assert_eq!(h2v2_fancy(&[1, 2], &[1], &mut out), Err(ROW_LENGTHS));
+        assert_eq!(h2v2_fancy(&[1], &[1, 2], &mut out), Err(ROW_LENGTHS));
+        assert_eq!(
+            h1v2_fancy(&[1, 2, 3, 4], &[1, 2, 3], true, &mut out),
+            Err(ROW_LENGTHS)
+        );
+        assert_eq!(
+            h1v2_fancy(&[1, 2, 3], &[1, 2, 3, 4], true, &mut out),
+            Err(ROW_LENGTHS)
+        );
+        assert_eq!(h2_box(&[1], &mut out), Err(ROW_LENGTHS));
+        assert_eq!(full(&[1, 2, 3], &mut out), Err(ROW_LENGTHS));
+        let mut row = [0; 6];
+        let (two, three) = ([1, 2].as_slice(), [1, 2, 3].as_slice());
+        assert!(pixels(&mut row, [two, two, two]).is_ok());
+        assert_eq!(pixels(&mut row, [two, two, three]).err(), Some(ROW_LENGTHS));
+        assert_eq!(
+            pixels(&mut row[..5], [two, two, two]).err(),
+            Some(ROW_LENGTHS)
+        );
     }
 
     /// Values from `ycc_rgb_convert`'s formula, computed outside the crate.
@@ -1131,7 +1465,7 @@ mod tests {
             ((100, 1, 254), [255, 54, 0]),
             ((200, 200, 57), [100, 226, 255]),
         ] {
-            assert_eq!(colours.rgb(y, cb, cr), Ok(rgb), "{y} {cb} {cr}");
+            assert_eq!(colours.rgb(y, cb, cr), rgb, "{y} {cb} {cr}");
         }
     }
 }
