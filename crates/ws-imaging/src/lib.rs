@@ -167,6 +167,15 @@ impl RustProcessor {
                 });
             }
         }
+        // Every frame holds exactly its pixels; the property tests run
+        // with this check on.
+        let sink = &mut |frame: &Frame<'_>, orientation| {
+            debug_assert_eq!(
+                frame.pixels.len() as u64,
+                u64::from(frame.width) * u64::from(frame.height) * frame.layout.channels() as u64
+            );
+            sink(frame, orientation);
+        };
         match declared {
             ImageType::Jpeg => jpeg::decode(bytes, &self.limits, sink),
             ImageType::Png => png::decode(bytes, &self.limits, sink),

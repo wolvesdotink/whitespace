@@ -1,5 +1,7 @@
 //! Property tests: arbitrary and mutated bytes never panic, never pass the
-//! limits and never take long.
+//! limits and never take long; every decoded frame holds exactly its
+//! pixels (checked inside the crate in test builds); and a JPEG the walk
+//! refuses is refused before the decoder allocates.
 //!
 //! The limits here are small, so that each case bounds the work: at most
 //! 4096 pixels and 8 frames per input. Every call must return within a
@@ -88,12 +90,24 @@ fn seeds() -> &'static [(ImageType, Vec<u8>)] {
 
 /// The seeds, and images the walk refuses that mutations may turn into
 /// others: a progressive JPEG, whose frame marker one bit away is a
-/// baseline one with the scan headers of a progressive file.
+/// baseline one with the scan headers of a progressive file; and the JPEG
+/// cases of the reference test, among them every accepted sampling and
+/// blocks just inside and just outside each bound of the decoder.
 fn mutation_seeds() -> &'static [(ImageType, Vec<u8>)] {
     static SEEDS: OnceLock<Vec<(ImageType, Vec<u8>)>> = OnceLock::new();
     SEEDS.get_or_init(|| {
         let mut all = seeds().to_vec();
         all.push((ImageType::Jpeg, fixture("progressive.jpg")));
+        let cases = include_str!("fixtures/reference.txt");
+        for line in cases.lines().filter(|l| l.starts_with("jpeg ")) {
+            let hex = line.rsplit(' ').next().unwrap();
+            let bytes = hex
+                .as_bytes()
+                .chunks(2)
+                .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
+                .collect();
+            all.push((ImageType::Jpeg, bytes));
+        }
         all
     })
 }
@@ -118,9 +132,29 @@ fn check(bytes: &[u8], kind: ImageType) {
             );
             assert!(derived.hints.luminance <= 1000);
             assert!(derived.preview.bytes.len() <= PREVIEW_MAX_BYTES);
+            // The preview is the shown image, at most 128 pixels on its
+            // longer side.
+            let (width, height) = info.display_size();
+            let (preview_width, preview_height) = (derived.preview.width, derived.preview.height);
+            assert_eq!(
+                preview_width.max(preview_height),
+                width.max(height).min(128)
+            );
+            assert!(preview_width >= 1 && preview_height >= 1);
         }
         (Err(a), Err(ws_imaging::DeriveError::Refused(b))) => assert_eq!(a, b),
         other => panic!("inspect and derive disagree: {other:?}"),
+    }
+    // The JPEG walk reads the whole file before the decoder allocates, so a
+    // JPEG it refuses is refused the same way under a limit no decode fits.
+    if kind == ImageType::Jpeg
+        && let Err(refusal) = &inspected
+    {
+        let none = RustProcessor::new(Limits {
+            max_decoded_bytes: 1,
+            ..LIMITS
+        });
+        assert_eq!(none.inspect(bytes, kind).as_ref(), Err(refusal));
     }
     if let Err(refusal) = &inspected {
         // Every refusal has one of the documented codes.
