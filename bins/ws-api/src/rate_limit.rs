@@ -205,15 +205,11 @@ impl<K: Copy + Ord + Hash> Table<K> {
             return Err(wait);
         }
         for (key, tat, next) in admitted {
-            match tat {
-                Some(old) => {
-                    self.by_time.remove(&(old, key));
-                }
-                None => {
-                    if self.times.len() >= self.capacity {
-                        self.evict_one(keys);
-                    }
-                }
+            // A key of this call that an earlier key of it evicted is no
+            // longer held, so it comes back as a new key, within capacity.
+            let held = tat.is_some_and(|old| self.by_time.remove(&(old, key)));
+            if !held && self.times.len() >= self.capacity {
+                self.evict_one(keys);
             }
             self.times.insert(key, next);
             self.by_time.insert((next, key));
@@ -815,6 +811,19 @@ mod tests {
         let mut tiny = Table::new(1);
         assert_eq!(tiny.admit_all(&[("a", one), ("b", one)], 0), Ok(()));
         assert_eq!(tiny.len(), 1);
+    }
+
+    #[test]
+    fn a_key_of_the_call_that_the_call_evicted_comes_back_within_capacity() {
+        let two = quota(2, 60);
+        let mut tiny = Table::new(1);
+        assert_eq!(tiny.admit("b", 0, &two), Ok(()));
+        // Inserting "a" evicts "b", the only key held; "b" then comes back
+        // as a new key and evicts "a", so the table keeps to its capacity.
+        assert_eq!(tiny.admit_all(&[("a", two), ("b", two)], 0), Ok(()));
+        assert_eq!(tiny.len(), 1);
+        // "b" kept the debt of both its requests.
+        assert_eq!(tiny.admit("b", 0, &two), Err(30 * SEC));
     }
 
     #[test]
