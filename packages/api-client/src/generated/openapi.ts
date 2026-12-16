@@ -1831,7 +1831,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `rate_limited`: the client sent too many requests of the rate limit class `key_directory`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `key_directory`. The response includes `Retry-After` in seconds. */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -1901,7 +1901,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `rate_limited`: the client sent too many requests of the rate limit class `key_directory`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `key_directory`. The response includes `Retry-After` in seconds. */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -1950,7 +1950,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `rate_limited`: the client sent too many requests of the rate limit class `key_directory`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `key_directory`. The response includes `Retry-After` in seconds. */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -2011,7 +2011,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `rate_limited`: the client sent too many requests of the rate limit class `key_directory`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `key_directory`. The response includes `Retry-After` in seconds. */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -2081,7 +2081,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `rate_limited`: the client sent too many requests of the rate limit class `key_directory`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `key_directory`. The response includes `Retry-After` in seconds. */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -2121,7 +2121,7 @@ export interface operations {
                     "application/json": components["schemas"]["Health"];
                 };
             };
-            /** @description `rate_limited`: the client sent too many requests of the rate limit class `health`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `health`. The response includes `Retry-After` in seconds. */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -2217,7 +2217,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_creation`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_creation`. The response includes `Retry-After` in seconds. */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -2375,7 +2375,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_deletion`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_deletion`. The response includes `Retry-After` in seconds. */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -2465,7 +2465,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_deletion`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_deletion`. The response includes `Retry-After` in seconds. */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -2713,7 +2713,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `rate_limited`: the client sent too many requests of the rate limit class `device_keys`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `device_keys`. The response includes `Retry-After` in seconds. */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -2803,7 +2803,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `rate_limited`: the client sent too many requests of the rate limit class `device_keys`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `device_keys`. The response includes `Retry-After` in seconds. */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -2845,7 +2845,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_creation`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_creation`. The response includes `Retry-After` in seconds. */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -3266,7 +3266,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `rate_limited`: the client sent too many requests of the rate limit class `post_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `post_read`. The response includes `Retry-After` in seconds. */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -3428,7 +3428,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `rate_limited`: the client sent too many requests of the rate limit class `post_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `post_read`. The response includes `Retry-After` in seconds. */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -3690,7 +3690,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `rate_limited`: the client sent too many requests of the rate limit class `handle_lookup`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `handle_lookup`. The response includes `Retry-After` in seconds. */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -3954,7 +3954,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `rate_limited`: the client sent too many requests of the rate limit class `handle_lookup`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `handle_lookup`. The response includes `Retry-After` in seconds. */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -3983,7 +3983,7 @@ export interface operations {
                     "application/json": components["schemas"]["Health"];
                 };
             };
-            /** @description `rate_limited`: the client sent too many requests of the rate limit class `health`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `health`. The response includes `Retry-After` in seconds. */
             429: {
                 headers: {
                     [name: string]: unknown;

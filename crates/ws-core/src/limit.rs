@@ -137,6 +137,33 @@ impl LimitClass {
     pub const fn index(self) -> usize {
         self as usize
     }
+
+    /// Whether a route of the class spends an account budget: one that
+    /// verifies a request signature with [`SignedRequest`](crate::SignedRequest)
+    /// or [`UnspentSignedRequest`](crate::UnspentSignedRequest), or calls
+    /// [`SignableRequest::admit_account`](crate::SignableRequest::admit_account)
+    /// after its own check. For the other classes an account budget would
+    /// never be spent, so the server refuses to start with one.
+    pub const fn has_account_budget(self) -> bool {
+        match self {
+            LimitClass::DeviceKeys
+            | LimitClass::AccountExport
+            | LimitClass::ProfileWrite
+            | LimitClass::AccountRead
+            | LimitClass::Follow
+            | LimitClass::PostWrite
+            | LimitClass::Feed
+            | LimitClass::MediaGrant
+            | LimitClass::MediaManifest => true,
+            LimitClass::Health
+            | LimitClass::Other
+            | LimitClass::AccountCreation
+            | LimitClass::AccountDeletion
+            | LimitClass::HandleLookup
+            | LimitClass::PostRead
+            | LimitClass::KeyDirectory => false,
+        }
+    }
 }
 
 impl fmt::Display for LimitClass {
@@ -220,17 +247,36 @@ fn operations_mut(item: &mut PathItem) -> impl Iterator<Item = &mut Operation> {
     .filter_map(Option::as_mut)
 }
 
-/// The description of the 429 answer of a rate limit.
-fn description(class: LimitClass) -> String {
-    format!(
-        "`rate_limited`: the client sent too many requests of the rate limit class `{class}`, \
-         or, for a signed request whose signature verified, its account did. The response \
-         includes `Retry-After` in seconds."
-    )
+/// The description of the 429 answer of a rate limit. The account clause
+/// is there only for an operation that may spend an account budget.
+fn description(class: LimitClass, account: bool) -> String {
+    if account {
+        format!(
+            "`rate_limited`: the client sent too many requests of the rate limit class \
+             `{class}`, or, for a signed request whose signature verified, its account did. \
+             The response includes `Retry-After` in seconds."
+        )
+    } else {
+        format!(
+            "`rate_limited`: the client sent too many requests of the rate limit class \
+             `{class}`. The response includes `Retry-After` in seconds."
+        )
+    }
+}
+
+/// Whether `operation` may spend the account budget of `class`: the class
+/// has one and the operation requires a request signature.
+fn spends_account(operation: &Operation, class: LimitClass) -> bool {
+    class.has_account_budget()
+        && operation
+            .security
+            .as_ref()
+            .is_some_and(|security| !security.is_empty())
 }
 
 /// Writes `class` into `operation` and documents its 429.
 pub fn classify(operation: &mut Operation, class: LimitClass) {
+    let description = description(class, spends_account(operation, class));
     operation
         .extensions
         .get_or_insert_with(Default::default)
@@ -238,12 +284,12 @@ pub fn classify(operation: &mut Operation, class: LimitClass) {
     let responses = &mut operation.responses.responses;
     match responses.get_mut("429") {
         Some(RefOr::T(existing)) => {
-            existing.description = format!("{} Or {}", existing.description, description(class));
+            existing.description = format!("{} Or {description}", existing.description);
         }
         Some(RefOr::Ref(_)) => {}
         None => {
             let response = ResponseBuilder::new()
-                .description(description(class))
+                .description(description)
                 .content(
                     PROBLEM_JSON,
                     ContentBuilder::new()
@@ -399,6 +445,41 @@ mod tests {
             panic!("no 429 on GET");
         };
         assert!(kept.description.starts_with("`export_busy`: busy."));
+    }
+
+    /// Answers a signed request.
+    #[utoipa::path(
+        get,
+        path = "/b",
+        security(("whitespace_signature" = [])),
+        responses((status = 200)),
+    )]
+    async fn signed() {}
+
+    fn rate_limit_description(class: LimitClass, routes: UtoipaMethodRouter<()>) -> String {
+        let (_, paths, _) = limited(class, routes);
+        let operation = paths.paths.values().find_map(|item| {
+            operations(item)
+                .next()
+                .map(|(_, operation)| operation.clone())
+        });
+        match operation.and_then(|operation| operation.responses.responses.get("429").cloned()) {
+            Some(RefOr::T(response)) => response.description,
+            _ => panic!("no 429"),
+        }
+    }
+
+    #[test]
+    fn only_signed_operations_of_classes_with_an_account_budget_name_the_account() {
+        let account = "its account did";
+        let text = rate_limit_description(LimitClass::Feed, routes!(signed));
+        assert!(text.contains(account), "{text}");
+        // Not signed, or signed in a class without an account budget.
+        let text = rate_limit_description(LimitClass::Feed, routes!(write));
+        assert!(!text.contains(account), "{text}");
+        let text = rate_limit_description(LimitClass::AccountCreation, routes!(signed));
+        assert!(!text.contains(account), "{text}");
+        assert!(text.contains("`account_creation`"), "{text}");
     }
 
     #[test]

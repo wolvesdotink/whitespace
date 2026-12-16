@@ -359,10 +359,7 @@ async fn a_refused_export_does_not_spend_the_export_budget(pool: PgPool) {
         let problem = reply.assert_problem(StatusCode::TOO_MANY_REQUESTS);
         assert_eq!(problem["code"], "export_busy", "{problem}");
     }
-    slots
-        .rollback()
-        .await
-        .unwrap_or_else(|err| panic!("{err}"));
+    slots.rollback().await.unwrap_or_else(|err| panic!("{err}"));
 
     // Another export of the account seems to run: 409, which costs
     // nothing either.
@@ -470,16 +467,51 @@ fn every_documented_route_has_a_class_and_documents_429() {
     let doc = ws_api::openapi(&registry).unwrap_or_else(|err| panic!("{err}"));
     let classes = ws_api::rate_limit::route_classes(&doc).unwrap_or_else(|err| panic!("{err}"));
     let mut operations = 0;
+    let mut spending = std::collections::BTreeSet::new();
     for (path, item) in &doc.paths.paths {
         for (method, operation) in ws_core::operations(item) {
             operations += 1;
-            assert!(
-                operation.responses.responses.contains_key("429"),
-                "{method} {path} does not document 429"
+            let Some(utoipa::openapi::RefOr::T(response)) =
+                operation.responses.responses.get("429")
+            else {
+                panic!("{method} {path} does not document 429");
+            };
+            let class = classes[&(
+                method.parse().unwrap_or_else(|err| panic!("{err}")),
+                path.clone(),
+            )];
+            let signed = operation
+                .security
+                .as_ref()
+                .is_some_and(|security| !security.is_empty());
+            // Only a signed route of a class with an account budget names
+            // the account in its 429.
+            let spends = signed && class.has_account_budget();
+            assert_eq!(
+                response.description.contains("its account did"),
+                spends,
+                "{method} {path}: {}",
+                response.description
             );
+            if spends {
+                spending.insert(class);
+            }
+            // A signed route outside such a class is account creation,
+            // whose account does not exist yet.
+            if signed && !spends {
+                assert_eq!(class, LimitClass::AccountCreation, "{method} {path}");
+            }
         }
     }
     assert_eq!(classes.len(), operations);
+    // Every class with an account budget has a route that spends it.
+    for class in LimitClass::ALL {
+        assert_eq!(
+            spending.contains(class),
+            class.has_account_budget(),
+            "{class}"
+        );
+    }
     // Every class but the one the server assigns itself is in use.
     for class in LimitClass::ALL {
         let used = classes.values().any(|used| used == class);
