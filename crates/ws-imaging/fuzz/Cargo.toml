@@ -1,0 +1,25 @@
+# The cargo-fuzz target for the inspect path of ws-imaging. It has its own
+# workspace, so the repository's builds, lock file and `cargo deny check`
+# do not include it, and CI does not run it. See the crate README.
+[package]
+name = "ws-imaging-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+ws-imaging = { path = ".." }
+
+[[bin]]
+name = "inspect"
+path = "fuzz_targets/inspect.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]
