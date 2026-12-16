@@ -255,8 +255,10 @@ The walk checks width, height, the frames of an animation and the metadata as it
 | `max_pixels` | 2^26, about 67 million | Covers the 48 and 50 megapixel sensors of current phones with room to spare |
 | `max_total_pixels` | 2^26 | The pixels of all frames together, so raising `max_frames` does not multiply the work. With `max_frames` at 1 it equals `max_pixels` |
 | `max_decoded_bytes` | 512 MiB | 2^26 pixels at 4 bytes is 256 MiB, and a lossy WebP needs more for its planes. The hub runs only a few decodes at once |
-| `max_frames` | 1 | A still image is one frame, so 1 refuses every animation and 0 every image, see "Decisions". Frames after the first are decoded but never reach the scan, so raising it lets them through unscanned |
+| `max_frames` | 1 | A still image is one frame, so 1 refuses every animation and 0 every image, see "Decisions". Frames after the first are decoded but never reach the scan, so raising it lets them through unscanned, and it lets image-webp composite WebP frames, see below |
 | `max_metadata_bytes` | 64 KiB | Bounds what accepted metadata can carry, see "Metadata". A phone's EXIF block takes 1 to 3 KB without its thumbnail, an ICC profile 0.5 to 4 KB; a printer profile with lookup tables takes about 120 KB and is refused |
+
+Raising `max_frames` above 1 hands WebP animations to image-webp 0.2.5, which composites each frame onto its canvas, and its alpha blending does not hold for every input: in an animation of two frames with alpha, white pixels of alpha 1 blended over a transparent canvas fail the `debug_assert!` at `alpha_blending.rs:23` in a build with debug assertions, and in a build without them a u32 wraps and the pixel comes out wrong. A 346-byte file does it. With the default of 1 the walk refuses such a file for its frames before image-webp decodes a frame, as the test `an_animation_image_webp_cannot_blend_is_refused_by_default` checks. Before raising the limit for WebP, the hub must update image-webp past this or composite frames itself.
 
 The decoded-bytes estimate counts the buffers of the pinned decoder versions that grow with the image, read from their source and checked against measured peaks. Per format it adds:
 

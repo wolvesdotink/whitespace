@@ -834,6 +834,33 @@ fn webp_estimate_covers_the_decoder() {
     );
 }
 
+/// An animation of two frames with alpha that image-webp 0.2.5 cannot
+/// blend: white pixels of alpha 1 over a canvas of alpha 0 fail the debug
+/// assertion at `alpha_blending.rs:23` in a build with debug assertions,
+/// and wrap in one without. The default limits refuse it for its frames in
+/// the walk, before image-webp decodes a frame; the README says what
+/// raising `max_frames` lets through.
+#[test]
+fn an_animation_image_webp_cannot_blend_is_refused_by_default() {
+    let frame = |width: u32, height: u32| {
+        let white = vec![255; (width * height * 3) as usize];
+        let (_, vp8) = webp_chunks(&webp_encode(width, height, &white, true, false)).remove(0);
+        let mut alpha = vec![0u8];
+        alpha.extend(std::iter::repeat_n(1, (width * height) as usize));
+        anmf(0, 0, width, height, &[(b"ALPH", alpha), (b"VP8 ", vp8)])
+    };
+    let bytes = riff(&[
+        (b"VP8X", vp8x(5, 15, 0x12)),
+        (b"ANIM", vec![0; 6]),
+        (b"ANMF", frame(5, 9)),
+        (b"ANMF", frame(1, 15)),
+    ]);
+    assert_eq!(
+        inspect(&bytes, ImageType::Webp),
+        Err(Refusal::OverLimit(Limit::Frames))
+    );
+}
+
 #[test]
 fn animation_frames() {
     let frames: Vec<Vec<u8>> = (0..3).map(|i| solid(4, 4, &[i * 80, 0, 0])).collect();
