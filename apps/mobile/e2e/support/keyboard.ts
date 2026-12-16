@@ -7,9 +7,10 @@ export interface Focused {
   /** The role and accessible name, such as `button "Continue"`. */
   readonly label: string;
   /**
-   * Why focus does not show, or `null` when it does: the element's focused
-   * style differs from its own unfocused style in a drawn outline, its box
-   * shadow, its border or its background.
+   * Why focus does not show, or `null` when it does: focused, the element
+   * has a drawn outline (a style other than `none`, a width above 0 and a
+   * colour that is not transparent) or a box shadow, and it differs from
+   * the element's own unfocused outline or box shadow.
    */
   readonly hidden: string | null;
 }
@@ -19,8 +20,6 @@ interface Look {
   readonly outline: string;
   readonly drawn: boolean;
   readonly shadow: string;
-  readonly border: string;
-  readonly background: string;
 }
 
 declare global {
@@ -39,14 +38,22 @@ async function focusedAfterMove(page: Page): Promise<Focused | null> {
   return page.evaluate(() => {
     window.__wsUnfocused ??= new WeakMap();
     const looks = window.__wsUnfocused;
+    // A computed colour has an alpha only when it is below 1:
+    // `rgba(0, 0, 0, 0)`, or `color(srgb 0 0 0 / 0)` and the like.
+    // `transparent` computes to the first.
+    const transparent = (color: string) => {
+      const alpha = /^rgba\(.*,\s*([\d.]+)\)$/.exec(color) ?? /\/\s*([\d.]+)\)$/.exec(color);
+      return alpha !== null && Number(alpha[1]) === 0;
+    };
     const look = (element: Element): Look => {
       const s = getComputedStyle(element);
       return {
         outline: `${s.outlineStyle} ${s.outlineWidth} ${s.outlineColor} ${s.outlineOffset}`,
-        drawn: s.outlineStyle !== "none" && Number.parseFloat(s.outlineWidth) > 0,
+        drawn:
+          s.outlineStyle !== "none" &&
+          Number.parseFloat(s.outlineWidth) > 0 &&
+          !transparent(s.outlineColor),
         shadow: s.boxShadow,
-        border: `${s.borderTopColor} ${s.borderTopWidth} ${s.borderBottomColor} ${s.borderBottomWidth}`,
-        background: s.backgroundColor,
       };
     };
     const active = document.activeElement;
@@ -71,11 +78,9 @@ async function focusedAfterMove(page: Page): Promise<Focused | null> {
         "it was never seen unfocused: it appeared after the walk began, so wait for the screen first";
     } else if (
       !(now.drawn && now.outline !== before.outline) &&
-      now.shadow === before.shadow &&
-      now.border === before.border &&
-      now.background === before.background
+      !(now.shadow !== "none" && now.shadow !== before.shadow)
     ) {
-      hidden = "its focused style is its unfocused style";
+      hidden = "focused, it gains no drawn outline and no box shadow";
     }
     return { label, hidden };
   });
@@ -168,8 +173,8 @@ async function axNodes(page: Page): Promise<AxNode[]> {
  * - every enabled control the accessibility tree reports was reached; the
  *   tabs of a tab list count as one control, since the list is one stop
  *   and the arrow keys move within it;
- * - focus shows at every stop, compared with the element's own unfocused
- *   style.
+ * - focus shows at every stop: a drawn outline or a box shadow that the
+ *   element does not have unfocused.
  *
  * Returns the labels of the stops in order.
  */
