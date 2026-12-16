@@ -6,7 +6,15 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { FILE_RULES, hostileLints, isJsTestFile, isText, ratchet } from "./rules.mjs";
+import {
+  FILE_RULES,
+  hostileLints,
+  isJsTestFile,
+  isText,
+  operations,
+  ratchet,
+  routeTables,
+} from "./rules.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -42,6 +50,13 @@ for (const path of files) {
   for (const rule of FILE_RULES) findings.push(...rule(path, text));
 }
 findings.push(...hostileLints(files, read));
+
+// Route tables restate the API; api/openapi.json is generated from the code
+// and a test keeps it current.
+const ops = operations(JSON.parse(read("api/openapi.json")));
+for (const path of files) {
+  if (path.endsWith(".md")) findings.push(...routeTables(path, read(path), ops));
+}
 
 // Type assertions Biome cannot prove safe, in code outside tests. Tests
 // cast on purpose to feed wrong types, so they are not counted.

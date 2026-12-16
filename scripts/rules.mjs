@@ -439,3 +439,102 @@ export function ratchet(name, baselinePath, baseline, counts, help) {
   }
   return findings;
 }
+
+// ---------------------------------------------------------------------------
+// Route tables in Markdown against the OpenAPI document
+
+const METHODS = ["get", "put", "post", "delete", "patch"];
+
+/** Every operation of an OpenAPI document as "METHOD /path", with its statuses. */
+export function operations(api) {
+  const ops = new Map();
+  for (const [path, item] of Object.entries(api.paths ?? {})) {
+    for (const method of METHODS) {
+      const op = item[method];
+      if (op !== undefined)
+        ops.set(`${method.toUpperCase()} ${path}`, Object.keys(op.responses ?? {}));
+    }
+  }
+  return ops;
+}
+
+/** The cells of a Markdown table row, or undefined for a line that is not one. */
+function cells(line) {
+  if (!/^\s*\|.*\|\s*$/.test(line)) return undefined;
+  return line
+    .trim()
+    .slice(1, -1)
+    .split("|")
+    .map((cell) => cell.trim());
+}
+
+/**
+ * Tables whose first column is "Route" list operations of the hub.
+ * A table that lists a part of a prefix on purpose takes a marker on the
+ * line above its header. Each
+ * route must exist in api/openapi.json, a column "Answers" must list the
+ * statuses the document gives it (429, which every route can answer, may be
+ * left out), and a table must list every operation under the path prefix
+ * its routes share. A file that says "Mounted under `/x`" lists its routes
+ * without that prefix.
+ */
+export function routeTables(path, text, ops) {
+  if (!path.endsWith(".md")) return [];
+  const mount = text.match(/Mounted under `(\/[^`]+)`/)?.[1] ?? "";
+  const lines = text.split("\n");
+  const findings = [];
+  const fail = (line, message) => findings.push({ rule: "route-table", path, line, message });
+  for (let i = 0; i < lines.length; i++) {
+    const header = cells(lines[i]);
+    if (header?.[0] !== "Route") continue;
+    const answers = header.indexOf("Answers");
+    const listed = new Set();
+    let j = i + 2;
+    for (; j < lines.length; j++) {
+      const row = cells(lines[j]);
+      if (row === undefined) break;
+      const route = row[0].match(/^`([A-Z]+) (\/[^`]*)`$/);
+      if (!route) continue;
+      const full = ops.has(`${route[1]} ${route[2]}`) ? route[2] : `${mount}${route[2]}`;
+      const key = `${route[1]} ${full}`;
+      listed.add(key);
+      const statuses = ops.get(key);
+      if (statuses === undefined) {
+        fail(
+          j + 1,
+          `${route[1]} ${route[2]} is not an operation of api/openapi.json: fix the route or remove the row`,
+        );
+        continue;
+      }
+      if (answers >= 0) {
+        const documented = new Set(row[answers].match(/\b[1-5]\d\d\b/g) ?? []);
+        const expected = new Set(statuses);
+        if (!documented.has("429")) expected.delete("429");
+        const same =
+          documented.size === expected.size && [...documented].every((s) => expected.has(s));
+        if (!same) {
+          fail(
+            j + 1,
+            `${key} answers ${[...expected].sort().join(", ")} in api/openapi.json, the table says ${[...documented].sort().join(", ")}`,
+          );
+        }
+      }
+    }
+    // Every operation under the first path segment the table's routes share,
+    // unless a marker says the table lists a part on purpose.
+    const prefixes = new Set([...listed].map((key) => key.split(" ")[1].split("/")[1]));
+    if (prefixes.size === 1 && !allowed(lines, i, "route-table")) {
+      const [prefix] = prefixes;
+      for (const key of ops.keys()) {
+        if (key.split(" ")[1].split("/")[1] === prefix && !listed.has(key)) {
+          fail(
+            i + 1,
+            `the table lists routes under /${prefix} but not ${key}, which api/openapi.json has`,
+          );
+        }
+      }
+    }
+    i = j;
+  }
+  return findings;
+}

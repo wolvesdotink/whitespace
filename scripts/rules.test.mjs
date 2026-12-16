@@ -14,7 +14,9 @@ import {
   homePath,
   hostileLints,
   jsTestClock,
+  operations,
   ratchet,
+  routeTables,
   rustTestClock,
   secretLiteral,
   titleCaseWord,
@@ -207,4 +209,32 @@ test("a crate that parses hostile input must carry the lint block, one that does
     hostileLints(files, (path) => without[path]).map(({ path }) => path),
     ["crates/ws-protocol/src/lib.rs"],
   );
+});
+
+test("route tables must match the OpenAPI document", () => {
+  const ops = operations({
+    paths: {
+      "/social/me": { get: { responses: { 200: {}, 401: {}, 429: {} } } },
+      "/social/following": { get: { responses: { 200: {}, 429: {} } } },
+      "/directory/hub-keys": { get: { responses: { 200: {} } } },
+    },
+  });
+  const table = (rows) => `| Route | Answers |\n|---|---|\n${rows.join("\n")}\n`;
+  // Current: passes.
+  const good = table(["| `GET /social/me` | 200, 401 |", "| `GET /social/following` | 200, 429 |"]);
+  assert.deepEqual(routeTables("a.md", good, ops), []);
+  // The past mistake: a status changed in code and not in the README, a
+  // route renamed, and a new route never listed.
+  const stale = table(["| `GET /social/me` | 200, 400 |", "| `GET /social/follows` | 200 |"]);
+  assert.deepEqual(
+    routeTables("a.md", stale, ops).map(({ line, message }) => `${line}: ${message.split(":")[0]}`),
+    [
+      "3: GET /social/me answers 200, 401 in api/openapi.json, the table says 200, 400",
+      "4: GET /social/follows is not an operation of api/openapi.json",
+      "1: the table lists routes under /social but not GET /social/following, which api/openapi.json has",
+    ],
+  );
+  // A mount prefix stated in the file.
+  const mounted = `Mounted under \`/directory\`.\n\n${table(["| `GET /hub-keys` | 200 |"])}`;
+  assert.deepEqual(routeTables("a.md", mounted, ops), []);
 });
