@@ -179,10 +179,14 @@ jobs:
 
   # The hub tests of packages/crypto and the app: the package, the typed
   # client and the app's screens against a hub the tests start from
-  # bins/ws-api/examples/test_hub.rs.
+  # bins/ws-api/examples/test_hub.rs. Then the browser suite of
+  # apps/mobile/e2e: the exported web build in Chromium against the same
+  # test hub.
   client-e2e:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # A cold Rust cache takes most of it. The browser suite took under a
+    # minute on a 16-core machine and has a limit of its own below.
+    timeout-minutes: 30
     services:
       postgres:
         # Keep the image in step with compose.yaml.
@@ -218,6 +222,45 @@ jobs:
         run: cargo build --locked -p ws-api --example test_hub
       - run: pnpm --filter @whitespace/crypto test:hub
       - run: pnpm --filter @whitespace/mobile test:hub
+      - name: Read the Playwright version
+        id: playwright
+        working-directory: apps/mobile
+        run: echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+      # The browser build belongs to the Playwright version, so the key
+      # pins it.
+      - name: Cache the browser
+        id: browsers
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}-chromium-headless-shell
+      - name: Install the browser and its system libraries
+        working-directory: apps/mobile
+        env:
+          CACHED: ${{ steps.browsers.outputs.cache-hit }}
+        run: |
+          if [ "$CACHED" = "true" ]; then
+            pnpm exec playwright install-deps chromium-headless-shell
+          else
+            pnpm exec playwright install --with-deps chromium-headless-shell
+          fi
+      - name: Run the browser suite
+        timeout-minutes: 10
+        run: pnpm --filter @whitespace/mobile test:e2e
+        env:
+          # Expo CLI sends anonymous usage data unless this is set.
+          EXPO_NO_TELEMETRY: "1"
+      - name: Keep the screenshots, the report and the traces of failed tests
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web-e2e
+          path: |
+            apps/mobile/e2e/output/screens
+            apps/mobile/e2e/output/results
+            apps/mobile/e2e/output/report
+          if-no-files-found: ignore
+          retention-days: 14
 
   deny:
     runs-on: ubuntu-latest
