@@ -22,7 +22,10 @@ export type FeedEntry = { readonly id: string; readonly post: Post; readonly byl
 export type AccountStores = {
   /** The following feed. Its owner: nothing else holds the feed's posts. */
   readonly feed: PagedList<FeedEntry>;
-  /** The account's own posts, which the profile tab shows and the composer adds to. */
+  /**
+   * The account's own posts, which the profile tab shows. A post that this
+   * device published, or may have published, makes it read again.
+   */
   readonly ownPosts: PagedList<Post>;
   /** Whether this account follows the accounts whose pages are open. */
   readonly followStore: FollowStore;
@@ -58,6 +61,11 @@ export function storesFor(api: AccountApi): AccountStores {
     // The hub serves the new post first, so the own timeline reads its
     // first page again, if it has read one.
     if (ownPosts.getSnapshot().first.kind !== "idle") void ownPosts.refresh();
+  });
+  draft.subscribe(() => {
+    // A send whose answer was lost may have stored the post: the own
+    // timeline reads again when it shows next.
+    if (draft.getSnapshot().sending.kind === "unknown") ownPosts.markStale();
   });
   const made = { feed, ownPosts, followStore, draft, announcer };
   stores.set(api, made);

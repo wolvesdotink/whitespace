@@ -1,6 +1,6 @@
 import { EmptyState, IconButton, Panel, PillButton, Text, useTheme } from "@whitespace/ui";
 import { useFocusEffect, useRouter } from "expo-router";
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useCallback, useMemo, useRef } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { type FocusTarget, focus } from "../components/focus";
@@ -31,15 +31,14 @@ export function OwnProfileScreen({ api }: { api: AccountApi }) {
 
   // The header loads again each time the tab comes into view, so an edit,
   // a follow or an unfollow shows in the numbers at once. The posts load
-  // once, on refresh, and after this device publishes a post.
+  // when the tab first shows, on refresh, after this device publishes a
+  // post, and when the tab shows after a send whose answer was lost.
   useFocusEffect(
     useCallback(() => {
       void loadHeader();
-    }, [loadHeader]),
+      void ownPosts.load();
+    }, [loadHeader, ownPosts]),
   );
-  useEffect(() => {
-    void ownPosts.load();
-  }, [ownPosts]);
   const refresh = () => {
     void loadHeader();
     void ownPosts.refresh();

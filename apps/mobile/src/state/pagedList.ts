@@ -138,7 +138,8 @@ export class PagedList<T extends { readonly id: string }> {
         items: unique(answer.value.items),
         more: moreAfter(answer.value.nextCursor),
         refreshing: false,
-        stale: false,
+        // A mark given while the page was read may be newer than the page.
+        stale: this.#snapshot.stale,
       });
     } else if (keep) {
       // The list stays as it was, with the problem where its first page

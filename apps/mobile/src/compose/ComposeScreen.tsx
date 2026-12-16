@@ -19,6 +19,7 @@ import { deviceLanguages, languageName, roomOf } from "./rules";
  * tab bar. After the hub took the post, the profile tab opens, where it is
  * the newest post, if the person is still here; if they went elsewhere
  * meanwhile, they stay there, and the app says that the post is published.
+ * After a lost answer, "Edit the post" first asks the hub for the post.
  */
 export function ComposeScreen({ api }: { api: AccountApi }) {
   const intl = useIntl();
@@ -88,7 +89,7 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
           <>
             <PillButton
               label={intl.formatMessage({ id: "compose.edit" })}
-              onPress={() => draft.edit()}
+              onPress={() => void draft.edit()}
             />
             <PillButton
               variant="primary"
@@ -100,7 +101,12 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
           <PillButton
             variant="primary"
             label={intl.formatMessage({
-              id: locked ? "compose.posting" : "compose.post",
+              id:
+                sending.kind === "checking"
+                  ? "compose.checking"
+                  : locked
+                    ? "compose.posting"
+                    : "compose.post",
             })}
             disabled={locked || room.kind === "empty" || room.kind === "over"}
             onPress={() => void send()}
@@ -172,7 +178,7 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
         {sending.kind === "published" && (
           <Text aria-live="polite">{intl.formatMessage({ id: "compose.published" })}</Text>
         )}
-        {sending.kind === "unknown" && (
+        {(sending.kind === "unknown" || sending.kind === "checking") && (
           <Text role="alert">{intl.formatMessage({ id: "compose.unknown" })}</Text>
         )}
         {screenProblem !== null && <ProblemNotice problem={screenProblem} />}

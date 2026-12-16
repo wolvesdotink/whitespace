@@ -14,13 +14,15 @@ export type Sending =
    * The answer was lost: the hub may or may not have the post. The signed
    * post is kept, and sending again sends exactly it, so the hub publishes
    * it at most once. Only the hub taking the post, the hub saying it
-   * deleted it, or the person choosing to edit leaves this state; any other
-   * refusal keeps the post and replaces `problem`. The text stays as it was
-   * signed until then.
+   * deleted it, or the hub answering that it has no post with the kept
+   * post's id leaves this state; any other refusal keeps the post and
+   * replaces `problem`. The text stays as it was signed until then.
    */
   | { readonly kind: "unknown"; readonly post: SignedText; readonly problem: Problem }
   /** The kept post of `unknown`, sent again. */
   | { readonly kind: "resending"; readonly post: SignedText }
+  /** The person chose to edit: the app asks the hub whether it has the kept post. */
+  | { readonly kind: "checking"; readonly post: SignedText }
   /** The hub took the last post, and the text is empty again. Typing leaves this state. */
   | { readonly kind: "published" };
 
@@ -93,13 +95,33 @@ export class DraftStore {
   }
 
   /**
-   * After a lost answer: drops the signed post so the text can change. If
-   * the hub did publish it, a post sent after an edit is a second post; the
-   * screen says so before it offers this.
+   * After a lost answer: asks the hub for the kept post before the text
+   * opens, since an edited post would be a second one. If the hub has it,
+   * it is published and the draft empties; if the hub answers that it has
+   * no such post, the text opens. Any other answer says nothing about the
+   * post: the draft stays `unknown` with the problem.
    */
-  edit(): void {
-    if (this.#draft.sending.kind !== "unknown") return;
-    this.#set({ ...this.#draft, sending: { kind: "idle", problem: null } });
+  async edit(): Promise<void> {
+    const { sending } = this.#draft;
+    if (sending.kind !== "unknown") return;
+    const { post } = sending;
+    this.#set({ ...this.#draft, sending: { kind: "checking", post } });
+    const answer = await this.#api.readOwnPost(post.postId);
+    if (!answer.ok) {
+      this.#set({ ...this.#draft, sending: { kind: "unknown", post, problem: answer.problem } });
+    } else if (answer.value === null) {
+      this.#set({ ...this.#draft, sending: { kind: "idle", problem: null } });
+    } else if (answer.value.kind !== "unverified" && answer.value.id === post.postId) {
+      this.#published();
+    } else {
+      const problem = { kind: "unexpected" } as const;
+      this.#set({ ...this.#draft, sending: { kind: "unknown", post, problem } });
+    }
+  }
+
+  #published(): void {
+    this.#set({ ...EMPTY, language: this.#draft.language, sending: { kind: "published" } });
+    this.#onPublished();
   }
 
   /**
@@ -126,13 +148,13 @@ export class DraftStore {
       }
       case "sending":
       case "resending":
+      case "checking":
         return false;
     }
     this.#set({ ...this.#draft, sending: next });
     const answer = await this.#api.publish(next.post);
     if (answer.ok) {
-      this.#set({ ...EMPTY, language: this.#draft.language, sending: { kind: "published" } });
-      this.#onPublished();
+      this.#published();
       return true;
     }
     if (answer.problem.kind === "post_deleted") {

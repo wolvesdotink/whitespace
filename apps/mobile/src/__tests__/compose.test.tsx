@@ -3,9 +3,10 @@
 
 import { MESSAGES } from "@whitespace/i18n";
 import { router } from "expo-router";
-import { act, fireEvent, screen, within } from "expo-router/testing-library";
+import { act, fireEvent, screen, waitFor, within } from "expo-router/testing-library";
 import { ComposeScreen } from "../compose/ComposeScreen";
 import { POST_MAX } from "../compose/rules";
+import { OwnProfileScreen } from "../profile/OwnProfileScreen";
 import type { AccountApi } from "../session/controller";
 import { LONGEST_POST, RTL_TEXT } from "../testing/fixtures";
 import { deferred, memoryApi, OWN, refused, STORED_THEN_LOST } from "../testing/memoryApi";
@@ -192,18 +193,82 @@ it("says that a post was published and deleted since, and empties the draft", as
   expect(screen.queryByText(en["compose.unknown"])).toBeNull();
 });
 
-it("lets the person edit after a lost answer, which signs a new post", async () => {
+it("lets the person edit after a lost answer once the hub says it has no such post", async () => {
   const memory = memoryApi();
   memory.queue("publish", refused({ kind: "server" }));
   await renderCompose(memory.api);
   await fireEvent.changeText(field(), "First try");
   await fireEvent.press(post());
   await fireEvent.press(await screen.findByRole("button", { name: en["compose.edit"] }));
-  expect(field()).toBeEnabled();
+  await waitFor(() => expect(field()).toBeEnabled());
+  expect(memory.requests).toEqual(["PUT /posts/post-1", "GET /posts/post-1"]);
   await fireEvent.changeText(field(), "Second try");
   await fireEvent.press(post());
   expect(await screen.findByText("profile screen")).toBeOnTheScreen();
   expect(memory.publications).toEqual(["post-1", "post-2"]);
+});
+
+it("finds a post the hub stored after a lost answer, on the profile and on edit, and publishes it once", async () => {
+  const memory = memoryApi();
+  memory.queue("publish", STORED_THEN_LOST);
+  await renderScreens(
+    memory.api,
+    {
+      index: () => <ComposeScreen api={memory.api} />,
+      profile: () => <OwnProfileScreen api={memory.api} />,
+    },
+    "/profile",
+  );
+  expect(await screen.findByText(en["timeline.emptyTitle"])).toBeOnTheScreen();
+  await act(() => router.navigate("/"));
+  await fireEvent.changeText(await screen.findByLabelText(en["compose.label"]), "Only once please");
+  await fireEvent.press(post());
+  expect(await screen.findByText(en["compose.unknown"])).toBeOnTheScreen();
+  // The profile does not show the list from before the send.
+  await act(() => router.navigate("/profile"));
+  expect(await screen.findByText("Only once please")).toBeOnTheScreen();
+  await act(() => router.navigate("/"));
+  await fireEvent.press(await screen.findByRole("button", { name: en["compose.edit"] }));
+  const composer = await screen.findByTestId("compose");
+  expect(await within(composer).findByText(en["compose.published"])).toBeOnTheScreen();
+  expect(screen.getByTestId("announcements")).toHaveTextContent(en["compose.published"]);
+  expect(field()).toHaveDisplayValue("");
+  expect(post()).toBeDisabled();
+  expect(sent(memory)).toEqual([{ text: "Only once please" }]);
+  expect(memory.publications).toEqual(["post-1"]);
+});
+
+it("says that it checks while it asks the hub for the kept post, and takes no tap meanwhile", async () => {
+  const memory = memoryApi();
+  const answer = deferred<{ ok: true; value: null }>();
+  memory.queue("publish", refused({ kind: "unreachable" }));
+  memory.queue("readOwnPost", answer.promise);
+  await renderCompose(memory.api);
+  await fireEvent.changeText(field(), "Kept");
+  await fireEvent.press(post());
+  await fireEvent.press(await screen.findByRole("button", { name: en["compose.edit"] }));
+  const checking = screen.getByRole("button", { name: en["compose.checking"] });
+  expect(checking).toBeDisabled();
+  expect(field()).toBeDisabled();
+  await fireEvent.press(checking);
+  await act(async () => answer.resolve({ ok: true, value: null }));
+  expect(field()).toBeEnabled();
+  expect(memory.requests).toEqual(["PUT /posts/post-1", "GET /posts/post-1"]);
+});
+
+it("keeps both ways on and says why when the hub cannot be asked about the kept post", async () => {
+  const memory = memoryApi();
+  memory.queue("publish", refused({ kind: "unreachable" }));
+  memory.queue("readOwnPost", refused({ kind: "rate_limited" }));
+  await renderCompose(memory.api);
+  await fireEvent.changeText(field(), "Kept");
+  await fireEvent.press(post());
+  await fireEvent.press(await screen.findByRole("button", { name: en["compose.edit"] }));
+  expect(await screen.findByText(en["problem.rateLimited"])).toBeOnTheScreen();
+  expect(screen.getByText(en["compose.unknown"])).toBeOnTheScreen();
+  expect(field()).toBeDisabled();
+  expect(screen.getByRole("button", { name: en["compose.edit"] })).toBeEnabled();
+  expect(screen.getByRole("button", { name: en["compose.sendAgain"] })).toBeEnabled();
 });
 
 it("shows a refusal that is not about the text below the field", async () => {
