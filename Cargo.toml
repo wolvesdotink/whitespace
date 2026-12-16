@@ -98,3 +98,14 @@ ws-protocol = { path = "crates/ws-protocol" }
 ws-storage = { path = "crates/ws-storage" }
 ws-storage-http = { path = "crates/ws-storage-http" }
 zeroize = "1.9.2"
+
+# Optimise dependencies in dev and test builds; our own crates stay
+# unoptimised. The tests spend most of their time in dependency code:
+# libcrux's ML-DSA and ML-KEM in the protocol tests, other dependencies
+# in the database tests. On 4 cores the ws-protocol tests take 10 s
+# instead of 253 s, and a whole cargo test run 571 s instead of 933 s.
+# A cold build takes about two minutes longer, because every dependency
+# is optimised, proc macros and build scripts included. See "Test speed
+# in CI" in CONTRIBUTING.md.
+[profile.dev.package."*"]
+opt-level = 1

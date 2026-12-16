@@ -53,22 +53,21 @@ describe.each(["light", "dark"] as ColorScheme[])("in %s", (scheme) => {
     jest.spyOn(ReactNative, "useColorScheme").mockReturnValue(scheme);
   });
 
-  it("shows the empty feed as a panel on the frame", async () => {
+  it("shows the home tab as a panel on the frame, without a logo", async () => {
     await renderRouter(routes, { initialUrl: "/" });
     expect(screen.queryByRole("img", { name: "Whitespace" })).toBeNull();
     expect(screen.queryByText(/^home$/i)).toBeNull();
-    expect(colorOf("Find people in Explore")).toBe(colors.panel);
-    const panel = surfaceOf("Nothing here yet");
+    const panel = surfaceOf("Accounts are not in this build yet");
     expect(panel.backgroundColor).toBe(colors.panel);
     expect(panel.borderRadius).toBeGreaterThanOrEqual(28);
     expect(panel.borderRadius).toBeLessThanOrEqual(36);
-    expect(colorOf("Nothing here yet")).toBe(colors.onPanel);
-    expect(screen.getByTestId("home-feed")).toHaveStyle({ backgroundColor: colors.frame });
+    expect(colorOf("Accounts are not in this build yet")).toBe(colors.onPanel);
+    expect(screen.getByTestId("home")).toHaveStyle({ backgroundColor: colors.frame });
   });
 
   it.each([
-    ["/explore", "Explore is not built yet"],
-    ["/create", "Posting is not built yet"],
+    ["/explore", "Accounts are not in this build yet"],
+    ["/create", "Accounts are not in this build yet"],
     ["/messages", "Messages are not built yet"],
     ["/profile", "Accounts are not in this build yet"],
   ])("shows %s as a panel on the frame", async (url, title) => {

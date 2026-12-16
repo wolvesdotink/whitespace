@@ -80,14 +80,14 @@ const scrollTo = (testID: string, offset: number, contentLength = 3000) =>
   });
 
 const scrollFeedDown = async () => {
-  await scrollTo("home-feed", 400);
-  await scrollTo("home-feed", 600);
+  await scrollTo("home-scroll", 400);
+  await scrollTo("home-scroll", 600);
 };
 
 describe("tab bar and scrolling", () => {
   it("gives the feed the scroll props, throttled to the token", async () => {
     await renderRouter(ROUTES, { initialUrl: "/" });
-    expect(screen.getByTestId("home-feed")).toHaveProp(
+    expect(screen.getByTestId("home-scroll")).toHaveProp(
       "scrollEventThrottle",
       tabBarMotion.scrollEventIntervalMs,
     );
@@ -98,14 +98,14 @@ describe("tab bar and scrolling", () => {
     expect(compact()).toBe(false);
     await scrollFeedDown();
     expect(compact()).toBe(true);
-    await scrollTo("home-feed", 500);
+    await scrollTo("home-scroll", 500);
     expect(compact()).toBe(false);
   });
 
   it("grows when the feed reaches the top", async () => {
     await renderRouter(ROUTES, { initialUrl: "/" });
     await scrollFeedDown();
-    await scrollTo("home-feed", 0);
+    await scrollTo("home-scroll", 0);
     expect(compact()).toBe(false);
   });
 
@@ -133,9 +133,9 @@ describe("tab bar and scrolling", () => {
     expect(compact()).toBe(false);
     // The feed is still 600 pt down: a small move does nothing, and a run
     // down from there shrinks the bar again.
-    await scrollTo("home-feed", 610);
+    await scrollTo("home-scroll", 610);
     expect(compact()).toBe(false);
-    await scrollTo("home-feed", 700);
+    await scrollTo("home-scroll", 700);
     expect(compact()).toBe(true);
   });
 
@@ -157,16 +157,16 @@ describe("tab bar and scrolling", () => {
     expect(screen.getByTestId("detail")).toBeOnTheScreen();
     expect(compact()).toBe(false);
     // The feed glides on under the pushed screen.
-    await scrollTo("home-feed", 900);
-    await scrollTo("home-feed", 1100);
+    await scrollTo("home-scroll", 900);
+    await scrollTo("home-scroll", 1100);
     expect(compact()).toBe(false);
     await act(async () => router.back());
     expect(compact()).toBe(false);
     // Back on screen, a small move from where the feed is now changes
     // nothing, and a run down shrinks the bar again.
-    await scrollTo("home-feed", 1110);
+    await scrollTo("home-scroll", 1110);
     expect(compact()).toBe(false);
-    await scrollTo("home-feed", 1200);
+    await scrollTo("home-scroll", 1200);
     expect(compact()).toBe(true);
   });
 
@@ -195,9 +195,9 @@ describe("tab bar and scrolling", () => {
     expect(compact()).toBe(false);
     await act(async () => handlers.get("reduceMotionChanged")?.(false));
     expect(compact()).toBe(false);
-    await scrollTo("home-feed", 610);
+    await scrollTo("home-scroll", 610);
     expect(compact()).toBe(false);
-    await scrollTo("home-feed", 700);
+    await scrollTo("home-scroll", 700);
     expect(compact()).toBe(true);
   });
 
@@ -221,7 +221,7 @@ describe("tab bar and scrolling", () => {
     await renderRouter(ROUTES, { initialUrl: "/" });
     const padding = () =>
       (
-        screen.getByTestId("home-feed").props as {
+        screen.getByTestId("home-scroll").props as {
           contentContainerStyle?: { paddingBottom?: number };
         }
       ).contentContainerStyle?.paddingBottom;

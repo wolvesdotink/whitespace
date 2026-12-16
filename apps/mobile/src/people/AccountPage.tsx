@@ -1,0 +1,230 @@
+import { IconButton, Panel, PillButton, Text, useTheme } from "@whitespace/ui";
+import { useRouter } from "expo-router";
+import { useEffect, useMemo, useState } from "react";
+import { useIntl } from "react-intl";
+import { View } from "react-native";
+import { ActionScreen } from "../components/ActionScreen";
+import { BottomBar } from "../components/BottomBar";
+import { ProblemNotice } from "../components/ProblemNotice";
+import { isolate } from "../i18n/isolate";
+import { listMore, listStatus, postItem } from "../page/lists";
+import { PageHeader } from "../page/PageHeader";
+import { Timeline } from "../page/Timeline";
+import type { AccountApi, Post, PublicProfile } from "../session/controller";
+import { storesFor, useSnapshot } from "../state/accountStores";
+import { PagedList } from "../state/pagedList";
+import { FollowControl } from "./FollowControl";
+import { type PageTarget, resolvePage } from "./resolvePage";
+import { pageHref } from "./routes";
+import { useLeave } from "./useLeave";
+
+type PageState = { readonly kind: "loading" } | PageTarget;
+
+/**
+ * Another account's page, by handle: the page header, the follow control
+ * and the account's posts, with the same components as the own profile
+ * and without any number. Opening the account's own handle leads to the
+ * profile tab.
+ */
+export function AccountPage({
+  api,
+  handle,
+  account,
+}: {
+  api: AccountApi;
+  handle: string;
+  account?: string;
+}) {
+  const intl = useIntl();
+  const router = useRouter();
+  const leave = useLeave();
+  const [state, setState] = useState<PageState>({ kind: "loading" });
+  const [attempt, setAttempt] = useState(0);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `attempt` starts a new read.
+  useEffect(() => {
+    let live = true;
+    void resolvePage(api, handle, account).then((target) => {
+      if (live) setState(target);
+    });
+    return () => {
+      live = false;
+    };
+  }, [api, handle, account, attempt]);
+
+  useEffect(() => {
+    if (state.kind === "own") router.replace("/profile");
+  }, [state.kind, router]);
+
+  if (state.kind === "found") return <FoundPage api={api} profile={state.profile} />;
+
+  const back = <PillButton label={intl.formatMessage({ id: "common.back" })} onPress={leave} />;
+  let body: React.ReactElement;
+  let other: React.ReactElement | null = null;
+  switch (state.kind) {
+    case "loading":
+    case "own":
+      body = (
+        <Text tone="muted" aria-live="polite">
+          {intl.formatMessage({ id: "accountPage.loading" })}
+        </Text>
+      );
+      break;
+    case "error":
+      body = (
+        <ProblemNotice
+          problem={state.problem}
+          action={{
+            label: intl.formatMessage({ id: "common.tryAgain" }),
+            onPress: () => {
+              setState({ kind: "loading" });
+              setAttempt((n) => n + 1);
+            },
+          }}
+        />
+      );
+      break;
+    case "missing":
+      body = (
+        <>
+          <Text variant="title" role="heading">
+            {intl.formatMessage({ id: "accountPage.missingTitle" })}
+          </Text>
+          <Text>
+            {intl.formatMessage(
+              { id: "accountPage.missingBody" },
+              { handle: isolate(state.handle) },
+            )}
+          </Text>
+        </>
+      );
+      break;
+    case "linkedDeleted":
+      body = (
+        <>
+          <Text variant="title" role="heading">
+            {intl.formatMessage({ id: "accountPage.linkedTitle" })}
+          </Text>
+          <Text>
+            {intl.formatMessage(
+              { id: "accountPage.linkedDeletedBody" },
+              { old: isolate(state.handle) },
+            )}
+          </Text>
+        </>
+      );
+      break;
+    case "linked": {
+      const { linked } = state;
+      body = (
+        <>
+          <Text variant="title" role="heading">
+            {intl.formatMessage({ id: "accountPage.linkedTitle" })}
+          </Text>
+          <Text>
+            {intl.formatMessage(
+              { id: "accountPage.linkedBody" },
+              {
+                old: isolate(state.handle),
+                handle: isolate(linked.handle),
+                name: isolate(linked.display_name),
+              },
+            )}
+          </Text>
+        </>
+      );
+      // Not the page's main action: the link's maker chose this account.
+      other = (
+        <PillButton
+          role="link"
+          label={intl.formatMessage(
+            { id: "accountPage.openLinked" },
+            { handle: isolate(linked.handle) },
+          )}
+          onPress={() => router.replace(pageHref(linked.handle, linked.account))}
+        />
+      );
+      break;
+    }
+  }
+  return (
+    <ActionScreen
+      testID="account-page"
+      actions={
+        <>
+          {back}
+          {other}
+        </>
+      }
+    >
+      <Panel gap="lg">{body}</Panel>
+    </ActionScreen>
+  );
+}
+
+function FoundPage({ api, profile }: { api: AccountApi; profile: PublicProfile }) {
+  const intl = useIntl();
+  const theme = useTheme();
+  const leave = useLeave();
+  const { followStore } = storesFor(api);
+  // The page's posts live as long as the page: nothing keeps them after it closes.
+  const [list] = useState(
+    () =>
+      new PagedList<Post>(async (cursor) => {
+        const answer = await api.readPostsOf(profile.account, cursor);
+        return answer.ok
+          ? { ok: true, value: { items: answer.value.posts, nextCursor: answer.value.nextCursor } }
+          : answer;
+      }),
+  );
+  const snapshot = useSnapshot(list);
+  useEffect(() => {
+    void list.load();
+  }, [list]);
+  const items = useMemo(
+    () => snapshot.items.map((post) => postItem(post, intl)),
+    [snapshot.items, intl],
+  );
+  const name = profile.display_name;
+
+  return (
+    <View style={{ flex: 1, backgroundColor: theme.colors.frame }} testID="account-page">
+      <Timeline
+        testID="account-timeline"
+        header={
+          <PageHeader
+            testID="account-header"
+            name={name}
+            identifier={intl.formatMessage({ id: "ownProfile.handle" }, { handle: profile.handle })}
+            {...(profile.bio !== null && profile.bio !== undefined && { description: profile.bio })}
+            actions={
+              <View style={{ marginStart: "auto" }}>
+                <IconButton
+                  icon="refresh"
+                  label={intl.formatMessage({ id: "accountPage.refresh" })}
+                  onPress={() => void list.refresh()}
+                />
+              </View>
+            }
+          />
+        }
+        items={items}
+        rule={intl.formatMessage({ id: "timeline.rule.newestFirst" })}
+        label={intl.formatMessage({ id: "accountPage.postsLabel" }, { name: isolate(name) })}
+        readMore={intl.formatMessage({ id: "feed.readMore" })}
+        showLess={intl.formatMessage({ id: "feed.showLess" })}
+        empty={{
+          title: intl.formatMessage({ id: "timeline.emptyTitle" }),
+          body: intl.formatMessage({ id: "accountPage.emptyBody" }, { name: isolate(name) }),
+        }}
+        status={listStatus(snapshot, list, intl)}
+        more={listMore(snapshot, list, intl)}
+        refresh={{ refreshing: snapshot.refreshing, onRefresh: () => void list.refresh() }}
+      />
+      <BottomBar testID="account-actions">
+        <IconButton icon="back" label={intl.formatMessage({ id: "common.back" })} onPress={leave} />
+        <FollowControl store={followStore} account={profile.account} name={name} />
+      </BottomBar>
+    </View>
+  );
+}

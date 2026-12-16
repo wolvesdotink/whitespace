@@ -4,7 +4,9 @@ import { useIntl } from "react-intl";
 import { ActionScreen } from "../components/ActionScreen";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
+import type { SessionState } from "../session/controller";
 import { needsOnboarding, useSession } from "../session/SessionProvider";
+import { storesFor, useSnapshot } from "../state/accountStores";
 
 /**
  * This device and its sign-in. Signing out follows the identity protocol:
@@ -12,11 +14,26 @@ import { needsOnboarding, useSession } from "../session/SessionProvider";
  * account's root key stays in this browser.
  */
 export default function AccountScreen() {
+  const { state, actions } = useSession();
+  if (state.status !== "signed_in") return null;
+  return <SignedInDevice state={state} signOut={() => void actions.signOut()} />;
+}
+
+function SignedInDevice({
+  state,
+  signOut,
+}: {
+  state: Extract<SessionState, { status: "signed_in" }>;
+  signOut: () => void;
+}) {
   const intl = useIntl();
   const router = useRouter();
-  const { state, actions } = useSession();
-  const { confirming, ask, cancel, trigger } = useConfirmation();
-  if (state.status !== "signed_in") return null;
+  // A signed post whose fate the hub has not told yet. Signing out drops
+  // it with the account's stores, so the question says so, and closes if
+  // that changes while it is open.
+  const { kind } = useSnapshot(storesFor(state.api).draft).sending;
+  const atStake = kind !== "idle" && kind !== "published";
+  const { confirming, ask, cancel, trigger } = useConfirmation(atStake);
   const busy = state.busy;
   return (
     <ActionScreen
@@ -24,12 +41,14 @@ export default function AccountScreen() {
       actions={
         confirming ? (
           <Confirm
-            question={intl.formatMessage({ id: "account.confirm" })}
+            question={intl.formatMessage({
+              id: atStake ? "account.confirmUnsent" : "account.confirm",
+            })}
             confirmLabel={intl.formatMessage({ id: "account.signOut" })}
             cancelLabel={intl.formatMessage({ id: "common.cancel" })}
             onConfirm={() => {
               cancel();
-              void actions.signOut();
+              signOut();
             }}
             onCancel={cancel}
             busy={busy}
