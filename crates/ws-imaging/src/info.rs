@@ -154,7 +154,7 @@ pub enum ColourModel {
 /// of it into what it derives.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Metadata {
-    /// An EXIF block, which passed the location and identity checks.
+    /// An EXIF block whose tags are all on the accepted list.
     pub exif: bool,
     /// Free text: a JPEG comment or a PNG text chunk.
     pub text: bool,

@@ -32,6 +32,8 @@ The cost: AVIF and HEIC, two of the five image types of storage section 7.1, hav
 
 M: measured in this repository on 2026-12-16. R: read in upstream docs, source or advisories, not checked here.
 
+The inspect times above predate two passes the walk now makes before decoding: it reads every Huffman code of a baseline JPEG scan, and it inflates PNG image data a second time to find where each stream ends. On a busy machine these added about 40 ms to a baseline JPEG and about 90 ms to a PNG of the same size (M, rough); progressive JPEG and WebP did not change.
+
 ## Dependencies this adds
 
 Twelve crates, none with a network or filesystem feature:
@@ -39,6 +41,8 @@ Twelve crates, none with a network or filesystem feature:
 - `zune-jpeg` and `zune-core`: JPEG decoding, with default features off, so no SIMD and no unsafe code in the decoder.
 - `png`, with `fdeflate`, `flate2`, `miniz_oxide`, `crc32fast`, `simd-adler32` and `adler2`: PNG decoding and the checksums. `flate2` 1.1.9 is pinned in the lock file because 1.1.11 pulls a second `miniz_oxide` and `zlib-rs`.
 - `image-webp`, with `byteorder-lite` and `quick-error`: WebP decoding and the lossy WebP encoder for previews.
+
+`ws-imaging` also depends on `miniz_oxide` directly, the version png already brings, without default features. The walk uses it to inflate PNG image data and `iCCP` profiles, because it reports exactly how many input bytes a stream used. It adds no crate to the lock file.
 
 `zune-jpeg` 0.5.17 and `zune-core` 0.5.5 came out the day before this record and add arithmetic-coded and lossless JPEG decoding, new parser code we do not need (M, from the source diff). The lock file holds 0.5.15 and 0.5.4 until we review that code. The fuzz target's own lock file holds the same versions.
 
@@ -53,7 +57,7 @@ libvips fails criteria 1 and 4 and meets 2 only by adding more C parsers. It als
 - Unsafe code in the checksum helpers, which compute CRC-32 and Adler-32 with SIMD instructions. Their results do not depend on the path taken.
 - No colour management: an image with a Display P3 profile gets hints and a preview computed as if it were sRGB. They are placeholders, so slightly wrong colours do no harm.
 - The decoders run in the hub's process. A decoder bug that loops or exhausts memory despite the limits affects the worker that runs it. Process isolation is listed as not done in the crate README.
-- The decoders allocate their own buffers, so `ws-imaging` estimates them before decoding, from their source and checked against measured peaks (M). image-webp builds the Huffman tables of every group a lossless image names before it decodes a pixel, up to 65536 groups: a 4.7 MB file of 1 by 1 pixels made it hold 689 MB (M). The estimate bounds the tables by the size of the lossless data, which refuses WebPs with more than about 1.8 MB of it at the default limit.
+- The decoders allocate their own buffers, so `ws-imaging` estimates them before decoding, from their source and checked against measured peaks (M); the crate README lists the measurements. image-webp builds the Huffman tables of every group a lossless image names before it decodes a pixel, up to 65536 groups: a 4.7 MB file of 1 by 1 pixels made it hold 689 MB (M). The estimate bounds the tables by the size of the lossless data, which refuses WebPs with more than about 1.8 MB of it at the default limit.
 
 ## Revisit when
 

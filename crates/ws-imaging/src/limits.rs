@@ -26,12 +26,11 @@ pub struct Limits {
     /// grow with the image, such as JPEG coefficients, WebP planes and the
     /// canvas of an animation, and a bound on the Huffman tables of a
     /// lossless WebP. The estimate is read from the source of the pinned
-    /// decoder versions and checked against measured peaks at 8192 by 8192
-    /// pixels: it was at or above every peak, within 1% for JPEG and PNG
-    /// and within 30% for WebP. The Huffman bound can be many times the
-    /// real tables, which are small in ordinary files. The estimate leaves
-    /// out the input, buffers of fixed size and the small image that derive
-    /// scales to. The crate README lists its terms.
+    /// decoder versions and checked against measured peaks; the crate
+    /// README lists its terms and the measurements. The Huffman bound can
+    /// be many times the real tables, which are small in ordinary files.
+    /// The estimate leaves out the input, buffers of fixed size and the
+    /// small image that derive scales to.
     pub max_decoded_bytes: u64,
     /// Most frames. A still image has one, so 1 refuses every animation
     /// and 0 refuses every image.
