@@ -74,3 +74,4 @@ export {
 export { tabBarMotion } from "./tokens/motion";
 export * from "./tokens/scale";
 export { fontWeight, type TextVariant, typeface, typeScale } from "./tokens/typography";
+export { webElement } from "./web";

@@ -1,4 +1,4 @@
-import { PillButton, Text, useTheme } from "@whitespace/ui";
+import { PillButton, Text, useTheme, webElement } from "@whitespace/ui";
 import { type ComponentRef, useCallback, useEffect, useRef, useState } from "react";
 import { AccessibilityInfo, Platform, View } from "react-native";
 
@@ -17,7 +17,7 @@ type Handle = ComponentRef<typeof View>;
 /** Moves keyboard and screen reader focus to `view`. */
 function focus(view: Handle | null): void {
   if (view === null) return;
-  if (Platform.OS === "web") (view as unknown as HTMLElement).focus?.();
+  if (Platform.OS === "web") webElement(view)?.focus();
   else AccessibilityInfo.sendAccessibilityEvent(view, "focus");
 }
 

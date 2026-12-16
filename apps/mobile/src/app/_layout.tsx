@@ -6,6 +6,7 @@ import {
   Text,
   ThemeProvider,
   useTheme,
+  webElement,
 } from "@whitespace/ui";
 import { ThemeProvider as NavigationThemeProvider, Stack } from "expo-router";
 import { useLocale } from "expo-router/react-navigation";
@@ -24,17 +25,31 @@ import { navigationTheme, STATUS_BAR_STYLE } from "../theme/navigation";
 SplashScreen.preventAutoHideAsync().catch(() => {});
 SplashScreen.setOptions({ duration: 0, fade: false });
 
-// The browser runs the deferred entry scripts after parsing the document.
-// Native reports the bundle start on the same clock as performance.now().
-const timing = performance as Performance & {
-  rnStartupTiming?: { executeJavaScriptBundleEntryPointStart?: number | null };
-};
-const started =
-  Platform.OS === "web"
-    ? (timing.getEntriesByType?.("navigation")[0] as PerformanceNavigationTiming | undefined)
-        ?.domInteractive
-    : timing.rnStartupTiming?.executeJavaScriptBundleEntryPointStart;
-const deadline = (started ?? performance.now()) + 850;
+/**
+ * When the app's JavaScript started, on the clock of performance.now(), if
+ * the platform says. The browser runs the deferred entry scripts after
+ * parsing the document. Native reports the bundle start in
+ * `rnStartupTiming`, which the DOM types do not list.
+ */
+function startedAt(): number | undefined {
+  if (Platform.OS === "web") {
+    const entry = performance.getEntriesByType?.("navigation")[0];
+    return entry !== undefined &&
+      "domInteractive" in entry &&
+      typeof entry.domInteractive === "number"
+      ? entry.domInteractive
+      : undefined;
+  }
+  const native: unknown =
+    "rnStartupTiming" in performance ? performance.rnStartupTiming : undefined;
+  return typeof native === "object" &&
+    native !== null &&
+    "executeJavaScriptBundleEntryPointStart" in native &&
+    typeof native.executeJavaScriptBundleEntryPointStart === "number"
+    ? native.executeJavaScriptBundleEntryPointStart
+    : undefined;
+}
+const deadline = (startedAt() ?? performance.now()) + 850;
 
 // How long a root that skips the opening waits for its first layout before it
 // hides the launch screen anyway, when the deadline is nearer or has passed.
@@ -184,8 +199,7 @@ function Navigation() {
   // does not pass the attribute on, so it goes on the element itself.
   useEffect(() => {
     if (Platform.OS !== "web") return;
-    const element = covered.current as unknown as HTMLElement | null;
-    element?.toggleAttribute("inert", loading);
+    webElement(covered.current)?.toggleAttribute("inert", loading);
   }, [loading]);
   return (
     <NavigationThemeProvider value={theme}>

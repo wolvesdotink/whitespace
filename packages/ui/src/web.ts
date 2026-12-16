@@ -1,0 +1,22 @@
+// What React Native's types do not say about the web build: react-native-web
+// renders a host component as a DOM element and hands that element out as its
+// ref, and it passes some ARIA attributes on that React Native does not list.
+
+/**
+ * The DOM element behind a host component's ref on the web, or `null` on
+ * native, where there is no DOM, and for anything that is not an element.
+ */
+export function webElement(handle: unknown): HTMLElement | null {
+  return typeof HTMLElement !== "undefined" && handle instanceof HTMLElement ? handle : null;
+}
+
+declare module "react-native" {
+  interface TextInputProps {
+    /**
+     * The ids of the elements that describe the input. react-native-web
+     * passes it on to the DOM; native platforms ignore it and read
+     * `accessibilityHint` instead.
+     */
+    "aria-describedby"?: string;
+  }
+}
