@@ -119,6 +119,7 @@
 //! ```
 
 pub mod config;
+pub mod cors;
 mod health;
 pub mod hosted;
 pub mod metering;
@@ -597,7 +598,12 @@ pub async fn serve(
 /// before the body limit, the timeout and the handler, the account budget
 /// once a signature verified. A refusal is 429 with `Retry-After` and the
 /// problem code `rate_limited`. The OpenAPI document, unmatched paths and
-/// routes without a description count as [`LimitClass::Other`].
+/// routes without a description count as [`LimitClass::Other`], and CORS
+/// preflights as [`LimitClass::Preflight`].
+///
+/// Every response carries `Access-Control-Allow-Origin: *` and the
+/// exposed headers of [`cors`], and a CORS preflight for a route gets the
+/// methods of its path, see [`cors`].
 ///
 /// Fails if a module name collides with a built-in route, such as a module
 /// named `healthz`, or if a documented route has no rate limit class.
@@ -621,15 +627,18 @@ pub fn app_with_clock(
     let classes = rate_limit::route_classes(&openapi)?;
     let readiness = Arc::new(health::Readiness::new(Arc::clone(&clock)));
     let limiter = Arc::new(RateLimiter::new(limits.rate, classes, clock));
+    let paths = Arc::new(cors::PathMethods::new(&openapi, &[OPENAPI_PATH]));
     let openapi = Arc::new(openapi);
 
-    // Outermost first. The cache default comes first, so it sees every
-    // response, the ones the other layers build included. The request id
-    // comes before tracing so the span can record it. The problem layer
-    // sits outside the limits so their error responses get the problem
-    // shape too. These layers apply to each route after routing, so the
-    // rate limit sees the route that matched.
+    // Outermost first. The CORS headers and the cache default come first,
+    // so they see every response, the ones the other layers build
+    // included. The request id comes before tracing so the span can
+    // record it. The problem layer sits outside the limits so their error
+    // responses get the problem shape too. These layers apply to each
+    // route after routing, so the rate limit and the preflight answer see
+    // the route that matched.
     let middleware = ServiceBuilder::new()
+        .layer(axum::middleware::from_fn(cors::headers))
         .layer(axum::middleware::from_fn(middleware::default_cache_control))
         .layer(axum::middleware::from_fn(middleware::request_id))
         .layer(
@@ -644,6 +653,10 @@ pub fn app_with_clock(
             limiter,
             rate_limit::limit,
         ))
+        // Inside the rate limit, which counts a preflight in its own class,
+        // and before the timeout, the body limit and the handler, which a
+        // preflight never reaches.
+        .layer(axum::middleware::from_fn_with_state(paths, cors::preflight))
         .layer(axum::middleware::from_fn_with_state(
             limits.request_timeout,
             middleware::timeout,
