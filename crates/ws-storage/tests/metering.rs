@@ -1,0 +1,342 @@
+//! Usage metering against a real Postgres: stored byte-seconds from the
+//! provider's accounting, served bytes from downloads, the durable cursor
+//! across a restart, and a step that fails or races.
+
+// Every test here uses the filesystem backend, which is Unix only.
+#![cfg(unix)]
+
+mod common;
+
+use std::sync::{Arc, Mutex};
+
+use common::*;
+use sqlx::{PgPool, Postgres, Transaction};
+use time::Date;
+use ws_core::{UsageKind, day_of};
+use ws_protocol::{AccountId, ContentId, UnixTime};
+use ws_storage::{Metered, PgStateStore, SinkFuture, StorageError, UsageReport, UsageSink};
+
+/// The account of the fixture's grants and of its default leases.
+const UPLOADER: [u8; 16] = [1; 16];
+/// A second account that leases the same object.
+const SECOND: [u8; 16] = [2; 16];
+
+/// A sink that keeps every report it receives.
+#[derive(Default)]
+struct Recorder(Mutex<Vec<UsageReport>>);
+
+impl Recorder {
+    fn reports(&self) -> Vec<UsageReport> {
+        self.0.lock().unwrap().clone()
+    }
+
+    fn last(&self) -> UsageReport {
+        self.reports().last().cloned().unwrap_or_default()
+    }
+}
+
+impl UsageSink for Recorder {
+    fn record<'a>(
+        &'a self,
+        _tx: &'a mut Transaction<'static, Postgres>,
+        report: &'a UsageReport,
+    ) -> SinkFuture<'a> {
+        self.0.lock().unwrap().push(report.clone());
+        Box::pin(async { Ok(()) })
+    }
+}
+
+/// A sink that always fails.
+struct Failing;
+
+impl UsageSink for Failing {
+    fn record<'a>(
+        &'a self,
+        _tx: &'a mut Transaction<'static, Postgres>,
+        _report: &'a UsageReport,
+    ) -> SinkFuture<'a> {
+        Box::pin(async { Err("the outbox is down".into()) })
+    }
+}
+
+fn account(bytes: [u8; 16]) -> AccountId {
+    AccountId::from_bytes(bytes)
+}
+
+fn amount(report: &UsageReport, who: [u8; 16], day: Date, kind: UsageKind) -> u128 {
+    report
+        .accounts
+        .iter()
+        .filter(|(a, d, k, _)| *a == account(who) && *d == day && *k == kind)
+        .map(|(_, _, _, amount)| *amount)
+        .sum()
+}
+
+fn platform(report: &UsageReport, day: Date, kind: UsageKind) -> u128 {
+    report
+        .platform
+        .iter()
+        .filter(|(d, k, _)| *d == day && *k == kind)
+        .map(|(_, _, amount)| *amount)
+        .sum()
+}
+
+async fn meter(f: &Fixture, sink: &Arc<Recorder>) -> Metered {
+    f.provider
+        .meter(sink.clone() as Arc<dyn UsageSink>)
+        .await
+        .unwrap()
+}
+
+/// Uploads `bytes` as the uploader and leases them for the second account
+/// for a day, so two accounts hold one object.
+async fn shared_object(f: &Fixture, bytes: &[u8]) -> ContentId {
+    let id = f.put(bytes).await;
+    let lease = f.lease_for(
+        SECOND,
+        f.now(),
+        &[id],
+        f.now().saturating_add(86_400),
+        f.provider_id,
+        &f.hub,
+    );
+    f.accept(&lease).await.unwrap();
+    id
+}
+
+#[sqlx::test(migrations = false)]
+async fn stored_bytes_are_byte_seconds_charged_to_each_holder(pool: PgPool) {
+    let f = Fixture::new(pool).await;
+    let sink = Arc::new(Recorder::default());
+    let bytes = object(1, 3_000);
+    shared_object(&f, &bytes).await;
+
+    // The first step stores its reading and charges no time.
+    let first = meter(&f, &sink).await;
+    assert_eq!(first.interval, None);
+    assert_eq!(first.stored_accounts, 2);
+    assert!(sink.reports().is_empty(), "nothing to report yet");
+    let store = PgStateStore::new(f.pool.clone());
+    assert_eq!(store.metering_cursor().await.unwrap(), Some(f.now()));
+
+    f.clock.advance(600);
+    let second = meter(&f, &sink).await;
+    assert_eq!(second.interval, Some((t(T0), t(T0 + 600))));
+    let report = sink.last();
+    let day = day_of(t(T0));
+    // Each holder pays the whole object, the platform counts it once.
+    for who in [UPLOADER, SECOND] {
+        assert_eq!(
+            amount(&report, who, day, UsageKind::StoredByteSeconds),
+            3_000 * 600
+        );
+    }
+    assert_eq!(
+        platform(&report, day, UsageKind::StoredByteSeconds),
+        3_000 * 600
+    );
+    assert!(
+        report
+            .accounts
+            .iter()
+            .all(|(_, _, kind, _)| *kind == UsageKind::StoredByteSeconds)
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_interval_over_midnight_splits_into_two_days(pool: PgPool) {
+    let f = Fixture::new(pool).await;
+    let sink = Arc::new(Recorder::default());
+    let id = f.put(&object(2, 1_000)).await;
+    // A lease keeps it past the upload hold of six hours.
+    f.accept(&f.lease(&[id], f.now().saturating_add(2 * 86_400)))
+        .await
+        .unwrap();
+    meter(&f, &sink).await;
+    // T0 lies 57,600 seconds before the next UTC midnight.
+    let midnight = (T0 / 86_400 + 1) * 86_400;
+    f.clock.set(t(midnight + 100));
+    meter(&f, &sink).await;
+    let report = sink.last();
+    let (today, tomorrow) = (day_of(t(T0)), day_of(t(midnight)));
+    assert_eq!(
+        amount(&report, UPLOADER, today, UsageKind::StoredByteSeconds),
+        1_000 * u128::from(midnight - T0)
+    );
+    assert_eq!(
+        amount(&report, UPLOADER, tomorrow, UsageKind::StoredByteSeconds),
+        1_000 * 100
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn served_bytes_go_to_the_holders_and_never_to_the_reader(pool: PgPool) {
+    let f = Fixture::new(pool).await;
+    let sink = Arc::new(Recorder::default());
+    let bytes = object(3, 700_000);
+    let id = shared_object(&f, &bytes).await;
+    let alone = f.put(&object(4, 10)).await;
+    meter(&f, &sink).await;
+
+    assert_eq!(f.read(id).await.unwrap(), bytes);
+    let range = Some(ws_storage::ByteRange {
+        start: 0,
+        end: 1_000,
+    });
+    read(&f.provider, id, range).await.unwrap();
+    f.read(alone).await.unwrap();
+    let metered = meter(&f, &sink).await;
+    assert_eq!(metered.served_bytes, 701_010);
+    let report = sink.last();
+    let day = day_of(t(T0));
+    assert_eq!(
+        amount(&report, UPLOADER, day, UsageKind::ServedBytes),
+        701_010
+    );
+    assert_eq!(
+        amount(&report, SECOND, day, UsageKind::ServedBytes),
+        701_000
+    );
+    assert_eq!(platform(&report, day, UsageKind::ServedBytes), 701_010);
+
+    // Counts that were taken do not come again.
+    let again = meter(&f, &sink).await;
+    assert_eq!(again.served_bytes, 0);
+}
+
+#[sqlx::test(migrations = false)]
+async fn bytes_served_of_an_object_no_hold_keeps_count_for_the_platform_only(pool: PgPool) {
+    let f = Fixture::new(pool).await;
+    let sink = Arc::new(Recorder::default());
+    let bytes = object(5, 2_000);
+    let id = f.put(&bytes).await;
+    meter(&f, &sink).await;
+    // The read hands out the bytes; then the upload hold passes before the
+    // step that charges them.
+    f.read(id).await.unwrap();
+    f.clock.advance(ws_protocol::limits::UPLOAD_HOLD_SECS + 400);
+    meter(&f, &sink).await;
+    let report = sink.last();
+    assert_eq!(
+        platform(&report, day_of(t(T0)), UsageKind::ServedBytes),
+        2_000
+    );
+    assert!(
+        report
+            .accounts
+            .iter()
+            .all(|(_, _, kind, _)| *kind != UsageKind::ServedBytes),
+        "{report:?}"
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_restart_loses_no_stored_time_and_at_most_the_served_counts(pool: PgPool) {
+    let mut f = Fixture::new(pool).await;
+    let sink = Arc::new(Recorder::default());
+    let id = f.put(&object(6, 4_000)).await;
+    meter(&f, &sink).await;
+    // Bytes served and not yet metered when the process ends.
+    f.read(id).await.unwrap();
+    f.clock.advance(300);
+    f.restart_and_recover().await;
+    f.clock.advance(900);
+
+    let metered = meter(&f, &sink).await;
+    // The whole time since the last step before the restart, once.
+    assert_eq!(metered.interval, Some((t(T0), t(T0 + 1_200))));
+    assert_eq!(
+        metered.served_bytes, 0,
+        "the counts in memory died with the process"
+    );
+    let report = sink.last();
+    assert_eq!(
+        amount(
+            &report,
+            UPLOADER,
+            day_of(t(T0)),
+            UsageKind::StoredByteSeconds
+        ),
+        4_000 * 1_200
+    );
+    let stored: u128 = sink
+        .reports()
+        .iter()
+        .map(|r| amount(r, UPLOADER, day_of(t(T0)), UsageKind::StoredByteSeconds))
+        .sum();
+    assert_eq!(
+        stored,
+        4_000 * 1_200,
+        "no second over a restart is charged twice"
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_failed_step_commits_nothing_and_keeps_the_served_counts(pool: PgPool) {
+    let f = Fixture::new(pool).await;
+    let sink = Arc::new(Recorder::default());
+    let id = f.put(&object(7, 5_000)).await;
+    meter(&f, &sink).await;
+    f.read(id).await.unwrap();
+    f.clock.advance(60);
+    let failed = f.provider.meter(Arc::new(Failing)).await;
+    assert!(
+        matches!(failed, Err(StorageError::Metering(_))),
+        "{failed:?}"
+    );
+    let store = PgStateStore::new(f.pool.clone());
+    assert_eq!(store.metering_cursor().await.unwrap(), Some(t(T0)));
+
+    f.clock.advance(60);
+    let metered = meter(&f, &sink).await;
+    assert_eq!(metered.interval, Some((t(T0), t(T0 + 120))));
+    assert_eq!(metered.served_bytes, 5_000);
+}
+
+/// A sink that runs a whole metering step of its own on another
+/// connection while the outer step is inside its transaction.
+struct Interloper {
+    store: PgStateStore,
+    now: UnixTime,
+}
+
+impl UsageSink for Interloper {
+    fn record<'a>(
+        &'a self,
+        _tx: &'a mut Transaction<'static, Postgres>,
+        _report: &'a UsageReport,
+    ) -> SinkFuture<'a> {
+        Box::pin(async move {
+            let inner = Recorder::default();
+            self.store
+                .meter(self.now, &Default::default(), &inner)
+                .await
+                .map_err(|err| err.to_string())?;
+            Ok(())
+        })
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn two_steps_at_once_charge_the_time_once(pool: PgPool) {
+    let f = Fixture::new(pool).await;
+    let sink = Arc::new(Recorder::default());
+    f.put(&object(8, 100)).await;
+    meter(&f, &sink).await;
+    f.clock.advance(300);
+    let store = PgStateStore::new(f.pool.clone());
+    // The fixture's provider has no claim, so a second store in shared
+    // mode works on the same state.
+    let interloper = Interloper {
+        store: store.clone(),
+        now: f.now(),
+    };
+    let raced = store.meter(f.now(), &Default::default(), &interloper).await;
+    assert!(
+        matches!(raced, Err(StorageError::MeteringRaced)),
+        "{raced:?}"
+    );
+    // The interloper's step committed and moved the cursor; the outer one
+    // committed nothing.
+    assert_eq!(store.metering_cursor().await.unwrap(), Some(t(T0 + 300)));
+}

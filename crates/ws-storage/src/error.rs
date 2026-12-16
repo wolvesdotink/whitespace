@@ -171,6 +171,14 @@ pub enum StorageError {
     /// valid.
     #[error("an earlier write was cancelled before it finished")]
     Interrupted,
+    /// The usage sink of a metering step failed. The text says why, without
+    /// any account or content id.
+    #[error("usage sink: {0}")]
+    Metering(String),
+    /// Another metering step moved the metering cursor while this one ran.
+    /// This one committed nothing; the next step charges the time.
+    #[error("another metering step ran at the same time")]
+    MeteringRaced,
     /// A test hook stopped the operation here, as a crash would.
     #[cfg(test)]
     #[error("simulated crash")]

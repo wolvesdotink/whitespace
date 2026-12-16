@@ -492,6 +492,13 @@ where
             return Err(Refusal::NotFound.into());
         }
         self.next += len as u64;
+        // Counted by content id and day only: the download knows nothing
+        // of who asked for it. See `crate::meter`.
+        self.provider.inner.served.add(
+            ws_core::day_of(self.provider.inner.clock.now()),
+            self.content_id,
+            len as u64,
+        );
         Ok(Some(bytes))
     }
 }

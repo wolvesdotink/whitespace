@@ -24,6 +24,9 @@
 //! - [`ProviderOptions`]: which accounts the provider stores for and their
 //!   limits ([`UploadPolicy`]), and how a download watches whether its
 //!   object is still live ([`WatchTimings`]).
+//! - [`UsageSink`] and [`Provider::meter`]: usage metering, bytes stored
+//!   and served per account and UTC day, for the costs module. Requesters
+//!   are never counted. See [`Metered`].
 //! - [`SystemClock`]: the system time, injected so tests control it.
 //!   [`OsClock`] reads the operating system clock.
 //!
@@ -145,6 +148,7 @@ mod error;
 mod hooks;
 mod ids;
 mod keys;
+mod meter;
 mod policy;
 mod provider;
 pub mod rules;
@@ -157,6 +161,9 @@ pub use clock::{ManualClock, OsClock, SystemClock};
 pub use error::{ProviderError, Refusal, StorageError};
 pub use ids::{BackendId, GenerationId, UploadId};
 pub use keys::{Cutoffs, DuplicateHubKey, HubGrantKey, HubKeys, KeySource};
+pub use meter::{
+    METERING_SOURCE, Metered, ServedTotals, SinkError, SinkFuture, UsageReport, UsageSink,
+};
 pub use policy::{AccountLimits, AccountUsage, ProviderOptions, UploadPolicy, WatchTimings};
 pub use provider::{
     ByteRange, CHUNK_LEN, Conditional, DelistApplied, DelistStatus, Download, Provider,
