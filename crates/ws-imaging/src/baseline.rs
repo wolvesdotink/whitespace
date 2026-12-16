@@ -1,8 +1,8 @@
 //! The crate's own baseline JPEG decoder. It computes exactly what
 //! libjpeg-turbo 2.1.5 computes in its default decompression path, as
 //! Pillow runs it: the accurate integer inverse DCT, smooth upsampling and
-//! no scaling. Chrome, Firefox and Android decode JPEG with libjpeg-turbo,
-//! so the hub sees the pixels those viewers show.
+//! no scaling. Firefox, Android without subsampled decoding, and Chrome
+//! when it decodes to RGB use this path, so they show these pixels.
 //!
 //! The walk in `jpeg.rs` reads the file and accepts only what this module
 //! decodes: sequential Huffman coding, 8-bit samples, one interleaved scan,
