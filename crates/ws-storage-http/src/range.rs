@@ -38,12 +38,13 @@ pub fn parse_range(value: &[u8]) -> Option<RangeRequest> {
 /// largest `u64` saturates there, which only matters for a position past
 /// every object's end.
 fn number(text: &str) -> Option<u64> {
-    if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
+    if text.is_empty() {
         return None;
     }
-    Some(text.bytes().fold(0u64, |n, digit| {
-        n.saturating_mul(10).saturating_add(u64::from(digit - b'0'))
-    }))
+    text.bytes().try_fold(0u64, |n, digit| {
+        let value = char::from(digit).to_digit(10)?;
+        Some(n.saturating_mul(10).saturating_add(u64::from(value)))
+    })
 }
 
 #[cfg(test)]

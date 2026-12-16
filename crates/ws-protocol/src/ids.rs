@@ -288,10 +288,13 @@ pub(crate) fn check_not_ended(end: UnixTime, now: UnixTime) -> Result<(), Error>
 
 pub(crate) fn encode_hex(bytes: &[u8]) -> String {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::with_capacity(2 * bytes.len());
+    let mut out = String::with_capacity(bytes.len().saturating_mul(2));
     for byte in bytes {
-        out.push(char::from(DIGITS[usize::from(byte >> 4)]));
-        out.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
+        for nibble in [byte >> 4, byte & 0x0f] {
+            if let Some(&digit) = DIGITS.get(usize::from(nibble)) {
+                out.push(char::from(digit));
+            }
+        }
     }
     out
 }
@@ -300,8 +303,9 @@ pub(crate) fn encode_hex(bytes: &[u8]) -> String {
 pub(crate) fn decode_hex(text: &str) -> Option<Vec<u8>> {
     fn digit(c: u8) -> Option<u8> {
         match c {
-            b'0'..=b'9' => Some(c - b'0'),
-            b'a'..=b'f' => Some(c - b'a' + 10),
+            b'0'..=b'9' | b'a'..=b'f' => char::from(c)
+                .to_digit(16)
+                .and_then(|d| u8::try_from(d).ok()),
             _ => None,
         }
     }

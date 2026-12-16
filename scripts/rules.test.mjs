@@ -9,8 +9,10 @@ import {
   credentialUrl,
   email,
   emDash,
+  HOSTILE_LINTS,
   headingCase,
   homePath,
+  hostileLints,
   jsTestClock,
   ratchet,
   rustTestClock,
@@ -190,5 +192,19 @@ test("a counted baseline refuses a new place and asks to lower the count when on
   assert.deepEqual(
     ratchet("type-assertion", "b.json", baseline, { "a.ts": 2, "gone.ts": 1 }, ""),
     [],
+  );
+});
+
+test("a crate that parses hostile input must carry the lint block, one that does not exist yet is skipped", () => {
+  const files = new Set(["crates/ws-protocol/Cargo.toml", "crates/ws-protocol/src/lib.rs"]);
+  const lib = { "crates/ws-protocol/src/lib.rs": `//! Docs.\n\n${HOSTILE_LINTS}\n` };
+  assert.deepEqual(
+    hostileLints(files, (path) => lib[path]),
+    [],
+  );
+  const without = { "crates/ws-protocol/src/lib.rs": "//! Docs.\n" };
+  assert.deepEqual(
+    hostileLints(files, (path) => without[path]).map(({ path }) => path),
+    ["crates/ws-protocol/src/lib.rs"],
   );
 });

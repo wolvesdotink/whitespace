@@ -79,7 +79,7 @@ impl Lease {
         check_period(issued_at, retain_until)?;
         check_count(objects.len())?;
         for (i, id) in objects.iter().enumerate() {
-            if objects[..i].contains(id) {
+            if objects.iter().take(i).any(|other| other == id) {
                 return Err(Error::Malformed);
             }
         }

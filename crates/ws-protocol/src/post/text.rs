@@ -122,7 +122,7 @@ pub(crate) fn check_publishable(text: &str) -> Result<usize, PublishCode> {
     }
     let mut run = 0usize;
     for c in &chars {
-        run = if *c == '\n' { run + 1 } else { 0 };
+        run = if *c == '\n' { run.saturating_add(1) } else { 0 };
         if run > MAX_LINE_BREAKS_IN_A_ROW {
             return Err(PublishCode::InvalidFormat);
         }
@@ -132,7 +132,7 @@ pub(crate) fn check_publishable(text: &str) -> Result<usize, PublishCode> {
         if cluster.chars().nth(MAX_CLUSTER_CHARS).is_some() {
             return Err(PublishCode::ClusterTooLong);
         }
-        clusters += 1;
+        clusters = clusters.saturating_add(1);
     }
     Ok(clusters)
 }
@@ -285,7 +285,7 @@ impl<'a> Scan<'a> {
                 self.transparent_run = 0;
             }
             self.previous = Some(c);
-            i += 1;
+            i = i.saturating_add(1);
         }
         true
     }
@@ -297,8 +297,8 @@ impl<'a> Scan<'a> {
             .previous
             .is_some_and(|p| canonical_combining_class(p) == VIRAMA);
         let allowed = |ok: bool, base: bool| ok.then_some(base);
-        if self.tags_left > 0 {
-            self.tags_left -= 1;
+        if let Some(left) = self.tags_left.checked_sub(1) {
+            self.tags_left = left;
             return Some(false);
         }
         match c {
@@ -307,7 +307,7 @@ impl<'a> Scan<'a> {
             ZWJ => allowed(
                 after_virama
                     || (self.element != Element::None
-                        && self.look(i + 1).is_some_and(|next| {
+                        && self.look(i.saturating_add(1)).is_some_and(|next| {
                             CodePointSetData::new::<ExtendedPictographic>().contains(next)
                         })),
                 false,
@@ -318,7 +318,7 @@ impl<'a> Scan<'a> {
                         self.left_joining,
                         JoiningType::LeftJoining | JoiningType::DualJoining
                     ) && self.transparent_run <= TRANSPARENT_MAX
-                        && self.joins_right(i + 1)),
+                        && self.joins_right(i.saturating_add(1))),
                 false,
             ),
             c if CodePointSetData::new::<VariationSelector>().contains(c) => {
@@ -326,7 +326,7 @@ impl<'a> Scan<'a> {
             }
             c if TAGS.contains(&c) => None,
             TAG_BASE => {
-                self.tags_left = self.subdivision_tags(i + 1);
+                self.tags_left = self.subdivision_tags(i.saturating_add(1));
                 Some(true)
             }
             c if refused_everywhere(c) => None,
@@ -343,7 +343,7 @@ impl<'a> Scan<'a> {
     /// Whether a letter of `Joining_Type` R or D starts at `i`, after at
     /// most [`TRANSPARENT_MAX`] transparent characters.
     fn joins_right(&self, i: usize) -> bool {
-        (i..=i + TRANSPARENT_MAX)
+        (i..=i.saturating_add(TRANSPARENT_MAX))
             .map_while(|j| self.look(j))
             .find(|&c| joining(c) != JoiningType::Transparent)
             .is_some_and(|c| {
@@ -359,15 +359,15 @@ impl<'a> Scan<'a> {
     /// and the cancel tag. 0 if they do not.
     fn subdivision_tags(&self, i: usize) -> usize {
         let mut spec = 0;
-        while let Some(c) = self.look(i + spec) {
+        while let Some(c) = self.look(i.saturating_add(spec)) {
             if c == CANCEL_TAG && spec > 0 {
-                return spec + 1;
+                return spec.saturating_add(1);
             }
             if spec == TAG_SPEC_MAX || !(TAG_DIGITS.contains(&c) || TAG_SMALL_LETTERS.contains(&c))
             {
                 return 0;
             }
-            spec += 1;
+            spec = spec.saturating_add(1);
         }
         0
     }

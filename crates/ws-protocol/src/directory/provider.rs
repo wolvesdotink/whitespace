@@ -42,7 +42,7 @@ fn check_addresses(addresses: &[String]) -> Result<(), Error> {
     }
     for (i, a) in addresses.iter().enumerate() {
         check_base_url(a.as_bytes())?;
-        if addresses[..i].contains(a) {
+        if addresses.iter().take(i).any(|b| b == a) {
             return Err(Error::Malformed);
         }
     }

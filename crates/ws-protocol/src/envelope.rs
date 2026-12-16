@@ -277,7 +277,11 @@ pub(crate) fn sign<T: Structure + Codec>(value: &T, key: &SigningKey) -> Result<
 /// id is available before verification, to look up the key.
 pub struct Signed<T> {
     bytes: Box<[u8]>,
-    payload_len: usize,
+    structure_type: u8,
+    signer: KeyId,
+    /// The length of the header and the payload: the bytes the signature
+    /// covers.
+    signed_len: usize,
     signature: Signature,
     structure: PhantomData<fn() -> T>,
 }
@@ -314,8 +318,8 @@ impl<T: Structure> Signed<T> {
         if r.u8()? != ENVELOPE_VERSION {
             return Err(Error::UnknownVersion);
         }
-        let _structure_type = r.u8()?;
-        let _key_id: [u8; 32] = r.array()?;
+        let structure_type = r.u8()?;
+        let signer = KeyId::from_bytes(r.array()?);
         let payload_len = usize::try_from(r.u32()?).map_err(|_| Error::OverLimit)?;
         if payload_len > MAX_PAYLOAD_LEN {
             return Err(Error::OverLimit);
@@ -334,7 +338,11 @@ impl<T: Structure> Signed<T> {
         };
         Ok(Self {
             bytes: bytes.into(),
-            payload_len,
+            structure_type,
+            signer,
+            signed_len: ENVELOPE_HEADER_LEN
+                .checked_add(payload_len)
+                .ok_or(Error::OverLimit)?,
             signature,
             structure: PhantomData,
         })
@@ -348,15 +356,25 @@ impl<T: Structure> Signed<T> {
     /// The structure type code in the header. It may not match `T` until
     /// `verify` has checked it.
     pub fn structure_type_code(&self) -> u8 {
-        self.bytes[5]
+        self.structure_type
     }
 
     /// The key id the envelope claims as signer. Unverified: use it only
     /// to look up the expected key, then call `verify` with that key.
     pub fn signer_key_id(&self) -> KeyId {
-        let mut id = [0u8; 32];
-        id.copy_from_slice(&self.bytes[6..38]);
-        KeyId::from_bytes(id)
+        self.signer
+    }
+
+    /// The header and the payload, which the signature covers.
+    fn signed_part(&self) -> Result<&[u8], Error> {
+        self.bytes.get(..self.signed_len).ok_or(Error::Malformed)
+    }
+
+    /// The payload.
+    fn payload(&self) -> Result<&[u8], Error> {
+        self.bytes
+            .get(ENVELOPE_HEADER_LEN..self.signed_len)
+            .ok_or(Error::Malformed)
     }
 
     /// The content id of the whole envelope. For a manifest this is the
@@ -409,14 +427,13 @@ pub(crate) fn open_parsed<T: Structure + Codec, E: From<Error>>(
     if signed.signer_key_id() != KeyId::of(key) {
         return Err(Error::WrongSigner.into());
     }
-    let signed_len = ENVELOPE_HEADER_LEN + signed.payload_len;
     key.verify(
         &T::STRUCTURE_TYPE.context(),
-        &signed.bytes[..signed_len],
+        signed.signed_part()?,
         &signed.signature,
     )
     .map_err(|_| Error::BadSignature)?;
-    parse(&signed.bytes[ENVELOPE_HEADER_LEN..signed_len])
+    parse(signed.payload()?)
 }
 
 /// Checks the structure type of `signed` and parses its payload without
@@ -428,14 +445,16 @@ pub(crate) fn read_unverified<T: Structure + Codec>(signed: &Signed<T>) -> Resul
     if signed.structure_type_code() != T::STRUCTURE_TYPE.code() {
         return Err(Error::WrongStructureType);
     }
-    T::read_payload(&signed.bytes[ENVELOPE_HEADER_LEN..ENVELOPE_HEADER_LEN + signed.payload_len])
+    T::read_payload(signed.payload()?)
 }
 
 impl<T> Clone for Signed<T> {
     fn clone(&self) -> Self {
         Self {
             bytes: self.bytes.clone(),
-            payload_len: self.payload_len,
+            structure_type: self.structure_type,
+            signer: self.signer,
+            signed_len: self.signed_len,
             signature: self.signature.clone(),
             structure: PhantomData,
         }

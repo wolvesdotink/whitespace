@@ -342,6 +342,58 @@ export function tsSuppression(path, text) {
   );
 }
 
+// ---------------------------------------------------------------------------
+// Crates that parse bytes from strangers
+
+/**
+ * The crates that read hostile input, in order of exposure. Each one's
+ * lib.rs carries HOSTILE_LINTS. A crate listed here that does not exist yet
+ * is skipped, so the lints apply the day it lands.
+ */
+export const HOSTILE_CRATES = [
+  "crates/ws-protocol",
+  "crates/ws-storage-http",
+  "crates/ws-core",
+  "crates/ws-imaging",
+];
+
+/** The block every hostile crate's lib.rs carries, verbatim. */
+export const HOSTILE_LINTS = `// Bytes from strangers reach this crate. In code outside tests, no index,
+// slice, arithmetic or cast may panic or wrap: use get, checked_*, try_from
+// and iterators. See docs/engineering.md, "Types that refuse wrong states".
+#![cfg_attr(
+    not(test),
+    warn(
+        clippy::indexing_slicing,
+        clippy::arithmetic_side_effects,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_possible_wrap,
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::string_slice
+    )
+)]`;
+
+/** Every hostile crate's lib.rs carries the lint block. */
+export function hostileLints(files, read) {
+  return HOSTILE_CRATES.filter((crate) => files.has(`${crate}/Cargo.toml`)).flatMap((crate) => {
+    const lib = `${crate}/src/lib.rs`;
+    if (files.has(lib) && read(lib).includes(HOSTILE_LINTS)) return [];
+    return [
+      {
+        rule: "hostile-lints",
+        path: lib,
+        line: 1,
+        message:
+          "this crate parses bytes from strangers, so its lib.rs must carry HOSTILE_LINTS from scripts/rules.mjs verbatim, after the crate documentation",
+      },
+    ];
+  });
+}
+
 /** The rules that look at one file at a time. */
 export const FILE_RULES = [
   emDash,

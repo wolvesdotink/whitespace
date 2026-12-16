@@ -78,6 +78,25 @@
 //! - Per-address and per-device-key rate limits (section 10, MAY) are left
 //!   to a proxy in front.
 
+// Bytes from strangers reach this crate. In code outside tests, no index,
+// slice, arithmetic or cast may panic or wrap: use get, checked_*, try_from
+// and iterators. See docs/engineering.md, "Types that refuse wrong states".
+#![cfg_attr(
+    not(test),
+    warn(
+        clippy::indexing_slicing,
+        clippy::arithmetic_side_effects,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_possible_wrap,
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::string_slice
+    )
+)]
+
 mod client;
 mod conditional;
 mod config;

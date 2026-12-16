@@ -302,7 +302,7 @@ where
             upload.abort().await;
             return refuse("expired");
         }
-        let until_deadline = Duration::from_secs(deadline.as_secs() - now.as_secs());
+        let until_deadline = Duration::from_secs(deadline.as_secs().saturating_sub(now.as_secs()));
         let frame = tokio::select! {
             frame = tokio::time::timeout(idle, body.frame()) => frame,
             () = tokio::time::sleep(until_deadline) => continue,
@@ -510,16 +510,22 @@ where
     };
     let mut builder = Response::builder()
         .status(status)
-        .header(header::CONTENT_LENGTH, range.end - range.start)
+        .header(
+            header::CONTENT_LENGTH,
+            range.end.saturating_sub(range.start),
+        )
         .header(
             header::CONTENT_TYPE,
             download.media_type().mime().unwrap_or(OCTET_STREAM),
         )
         .header(header::ACCEPT_RANGES, "bytes");
-    if status == StatusCode::PARTIAL_CONTENT {
+    // A resolved range is never empty, so it has a last byte.
+    if status == StatusCode::PARTIAL_CONTENT
+        && let Some(last) = range.end.checked_sub(1)
+    {
         builder = builder.header(
             header::CONTENT_RANGE,
-            format!("bytes {}-{}/{size}", range.start, range.end - 1),
+            format!("bytes {}-{last}/{size}", range.start),
         );
     }
     let body = if method == Method::HEAD {

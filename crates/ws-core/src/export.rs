@@ -398,19 +398,23 @@ pub fn check_bundle(bundle: &[u8]) -> Result<BundleSummary, BundleError> {
         }
     };
     let header = parse(lines.next().ok_or(BundleError::MissingEnd)?)?;
-    if header["type"] != "header"
-        || header["format"] != EXPORT_FORMAT
-        || header["version"] != EXPORT_VERSION
+    if header.get("type").and_then(serde_json::Value::as_str) != Some("header")
+        || header.get("format").and_then(serde_json::Value::as_str) != Some(EXPORT_FORMAT)
+        || header.get("version").and_then(serde_json::Value::as_u64)
+            != Some(u64::from(EXPORT_VERSION))
     {
         return Err(BundleError::Malformed);
     }
     let mut held = 0u64;
     for line in lines.by_ref() {
         let value = parse(line)?;
-        match value["type"].as_str() {
-            Some("record") => held += 1,
+        match value.get("type").and_then(serde_json::Value::as_str) {
+            Some("record") => held = held.saturating_add(1),
             Some("end") => {
-                let counted = value["records"].as_u64().ok_or(BundleError::Malformed)?;
+                let counted = value
+                    .get("records")
+                    .and_then(serde_json::Value::as_u64)
+                    .ok_or(BundleError::Malformed)?;
                 if lines.next().is_some() {
                     return Err(BundleError::AfterEnd);
                 }

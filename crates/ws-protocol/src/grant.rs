@@ -158,10 +158,12 @@ fn check_media_type(media_type: MediaType) -> Result<(), Error> {
 /// extension's type and length, is at most [`MAX_GRANT_EXTENSION_LIST_LEN`]
 /// bytes.
 fn check_extension_list_len(extensions: &[Extension]) -> Result<(), Error> {
-    let len = 1 + extensions
+    let len = extensions
         .iter()
-        .map(|e| 4 + e.value().len())
-        .sum::<usize>();
+        .try_fold(1usize, |len, e| {
+            len.checked_add(4)?.checked_add(e.value().len())
+        })
+        .unwrap_or(usize::MAX);
     if len > MAX_GRANT_EXTENSION_LIST_LEN {
         Err(Error::OverLimit)
     } else {
@@ -173,7 +175,7 @@ fn check_period(issued_at: UnixTime, expires_at: UnixTime) -> Result<(), Error> 
     if expires_at <= issued_at {
         return Err(Error::Malformed);
     }
-    if expires_at.as_secs() - issued_at.as_secs() > MAX_GRANT_LIFETIME_SECS {
+    if expires_at.as_secs().saturating_sub(issued_at.as_secs()) > MAX_GRANT_LIFETIME_SECS {
         return Err(Error::OverLimit);
     }
     Ok(())

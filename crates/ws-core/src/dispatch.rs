@@ -409,7 +409,7 @@ impl Dispatcher {
             // No account ids: logs outlive the erasure.
             info!(count = finished.len(), "account erasures finished");
         }
-        Ok(claimed + finished.len())
+        Ok(claimed.saturating_add(finished.len()))
     }
 
     /// Marks due deliveries that used up their attempts as dead. These are
@@ -611,14 +611,7 @@ async fn record(pool: &PgPool, config: &DispatcherConfig, claim: &Claim, outcome
 }
 
 fn truncate(s: &str, max: usize) -> &str {
-    if s.len() <= max {
-        return s;
-    }
-    let mut end = max;
-    while !s.is_char_boundary(end) {
-        end -= 1;
-    }
-    &s[..end]
+    s.get(..s.floor_char_boundary(max)).unwrap_or(s)
 }
 
 /// Records subscriptions so `publish` fans events out to them. Existing

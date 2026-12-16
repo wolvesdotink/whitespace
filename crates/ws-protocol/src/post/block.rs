@@ -264,11 +264,18 @@ impl AspectRatio {
             return false;
         }
         let (a, b) = self.ratio();
-        let lhs = width as u64 * b as u64;
-        let rhs = height as u64 * a as u64;
-        let diff = lhs.abs_diff(rhs);
+        // Two products of u32 values fit in u64, so neither check fails.
+        let (Some(lhs), Some(rhs)) = (
+            (width as u64).checked_mul(b as u64),
+            (height as u64).checked_mul(a as u64),
+        ) else {
+            return false;
+        };
         let max = if a > b { a } else { b };
-        2 * diff <= max as u64
+        match lhs.abs_diff(rhs).checked_mul(2) {
+            Some(twice) => twice <= max as u64,
+            None => false,
+        }
     }
 }
 

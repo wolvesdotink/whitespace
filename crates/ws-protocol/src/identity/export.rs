@@ -510,14 +510,17 @@ impl<'a> ExportOpener<'a> {
                 if self.buffer.len() >= need {
                     break;
                 }
-                let take = (need - self.buffer.len()).min(bytes.len());
+                let take = need.saturating_sub(self.buffer.len()).min(bytes.len());
+                let (head, tail) = bytes
+                    .split_at_checked(take)
+                    .ok_or(ExportOpenError::Malformed)?;
                 self.buffer.reserve_exact(take);
-                self.buffer.extend_from_slice(&bytes[..take]);
+                self.buffer.extend_from_slice(head);
                 #[cfg(test)]
                 {
                     self.copied += take;
                 }
-                bytes = &bytes[take..];
+                bytes = tail;
                 if bytes.is_empty() && self.buffer.len() < self.needed(&self.buffer)? {
                     return Ok(());
                 }
@@ -530,7 +533,7 @@ impl<'a> ExportOpener<'a> {
             }
         }
         let used = self.consume(bytes, plaintext)?;
-        self.keep(&bytes[used..]);
+        self.keep(bytes.get(used..).ok_or(ExportOpenError::Malformed)?);
         Ok(())
     }
 
@@ -539,25 +542,23 @@ impl<'a> ExportOpener<'a> {
     /// `start`, else the length of that prefix.
     fn needed(&self, start: &[u8]) -> Result<usize, ExportOpenError> {
         let prefixed = |prefix: usize, max: usize| -> Result<usize, ExportOpenError> {
-            let Some(bytes) = start.get(..prefix) else {
+            // The length is the last four bytes of the prefix.
+            let Some(len) = start.get(..prefix).and_then(<[u8]>::last_chunk::<4>) else {
                 return Ok(prefix);
             };
-            let len = u32::from_be_bytes([
-                bytes[prefix - 4],
-                bytes[prefix - 3],
-                bytes[prefix - 2],
-                bytes[prefix - 1],
-            ]);
-            let len = usize::try_from(len).map_err(|_| ExportOpenError::Malformed)?;
+            let len = usize::try_from(u32::from_be_bytes(*len))
+                .map_err(|_| ExportOpenError::Malformed)?;
             if len == 0 || len > max {
                 return Err(ExportOpenError::Malformed);
             }
-            Ok(prefix + len)
+            prefix.checked_add(len).ok_or(ExportOpenError::Malformed)
         };
         match &self.stage {
             Stage::Preamble => Ok(5),
             // The envelope, then the count of certificates.
-            Stage::Header => Ok(prefixed(4, MAX_FRAMED_ENVELOPE_LEN)? + 1),
+            Stage::Header => prefixed(4, MAX_FRAMED_ENVELOPE_LEN)?
+                .checked_add(1)
+                .ok_or(ExportOpenError::Malformed),
             Stage::Certificates { left: 0, .. } => Ok(0),
             Stage::Certificates { .. } => prefixed(4, MAX_FRAMED_ENVELOPE_LEN),
             Stage::Chunks => prefixed(5, MAX_EXPORT_CHUNK_LEN + SEAL_OVERHEAD),
@@ -601,13 +602,15 @@ impl<'a> ExportOpener<'a> {
     fn consume(&mut self, input: &[u8], plaintext: &mut Vec<u8>) -> Result<usize, ExportOpenError> {
         let mut pos = 0;
         loop {
-            let rest = &input[pos..];
+            let rest = input.get(pos..).ok_or(ExportOpenError::Malformed)?;
             let used = match &mut self.stage {
                 Stage::Preamble => {
-                    if rest.len() < 5 {
+                    let Some((magic, &[version])) =
+                        rest.first_chunk::<5>().map(|preamble| preamble.split_at(4))
+                    else {
                         return Ok(pos);
-                    }
-                    if rest[..4] != SEALED_EXPORT_MAGIC || rest[4] != SEALED_EXPORT_VERSION {
+                    };
+                    if magic != SEALED_EXPORT_MAGIC || version != SEALED_EXPORT_VERSION {
                         return Err(ExportOpenError::Malformed);
                     }
                     self.stage = Stage::Header;
@@ -629,17 +632,17 @@ impl<'a> ExportOpener<'a> {
                         header,
                         left: count,
                     };
-                    used + 1
+                    used.checked_add(1).ok_or(ExportOpenError::Malformed)?
                 }
                 Stage::Certificates { header, left } => {
-                    if *left > 0 {
+                    if let Some(remaining) = left.checked_sub(1) {
                         let Some((certificate, used)) = framed(rest)? else {
                             return Ok(pos);
                         };
                         self.keyring
                             .add(certificate, self.now)
                             .map_err(ExportOpenError::Header)?;
-                        *left -= 1;
+                        *left = remaining;
                         used
                     } else {
                         let header = header.clone();
@@ -649,10 +652,10 @@ impl<'a> ExportOpener<'a> {
                     }
                 }
                 Stage::Chunks => {
-                    if rest.len() < 5 {
+                    let Some(&[flag, l0, l1, l2, l3]) = rest.first_chunk::<5>() else {
                         return Ok(pos);
-                    }
-                    let last = match rest[0] {
+                    };
+                    let last = match flag {
                         0 => false,
                         1 => true,
                         _ => return Err(ExportOpenError::Malformed),
@@ -661,12 +664,13 @@ impl<'a> ExportOpener<'a> {
                     if self.next == u64::MAX && !last {
                         return Err(ExportOpenError::Malformed);
                     }
-                    let len = u32::from_be_bytes([rest[1], rest[2], rest[3], rest[4]]);
+                    let len = u32::from_be_bytes([l0, l1, l2, l3]);
                     let len = usize::try_from(len).map_err(|_| ExportOpenError::Malformed)?;
                     if !(SEAL_OVERHEAD..=MAX_EXPORT_CHUNK_LEN + SEAL_OVERHEAD).contains(&len) {
                         return Err(ExportOpenError::Malformed);
                     }
-                    let Some(sealed) = rest.get(5..5 + len) else {
+                    let end = len.checked_add(5).ok_or(ExportOpenError::Malformed)?;
+                    let Some(sealed) = rest.get(5..end) else {
                         return Ok(pos);
                     };
                     let key = self.key.as_ref().ok_or(ExportOpenError::Malformed)?;
@@ -678,7 +682,7 @@ impl<'a> ExportOpener<'a> {
                     if last {
                         self.stage = Stage::Done;
                     }
-                    5 + len
+                    end
                 }
                 Stage::Done => {
                     if rest.is_empty() {
@@ -687,7 +691,7 @@ impl<'a> ExportOpener<'a> {
                     return Err(ExportOpenError::TrailingBytes);
                 }
             };
-            pos += used;
+            pos = pos.checked_add(used).ok_or(ExportOpenError::Malformed)?;
         }
     }
 
@@ -722,15 +726,16 @@ impl<'a> ExportOpener<'a> {
 /// One length-prefixed envelope at the start of `buffer`, and how many
 /// bytes it took, or `None` if it has not fully arrived.
 fn framed(buffer: &[u8]) -> Result<Option<(&[u8], usize)>, ExportOpenError> {
-    let Some(prefix) = buffer.get(..4) else {
+    let Some(prefix) = buffer.first_chunk::<4>() else {
         return Ok(None);
     };
-    let len = u32::from_be_bytes([prefix[0], prefix[1], prefix[2], prefix[3]]);
-    let len = usize::try_from(len).map_err(|_| ExportOpenError::Malformed)?;
+    let len =
+        usize::try_from(u32::from_be_bytes(*prefix)).map_err(|_| ExportOpenError::Malformed)?;
     if len == 0 || len > MAX_FRAMED_ENVELOPE_LEN {
         return Err(ExportOpenError::Malformed);
     }
-    Ok(buffer.get(4..4 + len).map(|envelope| (envelope, 4 + len)))
+    let end = len.checked_add(4).ok_or(ExportOpenError::Malformed)?;
+    Ok(buffer.get(4..end).map(|envelope| (envelope, end)))
 }
 
 /// Checks that the hub may sign an export header dated `at` with the

@@ -242,7 +242,9 @@ fn check_validity(issued_at: UnixTime, valid_until: UnixTime) -> Result<(), Erro
     if valid_until <= issued_at {
         return Err(Error::Malformed);
     }
-    if valid_until.as_secs() - issued_at.as_secs() > MAX_HUB_KEY_CERTIFICATE_LIFETIME_SECS {
+    if valid_until.as_secs().saturating_sub(issued_at.as_secs())
+        > MAX_HUB_KEY_CERTIFICATE_LIFETIME_SECS
+    {
         return Err(Error::OverLimit);
     }
     Ok(())
@@ -309,7 +311,7 @@ impl Codec for HubKeyCertificate {
 /// bytes run out, [`Error::UnsupportedAlgorithm`] for another tag.
 pub(crate) fn read_working_key(r: &mut Reader<'_>) -> Result<VerifyingKey, Error> {
     let bytes = r.bytes(WORKING_KEY_LEN)?;
-    if bytes[0] != ML_DSA_65_VERIFYING_KEY_TAG {
+    if bytes.first() != Some(&ML_DSA_65_VERIFYING_KEY_TAG) {
         return Err(Error::UnsupportedAlgorithm);
     }
     // Every byte string of this length after the tag is an ML-DSA-65 key.

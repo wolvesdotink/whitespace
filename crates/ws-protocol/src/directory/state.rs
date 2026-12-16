@@ -225,19 +225,17 @@ impl<'a> EvidenceRecord<'a> {
         let (dropped, answer) = if flags & HAS_BOUND == 0 {
             (None, rest)
         } else {
-            let (Some(min_r), Some(until)) = (rest.get(..8), rest.get(8..16)) else {
+            let Some((min_r, rest)) = rest.split_first_chunk::<8>() else {
                 return Err(Error::Malformed);
             };
-            let secs = |b: &[u8]| {
-                let mut a = [0; 8];
-                a.copy_from_slice(b);
-                UnixTime::from_secs(u64::from_be_bytes(a))
+            let Some((until, rest)) = rest.split_first_chunk::<8>() else {
+                return Err(Error::Malformed);
             };
             let dropped = Dropped {
-                min_r: secs(min_r),
-                until: secs(until),
+                min_r: UnixTime::from_secs(u64::from_be_bytes(*min_r)),
+                until: UnixTime::from_secs(u64::from_be_bytes(*until)),
             };
-            (Some(dropped), &rest[16..])
+            (Some(dropped), rest)
         };
         Ok(Self {
             candidate: flags & ROLE_CANDIDATE != 0,

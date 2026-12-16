@@ -272,14 +272,18 @@ impl Link {
                     return;
                 }
                 match gate.blocked_since {
-                    Some(since) if Instant::now() >= since + limit => {
+                    Some(since)
+                        if since
+                            .checked_add(limit)
+                            .is_some_and(|end| Instant::now() >= end) =>
+                    {
                         let (aborted, tail) = gate.admission.stalled(cell);
                         drop(gate);
                         self.woken(aborted);
                         drop(tail);
                         return;
                     }
-                    since => since.map(|since| since + limit),
+                    since => since.and_then(|since| since.checked_add(limit)),
                 }
             };
             // The sender lives as long as the link, which `self` holds,

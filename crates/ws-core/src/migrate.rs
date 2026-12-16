@@ -313,7 +313,12 @@ pub(crate) async fn migrate_core(pool: &PgPool) -> Result<Vec<i64>, Error> {
 #[doc(hidden)]
 pub async fn migrate_core_through(pool: &PgPool, version: i64) -> Result<Vec<i64>, Error> {
     let end = CORE_MIGRATIONS.partition_point(|m| m.version <= version);
-    run(pool, CORE_SCHEMA, &CORE_MIGRATIONS[..end]).await
+    run(
+        pool,
+        CORE_SCHEMA,
+        CORE_MIGRATIONS.get(..end).unwrap_or_default(),
+    )
+    .await
 }
 
 #[cfg(test)]

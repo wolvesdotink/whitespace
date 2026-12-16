@@ -203,7 +203,8 @@ fn check_lifetime(created_at: UnixTime, expires_at: UnixTime) -> Result<(), Erro
         Ok(())
     } else if expires_at <= created_at {
         Err(Error::Malformed)
-    } else if expires_at.as_secs() - created_at.as_secs() > MAX_MANIFEST_LIFETIME_SECS {
+    } else if expires_at.as_secs().saturating_sub(created_at.as_secs()) > MAX_MANIFEST_LIFETIME_SECS
+    {
         Err(Error::OverLimit)
     } else {
         Ok(())

@@ -9,28 +9,29 @@
 const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
 pub(crate) fn encode(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    let mut out = String::with_capacity(bytes.len().div_ceil(3).saturating_mul(4));
     for chunk in bytes.chunks(3) {
-        let b = [
-            chunk[0],
-            chunk.get(1).copied().unwrap_or(0),
-            chunk.get(2).copied().unwrap_or(0),
-        ];
-        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
+        let byte = |i: usize| u32::from(chunk.get(i).copied().unwrap_or(0));
+        let n = (byte(0) << 16) | (byte(1) << 8) | byte(2);
         // A chunk of k bytes gives k + 1 characters.
-        for i in 0..=chunk.len() {
-            let index = (n >> (18 - 6 * i)) & 0x3f;
-            out.push(char::from(ALPHABET[index as usize]));
+        for shift in SHIFTS.into_iter().take(chunk.len().saturating_add(1)) {
+            let index = n.checked_shr(shift).unwrap_or(0) & 0x3f;
+            if let Some(&c) = usize::try_from(index).ok().and_then(|i| ALPHABET.get(i)) {
+                out.push(char::from(c));
+            }
         }
     }
     out
 }
 
+/// Where each character of a group of four sits in the 24 bits it encodes.
+const SHIFTS: [u32; 4] = [18, 12, 6, 0];
+
 fn value(c: u8) -> Option<u32> {
     let v = match c {
-        b'A'..=b'Z' => c - b'A',
-        b'a'..=b'z' => c - b'a' + 26,
-        b'0'..=b'9' => c - b'0' + 52,
+        b'A'..=b'Z' => c.checked_sub(b'A')?,
+        b'a'..=b'z' => c.checked_sub(b'a')?.checked_add(26)?,
+        b'0'..=b'9' => c.checked_sub(b'0')?.checked_add(52)?,
         b'-' => 62,
         b'_' => 63,
         _ => return None,
@@ -44,21 +45,22 @@ pub(crate) fn decode(text: &str) -> Option<Vec<u8>> {
     if text.len() % 4 == 1 {
         return None;
     }
-    let mut out = Vec::with_capacity(text.len() / 4 * 3 + 2);
+    let mut out = Vec::with_capacity((text.len() / 4).saturating_mul(3).saturating_add(2));
     for chunk in text.chunks(4) {
         let mut n = 0u32;
-        for (i, &c) in chunk.iter().enumerate() {
-            n |= value(c)? << (18 - 6 * i);
+        for (shift, &c) in SHIFTS.into_iter().zip(chunk) {
+            n |= value(c)?.checked_shl(shift)?;
         }
         let bytes = n.to_be_bytes();
         // A chunk of k characters carries k - 1 bytes.
-        let len = chunk.len() - 1;
+        let len = chunk.len().checked_sub(1)?;
         // The low bits of the last character that carry no data must be 0.
-        let unused = u32::MAX.checked_shr(8 + 8 * len as u32).unwrap_or(0);
+        let carried = u32::try_from(len).ok()?.checked_mul(8)?.checked_add(8)?;
+        let unused = u32::MAX.checked_shr(carried).unwrap_or(0);
         if n & unused != 0 {
             return None;
         }
-        out.extend_from_slice(&bytes[1..=len]);
+        out.extend_from_slice(bytes.get(1..=len)?);
     }
     Some(out)
 }

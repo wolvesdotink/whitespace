@@ -48,16 +48,23 @@ pub fn check_base_url(address: &[u8]) -> Result<(), Error> {
 
 fn check_authority(authority: &[u8]) -> bool {
     let (host_ok, after) = if let Some(inner) = authority.strip_prefix(b"[") {
-        match inner.iter().position(|&b| b == b']') {
-            Some(end) => (check_ipv6(&inner[..end]), &inner[end + 1..]),
-            None => return false,
-        }
+        let Some((host, [b']', after @ ..])) = inner
+            .iter()
+            .position(|&b| b == b']')
+            .and_then(|end| inner.split_at_checked(end))
+        else {
+            return false;
+        };
+        (check_ipv6(host), after)
     } else {
         let end = authority
             .iter()
             .position(|&b| b == b':')
             .unwrap_or(authority.len());
-        (check_host_name(&authority[..end]), &authority[end..])
+        let Some((host, after)) = authority.split_at_checked(end) else {
+            return false;
+        };
+        (check_host_name(host), after)
     };
     host_ok
         && match after {
@@ -68,14 +75,23 @@ fn check_authority(authority: &[u8]) -> bool {
 }
 
 fn check_port(port: &[u8]) -> bool {
-    if port.is_empty() || port.len() > 5 || port[0] == b'0' {
+    if port.is_empty() || port.len() > 5 || port.first() == Some(&b'0') {
         return false;
     }
-    if !port.iter().all(u8::is_ascii_digit) {
-        return false;
+    decimal(port).is_some_and(|value| (1..=65_535).contains(&value))
+}
+
+/// The value of one or more decimal digits, `None` for anything else or a
+/// value past `u32`.
+fn decimal(digits: &[u8]) -> Option<u32> {
+    if digits.is_empty() {
+        return None;
     }
-    let value = port.iter().fold(0u32, |v, &d| v * 10 + u32::from(d - b'0'));
-    (1..=65_535).contains(&value)
+    digits.iter().try_fold(0u32, |value, &digit| {
+        value
+            .checked_mul(10)?
+            .checked_add(char::from(digit).to_digit(10)?)
+    })
 }
 
 /// A DNS name or an IPv4 address. A host whose last label starts with a
@@ -101,8 +117,8 @@ fn check_label(label: &[u8]) -> bool {
         && label
             .iter()
             .all(|&b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-        && label[0] != b'-'
-        && label[label.len() - 1] != b'-'
+        && label.first() != Some(&b'-')
+        && label.last() != Some(&b'-')
 }
 
 /// Four decimal numbers from 0 to 255, without leading zeros.
@@ -110,11 +126,9 @@ fn check_ipv4(host: &[u8]) -> bool {
     let parts: Vec<&[u8]> = host.split(|&b| b == b'.').collect();
     parts.len() == 4
         && parts.iter().all(|p| {
-            !p.is_empty()
-                && p.len() <= 3
-                && p.iter().all(u8::is_ascii_digit)
-                && (p.len() == 1 || p[0] != b'0')
-                && p.iter().fold(0u32, |v, &d| v * 10 + u32::from(d - b'0')) <= 255
+            p.len() <= 3
+                && (p.len() == 1 || p.first() != Some(&b'0'))
+                && decimal(p).is_some_and(|value| value <= 255)
         })
 }
 
@@ -151,43 +165,42 @@ fn parse_ipv6(text: &[u8]) -> Option<[u16; 8]> {
             })
             .collect()
     };
-    let mut out = [0u16; 8];
-    match text.split_once("::") {
-        None => {
-            let all = groups(text)?;
-            if all.len() != 8 {
-                return None;
-            }
-            out.copy_from_slice(&all);
-        }
+    let all = match text.split_once("::") {
+        None => groups(text)?,
         Some((head, tail)) => {
             let head = groups(head)?;
             let tail = groups(tail)?;
-            if head.len() + tail.len() > 7 {
+            // `::` stands for at least one zero group.
+            let zeros = 8usize.checked_sub(head.len())?.checked_sub(tail.len())?;
+            if zeros == 0 {
                 return None;
             }
-            out[..head.len()].copy_from_slice(&head);
-            out[8 - tail.len()..].copy_from_slice(&tail);
+            head.into_iter()
+                .chain(core::iter::repeat_n(0, zeros))
+                .chain(tail)
+                .collect()
         }
-    }
-    Some(out)
+    };
+    all.try_into().ok()
 }
 
 fn canonical_ipv6(groups: &[u16; 8]) -> String {
     // The longest run of zero groups, the first of equal runs.
     let (mut best_start, mut best_len) = (0, 0);
-    let mut i = 0;
-    while i < 8 {
-        if groups[i] == 0 {
-            let start = i;
-            while i < 8 && groups[i] == 0 {
-                i += 1;
+    let mut run = None;
+    // A group that is not zero after the last one ends a run at the end.
+    for (i, &group) in groups.iter().chain([1].iter()).enumerate() {
+        match (group, run) {
+            (0, None) => run = Some(i),
+            (0, Some(_)) => {}
+            (_, Some(start)) => {
+                let len = i.saturating_sub(start);
+                if len > best_len {
+                    (best_start, best_len) = (start, len);
+                }
+                run = None;
             }
-            if i - start > best_len {
-                (best_start, best_len) = (start, i - start);
-            }
-        } else {
-            i += 1;
+            (_, None) => {}
         }
     }
     let hex = |gs: &[u16]| {
@@ -201,8 +214,10 @@ fn canonical_ipv6(groups: &[u16; 8]) -> String {
     } else {
         format!(
             "{}::{}",
-            hex(&groups[..best_start]),
-            hex(&groups[best_start + best_len..])
+            hex(groups.get(..best_start).unwrap_or_default()),
+            hex(groups
+                .get(best_start.saturating_add(best_len)..)
+                .unwrap_or_default())
         )
     }
 }
@@ -228,39 +243,49 @@ fn check_segment(segment: &[u8]) -> bool {
     if segment.is_empty() || segment == b"." || segment == b".." {
         return false;
     }
-    let mut i = 0;
-    while i < segment.len() {
-        let b = segment[i];
-        if b == b'%' {
-            let (Some(hi), Some(lo)) = (
-                segment.get(i + 1).copied().and_then(upper_hex),
-                segment.get(i + 2).copied().and_then(upper_hex),
-            ) else {
-                return false;
-            };
-            let decoded = hi * 16 + lo;
-            if is_unreserved(decoded) || decoded == b'/' || decoded == b'\\' {
-                return false;
+    let mut rest = segment;
+    loop {
+        rest = match rest {
+            [] => return true,
+            [b'%', hi, lo, tail @ ..] => {
+                let (Some(hi), Some(lo)) = (upper_hex(*hi), upper_hex(*lo)) else {
+                    return false;
+                };
+                let decoded = (hi << 4) | lo;
+                if is_unreserved(decoded) || decoded == b'/' || decoded == b'\\' {
+                    return false;
+                }
+                tail
             }
-            i += 3;
-        } else if is_unreserved(b)
-            || matches!(
-                b,
-                b'!' | b'$' | b'&' | b'\'' | b'(' | b')' | b'*' | b'+' | b',' | b';' | b'=' | b':'
-            )
-        {
-            i += 1;
-        } else {
-            return false;
-        }
+            [b, tail @ ..]
+                if is_unreserved(*b)
+                    || matches!(
+                        b,
+                        b'!' | b'$'
+                            | b'&'
+                            | b'\''
+                            | b'('
+                            | b')'
+                            | b'*'
+                            | b'+'
+                            | b','
+                            | b';'
+                            | b'='
+                            | b':'
+                    ) =>
+            {
+                tail
+            }
+            _ => return false,
+        };
     }
-    true
 }
 
 fn upper_hex(b: u8) -> Option<u8> {
     match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'A'..=b'F' => Some(b - b'A' + 10),
+        b'0'..=b'9' | b'A'..=b'F' => char::from(b)
+            .to_digit(16)
+            .and_then(|d| u8::try_from(d).ok()),
         _ => None,
     }
 }
