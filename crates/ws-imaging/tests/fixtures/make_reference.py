@@ -683,9 +683,10 @@ def main():
                 same("png", f"palette-{depth}-trns{i}", encode_png(w, h, 3, depth, index, interlaced, alpha, palette))
     rgb8 = lambda x, y: (x * 255 // (w - 1), y * 255 // (h - 1), 77)
     # The crate does no colour management: it reads these as sRGB, as
-    # Pillow does. A browser applies the gamma of 1.0, see the README.
-    same("png", "rgb-8-gama", encode_png(w, h, 2, 8, rgb8, before_data=chunk(b"gAMA", struct.pack(">I", 100000))))
+    # Pillow does. A gamma of 1.0, which a browser applies, is refused.
+    same("png", "rgb-8-gama-1-2.2", encode_png(w, h, 2, 8, rgb8, before_data=chunk(b"gAMA", struct.pack(">I", 45455))))
     same("png", "rgb-8-srgb", encode_png(w, h, 2, 8, rgb8, before_data=chunk(b"sRGB", b"\0")))
+    refused("png", "rgb-8-gama-1.0", encode_png(w, h, 2, 8, rgb8, before_data=chunk(b"gAMA", struct.pack(">I", 100000))), "malformed", (w, h))
 
     w, h = 17, 9
     rgba = Image.new("RGBA", (w, h))

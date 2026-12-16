@@ -1368,7 +1368,9 @@ fn png_image_data_ends_with_its_stream() {
     // Chunks longer than their fields, twice where once is allowed, and an
     // end chunk with data.
     assert_eq!(malformed(&png_insert(&png, b"gAMA", &[0; 8])), "malformed");
-    let twice = png_insert(&png_insert(&png, b"gAMA", &[0; 4]), b"gAMA", &[0; 4]);
+    let gamma = 45_455u32.to_be_bytes();
+    assert!(inspect(&png_insert(&png, b"gAMA", &gamma), ImageType::Png).is_ok());
+    let twice = png_insert(&png_insert(&png, b"gAMA", &gamma), b"gAMA", &gamma);
     assert_eq!(malformed(&twice), "malformed");
     let mut end = png[..png.len() - 12].to_vec();
     end.extend_from_slice(&png_chunk(b"IEND", b"hidden"));
@@ -2548,6 +2550,166 @@ fn jpeg_segments_out_of_place_are_refused() {
             "a JPEG quantisation table after the first scan"
         ))
     );
+}
+
+/// Colour data that browsers apply and the hub does not: an ICC profile
+/// with a lookup table or of another class than a display, a PNG gamma far
+/// from sRGB's, and a `cICP` chunk other than sRGB. Each could show viewers
+/// another picture than the hub's sRGB reading. Matrix profiles such as
+/// sRGB in version 2 and 4 and Display P3, as phones write them, pass.
+#[test]
+fn colour_data_that_remaps_the_picture_is_refused() {
+    let xyz = |x: u32, y: u32, z: u32| {
+        let mut out = b"XYZ \0\0\0\0".to_vec();
+        for v in [x, y, z] {
+            out.extend_from_slice(&v.to_be_bytes());
+        }
+        out
+    };
+    // An sRGB profile as version 2 writers lay it out: a sampled curve and
+    // a black point.
+    let mut curve = b"curv\0\0\0\0".to_vec();
+    curve.extend_from_slice(&1024u32.to_be_bytes());
+    curve.extend((0..1024u32).flat_map(|i| ((i * 65535 / 1023) as u16).to_be_bytes()));
+    let mut v2 = icc_with(&[
+        (b"desc", icc_text("sRGB")),
+        (b"cprt", icc_text("CC0")),
+        (b"wtpt", xyz(0xF6D6, 0x1_0000, 0xD32D)),
+        (b"bkpt", xyz(0, 0, 0)),
+        (b"rXYZ", xyz(0x6FA2, 0x38F5, 0x0390)),
+        (b"gXYZ", xyz(0x6299, 0xB785, 0x18DA)),
+        (b"bXYZ", xyz(0x24A0, 0x0F84, 0xB6CF)),
+        (b"rTRC", curve.clone()),
+        (b"gTRC", curve.clone()),
+        (b"bTRC", curve),
+    ]);
+    v2[8..12].copy_from_slice(&0x0210_0000u32.to_be_bytes());
+    // Display P3 as phones write it: version 4, a parametric curve shared
+    // by the three channels and a chromatic adaptation.
+    let mut para = b"para\0\0\0\0\0\x03\0\0".to_vec();
+    for v in [0x0002_6666u32, 0xF2A7, 0x0D59, 0x13D0, 0x0A5B] {
+        para.extend_from_slice(&v.to_be_bytes());
+    }
+    let mut chad = b"sf32\0\0\0\0".to_vec();
+    for v in [
+        0x0001_0C42u32,
+        0x05DE,
+        0xFFFF_F325,
+        0x0793,
+        0xFD90,
+        0xFFFF_FBA1,
+        0xFFFF_FDA2,
+        0x03DC,
+        0xC06E,
+    ] {
+        chad.extend_from_slice(&v.to_be_bytes());
+    }
+    let p3 = icc_with(&[
+        (b"desc", icc_text("Display P3")),
+        (b"cprt", icc_text("CC0")),
+        (b"wtpt", xyz(0xF6D5, 0x1_0000, 0xD32C)),
+        (b"rXYZ", xyz(0x83DF, 0x3DBF, 0x0000)),
+        (b"gXYZ", xyz(0x4ABF, 0xB134, 0x0A9F)),
+        (b"bXYZ", xyz(0x2838, 0x110B, 0xC88B)),
+        (b"rTRC", para.clone()),
+        (b"chad", chad),
+        (b"bTRC", para.clone()),
+        (b"gTRC", para.clone()),
+    ]);
+    let mut grey = icc_with(&[
+        (b"desc", icc_text("Grey")),
+        (b"cprt", icc_text("CC0")),
+        (b"wtpt", xyz(0xF6D6, 0x1_0000, 0xD32D)),
+        (b"kTRC", para.clone()),
+    ]);
+    grey[16..20].copy_from_slice(b"GRAY");
+    let mut lut = b"mAB \0\0\0\0\x03\x03\0\0".to_vec();
+    lut.resize(64, 0);
+    let a2b0 = icc_with(&[
+        (b"desc", icc_text("Remap")),
+        (b"cprt", icc_text("CC0")),
+        (b"wtpt", xyz(0xF6D6, 0x1_0000, 0xD32D)),
+        (b"A2B0", lut.clone()),
+    ]);
+    let b2a0 = icc_with(&[
+        (b"desc", icc_text("Remap")),
+        (b"cprt", icc_text("CC0")),
+        (b"B2A0", lut),
+    ]);
+    let mut printer = icc_profile();
+    printer[12..16].copy_from_slice(b"prtr");
+    let lookup = Err(Refusal::Malformed("an ICC profile with a lookup table"));
+    let class = Err(Refusal::Malformed(
+        "an ICC profile other than a display profile",
+    ));
+
+    let jpeg = fixture("baseline.jpg");
+    let png = png_rgb(4, 4, &gradient_rgb(4, 4));
+    let webp = |profile: Vec<u8>| {
+        webp_with(2, 2, &solid(2, 2, &[9, 9, 9]), true, false, move |e| {
+            e.set_icc_profile(profile)
+        })
+    };
+    for (profile, expected) in [
+        (v2, Ok(())),
+        (p3, Ok(())),
+        (grey, Ok(())),
+        (a2b0, lookup.clone()),
+        (b2a0, lookup),
+        (printer, class),
+    ] {
+        let as_jpeg = inspect(&jpeg_with_icc(&jpeg, &profile), ImageType::Jpeg);
+        let as_png = inspect(&png_insert(&png, b"iCCP", &iccp(&profile)), ImageType::Png);
+        let as_webp = inspect(&webp(profile), ImageType::Webp);
+        for result in [as_jpeg, as_png, as_webp] {
+            assert_eq!(result.map(|_| ()), expected);
+        }
+    }
+
+    // PNG gamma: sRGB's 1/2.2, and from 1/2.5 to 1/1.8 (older Macs).
+    let far = Err(Refusal::Malformed("a PNG gamma far from sRGB's"));
+    for (gamma, ok) in [
+        (45_455u32, true),
+        (40_000, true),
+        (55_556, true),
+        (39_999, false),
+        (55_557, false),
+        (100_000, false),
+        (0, false),
+    ] {
+        let result = inspect(
+            &png_insert(&png, b"gAMA", &gamma.to_be_bytes()),
+            ImageType::Png,
+        );
+        if ok {
+            assert!(result.is_ok(), "{gamma}");
+        } else {
+            assert_eq!(result.map(|_| ()), far, "{gamma}");
+        }
+    }
+
+    // PNG cICP: sRGB, or unspecified, full range.
+    let not_srgb = Err(Refusal::Malformed("a PNG cICP chunk other than sRGB"));
+    for (cicp, ok) in [
+        ([1u8, 13, 0, 1], true),
+        ([2, 2, 0, 1], true),
+        ([1, 2, 0, 1], true),
+        // BT.2020 with PQ, HLG, Display P3, BT.709 transfer, narrow range,
+        // and a YCbCr matrix.
+        ([9, 16, 0, 1], false),
+        ([1, 18, 0, 1], false),
+        ([12, 13, 0, 1], false),
+        ([1, 1, 0, 1], false),
+        ([1, 13, 0, 0], false),
+        ([1, 13, 1, 1], false),
+    ] {
+        let result = inspect(&png_insert(&png, b"cICP", &cicp), ImageType::Png);
+        if ok {
+            assert!(result.is_ok(), "{cicp:?}");
+        } else {
+            assert_eq!(result.map(|_| ()), not_srgb, "{cicp:?}");
+        }
+    }
 }
 
 /// libwebp writes a zero after an odd-sized chunk and sets the flags of the

@@ -33,7 +33,9 @@ pub struct Limits {
     /// small image that derive scales to.
     pub max_decoded_bytes: u64,
     /// Most frames. A still image has one, so 1 refuses every animation
-    /// and 0 refuses every image.
+    /// and 0 refuses every image. Frames after the first are decoded to
+    /// check them but never reach the sink that the hub scans and derives
+    /// from, so raising this lets them through unscanned.
     pub max_frames: u32,
     /// Most bytes of accepted metadata, as stored in the file: the EXIF
     /// block, the ICC profile, JPEG comments and PNG text chunks together.

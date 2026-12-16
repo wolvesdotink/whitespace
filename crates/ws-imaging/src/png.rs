@@ -118,6 +118,39 @@ const SINGLE_CHUNKS: [&[u8; 4]; 12] = [
     b"eXIf", b"acTL",
 ];
 
+/// The `gAMA` values the walk accepts: the gammas of common displays, from
+/// 1/2.5 to 1/1.8 (older Macs), around sRGB's 1/2.2 (45455), times
+/// 100000. Browsers apply the gamma when no `sRGB`, `iCCP` or `cICP` chunk
+/// is present, and the hub reads every pixel as sRGB, so a gamma of 1.0
+/// would show viewers a lighter picture than the hub sees, and an extreme
+/// one a picture where the hub sees near black. Within these bounds a tone
+/// moves by at most 19 levels of 255.
+const GAMMA: std::ops::RangeInclusive<u32> = 40_000..=55_556;
+
+fn check_gamma(data: &[u8]) -> Result<(), Refusal> {
+    let gamma = data
+        .first_chunk::<4>()
+        .map(|b| u32::from_be_bytes(*b))
+        .ok_or(Refusal::Malformed("a bad PNG gamma"))?;
+    if !GAMMA.contains(&gamma) {
+        return Err(Refusal::Malformed("a PNG gamma far from sRGB's"));
+    }
+    Ok(())
+}
+
+/// A `cICP` chunk must describe sRGB, or leave its fields unspecified:
+/// BT.709 primaries (1) or unspecified (2), the sRGB transfer function
+/// (13) or unspecified (2), the RGB matrix (0, the only one PNG allows)
+/// and full range. Browsers apply it in preference to every other colour
+/// chunk; PQ and HLG transfer, other primaries or narrow range would show
+/// viewers another picture than the hub's sRGB reading.
+fn check_cicp(data: &[u8]) -> Result<(), Refusal> {
+    match data {
+        [1 | 2, 13 | 2, 0, 1] => Ok(()),
+        _ => Err(Refusal::Malformed("a PNG cICP chunk other than sRGB")),
+    }
+}
+
 /// Reads an `iCCP` chunk: a keyword, the compression method 0, and the
 /// profile as a zlib stream that must end with the chunk. Returns the
 /// profile, at most `max` bytes.
@@ -307,7 +340,9 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
                 }
                 break;
             }
-            b"PLTE" | b"sRGB" | b"gAMA" | b"cHRM" | b"cICP" | b"pHYs" | b"sBIT" | b"bKGD" => {}
+            b"gAMA" => check_gamma(data)?,
+            b"cICP" => check_cicp(data)?,
+            b"PLTE" | b"sRGB" | b"cHRM" | b"pHYs" | b"sBIT" | b"bKGD" => {}
             _ => return Err(Refusal::PersonalMetadata(PersonalMetadata::Unchecked)),
         }
         limits.check_metadata(metadata)?;

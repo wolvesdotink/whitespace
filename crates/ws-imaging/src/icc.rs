@@ -8,6 +8,13 @@
 //! specification (ICC.1:2022 and the version 2 tags of ICC.1:2001-04),
 //! refuses the `meta` tag, a dictionary of free keys and values, and
 //! bounds each tag that holds text. It does not parse the tags' data.
+//!
+//! The hub reads pixels as sRGB and browsers apply the profile, so a
+//! profile can make viewers see another picture than the hub. The check
+//! accepts only display profiles without lookup tables: a matrix and tone
+//! curves, or a grey tone curve. A lookup table, which browsers apply in
+//! preference to the matrix, can map every colour anywhere. The matrix and
+//! the curves are not checked; see the crate README.
 
 use crate::{PersonalMetadata, Refusal};
 
@@ -29,6 +36,14 @@ const TAGS: [&[u8; 4]; 63] = [
     // Version 2 only.
     b"bkpt", b"bfd ", b"crdi", b"devs", b"ncol", b"psd0", b"psd1", b"psd2", b"psd3", b"ps2s",
     b"ps2i", b"scrd", b"scrn",
+];
+
+/// Tags that transform colours through a lookup table, or by code points
+/// that browsers apply (`cicp`, which can name the PQ and HLG transfer
+/// functions), rather than through a matrix and tone curves.
+const TRANSFORM_TAGS: [&[u8; 4]; 19] = [
+    b"A2B0", b"A2B1", b"A2B2", b"B2A0", b"B2A1", b"B2A2", b"B2D0", b"B2D1", b"B2D2", b"B2D3",
+    b"D2B0", b"D2B1", b"D2B2", b"D2B3", b"gamt", b"pre0", b"pre1", b"pre2", b"cicp",
 ];
 
 /// Tags whose data is text, or holds descriptions as text: each is bounded
@@ -54,6 +69,13 @@ pub(crate) fn check(profile: &[u8]) -> Result<(), Refusal> {
     if profile[100..128].iter().any(|&b| b != 0) {
         return Err(Refusal::Malformed("the ICC header has reserved bytes set"));
     }
+    // The device class: a display. Input, output, link, colour space and
+    // abstract profiles describe something other than the image's pixels.
+    if &profile[12..16] != b"mntr" {
+        return Err(Refusal::Malformed(
+            "an ICC profile other than a display profile",
+        ));
+    }
     let count = u32_at(profile, 128)? as usize;
     if count > (len - 132) / 12 {
         return Err(BAD);
@@ -74,6 +96,9 @@ pub(crate) fn check(profile: &[u8]) -> Result<(), Refusal> {
             // Includes `meta`.
             unchecked = true;
             continue;
+        }
+        if TRANSFORM_TAGS.iter().any(|t| &t[..] == signature) {
+            return Err(Refusal::Malformed("an ICC profile with a lookup table"));
         }
         if TEXT_TAGS.iter().any(|t| &t[..] == signature) && size > MAX_TEXT_TAG {
             return Err(Refusal::Malformed("an ICC text tag above 4096 bytes"));
@@ -158,6 +183,7 @@ mod tests {
     /// A profile with these tags, each tag's data padded to 4 bytes.
     fn profile(tags: &[(&[u8; 4], &[u8])]) -> Vec<u8> {
         let mut header = vec![0u8; 128];
+        header[12..16].copy_from_slice(b"mntr");
         header[36..40].copy_from_slice(b"acsp");
         let mut out = header;
         out.extend_from_slice(&(tags.len() as u32).to_be_bytes());
@@ -188,6 +214,7 @@ mod tests {
         assert_eq!(check(&p), Ok(()));
         // Three tags sharing one curve.
         let mut shared = vec![0u8; 128];
+        shared[12..16].copy_from_slice(b"mntr");
         shared[36..40].copy_from_slice(b"acsp");
         shared.extend_from_slice(&3u32.to_be_bytes());
         for name in [b"rTRC", b"gTRC", b"bTRC"] {
@@ -233,6 +260,29 @@ mod tests {
         let mut p = profile(&[]);
         p[127] = 1;
         assert!(check(&p).is_err());
+    }
+
+    /// A lookup table can map any colour to any other, so only matrix
+    /// display profiles pass.
+    #[test]
+    fn lookup_tables_and_other_classes_are_refused() {
+        let lut = Err(Refusal::Malformed("an ICC profile with a lookup table"));
+        for tag in TRANSFORM_TAGS {
+            assert_eq!(check(&profile(&[(tag, b"mAB \0\0\0\0")])), lut, "{tag:?}");
+        }
+        for tag in [
+            b"rXYZ", b"rTRC", b"kTRC", b"chad", b"wtpt", b"bkpt", b"lumi",
+        ] {
+            assert_eq!(check(&profile(&[(tag, b"XYZ \0\0\0\0")])), Ok(()));
+        }
+        let class = Err(Refusal::Malformed(
+            "an ICC profile other than a display profile",
+        ));
+        for other in [b"scnr", b"prtr", b"link", b"spac", b"abst", b"nmcl"] {
+            let mut p = profile(&[(b"rTRC", b"curv\0\0\0\0")]);
+            p[12..16].copy_from_slice(other);
+            assert_eq!(check(&p), class, "{other:?}");
+        }
     }
 
     #[test]
