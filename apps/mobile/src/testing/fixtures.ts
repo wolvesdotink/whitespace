@@ -8,3 +8,12 @@ export const RTL_TEXT = "שלום מהחוף. הים שקט היום.";
 export const LONGEST_POST = Array.from({ length: 50 }, (_, i) => `${i}`.padEnd(99, "ä"))
   .join("\n")
   .padEnd(5000, "ö");
+
+/**
+ * Text as a sentence shows a name or handle in it: between U+2068 FIRST
+ * STRONG ISOLATE and U+2069 POP DIRECTIONAL ISOLATE, so a right-to-left
+ * name cannot reorder the words around it.
+ */
+export function inSentence(text: string): string {
+  return `⁨${text}⁩`;
+}

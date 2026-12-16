@@ -12,6 +12,7 @@ import { IDBFactory } from "fake-indexeddb";
 import type { ReactNode } from "react";
 import { SessionController } from "../session/controller";
 import { SessionEnvironmentContext } from "../session/SessionProvider";
+import { inSentence } from "../testing/fixtures";
 import { nodeFetch } from "../testing/nodeFetch";
 import { ROUTES } from "../testing/routes";
 
@@ -98,7 +99,7 @@ it("follows an account, sees its post in the feed and on its page, and unfollows
   await fireEvent.press(screen.getByRole("link", { name: en["find.open"] }));
   expect(await heading("Poster One")).toBeOnTheScreen();
   await fireEvent.press(await button(en["follow.follow"]));
-  expect(await text("You follow Poster One.")).toBeOnTheScreen();
+  expect(await text(`You follow ${inSentence("Poster One")}.`)).toBeOnTheScreen();
 
   // The author posts, with the composer's own signing and publishing.
   const signed = authorApi.signText("Hello, followers.", "en");
@@ -122,7 +123,11 @@ it("follows an account, sees its post in the feed and on its page, and unfollows
   // The author line leads to the page, where the reader unfollows.
   await fireEvent.press(await button("Home, tab, 1 of 5"));
   await fireEvent.press(
-    await screen.findByRole("link", { name: "Poster One, @poster.one, open their page" }, WAIT),
+    await screen.findByRole(
+      "link",
+      { name: `${inSentence("Poster One")}, @${inSentence("poster.one")}, open their page` },
+      WAIT,
+    ),
   );
   expect(await heading("Poster One")).toBeOnTheScreen();
   expect(await text("Hello, followers.")).toBeOnTheScreen();

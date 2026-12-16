@@ -6,7 +6,14 @@ import { graphemes, palettes } from "@whitespace/ui";
 import { act, fireEvent, screen } from "expo-router/testing-library";
 import { FeedScreen } from "../feed/FeedScreen";
 import type { AccountApi } from "../session/controller";
-import { LONG_HANDLE, LONG_NAME, LONGEST_POST, RTL_NAME, RTL_TEXT } from "../testing/fixtures";
+import {
+  inSentence,
+  LONG_HANDLE,
+  LONG_NAME,
+  LONGEST_POST,
+  RTL_NAME,
+  RTL_TEXT,
+} from "../testing/fixtures";
 import { memoryApi, profileOf, refused, textPost, type World } from "../testing/memoryApi";
 import { type Look, renderScreens } from "../testing/screens";
 
@@ -77,7 +84,7 @@ it("leads from the author line to the author's page, with the account in the add
   await renderFeed(memoryApi(world()).api);
   await fireEvent.press(
     await screen.findByRole("link", {
-      name: `${LONG_NAME}, @${LONG_HANDLE}, open their page`,
+      name: `${inSentence(LONG_NAME)}, @${inSentence(LONG_HANDLE)}, open their page`,
     }),
   );
   expect(screen).toHavePathname(`/u/${LONG_HANDLE}`);

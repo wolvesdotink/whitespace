@@ -3,6 +3,7 @@ import { useCallback, useEffect, useSyncExternalStore } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { ProblemNotice } from "../components/ProblemNotice";
+import { isolate } from "../i18n/isolate";
 import type { FollowStore } from "../state/follows";
 
 /**
@@ -56,7 +57,9 @@ export function FollowControl({
           >
             {state.on && (
               <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
-                <Text>{intl.formatMessage({ id: "follow.youFollow" }, { name })}</Text>
+                <Text>
+                  {intl.formatMessage({ id: "follow.youFollow" }, { name: isolate(name) })}
+                </Text>
               </View>
             )}
             <PillButton

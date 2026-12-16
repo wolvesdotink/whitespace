@@ -4,7 +4,7 @@
 import { MESSAGES } from "@whitespace/i18n";
 import { palettes } from "@whitespace/ui";
 import { fireEvent, screen } from "expo-router/testing-library";
-import { LONG_HANDLE, LONG_NAME, RTL_NAME, RTL_TEXT } from "../testing/fixtures";
+import { inSentence, LONG_HANDLE, LONG_NAME, RTL_NAME, RTL_TEXT } from "../testing/fixtures";
 import {
   deferred,
   memoryApi,
@@ -75,7 +75,9 @@ describe("a found page", () => {
     await openPage(memoryApi(world()), "/u/noa");
     expect(await screen.findByRole("heading", { name: RTL_NAME })).toBeOnTheScreen();
     expect(screen.getByText(RTL_TEXT)).toBeOnTheScreen();
-    expect(await screen.findByText(`${RTL_NAME} has not posted anything yet.`)).toBeOnTheScreen();
+    expect(
+      await screen.findByText(`${inSentence(RTL_NAME)} has not posted anything yet.`),
+    ).toBeOnTheScreen();
   });
 
   it("takes the handle with an @ and in capitals", async () => {
@@ -106,7 +108,7 @@ describe("following", () => {
     const memory = memoryApi(world());
     await openPage(memory, "/u/noa");
     await fireEvent.press(await followButton());
-    expect(await screen.findByText(`You follow ${RTL_NAME}.`)).toBeOnTheScreen();
+    expect(await screen.findByText(`You follow ${inSentence(RTL_NAME)}.`)).toBeOnTheScreen();
     await fireEvent.press(screen.getByRole("button", { name: en["follow.unfollow"] }));
     expect(await followButton()).toBeOnTheScreen();
     expect(memory.requests.filter((r) => r.includes("/social/following/"))).toEqual([
@@ -162,7 +164,7 @@ describe("following", () => {
     await openPage(memory, "/u/noa");
     expect(await screen.findByText(en["problem.server"])).toBeOnTheScreen();
     await fireEvent.press(screen.getByRole("button", { name: en["common.tryAgain"] }));
-    expect(await screen.findByText(`You follow ${RTL_NAME}.`)).toBeOnTheScreen();
+    expect(await screen.findByText(`You follow ${inSentence(RTL_NAME)}.`)).toBeOnTheScreen();
   });
 
   it("puts the follow control in a bottom bar with targets of at least 44 pt", async () => {
@@ -180,7 +182,7 @@ describe("a page that is not there", () => {
     expect(
       await screen.findByRole("heading", { name: en["accountPage.missingTitle"] }),
     ).toBeOnTheScreen();
-    expect(screen.getByText(/@nobody/)).toBeOnTheScreen();
+    expect(screen.getByText(new RegExp(`@${inSentence("nobody")}`))).toBeOnTheScreen();
     expect(memory.requests).toEqual(["GET /profiles/nobody"]);
   });
 
@@ -199,8 +201,10 @@ describe("a page that is not there", () => {
     expect(
       await screen.findByRole("heading", { name: en["accountPage.movedTitle"] }),
     ).toBeOnTheScreen();
-    expect(screen.getByText(`${RTL_NAME} now uses @noa.`)).toBeOnTheScreen();
-    await fireEvent.press(screen.getByRole("link", { name: "Open @noa" }));
+    expect(
+      screen.getByText(`${inSentence(RTL_NAME)} now uses @${inSentence("noa")}.`),
+    ).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole("link", { name: `Open @${inSentence("noa")}` }));
     expect(await screen.findByRole("heading", { name: RTL_NAME })).toBeOnTheScreen();
   });
 

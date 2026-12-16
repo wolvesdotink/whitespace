@@ -5,6 +5,7 @@ import { type IntlShape, useIntl } from "react-intl";
 import { View } from "react-native";
 import { BottomBar } from "../components/BottomBar";
 import { ProblemNotice } from "../components/ProblemNotice";
+import { isolate } from "../i18n/isolate";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
 import { listMore, listStatus } from "../page/lists";
 import { BylineView, Timeline, type TimelineByline } from "../page/Timeline";
@@ -146,7 +147,10 @@ function bylineOf(person: Person, intl: IntlShape, open: (handle: string) => voi
         name,
         handle: intl.formatMessage({ id: "ownProfile.handle" }, { handle: profile.handle }),
         open: {
-          label: intl.formatMessage({ id: "feed.openAuthor" }, { name, handle: profile.handle }),
+          label: intl.formatMessage(
+            { id: "feed.openAuthor" },
+            { name: isolate(name), handle: isolate(profile.handle) },
+          ),
           onPress: () => open(profile.handle),
         },
       };
@@ -194,7 +198,10 @@ function PersonRow({
           />
         ) : confirming ? (
           <Confirm
-            question={intl.formatMessage({ id: "people.removeConfirm" }, { name: byline.name })}
+            question={intl.formatMessage(
+              { id: "people.removeConfirm" },
+              { name: isolate(byline.name) },
+            )}
             confirmLabel={intl.formatMessage({ id: "people.remove" })}
             cancelLabel={intl.formatMessage({ id: "common.cancel" })}
             onConfirm={() => void run()}

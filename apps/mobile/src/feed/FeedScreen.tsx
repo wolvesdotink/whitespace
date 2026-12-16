@@ -3,6 +3,7 @@ import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo } from "react";
 import { type IntlShape, useIntl } from "react-intl";
 import { View } from "react-native";
+import { isolate } from "../i18n/isolate";
 import { listMore, listStatus, postItem } from "../page/lists";
 import { Timeline, type TimelineByline } from "../page/Timeline";
 import { pageHref } from "../people/routes";
@@ -99,7 +100,10 @@ function bylineOf(
         name,
         handle: intl.formatMessage({ id: "ownProfile.handle" }, { handle: profile.handle }),
         open: {
-          label: intl.formatMessage({ id: "feed.openAuthor" }, { name, handle: profile.handle }),
+          label: intl.formatMessage(
+            { id: "feed.openAuthor" },
+            { name: isolate(name), handle: isolate(profile.handle) },
+          ),
           onPress: () => open(profile.handle, profile.account),
         },
       };

@@ -6,6 +6,7 @@ import { View } from "react-native";
 import { ActionScreen } from "../components/ActionScreen";
 import { BottomBar } from "../components/BottomBar";
 import { ProblemNotice } from "../components/ProblemNotice";
+import { isolate } from "../i18n/isolate";
 import { listMore, listStatus, postItem } from "../page/lists";
 import { PageHeader } from "../page/PageHeader";
 import { Timeline } from "../page/Timeline";
@@ -90,7 +91,10 @@ export function AccountPage({
             {intl.formatMessage({ id: "accountPage.missingTitle" })}
           </Text>
           <Text>
-            {intl.formatMessage({ id: "accountPage.missingBody" }, { handle: state.handle })}
+            {intl.formatMessage(
+              { id: "accountPage.missingBody" },
+              { handle: isolate(state.handle) },
+            )}
           </Text>
         </>
       );
@@ -115,7 +119,7 @@ export function AccountPage({
           <Text>
             {intl.formatMessage(
               { id: "accountPage.movedBody" },
-              { name: moved.display_name, handle: moved.handle },
+              { name: isolate(moved.display_name), handle: isolate(moved.handle) },
             )}
           </Text>
         </>
@@ -124,7 +128,10 @@ export function AccountPage({
         <PillButton
           variant="primary"
           role="link"
-          label={intl.formatMessage({ id: "accountPage.openMoved" }, { handle: moved.handle })}
+          label={intl.formatMessage(
+            { id: "accountPage.openMoved" },
+            { handle: isolate(moved.handle) },
+          )}
           onPress={() => router.replace(pageHref(moved.handle, moved.account))}
         />
       );
@@ -194,12 +201,12 @@ function FoundPage({ api, profile }: { api: AccountApi; profile: PublicProfile }
         }
         items={items}
         rule={intl.formatMessage({ id: "timeline.rule.newestFirst" })}
-        label={intl.formatMessage({ id: "accountPage.postsLabel" }, { name })}
+        label={intl.formatMessage({ id: "accountPage.postsLabel" }, { name: isolate(name) })}
         readMore={intl.formatMessage({ id: "feed.readMore" })}
         showLess={intl.formatMessage({ id: "feed.showLess" })}
         empty={{
           title: intl.formatMessage({ id: "timeline.emptyTitle" }),
-          body: intl.formatMessage({ id: "accountPage.emptyBody" }, { name }),
+          body: intl.formatMessage({ id: "accountPage.emptyBody" }, { name: isolate(name) }),
         }}
         status={listStatus(snapshot, list, intl)}
         more={listMore(snapshot, list, intl)}

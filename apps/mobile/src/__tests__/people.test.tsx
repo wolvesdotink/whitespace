@@ -6,7 +6,7 @@ import { Stack } from "expo-router";
 import { fireEvent, screen, within } from "expo-router/testing-library";
 import { FindByHandle } from "../people/FindByHandle";
 import { PeopleList } from "../people/PeopleList";
-import { LONG_HANDLE, LONG_NAME, RTL_NAME } from "../testing/fixtures";
+import { inSentence, LONG_HANDLE, LONG_NAME, RTL_NAME } from "../testing/fixtures";
 import { memoryApi, profileOf, refused, type World } from "../testing/memoryApi";
 import { type Look, renderScreens } from "../testing/screens";
 
@@ -59,7 +59,9 @@ describe("the followers list", () => {
   it("leads from a row to that account's page", async () => {
     await renderList(memoryApi(world()), "followers");
     await fireEvent.press(
-      await screen.findByRole("link", { name: `${RTL_NAME}, @noa, open their page` }),
+      await screen.findByRole("link", {
+        name: `${inSentence(RTL_NAME)}, @${inSentence("noa")}, open their page`,
+      }),
     );
     expect(screen).toHavePathname("/u/noa");
     expect(screen).toHaveSearchParams({ handle: "noa", account: C });
@@ -73,7 +75,7 @@ describe("the followers list", () => {
     await fireEvent.press(second as never);
     expect(
       screen.getByText(
-        `Remove ${RTL_NAME} from the accounts that follow you? They can follow you again.`,
+        `Remove ${inSentence(RTL_NAME)} from the accounts that follow you? They can follow you again.`,
       ),
     ).toBeOnTheScreen();
     expect(memory.count("DELETE")).toBe(0);
@@ -155,7 +157,9 @@ describe("the following list", () => {
     const memory = memoryApi(world());
     await renderList(memory, "following");
     await fireEvent.press(
-      await screen.findByRole("link", { name: `${RTL_NAME}, @noa, open their page` }),
+      await screen.findByRole("link", {
+        name: `${inSentence(RTL_NAME)}, @${inSentence("noa")}, open their page`,
+      }),
     );
     await fireEvent.press(await screen.findByRole("button", { name: en["follow.unfollow"] }));
     await screen.findByRole("button", { name: en["follow.follow"] });
@@ -169,7 +173,9 @@ describe("the following list", () => {
     const memory = memoryApi(world());
     await renderList(memory, "following");
     await fireEvent.press(
-      await screen.findByRole("link", { name: `${RTL_NAME}, @noa, open their page` }),
+      await screen.findByRole("link", {
+        name: `${inSentence(RTL_NAME)}, @${inSentence("noa")}, open their page`,
+      }),
     );
     await fireEvent.press(await screen.findByRole("button", { name: en["follow.unfollow"] }));
     await fireEvent.press(await screen.findByRole("button", { name: en["follow.follow"] }));
