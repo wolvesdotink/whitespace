@@ -39,6 +39,11 @@ pub struct Limits {
     /// Most scans in a JPEG. Each scan of a progressive JPEG touches the
     /// whole image again, so the work grows with the scan count.
     pub max_scans: u32,
+    /// Most bytes of accepted metadata, as stored in the file: the EXIF
+    /// block, the ICC profile, JPEG comments and PNG text chunks together.
+    /// The hub does not decode these bytes, so this bounds what they can
+    /// carry.
+    pub max_metadata_bytes: u64,
 }
 
 impl Limits {
@@ -52,6 +57,7 @@ impl Limits {
         max_decoded_bytes: 512 << 20,
         max_frames: 1,
         max_scans: 64,
+        max_metadata_bytes: 64 << 10,
     };
 }
 
@@ -81,6 +87,8 @@ pub enum Limit {
     Frames,
     /// [`Limits::max_scans`].
     Scans,
+    /// [`Limits::max_metadata_bytes`].
+    MetadataBytes,
 }
 
 impl Limit {
@@ -95,6 +103,7 @@ impl Limit {
             Self::DecodedBytes => "decoded_bytes",
             Self::Frames => "frames",
             Self::Scans => "scans",
+            Self::MetadataBytes => "metadata_bytes",
         }
     }
 }
@@ -129,6 +138,14 @@ impl Limits {
         }
         if total_pixels > self.max_total_pixels {
             return Err(Limit::TotalPixels);
+        }
+        Ok(())
+    }
+
+    /// Checks the bytes of accepted metadata.
+    pub(crate) fn check_metadata(&self, bytes: u64) -> Result<(), crate::Refusal> {
+        if bytes > self.max_metadata_bytes {
+            return Err(crate::Refusal::OverLimit(Limit::MetadataBytes));
         }
         Ok(())
     }

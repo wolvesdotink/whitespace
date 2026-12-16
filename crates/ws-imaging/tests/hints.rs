@@ -202,7 +202,7 @@ fn check_preview(derived: &Derived) {
 fn previews_carry_no_metadata() {
     let base = fixture("baseline.jpg");
     let jpeg = jpeg_with_exif(
-        &jpeg_insert(&base, 0xE2, b"ICC_PROFILE\0\x01\x01not a real profile"),
+        &jpeg_with_icc(&base, &icc_profile()),
         &exif(&[(0x0112, 3)], &[0xA001], &[0]),
     );
     let jpeg = jpeg_insert(&jpeg, 0xFE, b"a comment");
@@ -222,7 +222,7 @@ fn previews_carry_no_metadata() {
     check_preview(&derived);
 
     let webp = webp_with(40, 30, &gradient_rgb(40, 30), true, false, |e| {
-        e.set_icc_profile(b"profile".to_vec());
+        e.set_icc_profile(icc_profile());
         e.set_exif_metadata(exif_orientation(1));
     });
     check_preview(&derive(&webp, ImageType::Webp));

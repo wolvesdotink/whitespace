@@ -46,9 +46,11 @@
 
 #![forbid(unsafe_code)]
 
+mod entropy;
 mod error;
 mod exif;
 mod hints;
+mod icc;
 mod info;
 mod jpeg;
 mod limits;
@@ -57,6 +59,7 @@ mod raster;
 mod srgb;
 mod types;
 mod webp;
+mod zlib;
 
 pub use error::{DeriveError, PersonalMetadata, Refusal};
 pub use hints::DisplayHints;

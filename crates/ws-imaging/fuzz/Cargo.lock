@@ -232,6 +232,7 @@ name = "ws-imaging"
 version = "0.1.0"
 dependencies = [
  "image-webp",
+ "miniz_oxide",
  "png",
  "thiserror",
  "zune-core",

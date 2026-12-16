@@ -440,6 +440,132 @@ pub fn jpeg_with_exif(jpeg: &[u8], block: &[u8]) -> Vec<u8> {
     jpeg_insert(jpeg, 0xE1, &body)
 }
 
+/// An ICC tag of type `mluc` holding one English text.
+pub fn icc_text(text: &str) -> Vec<u8> {
+    let mut out = b"mluc\0\0\0\0".to_vec();
+    out.extend_from_slice(&1u32.to_be_bytes());
+    out.extend_from_slice(&12u32.to_be_bytes());
+    out.extend_from_slice(b"enUS");
+    let utf16: Vec<u8> = text.encode_utf16().flat_map(|u| u.to_be_bytes()).collect();
+    out.extend_from_slice(&(utf16.len() as u32).to_be_bytes());
+    out.extend_from_slice(&28u32.to_be_bytes());
+    out.extend_from_slice(&utf16);
+    out
+}
+
+/// An ICC profile with these tags, as a display profile of version 4.4
+/// would hold them. Tags with the same data share it, and each tag starts on
+/// a 4-byte boundary.
+pub fn icc_with(tags: &[(&[u8; 4], Vec<u8>)]) -> Vec<u8> {
+    let mut out = vec![0u8; 128];
+    out[8..12].copy_from_slice(&0x0440_0000u32.to_be_bytes());
+    out[12..16].copy_from_slice(b"mntr");
+    out[16..20].copy_from_slice(b"RGB ");
+    out[20..24].copy_from_slice(b"XYZ ");
+    out[36..40].copy_from_slice(b"acsp");
+    for (i, v) in [0x0000_F6D6u32, 0x0001_0000, 0x0000_D32D]
+        .iter()
+        .enumerate()
+    {
+        out[68 + 4 * i..72 + 4 * i].copy_from_slice(&v.to_be_bytes());
+    }
+    out.extend_from_slice(&(tags.len() as u32).to_be_bytes());
+    let base = 132 + tags.len() * 12;
+    let mut data: Vec<u8> = Vec::new();
+    let mut placed: Vec<(&[u8], usize)> = Vec::new();
+    for (signature, bytes) in tags {
+        let offset = match placed.iter().find(|(b, _)| b == &&bytes[..]) {
+            Some(&(_, offset)) => offset,
+            None => {
+                while !data.len().is_multiple_of(4) {
+                    data.push(0);
+                }
+                let offset = base + data.len();
+                data.extend_from_slice(bytes);
+                placed.push((bytes, offset));
+                offset
+            }
+        };
+        out.extend_from_slice(*signature);
+        out.extend_from_slice(&(offset as u32).to_be_bytes());
+        out.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
+    }
+    out.extend_from_slice(&data);
+    let len = out.len() as u32;
+    out[0..4].copy_from_slice(&len.to_be_bytes());
+    out
+}
+
+/// A small sRGB-like display profile: a description, a copyright, the
+/// white point, the three primaries and one tone curve for all three.
+pub fn icc_profile() -> Vec<u8> {
+    let xyz = |x: u32, y: u32, z: u32| {
+        let mut out = b"XYZ \0\0\0\0".to_vec();
+        for v in [x, y, z] {
+            out.extend_from_slice(&v.to_be_bytes());
+        }
+        out
+    };
+    let curve = b"curv\0\0\0\0\0\0\0\0".to_vec();
+    icc_with(&[
+        (b"desc", icc_text("Test RGB")),
+        (b"cprt", icc_text("CC0")),
+        (b"wtpt", xyz(0xF6D6, 0x1_0000, 0xD32D)),
+        (b"rXYZ", xyz(0x6FA2, 0x38F5, 0x0390)),
+        (b"gXYZ", xyz(0x6299, 0xB785, 0x18DA)),
+        (b"bXYZ", xyz(0x24A0, 0x0F84, 0xB6CF)),
+        (b"rTRC", curve.clone()),
+        (b"gTRC", curve.clone()),
+        (b"bTRC", curve),
+    ])
+}
+
+/// Inserts an ICC profile as APP2 segments of at most 65519 bytes each.
+pub fn jpeg_with_icc(jpeg: &[u8], profile: &[u8]) -> Vec<u8> {
+    let pieces: Vec<&[u8]> = profile.chunks(65519).collect();
+    let mut out = jpeg.to_vec();
+    for (i, piece) in pieces.iter().enumerate().rev() {
+        let mut body = b"ICC_PROFILE\0".to_vec();
+        body.push(i as u8 + 1);
+        body.push(pieces.len() as u8);
+        body.extend_from_slice(piece);
+        out = jpeg_insert(&out, 0xE2, &body);
+    }
+    out
+}
+
+/// A zlib stream of stored blocks, which every inflater reads. The tests
+/// use it where they need exact control over the compressed bytes.
+pub fn zlib_stored(data: &[u8]) -> Vec<u8> {
+    let mut out = vec![0x78, 0x01];
+    let blocks: Vec<&[u8]> = if data.is_empty() {
+        vec![&[]]
+    } else {
+        data.chunks(65535).collect()
+    };
+    for (i, block) in blocks.iter().enumerate() {
+        out.push(u8::from(i + 1 == blocks.len()));
+        let len = block.len() as u16;
+        out.extend_from_slice(&len.to_le_bytes());
+        out.extend_from_slice(&(!len).to_le_bytes());
+        out.extend_from_slice(block);
+    }
+    let (mut a, mut b) = (1u32, 0u32);
+    for &byte in data {
+        a = (a + u32::from(byte)) % 65521;
+        b = (b + a) % 65521;
+    }
+    out.extend_from_slice(&((b << 16) | a).to_be_bytes());
+    out
+}
+
+/// A PNG `iCCP` chunk's data for this profile.
+pub fn iccp(profile: &[u8]) -> Vec<u8> {
+    let mut out = b"icc\0\0".to_vec();
+    out.extend_from_slice(&zlib_stored(profile));
+    out
+}
+
 /// FNV-1a, 64 bits: a short stable fingerprint of output bytes.
 pub fn fnv1a(bytes: &[u8]) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325u64;

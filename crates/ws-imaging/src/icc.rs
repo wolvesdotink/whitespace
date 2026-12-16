@@ -1,0 +1,252 @@
+//! A check of ICC profiles: the header and the tag table, not the tags.
+//!
+//! An ICC profile is a 128-byte header, a table of tags and the tags' data.
+//! The check refuses a profile whose size field disagrees with its length,
+//! whose tag table or tags run past the end, whose tags overlap other than
+//! by sharing the same data, or that holds bytes no tag refers to beyond 3
+//! bytes of padding after each. It accepts only the tags of the ICC
+//! specification (ICC.1:2022 and the version 2 tags of ICC.1:2001-04),
+//! refuses the `meta` tag, a dictionary of free keys and values, and
+//! bounds each tag that holds text. It does not parse the tags' data.
+
+use crate::{PersonalMetadata, Refusal};
+
+/// The most bytes of a tag that holds text, such as the description and
+/// the copyright. The text of an ordinary profile takes a few hundred.
+pub(crate) const MAX_TEXT_TAG: usize = 4096;
+
+/// Padding allowed after the tag table and after each tag, so the next one
+/// starts on a 4-byte boundary as the specification requires.
+const MAX_PADDING: usize = 3;
+
+/// The tags of the specification, version 4 and version 2.
+const TAGS: [&[u8; 4]; 63] = [
+    b"A2B0", b"A2B1", b"A2B2", b"B2A0", b"B2A1", b"B2A2", b"B2D0", b"B2D1", b"B2D2", b"B2D3",
+    b"D2B0", b"D2B1", b"D2B2", b"D2B3", b"bXYZ", b"bTRC", b"calt", b"targ", b"chad", b"chrm",
+    b"cicp", b"clro", b"clrt", b"clot", b"ciis", b"cprt", b"desc", b"dmnd", b"dmdd", b"gamt",
+    b"kTRC", b"gXYZ", b"gTRC", b"lumi", b"meas", b"wtpt", b"ncl2", b"resp", b"rig0", b"pre0",
+    b"pre1", b"pre2", b"pseq", b"psid", b"rXYZ", b"rTRC", b"rig2", b"tech", b"vued", b"view",
+    // Version 2 only.
+    b"bkpt", b"bfd ", b"crdi", b"devs", b"ncol", b"psd0", b"psd1", b"psd2", b"psd3", b"ps2s",
+    b"ps2i", b"scrd", b"scrn",
+];
+
+/// Tags whose data is text, or holds descriptions as text: each is bounded
+/// by [`MAX_TEXT_TAG`].
+const TEXT_TAGS: [&[u8; 4]; 10] = [
+    b"desc", b"cprt", b"dmnd", b"dmdd", b"vued", b"scrd", b"targ", b"pseq", b"psid", b"crdi",
+];
+
+const BAD: Refusal = Refusal::Malformed("the ICC profile does not parse");
+
+fn u32_at(data: &[u8], at: usize) -> Result<u32, Refusal> {
+    let b = data.get(at..at + 4).ok_or(BAD)?;
+    Ok(u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
+}
+
+/// Checks a whole profile, as the bytes of all its pieces together.
+pub(crate) fn check(profile: &[u8]) -> Result<(), Refusal> {
+    let len = profile.len();
+    if len < 132 || u32_at(profile, 0)? as usize != len || &profile[36..40] != b"acsp" {
+        return Err(BAD);
+    }
+    // Reserved, zero in every version.
+    if profile[100..128].iter().any(|&b| b != 0) {
+        return Err(Refusal::Malformed("the ICC header has reserved bytes set"));
+    }
+    let count = u32_at(profile, 128)? as usize;
+    if count > (len - 132) / 12 {
+        return Err(BAD);
+    }
+    let table_end = 132 + count * 12;
+    let mut used: Vec<(usize, usize)> = Vec::with_capacity(count);
+    let mut unchecked = false;
+    for i in 0..count {
+        let at = 132 + i * 12;
+        let signature = &profile[at..at + 4];
+        let offset = u32_at(profile, at + 4)? as usize;
+        let size = u32_at(profile, at + 8)? as usize;
+        let end = offset.checked_add(size).ok_or(BAD)?;
+        if offset < table_end || end > len {
+            return Err(BAD);
+        }
+        if !TAGS.iter().any(|t| &t[..] == signature) {
+            // Includes `meta`.
+            unchecked = true;
+            continue;
+        }
+        if TEXT_TAGS.iter().any(|t| &t[..] == signature) && size > MAX_TEXT_TAG {
+            return Err(Refusal::Malformed("an ICC text tag above 4096 bytes"));
+        }
+        used.push((offset, end));
+    }
+    if unchecked {
+        return Err(Refusal::PersonalMetadata(PersonalMetadata::Unchecked));
+    }
+    // Tags may share data, as the three tone curves of an RGB profile
+    // often do, but not overlap otherwise.
+    used.sort_unstable();
+    used.dedup();
+    let mut covered = table_end;
+    for (start, end) in used {
+        if start < covered {
+            return Err(Refusal::Malformed("ICC tags overlap"));
+        }
+        if start - covered > MAX_PADDING {
+            return Err(Refusal::Malformed(
+                "an ICC profile holds bytes no tag refers to",
+            ));
+        }
+        covered = end;
+    }
+    if len - covered > MAX_PADDING {
+        return Err(Refusal::Malformed(
+            "an ICC profile holds bytes no tag refers to",
+        ));
+    }
+    Ok(())
+}
+
+/// Collects the pieces of a profile split over JPEG APP2 segments, each
+/// after `ICC_PROFILE\0` with its number, from 1, and the count of pieces.
+#[derive(Default)]
+pub(crate) struct Pieces<'a> {
+    pieces: Vec<(u8, u8, &'a [u8])>,
+}
+
+impl<'a> Pieces<'a> {
+    /// Adds a segment's body after the identifier.
+    pub(crate) fn add(&mut self, body: &'a [u8]) -> Result<(), Refusal> {
+        let [number, count, data @ ..] = body else {
+            return Err(BAD);
+        };
+        self.pieces.push((*number, *count, data));
+        Ok(())
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.pieces.is_empty()
+    }
+
+    /// The whole profile: every piece from 1 to the count exactly once, all
+    /// with the same count.
+    pub(crate) fn assemble(mut self) -> Result<Vec<u8>, Refusal> {
+        let count = self.pieces.first().map_or(0, |p| p.1);
+        self.pieces.sort_unstable_by_key(|p| p.0);
+        let in_order = self
+            .pieces
+            .iter()
+            .enumerate()
+            .all(|(i, p)| usize::from(p.0) == i + 1 && p.1 == count);
+        if !in_order || self.pieces.len() != usize::from(count) {
+            return Err(Refusal::Malformed(
+                "the pieces of an ICC profile do not fit",
+            ));
+        }
+        Ok(self
+            .pieces
+            .iter()
+            .flat_map(|p| p.2.iter().copied())
+            .collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A profile with these tags, each tag's data padded to 4 bytes.
+    fn profile(tags: &[(&[u8; 4], &[u8])]) -> Vec<u8> {
+        let mut header = vec![0u8; 128];
+        header[36..40].copy_from_slice(b"acsp");
+        let mut out = header;
+        out.extend_from_slice(&(tags.len() as u32).to_be_bytes());
+        let mut at = 132 + tags.len() * 12;
+        let mut data = Vec::new();
+        for (signature, bytes) in tags {
+            out.extend_from_slice(*signature);
+            out.extend_from_slice(&(at as u32).to_be_bytes());
+            out.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
+            data.extend_from_slice(bytes);
+            while data.len() % 4 != 0 {
+                data.push(0);
+            }
+            at = 132 + tags.len() * 12 + data.len();
+        }
+        out.extend_from_slice(&data);
+        let len = out.len() as u32;
+        out[0..4].copy_from_slice(&len.to_be_bytes());
+        out
+    }
+
+    #[test]
+    fn plain_profiles_pass() {
+        let p = profile(&[
+            (b"desc", b"desc\0\0\0\0sRGB!"),
+            (b"cprt", b"text\0\0\0\0CC0"),
+        ]);
+        assert_eq!(check(&p), Ok(()));
+        // Three tags sharing one curve.
+        let mut shared = vec![0u8; 128];
+        shared[36..40].copy_from_slice(b"acsp");
+        shared.extend_from_slice(&3u32.to_be_bytes());
+        for name in [b"rTRC", b"gTRC", b"bTRC"] {
+            shared.extend_from_slice(name);
+            shared.extend_from_slice(&(132u32 + 36).to_be_bytes());
+            shared.extend_from_slice(&12u32.to_be_bytes());
+        }
+        shared.extend_from_slice(b"curv\0\0\0\0\0\0\0\0");
+        let len = shared.len() as u32;
+        shared[0..4].copy_from_slice(&len.to_be_bytes());
+        assert_eq!(check(&shared), Ok(()));
+        // Two tags whose data overlaps without being the same.
+        shared[132 + 12 + 4..132 + 12 + 8].copy_from_slice(&(132u32 + 40).to_be_bytes());
+        shared[132 + 12 + 8..132 + 12 + 12].copy_from_slice(&8u32.to_be_bytes());
+        assert_eq!(check(&shared), Err(Refusal::Malformed("ICC tags overlap")));
+    }
+
+    #[test]
+    fn hidden_and_unknown_data_is_refused() {
+        let unchecked = Err(Refusal::PersonalMetadata(PersonalMetadata::Unchecked));
+        assert_eq!(check(&profile(&[(b"meta", b"dict\0\0\0\0")])), unchecked);
+        assert_eq!(check(&profile(&[(b"mmod", b"mmod\0\0\0\0")])), unchecked);
+        assert!(check(&profile(&[(b"desc", &[b'x'; MAX_TEXT_TAG])])).is_ok());
+        assert_eq!(
+            check(&profile(&[(b"desc", &[b'x'; MAX_TEXT_TAG + 1])])),
+            Err(Refusal::Malformed("an ICC text tag above 4096 bytes"))
+        );
+        // Bytes after the last tag.
+        let mut p = profile(&[(b"wtpt", b"XYZ \0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0")]);
+        p.extend_from_slice(b"\x89PNG");
+        let len = p.len() as u32;
+        p[0..4].copy_from_slice(&len.to_be_bytes());
+        assert_eq!(
+            check(&p),
+            Err(Refusal::Malformed(
+                "an ICC profile holds bytes no tag refers to"
+            ))
+        );
+        // A size field that disagrees with the length.
+        p.truncate(p.len() - 4);
+        assert_eq!(check(&p), Err(BAD));
+        // Reserved bytes set.
+        let mut p = profile(&[]);
+        p[127] = 1;
+        assert!(check(&p).is_err());
+    }
+
+    #[test]
+    fn pieces_assemble_in_order() {
+        let mut pieces = Pieces::default();
+        pieces.add(b"\x02\x02cd").unwrap();
+        pieces.add(b"\x01\x02ab").unwrap();
+        assert_eq!(pieces.assemble().unwrap(), b"abcd");
+        let mut pieces = Pieces::default();
+        pieces.add(b"\x01\x02ab").unwrap();
+        assert!(pieces.assemble().is_err());
+        let mut pieces = Pieces::default();
+        pieces.add(b"\x01\x01ab").unwrap();
+        pieces.add(b"\x01\x01ab").unwrap();
+        assert!(pieces.assemble().is_err());
+    }
+}

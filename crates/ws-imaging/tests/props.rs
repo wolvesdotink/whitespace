@@ -24,6 +24,7 @@ const LIMITS: Limits = Limits {
     max_decoded_bytes: 1 << 20,
     max_frames: 8,
     max_scans: 16,
+    max_metadata_bytes: 1 << 12,
 };
 
 const TIME_BOUND: Duration = Duration::from_secs(10);

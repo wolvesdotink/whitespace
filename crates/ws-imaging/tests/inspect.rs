@@ -1129,7 +1129,7 @@ fn only_listed_metadata_blocks_pass() {
     // Accepted: a JFIF header without thumbnail, an ICC profile, the Adobe
     // segment and a comment.
     assert!(jpeg(0xE0, b"JFIF\0\x01\x02\0\0\x01\0\x01\0\0").is_ok());
-    assert!(jpeg(0xE2, b"ICC_PROFILE\0\x01\x01profile").is_ok());
+    assert!(inspect(&jpeg_with_icc(&base, &icc_profile()), ImageType::Jpeg).is_ok());
     assert!(jpeg(0xEE, b"Adobe\0\x64\0\0\0\0\x01").is_ok());
     assert!(jpeg(0xFE, b"a comment").is_ok());
     // A reserved marker with a length.
@@ -1163,7 +1163,10 @@ fn only_listed_metadata_blocks_pass() {
     }
 
     // WebP: chunks outside the list, at the top and inside a frame.
-    let webp = webp_encode(2, 2, &solid(2, 2, &[9, 9, 9]), true, false);
+    let webp = webp_with(2, 2, &solid(2, 2, &[9, 9, 9]), true, false, |e| {
+        e.set_icc_profile(icc_profile())
+    });
+    assert_eq!(&webp_chunks(&webp)[0].0, b"VP8X");
     let mut chunks = webp_chunks(&webp);
     chunks.push((*b"C2PA", b"jumbc2pa".to_vec()));
     let with_c2pa: Vec<(&[u8; 4], Vec<u8>)> = chunks.iter().map(|(k, d)| (k, d.clone())).collect();
@@ -1183,13 +1186,366 @@ fn only_listed_metadata_blocks_pass() {
     );
 }
 
+/// Inserts a chunk before the closing `IEND`.
+fn png_before_end(png: &[u8], kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
+    let at = png.len() - 12;
+    let mut out = png[..at].to_vec();
+    out.extend_from_slice(&png_chunk(kind, data));
+    out.extend_from_slice(&png[at..]);
+    out
+}
+
+fn riff_of(chunks: &[([u8; 4], Vec<u8>)]) -> Vec<u8> {
+    let refs: Vec<(&[u8; 4], Vec<u8>)> = chunks.iter().map(|(k, d)| (k, d.clone())).collect();
+    riff(&refs)
+}
+
+/// Every image chunk of a WebP is one the decoder decodes.
+#[test]
+fn webp_holds_one_image_per_frame() {
+    let malformed = |bytes: &[u8]| {
+        let refusal = with_limits(
+            Limits {
+                max_frames: 4,
+                ..Limits::DEFAULT
+            },
+            bytes,
+            ImageType::Webp,
+        );
+        assert_eq!(refusal.unwrap_err().code(), "malformed");
+    };
+    let pixels = solid(2, 2, &[9, 9, 9]);
+    let simple = webp_encode(2, 2, &pixels, true, false);
+    let (vp8_kind, vp8) = webp_chunks(&simple).remove(0);
+    assert_eq!(&vp8_kind, b"VP8 ");
+    let other = webp_chunks(&webp_encode(2, 2, &solid(2, 2, &[200, 0, 0]), true, false)).remove(0);
+
+    // A second image after the first, in the simple format.
+    malformed(&riff_of(&[(*b"VP8 ", vp8.clone()), other.clone()]));
+    // The same in the extended format.
+    let extended = webp_with(2, 2, &pixels, true, false, |e| {
+        e.set_icc_profile(icc_profile())
+    });
+    assert!(inspect(&extended, ImageType::Webp).is_ok());
+    let mut chunks = webp_chunks(&extended);
+    chunks.push(other.clone());
+    malformed(&riff_of(&chunks));
+    // A frame without an animation, after the still image.
+    let animated = animated_webp(2, 2, std::slice::from_ref(&pixels));
+    let anmf = webp_chunks(&animated)
+        .into_iter()
+        .find(|(k, _)| k == b"ANMF")
+        .unwrap();
+    let mut chunks = webp_chunks(&extended);
+    chunks.push(anmf.clone());
+    malformed(&riff_of(&chunks));
+    // An image chunk outside the frames of an animation.
+    let mut chunks = webp_chunks(&animated);
+    chunks.push(other.clone());
+    malformed(&riff_of(&chunks));
+    // A frame with two image chunks, or two alpha chunks.
+    for extra in [other.clone(), (*b"ALPH", vec![0; 5])] {
+        let mut chunks = webp_chunks(&animated);
+        let frame = chunks.iter_mut().find(|(k, _)| k == b"ANMF").unwrap();
+        if &extra.0 == b"ALPH" {
+            // ALPH, ALPH, then the image.
+            let image = frame.1.split_off(16);
+            for _ in 0..2 {
+                frame.1.extend_from_slice(b"ALPH\x05\0\0\0\0\0\0\0\0\0");
+            }
+            frame.1.extend_from_slice(&image);
+        } else {
+            frame.1.extend_from_slice(&extra.0);
+            frame
+                .1
+                .extend_from_slice(&(extra.1.len() as u32).to_le_bytes());
+            frame.1.extend_from_slice(&extra.1);
+            if extra.1.len() % 2 == 1 {
+                frame.1.push(0);
+            }
+        }
+        malformed(&riff_of(&chunks));
+    }
+    // An alpha chunk before a lossless image, which ignores it.
+    let lossless = webp_chunks(&webp_with(2, 2, &pixels, false, false, |e| {
+        e.set_icc_profile(icc_profile())
+    }));
+    let mut chunks = lossless.clone();
+    chunks.insert(chunks.len() - 1, (*b"ALPH", vec![0; 5]));
+    malformed(&riff_of(&chunks));
+}
+
+/// PNG image data must end where its stream ends, and the chunks the walk
+/// accepts without reading must be as long as their fields.
+#[test]
+fn png_image_data_ends_with_its_stream() {
+    let png = png_rgb(4, 4, &gradient_rgb(4, 4));
+    assert!(inspect(&png, ImageType::Png).is_ok());
+    let malformed = |bytes: &[u8]| inspect(bytes, ImageType::Png).unwrap_err().code();
+
+    // A second complete stream in an IDAT after the first stream, holding
+    // the rows of another image.
+    let rows: Vec<u8> = (0..4).flat_map(|_| [0u8; 13]).collect();
+    let hidden = png_before_end(&png, b"IDAT", &zlib_stored(&rows));
+    assert_eq!(
+        inspect(&hidden, ImageType::Png),
+        Err(Refusal::Malformed(
+            "PNG image data after the end of its stream"
+        ))
+    );
+    // The same stream alone holds the image.
+    let mut alone = png_rgb(4, 4, &gradient_rgb(4, 4));
+    let start = 8 + 25;
+    alone.truncate(start);
+    alone.extend_from_slice(&png_chunk(b"IDAT", &zlib_stored(&rows)));
+    alone.extend_from_slice(&png_chunk(b"IEND", b""));
+    assert!(inspect(&alone, ImageType::Png).is_ok());
+    // A stream with more rows than the image.
+    let mut long = alone[..start].to_vec();
+    long.extend_from_slice(&png_chunk(b"IDAT", &zlib_stored(&[0; 13 * 5])));
+    long.extend_from_slice(&png_chunk(b"IEND", b""));
+    assert_eq!(
+        inspect(&long, ImageType::Png),
+        Err(Refusal::Malformed("PNG image data beyond the image"))
+    );
+    // And fewer.
+    let mut short = alone[..start].to_vec();
+    short.extend_from_slice(&png_chunk(b"IDAT", &zlib_stored(&[0; 13 * 3])));
+    short.extend_from_slice(&png_chunk(b"IEND", b""));
+    assert_eq!(inspect(&short, ImageType::Png), Err(Refusal::Truncated));
+
+    // A frame of an animation with a second stream after its own.
+    let frames = vec![solid(4, 4, &[1, 2, 3]); 2];
+    let apng = apng(4, 4, &frames);
+    let mut fdat = 99u32.to_be_bytes().to_vec();
+    fdat.extend_from_slice(&zlib_stored(&rows));
+    let two = Limits {
+        max_frames: 2,
+        ..Limits::DEFAULT
+    };
+    assert_eq!(
+        with_limits(two, &png_before_end(&apng, b"fdAT", &fdat), ImageType::Png),
+        Err(Refusal::Malformed(
+            "PNG image data after the end of its stream"
+        ))
+    );
+
+    // Chunks longer than their fields, twice where once is allowed, and an
+    // end chunk with data.
+    assert_eq!(malformed(&png_insert(&png, b"gAMA", &[0; 8])), "malformed");
+    let twice = png_insert(&png_insert(&png, b"gAMA", &[0; 4]), b"gAMA", &[0; 4]);
+    assert_eq!(malformed(&twice), "malformed");
+    let mut end = png[..png.len() - 12].to_vec();
+    end.extend_from_slice(&png_chunk(b"IEND", b"hidden"));
+    assert_eq!(malformed(&end), "malformed");
+}
+
+/// JPEG data after the last block of a sequential scan is refused.
+#[test]
+fn jpeg_data_ends_with_the_last_block() {
+    let base = fixture("baseline.jpg");
+    let eoi = base.len() - 2;
+    // 20 KB of bytes that are not markers, before the end marker.
+    let mut slack = base[..eoi].to_vec();
+    slack.extend((0..20_000u32).map(|i| (i * 37 % 255) as u8));
+    slack.extend_from_slice(&[0xFF, 0xD9]);
+    assert_eq!(
+        inspect(&slack, ImageType::Jpeg),
+        Err(Refusal::Malformed(
+            "data after the last block of a JPEG scan or restart interval"
+        ))
+    );
+
+    // A crafted file of 64 blocks in two restart intervals of 32: 8 bytes
+    // of data each.
+    let crafted = crafted_jpeg(
+        0xC0,
+        64,
+        64,
+        &[(1, 1)],
+        &[Scan {
+            components: vec![0],
+            spectral: (0, 63),
+            data: 0,
+        }],
+    );
+    let with_restarts = |first: &[u8], second: &[u8]| {
+        let mut out = jpeg_insert(&crafted[..crafted.len() - 2], 0xDD, &[0, 32]);
+        out.extend_from_slice(first);
+        out.extend_from_slice(&[0xFF, 0xD0]);
+        out.extend_from_slice(second);
+        out.extend_from_slice(&[0xFF, 0xD9]);
+        out
+    };
+    assert!(inspect(&with_restarts(&[0; 8], &[0; 8]), ImageType::Jpeg).is_ok());
+    for (first, second) in [(&[0u8; 9][..], &[0u8; 8][..]), (&[0; 8], &[0; 9])] {
+        assert_eq!(
+            inspect(&with_restarts(first, second), ImageType::Jpeg)
+                .unwrap_err()
+                .code(),
+            "malformed"
+        );
+    }
+    // A restart interval cut short.
+    assert_eq!(
+        inspect(&with_restarts(&[0; 7], &[0; 8]), ImageType::Jpeg),
+        Err(Refusal::Truncated)
+    );
+
+    // A baseline file cut to a tenth of its data, with an end marker.
+    let jpeg = non_interleaved_jpeg(512, 512, 1);
+    let mut cut = jpeg[..jpeg.len() / 10].to_vec();
+    cut.extend_from_slice(&[0xFF, 0xD9]);
+    assert_eq!(inspect(&cut, ImageType::Jpeg), Err(Refusal::Truncated));
+}
+
+/// Segments the walk accepts must be as long as their fields.
+#[test]
+fn jpeg_segments_carry_only_their_fields() {
+    let base = fixture("baseline.jpg");
+    let malformed = |marker, body: &[u8]| {
+        inspect(&jpeg_insert(&base, marker, body), ImageType::Jpeg)
+            .unwrap_err()
+            .code()
+    };
+    assert_eq!(
+        malformed(0xE0, b"JFIF\0\x01\x02\0\0\x01\0\x01\0\0hidden"),
+        "malformed"
+    );
+    assert_eq!(
+        malformed(0xEE, b"Adobe\0\x64\0\0\0\0\x01hidden"),
+        "malformed"
+    );
+    // A Huffman table segment with bytes after its table.
+    let mut dht = vec![0x00, 1];
+    dht.extend_from_slice(&[0; 15]);
+    dht.push(0);
+    dht.extend_from_slice(b"hidden");
+    assert_eq!(malformed(0xC4, &dht), "malformed");
+    assert_eq!(malformed(0xDB, &[0; 66]), "malformed");
+    assert_eq!(malformed(0xDD, &[0, 1, 2]), "malformed");
+}
+
+/// Accepted metadata blocks are parsed where the hub can parse them, and
+/// bounded in total where it cannot.
+#[test]
+fn metadata_cannot_hide_a_file() {
+    let base = fixture("baseline.jpg");
+    let hidden = png_rgb(64, 64, &gradient_rgb(64, 64));
+    let code = |r: Result<ws_imaging::ImageInfo, Refusal>| r.unwrap_err().code();
+
+    // An ICC profile that is a PNG, in each format.
+    let mut app2 = b"ICC_PROFILE\0\x01\x01".to_vec();
+    app2.extend_from_slice(&hidden);
+    assert_eq!(
+        code(inspect(&jpeg_insert(&base, 0xE2, &app2), ImageType::Jpeg)),
+        "malformed"
+    );
+    let png = png_rgb(2, 2, &solid(2, 2, &[9, 9, 9]));
+    assert!(
+        inspect(
+            &png_insert(&png, b"iCCP", &iccp(&icc_profile())),
+            ImageType::Png
+        )
+        .is_ok()
+    );
+    assert_eq!(
+        code(inspect(
+            &png_insert(&png, b"iCCP", &iccp(&hidden)),
+            ImageType::Png
+        )),
+        "malformed"
+    );
+    let pixels = solid(2, 2, &[9, 9, 9]);
+    let webp = webp_with(2, 2, &pixels, true, false, |e| {
+        e.set_icc_profile(icc_profile())
+    });
+    assert!(inspect(&webp, ImageType::Webp).unwrap().colour.icc_profile);
+    for flag in [true, false] {
+        let mut chunks = webp_chunks(&webp);
+        for (kind, data) in &mut chunks {
+            match &*kind {
+                b"ICCP" => *data = hidden.clone(),
+                b"VP8X" if !flag => data[0] &= !0x20,
+                _ => {}
+            }
+        }
+        assert_eq!(
+            code(inspect(&riff_of(&chunks), ImageType::Webp)),
+            "malformed",
+            "{flag}"
+        );
+    }
+    // A profile with bytes after its tags, or with a dictionary of free
+    // text.
+    let mut padded = icc_profile();
+    padded.extend_from_slice(&hidden);
+    let len = padded.len() as u32;
+    padded[0..4].copy_from_slice(&len.to_be_bytes());
+    assert_eq!(
+        code(inspect(&jpeg_with_icc(&base, &padded), ImageType::Jpeg)),
+        "malformed"
+    );
+    let meta = icc_with(&[
+        (b"desc", icc_text("x")),
+        (b"meta", b"dict\0\0\0\0".to_vec()),
+    ]);
+    assert_eq!(
+        inspect(&jpeg_with_icc(&base, &meta), ImageType::Jpeg),
+        Err(Refusal::PersonalMetadata(PersonalMetadata::Unchecked))
+    );
+    // A profile split over three segments reads as one.
+    let mut tags = vec![(b"desc", icc_text("Test RGB")), (b"cprt", icc_text("CC0"))];
+    let mut curve = b"curv\0\0\0\0".to_vec();
+    curve.extend_from_slice(&70_000u32.to_be_bytes());
+    curve.resize(12 + 140_000, 0);
+    tags.push((b"rTRC", curve));
+    let big = icc_with(&tags);
+    let three = jpeg_with_icc(&base, &big);
+    let lots = Limits {
+        max_metadata_bytes: 1 << 20,
+        ..Limits::DEFAULT
+    };
+    assert!(
+        with_limits(lots, &three, ImageType::Jpeg)
+            .unwrap()
+            .colour
+            .icc_profile
+    );
+    // At the default limit, it is too much.
+    assert_eq!(
+        inspect(&three, ImageType::Jpeg),
+        Err(Refusal::OverLimit(Limit::MetadataBytes))
+    );
+
+    // Free text passes up to the limit, in comments and in PNG text.
+    let limit = Limits::DEFAULT.max_metadata_bytes as usize;
+    let comments = |total: usize| {
+        let mut out = base.clone();
+        let mut left = total;
+        while left > 0 {
+            let n = left.min(65533);
+            out = jpeg_insert(&out, 0xFE, &vec![b'x'; n]);
+            left -= n;
+        }
+        out
+    };
+    assert!(inspect(&comments(limit), ImageType::Jpeg).is_ok());
+    assert_eq!(
+        inspect(&comments(limit + 1), ImageType::Jpeg),
+        Err(Refusal::OverLimit(Limit::MetadataBytes))
+    );
+    let mut text = b"Comment\0".to_vec();
+    text.resize(limit + 1, b'x');
+    assert_eq!(
+        inspect(&png_insert(&png, b"tEXt", &text), ImageType::Png),
+        Err(Refusal::OverLimit(Limit::MetadataBytes))
+    );
+}
+
 #[test]
 fn icc_profiles_are_reported() {
-    let jpeg = jpeg_insert(
-        &fixture("baseline.jpg"),
-        0xE2,
-        b"ICC_PROFILE\0\x01\x01not a real profile",
-    );
+    let jpeg = jpeg_with_icc(&fixture("baseline.jpg"), &icc_profile());
     assert!(inspect(&jpeg, ImageType::Jpeg).unwrap().colour.icc_profile);
     assert!(
         !inspect(&fixture("baseline.jpg"), ImageType::Jpeg)
@@ -1198,7 +1554,7 @@ fn icc_profiles_are_reported() {
             .icc_profile
     );
     let webp = webp_with(2, 2, &solid(2, 2, &[9, 9, 9]), true, false, |e| {
-        e.set_icc_profile(b"not a real profile".to_vec())
+        e.set_icc_profile(icc_profile())
     });
     assert!(inspect(&webp, ImageType::Webp).unwrap().colour.icc_profile);
 }

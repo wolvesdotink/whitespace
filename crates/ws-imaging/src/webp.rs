@@ -2,8 +2,10 @@
 //!
 //! The walk checks that the RIFF size matches the file exactly, reads every
 //! chunk header in one pass, counts the animation frames, notes how each
-//! image is coded and collects the metadata chunks. Only then does the
-//! decoder run.
+//! image is coded and checks the metadata chunks. A still image holds
+//! exactly one image chunk, after at most one `ALPH`; an animation holds
+//! image chunks only inside its frames, one in each. So every image chunk
+//! in the file is one the decoder decodes. Only then does the decoder run.
 
 use std::io::Cursor;
 
@@ -12,7 +14,7 @@ use image_webp::WebPDecoder;
 use crate::raster::{Frame, Layout};
 use crate::{
     Colour, ColourModel, ImageInfo, ImageType, Limit, Limits, Metadata, Orientation,
-    PersonalMetadata, Refusal, exif,
+    PersonalMetadata, Refusal, exif, icc,
 };
 
 struct Walk<'a> {
@@ -28,13 +30,17 @@ struct Walk<'a> {
 /// How one image or frame is coded, as the walk sees it.
 #[derive(Clone, Copy, Default)]
 struct Coding {
-    /// The frame's width and height, from its `ANMF` header. A still image
-    /// takes the canvas size, so these stay 0.
+    /// The frame's offset, width and height, from its `ANMF` header. A
+    /// still image takes the canvas size, so these stay 0.
+    x: u32,
+    y: u32,
     width: u32,
     height: u32,
+    /// Whether the image chunk was seen.
+    image: bool,
     /// A `VP8L` chunk; otherwise `VP8 `.
     lossless: bool,
-    /// An `ALPH` chunk next to a `VP8 ` one.
+    /// An `ALPH` chunk before a `VP8 ` one.
     alpha: bool,
     /// Bytes of the largest chunk coded with the lossless format: the
     /// `VP8L` chunk, or an `ALPH` chunk that uses it.
@@ -42,14 +48,26 @@ struct Coding {
 }
 
 impl Coding {
-    /// Notes one image chunk.
-    fn add(&mut self, kind: &[u8], data: &[u8]) {
+    /// Notes one chunk of image data: at most one `ALPH`, and only before a
+    /// `VP8 `, then exactly one `VP8 ` or `VP8L`.
+    fn add(&mut self, kind: &[u8], data: &[u8]) -> Result<(), Refusal> {
+        if self.image {
+            return Err(Refusal::Malformed("more than one WebP image chunk"));
+        }
         match kind {
             b"VP8L" => {
+                if self.alpha {
+                    return Err(Refusal::Malformed("a WebP alpha chunk before VP8L"));
+                }
+                self.image = true;
                 self.lossless = true;
                 self.lossless_bytes = self.lossless_bytes.max(data.len() as u64);
             }
+            b"VP8 " => self.image = true,
             b"ALPH" => {
+                if self.alpha {
+                    return Err(Refusal::Malformed("more than one WebP alpha chunk"));
+                }
                 self.alpha = true;
                 // The low two bits of the first byte: 1 for the lossless
                 // format, 0 for raw bytes.
@@ -57,9 +75,48 @@ impl Coding {
                     self.lossless_bytes = self.lossless_bytes.max(data.len() as u64);
                 }
             }
-            _ => {}
+            _ => unreachable!("only image chunks are added"),
         }
+        Ok(())
     }
+
+    /// Checks that the image chunk came.
+    fn finish(self) -> Result<Self, Refusal> {
+        if !self.image {
+            return Err(Refusal::Malformed("a WebP image without image data"));
+        }
+        Ok(self)
+    }
+}
+
+/// The chunks of a RIFF body from `at` to `end`, as kind and data.
+fn chunks(
+    bytes: &[u8],
+    mut at: usize,
+    end: usize,
+) -> impl Iterator<Item = Result<([u8; 4], &[u8]), Refusal>> {
+    std::iter::from_fn(move || {
+        if at >= end {
+            return None;
+        }
+        let Some(header) = bytes.get(at..at + 8).filter(|_| at + 8 <= end) else {
+            at = end;
+            return Some(Err(Refusal::Malformed(
+                "a WebP chunk header runs past the end",
+            )));
+        };
+        let kind = [header[0], header[1], header[2], header[3]];
+        let size = u32::from_le_bytes([header[4], header[5], header[6], header[7]]) as usize;
+        let data_start = at + 8;
+        // Chunks are padded to an even length.
+        let next = data_start.saturating_add(size).saturating_add(size & 1);
+        if next > end {
+            at = end;
+            return Some(Err(Refusal::Malformed("a WebP chunk runs past the end")));
+        }
+        at = next;
+        Some(Ok((kind, &bytes[data_start..data_start + size])))
+    })
 }
 
 fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
@@ -72,67 +129,101 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
     if total < bytes.len() {
         return Err(Refusal::TrailingData);
     }
-    let mut i = 12;
+    let mut chunks = chunks(bytes, 12, total);
+    let (first, data) = chunks
+        .next()
+        .ok_or(Refusal::Malformed("a WebP without an image chunk"))??;
+    match &first {
+        // The simple format: one image chunk and nothing else, since a
+        // decoder reads nothing after it.
+        b"VP8 " | b"VP8L" => {
+            let mut still = Coding::default();
+            still.add(&first, data)?;
+            if chunks.next().is_some() {
+                return Err(Refusal::Malformed(
+                    "a chunk after the image of a simple WebP",
+                ));
+            }
+            return Ok(Walk {
+                frames: 1,
+                animated: false,
+                images: vec![still],
+                exif: None,
+                icc_profile: false,
+            });
+        }
+        b"VP8X" if data.len() == 10 => {}
+        b"VP8X" => return Err(Refusal::Malformed("a bad WebP extended header")),
+        _ => {
+            return Err(Refusal::Malformed(
+                "a WebP that does not start with an image chunk",
+            ));
+        }
+    }
+
     let mut frames = 0u32;
     let mut animated = false;
     let mut still = Coding::default();
     let mut images = Vec::new();
     let mut exif = None;
     let mut icc_profile = false;
-    let mut first = true;
-    while i < total {
-        if i + 8 > total {
-            return Err(Refusal::Malformed("a WebP chunk header runs past the end"));
-        }
-        let kind: [u8; 4] = [bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]];
-        let size =
-            u32::from_le_bytes([bytes[i + 4], bytes[i + 5], bytes[i + 6], bytes[i + 7]]) as usize;
-        let data_start = i + 8;
-        // Chunks are padded to an even length.
-        let end = data_start.saturating_add(size).saturating_add(size & 1);
-        if end > total {
-            return Err(Refusal::Malformed("a WebP chunk runs past the end"));
-        }
-        let data = &bytes[data_start..data_start + size];
-        i = end;
-
-        if first && !matches!(&kind, b"VP8 " | b"VP8L" | b"VP8X") {
-            return Err(Refusal::Malformed(
-                "a WebP that does not start with an image chunk",
-            ));
-        }
-        first = false;
+    let mut metadata = 0u64;
+    for chunk in chunks {
+        let (kind, data) = chunk?;
         match &kind {
-            b"ANIM" => animated = true,
+            b"ANIM" => {
+                if animated || still.image || still.alpha || data.len() != 6 {
+                    return Err(Refusal::Malformed("a bad WebP animation header"));
+                }
+                animated = true;
+            }
             b"ANMF" => {
+                if !animated {
+                    return Err(Refusal::Malformed("a WebP frame outside an animation"));
+                }
                 frames += 1;
                 if frames > limits.max_frames {
                     return Err(Refusal::OverLimit(Limit::Frames));
                 }
                 images.push(frame_coding(data)?);
             }
-            b"ICCP" => icc_profile = true,
+            b"ICCP" => {
+                if icc_profile {
+                    return Err(Refusal::Malformed("more than one ICC profile"));
+                }
+                metadata += data.len() as u64;
+                limits.check_metadata(metadata)?;
+                icc::check(data)?;
+                icc_profile = true;
+            }
             b"EXIF" => {
                 if exif.is_some() {
                     return Err(Refusal::Malformed("more than one EXIF block"));
                 }
+                metadata += data.len() as u64;
+                limits.check_metadata(metadata)?;
                 exif = Some(data);
             }
             b"XMP " => return Err(Refusal::PersonalMetadata(PersonalMetadata::Xmp)),
-            b"VP8 " | b"VP8L" | b"ALPH" => still.add(&kind, data),
-            b"VP8X" => {}
+            b"VP8 " | b"VP8L" | b"ALPH" => {
+                if animated {
+                    return Err(Refusal::Malformed(
+                        "a WebP image chunk outside the frames of an animation",
+                    ));
+                }
+                still.add(&kind, data)?;
+            }
+            b"VP8X" => return Err(Refusal::Malformed("more than one WebP extended header")),
             // The hub cannot tell what another chunk holds.
             _ => return Err(Refusal::PersonalMetadata(PersonalMetadata::Unchecked)),
         }
     }
-    if first {
-        return Err(Refusal::Malformed("a WebP without an image chunk"));
-    }
-    if animated && frames == 0 {
-        return Err(Refusal::Malformed("a WebP animation without frames"));
-    }
-    if !animated {
-        images = vec![still];
+    if animated {
+        if frames == 0 {
+            return Err(Refusal::Malformed("a WebP animation without frames"));
+        }
+    } else {
+        images = vec![still.finish()?];
     }
     Ok(Walk {
         frames: frames.max(1),
@@ -143,35 +234,29 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
     })
 }
 
-/// Reads an animation frame: its size from the 16-byte header, then its
-/// chunks, of which only image data is accepted.
+/// Reads an animation frame: its offset and size from the 16-byte header,
+/// then its chunks: at most one `ALPH` and exactly one image chunk.
 fn frame_coding(frame: &[u8]) -> Result<Coding, Refusal> {
-    let bad = Refusal::Malformed("a WebP frame chunk runs past the end");
     let header = frame
         .get(..16)
         .ok_or(Refusal::Malformed("a short WebP frame"))?;
     let u24 = |at: usize| u32::from_le_bytes([header[at], header[at + 1], header[at + 2], 0]);
     let mut coding = Coding {
+        x: u24(0) * 2,
+        y: u24(3) * 2,
         width: u24(6) + 1,
         height: u24(9) + 1,
         ..Coding::default()
     };
-    let mut i = 16;
-    while i < frame.len() {
-        let header = frame.get(i..i + 8).ok_or(bad.clone())?;
-        let size = u32::from_le_bytes([header[4], header[5], header[6], header[7]]) as usize;
-        if !matches!(&header[..4], b"VP8 " | b"VP8L" | b"ALPH") {
+    for chunk in chunks(frame, 16, frame.len()) {
+        let (kind, data) =
+            chunk.map_err(|_| Refusal::Malformed("a WebP frame chunk runs past the end"))?;
+        if !matches!(&kind, b"VP8 " | b"VP8L" | b"ALPH") {
             return Err(Refusal::PersonalMetadata(PersonalMetadata::Unchecked));
         }
-        let data_end = (i + 8).saturating_add(size);
-        let end = data_end.saturating_add(size & 1);
-        if end > frame.len() {
-            return Err(bad);
-        }
-        coding.add(&header[..4], &frame[i + 8..data_end]);
-        i = end;
+        coding.add(&kind, data)?;
     }
-    Ok(coding)
+    coding.finish()
 }
 
 /// Bytes image-webp 0.2.5 may hold for its Huffman tables per byte of data
@@ -284,11 +369,9 @@ pub(crate) fn decode(
             matches!(l, Layout::Rgb | Layout::Rgba) && size as u64 == w * h * l.channels() as u64
         })
         .ok_or(Refusal::Malformed("the WebP headers disagree"))?;
-    if walk
-        .images
-        .iter()
-        .any(|c| c.width > width || c.height > height)
-    {
+    if walk.images.iter().any(|c| {
+        u64::from(c.x) + u64::from(c.width) > w || u64::from(c.y) + u64::from(c.height) > h
+    }) {
         return Err(Refusal::Malformed("a WebP frame larger than the canvas"));
     }
     let estimate = decoded_bytes(&walk, width, height, layout.channels() as u64);

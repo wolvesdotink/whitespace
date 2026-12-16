@@ -1,9 +1,12 @@
 //! PNG and APNG: a chunk walk of our own, then the png crate for the pixels.
 //!
 //! The walk reads every chunk header in one pass. It finds the image header
-//! and the animation control, collects the metadata chunks and checks that
-//! the file ends with `IEND` and nothing after it. The png crate checks the
-//! chunk checksums and decodes.
+//! and the animation control, checks the length of every chunk it accepts,
+//! collects the metadata chunks and the image data of each frame, and
+//! checks that the file ends with `IEND` and nothing after it. Before the
+//! decoder runs, each zlib stream of image data is inflated once to check
+//! that it gives exactly the rows of its frame and ends with its last
+//! chunk. The png crate checks the chunk checksums and decodes.
 
 use std::io::Cursor;
 
@@ -12,7 +15,7 @@ use png::{BitDepth, ColorType, Transformations};
 use crate::raster::{Frame, Layout};
 use crate::{
     Colour, ColourModel, ImageInfo, ImageType, Limit, Limits, Metadata, Orientation,
-    PersonalMetadata, Refusal, exif,
+    PersonalMetadata, Refusal, exif, icc, zlib,
 };
 
 struct Walk<'a> {
@@ -20,6 +23,7 @@ struct Walk<'a> {
     height: u32,
     bit_depth: u8,
     colour_type: u8,
+    interlaced: bool,
     has_transparency: bool,
     /// Frames of the animation, 1 for a still image.
     frames: u32,
@@ -30,22 +34,24 @@ struct Walk<'a> {
     idat_in_animation: bool,
     /// Pixels of all frames the decoder decodes.
     total_pixels: u64,
+    /// The image data: the `IDAT` stream at the image size, then the
+    /// `fdAT` stream of each later frame at the frame's size.
+    streams: Vec<Stream<'a>>,
     exif: Option<&'a [u8]>,
     icc_profile: bool,
     text: bool,
 }
 
+/// One zlib stream of image data, in the chunks that hold it.
+struct Stream<'a> {
+    width: u32,
+    height: u32,
+    parts: Vec<&'a [u8]>,
+}
+
 const SIGNATURE_LEN: usize = 8;
 const XMP_KEYWORD: &[u8] = b"XML:com.adobe.xmp";
 const RAW_PROFILE: &[u8] = b"Raw profile type ";
-
-/// Chunks the walk accepts without reading them: the palette, the colour
-/// chunks and the APNG frame data. The walk reads `IHDR`, `IDAT`, `IEND`,
-/// `tRNS`, `iCCP`, `eXIf`, the text chunks, `acTL` and `fcTL`, and refuses
-/// every other chunk, since the hub cannot tell what it holds.
-const PLAIN_CHUNKS: [&[u8; 4]; 9] = [
-    b"PLTE", b"sRGB", b"gAMA", b"cHRM", b"cICP", b"pHYs", b"sBIT", b"bKGD", b"fdAT",
-];
 
 /// Refuses a text chunk whose keyword marks metadata the hub refuses.
 /// Keywords are compared without regard to case.
@@ -71,19 +77,86 @@ fn check_keyword(keyword: &[u8]) -> Result<(), Refusal> {
     Ok(())
 }
 
+/// Checks the length of a chunk the walk accepts without reading it, for
+/// the image's colour type, so that it carries no bytes beyond its fields.
+fn check_length(kind: &[u8; 4], len: usize, colour_type: u8) -> Result<(), Refusal> {
+    let ok = match kind {
+        b"PLTE" => len.is_multiple_of(3) && (3..=768).contains(&len),
+        b"tRNS" => match colour_type {
+            0 => len == 2,
+            2 => len == 6,
+            3 => len <= 256,
+            _ => false,
+        },
+        b"sRGB" => len == 1,
+        b"gAMA" | b"cICP" => len == 4,
+        b"cHRM" => len == 32,
+        b"pHYs" => len == 9,
+        b"sBIT" => {
+            len == match colour_type {
+                0 => 1,
+                4 => 2,
+                6 => 4,
+                _ => 3,
+            }
+        }
+        b"bKGD" => {
+            len == match colour_type {
+                3 => 1,
+                0 | 4 => 2,
+                _ => 6,
+            }
+        }
+        _ => true,
+    };
+    if !ok {
+        return Err(Refusal::Malformed("a PNG chunk of the wrong length"));
+    }
+    Ok(())
+}
+
+/// Chunks that may occur once at most.
+const SINGLE_CHUNKS: [&[u8; 4]; 12] = [
+    b"PLTE", b"tRNS", b"iCCP", b"sRGB", b"gAMA", b"cHRM", b"cICP", b"pHYs", b"sBIT", b"bKGD",
+    b"eXIf", b"acTL",
+];
+
+/// Reads an `iCCP` chunk: a keyword, the compression method 0, and the
+/// profile as a zlib stream that must end with the chunk. Returns the
+/// profile, at most `max` bytes.
+fn icc_chunk(data: &[u8], max: u64) -> Result<Vec<u8>, Refusal> {
+    let bad = Refusal::Malformed("a bad PNG ICC profile chunk");
+    let nul = data.iter().position(|&b| b == 0).ok_or(bad.clone())?;
+    if !(1..=79).contains(&nul) || data.get(nul + 1) != Some(&0) {
+        return Err(bad);
+    }
+    let mut profile = Vec::new();
+    match zlib::inflate(&[&data[nul + 2..]], max, Some(&mut profile)) {
+        Ok(_) => Ok(profile),
+        Err(zlib::Error::TooLong) => Err(Refusal::OverLimit(Limit::MetadataBytes)),
+        Err(_) => Err(bad),
+    }
+}
+
 fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
     let len = bytes.len();
     let mut i = SIGNATURE_LEN;
-    let mut header: Option<(u32, u32, u8, u8)> = None;
+    let mut header: Option<(u32, u32, u8, u8, bool)> = None;
     let mut has_transparency = false;
     let mut animation_frames: Option<u32> = None;
     let mut frame_controls = 0u32;
     let mut frame_pixels = 0u64;
     let mut idat_seen = false;
     let mut idat_in_animation = false;
+    let mut idat: Vec<&[u8]> = Vec::new();
+    // The frames after the image data, each with the size its fcTL gives.
+    let mut frame_streams: Vec<Stream<'a>> = Vec::new();
+    let mut seen: Vec<[u8; 4]> = Vec::new();
+    let mut previous = [0u8; 4];
     let mut exif = None;
     let mut icc_profile = false;
     let mut text = false;
+    let mut metadata = 0u64;
     loop {
         if i + 8 > len {
             return Err(Refusal::Truncated);
@@ -102,29 +175,45 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
         let data = &bytes[data_start..end - 4];
         i = end;
 
-        if header.is_none() && &kind != b"IHDR" {
-            return Err(Refusal::Malformed("a PNG that does not start with IHDR"));
-        }
-        match &kind {
-            b"IHDR" => {
-                if header.is_some() || data.len() != 13 {
-                    return Err(Refusal::Malformed("a bad PNG image header"));
-                }
-                let width = u32::from_be_bytes([data[0], data[1], data[2], data[3]]);
-                let height = u32::from_be_bytes([data[4], data[5], data[6], data[7]]);
-                if width == 0 || height == 0 {
-                    return Err(Refusal::Malformed("a PNG with width or height 0"));
-                }
-                if width > limits.max_width {
-                    return Err(Refusal::OverLimit(Limit::Width));
-                }
-                if height > limits.max_height {
-                    return Err(Refusal::OverLimit(Limit::Height));
-                }
-                header = Some((width, height, data[8], data[9]));
+        // Only the image header may come first.
+        let Some((width, height, _, colour_type, _)) = header else {
+            if &kind != b"IHDR" {
+                return Err(Refusal::Malformed("a PNG that does not start with IHDR"));
             }
+            if data.len() != 13 {
+                return Err(Refusal::Malformed("a bad PNG image header"));
+            }
+            let width = u32::from_be_bytes([data[0], data[1], data[2], data[3]]);
+            let height = u32::from_be_bytes([data[4], data[5], data[6], data[7]]);
+            if width == 0 || height == 0 {
+                return Err(Refusal::Malformed("a PNG with width or height 0"));
+            }
+            if width > limits.max_width {
+                return Err(Refusal::OverLimit(Limit::Width));
+            }
+            if height > limits.max_height {
+                return Err(Refusal::OverLimit(Limit::Height));
+            }
+            if data[12] > 1 {
+                return Err(Refusal::Malformed("a bad PNG image header"));
+            }
+            header = Some((width, height, data[8], data[9], data[12] == 1));
+            previous = kind;
+            continue;
+        };
+        if SINGLE_CHUNKS.contains(&&kind) {
+            if seen.contains(&kind) {
+                return Err(Refusal::Malformed(
+                    "a PNG chunk that may occur once occurs twice",
+                ));
+            }
+            seen.push(kind);
+        }
+        check_length(&kind, data.len(), colour_type)?;
+        match &kind {
+            b"IHDR" => return Err(Refusal::Malformed("a bad PNG image header")),
             b"acTL" => {
-                if idat_seen || animation_frames.is_some() || data.len() != 8 {
+                if idat_seen || data.len() != 8 {
                     return Err(Refusal::Malformed("a bad PNG animation control"));
                 }
                 let frames = u32::from_be_bytes([data[0], data[1], data[2], data[3]]);
@@ -139,59 +228,88 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
             b"fcTL" => {
                 // A sequence number, then the frame's width, height and
                 // offsets.
-                let Some((width, height)) = header.map(|h| (h.0, h.1)) else {
-                    return Err(Refusal::Malformed("a bad PNG frame control"));
-                };
                 if data.len() != 26 {
                     return Err(Refusal::Malformed("a bad PNG frame control"));
                 }
                 let field = |at: usize| {
-                    u64::from(u32::from_be_bytes([
-                        data[at],
-                        data[at + 1],
-                        data[at + 2],
-                        data[at + 3],
-                    ]))
+                    u32::from_be_bytes([data[at], data[at + 1], data[at + 2], data[at + 3]])
                 };
                 let (w, h, x, y) = (field(4), field(8), field(12), field(16));
-                if w == 0 || h == 0 || x + w > u64::from(width) || y + h > u64::from(height) {
+                if w == 0
+                    || h == 0
+                    || u64::from(x) + u64::from(w) > u64::from(width)
+                    || u64::from(y) + u64::from(h) > u64::from(height)
+                {
                     return Err(Refusal::Malformed("a PNG frame outside the image"));
                 }
-                frame_pixels = frame_pixels.saturating_add(w * h);
+                frame_pixels = frame_pixels.saturating_add(u64::from(w) * u64::from(h));
                 frame_controls += 1;
-                if !idat_seen {
-                    idat_in_animation = true;
-                }
                 if frame_controls > animation_frames.unwrap_or(0) {
                     return Err(Refusal::Malformed(
                         "more PNG frames than the animation control says",
                     ));
                 }
-            }
-            b"IDAT" => idat_seen = true,
-            b"tRNS" => has_transparency = true,
-            b"iCCP" => icc_profile = true,
-            b"eXIf" => {
-                if exif.is_some() {
-                    return Err(Refusal::Malformed("more than one EXIF block"));
+                if idat_seen {
+                    frame_streams.push(Stream {
+                        width: w,
+                        height: h,
+                        parts: Vec::new(),
+                    });
+                } else {
+                    idat_in_animation = true;
                 }
+            }
+            b"IDAT" => {
+                if idat_seen && &previous != b"IDAT" {
+                    return Err(Refusal::Malformed("PNG image data chunks apart"));
+                }
+                idat_seen = true;
+                idat.push(data);
+            }
+            b"fdAT" => {
+                // A sequence number, then the frame's data.
+                let stream = frame_streams
+                    .last_mut()
+                    .filter(|_| matches!(&previous, b"fcTL" | b"fdAT"))
+                    .ok_or(Refusal::Malformed("PNG frame data out of place"))?;
+                let frame_data = data
+                    .get(4..)
+                    .ok_or(Refusal::Malformed("PNG frame data out of place"))?;
+                stream.parts.push(frame_data);
+            }
+            b"tRNS" => has_transparency = true,
+            b"iCCP" => {
+                let room = limits.max_metadata_bytes.saturating_sub(metadata);
+                let profile = icc_chunk(data, room)?;
+                metadata += data.len() as u64;
+                icc::check(&profile)?;
+                icc_profile = true;
+            }
+            b"eXIf" => {
+                metadata += data.len() as u64;
                 exif = Some(data);
             }
             b"tEXt" | b"zTXt" | b"iTXt" => {
                 check_keyword(data.split(|&b| b == 0).next().unwrap_or_default())?;
+                metadata += data.len() as u64;
                 text = true;
             }
             b"IEND" => {
+                if !data.is_empty() {
+                    return Err(Refusal::Malformed("a PNG end chunk with data"));
+                }
                 if i != len {
                     return Err(Refusal::TrailingData);
                 }
                 break;
             }
-            other if PLAIN_CHUNKS.contains(&other) => {}
+            b"PLTE" | b"sRGB" | b"gAMA" | b"cHRM" | b"cICP" | b"pHYs" | b"sBIT" | b"bKGD" => {}
             _ => return Err(Refusal::PersonalMetadata(PersonalMetadata::Unchecked)),
         }
+        limits.check_metadata(metadata)?;
+        previous = kind;
     }
-    let Some((width, height, bit_depth, colour_type)) = header else {
+    let Some((width, height, bit_depth, colour_type, interlaced)) = header else {
         return Err(Refusal::Malformed("a PNG without an image header"));
     };
     if !idat_seen {
@@ -203,6 +321,9 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
             "fewer PNG frames than the animation control says",
         ));
     }
+    if frame_streams.iter().any(|s| s.parts.is_empty()) {
+        return Err(Refusal::Malformed("a PNG frame without data"));
+    }
     let image_pixels = u64::from(width) * u64::from(height);
     let total_pixels = match animation_frames {
         None => image_pixels,
@@ -210,20 +331,94 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
         Some(_) if idat_in_animation => frame_pixels,
         Some(_) => frame_pixels.saturating_add(image_pixels),
     };
+    let mut streams = vec![Stream {
+        width,
+        height,
+        parts: idat,
+    }];
+    streams.extend(frame_streams);
     Ok(Walk {
         total_pixels,
         width,
         height,
         bit_depth,
         colour_type,
+        interlaced,
         has_transparency,
         frames,
         animated: animation_frames.is_some(),
         idat_in_animation,
+        streams,
         exif,
         icc_profile,
         text,
     })
+}
+
+/// The bytes of filtered rows a frame's image data holds: a filter byte and
+/// the packed samples of each row, over the seven passes when interlaced.
+fn raw_size(width: u32, height: u32, bits_per_pixel: u64, interlaced: bool) -> u64 {
+    let rows = |w: u64, h: u64| {
+        if w == 0 || h == 0 {
+            0
+        } else {
+            h * (1 + (w * bits_per_pixel).div_ceil(8))
+        }
+    };
+    let (w, h) = (u64::from(width), u64::from(height));
+    if !interlaced {
+        return rows(w, h);
+    }
+    // Adam7: the start and step of each pass, across and down.
+    [
+        (0, 0, 8, 8),
+        (4, 0, 8, 8),
+        (0, 4, 4, 8),
+        (2, 0, 4, 4),
+        (0, 2, 2, 4),
+        (1, 0, 2, 2),
+        (0, 1, 1, 2),
+    ]
+    .iter()
+    .map(|&(x, y, dx, dy)| {
+        rows(
+            w.saturating_sub(x).div_ceil(dx),
+            h.saturating_sub(y).div_ceil(dy),
+        )
+    })
+    .sum()
+}
+
+/// Checks that each stream of image data inflates to exactly the rows of
+/// its frame and ends with its last chunk, so no data the decoder skips
+/// sits behind the image.
+fn check_streams(walk: &Walk<'_>) -> Result<(), Refusal> {
+    let channels: u64 = match walk.colour_type {
+        2 => 3,
+        4 => 2,
+        6 => 4,
+        _ => 1,
+    };
+    let bits_per_pixel = channels * u64::from(walk.bit_depth);
+    for stream in &walk.streams {
+        let expected = raw_size(stream.width, stream.height, bits_per_pixel, walk.interlaced);
+        match zlib::inflate(&stream.parts, expected, None) {
+            Ok(n) if n == expected => {}
+            Ok(_) => return Err(Refusal::Truncated),
+            Err(zlib::Error::Trailing) => {
+                return Err(Refusal::Malformed(
+                    "PNG image data after the end of its stream",
+                ));
+            }
+            Err(zlib::Error::TooLong) => {
+                return Err(Refusal::Malformed("PNG image data beyond the image"));
+            }
+            Err(zlib::Error::Corrupt) => {
+                return Err(Refusal::Malformed("the PNG image data does not inflate"));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The bytes the png crate 0.18.1 holds for the image, read from its source
@@ -270,6 +465,7 @@ pub(crate) fn decode(
     limits
         .check_frames(walk.frames, walk.total_pixels)
         .map_err(Refusal::OverLimit)?;
+    check_streams(&walk)?;
 
     let mut decoder = png::Decoder::new_with_limits(
         Cursor::new(bytes),

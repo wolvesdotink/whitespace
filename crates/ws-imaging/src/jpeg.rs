@@ -1,20 +1,23 @@
 //! JPEG: a marker walk of our own, then zune-jpeg for the pixels.
 //!
-//! The walk reads every marker segment and skips the entropy-coded data
-//! between them, in one pass. It finds the frame header, counts the scans
-//! and their data, checks the metadata segments against the few it accepts
-//! and checks that the file ends with the end-of-image marker and nothing
-//! after it. Only then does the decoder run.
+//! The walk reads every marker segment in one pass. It finds the frame
+//! header, checks that the tables and scan headers are as long as their
+//! content, counts the scans, checks the metadata segments against the few
+//! it accepts and checks that the file ends with the end-of-image marker
+//! and nothing after it. It reads the codes of every sequential scan to
+//! find where its last block ends (see `entropy.rs`), and adds up the data
+//! of every progressive scan. Only then does the decoder run.
 
 use zune_core::bytestream::ZCursor;
 use zune_core::colorspace::ColorSpace;
 use zune_core::options::DecoderOptions;
 use zune_jpeg::JpegDecoder;
 
+use crate::entropy::{self, ScanComponent, Table};
 use crate::raster::{Frame, Layout};
 use crate::{
     Colour, ColourModel, ImageInfo, ImageType, Limit, Limits, Metadata, Orientation,
-    PersonalMetadata, Refusal, exif,
+    PersonalMetadata, Refusal, exif, icc,
 };
 
 /// What the marker walk found.
@@ -38,6 +41,8 @@ struct FrameHeader {
     /// The horizontal and vertical sampling factors of each component, 1
     /// to 4.
     sampling: Vec<(u8, u8)>,
+    /// The identifier of each component, which scans refer to.
+    ids: Vec<u8>,
 }
 
 impl FrameHeader {
@@ -90,7 +95,8 @@ const PHOTOSHOP_IDS: [&[u8]; 2] = [b"Photoshop 3.0\0", b"Adobe_Photoshop2.5:"];
 /// An application segment the hub accepts.
 enum Application<'a> {
     Exif(&'a [u8]),
-    IccProfile,
+    /// A piece of an ICC profile, after the identifier.
+    IccProfile(&'a [u8]),
     Other,
 }
 
@@ -106,9 +112,10 @@ fn application(marker: u8, body: &[u8]) -> Result<Application<'_>, Refusal> {
         // After the identifier: the version, the units and the two
         // densities, then the width and height of the thumbnail.
         0xE0 if body.starts_with(b"JFIF\0") => match body.get(12..14) {
-            Some([0, 0]) => Ok(Application::Other),
+            Some([0, 0]) if body.len() == 14 => Ok(Application::Other),
+            Some([0, 0]) => Err(Refusal::Malformed("a JFIF header of the wrong length")),
             Some(_) => refuse(Thumbnail),
-            None => Err(Refusal::Malformed("a short JFIF header")),
+            None => Err(Refusal::Malformed("a JFIF header of the wrong length")),
         },
         // The JFIF extension segment holds nothing but a thumbnail.
         0xE0 if body.starts_with(b"JFXX\0") => refuse(Thumbnail),
@@ -121,11 +128,48 @@ fn application(marker: u8, body: &[u8]) -> Result<Application<'_>, Refusal> {
                 refuse(Unchecked)
             }
         }
-        0xE2 if body.starts_with(ICC_ID) => Ok(Application::IccProfile),
+        0xE2 if body.starts_with(ICC_ID) => Ok(Application::IccProfile(&body[ICC_ID.len()..])),
         0xED if PHOTOSHOP_IDS.iter().any(|id| body.starts_with(id)) => refuse(Iptc),
-        0xEE if body.starts_with(b"Adobe") => Ok(Application::Other),
+        // The identifier, then the version, two flag words and the colour
+        // transform.
+        0xEE if body.starts_with(b"Adobe") => match body.len() {
+            12 => Ok(Application::Other),
+            _ => Err(Refusal::Malformed("an Adobe segment of the wrong length")),
+        },
         _ => refuse(Unchecked),
     }
+}
+
+/// Reads a DHT segment into the tables it defines.
+fn huffman_tables(mut body: &[u8], tables: &mut [[Option<Table>; 4]; 2]) -> Result<(), Refusal> {
+    let bad = Refusal::Malformed("a bad JPEG Huffman table segment");
+    while let [class_and_id, rest @ ..] = body {
+        let (class, id) = (
+            usize::from(class_and_id >> 4),
+            usize::from(class_and_id & 0x0F),
+        );
+        if class > 1 || id > 3 || rest.len() < 16 {
+            return Err(bad);
+        }
+        let counts: [u8; 16] = rest[..16].try_into().map_err(|_| bad.clone())?;
+        let total: usize = counts.iter().map(|&c| usize::from(c)).sum();
+        let symbols = rest.get(16..16 + total).ok_or(bad.clone())?;
+        tables[class][id] = Some(Table::new(&counts, symbols)?);
+        body = &rest[16 + total..];
+    }
+    Ok(())
+}
+
+/// Checks that a DQT segment holds whole tables and nothing else.
+fn quantisation_tables(mut body: &[u8]) -> Result<(), Refusal> {
+    while let [precision_and_id, rest @ ..] = body {
+        let len = 64 * (1 + usize::from(precision_and_id >> 4));
+        if precision_and_id >> 4 > 1 || precision_and_id & 0x0F > 3 || rest.len() < len {
+            return Err(Refusal::Malformed("a bad JPEG quantisation table segment"));
+        }
+        body = &rest[len..];
+    }
+    Ok(())
 }
 
 fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
@@ -133,11 +177,16 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
     let mut frame: Option<FrameHeader> = None;
     let mut scans = 0u32;
     let mut first_scan_components = 0u8;
-    // Bytes of entropy-coded data in all scans, without restart markers.
+    // Bytes of entropy-coded data in all progressive scans, without
+    // restart markers.
     let mut entropy_bytes = 0u64;
+    // DC and AC Huffman tables, as defined so far.
+    let mut tables: [[Option<Table>; 4]; 2] = Default::default();
+    let mut restart_interval = 0u16;
     let mut exif = None;
-    let mut icc_profile = false;
+    let mut icc_pieces = icc::Pieces::default();
     let mut text = false;
+    let mut metadata = 0u64;
     // The sniffer checked the start-of-image marker.
     let mut i = 2;
     loop {
@@ -206,17 +255,18 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
                         "a JPEG frame header of the wrong length",
                     ));
                 }
-                let sampling: Vec<(u8, u8)> = body[6..]
-                    .as_chunks::<3>()
-                    .0
-                    .iter()
-                    .map(|c| (c[1] >> 4, c[1] & 0x0F))
-                    .collect();
+                let specs = body[6..].as_chunks::<3>().0;
+                let sampling: Vec<(u8, u8)> =
+                    specs.iter().map(|c| (c[1] >> 4, c[1] & 0x0F)).collect();
+                let ids: Vec<u8> = specs.iter().map(|c| c[0]).collect();
                 if sampling
                     .iter()
                     .any(|&(h, v)| !(1..=4).contains(&h) || !(1..=4).contains(&v))
                 {
                     return Err(Refusal::Malformed("a JPEG sampling factor outside 1 to 4"));
+                }
+                if precision != 8 {
+                    return Err(Refusal::Malformed("a JPEG of other than 8 bits"));
                 }
                 if width == 0 || height == 0 {
                     return Err(Refusal::Malformed("a JPEG with width or height 0"));
@@ -224,6 +274,11 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
                 if !matches!(components, 1 | 3 | 4) {
                     return Err(Refusal::Malformed(
                         "a JPEG with other than 1, 3 or 4 components",
+                    ));
+                }
+                if (1..ids.len()).any(|k| ids[..k].contains(&ids[k])) {
+                    return Err(Refusal::Malformed(
+                        "two JPEG components with one identifier",
                     ));
                 }
                 if width > limits.max_width {
@@ -238,42 +293,101 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
                     precision,
                     progressive: marker == 0xC2,
                     sampling,
+                    ids,
                 });
             }
             0xDA => {
-                if frame.is_none() {
+                let Some(frame) = &frame else {
                     return Err(Refusal::Malformed("a JPEG scan before the frame header"));
-                }
-                let Some(&components) = body.first() else {
-                    return Err(Refusal::Malformed("a short JPEG scan header"));
                 };
+                // The component count, a selector and tables for each, the
+                // spectral range and the successive approximation.
+                let components = usize::from(body.first().copied().unwrap_or(0));
+                if !(1..=4).contains(&components) || body.len() != 1 + 2 * components + 3 {
+                    return Err(Refusal::Malformed("a bad JPEG scan header"));
+                }
                 scans += 1;
                 if scans > limits.max_scans {
                     return Err(Refusal::OverLimit(Limit::Scans));
                 }
                 if scans == 1 {
-                    first_scan_components = components;
+                    first_scan_components = components as u8;
                 }
-                let (end, data) = skip_entropy_coded(bytes, i)?;
-                i = end;
-                entropy_bytes += data;
+                if frame.progressive {
+                    let (end, data) = skip_entropy_coded(bytes, i)?;
+                    i = end;
+                    entropy_bytes += data;
+                    continue;
+                }
+                if body[1 + 2 * components..] != [0, 63, 0] {
+                    return Err(Refusal::Malformed(
+                        "a sequential JPEG scan of part of the blocks",
+                    ));
+                }
+                let mut scan_components = Vec::with_capacity(components);
+                for spec in body[1..1 + 2 * components].as_chunks::<2>().0 {
+                    let index = frame
+                        .ids
+                        .iter()
+                        .position(|&id| id == spec[0])
+                        .ok_or(Refusal::Malformed("a JPEG scan of an unknown component"))?;
+                    let missing = Refusal::Malformed("a JPEG scan without its Huffman table");
+                    let (dc, ac) = (usize::from(spec[1] >> 4), usize::from(spec[1] & 0x0F));
+                    let (h, v) = frame.sampling[index];
+                    scan_components.push(ScanComponent {
+                        h,
+                        v,
+                        dc: tables[0]
+                            .get(dc)
+                            .and_then(Option::as_ref)
+                            .ok_or(missing.clone())?,
+                        ac: tables[1].get(ac).and_then(Option::as_ref).ok_or(missing)?,
+                    });
+                }
+                let (h_max, v_max) = frame.max_sampling();
+                i = entropy::sequential(
+                    bytes,
+                    i,
+                    &entropy::Scan {
+                        width: frame.width,
+                        height: frame.height,
+                        h_max: h_max as u8,
+                        v_max: v_max as u8,
+                        components: scan_components,
+                        restart_interval,
+                    },
+                )?;
             }
-            // Huffman and quantisation tables, and the restart interval.
-            0xC4 | 0xDB | 0xDD => {}
+            0xC4 => huffman_tables(body, &mut tables)?,
+            0xDB => quantisation_tables(body)?,
+            0xDD => {
+                let [high, low] = body else {
+                    return Err(Refusal::Malformed("a bad JPEG restart interval"));
+                };
+                restart_interval = u16::from_be_bytes([*high, *low]);
+            }
             0xE0..=0xEF => match application(marker, body)? {
                 Application::Exif(block) => {
                     if exif.is_some() {
                         return Err(Refusal::Malformed("more than one EXIF block"));
                     }
+                    metadata += block.len() as u64;
                     exif = Some(block);
                 }
-                Application::IccProfile => icc_profile = true,
+                Application::IccProfile(piece) => {
+                    metadata += piece.len() as u64;
+                    icc_pieces.add(piece)?;
+                }
                 Application::Other => {}
             },
-            0xFE => text = true,
+            0xFE => {
+                metadata += body.len() as u64;
+                text = true;
+            }
             // DNL, DAC, the hierarchical markers and the reserved ones.
             _ => return Err(Refusal::Malformed("a JPEG marker the hub does not read")),
         }
+        limits.check_metadata(metadata)?;
     }
     let Some(frame) = frame else {
         return Err(Refusal::Malformed("a JPEG without a frame header"));
@@ -283,9 +397,14 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
     }
     // Every block of every component has its DC coefficient coded in some
     // scan, with a Huffman code of at least one bit. Less data than that is
-    // a cut file, which the decoder would pad with zeros.
-    if entropy_bytes * 8 < frame.covering_blocks() {
+    // a cut file, which the decoder would pad with zeros. A sequential scan
+    // was read code by code above.
+    if frame.progressive && entropy_bytes * 8 < frame.covering_blocks() {
         return Err(Refusal::Truncated);
+    }
+    let icc_profile = !icc_pieces.is_empty();
+    if icc_profile {
+        icc::check(&icc_pieces.assemble()?)?;
     }
     Ok(Walk {
         frame,

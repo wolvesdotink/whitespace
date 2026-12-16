@@ -17,6 +17,7 @@ const LIMITS: Limits = Limits {
     max_decoded_bytes: 16 << 20,
     max_frames: 16,
     max_scans: 64,
+    max_metadata_bytes: 64 << 10,
 };
 
 fuzz_target!(|data: &[u8]| {
