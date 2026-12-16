@@ -1,0 +1,151 @@
+//! The costs module: usage metering, the first part of the plan's "Cost
+//! transparency".
+//!
+//! Sources of cost publish [`ws_core::UsageRecorded`] through the outbox:
+//! today the hub's storage provider, with the bytes it stores and serves,
+//! and later the media pipeline, with its transcoding time. The module
+//! adds each event to its totals per account and UTC day, and to the
+//! platform's totals per day, once per event id. It stores totals only,
+//! and never who viewed what. It depends on no other module crate and
+//! reads no other module's tables.
+//!
+//! # Route
+//!
+//! | Route | What it does |
+//! |---|---|
+//! | `GET /costs/usage` | The caller's own usage per day, newest first |
+//!
+//! The route is signed and answers about the caller only: it takes no
+//! account id, so no account can read another's usage. Every answer
+//! carries `Cache-Control: no-store`. It serves only finished UTC days,
+//! by the hub's system time ([`Clock`]): the totals of a day that is not
+//! over yet grow with each metering step, and a caller that polled them
+//! would see when its objects were read, to the interval. The account
+//! export leaves out the current day for the same reason. A finished day
+//! can still grow: usage metered for it arrives with the next metering
+//! step and its delivery, later after a failed step or a downtime.
+//!
+//! # Units
+//!
+//! Stored bytes are byte-seconds per day; served bytes are bytes;
+//! transcoding is milliseconds. See [`ws_core::UsageKind`] and the README.
+//!
+//! # Events
+//!
+//! The module subscribes to `usage.recorded` and to
+//! `identity.account_deleted`, and publishes nothing. The store's module
+//! docs give the transaction of each handler. [`platform_totals`] reads
+//! the platform totals, which name no account and stay after a deletion.
+//!
+//! # Tests
+//!
+//! The arithmetic is tested on a model in `src/totals.rs` with proptest,
+//! and the store against the same model in `src/tests.rs`. The route,
+//! deletion and export are tested in `tests/`, with a stand-in verifier
+//! and account standing: this crate may not depend on the identity
+//! module. `bins/ws-api` tests the whole path from a download at the
+//! hosted provider to the route, with real signatures.
+
+mod clock;
+mod error;
+mod handlers;
+mod routes;
+mod store;
+#[cfg(test)]
+mod tests;
+mod text;
+mod totals;
+
+// Lets the helpers in `tests/common`, which `src/tests.rs` shares with the
+// integration tests, name this crate as `ws_costs` in both places.
+#[cfg(test)]
+extern crate self as ws_costs;
+
+use std::sync::Arc;
+
+use sqlx::PgPool;
+use time::Date;
+use utoipa_axum::router::OpenApiRouter;
+use ws_core::{AccountExport, AppState, Migration, Module, Subscription, UsageKind};
+
+pub use clock::{Clock, ManualClock, SystemClock};
+pub use error::Code;
+pub use routes::{BODY_LIMIT_BYTES, DEFAULT_DAYS, MAX_DAYS, NO_STORE, UsageDay, UsagePage};
+
+/// The costs module.
+pub struct Costs {
+    clock: Arc<dyn Clock>,
+}
+
+impl Costs {
+    /// The module, reading the system time from the operating system.
+    pub fn new() -> Self {
+        Self::with_clock(Arc::new(SystemClock))
+    }
+
+    /// The module, reading the system time from `clock`. For tests.
+    pub fn with_clock(clock: Arc<dyn Clock>) -> Self {
+        Self { clock }
+    }
+}
+
+impl Default for Costs {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl std::fmt::Debug for Costs {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Costs").finish_non_exhaustive()
+    }
+}
+
+impl Module for Costs {
+    fn name(&self) -> &'static str {
+        "costs"
+    }
+
+    fn migrations(&self) -> Vec<Migration> {
+        vec![Migration::new(
+            1,
+            "usage totals",
+            include_str!("../migrations/0001_usage.sql"),
+        )]
+    }
+
+    fn routes(&self) -> OpenApiRouter<AppState> {
+        routes::router(Arc::clone(&self.clock))
+    }
+
+    fn subscriptions(&self) -> Vec<Subscription> {
+        vec![handlers::record_usage(), handlers::erase_on_deletion()]
+    }
+
+    fn account_export(&self) -> Option<Arc<dyn AccountExport>> {
+        Some(Arc::new(handlers::CostsExport {
+            clock: Arc::clone(&self.clock),
+        }))
+    }
+}
+
+/// The platform's totals of every day from `from` to `to`, both included,
+/// as `(day, kind, amount)` in day and kind order. They name no account.
+/// The cost page will read them.
+///
+/// # Errors
+///
+/// The database error, if the read fails.
+pub async fn platform_totals(
+    pool: &PgPool,
+    from: Date,
+    to: Date,
+) -> Result<Vec<(Date, UsageKind, u128)>, sqlx::Error> {
+    store::platform_days(pool, from, to)
+        .await
+        .map_err(|failure| match failure {
+            error::Failure::Database(err) => err,
+            error::Failure::Internal(what) => sqlx::Error::Protocol(what.to_owned()),
+            error::Failure::Refused { detail, .. } => sqlx::Error::Protocol(detail.to_owned()),
+        })
+}

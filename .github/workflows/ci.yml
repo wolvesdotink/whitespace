@@ -18,7 +18,9 @@ env:
 jobs:
   rust:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # The workspace tests alone took 19 minutes on a hosted runner when the
+    # limit was 20, and runs on main were cancelled at the limit.
+    timeout-minutes: 45
     services:
       postgres:
         # Keep the image in step with compose.yaml.

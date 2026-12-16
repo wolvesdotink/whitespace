@@ -49,6 +49,7 @@ pub fn with_policy(policy: UploadPolicy) -> Setup {
             ProviderOptions {
                 uploads: policy.clone(),
                 watch: WATCH,
+                ..ProviderOptions::default()
             },
         )
         .expect("the backend is free")

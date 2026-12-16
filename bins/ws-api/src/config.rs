@@ -20,7 +20,7 @@
 //! | `WS_API_RATE_LIMIT_<CLASS>` | per class | The budgets of one rate limit class, such as `client=6000/60,account=10/600`, or `off`. See [`RateLimits`] |
 
 //!
-//! Hosted storage, see [`HostedConfig`]. With none of the nine settings
+//! Hosted storage, see [`HostedConfig`]. With none of the twelve settings
 //! below set, hosted storage is off. With any of them set, the first three
 //! and `WS_HUB_GRANT_KEY_SEED` are required, and the server refuses to
 //! start, names the first missing one and lists all four. The hub grant
@@ -38,6 +38,9 @@
 //! | `WS_STORAGE_MAX_ACCOUNT_BYTES` | 10737418240 (10 GiB) | The most bytes one account may store, 1 to 2^50 |
 //! | `WS_STORAGE_MAX_UPLOADS` | 8 | The most uploads one account may run at once, 1 to 1024 |
 //! | `WS_STORAGE_SWEEP_INTERVAL_SECS` | 300 | How often the provider sweeps, 1 to 600 |
+//! | `WS_STORAGE_METER_INTERVAL_SECS` | 300 | How often the provider hands its usage to the costs module, 1 to 3600 |
+//! | `WS_STORAGE_METER_LOCK_TIMEOUT_MS` | 3000 | How long a metering step may hold the standings of the accounts it charges, 100 to 4000: one second below the 5000 an account deletion waits for a lock |
+//! | `WS_STORAGE_METER_READ_TIMEOUT_MS` | 30000 | How long a metering step may read the provider's holds, 100 to 600000 |
 //! | `WS_MEDIA_LEASE_DAYS` | 7 | The lease term of a manifest without an expiry time, 2 to 365 days |
 
 use std::net::SocketAddr;
@@ -487,6 +490,36 @@ pub struct HostedConfig {
     /// the bytes of objects that ended. Section 10.4 asks for deletion
     /// within an hour, so at most ten minutes.
     pub sweep_interval: Duration,
+    /// `WS_STORAGE_METER_INTERVAL_SECS`: how often the provider hands the
+    /// bytes it stored and served to the costs module. A crash loses the
+    /// served bytes counted since the last step that committed: one
+    /// interval while steps succeed, more while they fail.
+    pub meter_interval: Duration,
+    /// `WS_STORAGE_METER_LOCK_TIMEOUT_MS`: how long a metering step may
+    /// hold the standings of the accounts it charges, from the moment it
+    /// begins to lock them to its commit. At most
+    /// [`max_meter_lock_timeout`], so an account deletion never waits for
+    /// a step until its own lock timeout passes. See
+    /// [`crate::metering::OutboxSink`].
+    pub meter_lock_timeout: Duration,
+    /// `WS_STORAGE_METER_READ_TIMEOUT_MS`: how long the one statement of a
+    /// metering step that reads the provider's holds may run.
+    pub meter_read_timeout: Duration,
+}
+
+/// The default of `WS_STORAGE_METER_LOCK_TIMEOUT_MS`: 3000 milliseconds.
+pub const DEFAULT_METER_LOCK_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// The margin between the longest a metering step may hold account
+/// standings and the time an account deletion waits for a lock: one
+/// second, for the deletion's own statements and the release of the
+/// step's locks after the server ends it.
+const DELETION_LOCK_MARGIN: Duration = Duration::from_secs(1);
+
+/// The largest `WS_STORAGE_METER_LOCK_TIMEOUT_MS`: the time an account
+/// deletion waits for a lock, five seconds, less one second.
+pub fn max_meter_lock_timeout() -> Duration {
+    ws_identity::DELETION_LOCK_TIMEOUT.saturating_sub(DELETION_LOCK_MARGIN)
 }
 
 /// A hub grant key after a rotation: its verification key and when it
@@ -567,6 +600,12 @@ const GRANT_KEY_ROTATED_AT: &str = "WS_HUB_GRANT_KEY_ROTATED_AT";
 const MAX_ACCOUNT_BYTES: &str = "WS_STORAGE_MAX_ACCOUNT_BYTES";
 const MAX_UPLOADS: &str = "WS_STORAGE_MAX_UPLOADS";
 const SWEEP_INTERVAL: &str = "WS_STORAGE_SWEEP_INTERVAL_SECS";
+const METER_INTERVAL: &str = "WS_STORAGE_METER_INTERVAL_SECS";
+/// The setting that bounds the part of a metering step that holds account
+/// standings.
+pub const METER_LOCK_TIMEOUT: &str = "WS_STORAGE_METER_LOCK_TIMEOUT_MS";
+/// The setting that bounds the read of the holds of a metering step.
+pub const METER_READ_TIMEOUT: &str = "WS_STORAGE_METER_READ_TIMEOUT_MS";
 const LEASE_DAYS: &str = "WS_MEDIA_LEASE_DAYS";
 
 /// The settings that hosted storage needs.
@@ -575,7 +614,7 @@ const REQUIRED: [&str; 4] = [STORAGE_DIR, PROVIDER_ID, BASE_URL, GRANT_KEY_SEED]
 /// The settings of hosted storage alone. Any of them turns it on.
 /// `WS_HUB_GRANT_KEY_SEED` is not one of them: the directory certifies the
 /// grant key also when hosted storage is off.
-const HOSTED: [&str; 9] = [
+const HOSTED: [&str; 12] = [
     STORAGE_DIR,
     PROVIDER_ID,
     BASE_URL,
@@ -584,6 +623,9 @@ const HOSTED: [&str; 9] = [
     MAX_ACCOUNT_BYTES,
     MAX_UPLOADS,
     SWEEP_INTERVAL,
+    METER_INTERVAL,
+    METER_LOCK_TIMEOUT,
+    METER_READ_TIMEOUT,
     LEASE_DAYS,
 ];
 
@@ -702,7 +744,40 @@ fn hosted(
         retired_grant_key,
         limits,
         sweep_interval: Duration::from_secs(vars.integer(SWEEP_INTERVAL, 300, 1..=600)?),
+        meter_interval: Duration::from_secs(vars.integer(METER_INTERVAL, 300, 1..=3600)?),
+        meter_lock_timeout: meter_lock_timeout(vars)?,
+        meter_read_timeout: Duration::from_millis(vars.integer(
+            METER_READ_TIMEOUT,
+            30_000,
+            100..=600_000,
+        )?),
     }))
+}
+
+/// Reads `WS_STORAGE_METER_LOCK_TIMEOUT_MS`, from 100 milliseconds to
+/// [`max_meter_lock_timeout`]. A longer value is refused with the reason:
+/// a deletion that waited for such a step could time out.
+fn meter_lock_timeout(vars: &Vars<'_>) -> Result<Duration, ConfigError> {
+    let max = u64::try_from(max_meter_lock_timeout().as_millis()).unwrap_or(u64::MAX);
+    let deletion = ws_identity::DELETION_LOCK_TIMEOUT.as_millis();
+    let default = u64::try_from(DEFAULT_METER_LOCK_TIMEOUT.as_millis()).unwrap_or(max);
+    vars.parse(METER_LOCK_TIMEOUT, default, |value| {
+        let millis: u64 = value
+            .parse()
+            .ok()
+            .filter(|n| *n >= 100)
+            .ok_or_else(|| format!("is not a whole number from 100 to {max}"))?;
+        if millis > max {
+            return Err(format!(
+                "is above {max}. A metering step holds the standings of the accounts it \
+                 charges for up to this long, and an account deletion waits at most \
+                 {deletion} milliseconds for a lock, so a deletion could fail behind a \
+                 step. Use at most {max}"
+            ));
+        }
+        Ok(millis)
+    })
+    .map(Duration::from_millis)
 }
 
 /// Reads the retired hub grant key: both settings or neither. The retired
@@ -1598,6 +1673,9 @@ mod tests {
         assert_eq!(hosted.limits.max_uploads, 8);
         assert_eq!(hosted.limits.lease_term_secs, 7 * 86_400);
         assert_eq!(hosted.sweep_interval, Duration::from_secs(300));
+        assert_eq!(hosted.meter_interval, Duration::from_secs(300));
+        assert_eq!(hosted.meter_lock_timeout, Duration::from_millis(3_000));
+        assert_eq!(hosted.meter_read_timeout, Duration::from_millis(30_000));
         let expected = GrantKey::from_seed_hex(GRANT_SEED).unwrap_or_else(|| panic!("seed"));
         assert_eq!(hosted.grant_key.key_id(), expected.key_id());
         let debug = format!("{hosted:?}");
@@ -1611,6 +1689,9 @@ mod tests {
             (MAX_ACCOUNT_BYTES, "1"),
             (MAX_UPLOADS, "1"),
             (SWEEP_INTERVAL, "1"),
+            (METER_INTERVAL, "1"),
+            (METER_LOCK_TIMEOUT, "100"),
+            (METER_READ_TIMEOUT, "100"),
             (LEASE_DAYS, "2"),
         ])?
         .hosted
@@ -1618,11 +1699,17 @@ mod tests {
         assert_eq!(low.limits.max_stored_bytes, 1);
         assert_eq!(low.limits.max_uploads, 1);
         assert_eq!(low.sweep_interval, Duration::from_secs(1));
+        assert_eq!(low.meter_interval, Duration::from_secs(1));
+        assert_eq!(low.meter_lock_timeout, Duration::from_millis(100));
+        assert_eq!(low.meter_read_timeout, Duration::from_millis(100));
         assert_eq!(low.limits.lease_term_secs, 2 * 86_400);
         let high = with_storage(&[
             (MAX_ACCOUNT_BYTES, "1125899906842624"),
             (MAX_UPLOADS, "1024"),
             (SWEEP_INTERVAL, "600"),
+            (METER_INTERVAL, "3600"),
+            (METER_LOCK_TIMEOUT, "4000"),
+            (METER_READ_TIMEOUT, "600000"),
             (LEASE_DAYS, "365"),
         ])?
         .hosted
@@ -1630,6 +1717,9 @@ mod tests {
         assert_eq!(high.limits.max_stored_bytes, 1 << 50);
         assert_eq!(high.limits.max_uploads, 1024);
         assert_eq!(high.sweep_interval, Duration::from_secs(600));
+        assert_eq!(high.meter_interval, Duration::from_secs(3600));
+        assert_eq!(high.meter_lock_timeout, Duration::from_millis(4_000));
+        assert_eq!(high.meter_read_timeout, Duration::from_millis(600_000));
         assert_eq!(high.limits.lease_term_secs, 365 * 86_400);
         Ok(())
     }
@@ -1651,6 +1741,35 @@ mod tests {
             (MAX_UPLOADS, "1025", "is not a whole number from 1 to 1024"),
             (SWEEP_INTERVAL, "0", "is not a whole number from 1 to 600"),
             (SWEEP_INTERVAL, "601", "is not a whole number from 1 to 600"),
+            (METER_INTERVAL, "0", "is not a whole number from 1 to 3600"),
+            (
+                METER_INTERVAL,
+                "3601",
+                "is not a whole number from 1 to 3600",
+            ),
+            (
+                METER_LOCK_TIMEOUT,
+                "99",
+                "is not a whole number from 100 to 4000",
+            ),
+            (
+                METER_LOCK_TIMEOUT,
+                "4001",
+                "is above 4000. A metering step holds the standings of the accounts it \
+                 charges for up to this long, and an account deletion waits at most 5000 \
+                 milliseconds for a lock, so a deletion could fail behind a step. Use at \
+                 most 4000",
+            ),
+            (
+                METER_READ_TIMEOUT,
+                "99",
+                "is not a whole number from 100 to 600000",
+            ),
+            (
+                METER_READ_TIMEOUT,
+                "600001",
+                "is not a whole number from 100 to 600000",
+            ),
             (LEASE_DAYS, "1", "is not a whole number from 2 to 365"),
             (LEASE_DAYS, "366", "is not a whole number from 2 to 365"),
         ];
@@ -1680,7 +1799,9 @@ mod tests {
                  WS_STORAGE_PROVIDER_ID, WS_STORAGE_BASE_URL, \
                  WS_HUB_RETIRED_GRANT_KEY, WS_HUB_GRANT_KEY_ROTATED_AT, \
                  WS_STORAGE_MAX_ACCOUNT_BYTES, WS_STORAGE_MAX_UPLOADS, \
-                 WS_STORAGE_SWEEP_INTERVAL_SECS, WS_MEDIA_LEASE_DAYS"
+                 WS_STORAGE_SWEEP_INTERVAL_SECS, WS_STORAGE_METER_INTERVAL_SECS, \
+                 WS_STORAGE_METER_LOCK_TIMEOUT_MS, WS_STORAGE_METER_READ_TIMEOUT_MS, \
+                 WS_MEDIA_LEASE_DAYS"
             )
         );
         let message = parse(&[("DATABASE_URL", URL), (LEASE_DAYS, "7")])

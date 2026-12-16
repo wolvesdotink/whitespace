@@ -21,6 +21,7 @@ ws-social.workspace = true
 ws-posts.workspace = true
 ws-media.workspace = true
 ws-directory.workspace = true
+ws-costs.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true

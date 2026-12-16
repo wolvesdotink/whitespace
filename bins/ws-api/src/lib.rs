@@ -80,6 +80,13 @@
 //! [`HostedMedia`] into the state. Without the settings the hub runs with
 //! hosted storage off.
 //!
+//! With hosted storage on, [`metering`] hands the bytes the provider
+//! stores and serves to the costs module through the outbox: once at
+//! start, before the API listens, then every
+//! `WS_STORAGE_METER_INTERVAL_SECS` and once more at shutdown. A step at
+//! start that fails every try is logged as an error and does not stop
+//! the start.
+//!
 //! The background task runs every ten minutes in both configurations: it
 //! renews the media module's leases when hosted storage is on, and it
 //! periodically removes grants that have expired by the hub clock plus the
@@ -114,6 +121,7 @@
 pub mod config;
 mod health;
 pub mod hosted;
+pub mod metering;
 pub mod middleware;
 pub mod rate_limit;
 
@@ -205,6 +213,13 @@ const ACCEPT_ERROR_PAUSE: Duration = Duration::from_millis(100);
                            counts and nothing is inserted. Each page names this rule in `rule` as \
                            `newest_first`. Posts with images are refused with \
                            `media_not_supported` for now.",
+        ),
+        (
+            name = "costs",
+            description = "Usage metering: what an account used of the hub per finished UTC \
+                           day, bytes stored in byte-seconds, bytes served of the objects it \
+                           uploaded and transcoding time. Only the account itself can read its \
+                           usage. The plan's \"Cost transparency\" describes the module.",
         ),
         (
             name = "media",
@@ -452,7 +467,8 @@ pub struct Started {
 ///    working-key refusal that stores one does. On a refusal it releases
 ///    the claim.
 /// 3. With `hosted`, it starts the provider with [`hosted::Claimed::start`]:
-///    restart recovery, then the sweep.
+///    a metering step, restart recovery, then the sweep. A metering step
+///    that fails every try is logged and does not stop the start.
 ///
 /// # Errors
 ///
@@ -778,12 +794,13 @@ pub async fn serve_until(
 /// connections and waits up to `config.shutdown_timeout` for in-flight
 /// requests. Then it closes the pool, which takes at most 5 seconds. So
 /// `run` returns at most `config.shutdown_timeout` plus 5 seconds after
-/// the signal, plus 10 seconds more with hosted storage on: 5 for the
-/// release of its claim on the provider state and 5 for its pool. The tasks of requests still running at the deadline keep
-/// running while the pool closes, so some of them may still finish and
-/// answer in that window. When `run` returns, the process exits and the
-/// runtime drops the rest, which closes their connections without a
-/// response.
+/// the signal, plus 15 seconds more with hosted storage on: 5 for its
+/// metering step in flight and its last one, 5 for the release of its
+/// claim on the provider state and 5 for its pool. The tasks of requests
+/// still running at the deadline keep running while the pool closes, so
+/// some of them may still finish and answer in that window. When `run`
+/// returns, the process exits and the runtime drops the rest, which closes
+/// their connections without a response.
 pub async fn run(config: Config) -> Result<(), RunError> {
     let shutdown = ws_app::listen_for_shutdown()?;
     let registry = ws_app::registry()?;

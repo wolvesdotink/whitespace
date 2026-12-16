@@ -41,10 +41,12 @@ futures-util.workspace = true
 proptest.workspace = true
 # sqlx::test needs "migrate" even with `migrations = false`. Tests only.
 sqlx = { workspace = true, features = ["macros", "migrate"] }
-tokio = { workspace = true, features = ["io-util"] }
+tokio = { workspace = true, features = ["io-util", "test-util"] }
 tower = { workspace = true, features = ["util"] }
-# Captures log lines in tests/rate_limit.rs.
+# Log lines read back in tests/metering.rs and tests/rate_limit.rs.
 tracing-subscriber = { workspace = true, features = ["fmt", "std"] }
+# The usage totals, read in tests/metering.rs.
+ws-costs.workspace = true
 # The client core, tested against the real routes in tests/client_core.rs.
 ws-ffi.workspace = true
 ws-profiles.workspace = true

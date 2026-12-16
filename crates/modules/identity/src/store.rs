@@ -1460,18 +1460,25 @@ pub(crate) async fn lock_standing(
     .bind(&ids)
     .fetch_all(&mut *conn)
     .await?;
-    let deleted: Vec<Vec<u8>> =
+    let mut deleted: Vec<Vec<u8>> =
         sqlx::query_scalar("SELECT account FROM identity.deleted_accounts WHERE account = ANY($1)")
             .bind(&ids)
             .fetch_all(&mut *conn)
             .await?;
+    // Sorted, so each account is looked up in logarithmic time: a caller
+    // such as the hub's metering step may lock many thousands at once.
+    let mut active = active;
+    active.sort_unstable();
+    deleted.sort_unstable();
+    let found =
+        |list: &[Vec<u8>], bytes: &[u8]| list.binary_search_by(|x| x.as_slice().cmp(bytes)).is_ok();
     Ok(accounts
         .iter()
         .map(|a| {
             let bytes = &a.as_bytes()[..];
-            if active.iter().any(|x| x == bytes) {
+            if found(&active, bytes) {
                 ws_core::Standing::Active
-            } else if deleted.iter().any(|x| x == bytes) {
+            } else if found(&deleted, bytes) {
                 ws_core::Standing::Deleted
             } else {
                 ws_core::Standing::Unknown

@@ -378,6 +378,8 @@
 //!   fill would stall this check; recovery runs while no upload runs,
 //!   so none waits then.
 
+mod meter;
+
 use std::future::Future;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -440,6 +442,11 @@ pub const MIGRATIONS: &[Migration] = &[
         7,
         "ended_accounts",
         include_str!("../../migrations/0007_ended_accounts.sql"),
+    ),
+    Migration::new(
+        8,
+        "metering",
+        include_str!("../../migrations/0008_metering.sql"),
     ),
 ];
 

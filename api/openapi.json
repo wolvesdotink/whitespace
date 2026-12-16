@@ -10,6 +10,106 @@
     "version": "0.1.0"
   },
   "paths": {
+    "/costs/usage": {
+      "get": {
+        "tags": [
+          "costs"
+        ],
+        "summary": "Your usage.",
+        "description": "What the caller's account used of the hub, per finished UTC day,\nnewest day first: bytes kept on the hub's storage in byte-seconds,\nbytes served of the objects it uploaded, and milliseconds of\ntranscoding. Only the account itself can read its usage; the route\ntakes no account id.\n\nAn object that several accounts keep counts in full for each of them\nas stored bytes, as the storage quota counts it. Bytes served count\nfor the account that uploaded the object while it keeps it, never for\nan account that only keeps it and never for the reader. The current\nUTC day is left out until it is over.\n\nA page holds `limit` days that have usage, 31 by default and 366 at\nmost. Pass `next_before` as `before` for the next page.",
+        "operationId": "get_usage",
+        "parameters": [
+          {
+            "name": "before",
+            "in": "query",
+            "description": "Only days before this UTC day, `YYYY-MM-DD`. The current UTC day and later ones are never served.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "How many days a page holds, 1 to 366. 31 by default.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The caller's usage on finished UTC days, newest first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsagePage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the query has another parameter or one twice. `invalid_day`: `before` is not a day. `invalid_limit`: `limit` is not a whole number from 1 to 366. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted the caller's account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body. No route of this module takes one.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      }
+    },
     "/directory/accounts/{account}/key-standings": {
       "get": {
         "tags": [
@@ -4722,6 +4822,61 @@
         "type": "string",
         "format": "binary",
         "description": "The body of a sealed export in the API description: bytes, not text.\nThe requesting device decrypts the sealed records with its\ndecapsulation key."
+      },
+      "UsageDay": {
+        "type": "object",
+        "description": "The caller's usage on one UTC day. Amounts are whole numbers in\ndecimal digits, as strings, so that large totals keep every digit in\nJavaScript.",
+        "required": [
+          "day",
+          "stored_byte_seconds",
+          "served_bytes",
+          "transcode_milliseconds"
+        ],
+        "properties": {
+          "day": {
+            "type": "string",
+            "description": "The UTC day, `YYYY-MM-DD`.",
+            "example": "2026-12-16"
+          },
+          "served_bytes": {
+            "type": "string",
+            "description": "Bytes the hub's storage handed to readers of the objects the\ncaller uploaded and keeps, to anyone.",
+            "example": "52428800"
+          },
+          "stored_byte_seconds": {
+            "type": "string",
+            "description": "Bytes kept on the hub's storage, integrated over the day, in\nbyte-seconds: 1 GB kept all day is 86,400,000,000,000. Divide by\n86,400 for the average bytes kept that day.",
+            "example": "86400000000000"
+          },
+          "transcode_milliseconds": {
+            "type": "string",
+            "description": "Milliseconds of transcoding of the caller's media. Always \"0\" until\nthe video pipeline exists.",
+            "example": "0"
+          }
+        }
+      },
+      "UsagePage": {
+        "type": "object",
+        "description": "A page of the caller's usage on finished UTC days, newest day first.",
+        "required": [
+          "days"
+        ],
+        "properties": {
+          "days": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UsageDay"
+            },
+            "description": "The finished days with usage, newest first. A day without usage,\nand the current UTC day, are left out."
+          },
+          "next_before": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The `before` of the next page, or null on the last page."
+          }
+        }
       }
     },
     "securitySchemes": {
@@ -4757,6 +4912,10 @@
     {
       "name": "posts",
       "description": "Text posts: publishing, reading, deleting, a creator's posts and the following feed. See docs/protocol/posts.md. How this is sorted: every list is newest first by the hub's publication time, and among posts of the same second the one the hub published later first. Nothing else counts and nothing is inserted. Each page names this rule in `rule` as `newest_first`. Posts with images are refused with `media_not_supported` for now."
+    },
+    {
+      "name": "costs",
+      "description": "Usage metering: what an account used of the hub per finished UTC day, bytes stored in byte-seconds, bytes served of the objects it uploaded and transcoding time. Only the account itself can read its usage. The plan's \"Cost transparency\" describes the module."
     },
     {
       "name": "media",

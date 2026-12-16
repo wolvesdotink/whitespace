@@ -10,8 +10,10 @@ use crate::clock::Clock;
 
 /// How long an account deletion waits for a lock by default: five seconds.
 /// An export holds the account's standing lock for its whole run, every
-/// other lock holder for one short transaction.
-pub(crate) const DELETION_LOCK_TIMEOUT: Duration = Duration::from_secs(5);
+/// other lock holder for one short transaction. A holder of the standing
+/// lock, such as the hub's metering step, must release it well before
+/// this, or a deletion fails with `account_busy`.
+pub const DELETION_LOCK_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// The limits of an export. Tests change them, the hub uses the defaults.
 #[derive(Debug, Clone, Copy)]

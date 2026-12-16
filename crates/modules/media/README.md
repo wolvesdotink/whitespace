@@ -127,6 +127,9 @@ The binary reads them, see the top-level README for the whole list. Hosted stora
 | `WS_STORAGE_MAX_ACCOUNT_BYTES` | 10737418240 (10 GiB) | The most bytes one account may store, uploads in progress included. At least 1. |
 | `WS_STORAGE_MAX_UPLOADS` | 8 | The most uploads one account may run at once, 1 to 1024. |
 | `WS_STORAGE_SWEEP_INTERVAL_SECS` | 300 | How often the provider sweeps, 1 to 600, so that a deletion falls well inside the hour the protocol allows. |
+| `WS_STORAGE_METER_INTERVAL_SECS` | 300 | How often the provider hands the bytes it stored and served to the costs module, 1 to 3600. See `crates/modules/costs/README.md`. |
+| `WS_STORAGE_METER_LOCK_TIMEOUT_MS` | 3000 | How long a metering step may hold account standings, 100 to 4000. See `crates/modules/costs/README.md`. |
+| `WS_STORAGE_METER_READ_TIMEOUT_MS` | 30000 | How long a metering step may read the provider's holds, 100 to 600000. See `crates/modules/costs/README.md`. |
 | `WS_MEDIA_LEASE_DAYS` | 7 | The lease term of a manifest without an expiry time, 2 to 365 days. |
 
 The defaults are proposals for the owner to confirm. 10 GiB holds a few thousand full-size photos per account; 8 uploads at once lets an app send a post of several photos in parallel. Seven days keeps the work of renewal low (one lease per manifest every three and a half days) and bounds how long a deleted post's objects stay.
