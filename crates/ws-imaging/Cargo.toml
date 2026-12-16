@@ -1,0 +1,21 @@
+[package]
+name = "ws-imaging"
+description = "Inspects untrusted image bytes for the Whitespace hub and derives display hints and a preview from them."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+image-webp.workspace = true
+miniz_oxide.workspace = true
+png.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true
