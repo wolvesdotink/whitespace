@@ -437,6 +437,38 @@ fn png_frames_lie_inside_the_image() {
     assert_eq!(with_limits(two, &patched(8, 0), ImageType::Png), outside);
 }
 
+/// What the entropy checks do not catch: a progressive JPEG cut to its
+/// first scan still holds a DC value for every block, and decodes as a
+/// blurred image. The crate README names this gap.
+#[test]
+fn a_progressive_jpeg_cut_to_its_first_scan_passes() {
+    let jpeg = fixture("progressive.jpg");
+    // The start of the second scan header.
+    let mut i = 2;
+    let mut scans = 0;
+    let cut = loop {
+        assert_eq!(jpeg[i], 0xFF);
+        let marker = jpeg[i + 1];
+        if marker == 0xDA {
+            scans += 1;
+            if scans == 2 {
+                break i;
+            }
+        }
+        let len = u16::from_be_bytes([jpeg[i + 2], jpeg[i + 3]]) as usize;
+        i += 2 + len;
+        if marker == 0xDA {
+            while !(jpeg[i] == 0xFF && !matches!(jpeg[i + 1], 0x00 | 0xD0..=0xD7)) {
+                i += 1;
+            }
+        }
+    };
+    let mut first = jpeg[..cut].to_vec();
+    first.extend_from_slice(&[0xFF, 0xD9]);
+    let info = inspect(&first, ImageType::Jpeg).unwrap();
+    assert_eq!((info.width, info.height), (16, 12));
+}
+
 #[test]
 fn png_bombs() {
     // A real image of 4000 by 4000 black pixels compresses to about 16 KB.
@@ -1450,6 +1482,25 @@ fn jpeg_segments_carry_only_their_fields() {
     dht.extend_from_slice(b"hidden");
     assert_eq!(malformed(0xC4, &dht), "malformed");
     assert_eq!(malformed(0xDB, &[0; 66]), "malformed");
+    // Tables can carry any bytes, so their total is bounded: 64 KiB of
+    // valid quantisation tables pass, and more do not.
+    let tables = |bytes: usize| {
+        let mut out = base.clone();
+        let mut left = bytes;
+        while left > 0 {
+            let n = left.min(65 * 1000);
+            out = jpeg_insert(&out, 0xDB, &vec![0; n]);
+            left -= n;
+        }
+        out
+    };
+    assert!(inspect(&tables(65 * 900), ImageType::Jpeg).is_ok());
+    assert_eq!(
+        inspect(&tables(65 * 1010), ImageType::Jpeg),
+        Err(Refusal::Malformed(
+            "more JPEG table data than encoders write"
+        ))
+    );
     assert_eq!(malformed(0xDD, &[0, 1, 2]), "malformed");
 }
 

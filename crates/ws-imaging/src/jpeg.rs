@@ -140,6 +140,12 @@ fn application(marker: u8, body: &[u8]) -> Result<Application<'_>, Refusal> {
     }
 }
 
+/// The most bytes of Huffman and quantisation table segments in a file. A
+/// table can hold arbitrary bytes, and a file any number of table segments;
+/// encoders write a few hundred bytes of tables, and an optimised
+/// progressive JPEG a few thousand.
+const MAX_TABLE_BYTES: u64 = 64 << 10;
+
 /// Reads a DHT segment into the tables it defines.
 fn huffman_tables(mut body: &[u8], tables: &mut [[Option<Table>; 4]; 2]) -> Result<(), Refusal> {
     let bad = Refusal::Malformed("a bad JPEG Huffman table segment");
@@ -183,6 +189,7 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
     // DC and AC Huffman tables, as defined so far.
     let mut tables: [[Option<Table>; 4]; 2] = Default::default();
     let mut restart_interval = 0u16;
+    let mut table_bytes = 0u64;
     let mut exif = None;
     let mut icc_pieces = icc::Pieces::default();
     let mut text = false;
@@ -358,8 +365,19 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
                     },
                 )?;
             }
-            0xC4 => huffman_tables(body, &mut tables)?,
-            0xDB => quantisation_tables(body)?,
+            0xC4 | 0xDB => {
+                table_bytes += body.len() as u64;
+                if table_bytes > MAX_TABLE_BYTES {
+                    return Err(Refusal::Malformed(
+                        "more JPEG table data than encoders write",
+                    ));
+                }
+                if marker == 0xC4 {
+                    huffman_tables(body, &mut tables)?;
+                } else {
+                    quantisation_tables(body)?;
+                }
+            }
             0xDD => {
                 let [high, low] = body else {
                     return Err(Refusal::Malformed("a bad JPEG restart interval"));
