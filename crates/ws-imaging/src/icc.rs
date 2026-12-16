@@ -82,10 +82,12 @@ pub(crate) fn check(profile: &[u8]) -> Result<(), Refusal> {
     }
     let table_end = 132 + count * 12;
     let mut used: Vec<(usize, usize)> = Vec::with_capacity(count);
+    let mut signatures: Vec<&[u8]> = Vec::with_capacity(count);
     let mut unchecked = false;
     for i in 0..count {
         let at = 132 + i * 12;
         let signature = &profile[at..at + 4];
+        signatures.push(signature);
         let offset = u32_at(profile, at + 4)? as usize;
         let size = u32_at(profile, at + 8)? as usize;
         let end = offset.checked_add(size).ok_or(BAD)?;
@@ -104,6 +106,13 @@ pub(crate) fn check(profile: &[u8]) -> Result<(), Refusal> {
             return Err(Refusal::Malformed("an ICC text tag above 4096 bytes"));
         }
         used.push((offset, end));
+    }
+    // A reader takes one of two copies of a tag, and the check of the
+    // other would not cover what it shows. The 52 system profiles of a
+    // Linux desktop repeat no signature.
+    signatures.sort_unstable();
+    if signatures.windows(2).any(|pair| pair[0] == pair[1]) {
+        return Err(Refusal::Malformed("an ICC tag occurs twice"));
     }
     if unchecked {
         return Err(Refusal::PersonalMetadata(PersonalMetadata::Unchecked));
@@ -253,6 +262,28 @@ mod tests {
                 "an ICC profile holds bytes no tag refers to"
             ))
         );
+        // Up to 3 bytes between tags or after the last pad a tag to 4
+        // bytes; 4 bytes could hold data.
+        let wtpt: &[u8] = b"XYZ \0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
+        let gap = |between: usize, after: usize| {
+            let mut p = profile(&[(b"wtpt", wtpt), (b"bkpt", wtpt)]);
+            let second = 132 + 12 + 4;
+            let offset = u32::from_be_bytes(p[second..second + 4].try_into().unwrap());
+            p[second..second + 4].copy_from_slice(&(offset + between as u32).to_be_bytes());
+            let at = offset as usize;
+            p.splice(at..at, std::iter::repeat_n(0, between));
+            p.extend(std::iter::repeat_n(0, after));
+            let len = p.len() as u32;
+            p[0..4].copy_from_slice(&len.to_be_bytes());
+            check(&p)
+        };
+        let hidden = Err(Refusal::Malformed(
+            "an ICC profile holds bytes no tag refers to",
+        ));
+        assert_eq!(gap(0, 0), Ok(()));
+        assert_eq!(gap(3, 3), Ok(()));
+        assert_eq!(gap(4, 0), hidden);
+        assert_eq!(gap(0, 4), hidden);
         // A size field that disagrees with the length.
         p.truncate(p.len() - 4);
         assert_eq!(check(&p), Err(BAD));
@@ -260,6 +291,34 @@ mod tests {
         let mut p = profile(&[]);
         p[127] = 1;
         assert!(check(&p).is_err());
+    }
+
+    /// A signature twice, with the same data or not.
+    #[test]
+    fn repeated_tags_are_refused() {
+        let twice = Err(Refusal::Malformed("an ICC tag occurs twice"));
+        let xyz: &[u8] = b"XYZ \0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
+        assert_eq!(check(&profile(&[(b"wtpt", xyz), (b"bkpt", xyz)])), Ok(()));
+        assert_eq!(check(&profile(&[(b"wtpt", xyz), (b"wtpt", xyz)])), twice);
+        let desc: &[u8] = b"desc\0\0\0\0sRGB";
+        let other: &[u8] = b"desc\0\0\0\0hide";
+        assert_eq!(
+            check(&profile(&[
+                (b"desc", desc),
+                (b"rTRC", b"curv\0\0\0\0"),
+                (b"desc", other)
+            ])),
+            twice
+        );
+        // Shared data under different signatures stays allowed.
+        let mut p = profile(&[(b"rTRC", b"curv\0\0\0\0"), (b"gTRC", b"curv\0\0\0\0")]);
+        p.truncate(p.len() - 8);
+        p[132 + 12 + 4..132 + 12 + 8].copy_from_slice(&(132u32 + 24).to_be_bytes());
+        let len = p.len() as u32;
+        p[0..4].copy_from_slice(&len.to_be_bytes());
+        assert_eq!(check(&p), Ok(()));
+        p[132 + 12..132 + 12 + 4].copy_from_slice(b"rTRC");
+        assert_eq!(check(&p), twice);
     }
 
     /// A lookup table can map any colour to any other, so only matrix
