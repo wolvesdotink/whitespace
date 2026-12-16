@@ -19,6 +19,8 @@ use crate::{
 };
 
 struct Walk<'a> {
+    /// The whole file, which the streams point into.
+    bytes: &'a [u8],
     width: u32,
     height: u32,
     bit_depth: u8,
@@ -33,17 +35,39 @@ struct Walk<'a> {
     total_pixels: u64,
     /// The image data: the `IDAT` stream at the image size, then the
     /// `fdAT` stream of each later frame at the frame's size.
-    streams: Vec<Stream<'a>>,
+    streams: Vec<Stream>,
     exif: Option<&'a [u8]>,
     icc_profile: bool,
     text: bool,
 }
 
-/// One zlib stream of image data, in the chunks that hold it.
-struct Stream<'a> {
+/// One zlib stream of image data. The walk keeps where its first chunk
+/// starts, not the chunks, so a file of many small chunks costs no memory
+/// per chunk.
+struct Stream {
     width: u32,
     height: u32,
-    parts: Vec<&'a [u8]>,
+    /// The offset of its first `IDAT` or `fdAT` chunk, if it has one.
+    first: Option<usize>,
+}
+
+/// The data of the chunks of `kind` from `at` up to the first chunk of
+/// another kind, without the sequence number of `fdAT`. The walk checked
+/// every chunk length, so this only reads.
+fn stream_parts(bytes: &[u8], at: usize) -> impl Iterator<Item = &[u8]> {
+    let kind = bytes.get(at + 4..at + 8);
+    let skip = if kind == Some(b"fdAT") { 4 } else { 0 };
+    let mut i = at;
+    std::iter::from_fn(move || {
+        let header = bytes.get(i..i + 8)?;
+        if Some(&header[4..]) != kind {
+            return None;
+        }
+        let length = u32::from_be_bytes([header[0], header[1], header[2], header[3]]) as usize;
+        let data = bytes.get(i + 8 + skip..i + 8 + length)?;
+        i += 12 + length;
+        Some(data)
+    })
 }
 
 const SIGNATURE_LEN: usize = 8;
@@ -161,7 +185,7 @@ fn icc_chunk(data: &[u8], max: u64) -> Result<Vec<u8>, Refusal> {
         return Err(bad);
     }
     let mut profile = Vec::new();
-    match zlib::inflate(&[&data[nul + 2..]], max, Some(&mut profile)) {
+    match zlib::inflate([&data[nul + 2..]], max, Some(&mut profile)) {
         Ok(_) => Ok(profile),
         Err(zlib::Error::TooLong) => Err(Refusal::OverLimit(Limit::MetadataBytes)),
         Err(_) => Err(bad),
@@ -178,9 +202,9 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
     let mut frame_pixels = 0u64;
     let mut idat_seen = false;
     let mut idat_in_animation = false;
-    let mut idat: Vec<&[u8]> = Vec::new();
+    let mut idat: Option<usize> = None;
     // The frames after the image data, each with the size its fcTL gives.
-    let mut frame_streams: Vec<Stream<'a>> = Vec::new();
+    let mut frame_streams: Vec<Stream> = Vec::new();
     let mut seen: Vec<[u8; 4]> = Vec::new();
     let mut previous = [0u8; 4];
     let mut exif = None;
@@ -283,7 +307,7 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
                     frame_streams.push(Stream {
                         width: w,
                         height: h,
-                        parts: Vec::new(),
+                        first: None,
                     });
                 } else {
                     // The image data is the first frame, and so the whole
@@ -301,7 +325,7 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
                     return Err(Refusal::Malformed("PNG image data chunks apart"));
                 }
                 idat_seen = true;
-                idat.push(data);
+                idat.get_or_insert(i - 12 - data.len());
             }
             b"fdAT" => {
                 // A sequence number, then the frame's data.
@@ -309,10 +333,10 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
                     .last_mut()
                     .filter(|_| matches!(&previous, b"fcTL" | b"fdAT"))
                     .ok_or(Refusal::Malformed("PNG frame data out of place"))?;
-                let frame_data = data
-                    .get(4..)
-                    .ok_or(Refusal::Malformed("PNG frame data out of place"))?;
-                stream.parts.push(frame_data);
+                if data.len() < 4 {
+                    return Err(Refusal::Malformed("PNG frame data out of place"));
+                }
+                stream.first.get_or_insert(i - 12 - data.len());
             }
             b"tRNS" => has_transparency = true,
             b"iCCP" => {
@@ -360,7 +384,7 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
             "fewer PNG frames than the animation control says",
         ));
     }
-    if frame_streams.iter().any(|s| s.parts.is_empty()) {
+    if frame_streams.iter().any(|s| s.first.is_none()) {
         return Err(Refusal::Malformed("a PNG frame without data"));
     }
     // Viewers that read APNG skip image data that is no frame of the
@@ -379,10 +403,11 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
     let mut streams = vec![Stream {
         width,
         height,
-        parts: idat,
+        first: idat,
     }];
     streams.extend(frame_streams);
     Ok(Walk {
+        bytes,
         total_pixels,
         width,
         height,
@@ -446,7 +471,11 @@ fn check_streams(walk: &Walk<'_>) -> Result<(), Refusal> {
     let bits_per_pixel = channels * u64::from(walk.bit_depth);
     for stream in &walk.streams {
         let expected = raw_size(stream.width, stream.height, bits_per_pixel, walk.interlaced);
-        match zlib::inflate(&stream.parts, expected, None) {
+        let parts = stream
+            .first
+            .into_iter()
+            .flat_map(|at| stream_parts(walk.bytes, at));
+        match zlib::inflate(parts, expected, None) {
             Ok(n) if n == expected => {}
             Ok(_) => return Err(Refusal::Truncated),
             Err(zlib::Error::Trailing) => {

@@ -28,10 +28,12 @@ pub(crate) enum Error {
 
 /// Inflates the zlib stream made of `parts` in order, and returns the number
 /// of bytes it gives. Refuses a stream that gives more than `max_out`
-/// bytes, or that ends before the last byte of the last part. When `keep`
-/// is given, the output is also appended to it.
-pub(crate) fn inflate(
-    parts: &[&[u8]],
+/// bytes, or that ends before the last byte of the last part. Empty parts
+/// count for nothing. When `keep` is given, the output is also appended to
+/// it. Holds one part at a time, so the parts can be read from the file as
+/// the stream needs them.
+pub(crate) fn inflate<'a>(
+    parts: impl IntoIterator<Item = &'a [u8]>,
     max_out: u64,
     mut keep: Option<&mut Vec<u8>>,
 ) -> Result<u64, Error> {
@@ -39,10 +41,10 @@ pub(crate) fn inflate(
     let mut ring = vec![0u8; WINDOW];
     let mut at = 0usize;
     let mut produced = 0u64;
-    let last = parts.iter().rposition(|p| !p.is_empty());
-    for (index, part) in parts.iter().enumerate() {
-        let mut input = *part;
-        let more = last.is_some_and(|l| index < l);
+    let mut parts = parts.into_iter().filter(|p| !p.is_empty()).peekable();
+    while let Some(part) = parts.next() {
+        let mut input = part;
+        let more = parts.peek().is_some();
         loop {
             let flags = TINFL_FLAG_PARSE_ZLIB_HEADER
                 | TINFL_FLAG_COMPUTE_ADLER32
@@ -59,8 +61,7 @@ pub(crate) fn inflate(
             at = (at + written) % WINDOW;
             match status {
                 TINFLStatus::Done => {
-                    let rest = parts[index + 1..].iter().any(|p| !p.is_empty());
-                    if !input.is_empty() || rest {
+                    if !input.is_empty() || more {
                         return Err(Error::Trailing);
                     }
                     return Ok(produced);
@@ -107,12 +108,12 @@ mod tests {
     fn exact_streams_pass() {
         let data: Vec<u8> = (0..100_000u32).map(|i| (i * 7 % 251) as u8).collect();
         let stream = deflate(&data);
-        assert_eq!(inflate(&[&stream], 100_000, None), Ok(100_000));
+        assert_eq!(inflate([stream.as_slice()], 100_000, None), Ok(100_000));
         // Split across parts, with empty parts in between and at the end.
         let (a, b) = stream.split_at(1000);
         let mut kept = Vec::new();
         assert_eq!(
-            inflate(&[a, &[], b, &[]], 100_000, Some(&mut kept)),
+            inflate([a, &[], b, &[]], 100_000, Some(&mut kept)),
             Ok(100_000)
         );
         assert_eq!(kept, data);
@@ -121,24 +122,33 @@ mod tests {
     #[test]
     fn bad_streams_fail() {
         let stream = deflate(b"hello");
-        assert_eq!(inflate(&[&stream], 4, None), Err(Error::TooLong));
+        assert_eq!(inflate([stream.as_slice()], 4, None), Err(Error::TooLong));
         let mut long = stream.clone();
         long.push(0);
-        assert_eq!(inflate(&[&long], 5, None), Err(Error::Trailing));
-        assert_eq!(inflate(&[&stream, b"x"], 5, None), Err(Error::Trailing));
-        // A second stream after the first.
-        assert_eq!(inflate(&[&stream, &stream], 10, None), Err(Error::Trailing));
+        assert_eq!(inflate([long.as_slice()], 5, None), Err(Error::Trailing));
         assert_eq!(
-            inflate(&[&stream[..stream.len() - 1]], 5, None),
+            inflate([stream.as_slice(), b"x"], 5, None),
+            Err(Error::Trailing)
+        );
+        // A second stream after the first.
+        assert_eq!(
+            inflate([stream.as_slice(), &stream], 10, None),
+            Err(Error::Trailing)
+        );
+        assert_eq!(
+            inflate([&stream[..stream.len() - 1]], 5, None),
             Err(Error::Corrupt)
         );
         let mut checksum = stream.clone();
         *checksum.last_mut().unwrap() ^= 1;
-        assert_eq!(inflate(&[&checksum], 5, None), Err(Error::Corrupt));
-        assert_eq!(inflate(&[], 5, None), Err(Error::Corrupt));
+        assert_eq!(inflate([checksum.as_slice()], 5, None), Err(Error::Corrupt));
+        assert_eq!(inflate([] as [&[u8]; 0], 5, None), Err(Error::Corrupt));
         // A header that names a preset dictionary, with its identifier.
         let mut dictionary = vec![0x78, 0x20, 0, 0, 0, 1];
         dictionary.extend_from_slice(&stream[2..]);
-        assert_eq!(inflate(&[&dictionary], 5, None), Err(Error::Corrupt));
+        assert_eq!(
+            inflate([dictionary.as_slice()], 5, None),
+            Err(Error::Corrupt)
+        );
     }
 }
