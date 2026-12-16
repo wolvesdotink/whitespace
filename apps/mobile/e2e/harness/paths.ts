@@ -1,0 +1,15 @@
+// Where the harness reads and writes. Everything it writes goes under
+// `e2e/output/`, which git ignores.
+
+import { join } from "node:path";
+
+/** `apps/mobile`. */
+export const appDir = join(__dirname, "..", "..");
+/** Everything the suite writes. */
+export const outputDir = join(appDir, "e2e", "output");
+/** One exported web build per hub root key. */
+export const buildsDir = join(outputDir, "builds");
+/** The screenshots of every screen the specs reach. */
+export const screensDir = join(outputDir, "screens");
+/** Playwright's own output: traces, videos and failure screenshots. */
+export const resultsDir = join(outputDir, "results");

@@ -1,0 +1,53 @@
+// The browser suite: the exported web build in a real browser, against a
+// real test hub. See README.md in this folder.
+
+import { join } from "node:path";
+import { defineConfig } from "@playwright/test";
+import { outputDir, resultsDir } from "./harness/paths";
+
+const { CI } = process.env;
+const ci = CI !== undefined && CI !== "";
+
+export default defineConfig({
+  testDir: "./specs",
+  testMatch: "**/*.e2e.ts",
+  outputDir: resultsDir,
+  globalSetup: "./global-setup.ts",
+  // Starting the hub and building the export.
+  globalTimeout: ci ? 15 * 60_000 : 0,
+  fullyParallel: true,
+  forbidOnly: ci,
+  // A spec that passes only on a second try is a failure.
+  retries: 0,
+  workers: ci ? 3 : 4,
+  timeout: 60_000,
+  expect: { timeout: 10_000 },
+  reporter: [["list"], ["html", { open: "never", outputFolder: join(outputDir, "report") }]],
+  use: {
+    browserName: "chromium",
+    trace: "retain-on-failure",
+    screenshot: "only-on-failure",
+    serviceWorkers: "block",
+    locale: "en-GB",
+    timezoneId: "UTC",
+    colorScheme: "light",
+  },
+  projects: [
+    {
+      name: "phone",
+      use: {
+        viewport: { width: 360, height: 780 },
+        deviceScaleFactor: 2,
+        isMobile: true,
+        hasTouch: true,
+      },
+    },
+    {
+      // The flows that lay out differently on a wide window. Tag a test
+      // `@desktop` to run it here too.
+      name: "desktop",
+      grep: /@desktop/,
+      use: { viewport: { width: 1280, height: 800 } },
+    },
+  ],
+});

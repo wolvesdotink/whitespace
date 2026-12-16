@@ -13,7 +13,8 @@
     "typecheck": "pnpm typegen && tsc --noEmit",
     "test": "jest",
     "test:hub": "jest --config jest.hub.config.js",
-    "export:web": "expo export --platform web"
+    "export:web": "expo export --platform web",
+    "test:e2e": "playwright test --config e2e/playwright.config.ts"
   },
   "dependencies": {
     "@expo-google-fonts/hanken-grotesk": "0.4.3",
@@ -44,7 +45,9 @@
     "react-native-web": "~0.21.4"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
     "@formatjs/icu-messageformat-parser": "3.5.23",
+    "@playwright/test": "1.65.2",
     "@testing-library/react-native": "14.1.1",
     "@types/jest": "30.0.0",
     "@types/node": "24.19.5",
