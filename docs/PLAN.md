@@ -2,7 +2,7 @@
 
 Draft 6, 2026-12-16. Status: agreed. Open questions are listed at the end and do not block the build.
 
-Whitespace is a social platform for photos, videos, audio, text and stories, built for phones first. Posting is free and there are no ads. People, organisations and projects each have a page, can work together and can receive support. Organisations pay creators for collaborations and partnerships through the platform. A commission on that money and on support, set at cost, funds the platform. Users can keep their media on our hosted storage or on a storage provider they run themselves.
+Whitespace is a social platform for photos, videos, audio, text and stories, built for phones first. Posting is free and there are no ads. People, organisations and projects each have a page, can work together and can receive support. People and organisations pay each other for collaborations and partnerships through the platform. A commission on that money and on support, set at cost, funds the platform. Users can keep their media on our hosted storage or on a storage provider they run themselves.
 
 ## Principles
 
@@ -148,7 +148,7 @@ The goal is that users leave when they are done, and that nobody gets sorted int
 
 **No pull-back mechanics.** No streaks, no "you haven't posted in a while", no autoplay into the next video or the next account's story. Notifications cover direct interactions and messages, and users can batch them into a daily digest.
 
-Creator search for organisations follows the same rule: filters and an explicit sort, never paid placement. So do lists of organisations and projects. No list anywhere orders by money raised or by followers.
+Search for creators, organisations and projects follows the same rule: filters and an explicit sort, never paid placement. No list anywhere orders by money raised or by followers.
 
 ## Stories
 
@@ -160,7 +160,7 @@ A story is a photo, a video or a text card that fills the screen and disappears 
 
 Stories follow every principle above. That shapes them in five ways:
 
-- **Order.** The server returns the accounts you follow that have a live story, newest story first. That is the whole ordering rule, and it uses nothing the `OrderingInput` type does not already have. No closeness score, no ranking by how often you watch someone.
+- **Order.** The server returns the people, organisations and projects you follow that have a live story, newest story first. That is the whole ordering rule, and it uses nothing the `OrderingInput` type does not already have. No closeness score, no ranking by how often you watch someone.
 - **Seen state stays on the phone.** The app remembers locally which stories you opened. It uses that for two things only: to draw the ring around a preview, and to show the unopened previews before the opened ones, each group still newest first. The state never reaches the server, as principle 3 allows. A second device therefore does not know what the first one saw.
 - **No viewer list.** A creator sees how many times a story was viewed, as one number, and not who viewed it. Showing names would mean recording who watched what, which principle 3 forbids.
 - **It stops.** Stories advance on their own within one account. When that account's stories end, the viewer goes back to the row. The app does not roll on into the next account.
@@ -174,7 +174,7 @@ Three things can keep a reference alive, each with its own access rule:
 
 - The creator's private archive, off by default and readable only by the creator.
 - A highlight. Pinning a story to the profile makes it ordinary public media.
-- A collaboration record, readable only by the creator and that organisation. See below.
+- A collaboration record, readable only by the members of that collaboration's project. See below.
 
 **What expiry cannot promise.** Anyone who saw a story can have taken a screenshot. A self-hosted storage provider that ignores the protocol can keep the bytes. The app says this plainly the first time someone posts a story. Expiry means we stop showing the story and delete what nothing else refers to. It does not mean no copy exists.
 
@@ -182,7 +182,7 @@ Three things can keep a reference alive, each with its own access rule:
 
 **Organisations and projects.** Both can post stories. An organisation's editors, admins and owners post them in its voice, and a project's members post them in the project. They appear in the story row of its followers, under the same rules as any story.
 
-**Collaborations.** A story can be a deliverable, and the collaboration flow treats it like a post: the organisation approves a draft, and the story goes live with the mandatory paid-partnership label. Approval names a version: the collaboration record stores the content hash of the draft the organisation approved. At publication the platform checks that the story's hash equals the approved one. A story with a different hash does not count as the deliverable. The platform keeps the published version in the record, so both sides can see what ran. Counts follow the rule for all counts. The organisation sees none unless the creator shares a signed report. The server rejects view reports for a story from the moment it expires, which freezes the count, and issues the signed report only after that.
+**Collaborations.** A story can be a deliverable, and the collaboration flow treats it like a post: the other side approves a draft, and the story goes live with the mandatory paid-partnership label. Approval names a version: the collaboration record stores the content hash of the draft that side approved. At publication the platform checks that the story's hash equals the approved one. A story with a different hash does not count as the deliverable. The platform keeps the published version in the record, so both sides can see what ran. Counts follow the rule for all counts. The other side sees none unless the creator shares a signed report. The server rejects view reports for a story from the moment it expires, which freezes the count, and issues the signed report only after that.
 
 ## Audio
 
@@ -196,13 +196,14 @@ The uploader confirms that they hold the rights to what they upload. How we hand
 
 Likes, follower counts and view counts are visible to the account they belong to and to nobody else. Money raised through support is the one exception, and only by the recipient's choice, see "Support".
 
-- The API returns counts only to the owner. A test calls every endpoint as a stranger and fails if a count appears.
+- The API returns counts only to the owner. The one exception is a raised total or goal bar that its recipient made public. A test calls every endpoint as a stranger and fails if any other count appears.
+- A page that is not one account has its members as owner. The follower count of an organisation and the counts of posts in its voice are visible to its members. The follower count of a project is visible to its members. The counts of a post stay with the post's author.
 - View counts are a plain counter per post or story. They count views, not distinct viewers, because telling viewers apart would mean remembering them.
 - The request that reports a view is signed like every other request, so the server sees which device sent it while it handles it. It adds one to the counter and stores nothing else. A short-lived in-memory limit per device stops one device from inflating a count, and it is never written to disk.
 - Request logs and metrics for reading content and for reporting views carry no account or device identifier. The privacy test checks the database, the logs and the metrics for any pair of viewer and content.
 - A liker sees their own like. The creator sees the total and who liked.
 
-Organisations still need to judge reach, so creators decide what to share. A creator who joins the collaboration directory shows an audience band, for example 1k to 10k. Exact figures go to an organisation only when the creator attaches them to a request. After a sponsored post, the creator can share a signed report with that post's counts.
+The other side of a collaboration still needs to judge reach, so creators decide what to share. A creator who joins the collaboration directory shows an audience band, for example 1k to 10k. Exact figures go to the other side only when the creator attaches them to a request. After a sponsored post, the creator can share a signed report with that post's counts.
 
 ### Comments
 
@@ -241,17 +242,17 @@ A `costs` module with two parts.
 
 What users see:
 
-- A public page, in the app and on the web, with one row per month: total cost, breakdown by category, revenue from commissions, the difference, cost per active account, and the share of media served from self-hosted nodes.
+- A public page, in the app and on the web, with one row per month: total cost, breakdown by category, revenue from commissions, support given to the platform, the difference, cost per active account, and the share of media served from self-hosted nodes.
 - A personal "Your footprint" screen: storage used, data served, and the estimated monthly cost of the account. It shows what connecting a storage provider would take off the platform's bill.
 - The same numbers through a public API endpoint.
 
 ### Commission at cost
 
-The commission exists to cover what the platform costs to run, salaries included. It is calculated, not chosen. The same rate applies to collaborations, partnerships and support.
+The commission exists to cover what the platform costs to run, salaries included. It is calculated, not chosen. The same rate applies to collaborations, partnerships and support to people, organisations and projects. Support given to the platform carries no commission.
 
 - Payment processing fees pass through to each payout at cost.
-- Once per quarter the `costs` module sets the rate: the last quarter's costs plus any reserve top-up, less the support given to the platform, divided by the last quarter's volume of collaborations, partnerships and support.
-- A surplus goes into a reserve until it holds a set number of months of costs. Beyond that, a surplus lowers the next quarter's rate.
+- Once per quarter the `costs` module sets the rate: the last quarter's costs plus any reserve top-up, less the support given to the platform, divided by the last quarter's volume of collaborations, partnerships and support to people, organisations and projects. The rate never goes below zero.
+- A surplus goes into a reserve until it holds a set number of months of costs. Beyond that, a surplus lowers the next quarter's rate. Support to the platform beyond costs and the reserve is shown on the cost page and carried into the next quarter.
 - The rate has a ceiling. In the early months volume will be small and costs will not, so the formula would produce an absurd rate. During that time the rate sits at the ceiling, the founders cover the gap, and the cost page shows that gap as founder funding.
 - The cost page shows the current rate and the numbers that produced it.
 
@@ -272,21 +273,30 @@ Direct and group messages, end-to-end encrypted from the first release.
 
 People, organisations and projects are the three kinds of page. Each has a name, a picture or logo, a description, links and one timeline of its posts, newest first. Each can be followed, and each can receive support, see "Support".
 
+A post has one author, who signs it. It can belong to one project, and its author can attach it to one organisation they are a member of. A post reaches the followers of every page it shows on, and someone who follows several of them sees it once.
+
+Nobody sells goods, files or access on Whitespace, and there are no downloads to buy. Collaborations and partnerships are paid work between their parties. Support is a gift.
+
 ### Organisations
 
-An organisation is any group with a legal form: a company, a studio, a label, an association. It replaces what earlier drafts called a brand.
+An organisation is any company, studio, label, association or other group, whether it pays creators or not. It replaces what earlier drafts called a brand.
 
-- **Members and roles.** A person becomes a member when the organisation invites them and they accept. Each member has one role. An owner can do everything, including handling money and closing the organisation. An admin manages members, requests and the page. An editor publishes in the organisation's voice. A member belongs to it and can attach their own posts to it. A member can show a title, such as "Photographer".
+- **Members and roles.** A person becomes a member when the organisation invites them and they accept. Each member has one role. A member belongs to the organisation and can attach their own posts to it. An editor publishes in the organisation's voice. An admin manages members, requests and the page. An owner can do everything, including handling money and closing the organisation. Each role includes the rights of the roles below it. A member can show a title, such as "Photographer".
 - **Who sees a membership.** It shows on the organisation's page and on the person's profile. The person can hide it from both. The organisation's owners and admins always see every member.
-- **Voice.** An editor, admin or owner can publish posts and stories as the organisation. The hub records which member published each one, and the organisation's owners and admins can see that. A member can also attach their own post to the organisation. It then shows on the organisation's page under the member's name.
+- **Voice.** An editor, admin or owner can publish posts and stories as the organisation. The hub records which member published each one, and the organisation's owners and admins can see that.
+- **Timeline.** An organisation's timeline holds what it publishes in its voice and the posts its members attach to it, each attached post under its member's name. Both reach the organisation's followers. A project's posts show there only when the organisation itself published them.
 - **Verification.** An organisation's page is private until it is verified. The organisation proves that it controls its website, with a code on the site or in its DNS, and adds a legal notice with its name, address and contact. Then the page goes public with a "website verified" mark. Before an organisation can pay or receive money, the payment provider checks the legal entity.
+- **Before verification.** The owner can set up the page, invite members and draft posts. All of it is visible only to the organisation's members. An unverified organisation cannot be followed, cannot own or join a project, and cannot send requests.
+- **Closing.** If the account of an organisation's last owner is deleted, the admin who has been a member longest becomes owner. With no admin, the organisation closes. Closing removes its page and the posts in its voice. Attached posts stay on their authors' profiles. A project it owns passes on as under "Leaving" below, and it leaves the projects it belongs to.
 
 ### Projects
 
 A project is work that people and organisations do together: one creator with one organisation, several creators, several organisations, or any mix.
 
-- **Members and roles.** A member is a person or an organisation. A project has one owner, who is responsible for the project and its money. An admin manages members and content. A contributor posts into the project. When an organisation is a member, its owners and admins act for it, and it can name other members of its own to act for it there.
-- **Posts.** A post has one author, who signs it, and can belong to one project. It shows in the project's timeline and in its author's, and it reaches the followers of either. Someone who follows both sees it once. The author can keep a project post off their own timeline. A contributor's post appears in the project at once. An owner or admin can detach a post from the project, and it stays with its author.
+- **Creating and joining.** Any person can create a project, and so can a verified organisation through its owner or an admin. The creator becomes its owner. A project needs no verification of its own. Its owner or an admin invites people and organisations, and an invitee becomes a member by accepting. For an organisation, its owner or an admin accepts.
+- **Members and roles.** A member is a person or an organisation. A project has one owner, who is responsible for the project and its money. An organisation can own a project. An admin manages members and content. A contributor posts into the project. When an organisation is a member, its owners and admins act for it, and it can name other members of its own to act for it there.
+- **Private and public.** A new project is private: only its members see its page, its members and its posts, and its posts stay off their authors' timelines. The owner publishes it. Once public, a project stays public or is archived.
+- **Posts.** A post in a public project shows in the project's timeline and in its author's, and it reaches the followers of both. The author can keep a project post off their own timeline; it then reaches only the project's followers. A contributor's post appears in the project at once. An owner or admin can detach a post from the project, and it stays on its author's profile.
 - **People.** While a project is public, everyone in it is listed with their role. Supporters should see who is behind a project, and the split of its money names its members.
 - **Leaving.** An owner hands the project to another member before they leave. If an owner's account is deleted without that, the admin who has been in the project longest becomes owner. With no admin, the project is archived: people can read it, and it takes no new posts and no new support. When a contributor leaves, their posts stay in the project unless they detach them. When an account is deleted, its posts go, as in any deletion.
 
@@ -300,9 +310,9 @@ The flow:
 2. It sends a request with a brief.
 3. Both sides negotiate in an encrypted thread. That thread is an MLS group of the people involved. For an organisation these are its owners, its admins and the members it names.
 4. They agree on terms: deliverables, deadlines, price. Terms are structured data on the server, signed by both parties. The platform has to read them to handle payment and disputes.
-5. The agreement creates a project with both sides as members. Every collaboration is a project. It stays private to its members until they publish its page, and it becomes public at the latest when its first deliverable goes live.
-6. The paying side pays. Stripe holds the funds.
-7. The creator submits drafts in the project. The other side approves or asks for changes.
+5. The agreement creates a project with both sides as members. Every collaboration is a project. It stays private to its members until they publish it, and it becomes public at the latest when its first deliverable goes live, so that anyone can see who was involved in a paid post.
+6. The side that pays does so. Stripe holds the funds.
+7. The side that delivers submits drafts in the project. The other side approves or asks for changes.
 8. The post goes live in the project with a mandatory paid-partnership label.
 9. Stripe releases the payout, minus the platform commission.
 
@@ -315,21 +325,21 @@ A partnership is a standing paid agreement between a creator and an organisation
 - Signed terms name a monthly fee and what the creator delivers each month.
 - The organisation pays each month in advance. Stripe holds the money and releases it when the organisation confirms the month's work. A dispute goes to the platform, which reads the terms.
 - Either side can end the partnership to the end of the paid month.
-- Both pages show the partnership while it runs.
-- The creator marks every post that is part of the partnership or names the partner. A marked post carries the paid-partnership label and counts as that month's work. Anyone can report a missing label.
+- The creator marks every post that is part of the partnership or names the partner. A marked post carries the paid-partnership label, names the partner and counts as that month's work. Anyone can report a missing label.
+- The creator and the organisation each choose whether their own page shows the partnership while it runs. The fee is never shown.
 
-Payments for collaborations, partnerships and support run on Stripe Connect with separate charges and transfers. Stripe handles identity checks and payouts, so we do not become a payment institution. The commission rate comes from the cost ledger, see "Commission at cost".
+Payments for collaborations, partnerships and support run on Stripe Connect with separate charges and transfers. Stripe handles identity checks and payouts. The aim is that we never become a payment institution. The lawyer confirms that this setup meets that aim before phase 7, including partnership fees that wait for the month's confirmation. We also confirm how long Stripe lets a platform keep funds before it transfers them. The commission rate comes from the cost ledger, see "Commission at cost".
 
-Job listings and applications are not part of this plan.
+Job listings and applications are left out for now.
 
 ## Support
 
-People can give money to a creator, an organisation, a project or the platform itself. Support is a gift. The supporter gets nothing in return: no supporter-only posts, no perks, no downloads. That keeps support apart from a sale.
+People can give money to a creator, an organisation, a project or the platform itself. Support is a gift. The supporter gets nothing in return: no supporter-only posts, no perks, no downloads.
 
 - **Kinds.** One-off, monthly, and towards a goal. A goal states an amount and what it is for, and shows a bar. Every payment goes to the recipient when it is made, whether or not the goal is reached. A goal has no deadline and no countdown, for the same reason the app has no streaks.
-- **Paying.** Support is paid on the website. The app shows the support page and links out. Paying inside the app would mean the stores' purchase systems, which keep 15 to 30 percent, or giving up the commission. We check the stores' current rules before we build this.
-- **Commission.** The at-cost rate applies to support as it does to collaborations and partnerships. Payment processing fees pass through at cost. Support given to the platform appears as its own line on the cost page and lowers what the commission has to cover.
-- **Cancelling.** A supporter can stop monthly support at any time for the future. A payment is final, except after fraud or a technical error.
+- **Paying.** Support is paid on the website. The app shows the support page and links out. As far as we know, paying inside the app would mean the stores' purchase systems, which keep 15 to 30 percent, or giving up the commission. We check the stores' current rules before we build this.
+- **Commission.** The at-cost rate applies to support for people, organisations and projects, as it does to collaborations and partnerships. Payment processing fees pass through at cost. Support given to the platform carries no commission. It appears as its own line on the cost page and lowers what the commission has to cover.
+- **Cancelling.** A supporter can stop monthly support at any time for the future. A payment is final, except after fraud or a technical error. A chargeback by the supporter's bank is outside our control.
 - **What others see.** The recipient chooses whether the total raised and the goal bar are public. They are public unless the recipient hides them. No list anywhere orders by money raised.
 - **Who learns of a supporter.** The supporter decides. By default the recipient sees the supporter's name and nobody else does. A supporter can stay unnamed to the recipient too, or choose to be listed publicly.
 - **Who can give and receive.** Giving and receiving money needs an adult. To receive, a person or an organisation must have passed the payment provider's checks, in a country where it can pay out.
@@ -342,7 +352,7 @@ A project is not a legal person, so its money always goes to its members.
 - The platform pays each member's share straight to that member. The owner never holds other members' money.
 - A member's share counts once that member has accepted it. Until then that share goes to the project's fund. A change applies only to money that arrives after it.
 - Every member sees the whole split at all times. The owner chooses whether supporters see it. It is public unless the owner hides it.
-- The share for the project's purpose is paid to the owner, marked as the project's fund. The owner states what the fund is for and records what it was spent on, as a plain list of entries with a date, an amount and what it was for. Members see those records, and so does everyone when the split is public.
+- The share for the project's purpose is paid to the owner, marked as the project's fund. Whenever the fund receives money, the owner states what it is for, and records what it was spent on, as a plain list of entries with a date, an amount and what it was for. Members see those records, and so does everyone when the split is public.
 
 ## Design system
 
@@ -383,7 +393,7 @@ The whole codebase is public from the first commit.
 
 ## Germany as base, global reach
 
-The operating company is a German UG and the platform is open to the world. None of this replaces a lawyer and a tax adviser, and both should review before phase 7.
+The operating company is a German UG and the platform is open to the world. None of this replaces a lawyer and a tax adviser, and both should review before phase 7. The legal notice and the website verification of organisations get a short legal check before phase 4.
 
 **Legal form.** The UG runs the platform for now. Becoming non-profit later is worth pursuing, because it turns "costs only" from a promise into a legal duty. Two things to raise with the tax adviser early. First, a UG can apply for non-profit status itself by changing its articles, without first becoming a GmbH. Second, whether a social platform funded by commissions counts as a non-profit purpose is the tax office's call, and the answer shapes how the commission and the reserve are set up. Until then we keep the books as if the status already applied: the cost ledger is complete, and no money leaves except as recorded costs.
 
@@ -397,7 +407,7 @@ The operating company is a German UG and the platform is open to the world. None
 
 **Advertising labels.** German law requires sponsored posts to be marked as advertising, and other countries have their own wording. The paid-partnership label is mandatory and the app localises its text per country.
 
-**Tax.** The commission is a service a German company sells to businesses, so invoices need VAT handling and VAT ID checks. EU rules also oblige platforms to report what creators earn through them to the tax office. The payments module stores what that report needs.
+**Tax.** The commission is a service a German company sells. Where the buyer is a business, invoices need VAT handling and VAT ID checks. Many people who receive support are private persons, and VAT on the commission they pay may follow other rules. The tax adviser confirms this before phase 7. EU rules also oblige platforms to report what creators earn through them to the tax office. The payments module stores what that report needs.
 
 **Payout coverage.** Posting works everywhere. Collaborations with payment, partnerships and support open country by country, limited to where Stripe can pay out from a German platform.
 
@@ -413,7 +423,7 @@ The operating company is a German UG and the platform is open to the world. None
 - Fuzzing with cargo-fuzz on every parser that reads untrusted input: manifests, grants, media headers, MLS messages.
 - Integration tests against a real Postgres.
 - `ws-conformance` against `ws-node` and the hosted backend.
-- Architecture tests: module boundaries, the `OrderingInput` rule, and no counts in any response to a non-owner.
+- Architecture tests: module boundaries, the `OrderingInput` rule, and no counts in any response to a non-owner, except raised totals their recipient made public.
 - A labelled comment corpus in several languages, with friendly, critical, sarcastic and hostile examples. CI runs the reviewer against it and fails if criticism gets blocked more often than the agreed limit.
 - App: component tests with React Native Testing Library, Maestro end-to-end flows on an Android emulator and an iOS simulator, visual regression with the worst-case fixtures at phone sizes.
 - CI fails on OpenAPI drift, `cargo deny` findings, clippy warnings, or coverage below the agreed floor on `ws-crypto` and `ws-protocol`.
@@ -446,19 +456,22 @@ The operating company is a German UG and the platform is open to the world. None
 - Based in Germany as a UG, open globally.
 - Mobile first.
 - Stories that last 24 hours.
-- Organisations replace brands. Their roles are owner, admin, editor and member.
+- Organisations replace brands. Their roles are owner, admin, editor and member, and each role includes the rights of the ones below it.
 - Projects, with owner, admin and contributor roles, and with people and organisations as members.
-- One timeline per page. A project post also shows under its author unless the author opts out.
-- Organisations are verified by their website before their page goes public, and by legal entity before any money.
-- Anyone can send a project request to anyone, and the recipient controls who may. Every accepted request becomes a project.
-- Partnerships are monthly paid agreements for stated work.
-- Support comes one-off, monthly and towards goals. It is a gift with nothing in return, paid on the website, and final.
-- One at-cost commission rate for collaborations, partnerships and support.
+- One timeline per page. A project post also shows under its author unless the author opts out. A post can belong to one project and be attached to one organisation.
+- A project starts private and its owner publishes it. Anyone can create one, and people join by invitation.
+- An organisation's and a project's counts are visible to its members.
+- Organisations are verified by their website before their page goes public, and by legal entity before any money. Until then an organisation can only prepare its page.
+- Anyone can send a project request to anyone, and the recipient controls who may. Every accepted request becomes a project, which is public at the latest when its first deliverable goes live.
+- Partnerships are monthly paid agreements for stated work. Each side chooses whether its page shows one.
+- Support comes one-off, monthly and towards goals. It is a gift with nothing in return, paid on the website, and final (see open question 5).
+- Nobody sells goods, files or access on Whitespace. Paid work between the parties of a collaboration or partnership is not a sale of goods.
+- One at-cost commission rate for collaborations, partnerships and support. Support given to the platform carries none.
 - A project's owner sets the split of its money, and the platform pays each member directly.
 - Raised totals are public unless the recipient hides them. The supporter decides who learns their name.
 - People can support the platform itself, and that lowers the commission.
 - Audio posts, with no length limit.
-- No job listings.
+- No job listings for now.
 
 ## Open questions
 
@@ -468,4 +481,5 @@ The operating company is a German UG and the platform is open to the world. None
 4. Support and the app stores. As far as we know, the stores allow a gift from one person to another outside their purchase system only when all of it reaches the receiver, which our commission rules out. That is why support is paid on the website. Confirm the stores' current rules, and whether the app may link out in every country, before phase 7.
 5. Support and the law. Take to the lawyer and the tax adviser before phase 7: whether a gift through the platform can be final, how support is taxed for the person who receives it, and what the platform must report.
 6. Music licensing for audio posts. Settle before audio opens to the public.
-7. Three choices in "Support" are proposals the owner has not yet confirmed: until a member accepts their share of a project's money, that share goes to the project's fund; giving and receiving money needs an adult; the record of a project's fund is a plain list of entries.
+7. Four choices are proposals the owner has not yet confirmed: until a member accepts their share of a project's money, that share goes to the project's fund; giving and receiving money needs an adult; the record of a project's fund is a plain list of entries; support to the platform beyond costs and the reserve is carried into the next quarter.
+8. The older word "brand" remains in the protocol texts and in two lists of reserved names. A separate change renames it.
