@@ -299,7 +299,7 @@ pub(crate) fn decode(
         walk.images
             .iter()
             .map(|c| u64::from(c.width) * u64::from(c.height))
-            .sum()
+            .fold(0u64, u64::saturating_add)
     } else {
         w * h
     };

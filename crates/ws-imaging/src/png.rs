@@ -137,13 +137,27 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
                 animation_frames = Some(frames);
             }
             b"fcTL" => {
-                // A sequence number, then the frame's width and height.
+                // A sequence number, then the frame's width, height and
+                // offsets.
+                let Some((width, height)) = header.map(|h| (h.0, h.1)) else {
+                    return Err(Refusal::Malformed("a bad PNG frame control"));
+                };
                 if data.len() != 26 {
                     return Err(Refusal::Malformed("a bad PNG frame control"));
                 }
-                let width = u32::from_be_bytes([data[4], data[5], data[6], data[7]]);
-                let height = u32::from_be_bytes([data[8], data[9], data[10], data[11]]);
-                frame_pixels += u64::from(width) * u64::from(height);
+                let field = |at: usize| {
+                    u64::from(u32::from_be_bytes([
+                        data[at],
+                        data[at + 1],
+                        data[at + 2],
+                        data[at + 3],
+                    ]))
+                };
+                let (w, h, x, y) = (field(4), field(8), field(12), field(16));
+                if w == 0 || h == 0 || x + w > u64::from(width) || y + h > u64::from(height) {
+                    return Err(Refusal::Malformed("a PNG frame outside the image"));
+                }
+                frame_pixels = frame_pixels.saturating_add(w * h);
                 frame_controls += 1;
                 if !idat_seen {
                     idat_in_animation = true;
@@ -194,7 +208,7 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
         None => image_pixels,
         // The image data is decoded too when it is no frame of its own.
         Some(_) if idat_in_animation => frame_pixels,
-        Some(_) => frame_pixels + image_pixels,
+        Some(_) => frame_pixels.saturating_add(image_pixels),
     };
     Ok(Walk {
         total_pixels,

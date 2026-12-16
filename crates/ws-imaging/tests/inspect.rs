@@ -236,8 +236,8 @@ fn jpeg_bombs() {
     );
     // The fixtures are 16 by 12 with 4:2:0 sampling: the RGB output, and
     // 128 bytes per column of the padded width per component for the row
-    // buffers.
-    let baseline_bytes = 16 * 12 * 3 + 16 * 128 * 3;
+    // buffers, times the largest vertical sampling factor, 2.
+    let baseline_bytes = 16 * 12 * 3 + 16 * 128 * 2 * 3;
     let small = Limits {
         max_decoded_bytes: baseline_bytes - 1,
         ..Limits::DEFAULT
@@ -364,6 +364,77 @@ fn missing_entropy_data_is_truncated() {
     let mut cut = jpeg[..jpeg.len() / 2].to_vec();
     cut.extend_from_slice(&[0xFF, 0xD9]);
     assert_eq!(inspect(&cut, ImageType::Jpeg), Err(Refusal::Truncated));
+}
+
+/// The row buffers grow with the largest vertical sampling factor, also
+/// when chroma is sampled higher than luma.
+#[test]
+fn jpeg_row_buffers_follow_the_sampling() {
+    for sampling in [
+        [(1, 1), (1, 4), (4, 1)],
+        [(1, 1), (4, 4), (4, 4)],
+        [(4, 4), (1, 1), (1, 1)],
+    ] {
+        let (h_max, v_max) = (4u64, 4u64);
+        let (width, height) = (64u16, 32u16);
+        // Every component codes every block of its MCUs: two bits each.
+        let mcus = u64::from(width).div_ceil(8 * h_max) * u64::from(height).div_ceil(8 * v_max);
+        let blocks: u64 = sampling.iter().map(|&(h, v)| mcus * h * v).sum();
+        let jpeg = crafted_jpeg(
+            0xC0,
+            width,
+            height,
+            &sampling.map(|(h, v)| (h as u8, v as u8)),
+            &[Scan {
+                components: vec![0, 1, 2],
+                spectral: (0, 63),
+                data: (blocks * 2).div_ceil(8) as usize,
+            }],
+        );
+        let padded = u64::from(width).div_ceil(8 * h_max) * 8 * h_max;
+        let bytes = u64::from(width) * u64::from(height) * 3 + padded * 128 * v_max * 3;
+        let limits = |max| Limits {
+            max_decoded_bytes: max,
+            ..Limits::DEFAULT
+        };
+        assert_eq!(
+            with_limits(limits(bytes - 1), &jpeg, ImageType::Jpeg),
+            Err(Refusal::OverLimit(Limit::DecodedBytes)),
+            "{sampling:?}"
+        );
+        assert!(
+            with_limits(limits(bytes), &jpeg, ImageType::Jpeg).is_ok(),
+            "{sampling:?}"
+        );
+    }
+}
+
+/// An APNG frame must lie inside the image, so frame sizes cannot add up
+/// past any bound.
+#[test]
+fn png_frames_lie_inside_the_image() {
+    let frames = vec![solid(4, 4, &[1, 2, 3]); 2];
+    let apng = apng(4, 4, &frames);
+    let two = Limits {
+        max_frames: 2,
+        ..Limits::DEFAULT
+    };
+    assert!(with_limits(two, &apng, ImageType::Png).is_ok());
+    let patched = |field: usize, value: u32| {
+        png_patch_chunks(&apng, b"fcTL", |data| {
+            data[field..field + 4].copy_from_slice(&value.to_be_bytes())
+        })
+    };
+    // Both frames as wide and high as a u32 allows.
+    let huge = png_patch_chunks(&apng, b"fcTL", |data| {
+        data[4..12].copy_from_slice(&[0xFF; 8]);
+    });
+    let outside = Err(Refusal::Malformed("a PNG frame outside the image"));
+    assert_eq!(with_limits(two, &huge, ImageType::Png), outside);
+    assert_eq!(with_limits(two, &patched(4, 5), ImageType::Png), outside);
+    // An offset that moves the frame past the edge.
+    assert_eq!(with_limits(two, &patched(16, 1), ImageType::Png), outside);
+    assert_eq!(with_limits(two, &patched(8, 0), ImageType::Png), outside);
 }
 
 #[test]

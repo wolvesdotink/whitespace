@@ -323,20 +323,29 @@ fn skip_entropy_coded(bytes: &[u8], mut i: usize) -> Result<(usize, u64), Refusa
 
 /// The bytes zune-jpeg 0.5.15 holds for the image, read from its source and
 /// measured: the RGB output; its buffers for a row of MCUs and the
-/// upsampling, counted as 128 bytes per column of the padded width and per
-/// component (measured: under 1.5 MB at 8192 pixels wide); and when it
-/// must buffer the whole image before colour conversion, 64 coefficients of
-/// 16 bits for every stored block of every component. It buffers a
-/// progressive JPEG, and a baseline JPEG whose first scan does not hold
-/// every component (`mcu.rs`, `all_components_in_first_scan`). The estimate
-/// also counts a baseline JPEG with more than one scan, which the decoder
-/// only buffers in the second case.
+/// upsampling; and when it must buffer the whole image before colour
+/// conversion, 64 coefficients of 16 bits for every stored block of every
+/// component. It buffers a progressive JPEG, and a baseline JPEG whose first
+/// scan does not hold every component (`mcu.rs`,
+/// `all_components_in_first_scan`). The estimate also counts a baseline JPEG
+/// with more than one scan, which the decoder only buffers in the second
+/// case.
+///
+/// The row buffers of a component (`components.rs`,
+/// `setup_upsample_scanline`, and `raw_coeff` in `mcu.rs`) are 16-bit
+/// samples: a row of MCUs of coefficients, two rows for the upsampler, and
+/// the upsampled rows, which grow with how far the component is upsampled.
+/// Per column of the width padded to whole MCUs, they come to at most 54
+/// bytes times the largest vertical sampling factor, and the upsampler's
+/// scratch row to 16 bytes. The estimate counts 128 bytes times the largest
+/// vertical sampling factor per column and component, which also covers
+/// the scratch row.
 fn decoded_bytes(walk: &Walk<'_>) -> u64 {
     let frame = &walk.frame;
-    let (h_max, _) = frame.max_sampling();
+    let (h_max, v_max) = frame.max_sampling();
     let padded_width = u64::from(frame.width).div_ceil(8 * h_max) * 8 * h_max;
     let mut bytes = u64::from(frame.width) * u64::from(frame.height) * 3
-        + padded_width * 128 * u64::from(frame.components());
+        + padded_width * 128 * v_max * u64::from(frame.components());
     if frame.progressive || walk.scans > 1 || walk.first_scan_components != frame.components() {
         bytes += frame.stored_blocks() * 64 * 2;
     }

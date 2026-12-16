@@ -120,6 +120,22 @@ pub fn png_insert(png: &[u8], kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
     out
 }
 
+/// Changes the data of every chunk of this kind and rewrites its checksum.
+pub fn png_patch_chunks(png: &[u8], kind: &[u8; 4], mut change: impl FnMut(&mut [u8])) -> Vec<u8> {
+    let mut out = png.to_vec();
+    let mut i = 8;
+    while i + 8 <= out.len() {
+        let len = u32::from_be_bytes([out[i], out[i + 1], out[i + 2], out[i + 3]]) as usize;
+        if &out[i + 4..i + 8] == kind {
+            change(&mut out[i + 8..i + 8 + len]);
+            let crc = crc32(&out[i + 4..i + 8 + len]);
+            out[i + 8 + len..i + 12 + len].copy_from_slice(&crc.to_be_bytes());
+        }
+        i += 12 + len;
+    }
+    out
+}
+
 /// Rewrites the width and height in the image header, with a valid
 /// checksum.
 pub fn png_set_size(png: &[u8], width: u32, height: u32) -> Vec<u8> {
