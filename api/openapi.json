@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Whitespace API",
-    "description": "The HTTP API of the Whitespace hub. Every error response is an RFC 9457 problem details object with the media type application/problem+json.",
+    "description": "The HTTP API of the Whitespace hub. Every error response is an RFC 9457 problem details object with the media type application/problem+json. Pages on any origin may call it: every answer carries `Access-Control-Allow-Origin: *` and exposes `Date`, `Location`, `Retry-After`, `WWW-Authenticate`, `Allow` and `X-Request-Id`, and none allows credentials. A CORS preflight, `OPTIONS` with `Access-Control-Request-Method`, for a method of a path gets 204 with the path's methods, `Access-Control-Allow-Headers: whitespace-signature, content-type, x-request-id` and `Access-Control-Max-Age: 7200`; for another method it gets 405, and for an unknown path 404. A preflight for a route's path counts in the rate limit class `preflight`, one for an unknown path in `other`.",
     "license": {
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
