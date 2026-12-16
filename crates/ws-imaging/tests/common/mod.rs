@@ -243,46 +243,98 @@ pub fn jpeg_set_size(jpeg: &[u8], width: u16, height: u16) -> Vec<u8> {
     out
 }
 
+/// The value of an EXIF entry for [`tiff`].
+#[derive(Clone, Copy)]
+pub enum Value {
+    Short(u16),
+    Long(u32),
+    /// The offset of another directory of the block, by its index.
+    Dir(usize),
+}
+
+/// A directory for [`tiff`]: its entries, and the index of the next
+/// directory on the chain.
+pub struct Ifd {
+    pub entries: Vec<(u16, Value)>,
+    pub next: Option<usize>,
+}
+
+impl Ifd {
+    pub fn new(entries: &[(u16, Value)]) -> Self {
+        Ifd {
+            entries: entries.to_vec(),
+            next: None,
+        }
+    }
+}
+
+/// A TIFF structure as EXIF uses it. The first directory is IFD0; the
+/// others follow in order. Every value sits in its entry.
+pub fn tiff(big_endian: bool, dirs: &[Ifd]) -> Vec<u8> {
+    let u16b = |v: u16| {
+        if big_endian {
+            v.to_be_bytes()
+        } else {
+            v.to_le_bytes()
+        }
+    };
+    let u32b = |v: u32| {
+        if big_endian {
+            v.to_be_bytes()
+        } else {
+            v.to_le_bytes()
+        }
+    };
+    let mut offsets = Vec::new();
+    let mut at = 8;
+    for dir in dirs {
+        offsets.push(at as u32);
+        at += 2 + dir.entries.len() * 12 + 4;
+    }
+    let mut out = if big_endian {
+        b"MM\x00\x2a".to_vec()
+    } else {
+        b"II\x2a\x00".to_vec()
+    };
+    out.extend_from_slice(&u32b(8));
+    for dir in dirs {
+        out.extend_from_slice(&u16b(dir.entries.len() as u16));
+        for &(tag, value) in &dir.entries {
+            out.extend_from_slice(&u16b(tag));
+            let (kind, field) = match value {
+                // A SHORT sits in the first two bytes of the field.
+                Value::Short(v) => {
+                    let mut f = u16b(v).to_vec();
+                    f.extend_from_slice(&[0, 0]);
+                    (3, f)
+                }
+                Value::Long(v) => (4, u32b(v).to_vec()),
+                Value::Dir(i) => (4, u32b(offsets[i]).to_vec()),
+            };
+            out.extend_from_slice(&u16b(kind));
+            out.extend_from_slice(&u32b(1));
+            out.extend_from_slice(&field);
+        }
+        out.extend_from_slice(&u32b(dir.next.map_or(0, |i| offsets[i])));
+    }
+    out
+}
+
 /// A little-endian EXIF block. `first` holds SHORT entries of the first
 /// directory; `exif_tags` and `gps_tags` become entries of the EXIF and GPS
 /// directories, each with a LONG value of 0.
 pub fn exif(first: &[(u16, u16)], exif_tags: &[u16], gps_tags: &[u16]) -> Vec<u8> {
-    let n_first =
-        first.len() + usize::from(!exif_tags.is_empty()) + usize::from(!gps_tags.is_empty());
-    let exif_at = 8 + 2 + n_first * 12 + 4;
-    let exif_len = if exif_tags.is_empty() {
-        0
-    } else {
-        2 + exif_tags.len() * 12 + 4
-    };
-    let gps_at = exif_at + exif_len;
-    let mut entries: Vec<(u16, u16, u32)> =
-        first.iter().map(|&(t, v)| (t, 3, u32::from(v))).collect();
-    if !exif_tags.is_empty() {
-        entries.push((0x8769, 4, exif_at as u32));
-    }
-    if !gps_tags.is_empty() {
-        entries.push((0x8825, 4, gps_at as u32));
-    }
-    let mut out = b"II\x2a\x00\x08\x00\x00\x00".to_vec();
-    let directory = |out: &mut Vec<u8>, entries: &[(u16, u16, u32)]| {
-        out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
-        for &(tag, kind, value) in entries {
-            out.extend_from_slice(&tag.to_le_bytes());
-            out.extend_from_slice(&kind.to_le_bytes());
-            out.extend_from_slice(&1u32.to_le_bytes());
-            out.extend_from_slice(&value.to_le_bytes());
-        }
-        out.extend_from_slice(&0u32.to_le_bytes());
-    };
-    directory(&mut out, &entries);
-    for tags in [exif_tags, gps_tags] {
+    let mut ifd0: Vec<(u16, Value)> = first.iter().map(|&(t, v)| (t, Value::Short(v))).collect();
+    let mut dirs = vec![];
+    for (pointer, tags) in [(0x8769, exif_tags), (0x8825, gps_tags)] {
         if !tags.is_empty() {
-            let entries: Vec<_> = tags.iter().map(|&t| (t, 4, 0)).collect();
-            directory(&mut out, &entries);
+            ifd0.push((pointer, Value::Dir(dirs.len() + 1)));
+            let entries: Vec<_> = tags.iter().map(|&t| (t, Value::Long(0))).collect();
+            dirs.push(Ifd::new(&entries));
         }
     }
-    out
+    dirs.insert(0, Ifd::new(&ifd0));
+    tiff(false, &dirs)
 }
 
 pub fn exif_orientation(value: u16) -> Vec<u8> {

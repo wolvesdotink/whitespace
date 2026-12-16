@@ -652,6 +652,132 @@ fn personal_metadata_is_refused() {
     assert_eq!(refused(&twice, ImageType::Jpeg).code(), "malformed");
 }
 
+/// Every directory of an EXIF block is checked: the first, every directory
+/// on its next-directory chain, and the EXIF and GPS directories wherever
+/// their pointers sit.
+#[test]
+fn exif_placements_are_all_checked() {
+    use PersonalMetadata::*;
+    use Value::*;
+    let base = fixture("baseline.jpg");
+    let check = |dirs: &[Ifd]| inspect(&jpeg_with_exif(&base, &tiff(false, dirs)), ImageType::Jpeg);
+    let personal = |kind| Err(Refusal::PersonalMetadata(kind));
+    let gps_position = || Ifd::new(&[(0, Long(0)), (1, Long(0)), (2, Long(0))]);
+    let gps_version = || Ifd::new(&[(0, Long(0))]);
+    let ifd0_then = |entries: &[(u16, Value)]| {
+        let mut ifd0 = Ifd::new(&[]);
+        ifd0.next = Some(1);
+        vec![ifd0, Ifd::new(entries)]
+    };
+
+    // Two GPS pointers in IFD0, the first to a position, the last to a
+    // directory with only the version.
+    assert_eq!(
+        check(&[
+            Ifd::new(&[(0x8825, Dir(1)), (0x8825, Dir(2))]),
+            gps_position(),
+            gps_version(),
+        ])
+        .unwrap_err()
+        .code(),
+        "malformed"
+    );
+    // A GPS pointer in IFD1.
+    let mut dirs = ifd0_then(&[(0x8825, Dir(2))]);
+    dirs.push(gps_position());
+    assert_eq!(check(&dirs), Err(Refusal::LocationMetadata));
+    let mut dirs = ifd0_then(&[(0x8825, Dir(2))]);
+    dirs.push(gps_version());
+    assert!(check(&dirs).is_ok());
+    // A GPS pointer in the EXIF directory.
+    assert_eq!(
+        check(&[
+            Ifd::new(&[(0x8769, Dir(1))]),
+            Ifd::new(&[(0x8825, Dir(2))]),
+            gps_position(),
+        ]),
+        Err(Refusal::LocationMetadata)
+    );
+    // An EXIF pointer in IFD1 to a directory with a body serial number.
+    let mut dirs = ifd0_then(&[(0x8769, Dir(2))]);
+    dirs.push(Ifd::new(&[(0xA431, Long(0))]));
+    assert_eq!(check(&dirs), personal(SerialNumber));
+    // An EXIF pointer in both IFD0 and IFD1.
+    let mut dirs = ifd0_then(&[(0x8769, Dir(2))]);
+    dirs[0].entries.push((0x8769, Dir(2)));
+    dirs.push(Ifd::new(&[]));
+    assert_eq!(check(&dirs).unwrap_err().code(), "malformed");
+
+    // Refused tags in IFD0, in the EXIF directory and in IFD1.
+    let tags = [
+        (0x013B, Owner),
+        (0xA430, Owner),
+        (0x9C9D, Owner),
+        (0x9C9C, Owner),
+        (0xA431, SerialNumber),
+        (0xA435, SerialNumber),
+        (0xC62F, SerialNumber),
+        (0xA420, SerialNumber),
+        (0x927C, MakerNote),
+    ];
+    for (tag, kind) in tags {
+        assert_eq!(
+            check(&[Ifd::new(&[(tag, Long(0))])]),
+            personal(kind),
+            "{tag:#x} in IFD0"
+        );
+        assert_eq!(
+            check(&[Ifd::new(&[(0x8769, Dir(1))]), Ifd::new(&[(tag, Long(0))])]),
+            personal(kind),
+            "{tag:#x} in the EXIF directory"
+        );
+        assert_eq!(
+            check(&ifd0_then(&[(tag, Long(0))])),
+            personal(kind),
+            "{tag:#x} in IFD1"
+        );
+    }
+
+    // The IFD1 thumbnail, as a JPEG or as strips.
+    let thumbnail = ifd0_then(&[(0x0103, Short(6)), (0x0201, Long(0)), (0x0202, Long(0))]);
+    assert_eq!(check(&thumbnail), personal(Thumbnail));
+    assert_eq!(check(&ifd0_then(&[(0x0111, Long(0))])), personal(Thumbnail));
+    // IFD1 without image data passes.
+    assert!(check(&ifd0_then(&[(0x011A, Long(72))])).is_ok());
+
+    // Copyright is the owner's choice, and passes.
+    assert!(check(&[Ifd::new(&[(0x8298, Long(0))])]).is_ok());
+}
+
+/// A big-endian block, as some cameras write, reads the same.
+#[test]
+fn big_endian_exif() {
+    let base = fixture("baseline.jpg");
+    let check = |dirs: &[Ifd]| inspect(&jpeg_with_exif(&base, &tiff(true, dirs)), ImageType::Jpeg);
+    let info = check(&[Ifd::new(&[(0x0112, Value::Short(6))])]).unwrap();
+    assert_eq!(info.orientation, Orientation::Rotate90);
+    assert_eq!(
+        check(&[
+            Ifd::new(&[(0x8825, Value::Dir(1))]),
+            Ifd::new(&[(0, Value::Long(0)), (2, Value::Long(0))]),
+        ]),
+        Err(Refusal::LocationMetadata)
+    );
+    assert_eq!(
+        check(&[
+            Ifd::new(&[(0x8769, Value::Dir(1))]),
+            Ifd::new(&[(0x013B, Value::Long(0))]),
+        ]),
+        Err(Refusal::PersonalMetadata(PersonalMetadata::Owner))
+    );
+    let png = png_insert(
+        &png_rgb(2, 2, &solid(2, 2, &[9, 9, 9])),
+        b"eXIf",
+        &tiff(true, &[Ifd::new(&[(0x0112, Value::Short(1))])]),
+    );
+    assert!(inspect(&png, ImageType::Png).unwrap().metadata.exif);
+}
+
 #[test]
 fn icc_profiles_are_reported() {
     let jpeg = jpeg_insert(
