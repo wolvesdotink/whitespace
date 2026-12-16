@@ -231,7 +231,7 @@ The walk checks width, height, the frames of an animation and the metadata as it
 | Limit | Default | Why |
 |---|---|---|
 | `max_input_bytes` | 64 MiB | A 50-megapixel phone JPEG at high quality is of the order of 20 MB, and the composer uploads a cropped, re-encoded image. The protocol allows originals up to 4 GiB for video, which this crate never sees |
-| `max_width`, `max_height` | 16384 | The largest texture size of current phone GPUs, so a viewer could not show a wider image as one texture anyway. A still WebP cannot be larger |
+| `max_width`, `max_height` | 16384 | The largest texture size of current phone GPUs, so a viewer could not show a wider image as one texture anyway. A still WebP cannot be larger. A JPEG wider or taller than 65,500 pixels is refused whatever the limit, since libjpeg-turbo refuses it |
 | `max_pixels` | 2^26, about 67 million | Covers the 48 and 50 megapixel sensors of current phones with room to spare |
 | `max_total_pixels` | 2^26 | The pixels of all frames together, so raising `max_frames` does not multiply the work. With `max_frames` at 1 it equals `max_pixels` |
 | `max_decoded_bytes` | 512 MiB | 2^26 pixels at 4 bytes is 256 MiB, and a lossy WebP needs more for its planes. The hub runs only a few decodes at once |

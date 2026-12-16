@@ -187,6 +187,10 @@ fn application(marker: u8, body: &[u8]) -> Result<Application<'_>, Refusal> {
 /// encoders write a few hundred bytes of tables.
 const MAX_TABLE_BYTES: u64 = 64 << 10;
 
+/// The longest side libjpeg-turbo decodes (`JPEG_MAX_DIMENSION`): it refuses a
+/// wider or taller frame whatever the caller allows.
+const MAX_SIDE: u32 = 65_500;
+
 /// Reads a DHT segment and gives each table it defines to `store`, with
 /// its class and id. Refuses what libjpeg-turbo's `get_dht` refuses, in a
 /// segment before the scan or after it: a class other than DC or AC, an id
@@ -391,6 +395,11 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
                 }
                 if height > limits.max_height {
                     return Err(Refusal::OverLimit(Limit::Height));
+                }
+                if width > MAX_SIDE || height > MAX_SIDE {
+                    return Err(Refusal::Malformed(
+                        "a JPEG side above 65,500, which libjpeg-turbo refuses",
+                    ));
                 }
                 let header = FrameHeader {
                     width,

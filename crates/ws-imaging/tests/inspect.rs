@@ -306,6 +306,39 @@ fn jpeg_size_limits_come_before_the_scan() {
     );
 }
 
+#[test]
+fn a_jpeg_side_above_65500_is_refused_whatever_the_limits() {
+    // libjpeg-turbo refuses a frame wider or taller than 65,500 pixels, so
+    // limits a caller raised must not let one through. The scans are cut:
+    // a frame header that passes is refused as truncated.
+    let roomy = Limits {
+        max_width: 70_000,
+        max_height: 70_000,
+        ..Limits::DEFAULT
+    };
+    let frame = |width: u16, height: u16| {
+        let cut = crafted_jpeg(
+            0xC0,
+            width,
+            height,
+            &[(1, 1)],
+            &[Scan {
+                components: vec![0],
+                spectral: (0, 63),
+                data: 0,
+            }],
+        );
+        with_limits(roomy, &cut, ImageType::Jpeg)
+    };
+    let too_long = Err(Refusal::Malformed(
+        "a JPEG side above 65,500, which libjpeg-turbo refuses",
+    ));
+    assert_eq!(frame(65_500, 1), Err(Refusal::Truncated));
+    assert_eq!(frame(1, 65_500), Err(Refusal::Truncated));
+    assert_eq!(frame(65_501, 1), too_long);
+    assert_eq!(frame(1, 65_501), too_long);
+}
+
 /// The JPEG estimate for an image of `width` by `height` with this
 /// sampling, as the crate README states it: the output; for each component
 /// three rows of MCUs of its samples, across the blocks the scan codes; one
