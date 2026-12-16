@@ -2,7 +2,7 @@
 
 # Whitespace
 
-Whitespace is a social platform for photos, videos and text. Posting is free and there are no ads. Brands pay creators for collaborations through the platform, and the commission on those payments covers its running costs.
+Whitespace is a social platform for photos, videos, audio, text and stories. Posting is free and there are no ads. People, organisations and projects can work together and can receive support. People and organisations pay each other for collaborations and partnerships through the platform, and a commission at cost on that money and on support covers its running costs.
 
 The full product and architecture plan is in [docs/PLAN.md](docs/PLAN.md).
 
