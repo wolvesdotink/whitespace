@@ -174,6 +174,9 @@ mod imp {
         /// The removal of passed revocations deleted its rows and has not
         /// committed.
         RevocationsDeleted,
+        /// The removal of ended accounts read the entries no sweep has
+        /// seen and then the clock, and has not yet stamped them.
+        EndingsRead,
         /// A delisting holds the content id lock and has not yet put the
         /// content id on the delist list.
         DelistLocked,

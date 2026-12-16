@@ -2166,17 +2166,32 @@ impl StateStore for PgStateStore {
 
     async fn remove_endings(&self, system: &dyn SystemClock) -> Result<u64, StorageError> {
         let mut tx = self.begin().await?;
-        // The clock row first, as in the removal of revocations: a lease
-        // that reads the list after this commit holds the clock row after
-        // it, so it reads a clock at or after this reading. An ended
-        // account's row is locked only by the ending's insert, which never
-        // waits for the clock row.
+        // The entries no sweep has seen, read before the clock. The read
+        // takes no lock. Each statement of this transaction sees what was
+        // committed when it starts, and an ending's insert takes no clock
+        // row, so an entry can commit after the reading below is taken.
+        // Stamping only the entries read here keeps the reading later
+        // than the commit of every entry it stamps; an entry that commits
+        // after this read stays unseen until the next sweep.
+        let unseen: Vec<Vec<u8>> =
+            sqlx::query_scalar("SELECT account FROM storage.ended_accounts WHERE seen_at IS NULL")
+                .fetch_all(&mut *tx)
+                .await?;
+        // The clock row before any write, as in the removal of
+        // revocations: a lease that reads the list after this commit holds
+        // the clock row after it, so it reads a clock at or after this
+        // reading. An ended account's row is locked only by the ending's
+        // insert, which never waits for the clock row.
         let clock = read_clock(&mut tx, system).await?;
-        // Entries inserted since the last sweep are first seen now.
-        sqlx::query("UPDATE storage.ended_accounts SET seen_at = $1 WHERE seen_at IS NULL")
-            .bind(encode_time(clock))
-            .execute(&mut *tx)
-            .await?;
+        hook!(self.hooks, EndingsRead);
+        sqlx::query(
+            "UPDATE storage.ended_accounts SET seen_at = $1
+             WHERE account = ANY($2) AND seen_at IS NULL",
+        )
+        .bind(encode_time(clock))
+        .bind(&unseen)
+        .execute(&mut *tx)
+        .await?;
         let removed = match rules::ending_bound(clock) {
             Some(bound) => sqlx::query("DELETE FROM storage.ended_accounts WHERE seen_at <= $1")
                 .bind(encode_time(bound))

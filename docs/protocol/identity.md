@@ -367,6 +367,8 @@ What the hub keeps after D, and nothing more:
 - the account id, and that the hub deleted it at D, so that it never assigns the id again and can say the id was deleted;
 - the key id of every device key the account had, without the account it belonged to, so that it never certifies these keys again.
 
+The hub's own storage provider may keep the account id, and the ids of the account's upload grants without the account, for as long as a lease or grant the hub signed before D can still reach it (storage HTTP binding, section 13 item 11).
+
 Of what else it held, such as the account's posts, the hub keeps nothing that names the account. It need not keep the account's deleted post ids (posts section 12.1): it accepts no request of the account any more, so no post of the account can be published again.
 
 A well-formed deletion envelope for an already deleted account returns the recorded deletion time and the current cleanup status without signature verification. The hub cannot verify it, because it no longer keeps the root key, and it answers every such envelope the same way.

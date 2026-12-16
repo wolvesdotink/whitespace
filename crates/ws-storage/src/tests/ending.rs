@@ -242,3 +242,45 @@ async fn a_revocation_racing_its_removal_is_kept_and_removed_again(pool: PgPool)
     assert_eq!(f.provider.sweep().await.unwrap().revocations_removed, 1);
     assert_eq!(revocations().await, 0);
 }
+
+/// An ending commits after the sweep read its clock and before the sweep
+/// stamps the entries. The sweep must not stamp that entry with a reading
+/// from before its commit: a lease the hub signed after that reading could
+/// then outlast the entry. The entry stays unseen, and the next sweep
+/// stamps it with its own reading.
+#[sqlx::test(migrations = false)]
+async fn an_ending_that_commits_after_the_sweeps_reading_stays_unseen(pool: PgPool) {
+    let f = Hooked::new(pool).await;
+    let seen = || async {
+        sqlx::query_as::<_, (Option<i64>,)>(
+            "SELECT seen_at FROM storage.ended_accounts WHERE account = $1",
+        )
+        .bind(&GONE[..])
+        .fetch_optional(&f.pool)
+        .await
+        .unwrap()
+    };
+
+    let read = Pause::install(&f.hooks, HookPoint::EndingsRead, 1);
+    let p = f.provider.clone();
+    let sweep = tokio::spawn(async move { p.sweep().await });
+    read.reached(1).await;
+    // The sweep holds the clock row. The ending's insert takes no clock
+    // row, so the entry commits now; the rest of the ending may wait.
+    let end = spawn_end(&f, Vec::new());
+    let mut tries = 0;
+    while seen().await.is_none() {
+        tries += 1;
+        assert!(tries < 1000, "the ending did not list the account");
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    read.release(1);
+    join(sweep).await.unwrap();
+    join(end).await;
+    assert_eq!(seen().await, Some((None,)));
+
+    // The next sweep reads the entry before its clock and stamps it.
+    f.clock.set(t(T0 + 60));
+    f.provider.sweep().await.unwrap();
+    assert!(matches!(seen().await, Some((Some(_),))));
+}

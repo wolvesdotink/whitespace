@@ -1080,15 +1080,15 @@ export interface components {
              *     accounts, so that it refuses a lease the hub signed before the
              *     deletion and that arrives after it. Its sweep removes the entry
              *     4200 seconds after the first reading it takes after the erasure,
-             *     70 to 80 minutes with the default sweep interval. A handler that
-             *     stopped after its last retry keeps this false until an operator
-             *     restarts it. Until then the hub refuses the account's requests and
-             *     withholds its data from new reads, but some of the data may still
-             *     be stored, and the hub's storage provider serves the account's
-             *     objects to anyone who knows their content ids until the media
-             *     module's handler has run. A storage provider the hub does not run
-             *     is not covered: it keeps the account's objects until their leases
-             *     end.
+             *     70 to 80 minutes with the default sweep interval, or longer while
+             *     the provider does not run its sweep. A handler that stopped after
+             *     its last retry keeps this false until an operator restarts it.
+             *     Until then the hub refuses the account's requests and withholds its
+             *     data from new reads, but some of the data may still be stored, and
+             *     the hub's storage provider serves the account's objects to anyone
+             *     who knows their content ids until the media module's handler has
+             *     run. A storage provider the hub does not run is not covered: it
+             *     keeps the account's objects until their leases end.
              */
             complete: boolean;
             /**
