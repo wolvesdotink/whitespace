@@ -484,9 +484,9 @@ impl Plan {
         }
     }
 
-    /// The bytes the decoder allocates that grow with the image: the
-    /// output, the buffer of each component, and one upsampled row for each
-    /// component after the first.
+    /// The bytes the walk and the decoder hold at their peak: the output,
+    /// the buffer of each component, one upsampled row for each component
+    /// after the first, and [`FIXED_BYTES`] for the rest.
     pub(crate) fn decoded_bytes(&self) -> u64 {
         let width = u64::from(self.width);
         let others = self.components.len().saturating_sub(1) as u64;
@@ -497,8 +497,14 @@ impl Plan {
                 .map(Component::buffer_bytes)
                 .sum::<u64>()
             + others * width
+            + FIXED_BYTES
     }
 }
+
+/// What the walk and the decoder hold that does not grow with the image:
+/// the Huffman and quantisation tables, the plan and the component lists.
+/// A counting allocator measured 2.4 to 5.6 KB of it.
+pub(crate) const FIXED_BYTES: u64 = 16 * 1024;
 
 /// The decoder: transforms the blocks the entropy reader gives into the
 /// buffer of their component, and turns each row of MCUs into output rows

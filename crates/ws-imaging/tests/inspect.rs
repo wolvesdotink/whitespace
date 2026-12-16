@@ -250,10 +250,11 @@ fn jpeg_bombs() {
     assert!(with_limits(enough, &jpeg, ImageType::Jpeg).is_ok());
 }
 
-/// The decoder's memory beyond its output, for an image of `width` by
-/// `height` with this sampling, as the crate README states it: for each
-/// component three rows of MCUs of its samples, across the blocks the scan
-/// codes, and one row of the image for each component after the first.
+/// The JPEG estimate for an image of `width` by `height` with this
+/// sampling, as the crate README states it: the output; for each component
+/// three rows of MCUs of its samples, across the blocks the scan codes; one
+/// row of the image for each component after the first; and 16 KiB for
+/// tables and the plan.
 fn jpeg_decoded_bytes(width: u64, height: u64, sampling: &[(u64, u64)]) -> u64 {
     let h_max = sampling.iter().map(|s| s.0).max().unwrap();
     let mcus_x = width.div_ceil(8 * h_max);
@@ -267,7 +268,7 @@ fn jpeg_decoded_bytes(width: u64, height: u64, sampling: &[(u64, u64)]) -> u64 {
             .sum()
     };
     let channels = if components == 1 { 1 } else { 3 };
-    width * height * channels + rows + (components - 1) * width
+    width * height * channels + rows + (components - 1) * width + 16 * 1024
 }
 
 /// A sequential JPEG has one scan with every component, so the decoder
@@ -286,9 +287,9 @@ fn a_sequential_jpeg_needs_no_room_for_coefficients() {
             data: 64 * 48 / 64 * 3 * 2 / 8,
         }],
     );
-    // The output, three rows of 8 samples of 64 for each component, and
-    // two upsampled rows.
-    let bytes = 64 * 48 * 3 + 3 * 3 * 8 * 64 + 2 * 64;
+    // The output, three rows of 8 samples of 64 for each component, two
+    // upsampled rows, and the fixed part.
+    let bytes = 64 * 48 * 3 + 3 * 3 * 8 * 64 + 2 * 64 + 16 * 1024;
     assert_eq!(bytes, jpeg_decoded_bytes(64, 48, &[(1, 1); 3]));
     let output_only = Limits {
         max_decoded_bytes: bytes,
