@@ -39,6 +39,13 @@ jobs:
     env:
       # The integration tests create one database per test on this server.
       DATABASE_URL: postgres://whitespace:whitespace@localhost:5432/whitespace
+      # Line tables instead of full debug information: backtraces still
+      # name the function, file and line of each frame. On 4 cores the
+      # test build took 71 s instead of 98 s and the target directory
+      # 7 GB instead of 15 GB. Only CI sets this, so local builds keep
+      # full debug information for debuggers. See "Test speed in CI" in
+      # CONTRIBUTING.md.
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
