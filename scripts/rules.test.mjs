@@ -167,6 +167,31 @@ test("JS tests that read the date or wait with setTimeout are caught", () => {
   assert.deepEqual(jsTestClock("src/core.ts", text), []);
 });
 
+test("a JS deadline that is cleared when the state arrives and fails when it fires passes", () => {
+  const set = `set${""}Timeout`;
+  const text = [
+    // The deadline of a wait for a state: kept, cleared, rejects.
+    "new Promise((resolve, reject) => {",
+    `  const timer = ${set}(() => {`,
+    "    reject(new Error('state stayed'));",
+    "  }, timeout);",
+    "  unsubscribe = subscribe(() => { clearTimeout(timer); resolve(); });",
+    "});",
+    // A failure after a fixed time, with no handle.
+    `new Promise((_, reject) => { ${set}(() => reject(new Error('x')), 20_000); });`,
+    // A kept and cleared timer that settles: a fixed wait.
+    `const pause = ${set}(() => resolve(), 100);`,
+    "clearTimeout(pause);",
+    // A kept timer that rejects but is never cleared.
+    `const late = ${set}(() => reject(new Error('late')), 100);`,
+  ].join("\n");
+  assert.deepEqual(lines(jsTestClock("src/testing/wait.ts", text)), [
+    "test-clock:7",
+    "test-clock:8",
+    "test-clock:10",
+  ]);
+});
+
 test("@ts-ignore and a reasonless @ts-expect-error are caught", () => {
   const text = [
     "// @ts-ignore",

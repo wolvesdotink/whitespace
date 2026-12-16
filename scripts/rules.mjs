@@ -298,6 +298,31 @@ export function isJsTestFile(path) {
   );
 }
 
+/**
+ * Whether the setTimeout on line `index` is the deadline of a wait for a
+ * state: the test keeps its handle, clears it when the state arrives, and
+ * rejects or throws if it fires. A fixed wait keeps no handle, or settles
+ * when it fires.
+ */
+function jsDeadline(lines, index) {
+  const found = lines[index].match(/\b(?:const|let)\s+([\w$]+)\s*=\s*setTimeout\(/);
+  if (found === null) return false;
+  if (!lines.some((line) => line.includes(`clearTimeout(${found[1]})`))) return false;
+  // The arguments of the call, up to its closing parenthesis.
+  const rest = lines
+    .slice(index, index + 10)
+    .join("\n")
+    .slice((found.index ?? 0) + found[0].length);
+  let depth = 1;
+  let end = 0;
+  while (end < rest.length && depth > 0) {
+    if (rest[end] === "(") depth++;
+    else if (rest[end] === ")") depth--;
+    end++;
+  }
+  return depth === 0 && /\breject\(|\bthrow\b/.test(rest.slice(0, end));
+}
+
 /** No wall clock and no fixed waits in JS tests. */
 export function jsTestClock(path, text) {
   if (!isJsTestFile(path)) return [];
@@ -318,7 +343,7 @@ export function jsTestClock(path, text) {
       /(?<![.\w])setTimeout\(/g,
       () =>
         "setTimeout outside a polling loop in a test: wait for the state with a deadline, or use jest's fake timers and advance them",
-      (_, line) => !inPoll(lines, lines.indexOf(line)),
+      (_, line) => !inPoll(lines, lines.indexOf(line)) && !jsDeadline(lines, lines.indexOf(line)),
     ),
   ];
 }
