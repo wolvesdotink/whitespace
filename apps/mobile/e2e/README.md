@@ -125,7 +125,7 @@ For the screens that have no spec yet (writing a post, other accounts' pages, fo
 | A hub that does not answer | `hub-down` | Creating says "Whitespace did not answer…" and works once the hub is back; the profile tab says it in the header and the timeline, keeps the gear, and "Try again" brings the header and the timeline back |
 | The hub's rate limit | `rate-limit` | With one profile write per account every 10 minutes, the second save says "Try again in 10 minutes." |
 | Keyboard only | `keyboard`, and `walkScreen` in `hub-down`, `slow-core`, `rate-limit`; the walk itself in `walk` | On welcome, recovery (before and after the tick), the profile step, home, profile, edit, device, its question and signed out, and on the hub-down, still-loading and rate-limited screens: Tab reaches every enabled control the accessibility tree reports until focus wraps, and every stop gains a drawn outline or a box shadow with focus. Space ticks the box; End moves in the tab bar; the confirm question takes focus, and "Cancel" gives it back to the button. `walk` proves on pages it builds that the walk fails on a control Tab cannot reach and on focus that shows only as a faint background or a transparent outline |
-| Accessibility | `accessibility` | axe finds no serious or critical WCAG 2.2 A or AA violation on welcome, recovery, the profile step, home, profile, edit, device, its question and signed out, in light and dark, apart from the defect below |
+| Accessibility | `accessibility` | axe finds no serious or critical WCAG 2.2 A or AA violation on welcome, recovery, the profile step, home, profile, edit, device, its question and signed out, in light and dark; the handle field's `autocomplete` is the web's `username` |
 | German and a right-to-left name | `languages` | Onboarding in German and a profile with an Arabic name, with no horizontal overflow at 360 wide |
 | Each screen names the browser tab | `titles` | `document.title` is the screen's title on welcome, each tab, edit, device, both lists, an account page and the not-found page, also after going back; in German on welcome and the not-found page |
 | The suite's server and run lock | `harness` | A path that is not valid percent-encoding gets 400, a missing `index.html` 500, a missing file with an extension 404, and the server keeps serving; a run lock names a running owner, is taken over when its process id names a process with another start time or when its owner never wrote one, a second run started in this checkout during the suite stops with the lock's message, and a process the run started passes that check |
@@ -136,9 +136,9 @@ The home tab in these specs is the following feed of a new account, which follow
 
 Each is a defect in the app, listed in the app README's Known gaps. A test asserts today's behaviour directly, so any other failure in it stays a failure and a fix of the defect makes it fail:
 
-- `accessibility.e2e.ts`, the handle field: it has `autocomplete="username-new"`, an Android autofill hint, which is no valid token on the web, and axe reports exactly `autocomplete-valid` for it.
+None today.
 
-The axe check of every screen skips exactly that element for that rule (`KNOWN_DEFECTS` in `support/checks.ts`), so the other screens stay checked meanwhile. Delete an entry when the test that asserts its defect starts to fail.
+When a spec finds an axe violation the app cannot fix in the same change, the axe check of every screen skips exactly that element for that rule (`KNOWN_DEFECTS` in `support/checks.ts`), so the other screens stay checked meanwhile. Delete an entry when the test that asserts its defect starts to fail.
 
 ### What axe checks
 

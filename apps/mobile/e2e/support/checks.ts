@@ -15,13 +15,7 @@ export const AXE_EXCLUSIONS: readonly { rule: string; reason: string }[] = [];
  * other screens stay checked meanwhile. When that test starts to fail
  * because the defect is gone, delete it and its entry here.
  */
-export const KNOWN_DEFECTS: readonly { rule: string; target: string; tracked: string }[] = [
-  {
-    rule: "autocomplete-valid",
-    target: '[data-testid="profile-handle"]',
-    tracked: "accessibility.e2e.ts: the handle field sets autocomplete username-new",
-  },
-];
+export const KNOWN_DEFECTS: readonly { rule: string; target: string; tracked: string }[] = [];
 
 export interface Violation {
   readonly rule: string;
