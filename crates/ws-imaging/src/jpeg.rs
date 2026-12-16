@@ -1,9 +1,10 @@
 //! JPEG: a marker walk of our own, then zune-jpeg for the pixels.
 //!
 //! The walk reads every marker segment and skips the entropy-coded data
-//! between them, in one pass. It finds the frame header, counts the scans,
-//! collects the metadata segments and checks that the file ends with the
-//! end-of-image marker and nothing after it. Only then does the decoder run.
+//! between them, in one pass. It finds the frame header, counts the scans
+//! and their data, checks the metadata segments against the few it accepts
+//! and checks that the file ends with the end-of-image marker and nothing
+//! after it. Only then does the decoder run.
 
 use zune_core::bytestream::ZCursor;
 use zune_core::colorspace::ColorSpace;

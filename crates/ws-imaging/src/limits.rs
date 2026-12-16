@@ -2,9 +2,12 @@
 
 /// Limits that every input must stay within.
 ///
-/// The crate checks each one as soon as it has read the value the limit
-/// applies to, and always before it allocates the decoded image. The crate
-/// README gives the reason for each default.
+/// The structure walk checks width, height, the frames of an animation and
+/// the scans as it reads them; for WebP, whose width and height sit inside
+/// the image data, they are checked once image-webp has read its headers.
+/// Pixels, total pixels, decoded bytes and the single frame of a still
+/// image are checked after that, before any pixel is decoded.
+/// The crate README gives the reason for each default.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
     /// Most bytes of input.
@@ -18,9 +21,17 @@ pub struct Limits {
     /// Most pixels in all frames together: the sum of width times height
     /// over the frames the decoder decodes. Raise it with `max_frames`.
     pub max_total_pixels: u64,
-    /// Most bytes the decoder may hold for one image: the decoded frame plus
-    /// the working memory the format needs, such as the coefficients of a
-    /// progressive JPEG or the canvas of an animation.
+    /// Most bytes the decoder may hold for one image, as the crate estimates
+    /// them before decoding: the output buffer, the decoder's buffers that
+    /// grow with the image, such as JPEG coefficients, WebP planes and the
+    /// canvas of an animation, and a bound on the Huffman tables of a
+    /// lossless WebP. The estimate is read from the source of the pinned
+    /// decoder versions and checked against measured peaks at 8192 by 8192
+    /// pixels: it was at or above every peak, within 1% for JPEG and PNG
+    /// and within 30% for WebP. The Huffman bound can be many times the
+    /// real tables, which are small in ordinary files. The estimate leaves
+    /// out the input, buffers of fixed size and the small image that derive
+    /// scales to. The crate README lists its terms.
     pub max_decoded_bytes: u64,
     /// Most frames. A still image has one, so 1 refuses every animation
     /// and 0 refuses every image.

@@ -25,7 +25,8 @@ pub enum Refusal {
     /// An input above one of the [`Limits`](crate::Limits).
     #[error("the image is above the {} limit", .0.name())]
     OverLimit(Limit),
-    /// The bytes end before the image does.
+    /// The bytes end before the image does, or a JPEG holds less
+    /// entropy-coded data than any complete scan sequence needs.
     #[error("the image is cut off")]
     Truncated,
     /// Bytes follow the end of the image.

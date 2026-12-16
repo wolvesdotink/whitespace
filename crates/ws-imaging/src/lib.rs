@@ -13,10 +13,11 @@
 //!
 //! Everything here is synchronous, does no I/O and keeps no state between
 //! calls. Decoding a 12-megapixel photo takes a few hundred milliseconds of
-//! CPU time, an image at the largest allowed size over a second, and up to
-//! [`Limits::max_decoded_bytes`] of memory. Callers on an async
-//! runtime run it on a blocking thread, for example with
-//! `tokio::task::spawn_blocking`, and bound how many run at once.
+//! CPU time, an image at the largest allowed size over a second, and memory
+//! up to [`Limits::max_decoded_bytes`], whose documentation says what that
+//! bound covers. Callers on an async runtime run it on a blocking thread,
+//! for example with `tokio::task::spawn_blocking`, and bound how many run
+//! at once.
 //!
 //! # Display hints
 //!
@@ -222,8 +223,10 @@ fn encode_preview(pixels: &[[u8; 3]], width: u32, height: u32) -> Result<Preview
     })
 }
 
-/// A zeroed buffer of `size` bytes, or a refusal if the allocator cannot
-/// give it, so a failed allocation does not abort the process.
+/// A zeroed output buffer of `size` bytes, or a refusal if the allocator
+/// cannot give it, so a failed allocation of the largest buffer does not
+/// abort the process. The decoders allocate their own buffers without this
+/// check, which is why the estimate must cover them.
 pub(crate) fn allocate(size: usize) -> Result<Vec<u8>, Refusal> {
     let mut buffer = Vec::new();
     buffer

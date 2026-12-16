@@ -40,7 +40,7 @@ Twelve crates, none with a network or filesystem feature:
 - `png`, with `fdeflate`, `flate2`, `miniz_oxide`, `crc32fast`, `simd-adler32` and `adler2`: PNG decoding and the checksums. `flate2` 1.1.9 is pinned in the lock file because 1.1.11 pulls a second `miniz_oxide` and `zlib-rs`.
 - `image-webp`, with `byteorder-lite` and `quick-error`: WebP decoding and the lossy WebP encoder for previews.
 
-`zune-jpeg` 0.5.17 and `zune-core` 0.5.5 came out the day before this record. The lock file holds 0.5.15 and 0.5.4, the releases before them.
+`zune-jpeg` 0.5.17 and `zune-core` 0.5.5 came out the day before this record and add arithmetic-coded and lossless JPEG decoding, new parser code we do not need (M, from the source diff). The lock file holds 0.5.15 and 0.5.4 until we review that code. The fuzz target's own lock file holds the same versions.
 
 ## Why pure Rust
 
@@ -53,9 +53,11 @@ libvips fails criteria 1 and 4 and meets 2 only by adding more C parsers. It als
 - Unsafe code in the checksum helpers, which compute CRC-32 and Adler-32 with SIMD instructions. Their results do not depend on the path taken.
 - No colour management: an image with a Display P3 profile gets hints and a preview computed as if it were sRGB. They are placeholders, so slightly wrong colours do no harm.
 - The decoders run in the hub's process. A decoder bug that loops or exhausts memory despite the limits affects the worker that runs it. Process isolation is listed as not done in the crate README.
+- The decoders allocate their own buffers, so `ws-imaging` estimates them before decoding, from their source and checked against measured peaks (M). image-webp builds the Huffman tables of every group a lossless image names before it decodes a pixel, up to 65536 groups: a 4.7 MB file of 1 by 1 pixels made it hold 689 MB (M). The estimate bounds the tables by the size of the lossless data, which refuses WebPs with more than about 1.8 MB of it at the default limit.
 
 ## Revisit when
 
 - A memory-safe AV1 or HEVC decoder is mature enough to decode untrusted files, or we isolate decoders in a separate process with a sandbox, which would make a C decoder acceptable for AVIF and HEIC.
 - An advisory hits zune-jpeg, png or image-webp that a patch release does not fix.
+- image-webp builds Huffman tables only for the groups an image uses, as libwebp does. Then the bound on lossless WebP can go.
 - Full-size renditions need encoders or speed that pure Rust cannot give, such as AVIF encoding at scale. Renditions are a separate task and may use a separate library behind the same trait.
