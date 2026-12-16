@@ -110,6 +110,45 @@ describe("PagedList", () => {
     expect(ids(list)).toEqual(["fresh"]);
   });
 
+  it("offers the next page again when a refresh that replaced its read fails", async () => {
+    const slow = deferred<Outcome<{ items: Item[]; nextCursor: string | null }>>();
+    const failing = deferred<Outcome<{ items: Item[]; nextCursor: string | null }>>();
+    const { list, cursors } = scripted(
+      page(["b"], "1"),
+      slow.promise,
+      failing.promise,
+      page(["a"], null),
+    );
+    await list.load();
+    const more = list.loadMore();
+    const refresh = list.refresh();
+    slow.resolve(page(["a"], null));
+    await more;
+    failing.resolve({ ok: false, problem: { kind: "unreachable" } });
+    await refresh;
+    expect(list.getSnapshot()).toMatchObject({
+      first: { kind: "error", problem: { kind: "unreachable" } },
+      items: [{ id: "b" }],
+      more: { kind: "idle", cursor: "1" },
+      refreshing: false,
+    });
+    await list.loadMore();
+    expect(cursors).toEqual([null, "1", null, "1"]);
+    expect(ids(list)).toEqual(["b", "a"]);
+  });
+
+  it("reads no next page of the old walk while a refresh runs", async () => {
+    const fresh = deferred<Outcome<{ items: Item[]; nextCursor: string | null }>>();
+    const { list, cursors } = scripted(page(["b"], "1"), fresh.promise);
+    await list.load();
+    const refresh = list.refresh();
+    await list.loadMore();
+    fresh.resolve(page(["c", "b"], "2"));
+    await refresh;
+    expect(cursors).toEqual([null, null]);
+    expect(list.getSnapshot().more).toEqual({ kind: "idle", cursor: "2" });
+  });
+
   it("reads the first page again on load after markStale, and only then", async () => {
     const { list, cursors } = scripted(page(["a"], null), page(["b", "a"], null));
     await list.load();

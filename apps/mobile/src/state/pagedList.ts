@@ -20,10 +20,14 @@ export type ListSnapshot<T> = {
     | { readonly kind: "idle" | "loading" | "ready" }
     | { readonly kind: "error"; readonly problem: Problem };
   readonly items: readonly T[];
-  /** Where the next page stands. `end` after the last page. */
+  /**
+   * Where the next page stands. `end` after the last page. `loading` only
+   * while the read of `cursor` runs: if a new walk drops its answer, the
+   * cursor goes back to `idle`, unless the new walk replaced the list.
+   */
   readonly more:
-    | { readonly kind: "idle"; readonly cursor: string }
-    | { readonly kind: "loading" | "end" }
+    | { readonly kind: "idle" | "loading"; readonly cursor: string }
+    | { readonly kind: "end" }
     | { readonly kind: "error"; readonly cursor: string; readonly problem: Problem };
   /** A refresh with items on screen runs. */
   readonly refreshing: boolean;
@@ -149,16 +153,25 @@ export class PagedList<T extends { readonly id: string }> {
     }
   }
 
-  /** Reads the next page, if there is one and no read of it runs. */
+  /**
+   * Reads the next page, if there is one and no read of it runs. Not while
+   * a refresh runs: its cursor belongs to the list the refresh replaces.
+   */
   async loadMore(): Promise<void> {
-    const { more } = this.#snapshot;
-    if (more.kind !== "idle" && more.kind !== "error") return;
+    const { more, refreshing } = this.#snapshot;
+    if (refreshing || (more.kind !== "idle" && more.kind !== "error")) return;
     const walk = this.#walk;
     const cursor = more.cursor;
-    this.#set({ ...this.#snapshot, more: { kind: "loading" } });
+    const loading = { kind: "loading", cursor } as const;
+    this.#set({ ...this.#snapshot, more: loading });
     const answer = await this.#page(cursor);
-    if (walk !== this.#walk) return;
     const current = this.#snapshot;
+    if (walk !== this.#walk) {
+      // A new walk began. Its answer replaces `more`; until it does, or if
+      // it fails and keeps these items, their next page is still `cursor`.
+      if (current.more === loading) this.#set({ ...current, more: { kind: "idle", cursor } });
+      return;
+    }
     this.#set(
       answer.ok
         ? {

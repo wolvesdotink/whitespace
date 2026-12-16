@@ -33,7 +33,7 @@ Every piece of state has one owner. Screens read the owner's snapshot (`useSyncE
 | What the app says after an action | `Announcement`: a message and its values, with a counter | `storesFor(api).announcer` |
 | Root keys of other accounts | Pins in a viewer state of the client core | The session controller, in memory only (see "Decisions") |
 
-`PagedList` reads only when asked: `load` reads the first page once (again only after `markStale`), `refresh` reads it again, `loadMore` reads the next page. An answer to a read that a newer read replaced is dropped, an item that moved pages shows once, an item taken out while a page was read (such as the posts of an account unfollowed meanwhile) stays out of that page, a reader that throws gives the "unexpected" problem with "Try again", and a failed refresh keeps the items on screen with the problem above them.
+`PagedList` reads only when asked: `load` reads the first page once (again only after `markStale`), `refresh` reads it again, `loadMore` reads the next page, but not while a refresh runs, whose answer replaces the cursor. An answer to a read that a newer read replaced is dropped; a dropped read of the next page hands its cursor back, so the list says it is loading only while a read runs, and a failed refresh still offers the next page. An item that moved pages shows once, an item taken out while a page was read (such as the posts of an account unfollowed meanwhile) stays out of that page, a reader that throws gives the "unexpected" problem with "Try again", and a failed refresh keeps the items on screen with the problem above them.
 
 ## What sends a request
 
