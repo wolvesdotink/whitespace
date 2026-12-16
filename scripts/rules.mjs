@@ -38,7 +38,7 @@ function scanLines(rule, path, text, pattern, message, keep = () => true) {
   const findings = [];
   lines.forEach((line, index) => {
     for (const match of line.matchAll(pattern)) {
-      if (!keep(match, line)) continue;
+      if (!keep(match, line, index)) continue;
       if (allowed(lines, index, rule)) continue;
       findings.push({ rule, path, line: index + 1, message: message(match) });
       return;
@@ -340,20 +340,102 @@ export function rustAttributes(text) {
 // A test that reads the date passes or fails by the hour it runs, and a test
 // that sleeps a fixed time and then asserts fails on a slow machine. A sleep
 // inside a loop that polls for a state until a deadline is the way to wait
-// (CONTRIBUTING.md), so a sleep with `loop`, `while`, a deadline or a
-// timeout in the lines before it passes. A monotonic `Instant::now` for a
+// (CONTRIBUTING.md): a sleep passes when a block around it, by brace depth,
+// is a `loop`, a `while`, a `do`, or checks a deadline or a timeout. A
+// `for` over a fixed count is not a poll. A monotonic `Instant::now` for a
 // deadline passes too; it does not depend on the date.
 
-/** Whether line `index` sits in a loop that polls until a deadline. */
-function inPoll(lines, index) {
-  return lines
-    .slice(Math.max(0, index - 10), index + 1)
-    .some((line) => /\b(?:loop|while|for)\b|deadline|\btimeout\(|tries/i.test(line));
+// What makes a block a poll: its header is a loop or names a deadline.
+const POLL_HEADER = /\b(?:loop|while|do)\b|deadline|\btimeout\s*\(/i;
+
+/**
+ * The headers of the blocks around `offset` in `code` (comments and
+ * literals blanked), innermost last: for each open brace, the code from the
+ * statement boundary before it, at the same parenthesis depth, to the brace.
+ */
+export function enclosingHeaders(code, offset) {
+  const open = [];
+  for (let i = 0; i < offset; i++) {
+    if (code[i] === "{") open.push(i);
+    else if (code[i] === "}") open.pop();
+  }
+  return open.map((brace) => {
+    let depth = 0;
+    let start = brace - 1;
+    for (; start >= 0; start--) {
+      const c = code[start];
+      if (c === ")" || c === "]") depth++;
+      else if (c === "(" || c === "[") depth--;
+      else if (depth <= 0 && (c === ";" || c === "{" || c === "}")) break;
+    }
+    return code.slice(start + 1, brace);
+  });
 }
 
-const RUST_WALL_CLOCK =
-  /\b(?:SystemTime::now|OffsetDateTime::now_utc|OffsetDateTime::now_local|Utc::now|Local::now)\b/g;
-const RUST_SLEEP = /\b(?:thread::sleep|time::sleep)\b/g;
+/** Whether `offset` in `code` sits in a block that polls. */
+function inPoll(code, offset) {
+  return enclosingHeaders(code, offset).some((header) => POLL_HEADER.test(header));
+}
+
+/**
+ * Whether `offset` in a Rust test runs on tokio's paused clock, where a
+ * sleep advances the clock instead of waiting: a test with
+ * `start_paused = true`, or a block that called `time::pause()` before it.
+ */
+function onPausedClock(code, offset) {
+  if (enclosingHeaders(code, offset).some((h) => /\bstart_paused\s*=\s*true\b/.test(h))) {
+    return true;
+  }
+  // From the start of the function the sleep is in.
+  let outer = 0;
+  for (const m of code.slice(0, offset).matchAll(/\bfn\s+\w/g)) outer = m.index;
+  return /\btime::pause\(\)/.test(code.slice(outer, offset));
+}
+
+/** The offset in `text` of the start of line `index` (0-based). */
+function lineOffset(lines, index) {
+  let offset = 0;
+  for (let i = 0; i < index; i++) offset += lines[i].length + 1;
+  return offset;
+}
+
+const RUST_WALL_CLOCK = [
+  "SystemTime::now",
+  "OffsetDateTime::now_utc",
+  "OffsetDateTime::now_local",
+  "Utc::now",
+  "Local::now",
+  "UNIX_EPOCH.elapsed",
+];
+// A call, not an import: `use std::thread::sleep;` waits for nothing.
+const RUST_SLEEP = /\b(?:thread|time)::sleep(?:_until)?\s*\(/g;
+
+/**
+ * Names a Rust source imports for the clock types and the sleep functions:
+ * `use std::time::SystemTime as Clock` makes `Clock::now` a wall clock
+ * read, and `use tokio::time::sleep` makes a bare `sleep(..)` a sleep.
+ */
+function rustImports(code) {
+  const clocks = [];
+  const sleeps = [];
+  for (const [, path] of code.matchAll(/\buse\s+([^;]+);/g)) {
+    for (const m of path.matchAll(/\b(SystemTime|OffsetDateTime|Utc|Local)\b(?:\s+as\s+(\w+))?/g)) {
+      if (m[2] !== undefined) {
+        for (const read of RUST_WALL_CLOCK.filter((r) => r.startsWith(`${m[1]}::`))) {
+          clocks.push(read.replace(m[1], m[2]));
+        }
+      }
+    }
+    if (/\b(?:time|thread)\b/.test(path)) {
+      for (const m of path.matchAll(/\b(sleep(?:_until)?)\b(?:\s+as\s+(\w+))?/g)) {
+        sleeps.push(m[2] ?? m[1]);
+      }
+    }
+  }
+  return { clocks, sleeps };
+}
+
+const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 const CLOCK_HELP =
   "pass a fixed time through the code's clock type (UnixTime, ManualClock or the crate's test clock) instead. " +
@@ -363,35 +445,66 @@ const SLEEP_HELP =
 
 /** Whether a Rust file is test code as a whole. */
 export function isRustTestFile(path) {
-  return /(^|\/)(tests|benches)\/|(^|\/)tests?\.rs$|_tests?\.rs$|\/examples\/test_/.test(path);
+  return /(^|\/)(tests|benches)\/|(^|\/)tests?\.rs$|_tests?\.rs$|\/examples\/test_|(^|\/)test_support(\.rs$|\/)/.test(
+    path,
+  );
 }
 
-/** The 0-based line ranges of `#[cfg(test)]` items in a Rust source. */
+/** Whether a `cfg` attribute holds only in test builds: `test`, or `all(..)` with `test`. */
+function testOnly(attribute) {
+  const inner = attribute.match(/^#\[cfg\((.*)\)\]$/s)?.[1]?.replace(/\s+/g, "");
+  if (inner === undefined) return false;
+  if (inner === "test") return true;
+  const all = inner.match(/^all\((.*)\)$/)?.[1];
+  if (all === undefined) return false;
+  // The arguments of all(..) at depth 0.
+  const args = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i <= all.length; i++) {
+    const c = all[i];
+    if (c === "(") depth++;
+    else if (c === ")") depth--;
+    else if ((c === "," && depth === 0) || i === all.length) {
+      args.push(all.slice(start, i));
+      start = i + 1;
+    }
+  }
+  return args.includes("test");
+}
+
+/** The 0-based line ranges of the items a test-only `cfg` attribute covers in a Rust source. */
 export function cfgTestRanges(text) {
+  const code = rustCode(text);
   const lines = text.split("\n");
   const ranges = [];
-  for (let i = 0; i < lines.length; i++) {
-    if (!/^\s*#\[cfg\(test\)\]/.test(lines[i])) continue;
+  for (const attribute of rustAttributes(text)) {
+    if (!attribute.outer || !testOnly(attribute.code)) continue;
+    const first = attribute.line - 1;
+    if (ranges.some(([a, b]) => first >= a && first <= b)) continue;
+    // From the attribute to the end of its item: the brace that closes the
+    // item's first block, or the semicolon of an item without one.
+    let offset = lineOffset(lines, first) + code.slice(lineOffset(lines, first)).indexOf("#");
     let depth = 0;
     let opened = false;
-    let end = i;
-    for (let j = i + 1; j < lines.length; j++) {
-      const code = lines[j]
-        .replace(/\/\/.*$/, "")
-        .replace(/"(?:\\.|[^"\\])*"/g, '""')
-        .replace(/'(?:\\.|[^'\\])'/g, "''");
-      for (const c of code) {
-        if (c === "{") {
-          depth++;
-          opened = true;
-        } else if (c === "}") depth--;
+    for (; offset < code.length; offset++) {
+      const c = code[offset];
+      if (c === "[" && !opened && depth === 0 && code[offset - 1] === "#") {
+        // Skip the attribute itself and any after it.
+        let inner = 0;
+        for (; offset < code.length; offset++) {
+          if (code[offset] === "[") inner++;
+          else if (code[offset] === "]" && --inner === 0) break;
+        }
+        continue;
       }
-      end = j;
-      if (opened && depth <= 0) break;
-      if (!opened && /;\s*$/.test(code) && !/^\s*#/.test(code)) break;
+      if (c === "{") {
+        depth++;
+        opened = true;
+      } else if (c === "}" && --depth === 0 && opened) break;
+      else if (c === ";" && !opened && depth === 0) break;
     }
-    ranges.push([i, end]);
-    i = end;
+    ranges.push([first, code.slice(0, offset).split("\n").length - 1]);
   }
   return ranges;
 }
@@ -399,22 +512,42 @@ export function cfgTestRanges(text) {
 /** No wall clock and no fixed sleeps in Rust test code. */
 export function rustTestClock(path, text) {
   if (!path.endsWith(".rs")) return [];
+  const code = rustCode(text);
+  const codeLines = code.split("\n");
+  const { clocks, sleeps } = rustImports(code);
+  const clock = new RegExp(
+    `(?<![\\w:])(?:${[...RUST_WALL_CLOCK, ...clocks].map(escapeRegExp).join("|")})\\b`,
+    "g",
+  );
+  const sleep = new RegExp(
+    [RUST_SLEEP.source, ...sleeps.map((name) => `(?<![\\w:.])${escapeRegExp(name)}\\s*\\(`)].join(
+      "|",
+    ),
+    "g",
+  );
   const lines = text.split("\n");
+  // Only code counts: a call named in a comment or a string is not a call.
+  const inCode = (match, index) =>
+    codeLines[index].slice(match.index, match.index + match[0].length) === match[0];
   const findings = [
     ...scanLines(
       "test-clock",
       path,
       text,
-      RUST_WALL_CLOCK,
+      clock,
       (m) => `${m[0]} in a test reads the date: ${CLOCK_HELP}`,
+      (m, _, index) => inCode(m, index),
     ),
     ...scanLines(
       "test-clock",
       path,
       text,
-      RUST_SLEEP,
-      (m) => `${m[0]} outside a polling loop in a test: ${SLEEP_HELP}`,
-      (_, line) => !inPoll(lines, lines.indexOf(line)),
+      sleep,
+      (m) => `${m[0].replace(/\s*\($/, "")} outside a polling loop in a test: ${SLEEP_HELP}`,
+      (m, _, index) => {
+        const offset = lineOffset(lines, index) + m.index;
+        return inCode(m, index) && !inPoll(code, offset) && !onPausedClock(code, offset);
+      },
     ),
   ];
   if (isRustTestFile(path)) return findings;
@@ -433,13 +566,50 @@ export function isJsTestFile(path) {
 }
 
 /**
+ * A JS or TS source with comments blanked and the contents of string and
+ * template literals blanked. Every character keeps its offset and line.
+ */
+export function jsCode(text) {
+  const blank = (s) => s.replace(/[^\n]/g, " ");
+  const out = [];
+  let i = 0;
+  let plain = 0;
+  const take = (end, keepDelimiters) => {
+    out.push(text.slice(plain, i));
+    const body = text.slice(i, end);
+    out.push(keepDelimiters ? body[0] + blank(body.slice(1, -1)) + body.slice(-1) : blank(body));
+    i = plain = end;
+  };
+  while (i < text.length) {
+    const c = text[i];
+    if (c === "/" && text[i + 1] === "/") {
+      const end = text.indexOf("\n", i);
+      take(end === -1 ? text.length : end, false);
+    } else if (c === "/" && text[i + 1] === "*") {
+      const end = text.indexOf("*/", i + 2);
+      take(end === -1 ? text.length : end + 2, false);
+    } else if (c === '"' || c === "'" || c === "`") {
+      let j = i + 1;
+      while (j < text.length && text[j] !== c && !(c !== "`" && text[j] === "\n")) {
+        j += text[j] === "\\" ? 2 : 1;
+      }
+      take(Math.min(j + 1, text.length), true);
+    } else i++;
+  }
+  out.push(text.slice(plain));
+  return out.join("");
+}
+
+/**
  * Whether the setTimeout on line `index` is the deadline of a wait for a
  * state: the test keeps its handle, clears it when the state arrives, and
  * rejects or throws if it fires. A fixed wait keeps no handle, or settles
  * when it fires.
  */
 function jsDeadline(lines, index) {
-  const found = lines[index].match(/\b(?:const|let)\s+([\w$]+)\s*=\s*setTimeout\(/);
+  const found = lines[index].match(
+    /(?:\b(?:const|let)\s+)?([\w$]+)\s*=\s*(?:(?:globalThis|window|global|self)\.)?setTimeout\(/,
+  );
   if (found === null) return false;
   if (!lines.some((line) => line.includes(`clearTimeout(${found[1]})`))) return false;
   // The arguments of the call, up to its closing parenthesis.
@@ -457,27 +627,61 @@ function jsDeadline(lines, index) {
   return depth === 0 && /\breject\(|\bthrow\b/.test(rest.slice(0, end));
 }
 
+/** Names a JS source imports for the promise timers of Node: `setTimeout as sleep`. */
+function jsTimerImports(text) {
+  const names = [];
+  for (const [, list] of text.matchAll(
+    /import\s*\{([^}]*)\}\s*from\s*["'](?:node:)?timers\/promises["']/g,
+  )) {
+    for (const m of list.matchAll(
+      /\b(setTimeout|setImmediate|scheduler)\b(?:\s+as\s+([\w$]+))?/g,
+    )) {
+      names.push(m[2] ?? m[1]);
+    }
+  }
+  return names;
+}
+
 /** No wall clock and no fixed waits in JS tests. */
 export function jsTestClock(path, text) {
   if (!isJsTestFile(path)) return [];
+  const code = jsCode(text);
+  const codeLines = code.split("\n");
   const lines = text.split("\n");
+  const inCode = (match, index) =>
+    codeLines[index].slice(match.index, match.index + match[0].length) === match[0];
+  // jest's modern fake timers start performance.now() at 0, so it is
+  // fixed in a file that uses them; the date needs setSystemTime as well.
+  const fakeTimers = /\buseFakeTimers\s*\(/.test(code);
+  const timers = jsTimerImports(text).filter((name) => name !== "setTimeout");
+  const wait = new RegExp(
+    [
+      "(?<![\\w$.])(?:(?:globalThis|window|global|self)\\.)?setTimeout\\(",
+      ...timers.map((name) => `(?<![\\w$.])${escapeRegExp(name)}\\s*\\(`),
+    ].join("|"),
+    "g",
+  );
   return [
     ...scanLines(
       "test-clock",
       path,
       text,
-      /\bDate\.now\(\)|\bnew Date\(\)/g,
+      /\bDate\.now\(\)|\bnew Date\b(?!\s*\(\s*[^\s)])(?:\s*\(\s*\))?|\bperformance\.now\(\)/g,
       (m) =>
-        `${m[0]} in a test reads the date: pass a fixed clock (such as a Clock of @whitespace/crypto) or use jest's fake timers with a set system time`,
+        `${m[0]} in a test reads the clock: pass a fixed clock (such as a Clock of @whitespace/crypto) or use jest's fake timers with a set system time`,
+      (m, _, index) => inCode(m, index) && !(fakeTimers && m[0].startsWith("performance")),
     ),
     ...scanLines(
       "test-clock",
       path,
       text,
-      /(?<![.\w])setTimeout\(/g,
-      () =>
-        "setTimeout outside a polling loop in a test: wait for the state with a deadline, or use jest's fake timers and advance them",
-      (_, line) => !inPoll(lines, lines.indexOf(line)) && !jsDeadline(lines, lines.indexOf(line)),
+      wait,
+      (m) =>
+        `${m[0].replace(/\s*\($/, "")} outside a polling loop in a test: wait for the state with a deadline, or use jest's fake timers and advance them`,
+      (m, _, index) =>
+        inCode(m, index) &&
+        !inPoll(code, lineOffset(lines, index) + m.index) &&
+        !jsDeadline(lines, index),
     ),
   ];
 }

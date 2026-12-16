@@ -93,6 +93,7 @@ function alive(pid: number): boolean {
 async function gone(pid: number, ms: number): Promise<boolean> {
   for (let waited = 0; waited <= ms; waited += 10) {
     if (!alive(pid)) return true;
+    // check-allow(test-clock): polls the process until the bound of `ms`.
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
   return false;

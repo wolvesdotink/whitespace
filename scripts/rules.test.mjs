@@ -159,6 +159,136 @@ test("Rust tests that read the date or sleep a fixed time are caught", () => {
   assert.deepEqual(rustTestClock("crates/x/tests/a.rs", poll), []);
 });
 
+test("a Rust sleep passes only inside a block that polls, whatever lines surround it", () => {
+  const found = (source) => lines(rustTestClock("crates/x/tests/a.rs", source));
+  // The past mistakes: the same sleep line in a loop hid a later fixed
+  // sleep, and any `for` in the ten lines above passed a sleep.
+  const twice = [
+    "async fn a() {",
+    "    while !done() {",
+    "        tokio::time::sleep(STEP).await;",
+    "    }",
+    "    tokio::time::sleep(STEP).await;",
+    "    assert!(done());",
+    "}",
+  ].join("\n");
+  assert.deepEqual(found(twice), ["test-clock:5"]);
+  const counted = [
+    "async fn b() {",
+    "    for _ in 0..3 {",
+    "        tokio::time::sleep(STEP).await;",
+    "    }",
+    "}",
+  ].join("\n");
+  assert.deepEqual(found(counted), ["test-clock:3"]);
+  // A poll far below its loop's header still passes: no window of lines.
+  const far = [
+    "async fn c() {",
+    "    let deadline = Instant::now() + LIMIT;",
+    "    loop {",
+    ...Array.from({ length: 120 }, () => "        step();"),
+    "        if done() { break; }",
+    "        tokio::time::sleep(STEP).await;",
+    "    }",
+    "    tokio::time::timeout(LIMIT, async {",
+    "        tokio::time::sleep(STEP).await;",
+    "    })",
+    "    .await;",
+    "    // tokio::time::sleep(STEP).await; in a comment is no call",
+    '    let help = "thread::sleep(STEP)";',
+    "}",
+  ].join("\n");
+  assert.deepEqual(found(far), []);
+  // A sleep on tokio's paused clock advances the clock.
+  const paused = [
+    "#[tokio::test(start_paused = true)]",
+    "async fn d() {",
+    "    tokio::time::sleep(STEP).await;",
+    "}",
+    "#[tokio::test]",
+    "async fn e() {",
+    "    tokio::time::pause();",
+    "    tokio::time::sleep(STEP).await;",
+    "}",
+    "#[tokio::test]",
+    "async fn f() {",
+    "    tokio::time::sleep(STEP).await;",
+    "}",
+  ].join("\n");
+  assert.deepEqual(found(paused), ["test-clock:12"]);
+});
+
+test("Rust clocks and sleeps are caught under the names a test imports them by", () => {
+  const found = (source) => lines(rustTestClock("crates/x/tests/a.rs", source));
+  const source = [
+    "use std::time::SystemTime as Clock;",
+    "use tokio::time::{sleep as nap, Duration};",
+    "use std::thread::sleep;",
+    "fn a() {",
+    "    let t = Clock::now();",
+    "    nap(Duration::from_millis(5)).await;",
+    "    sleep(Duration::from_millis(5));",
+    "    let e = UNIX_EPOCH.elapsed();",
+    "    tokio::time::sleep_until(when).await;",
+    "}",
+  ].join("\n");
+  assert.deepEqual(found(source), [
+    "test-clock:5",
+    "test-clock:8",
+    "test-clock:6",
+    "test-clock:7",
+    "test-clock:9",
+  ]);
+  // Without the import, a function named sleep is someone else's.
+  assert.deepEqual(found("fn a() {\n    sleep(5);\n}"), []);
+});
+
+test("test support files and cfg(all(test, ..)) items count as tests", () => {
+  const now = "fn t() { let _ = SystemTime::now(); }";
+  assert.deepEqual(lines(rustTestClock("crates/x/src/test_support.rs", now)), ["test-clock:1"]);
+  const source = [
+    '#[cfg(all(test, feature = "slow"))]',
+    "mod slow {",
+    "    fn t() { let _ = SystemTime::now(); }",
+    "}",
+    '#[cfg(any(test, feature = "x"))]',
+    "fn helper() { let _ = SystemTime::now(); }",
+    "#[cfg(not(test))]",
+    "fn real() { let _ = SystemTime::now(); }",
+  ].join("\n");
+  assert.deepEqual(lines(rustTestClock("crates/x/src/lib.rs", source)), ["test-clock:3"]);
+});
+
+test("JS clocks and waits are caught in every spelling", () => {
+  const found = (source) => lines(jsTestClock("src/__tests__/a.test.ts", source));
+  const source = [
+    "const a = new Date;",
+    "const b = performance.now();",
+    "await new Promise((r) => globalThis.setTimeout(r, 10));",
+    "jest.setTimeout(10_000);",
+    "const c = new Date(0);",
+  ].join("\n");
+  assert.deepEqual(found(source), ["test-clock:1", "test-clock:2", "test-clock:3"]);
+  const promises = [
+    'import { setTimeout as sleep } from "node:timers/promises";',
+    "await sleep(100);",
+  ].join("\n");
+  assert.deepEqual(found(promises), ["test-clock:2"]);
+  // performance.now() is fixed under jest's fake timers.
+  assert.deepEqual(found("jest.useFakeTimers();\nconst t = performance.now();"), []);
+  // A wait inside a while loop polls; one inside a counted for loop does not.
+  const loops = [
+    "while (!done()) {",
+    "  await new Promise((r) => setTimeout(r, 10));",
+    "}",
+    "for (let i = 0; i < 3; i++) {",
+    "  await new Promise((r) => setTimeout(r, 10));",
+    "}",
+    "// setTimeout(r, 10) in a comment is no call",
+  ].join("\n");
+  assert.deepEqual(found(loops), ["test-clock:5"]);
+});
+
 test("in a Rust source only the #[cfg(test)] items count as tests", () => {
   const source = [
     "pub fn now() -> u64 { SystemTime::now() }",
