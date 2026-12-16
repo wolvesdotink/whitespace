@@ -1560,6 +1560,9 @@ fn segment(marker: u8, body: &[u8]) -> Vec<u8> {
     out
 }
 
+/// A change to the body of a JPEG frame header.
+type FrameChange = fn(&mut Vec<u8>);
+
 /// Each check of the JPEG walk refuses its own case with its own reason,
 /// so a check that is removed fails here even where the decoder would
 /// refuse the file too. The parts make an 8 by 8 grey baseline JPEG whose
@@ -1715,45 +1718,42 @@ fn each_jpeg_header_check_gives_its_reason() {
             "marker {marker:#04x}"
         );
     }
-    let frame = |change: &dyn Fn(&mut Vec<u8>)| {
+    let frame = |change: FrameChange| {
         let mut body = frame_body.to_vec();
         change(&mut body);
         build(&[&soi, &dqt, &dht, &segment(0xC0, &body), &sos, &data, &eoi])
     };
-    let frame_cases: [(&dyn Fn(&mut Vec<u8>), &str); 11] = [
-        (&|b| b.truncate(5), "a short JPEG frame header"),
-        (&|b| b.push(0), "a JPEG frame header of the wrong length"),
+    let frame_cases: [(FrameChange, &str); 11] = [
+        (|b| b.truncate(5), "a short JPEG frame header"),
+        (|b| b.push(0), "a JPEG frame header of the wrong length"),
+        (|b| b.truncate(8), "a JPEG frame header of the wrong length"),
+        (|b| b[7] = 0x01, "a JPEG sampling factor outside 1 to 4"),
+        (|b| b[7] = 0x15, "a JPEG sampling factor outside 1 to 4"),
+        (|b| b[0] = 12, "a JPEG of other than 8 bits"),
         (
-            &|b| b.truncate(8),
-            "a JPEG frame header of the wrong length",
-        ),
-        (&|b| b[7] = 0x01, "a JPEG sampling factor outside 1 to 4"),
-        (&|b| b[7] = 0x15, "a JPEG sampling factor outside 1 to 4"),
-        (&|b| b[0] = 12, "a JPEG of other than 8 bits"),
-        (
-            &|b| b[1..3].copy_from_slice(&[0, 0]),
+            |b| b[1..3].copy_from_slice(&[0, 0]),
             "a JPEG with width or height 0",
         ),
         (
-            &|b| b[3..5].copy_from_slice(&[0, 0]),
+            |b| b[3..5].copy_from_slice(&[0, 0]),
             "a JPEG with width or height 0",
         ),
         (
-            &|b| {
+            |b| {
                 b[5] = 2;
                 b.extend_from_slice(&[2, 0x11, 0]);
             },
             "a JPEG with other than 1 or 3 components",
         ),
         (
-            &|b| {
+            |b| {
                 b[5] = 3;
                 b.extend_from_slice(&[2, 0x11, 0, 1, 0x11, 0]);
             },
             "two JPEG components with one identifier",
         ),
         (
-            &|b| {
+            |b| {
                 b[5] = 3;
                 b.extend_from_slice(&[2, 0x11, 0, 2, 0x11, 0]);
             },
