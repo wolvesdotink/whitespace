@@ -15,7 +15,8 @@
 //! are 0, and only the first directory and its chain may name a next
 //! directory. So the block carries nothing the reader did not check. Every offset is checked against the block, no directory is read
 //! twice, at most [`MAX_DIRECTORIES`] are read, and the entry count is
-//! bounded by the block size, so the work is linear in the block.
+//! bounded by the block size, so the work is linear in the block, apart
+//! from sorting the tags of each directory once.
 
 use crate::{Orientation, PersonalMetadata, Refusal};
 
@@ -346,9 +347,9 @@ pub(crate) fn read(block: &[u8]) -> Result<Exif, Refusal> {
             pending.push((next, Directory::Next));
         }
         // Readers differ on which of two entries with one tag they take.
-        // The entry count is bounded by the block, so this is quadratic in
-        // at most a few thousand entries; real directories hold a few dozen.
-        if (1..entries.len()).any(|k| entries[..k].iter().any(|e| e.tag == entries[k].tag)) {
+        let mut tags: Vec<u16> = entries.iter().map(|e| e.tag).collect();
+        tags.sort_unstable();
+        if tags.windows(2).any(|pair| pair[0] == pair[1]) {
             return Err(Refusal::Malformed(
                 "an EXIF tag occurs twice in a directory",
             ));
