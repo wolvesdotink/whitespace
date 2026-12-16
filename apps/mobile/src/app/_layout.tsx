@@ -12,12 +12,21 @@ import { ThemeProvider as NavigationThemeProvider, Stack } from "expo-router";
 import { useLocale } from "expo-router/react-navigation";
 import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
-import { type ComponentRef, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type ComponentRef,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useIntl } from "react-intl";
 import { AccessibilityInfo, AppState, Platform, StyleSheet, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { Announcements } from "../components/Announcements";
 import { I18nProvider } from "../i18n/I18nProvider";
+import { DocumentTitle } from "../navigation/DocumentTitle";
 import { needsOnboarding, SessionProvider, useSession } from "../session/SessionProvider";
 import { navigationTheme, STATUS_BAR_STYLE } from "../theme/navigation";
 
@@ -72,6 +81,11 @@ function hideLaunchScreen() {
 }
 
 const STACK_OPTIONS = { headerShown: false } as const;
+
+/** Every screen of the stack names the browser tab while it is on screen. */
+function titledScreen({ options, children }: { options: { title?: string }; children: ReactNode }) {
+  return <DocumentTitle title={options.title}>{children}</DocumentTitle>;
+}
 
 export default function RootLayout() {
   return (
@@ -181,7 +195,7 @@ function ThemedApp() {
  * system font size on iOS, and its bar has a fixed height, so a title that
  * did grow would be cut off. Screens show their own headings with `Text`,
  * which always follows the system font size. A screen's `title` option still
- * names the browser tab on the web.
+ * names the browser tab on the web, through `DocumentTitle`.
  */
 function Navigation() {
   const { colors } = useTheme();
@@ -257,7 +271,7 @@ function Routes({
 }) {
   const intl = useIntl();
   return (
-    <Stack screenOptions={STACK_OPTIONS}>
+    <Stack screenOptions={STACK_OPTIONS} screenLayout={titledScreen}>
       {/* A start during onboarding lands on the tabs' URL, so it names
           where to go instead of the first screen that is open. The pages
           outside the tabs are open while the session loads and where no
