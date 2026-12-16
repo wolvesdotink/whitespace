@@ -49,7 +49,7 @@ fn wrap<T>(result: crate::Result<T>) -> JsResult<T> {
 /// [`MAX_TIME`].
 fn time(value: f64) -> JsResult<u64> {
     if (0.0..=MAX_TIME).contains(&value) && value.fract() == 0.0 {
-        #[allow(
+        #[expect(
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,
             reason = "the checks above make the cast exact"
@@ -63,7 +63,7 @@ fn time(value: f64) -> JsResult<u64> {
 /// Converts a protocol timestamp after checking it against the adapter's
 /// year-9999 ceiling.
 fn number(value: u64) -> JsResult<f64> {
-    #[allow(
+    #[expect(
         clippy::cast_precision_loss,
         reason = "MAX_TIME is below 2^53, so every value it lets through converts exactly"
     )]
@@ -385,7 +385,7 @@ impl ViewerState {
 
     /// Verifies a published post.
     #[wasm_bindgen(js_name = verifyPost)]
-    #[allow(clippy::too_many_arguments, reason = "the inputs of posts section 11")]
+    #[expect(clippy::too_many_arguments, reason = "the inputs of posts section 11")]
     pub fn verify_post(
         &self,
         record: &[u8],

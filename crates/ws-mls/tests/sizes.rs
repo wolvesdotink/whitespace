@@ -95,7 +95,7 @@ fn measure(members: usize) -> Sizes {
     }
 }
 
-#[allow(clippy::print_stdout, reason = "the table is what this test reports")]
+#[expect(clippy::print_stdout, reason = "the table is what this test reports")]
 fn print(rows: &[Sizes]) {
     println!(
         "| Members | Key package | Add commit | Welcome | of which ratchet tree | Remove commit | Application overhead |"

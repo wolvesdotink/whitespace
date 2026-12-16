@@ -35,10 +35,6 @@ mod points {
 
     /// A named point in the code.
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-    #[allow(
-        clippy::enum_variant_names,
-        reason = "every point so far is in the key standing lookup"
-    )]
     pub(crate) enum Point {
         /// A key standing lookup holds the shared locks on the device keys
         /// it answers for and has read their records. It has read neither

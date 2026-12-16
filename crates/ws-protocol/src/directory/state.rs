@@ -847,7 +847,7 @@ impl DirectoryState {
     /// then as for [`PublishedPost::verify_bytes`]. A signer without
     /// standing that counts at `now` fails with [`Error::WrongSigner`] at
     /// the step that looks it up.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the inputs of posts section 11, one by one"
     )]

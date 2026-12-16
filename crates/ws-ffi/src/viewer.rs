@@ -306,7 +306,7 @@ impl ViewerState {
     /// wrong length, then the errors of posts section 11 in its order. A
     /// signer without standing that counts fails with
     /// [`WrongSigner`](ErrorCode::WrongSigner).
-    #[allow(clippy::too_many_arguments, reason = "the inputs of posts section 11")]
+    #[expect(clippy::too_many_arguments, reason = "the inputs of posts section 11")]
     pub fn verify_post(
         &self,
         record: &[u8],

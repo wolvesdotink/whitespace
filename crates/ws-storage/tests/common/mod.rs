@@ -283,7 +283,7 @@ impl Fixture {
         )
     }
 
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "one per field of the page it signs"
     )]

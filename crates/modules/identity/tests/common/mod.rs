@@ -654,7 +654,7 @@ impl Hub {
 }
 
 /// The `Whitespace-Signature` value for a request.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "one per part of the request under test"
 )]

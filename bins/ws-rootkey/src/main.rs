@@ -47,7 +47,7 @@
 //! or prints the reason on standard error and exits with 1, or 2 for a
 //! wrong command line.
 
-#![allow(
+#![expect(
     clippy::print_stdout,
     clippy::print_stderr,
     reason = "a command-line program: its output goes to stdout, its errors to stderr"

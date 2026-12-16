@@ -72,7 +72,7 @@ Example: `TESTED_HOLDERS` in `bins/ws-api/src/metering.rs` says how many account
 
 A comment says why, or what a reader cannot see from the code: the protocol section, the invariant, the case that broke. It does not repeat the code. When you change code, change its comment in the same commit. Do not delete a comment you do not understand; find out what it guards.
 
-Every public item has a doc comment (`missing_docs`). Every `#[allow]` says why in its `reason`.
+Every public item has a doc comment (`missing_docs`). An exception to a lint is an `#[expect]` that says why in its `reason`: unlike `#[allow]`, it fails the build once the code no longer needs it. Clippy refuses an outer `#[allow]` (`allow_attributes`). The inner `#![allow(dead_code)]` at the top of the shared test helpers stays an `allow`, because some test targets use every helper and an `expect` would fail there.
 
 ## Small, verifiable steps
 

@@ -18,8 +18,10 @@ missing_docs = "warn"
 # AGENTS.md says what each lint is for. Clippy runs with -D warnings.
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
-# An exception states its reason in the attribute: #[allow(lint, reason = "...")].
+# An exception states its reason in the attribute, and is an expect, which
+# fails once the code no longer needs it: #[expect(lint, reason = "...")].
 allow_attributes_without_reason = "warn"
+allow_attributes = "warn"
 dbg_macro = "warn"
 todo = "warn"
 unimplemented = "warn"

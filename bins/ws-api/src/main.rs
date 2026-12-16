@@ -14,7 +14,7 @@
 //! binds them only if they match (see [`ws_api::hosted::adopt`]), then
 //! exits. It needs the same settings as the server.
 
-#![allow(
+#![expect(
     clippy::print_stdout,
     clippy::print_stderr,
     reason = "a command-line program: the OpenAPI document and the grant key go to stdout, startup errors to stderr"

@@ -793,7 +793,7 @@ fn run_sequence(ops: &[Op], stats: &Stats) -> Result<(), TestCaseError> {
     Ok(())
 }
 
-#[allow(
+#[expect(
     clippy::print_stderr,
     reason = "reports how much of the model the run reached"
 )]

@@ -32,7 +32,7 @@ After a route changes: `cargo run -p ws-api -- --print-openapi > api/openapi.jso
 | Formatting | `cargo fmt --all --check`, Biome (`pnpm check`) |
 | No clippy warnings | `cargo clippy ... -D warnings` (`pnpm check`, CI job `rust`) |
 | No panic or wrap-around on bytes from strangers | clippy lints for indexing, arithmetic, casts and unwraps, and the calls listed in `clippy.toml`, at the top of `lib.rs` in `ws-crypto`, `ws-protocol`, `ws-storage-http`, `ws-core` (not every panic, see docs/engineering.md); `scripts/rules.mjs`: `hostile-lints` |
-| Every `#[allow]` states its reason | clippy `allow_attributes_without_reason` |
+| An exception to a lint is an `#[expect]` with a reason, so it fails once nothing needs it | clippy `allow_attributes`, `allow_attributes_without_reason` |
 | No `dbg!`, `todo!`, `unimplemented!`, prints in libraries | clippy `dbg_macro`, `todo`, `unimplemented`, `print_stdout`, `print_stderr` |
 | Every public Rust item is documented | `missing_docs` in `Cargo.toml` |
 | A catch-all match arm never stands for a single variant | clippy `match_wildcard_for_single_variants` |
