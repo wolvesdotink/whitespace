@@ -194,8 +194,9 @@ const ACCEPT_ERROR_PAUSE: Duration = Duration::from_millis(100);
                        `Access-Control-Request-Method`, for a method of a path gets 204 with the \
                        path's methods, `Access-Control-Allow-Headers: whitespace-signature, \
                        content-type, x-request-id` and `Access-Control-Max-Age: 7200`; for another \
-                       method it gets 405, and for an unknown path 404. Preflights count in the \
-                       rate limit class `preflight`.",
+                       method it gets 405, and for an unknown path 404. A preflight for a route's \
+                       path counts in the rate limit class `preflight`, one for an unknown path \
+                       in `other`.",
         license(name = "AGPL-3.0-only", identifier = "AGPL-3.0-only"),
     ),
     components(schemas(Problem)),

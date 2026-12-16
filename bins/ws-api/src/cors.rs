@@ -17,8 +17,10 @@
 //!   rate limiter's 429, the body limit's 413, the timeout's 503, and the
 //!   framework's 404 and 405.
 //! - [`preflight`] answers CORS preflights, inside the rate limiter, which
-//!   counts them in [`LimitClass::Preflight`](ws_core::LimitClass) and
-//!   never in the class of the route they ask about. A preflight for a
+//!   counts one for a route's path in
+//!   [`LimitClass::Preflight`](ws_core::LimitClass), never in the class of
+//!   the route it asks about, and one for a path no route matches in
+//!   [`LimitClass::Other`](ws_core::LimitClass). A preflight for a
 //!   method of the path gets 204 with the path's methods, the request
 //!   headers of [`allow_headers`] and [`MAX_AGE_SECS`]. A preflight for a
 //!   method the path does not have gets the 405 problem a request with that

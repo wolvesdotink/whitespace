@@ -98,8 +98,8 @@ classes! {
     /// assigns it.
     Other = "other",
     /// CORS preflights: `OPTIONS` with `Access-Control-Request-Method`,
-    /// to any path. Only the API server assigns it, so a preflight never
-    /// spends the budget of the route it asks about.
+    /// to the path of a route. Only the API server assigns it, so a
+    /// preflight never spends the budget of the route it asks about.
     Preflight = "preflight",
     /// Reserving an account id and creating an account. No account exists
     /// yet, so only the client budget applies.

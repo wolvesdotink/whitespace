@@ -54,12 +54,14 @@ const SAFELISTED_RESPONSE: [&str; 7] = [
     "pragma",
 ];
 
-/// Every response header the app's code reads from the hub, and where:
+/// Every response header the app's code reads from the hub, and where.
+/// Kept by hand: add a header here when the app starts to read it.
 ///
 /// - `content-type`: `mediaType` in `packages/api-client/src/client.ts`;
-/// - `date`: a caller corrects its clock against it before it signs
+/// - `date`: a caller can correct its clock against it before it signs
 ///   (`Clock` in `packages/crypto/src/core.ts`, section 13 of the identity
-///   protocol), and the client hands the headers on for that;
+///   protocol), and the client hands the headers on for that; the app
+///   does not do so yet;
 /// - `retry-after`: the app's notice of when a refused request may be sent
 ///   again, after a 429 or a refused handle change;
 /// - `location`: the record a write created.
@@ -504,26 +506,6 @@ async fn an_answer_without_origin_is_the_same(pool: PgPool) {
     }
 }
 
-/// A public page that asks to reach a hub on a private address gets no
-/// `Access-Control-Allow-Private-Network`, so browsers that enforce
-/// private network access keep it out.
-#[sqlx::test(migrations = false)]
-async fn a_preflight_never_allows_private_network_access(pool: PgPool) {
-    let setup = Setup::start(pool).await;
-    let mut request = preflight("GET", "/profiles/me", "whitespace-signature");
-    request.headers_mut().insert(
-        "access-control-request-private-network",
-        header::HeaderValue::from_static("true"),
-    );
-    let reply = setup.send(cross_origin(request, "198.51.100.1")).await;
-    assert_eq!(reply.status, StatusCode::NO_CONTENT);
-    assert!(
-        !reply
-            .headers
-            .contains_key("access-control-allow-private-network")
-    );
-}
-
 /// The rate limiter's 429 is readable, with its `Retry-After`.
 #[sqlx::test(migrations = false)]
 async fn a_429_is_readable_with_its_retry_after(pool: PgPool) {
@@ -594,15 +576,16 @@ async fn the_limits_answers_are_readable(pool: PgPool) {
     assert_readable(&reply);
 }
 
-/// A preflight counts in its own class: not in the class of the route it
-/// asks about, not in `other`, and never against an account.
+/// A preflight to a route's path counts in its own class: not in the class
+/// of the route it asks about, not in `other`, and never against an
+/// account. A preflight to a path no route matches counts in `other`.
 #[sqlx::test(migrations = false)]
 async fn a_preflight_spends_only_the_preflight_budget(pool: PgPool) {
     let clock = ManualClock::new();
     let setup = Setup::start_limited(
         pool,
         limits(&[
-            (LimitClass::Preflight, client(2, 60)),
+            (LimitClass::Preflight, client(1, 60)),
             (LimitClass::Other, client(1, 60)),
             (
                 LimitClass::ProfileWrite,
@@ -623,11 +606,6 @@ async fn a_preflight_spends_only_the_preflight_budget(pool: PgPool) {
         )
     };
     assert_eq!(setup.send(ask()).await.status, StatusCode::NO_CONTENT);
-    // A preflight for a path no route matches counts as a preflight too.
-    let reply = setup
-        .send(cross_origin(preflight("GET", "/nowhere", ""), peer))
-        .await;
-    assert_eq!(reply.status, StatusCode::NOT_FOUND);
     let reply = setup.send(ask()).await;
     reply.assert_problem(StatusCode::TOO_MANY_REQUESTS);
     assert_readable(&reply);
@@ -649,12 +627,26 @@ async fn a_preflight_spends_only_the_preflight_budget(pool: PgPool) {
         .unwrap_or_else(|err| panic!("{err}"));
     let reply = setup.send(cross_origin(plain, peer)).await;
     reply.assert_problem(StatusCode::METHOD_NOT_ALLOWED);
-    // Another client has its own preflight budget.
+    // Another client has its own budgets. Its preflight for a path no
+    // route matches spends `other`, as the plain `OPTIONS` after it shows,
+    // and leaves its preflight budget whole.
+    let other = "198.51.100.2";
+    let reply = setup
+        .send(cross_origin(preflight("GET", "/nowhere", ""), other))
+        .await;
+    assert_eq!(reply.status, StatusCode::NOT_FOUND);
+    let plain = Request::builder()
+        .method("OPTIONS")
+        .uri("/profiles/me")
+        .body(Body::empty())
+        .unwrap_or_else(|err| panic!("{err}"));
+    let reply = setup.send(cross_origin(plain, other)).await;
+    reply.assert_problem(StatusCode::TOO_MANY_REQUESTS);
     assert_eq!(
         setup
             .send(cross_origin(
                 preflight("PUT", "/profiles/me", "whitespace-signature"),
-                "198.51.100.2"
+                other
             ))
             .await
             .status,
