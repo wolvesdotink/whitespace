@@ -33,8 +33,8 @@
 //! every decoder that computes the same transform agrees with both.
 //!
 //! This software is based in part on the work of the Independent JPEG
-//! Group. The routines follow libjpeg-turbo's source, under the IJG licence
-//! and the 3-clause BSD licence; the crate README gives the notices.
+//! Group. The routines follow libjpeg-turbo's source, under the IJG
+//! licence; `licenses/libjpeg-turbo` in this crate holds the notices.
 
 use crate::Refusal;
 use crate::entropy::{Blocks, Coefficients};

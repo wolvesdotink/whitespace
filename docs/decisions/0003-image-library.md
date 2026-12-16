@@ -54,7 +54,7 @@ The first version decoded JPEG with zune-jpeg, compared its pixels with Pillow's
 
 Each fix assumed that one more rule would make the two decoders agree on everything the walk accepts. The walk already read every Huffman code of the scan; what a baseline decoder adds is arithmetic on blocks of 64 values. So the crate now does that arithmetic itself, following libjpeg-turbo 2.1.5's default path routine by routine: `jpeg_idct_islow` for the inverse DCT, the range-limit table of `prepare_range_limit_table`, the smooth and plain upsamplers of `jdsample.c` with `jinit_upsampler`'s choice between them, and the colour conversion of `jdcolor.c`. The walk refuses every block outside the bounds where libjpeg-turbo's C and SIMD routines agree: a DC value outside 11 bits, a dequantised coefficient or 16-bit sum outside 16 bits, and an output of the inverse DCT outside -512 to 511. A comparison with Pillow of 20,539 files found every accepted file equal, byte for byte, and a differential fuzz found no difference (M, the crate README gives the numbers). Files Pillow writes at every quality stay far inside the bounds: the largest output of the inverse DCT was 376 of 511 (M).
 
-This software is based in part on the work of the Independent JPEG Group. The routines were written from libjpeg-turbo's source, under the IJG licence and the 3-clause BSD licence; none of its source is copied or built.
+This software is based in part on the work of the Independent JPEG Group. The routines were written in Rust from libjpeg-turbo's source, which is under the IJG licence; none of its source is copied or built, and `crates/ws-imaging/licenses/libjpeg-turbo` holds the IJG README file and the notices of the files followed.
 
 Rejected:
 
