@@ -1963,6 +1963,17 @@ fn fill_bytes_before_a_restart_marker_pass() {
             assert_eq!((info.width, info.height), (16, 8));
         }
         assert!(inspect(&plain, ImageType::Jpeg).is_ok());
+        // Fill bytes before a table, the frame header and the scan header.
+        let mut headers = plain.clone();
+        for marker in [0xDA, 0xC4, sof, 0xDB] {
+            let at = headers
+                .windows(2)
+                .position(|w| w == [0xFF, marker])
+                .unwrap();
+            headers.splice(at..at, [0xFF, 0xFF]);
+        }
+        assert!(inspect(&headers, ImageType::Jpeg).is_ok());
+        assert_eq!(decode(&headers), pixels);
         // Fill bytes before 0x00 are not a stuffed byte to the walk.
         let mut stuffed = plain.clone();
         let rst = stuffed.windows(2).position(|w| w == [0xFF, 0xD0]).unwrap();
