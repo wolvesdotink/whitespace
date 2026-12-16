@@ -326,3 +326,63 @@ async fn a_scan_whose_request_went_away_keeps_its_verdict_and_its_slot(pool: PgP
         .assert_status(StatusCode::CREATED);
     assert_eq!(scanner.seen().calls, 2);
 }
+
+/// A scanner that panics on its first scan and accepts every later one.
+#[derive(Default)]
+struct PanicsOnce {
+    calls: Mutex<usize>,
+}
+
+impl Scanner for PanicsOnce {
+    fn version(&self) -> &str {
+        "test: panics once"
+    }
+
+    fn max_input_bytes(&self) -> u64 {
+        u64::MAX
+    }
+
+    fn scan(&self, _: &[u8], _: ImageType) -> Result<(), Refusal> {
+        let mut calls = self.calls.lock().unwrap_or_else(PoisonError::into_inner);
+        *calls += 1;
+        if *calls == 1 {
+            drop(calls);
+            panic!("the test scanner panics on purpose");
+        }
+        Ok(())
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_scanner_panic_keeps_no_verdict_and_the_retry_scans_again(pool: PgPool) {
+    let scanner = Arc::new(PanicsOnce::default());
+    let storage = Arc::new(FakeStorage::new());
+    let hosted = HostedMedia::new(
+        storage.clone(),
+        GrantKey::from_seed(&GRANT_SEED),
+        BASE_URL,
+        Limits {
+            lease_term_secs: TERM,
+            ..Limits::default()
+        },
+    )
+    .unwrap_or_else(|err| panic!("{err}"))
+    .with_scanner(Arc::clone(&scanner) as Arc<dyn Scanner>, NonZeroUsize::MIN);
+    let site = Site::build_with(pool, |media| media, Some(hosted.clone()), storage).await;
+    let quill = site.creator(account(1), 1).await;
+    let bytes = object(1, 100);
+    site.storage.put(&bytes);
+    let manifest = quill.manifest(&[&bytes]);
+    let reply = site.register(&quill, &manifest).await;
+    assert_eq!(reply.status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(kept_verdicts(&site.pool).await, 0);
+    // The turn and the slot were freed: the retry scans at once.
+    site.register(&quill, &manifest)
+        .await
+        .assert_status(StatusCode::CREATED);
+    assert_eq!(
+        *scanner.calls.lock().unwrap_or_else(PoisonError::into_inner),
+        2
+    );
+    assert_eq!(hosted.scans.waiting(), 0);
+}
