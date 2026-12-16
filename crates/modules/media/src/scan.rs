@@ -222,22 +222,36 @@ pub(crate) const fn detail(code: Code) -> &'static str {
     }
 }
 
+/// The problem code for each code of [`Refusal::code`], as the README's
+/// table of refusals names it: the scanner's code with `image_` in front.
+/// `unsupported_type` maps to `image_malformed`: `ws-imaging` answers it
+/// only for AVIF and HEIC, and the hub scans only JPEG, PNG and WebP, so
+/// no input reaches it.
+const REFUSAL_CODES: [(&str, Code); 9] = [
+    ("type_mismatch", Code::ImageTypeMismatch),
+    ("unsupported_type", Code::ImageMalformed),
+    ("over_limit", Code::ImageOverLimit),
+    ("truncated", Code::ImageTruncated),
+    ("trailing_data", Code::ImageTrailingData),
+    ("malformed", Code::ImageMalformed),
+    ("unsupported_orientation", Code::ImageUnsupportedOrientation),
+    ("location_metadata", Code::ImageLocationMetadata),
+    ("personal_metadata", Code::ImagePersonalMetadata),
+];
+
 /// The problem code for a refusal of the scanner. `Refusal` may gain
-/// variants; the hub refuses an image for a reason it does not know as
-/// malformed, never accepts it.
+/// variants: the hub refuses an image for a code it does not know as
+/// malformed, never accepts it, and a test of the codes `ws-imaging`
+/// documents fails until the new code has its row.
 fn refusal_code(refusal: &Refusal) -> Code {
-    match refusal {
-        Refusal::TypeMismatch { .. } => Code::ImageTypeMismatch,
-        Refusal::UnsupportedType(_) => Code::MediaTypeNotSupported,
-        Refusal::OverLimit(_) => Code::ImageOverLimit,
-        Refusal::Truncated => Code::ImageTruncated,
-        Refusal::TrailingData => Code::ImageTrailingData,
-        Refusal::UnsupportedOrientation => Code::ImageUnsupportedOrientation,
-        Refusal::LocationMetadata => Code::ImageLocationMetadata,
-        Refusal::PersonalMetadata(_) => Code::ImagePersonalMetadata,
-        Refusal::Malformed(_) => Code::ImageMalformed,
-        _ => Code::ImageMalformed,
-    }
+    code_for(refusal.code())
+}
+
+fn code_for(refusal: &str) -> Code {
+    REFUSAL_CODES
+        .iter()
+        .find(|(known, _)| *known == refusal)
+        .map_or(Code::ImageMalformed, |(_, code)| *code)
 }
 
 /// The scan slots of the hub and the turn of each account, see the module
@@ -435,6 +449,75 @@ mod tests {
         }
         assert_eq!(Verdict::parse("over_limit"), None);
         assert_eq!(Verdict::parse(""), None);
+    }
+
+    /// The codes in the first column of the table under `heading` in
+    /// `markdown`.
+    fn table_codes(markdown: &str, heading: &str) -> Vec<String> {
+        let section = markdown
+            .split(heading)
+            .nth(1)
+            .unwrap_or_else(|| panic!("no section {heading}"));
+        section
+            .lines()
+            .skip_while(|line| !line.starts_with('|'))
+            .take_while(|line| line.starts_with('|'))
+            .filter_map(|line| {
+                let cell = line.split('|').nth(1)?.trim();
+                Some(cell.strip_prefix('`')?.strip_suffix('`')?.to_owned())
+            })
+            .collect()
+    }
+
+    /// Every refusal `ws-imaging` gives, by the codes its README lists and
+    /// the codes its `Refusal::code` returns, has the code the media
+    /// README's table names: a new refusal fails here until it has a row
+    /// in `REFUSAL_CODES`.
+    #[test]
+    fn every_refusal_of_the_scanner_has_its_code() {
+        let mut documented = table_codes(
+            include_str!("../../../ws-imaging/README.md"),
+            "## Refusals",
+        );
+        let source = include_str!("../../../ws-imaging/src/error.rs");
+        let code_fn = source
+            .split("pub const fn code(&self)")
+            .nth(1)
+            .and_then(|rest| rest.split("\n    }\n").next())
+            .unwrap_or_else(|| panic!("no Refusal::code in ws-imaging"));
+        let mut returned: Vec<String> = code_fn
+            .lines()
+            .filter_map(|line| Some(line.split("=> \"").nth(1)?.split('"').next()?.to_owned()))
+            .collect();
+        documented.sort();
+        returned.sort();
+        assert_eq!(documented, returned, "ws-imaging's README and code differ");
+        let mut mapped: Vec<String> = REFUSAL_CODES
+            .iter()
+            .map(|(code, _)| (*code).to_owned())
+            .collect();
+        mapped.sort();
+        assert_eq!(mapped, documented, "REFUSAL_CODES and ws-imaging differ");
+
+        let named = table_codes(include_str!("../README.md"), "A refusal of the scanner");
+        for refusal in &documented {
+            let code = code_for(refusal);
+            if refusal == "unsupported_type" {
+                assert_eq!(code, Code::ImageMalformed);
+                continue;
+            }
+            assert_eq!(code.as_str(), format!("image_{refusal}"));
+            assert!(named.iter().any(|name| name == code.as_str()), "{code:?}");
+        }
+        // Every code the scan can give is a verdict the store keeps, and
+        // every such verdict comes from a refusal.
+        let given: Vec<Code> = documented.iter().map(|refusal| code_for(refusal)).collect();
+        for code in Code::IMAGE {
+            assert!(given.contains(&code), "{code:?} comes from no refusal");
+        }
+        for code in given {
+            assert!(Code::IMAGE.contains(&code), "{code:?} is no verdict");
+        }
     }
 
     #[test]

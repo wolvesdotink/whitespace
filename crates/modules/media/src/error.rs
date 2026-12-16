@@ -157,11 +157,11 @@ impl Code {
         Self::ImagePersonalMetadata,
     ];
 
-    /// The codes of a scan's refusal, one for each refusal of `ws-imaging`
-    /// apart from `unsupported_type`, which the hub answers with
-    /// `media_type_not_supported`.
-    pub const IMAGE: [Self; 9] = [
-        Self::MediaTypeNotSupported,
+    /// The codes of a scan's refusal, which the store keeps as verdicts:
+    /// one for each refusal of `ws-imaging` apart from `unsupported_type`,
+    /// which no input the hub scans reaches. `media_type_not_supported` is
+    /// no verdict: the hub answers it before it asks the provider anything.
+    pub const IMAGE: [Self; 8] = [
         Self::ImageTypeMismatch,
         Self::ImageOverLimit,
         Self::ImageTruncated,

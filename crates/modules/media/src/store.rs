@@ -1326,14 +1326,14 @@ async fn scan_in_turn(
 }
 
 /// What a kept verdict is kept under, see [`crate::scan`].
-struct VerdictKey {
-    id: ContentId,
-    size: i64,
-    media_type: i32,
-    scanner: String,
+pub(crate) struct VerdictKey {
+    pub(crate) id: ContentId,
+    pub(crate) size: i64,
+    pub(crate) media_type: i32,
+    pub(crate) scanner: String,
 }
 
-async fn kept_verdict(pool: &PgPool, key: &VerdictKey) -> Result<Option<Verdict>, Failure> {
+pub(crate) async fn kept_verdict(pool: &PgPool, key: &VerdictKey) -> Result<Option<Verdict>, Failure> {
     let text: Option<String> = sqlx::query_scalar(
         "SELECT verdict FROM media.scanned_objects
          WHERE content_id = $1 AND size = $2 AND media_type = $3 AND scanner = $4",
@@ -1351,7 +1351,11 @@ async fn kept_verdict(pool: &PgPool, key: &VerdictKey) -> Result<Option<Verdict>
 /// Keeps `verdict`. The verdict is a function of the key, so a second
 /// writer of the same key writes the same verdict, and the first one
 /// stays.
-async fn keep_verdict(pool: &PgPool, key: &VerdictKey, verdict: Verdict) -> Result<(), Failure> {
+pub(crate) async fn keep_verdict(
+    pool: &PgPool,
+    key: &VerdictKey,
+    verdict: Verdict,
+) -> Result<(), Failure> {
     sqlx::query(
         "INSERT INTO media.scanned_objects (content_id, size, media_type, scanner, verdict)
          VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING",

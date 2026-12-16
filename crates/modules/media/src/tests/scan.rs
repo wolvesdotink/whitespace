@@ -17,6 +17,7 @@ use super::common::{
     BASE_URL, FakeStorage, GRANT_SEED, Site, TERM, WAIT_LIMIT, account, images, object,
 };
 use crate::scan::Verdict;
+use crate::store::{VerdictKey, keep_verdict, kept_verdict};
 use crate::{GrantKey, HostedMedia, ImageScanner, Limits, Scanner};
 
 /// What [`HeldScanner`] saw.
@@ -901,10 +902,14 @@ struct Versioned {
 
 impl Versioned {
     fn new(version: &'static str) -> Arc<Self> {
-        Arc::new(Self {
+        Arc::new(Self::new_inner(version))
+    }
+
+    fn new_inner(version: &'static str) -> Self {
+        Self {
             version,
             calls: Mutex::new(0),
-        })
+        }
     }
 
     fn calls(&self) -> usize {
@@ -1027,4 +1032,39 @@ fn the_image_scanner_gives_the_pinned_verdicts() {
              the hub does not reuse verdicts the old scanner kept, and then pin the new verdict here"
         );
     }
+    // Every verdict the hub keeps is in the table.
+    let mut covered: Vec<&str> = table.iter().map(|(_, _, _, pinned)| *pinned).collect();
+    covered.sort_unstable();
+    covered.dedup();
+    let mut kept: Vec<&str> = std::iter::once("accepted")
+        .chain(crate::Code::IMAGE.iter().map(|code| code.as_str()))
+        .collect();
+    kept.sort_unstable();
+    assert_eq!(covered, kept);
+}
+
+/// Every verdict the code can give is one the table of verdicts holds and
+/// reads back: a verdict the table refused would answer 500 and decode a
+/// hostile file again on every try.
+#[sqlx::test(migrations = false)]
+async fn the_table_keeps_every_verdict(pool: PgPool) {
+    let (site, _) = site_with(pool, Arc::new(Versioned::new_inner("test: table")), 1).await;
+    let verdicts =
+        std::iter::once(Verdict::Accepted).chain(crate::Code::IMAGE.into_iter().map(Verdict::Refused));
+    for (seed, verdict) in (1..).zip(verdicts) {
+        let key = VerdictKey {
+            id: ContentId::of(&object(seed, 100)),
+            size: 100,
+            media_type: 1,
+            scanner: "test: table".to_owned(),
+        };
+        keep_verdict(&site.pool, &key, verdict)
+            .await
+            .unwrap_or_else(|err| panic!("{verdict:?}: {err:?}"));
+        let kept = kept_verdict(&site.pool, &key)
+            .await
+            .unwrap_or_else(|err| panic!("{verdict:?}: {err:?}"));
+        assert_eq!(kept, Some(verdict));
+    }
+    assert_eq!(kept_verdicts(&site.pool).await, 9);
 }

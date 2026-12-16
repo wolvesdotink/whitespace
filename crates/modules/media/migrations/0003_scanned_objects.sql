@@ -19,7 +19,6 @@ CREATE TABLE scanned_objects (
     scanner text NOT NULL CHECK (octet_length(scanner) BETWEEN 1 AND 1024),
     verdict text NOT NULL CHECK (verdict IN (
         'accepted',
-        'media_type_not_supported',
         'image_type_mismatch',
         'image_over_limit',
         'image_truncated',
