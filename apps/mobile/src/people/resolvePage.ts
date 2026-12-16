@@ -1,8 +1,9 @@
 // Finds which account a page address names, and what to say when it names
-// none. The hub answers a handle nobody has, a handle held after a change
+// none. The handle decides: a handle that has a profile shows that profile,
+// whatever account id the address carries, since anyone can put any id in
+// a link. The hub answers a handle nobody has, a handle held after a change
 // and the handle of a deleted account the same way (profiles README,
-// "Decisions"), so only an address that also carries the account id can
-// tell them apart.
+// "Decisions"), so the account id only explains such an answer.
 
 import { checkHandle, normalizeHandle } from "../profile/rules";
 import type { AccountApi, PublicProfile } from "../session/controller";
@@ -13,7 +14,7 @@ export type PageTarget =
   | { readonly kind: "found"; readonly profile: PublicProfile }
   /** The handle is this account's own. */
   | { readonly kind: "own" }
-  /** The account behind the link now has another handle. */
+  /** No profile has the handle, and the account behind the link now has another one. */
   | { readonly kind: "moved"; readonly profile: PublicProfile }
   /** The account behind the link was deleted. */
   | { readonly kind: "deleted" }
@@ -23,7 +24,7 @@ export type PageTarget =
 
 /** The handle as the hub stores it, from an address that may start with `@`. */
 export function handleOf(value: string): string {
-  return normalizeHandle(value.replace(/^@/, ""));
+  return normalizeHandle(value.trim().replace(/^@/, ""));
 }
 
 export async function resolvePage(
@@ -37,9 +38,7 @@ export async function resolvePage(
   const read = await api.readProfileByHandle(handle);
   if (!read.ok) return { kind: "error", problem: read.problem };
   const profile = read.value;
-  // A handle that names another account than the link did was given up and
-  // taken again: the link meant the account, not the handle.
-  if (profile !== null && (account === null || profile.account === account)) {
+  if (profile !== null) {
     return profile.account === api.account ? { kind: "own" } : { kind: "found", profile };
   }
   if (account === null) return { kind: "missing", handle };

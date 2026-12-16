@@ -204,12 +204,14 @@ describe("a page that is not there", () => {
     expect(await screen.findByRole("heading", { name: RTL_NAME })).toBeOnTheScreen();
   });
 
-  it("shows the account behind the link when someone else took its old handle", async () => {
+  it("shows the handle's own account when a link names another one", async () => {
+    // A link anyone can craft: the handle is B's, the account id is C's.
     const memory = memoryApi(world());
     await openPage(memory, `/u/${LONG_HANDLE}?account=${C}`);
-    expect(
-      await screen.findByRole("heading", { name: en["accountPage.movedTitle"] }),
-    ).toBeOnTheScreen();
+    expect(await screen.findByRole("heading", { name: LONG_NAME })).toBeOnTheScreen();
+    expect(screen.queryByText(en["accountPage.movedTitle"])).toBeNull();
+    expect(screen.queryByText(new RegExp(RTL_NAME))).toBeNull();
+    expect(memory.requests).not.toContain(`GET /profiles/by-account/${C}`);
   });
 
   it("says that a deleted account was deleted", async () => {

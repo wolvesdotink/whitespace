@@ -160,6 +160,13 @@ describe("finding a page by handle", () => {
     expect(screen).toHavePathname("/u/noa");
   });
 
+  it("takes a handle with spaces before its @", async () => {
+    await renderFind();
+    await fireEvent.changeText(field(), "  @noa ");
+    await fireEvent.press(screen.getByRole("link", { name: en["find.open"] }));
+    expect(screen).toHavePathname("/u/noa");
+  });
+
   it("says what is wrong with a handle only after a try, and stays", async () => {
     await renderFind();
     await fireEvent.changeText(field(), "no spaces");
