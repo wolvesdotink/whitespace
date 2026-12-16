@@ -13,9 +13,14 @@ export function Announcements({ api }: { api: AccountApi }) {
   const intl = useIntl();
   const current = useSnapshot(storesFor(api).announcer);
   const text = current === null ? "" : intl.formatMessage({ id: current.message }, current.values);
+  const id = current?.id ?? null;
+  // Keyed on the announcement, not its text: the same sentence said twice is spoken twice.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `text` follows `id`; a new locale alone says nothing new.
   useEffect(() => {
-    if (Platform.OS === "ios" && text !== "") AccessibilityInfo.announceForAccessibility(text);
-  }, [text]);
+    if (Platform.OS === "ios" && id !== null && text !== "") {
+      AccessibilityInfo.announceForAccessibility(text);
+    }
+  }, [id]);
   return (
     <View
       testID="announcements"
