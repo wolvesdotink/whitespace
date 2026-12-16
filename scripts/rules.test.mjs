@@ -363,6 +363,27 @@ test("Rust clocks and sleeps are caught under the names a test imports them by",
   ]);
   // Without the import, a function named sleep is someone else's.
   assert.deepEqual(found("fn a() {\n    sleep(5);\n}"), []);
+  // The past mistake: the rule missed a clock read written with its path,
+  // which is how this repository writes them, and a sleep through a module
+  // imported under another name.
+  const paths = [
+    "use tokio::time as tt;",
+    "fn a() {",
+    "    let t = std::time::SystemTime::now();",
+    "    let u = chrono::Utc::now();",
+    "    let o = time::OffsetDateTime::now_utc();",
+    "    let e = std::time::UNIX_EPOCH.elapsed();",
+    "    tt::sleep(STEP).await;",
+    "    let mine = MySystemTime::now();",
+    "}",
+  ].join("\n");
+  assert.deepEqual(found(paths), [
+    "test-clock:3",
+    "test-clock:4",
+    "test-clock:5",
+    "test-clock:6",
+    "test-clock:7",
+  ]);
 });
 
 test("test support files and cfg(all(test, ..)) items count as tests", () => {
@@ -409,6 +430,16 @@ test("JS clocks and waits are caught in every spelling", () => {
     "// setTimeout(r, 10) in a comment is no call",
   ].join("\n");
   assert.deepEqual(found(loops), ["test-clock:5"]);
+  // Code inside a template literal runs; its text does not. A unique name
+  // from the clock is the usual way such a read gets into a test.
+  const now = `Date${""}.now()`;
+  const templates = [
+    `const name = \`user-\${${now}}\`;`,
+    `const text = \`${now} is only text here\`;`,
+    `const nested = \`a \${ { at: \`b \${${now}} c\` }.at } d\`;`,
+    `const after = \`\${1} \\\` ${now}\`;`,
+  ].join("\n");
+  assert.deepEqual(found(templates), ["test-clock:1", "test-clock:3"]);
 });
 
 test("in a Rust source only the #[cfg(test)] items count as tests", () => {
@@ -558,6 +589,14 @@ test("a hostile crate may not turn its panic lints off, except one statement wit
     // also applies to tests, where the lint is off and the build fails.
     '#[cfg_attr(not(test), expect(clippy::indexing_slicing, reason = "the index is masked first"))]',
     "fn masked(i: u8) -> u8 { T[usize::from(i & 63)] }",
+    '#[cfg_attr(not(test), expect(clippy::indexing_slicing, reason = "the index is always in range"))]',
+    "pub(crate) const fn first(a: &[u8]) -> u8 { a[0] }",
+    '#[cfg_attr(not(test), expect(clippy::indexing_slicing, reason = "the index is always in range"))]',
+    "const unsafe fn second(a: &[u8]) -> u8 { a[1] }",
+    "fn g() {",
+    '    #[cfg_attr(not(test), expect(clippy::restriction, reason = "every lint of the group"))]',
+    "    let c = T[0];",
+    "}",
     "fn f() {",
     '    #[cfg_attr(not(test), expect(clippy::indexing_slicing, reason = "fine"))]',
     "    let c = T[0];",
@@ -571,9 +610,15 @@ test("a hostile crate may not turn its panic lints off, except one statement wit
     `${parse}:7`,
     `${parse}:9`,
     `${parse}:11`,
-    `${parse}:14`,
-    `${parse}:16`,
+    `${parse}:13`,
+    `${parse}:15`,
+    `${parse}:18`,
+    `${parse}:22`,
+    `${parse}:24`,
   ]);
+  // A file that ends inside an attribute is rustc's to refuse: no crash.
+  assert.deepEqual(found("fn f() {}\n#[allow(clippy::panic"), []);
+  assert.deepEqual(found("#[derive(Debug)]\n#[allow(clippy::panic"), []);
   // What passes: an exception on one statement or const item, counted; other
   // lints; tests; comments and strings.
   const fine = [

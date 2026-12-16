@@ -369,11 +369,11 @@ export function rustAttributes(text) {
       if (code[end] === "[") depth++;
       else if (code[end] === "]" && --depth === 0) break;
     }
+    // A file that ends inside an attribute: rustc refuses it, nothing to read.
+    if (end >= code.length) break;
     let after = end + 1;
     for (;;) {
-      const skip = /\s*/y;
-      skip.lastIndex = after;
-      after += skip.exec(code)[0].length;
+      while (/\s/.test(code[after] ?? "")) after++;
       if (!code.startsWith("#[", after)) break;
       let inner = 0;
       for (; after < code.length; after++) {
@@ -477,11 +477,13 @@ const RUST_SLEEP = /\b(?:thread|time)::sleep(?:_until)?\s*\(/g;
 /**
  * Names a Rust source imports for the clock types and the sleep functions:
  * `use std::time::SystemTime as Clock` makes `Clock::now` a wall clock
- * read, and `use tokio::time::sleep` makes a bare `sleep(..)` a sleep.
+ * read, `use tokio::time::sleep` makes a bare `sleep(..)` a sleep, and
+ * `use tokio::time as tt` makes `tt::sleep(..)` one.
  */
 function rustImports(code) {
   const clocks = [];
   const sleeps = [];
+  const modules = [];
   for (const [, path] of code.matchAll(/\buse\s+([^;]+);/g)) {
     for (const m of path.matchAll(/\b(SystemTime|OffsetDateTime|Utc|Local)\b(?:\s+as\s+(\w+))?/g)) {
       if (m[2] !== undefined) {
@@ -495,8 +497,9 @@ function rustImports(code) {
         sleeps.push(m[2] ?? m[1]);
       }
     }
+    for (const m of path.matchAll(/\b(?:time|thread)\s+as\s+(\w+)/g)) modules.push(m[1]);
   }
-  return { clocks, sleeps };
+  return { clocks, sleeps, modules };
 }
 
 const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -578,15 +581,18 @@ export function rustTestClock(path, text) {
   if (!path.endsWith(".rs")) return [];
   const code = rustCode(text);
   const codeLines = code.split("\n");
-  const { clocks, sleeps } = rustImports(code);
+  const { clocks, sleeps, modules } = rustImports(code);
+  // A path before the name is part of the call: std::time::SystemTime::now.
   const clock = new RegExp(
-    `(?<![\\w:])(?:${[...RUST_WALL_CLOCK, ...clocks].map(escapeRegExp).join("|")})\\b`,
+    `(?<!\\w)(?:\\w+::)*(?:${[...RUST_WALL_CLOCK, ...clocks].map(escapeRegExp).join("|")})\\b`,
     "g",
   );
   const sleep = new RegExp(
-    [RUST_SLEEP.source, ...sleeps.map((name) => `(?<![\\w:.])${escapeRegExp(name)}\\s*\\(`)].join(
-      "|",
-    ),
+    [
+      RUST_SLEEP.source,
+      ...sleeps.map((name) => `(?<![\\w:.])${escapeRegExp(name)}\\s*\\(`),
+      ...modules.map((name) => `(?<![\\w:.])${escapeRegExp(name)}::sleep(?:_until)?\\s*\\(`),
+    ].join("|"),
     "g",
   );
   const lines = text.split("\n");
@@ -655,37 +661,69 @@ export function suppressedAssertions(text) {
 }
 
 /**
- * A JS or TS source with comments blanked and the contents of string and
- * template literals blanked. Every character keeps its offset and line.
+ * A JS or TS source with comments blanked and the text of string and
+ * template literals blanked. The code inside a template's `${..}` stays,
+ * since it runs. Every character keeps its offset and line.
  */
 export function jsCode(text) {
   const blank = (s) => s.replace(/[^\n]/g, " ");
   const out = [];
   let i = 0;
-  let plain = 0;
-  const take = (end, keepDelimiters) => {
-    out.push(text.slice(plain, i));
-    const body = text.slice(i, end);
-    out.push(keepDelimiters ? body[0] + blank(body.slice(1, -1)) + body.slice(-1) : blank(body));
-    i = plain = end;
+  // One entry per `${` the scan is inside: the braces open since it.
+  const substitutions = [];
+  // Blanks the text of a template from `i` up to the backtick that ends it
+  // or the `${` that starts code, and keeps that delimiter.
+  const template = () => {
+    const from = i;
+    let delimiter = 0;
+    while (i < text.length) {
+      if (text[i] === "\\") i += 2;
+      else if (text[i] === "`") {
+        delimiter = 1;
+        break;
+      } else if (text[i] === "$" && text[i + 1] === "{") {
+        delimiter = 2;
+        substitutions.push(0);
+        break;
+      } else i++;
+    }
+    i = Math.min(i, text.length);
+    out.push(blank(text.slice(from, i)), text.slice(i, i + delimiter));
+    i += delimiter;
   };
   while (i < text.length) {
     const c = text[i];
-    if (c === "/" && text[i + 1] === "/") {
-      const end = text.indexOf("\n", i);
-      take(end === -1 ? text.length : end, false);
-    } else if (c === "/" && text[i + 1] === "*") {
-      const end = text.indexOf("*/", i + 2);
-      take(end === -1 ? text.length : end + 2, false);
-    } else if (c === '"' || c === "'" || c === "`") {
+    if (c === "/" && (text[i + 1] === "/" || text[i + 1] === "*")) {
+      const line = text[i + 1] === "/";
+      const found = text.indexOf(line ? "\n" : "*/", i + 2);
+      const end = found === -1 ? text.length : found + (line ? 0 : 2);
+      out.push(blank(text.slice(i, end)));
+      i = end;
+    } else if (c === '"' || c === "'") {
       let j = i + 1;
-      while (j < text.length && text[j] !== c && !(c !== "`" && text[j] === "\n")) {
-        j += text[j] === "\\" ? 2 : 1;
+      while (j < text.length && text[j] !== c && text[j] !== "\n") j += text[j] === "\\" ? 2 : 1;
+      const end = Math.min(j + 1, text.length);
+      const body = text.slice(i, end);
+      out.push(body[0] + blank(body.slice(1, -1)) + body.slice(-1));
+      i = end;
+    } else if (c === "`") {
+      out.push(c);
+      i++;
+      template();
+    } else if (c === "}" && substitutions.at(-1) === 0) {
+      // The end of a substitution: the template's text goes on.
+      substitutions.pop();
+      out.push(c);
+      i++;
+      template();
+    } else {
+      if (substitutions.length > 0 && (c === "{" || c === "}")) {
+        substitutions.push(substitutions.pop() + (c === "{" ? 1 : -1));
       }
-      take(Math.min(j + 1, text.length), true);
-    } else i++;
+      out.push(c);
+      i++;
+    }
   }
-  out.push(text.slice(plain));
   return out.join("");
 }
 
@@ -839,7 +877,7 @@ const LINT_GROUPS = ["clippy::restriction", "warnings"];
 // What an exception may sit on: one statement or one `const` item, never an
 // item that holds more code (a function, a module, an impl block).
 const WHOLE_ITEM =
-  /^(?:pub(?:\([^)]*\))?\s+)?(?:async\s+|unsafe\s+|extern\s+"[^"]*"\s+)*(?:fn|mod|impl|trait|struct|enum|union|static|type|use|extern|macro_rules!)\b/;
+  /^(?:pub(?:\([^)]*\))?\s+)?(?:const\s+(?=(?:async|unsafe|extern|fn)\b))?(?:async\s+|unsafe\s+|extern\s+"[^"]*"\s+)*(?:fn|mod|impl|trait|struct|enum|union|static|type|use|extern|macro_rules!)\b/;
 
 /**
  * Every hostile crate's lib.rs carries the lint block, and no code of the
