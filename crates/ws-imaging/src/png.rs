@@ -28,6 +28,8 @@ struct Walk<'a> {
     /// Whether the `IDAT` image is the first frame of the animation. If not,
     /// it is a still image for viewers without APNG support.
     idat_in_animation: bool,
+    /// Pixels of all frames the decoder decodes.
+    total_pixels: u64,
     exif: Option<&'a [u8]>,
     icc_profile: bool,
     text: bool,
@@ -76,6 +78,7 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
     let mut has_transparency = false;
     let mut animation_frames: Option<u32> = None;
     let mut frame_controls = 0u32;
+    let mut frame_pixels = 0u64;
     let mut idat_seen = false;
     let mut idat_in_animation = false;
     let mut exif = None;
@@ -134,6 +137,13 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
                 animation_frames = Some(frames);
             }
             b"fcTL" => {
+                // A sequence number, then the frame's width and height.
+                if data.len() != 26 {
+                    return Err(Refusal::Malformed("a bad PNG frame control"));
+                }
+                let width = u32::from_be_bytes([data[4], data[5], data[6], data[7]]);
+                let height = u32::from_be_bytes([data[8], data[9], data[10], data[11]]);
+                frame_pixels += u64::from(width) * u64::from(height);
                 frame_controls += 1;
                 if !idat_seen {
                     idat_in_animation = true;
@@ -179,7 +189,15 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
             "fewer PNG frames than the animation control says",
         ));
     }
+    let image_pixels = u64::from(width) * u64::from(height);
+    let total_pixels = match animation_frames {
+        None => image_pixels,
+        // The image data is decoded too when it is no frame of its own.
+        Some(_) if idat_in_animation => frame_pixels,
+        Some(_) => frame_pixels + image_pixels,
+    };
     Ok(Walk {
+        total_pixels,
         width,
         height,
         bit_depth,
@@ -231,6 +249,9 @@ pub(crate) fn decode(
     let (w, h) = (u64::from(walk.width), u64::from(walk.height));
     limits
         .check_frame(walk.width, walk.height, decoded_bytes(&walk))
+        .map_err(Refusal::OverLimit)?;
+    limits
+        .check_frames(walk.frames, walk.total_pixels)
         .map_err(Refusal::OverLimit)?;
 
     let mut decoder = png::Decoder::new_with_limits(

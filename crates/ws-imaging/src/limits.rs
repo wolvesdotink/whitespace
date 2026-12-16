@@ -15,11 +15,15 @@ pub struct Limits {
     pub max_height: u32,
     /// Most pixels in one frame, width times height.
     pub max_pixels: u64,
+    /// Most pixels in all frames together: the sum of width times height
+    /// over the frames the decoder decodes. Raise it with `max_frames`.
+    pub max_total_pixels: u64,
     /// Most bytes the decoder may hold for one image: the decoded frame plus
     /// the working memory the format needs, such as the coefficients of a
     /// progressive JPEG or the canvas of an animation.
     pub max_decoded_bytes: u64,
-    /// Most frames. 1 refuses every animation.
+    /// Most frames. A still image has one, so 1 refuses every animation
+    /// and 0 refuses every image.
     pub max_frames: u32,
     /// Most scans in a JPEG. Each scan of a progressive JPEG touches the
     /// whole image again, so the work grows with the scan count.
@@ -33,6 +37,7 @@ impl Limits {
         max_width: 16384,
         max_height: 16384,
         max_pixels: 1 << 26,
+        max_total_pixels: 1 << 26,
         max_decoded_bytes: 512 << 20,
         max_frames: 1,
         max_scans: 64,
@@ -47,6 +52,7 @@ impl Default for Limits {
 
 /// The limit an input broke.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Limit {
     /// [`Limits::max_input_bytes`].
     InputBytes,
@@ -56,6 +62,8 @@ pub enum Limit {
     Height,
     /// [`Limits::max_pixels`].
     Pixels,
+    /// [`Limits::max_total_pixels`].
+    TotalPixels,
     /// [`Limits::max_decoded_bytes`].
     DecodedBytes,
     /// [`Limits::max_frames`].
@@ -72,6 +80,7 @@ impl Limit {
             Self::Width => "width",
             Self::Height => "height",
             Self::Pixels => "pixels",
+            Self::TotalPixels => "total_pixels",
             Self::DecodedBytes => "decoded_bytes",
             Self::Frames => "frames",
             Self::Scans => "scans",
@@ -98,6 +107,17 @@ impl Limits {
         }
         if decoded_bytes > self.max_decoded_bytes {
             return Err(Limit::DecodedBytes);
+        }
+        Ok(())
+    }
+
+    /// Checks the frame count and the pixels of all frames together.
+    pub(crate) fn check_frames(&self, frames: u32, total_pixels: u64) -> Result<(), Limit> {
+        if frames > self.max_frames {
+            return Err(Limit::Frames);
+        }
+        if total_pixels > self.max_total_pixels {
+            return Err(Limit::TotalPixels);
         }
         Ok(())
     }

@@ -545,6 +545,32 @@ fn animation_frames() {
         assert_eq!((info.frames, info.width, info.height), (3, 4, 4), "{kind}");
         assert!(info.is_animated());
     }
+    // The pixels of all frames together: 3 frames of 16 pixels.
+    for (kind, bytes) in [(ImageType::Png, &apng), (ImageType::Webp, &webp)] {
+        let total = |pixels| Limits {
+            max_frames: 3,
+            max_total_pixels: pixels,
+            ..Limits::DEFAULT
+        };
+        assert_eq!(
+            with_limits(total(47), bytes, kind),
+            Err(Refusal::OverLimit(Limit::TotalPixels)),
+            "{kind}"
+        );
+        assert!(with_limits(total(48), bytes, kind).is_ok(), "{kind}");
+    }
+    // A still image is one frame, so no frame at all refuses every image.
+    let none = Limits {
+        max_frames: 0,
+        ..Limits::DEFAULT
+    };
+    for (kind, bytes) in samples() {
+        assert_eq!(
+            with_limits(none, &bytes, kind),
+            Err(Refusal::OverLimit(Limit::Frames)),
+            "{kind}"
+        );
+    }
     // A corrupt later frame is found, because every frame is decoded.
     let three = Limits {
         max_frames: 3,

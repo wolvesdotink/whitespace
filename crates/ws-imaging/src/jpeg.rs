@@ -358,6 +358,7 @@ pub(crate) fn decode(
     limits
         .check_frame(frame.width, frame.height, decoded_bytes(&walk))
         .map_err(Refusal::OverLimit)?;
+    limits.check_frames(1, w * h).map_err(Refusal::OverLimit)?;
 
     let options = DecoderOptions::new_safe()
         .set_strict_mode(true)

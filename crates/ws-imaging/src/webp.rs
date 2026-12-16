@@ -295,6 +295,17 @@ pub(crate) fn decode(
     limits
         .check_frame(width, height, estimate)
         .map_err(Refusal::OverLimit)?;
+    let total_pixels = if walk.animated {
+        walk.images
+            .iter()
+            .map(|c| u64::from(c.width) * u64::from(c.height))
+            .sum()
+    } else {
+        w * h
+    };
+    limits
+        .check_frames(walk.frames, total_pixels)
+        .map_err(Refusal::OverLimit)?;
     let has_alpha = decoder.has_alpha();
     let mut pixels = crate::allocate(size)?;
 

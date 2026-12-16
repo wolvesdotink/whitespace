@@ -13,6 +13,7 @@ const LIMITS: Limits = Limits {
     max_width: 4096,
     max_height: 4096,
     max_pixels: 1 << 20,
+    max_total_pixels: 8 << 20,
     max_decoded_bytes: 16 << 20,
     max_frames: 16,
     max_scans: 64,
