@@ -218,25 +218,28 @@ struct Reader<'a> {
 const BAD: Refusal = Refusal::Malformed("the EXIF block does not parse");
 
 impl Reader<'_> {
+    /// The `N` bytes at `at`.
+    fn bytes_at<const N: usize>(&self, at: usize) -> Result<[u8; N], Refusal> {
+        self.data
+            .get(at..)
+            .and_then(<[u8]>::first_chunk::<N>)
+            .copied()
+            .ok_or(BAD)
+    }
+
     fn u16_at(&self, at: usize) -> Result<u16, Refusal> {
-        let b = self
-            .data
-            .get(at..at.checked_add(2).ok_or(BAD)?)
-            .ok_or(BAD)?;
+        let b = self.bytes_at(at)?;
         Ok(match self.order {
-            Order::Little => u16::from_le_bytes([b[0], b[1]]),
-            Order::Big => u16::from_be_bytes([b[0], b[1]]),
+            Order::Little => u16::from_le_bytes(b),
+            Order::Big => u16::from_be_bytes(b),
         })
     }
 
     fn u32_at(&self, at: usize) -> Result<u32, Refusal> {
-        let b = self
-            .data
-            .get(at..at.checked_add(4).ok_or(BAD)?)
-            .ok_or(BAD)?;
+        let b = self.bytes_at(at)?;
         Ok(match self.order {
-            Order::Little => u32::from_le_bytes([b[0], b[1], b[2], b[3]]),
-            Order::Big => u32::from_be_bytes([b[0], b[1], b[2], b[3]]),
+            Order::Little => u32::from_le_bytes(b),
+            Order::Big => u32::from_be_bytes(b),
         })
     }
 
@@ -247,33 +250,44 @@ impl Reader<'_> {
     fn directory(&self, offset: u32) -> Result<(usize, u32, usize), Refusal> {
         let start = usize::try_from(offset).map_err(|_| BAD)?;
         let count = usize::from(self.u16_at(start)?);
-        // Reading the count checked that `start + 2` lies within the block.
-        if (self.data.len() - start - 2) / 12 < count {
+        // Reading the count checked that `start + 2` lies within the block,
+        // so the subtractions do not saturate.
+        let room = self.data.len().saturating_sub(start).saturating_sub(2);
+        if room / 12 < count {
             return Err(BAD);
         }
-        let end = start + 2 + count * 12;
+        // The entries fit in the block, so these sums do not overflow.
+        let end = start
+            .checked_add(2)
+            .and_then(|at| at.checked_add(count.checked_mul(12)?))
+            .ok_or(BAD)?;
         let next = self.u32_at(end)?;
-        Ok((count, next, end + 4))
+        Ok((count, next, end.checked_add(4).ok_or(BAD)?))
     }
 
     /// The entry `i` of the directory at `offset`.
     fn entry(&self, offset: u32, i: usize) -> Result<Entry, Refusal> {
         let at = usize::try_from(offset)
             .ok()
-            .and_then(|start| start.checked_add(2 + i.checked_mul(12)?))
+            .and_then(|start| start.checked_add(i.checked_mul(12)?.checked_add(2)?))
             .ok_or(BAD)?;
+        let after = |n: usize| at.checked_add(n).ok_or(BAD);
         Ok(Entry {
             tag: self.u16_at(at)?,
-            kind: self.u16_at(at + 2)?,
-            count: self.u32_at(at + 4)?,
-            field: at + 8,
+            kind: self.u16_at(after(2)?)?,
+            count: self.u32_at(after(4)?)?,
+            field: after(8)?,
         })
     }
 
     /// The bytes of an entry's value: in its field when they fit in 4
     /// bytes, otherwise at the offset the field holds.
     fn value(&self, entry: &Entry) -> Result<(usize, usize), Refusal> {
-        let size = type_size(entry.kind).ok_or(BAD)? * u64::from(entry.count);
+        // A type takes at most 8 bytes and the count fits in a u32, so the
+        // product fits in a u64.
+        let size = type_size(entry.kind)
+            .ok_or(BAD)?
+            .saturating_mul(u64::from(entry.count));
         let size = usize::try_from(size).map_err(|_| BAD)?;
         let start = if size <= 4 {
             entry.field
@@ -333,7 +347,7 @@ pub(crate) fn read(block: &[u8]) -> Result<Exif, Refusal> {
     // Which of the EXIF, GPS and interoperability pointers were seen. Each
     // may occur once in the whole block, so no reader can take another
     // directory than the one checked here.
-    let mut pointers = [false; 3];
+    let (mut exif_pointer, mut gps_pointer, mut interop_pointer) = (false, false, false);
     while let Some((offset, kind)) = pending.pop() {
         if read.contains(&offset) {
             return Err(Refusal::Malformed("an EXIF directory is reached twice"));
@@ -383,21 +397,21 @@ pub(crate) fn read(block: &[u8]) -> Result<Exif, Refusal> {
                 continue;
             }
             let pointer = match entry.tag {
-                TAG_EXIF_IFD => Some((0, Directory::Exif)),
-                TAG_GPS_IFD => Some((1, Directory::Gps)),
-                TAG_INTEROP_IFD => Some((2, Directory::Interop)),
+                TAG_EXIF_IFD => Some((&mut exif_pointer, Directory::Exif)),
+                TAG_GPS_IFD => Some((&mut gps_pointer, Directory::Gps)),
+                TAG_INTEROP_IFD => Some((&mut interop_pointer, Directory::Interop)),
                 _ => None,
             };
-            if let Some((index, target)) = pointer {
+            if let Some((seen, target)) = pointer {
                 if entry.count != 1 || !matches!(entry.kind, LONG | IFD) {
                     return Err(Refusal::Malformed(
                         "an EXIF directory pointer that is not one offset",
                     ));
                 }
-                if pointers[index] {
+                if *seen {
                     return Err(Refusal::Malformed("a repeated EXIF directory pointer"));
                 }
-                pointers[index] = true;
+                *seen = true;
                 pending.push((reader.u32_at(entry.field)?, target));
                 continue;
             }
@@ -421,7 +435,8 @@ pub(crate) fn read(block: &[u8]) -> Result<Exif, Refusal> {
                 ));
             }
             let (start, end) = reader.value(&entry)?;
-            if end - start > 4 {
+            // `value` gives `start` at or below `end`.
+            if end.saturating_sub(start) > 4 {
                 used.push((start, end));
             } else if data
                 .get(end..entry.field.saturating_add(4))
@@ -435,10 +450,8 @@ pub(crate) fn read(block: &[u8]) -> Result<Exif, Refusal> {
             if entry.kind == ASCII {
                 // Text ends at its first NUL. Only NULs may follow, up to
                 // the count, so nothing hides behind the text.
-                let text = &data[start..end];
-                if let Some(nul) = text.iter().position(|&b| b == 0)
-                    && text[nul..].iter().any(|&b| b != 0)
-                {
+                let text = data.get(start..end).ok_or(BAD)?;
+                if text.iter().skip_while(|&&b| b != 0).any(|&b| b != 0) {
                     return Err(Refusal::Malformed("bytes after the end of an EXIF text"));
                 }
             }
@@ -468,17 +481,19 @@ fn check_coverage(mut used: Vec<(usize, usize)>, len: usize) -> Result<(), Refus
     used.sort_unstable();
     let mut covered = 0;
     for (start, end) in used {
-        if start < covered {
-            return Err(Refusal::Malformed("EXIF values overlap"));
-        }
-        if start - covered > MAX_PADDING {
-            return Err(Refusal::Malformed(
-                "an EXIF block holds bytes nothing refers to",
-            ));
+        match start.checked_sub(covered) {
+            None => return Err(Refusal::Malformed("EXIF values overlap")),
+            Some(gap) if gap > MAX_PADDING => {
+                return Err(Refusal::Malformed(
+                    "an EXIF block holds bytes nothing refers to",
+                ));
+            }
+            Some(_) => {}
         }
         covered = end;
     }
-    if len - covered > MAX_PADDING {
+    // Every range ends inside the block.
+    if len.checked_sub(covered).ok_or(BAD)? > MAX_PADDING {
         return Err(Refusal::Malformed(
             "an EXIF block holds bytes nothing refers to",
         ));
