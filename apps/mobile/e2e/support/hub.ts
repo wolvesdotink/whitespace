@@ -159,3 +159,27 @@ export async function holdPublications(page: Page): Promise<HeldPublication> {
     },
   };
 }
+
+/** A request a page sent to the hub, as the hub sees it. */
+export interface HubRequest {
+  readonly method: string;
+  /** The path and the query. */
+  readonly path: string;
+  /** Whether it carries the device's signature, which names the account. */
+  readonly signed: boolean;
+}
+
+/** Records every hub request `page` sends from now on. */
+export function recordHubRequests(page: Page): HubRequest[] {
+  const seen: HubRequest[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (!isHubRequest(url)) return;
+    seen.push({
+      method: request.method(),
+      path: `${url.pathname}${url.search}`,
+      signed: request.headers()["whitespace-signature"] !== undefined,
+    });
+  });
+  return seen;
+}

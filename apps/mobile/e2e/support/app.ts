@@ -329,3 +329,28 @@ export async function openFeed(page: Page): Promise<void> {
 export function feedPost(page: Page, body: string) {
   return page.getByTestId("home-feed").getByText(body, { exact: true });
 }
+
+/** Writes each of `bodies` in turn, as `writePost` does. */
+export async function writePosts(page: Page, bodies: readonly string[]): Promise<void> {
+  for (const body of bodies) await writePost(page, body);
+}
+
+/**
+ * Deletes the newest own post on the profile tab, after its question, and
+ * checks first that it is `body`.
+ */
+export async function deleteNewestPost(page: Page, body: string): Promise<void> {
+  await openProfile(page);
+  const timeline = page.getByTestId("own-timeline");
+  await expect(ownPost(page, body)).toBeVisible();
+  // The newest post's menu comes first, before any other post's text.
+  const first = timeline.getByRole("button", { name: text("postMenu.label") }).first();
+  await first.click();
+  await page.getByRole("button", { name: text("postMenu.delete") }).click();
+  await expect(page.getByTestId("confirm-question")).toBeFocused();
+  await page
+    .getByTestId("confirm")
+    .getByRole("button", { name: text("postMenu.delete") })
+    .click();
+  await expect(ownPost(page, body)).toHaveCount(0);
+}
