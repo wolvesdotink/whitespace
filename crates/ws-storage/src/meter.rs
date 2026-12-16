@@ -31,10 +31,12 @@
 //!   the interval: at most one interval of its bytes too.
 //! - No second is charged twice, and none is lost to a crash: the cursor
 //!   and the usage commit together.
-//! - After a downtime, the hub runs one step before it serves, renews
-//!   leases or sweeps (see `ws_api::hosted`). So every hold that ended
-//!   during the downtime is charged exactly up to its end, and a hold that
-//!   is renewed after the restart is charged from that step on. What the
+//! - After a downtime, the hub runs one step before restart recovery and
+//!   before it serves, renews leases or sweeps (see `ws_api::hosted`).
+//!   Nothing else changes a hold while the hub is down, so a hold that
+//!   ended during the downtime is charged up to its end and not a second
+//!   longer, and a hold that recovery attaches or raises, or that a lease
+//!   renews, after the restart is charged from that step on. What the
 //!   worker's ending of an account removes during the downtime is not
 //!   charged: those accounts are deleted, and the platform total misses
 //!   their bytes for the time since the cursor.

@@ -77,7 +77,13 @@ struct Hub {
 /// so the route serves the days the tests record usage on: it serves only
 /// finished days.
 async fn start(pool: &PgPool) -> Hub {
-    let dir = TempDir::new();
+    start_in(pool, TempDir::new(), ManualClock::new(now())).await
+}
+
+/// As [`start`], with the provider's files in `dir` and its system time
+/// from `clock`. A second start on the same `dir`, `pool` and `clock` is a
+/// restart of the hub.
+async fn start_in(pool: &PgPool, dir: TempDir, clock: ManualClock) -> Hub {
     let config = HostedConfig {
         dir: dir.0.clone(),
         provider_id: ProviderId::from_bytes(PROVIDER),
@@ -95,7 +101,6 @@ async fn start(pool: &PgPool) -> Hub {
         .connect_with((*pool.connect_options()).clone())
         .await
         .unwrap_or_else(|err| panic!("{err}"));
-    let clock = ManualClock::new(now());
     let costs_clock = std::sync::Arc::new(ws_costs::ManualClock::new(now().as_secs() + 3 * 86_400));
     let (setup, hosted) = Setup::start_hosted_with_clock(
         pool.clone(),
@@ -122,6 +127,14 @@ fn assert_status(reply: &common::Reply, status: StatusCode) {
 /// Uploads `bytes` as `device` and registers a manifest that names them,
 /// so the provider holds them for the account. Returns the content id.
 async fn store(setup: &Setup, device: &Device, bytes: &[u8]) -> ContentId {
+    upload(setup, device, bytes).await;
+    register(setup, device, bytes).await;
+    ContentId::of(bytes)
+}
+
+/// Uploads `bytes` as `device` with a grant of the media module, and
+/// registers no manifest: the upload hold alone keeps them.
+async fn upload(setup: &Setup, device: &Device, bytes: &[u8]) {
     let body = json!({
         "content_id": ContentId::of(bytes).to_text(),
         "size": bytes.len(),
@@ -146,8 +159,6 @@ async fn store(setup: &Setup, device: &Device, bytes: &[u8]) -> ContentId {
         .body(Body::from(bytes.to_vec()))
         .unwrap_or_else(|err| panic!("{err}"));
     assert_status(&setup.send(upload).await, StatusCode::NO_CONTENT);
-    register(setup, device, bytes).await;
-    ContentId::of(bytes)
 }
 
 /// Registers a manifest of `device` that names `bytes`, so the provider
@@ -341,6 +352,57 @@ async fn naming_another_accounts_object_shows_nothing_of_its_reads(pool: PgPool)
         "an account that only holds the object sees no reads"
     );
     assert_eq!(stored, 50_000 * 60, "it pays for keeping the object");
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_start_meters_the_downtime_before_recovery_changes_a_hold(pool: PgPool) {
+    let Hub {
+        setup,
+        hosted,
+        clock,
+        _dir: dir,
+    } = start(&pool).await;
+    let owner = setup.device().await;
+    let bytes = vec![0x42; 10_000];
+    upload(&setup, &owner, &bytes).await;
+    let id = ContentId::of(&bytes);
+    hosted.shut_down(WAIT_LIMIT).await;
+    // The app holds the provider, and with it the backend directory.
+    drop(setup);
+    // What a crash between writing the bytes and attaching them leaves:
+    // the bytes on disk, the grant record pending, no object and no hold.
+    let key = id.to_bytes().to_vec();
+    for statement in [
+        "UPDATE storage.grant_records SET pending = true WHERE upload_content_id = $1",
+        "DELETE FROM storage.objects WHERE content_id = $1",
+    ] {
+        sqlx::query(statement)
+            .bind(&key)
+            .execute(&pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+    }
+
+    // Fifteen minutes down, inside the grant's lifetime of fifteen minutes
+    // plus the clock skew. The restart's recovery attaches the upload and
+    // gives it an upload hold from the restart on.
+    clock.advance(900);
+    let restarted = clock.now();
+    let hub = start_in(&pool, dir, clock).await;
+    assert_eq!(download(&hub.setup, &owner, id).await, bytes);
+    hub.clock.advance(600);
+    let metered = hub
+        .hosted
+        .meter_now()
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(metered.interval, Some((restarted, hub.clock.now())));
+    run_outbox(&pool).await;
+    let (_, stored, served) = usage(&hub.setup, &owner).await;
+    // Held from the restart on only: the first step charged the downtime
+    // before recovery raised the hold.
+    assert_eq!(stored, 10_000 * 600);
+    assert_eq!(served, 10_000);
 }
 
 #[sqlx::test(migrations = false)]

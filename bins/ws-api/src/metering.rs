@@ -7,10 +7,10 @@
 //! transaction, and the costs module adds them up in the worker. The
 //! provider's step and the events commit together or not at all.
 //!
-//! [`first_step`] runs the first step at start, before the hub serves,
-//! renews leases or sweeps, so the first step after a downtime charges
-//! every hold that ended meanwhile up to its end and no renewal for the
-//! time before it. [`Meter`] then runs a step every
+//! [`first_step`] runs the first step at start, before restart recovery
+//! and before the hub serves, renews leases or sweeps, so the first step
+//! after a downtime charges every hold that ended meanwhile up to its end,
+//! and no hold that recovery or a renewal raises for the time before it. [`Meter`] then runs a step every
 //! `WS_STORAGE_METER_INTERVAL_SECS`, and one more at shutdown. A crash
 //! loses the served bytes counted since the last step that committed: one
 //! interval while steps succeed, more while they fail. Stored bytes lose
@@ -153,7 +153,8 @@ pub const FIRST_STEP_ATTEMPTS: u32 = 5;
 
 /// Runs the first metering step of a start, trying up to `attempts` times
 /// with a pause that starts at `pause` and doubles after each failure.
-/// The hub runs it before it serves, renews leases or sweeps.
+/// The hub runs it before restart recovery, and before it serves, renews
+/// leases or sweeps.
 ///
 /// # Errors
 ///

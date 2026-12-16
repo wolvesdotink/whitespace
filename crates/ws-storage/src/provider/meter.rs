@@ -18,8 +18,10 @@ where
     /// minutes and once more at shutdown.
     ///
     /// The first call turns on the counting of served bytes; before it,
-    /// downloads count nothing. Run the first step before the provider
-    /// serves, so that every chunk counts.
+    /// downloads count nothing. Run the first step before
+    /// [`recover`](Self::recover) and before the provider serves, so that
+    /// every chunk counts and no hold changes before the step charges the
+    /// time since the last process. The step needs no recovery.
     ///
     /// The step runs in a task of its own, so a dropped caller never stops
     /// it half way. If it fails, the served bytes it took go back to

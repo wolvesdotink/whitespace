@@ -17,11 +17,13 @@
 //!    working keys and the superseded keys as they were, and the active
 //!    configuration too unless the start stored a new certificate, which
 //!    marks it unusable as every working-key refusal that stores one does.
-//! 3. [`Claimed::start`] runs restart recovery, then one metering step
-//!    (see [`crate::metering`]), then starts the provider's sweep and
-//!    its usage metering. The provider serves nothing before recovery and
-//!    that step succeeded: the API binds its socket, and the background
-//!    task renews leases, only after it returned.
+//! 3. [`Claimed::start`] runs one metering step (see
+//!    [`crate::metering`]), then restart recovery, then starts the
+//!    provider's sweep and its usage metering. The step comes first, so
+//!    that nothing changes a hold before it charges the downtime. The
+//!    provider serves nothing before that step and recovery succeeded:
+//!    the API binds its socket, and the background task renews leases,
+//!    only after it returned.
 //!
 //! # Why the sweep runs here and not in the worker
 //!
@@ -364,9 +366,10 @@ pub async fn claim(config: &HostedConfig, pool: PgPool) -> Result<Claimed, Hoste
 }
 
 impl Claimed {
-    /// Starts the provider on the claimed state: restart recovery, then a
-    /// metering step, then the sweep and the metering task. `keys` are the hub keys the directory checked at start,
-    /// with [`grant_key_check`]; the provider verifies with the grant keys
+    /// Starts the provider on the claimed state: a metering step, then
+    /// restart recovery, then the sweep and the metering task. `keys` are
+    /// the hub keys the directory checked at start, with
+    /// [`grant_key_check`]; the provider verifies with the grant keys
     /// [`hub_keys`] takes from them.
     ///
     /// # Errors
@@ -414,15 +417,15 @@ impl Claimed {
             options,
         )
         .map_err(|err| storage(&err))?;
-        let report = provider.recover().await.map_err(|err| storage(&err))?;
-        info!(?report, "hosted storage recovered");
-
-        // One metering step after recovery and before anything else: it
+        // One metering step before recovery and before anything else: it
         // stores the first reading or charges the time since the last
         // process, while the holds still stand as that process left them.
-        // A lease renewed, an upload or a sweep before it would change
-        // the rows it charges the downtime by. It also turns on the
-        // counting of served bytes before the first download.
+        // Recovery attaches pending uploads and raises their holds, and a
+        // lease renewed, an upload or a sweep changes holds too; each of
+        // them before the step would change the rows it charges the
+        // downtime by. The step needs only the claim, which `claim` took.
+        // It also turns on the counting of served bytes before the first
+        // download.
         let sink: Arc<dyn ws_storage::UsageSink> =
             Arc::new(OutboxSink::new(ws_identity::IdentityDirectory::new()));
         let metered = provider.clone();
@@ -435,6 +438,8 @@ impl Claimed {
             .await
             .map_err(|err| storage(&crate::metering::loggable(&err)))?;
         info!(?first.interval, "hosted storage usage metered at start");
+        let report = provider.recover().await.map_err(|err| storage(&err))?;
+        info!(?report, "hosted storage recovered");
         let meter = Meter::start(step, config.meter_interval);
 
         let http_config = ws_storage_http::Config {
