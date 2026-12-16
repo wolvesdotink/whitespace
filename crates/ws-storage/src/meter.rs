@@ -24,6 +24,9 @@
 //!   that fails go back into memory for the next step. A crash loses the
 //!   counts of at most one metering interval; a clean shutdown runs one
 //!   last step and loses none.
+//!   A read by the hub itself, such as the media module's check of an
+//!   upload, uses [`Download::unmetered`](crate::Download::unmetered)
+//!   and counts for nobody.
 //!
 //! # An object that several accounts hold
 //!
