@@ -5,7 +5,7 @@ Read first: [docs/PLAN.md](docs/PLAN.md) (what we build), [CONTRIBUTING.md](CONT
 ## Commands that must pass
 
 ```sh
-pnpm check                        # script rules, Biome, rustfmt, clippy; no database (16 threads: 4 s warm, 25 s cold)
+pnpm check                        # script rules, Biome, rustfmt, clippy; no database (16 threads: 4 s warm, 41 s cold)
 cargo test --workspace --locked   # needs DATABASE_URL, see CONTRIBUTING.md
 pnpm typecheck
 pnpm test

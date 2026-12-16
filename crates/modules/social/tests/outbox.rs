@@ -26,7 +26,7 @@ fn assert_new_events(all: &[(String, Value)], before: usize, expected: &[(&str, 
 }
 
 #[sqlx::test(migrations = false)]
-async fn each_change_writes_exactly_one_event(pool: PgPool) {
+async fn each_follow_change_writes_exactly_one_event(pool: PgPool) {
     let site = Site::start(pool).await;
     let (quill, moss) = (account(1), account(2));
     let pair = json!({"follower": id(quill), "followee": id(moss)});
@@ -105,7 +105,7 @@ async fn a_request_that_changes_nothing_writes_no_event(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn refused_requests_write_no_event(pool: PgPool) {
+async fn refused_follow_requests_write_no_event(pool: PgPool) {
     let site = Site::start(pool).await;
     let (quill, moss) = (account(1), account(2));
     site.fill_following(quill, ws_social::FOLLOWING_LIMIT).await;
@@ -151,7 +151,7 @@ async fn refused_requests_write_no_event(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn events_reach_a_subscriber(pool: PgPool) {
+async fn follow_events_reach_a_subscriber(pool: PgPool) {
     // A subscription recorded before the change gets one delivery per
     // event, which shows the event went through ws-core's publish.
     let site = Site::start(pool).await;
