@@ -31,6 +31,13 @@
 //! account's once a signature verified. The state is in memory, per
 //! process, and no address or account used for limiting is logged.
 //!
+//! # Cross-origin requests
+//!
+//! Every answer of the API carries `Access-Control-Allow-Origin: *` and
+//! the headers a page on another origin may read, and the API answers
+//! CORS preflights with the methods of the matched path, see [`cors`]. The
+//! hosted storage routes keep the CORS rules of their own binding.
+//!
 //! # Hub keys
 //!
 //! Before it serves, [`run`] starts the directory with [`start_hub`],
@@ -119,6 +126,7 @@
 //! ```
 
 pub mod config;
+pub mod cors;
 mod health;
 pub mod hosted;
 pub mod metering;
@@ -178,7 +186,17 @@ const ACCEPT_ERROR_PAUSE: Duration = Duration::from_millis(100);
     info(
         title = "Whitespace API",
         description = "The HTTP API of the Whitespace hub. Every error response is an RFC 9457 \
-                       problem details object with the media type application/problem+json.",
+                       problem details object with the media type application/problem+json. \
+                       Pages on any origin may call it: every answer carries \
+                       `Access-Control-Allow-Origin: *` and exposes `Date`, `Location`, \
+                       `Retry-After`, `WWW-Authenticate`, `Allow` and `X-Request-Id`, and none \
+                       allows credentials. A CORS preflight, `OPTIONS` with \
+                       `Access-Control-Request-Method`, for a method of a path gets 204 with the \
+                       path's methods, `Access-Control-Allow-Headers: whitespace-signature, \
+                       content-type, x-request-id` and `Access-Control-Max-Age: 7200`; for another \
+                       method it gets 405, and for an unknown path 404. A preflight for a route's \
+                       path counts in the rate limit class `preflight`, one for an unknown path \
+                       in `other`.",
         license(name = "AGPL-3.0-only", identifier = "AGPL-3.0-only"),
     ),
     components(schemas(Problem)),
@@ -597,7 +615,12 @@ pub async fn serve(
 /// before the body limit, the timeout and the handler, the account budget
 /// once a signature verified. A refusal is 429 with `Retry-After` and the
 /// problem code `rate_limited`. The OpenAPI document, unmatched paths and
-/// routes without a description count as [`LimitClass::Other`].
+/// routes without a description count as [`LimitClass::Other`], and CORS
+/// preflights as [`LimitClass::Preflight`].
+///
+/// Every response carries `Access-Control-Allow-Origin: *` and the
+/// exposed headers of [`cors`], and a CORS preflight for a route gets the
+/// methods of its path, see [`cors`].
 ///
 /// Fails if a module name collides with a built-in route, such as a module
 /// named `healthz`, or if a documented route has no rate limit class.
@@ -621,15 +644,18 @@ pub fn app_with_clock(
     let classes = rate_limit::route_classes(&openapi)?;
     let readiness = Arc::new(health::Readiness::new(Arc::clone(&clock)));
     let limiter = Arc::new(RateLimiter::new(limits.rate, classes, clock));
+    let paths = Arc::new(cors::PathMethods::new(&openapi, &[OPENAPI_PATH]));
     let openapi = Arc::new(openapi);
 
-    // Outermost first. The cache default comes first, so it sees every
-    // response, the ones the other layers build included. The request id
-    // comes before tracing so the span can record it. The problem layer
-    // sits outside the limits so their error responses get the problem
-    // shape too. These layers apply to each route after routing, so the
-    // rate limit sees the route that matched.
+    // Outermost first. The CORS headers and the cache default come first,
+    // so they see every response, the ones the other layers build
+    // included. The request id comes before tracing so the span can
+    // record it. The problem layer sits outside the limits so their error
+    // responses get the problem shape too. These layers apply to each
+    // route after routing, so the rate limit and the preflight answer see
+    // the route that matched.
     let middleware = ServiceBuilder::new()
+        .layer(axum::middleware::from_fn(cors::headers))
         .layer(axum::middleware::from_fn(middleware::default_cache_control))
         .layer(axum::middleware::from_fn(middleware::request_id))
         .layer(
@@ -644,6 +670,10 @@ pub fn app_with_clock(
             limiter,
             rate_limit::limit,
         ))
+        // Inside the rate limit, which counts a preflight in its own class,
+        // and before the timeout, the body limit and the handler, which a
+        // preflight never reaches.
+        .layer(axum::middleware::from_fn_with_state(paths, cors::preflight))
         .layer(axum::middleware::from_fn_with_state(
             limits.request_timeout,
             middleware::timeout,

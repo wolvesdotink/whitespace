@@ -674,7 +674,8 @@ fn refuse(class: LimitClass, scope: &'static str, wait: u64) -> RateLimited {
     RateLimited::new(Duration::from_nanos(wait))
 }
 
-/// The middleware: finds the class of the matched route, spends one
+/// The middleware: finds the class of the matched route, or
+/// [`LimitClass::Preflight`] for a CORS preflight to a route's path, spends one
 /// request of the client's budget or answers 429, and puts the account
 /// budget of the class into the request for [`ws_core::SignedRequest`].
 pub async fn limit(
@@ -682,13 +683,18 @@ pub async fn limit(
     mut request: Request,
     next: Next,
 ) -> Response {
-    let class = limiter.class_of(
-        request.method(),
-        request
-            .extensions()
-            .get::<MatchedPath>()
-            .map(MatchedPath::as_str),
-    );
+    // A preflight to a path no route matches stays in `other`: a browser's
+    // fails there anyway, and a scanner must not get the larger budget for
+    // one more header.
+    let matched = request
+        .extensions()
+        .get::<MatchedPath>()
+        .map(MatchedPath::as_str);
+    let class = if matched.is_some() && crate::cors::is_preflight(&request) {
+        LimitClass::Preflight
+    } else {
+        limiter.class_of(request.method(), matched)
+    };
     let peer = request
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
