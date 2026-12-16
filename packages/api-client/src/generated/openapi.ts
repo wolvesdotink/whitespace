@@ -306,7 +306,9 @@ export interface paths {
          *
          *     Signed by any device key of the account, for this account. The hub
          *     allows four export transactions across all processes and one per
-         *     account. The 15-minute deadline covers export preparation and bundle
+         *     account. An export spends the account's rate limit budget only once it
+         *     holds its slot, so a 409, 429 `export_busy` or 503 costs nothing of
+         *     it. The 15-minute deadline covers export preparation and bundle
          *     generation, including waits for room in the output channel. Bytes
          *     already queued can reach the device later. If generation stops before
          *     the final chunk is queued, the response is incomplete. The database

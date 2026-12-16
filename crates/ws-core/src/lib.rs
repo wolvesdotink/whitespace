@@ -87,7 +87,8 @@ mod records;
 
 pub use auth::{
     Caller, RequestVerifier, SIGNATURE_AUTH_SCHEME, SIGNATURE_SECURITY_SCHEME, SignableRequest,
-    SignedParts, SignedRequest, UnverifiedRequest, VerifyFuture, signature_rejection,
+    SignedParts, SignedRequest, UnspentSignedRequest, UnverifiedRequest, VerifyFuture,
+    signature_rejection,
 };
 pub use dispatch::{Backoff, Delivery, Dispatcher, DispatcherConfig, HandlerError, Subscription};
 pub use erasure::{AccountDeleted, erase_account, erasure_pending};

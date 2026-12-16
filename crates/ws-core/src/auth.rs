@@ -412,6 +412,63 @@ impl FromRequest<AppState> for SignedRequest {
     type Rejection = Response;
 
     async fn from_request(request: Request, state: &AppState) -> Result<Self, Self::Rejection> {
+        let unspent = UnspentSignedRequest::from_request(request, state).await?;
+        // Only now, with the signature verified, may the request spend its
+        // account's budget.
+        unspent
+            .admit_account()
+            .map_err(IntoResponse::into_response)?;
+        Ok(unspent.request)
+    }
+}
+
+/// A [`SignedRequest`] that has not spent its account's rate limit budget
+/// yet.
+///
+/// For a route that refuses some verified requests for reasons of its own,
+/// such as a busy resource, and must not charge the account for those. It
+/// verifies the signature as [`SignedRequest`] does, and the route calls
+/// [`UnspentSignedRequest::admit_account`] once it knows it serves the
+/// request. A route that never calls it lets every verified request
+/// through without a budget.
+#[derive(Clone)]
+pub struct UnspentSignedRequest {
+    request: SignedRequest,
+    account_limit: Option<AccountLimit>,
+}
+
+impl UnspentSignedRequest {
+    /// The verified request.
+    pub fn request(&self) -> &SignedRequest {
+        &self.request
+    }
+
+    /// Spends one request of the caller's account budget for this route,
+    /// or refuses. Without an account limit for the route, it admits.
+    ///
+    /// # Errors
+    ///
+    /// [`RateLimited`] when the account has no budget left.
+    pub fn admit_account(&self) -> Result<(), RateLimited> {
+        match &self.account_limit {
+            Some(limit) => limit.admit(self.request.caller.account()),
+            None => Ok(()),
+        }
+    }
+}
+
+impl fmt::Debug for UnspentSignedRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("UnspentSignedRequest")
+            .field("request", &self.request)
+            .finish_non_exhaustive()
+    }
+}
+
+impl FromRequest<AppState> for UnspentSignedRequest {
+    type Rejection = Response;
+
+    async fn from_request(request: Request, state: &AppState) -> Result<Self, Self::Rejection> {
         let Some(verifier) = state.request_verifier() else {
             error!("a route requires a signed request, but the app has no request verifier");
             return Err(Problem::new(StatusCode::INTERNAL_SERVER_ERROR).into_response());
@@ -421,11 +478,6 @@ impl FromRequest<AppState> for SignedRequest {
             .verify(state.pool(), signable.unverified())
             .await
             .map_err(signature_rejection)?;
-        // Only now, with the signature verified, may the request spend its
-        // account's budget.
-        signable
-            .admit_account(caller.account())
-            .map_err(IntoResponse::into_response)?;
         // The verifier built the canonical form from this same raw query,
         // so it parses, and these are the pairs that were signed.
         let query = CanonicalQuery::parse(signable.query()).map_err(|_| {
@@ -435,13 +487,16 @@ impl FromRequest<AppState> for SignedRequest {
         let raw_query = signable.query().to_owned();
         let signature = signable.headers.get(SIGNATURE_HEADER).cloned();
         Ok(Self {
-            caller,
-            body: signable.body,
-            query,
-            method: signable.method,
-            path: signable.path,
-            raw_query,
-            signature,
+            request: SignedRequest {
+                caller,
+                body: signable.body,
+                query,
+                method: signable.method,
+                path: signable.path,
+                raw_query,
+                signature,
+            },
+            account_limit: signable.account_limit,
         })
     }
 }

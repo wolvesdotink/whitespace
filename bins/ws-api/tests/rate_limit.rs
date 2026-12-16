@@ -330,6 +330,65 @@ async fn device_enrolment_spends_the_account_budget_after_its_own_check(pool: Pg
     assert_limited(&reply, 3600);
 }
 
+/// The class of the export slots in `crates/modules/identity/src/store.rs`,
+/// ASCII "idex", and how many there are.
+const EXPORT_SLOT_CLASS: i32 = 0x6964_6578;
+const EXPORT_SLOTS: i32 = 4;
+
+#[sqlx::test(migrations = false)]
+async fn a_refused_export_does_not_spend_the_export_budget(pool: PgPool) {
+    let (setup, _clock) = start(
+        pool.clone(),
+        limits(&[(LimitClass::AccountExport, account(1, 3600))]),
+    )
+    .await;
+    let fern = setup.device().await;
+
+    // Every slot is taken: the export is refused as busy, twice.
+    let mut slots = pool.begin().await.unwrap_or_else(|err| panic!("{err}"));
+    for slot in 0..EXPORT_SLOTS {
+        sqlx::query("SELECT pg_advisory_xact_lock($1, $2)")
+            .bind(EXPORT_SLOT_CLASS)
+            .bind(slot)
+            .execute(&mut *slots)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+    }
+    for _ in 0..2 {
+        let (reply, _) = setup.export(&fern).await;
+        let problem = reply.assert_problem(StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(problem["code"], "export_busy", "{problem}");
+    }
+    slots
+        .rollback()
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+
+    // Another export of the account seems to run: 409, which costs
+    // nothing either.
+    let mut running = pool.begin().await.unwrap_or_else(|err| panic!("{err}"));
+    sqlx::query("SELECT 1 FROM identity.account_ids WHERE account = $1 FOR NO KEY UPDATE")
+        .bind(&fern.account.as_bytes()[..])
+        .execute(&mut *running)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let (reply, _) = setup.export(&fern).await;
+    let problem = reply.assert_problem(StatusCode::CONFLICT);
+    assert_eq!(problem["code"], "export_in_progress", "{problem}");
+    running
+        .rollback()
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+
+    // The budget of one export is whole: the first export that runs
+    // spends it, and the next waits an hour.
+    let (reply, opened) = setup.export(&fern).await;
+    assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.body);
+    assert!(opened.is_some());
+    let (reply, _) = setup.export(&fern).await;
+    assert_limited(&reply, 3600);
+}
+
 #[sqlx::test(migrations = false)]
 async fn the_forwarded_header_counts_only_with_trusted_hops(pool: PgPool) {
     let classes = [(LimitClass::Health, client(1, 60))];
