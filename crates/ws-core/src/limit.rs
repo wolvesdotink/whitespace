@@ -353,8 +353,10 @@ type Admit = dyn Fn(AccountId) -> Result<(), RateLimited> + Send + Sync;
 /// The API server puts one into the extensions of a request whose class
 /// limits accounts. [`SignedRequest`](crate::SignedRequest) spends from it
 /// once the signature verified, so only a request that proves it acts for
-/// an account can spend that account's budget. A route that verifies a
-/// signature in its own way calls
+/// an account can spend that account's budget. A route that takes
+/// [`UnspentSignedRequest`](crate::UnspentSignedRequest) spends it when it
+/// knows it serves the request. A route that verifies a signature in its
+/// own way calls
 /// [`SignableRequest::admit_account`](crate::SignableRequest::admit_account)
 /// after its check.
 #[derive(Clone)]

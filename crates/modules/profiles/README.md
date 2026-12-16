@@ -14,7 +14,7 @@ The crate docs (`cargo doc -p ws-profiles --open`) hold the full rules. This fil
 | `GET /profiles/{handle}` | no | 200, 404 |
 | `GET /profiles/by-account/{account}` | no | 200, 400, 404 |
 
-Rate limit classes of `ws-api`: `PUT` and `DELETE /profiles/me` are `profile_write`, limited per client before the signature is checked and per account after it verified, so nobody can probe which handles are taken or held. `GET /profiles/me` is `account_read`. The two public lookups are `handle_lookup`, limited per client, so nobody can walk the handle space quickly. Like the view limit in the plan, the limiter keeps its state in memory and never writes a client address to disk. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
+Rate limit classes of `ws-api`: `PUT` and `DELETE /profiles/me` are `profile_write`, limited per client before the signature is checked and per account after it verified, which slows each account that probes which handles are taken or held. `GET /profiles/me` is `account_read`. The two public lookups are `handle_lookup`, limited per client, which slows one address that walks the handle space but cannot stop probing spread across many addresses. Like the view limit in the plan, the limiter keeps its state in memory and never writes a client address to disk. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
 
 The account of a signed route is the one that signed it. No body or path names it, and a body with members other than `handle`, `display_name` and `bio` is refused.
 
